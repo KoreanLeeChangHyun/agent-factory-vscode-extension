@@ -45,6 +45,9 @@ import { SudoBroker } from "./sudo-broker";
 import { ConductorQueueChannel, type ConductorQueueLine } from "../../agent-factory/projects/conductor-queue-client";
 import type { ManagedPanel, PostMessage, RuntimeConnection } from "./managed-panel";
 import { modelProvider } from "./managed-panel";
+import { diagnostics, describeError } from "../../../common/diagnostics";
+
+const hostLog = diagnostics("host.chat");
 import { parseLocalLink } from "./local-links";
 import { ChatAttachments, assertAttachmentScopeId, imageMediaType, uniqueUris } from "./chat-attachments";
 import { ChatDeploy } from "./chat-deploy";
@@ -881,12 +884,16 @@ export class ChatPanelManager implements vscode.Disposable {
 
   /** Reports a failed chat request in the log and the chat instead of leaving an unhandled rejection. */
   private async dispatchMessage(managed: ManagedPanel, rawMessage: unknown): Promise<void> {
+    const started = Date.now();
     try {
       await this.handleMessage(managed, rawMessage);
+      const durationMs = Date.now() - started;
+      if (durationMs > 2_000) hostLog.warn("message.slow", { type: requestType(rawMessage), panelId: managed.state?.panelId, durationMs });
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       // Log the protocol operation only, never chat text, attachments or credentials.
       console.error("[Agent Factory] Chat request failed", { type: requestType(rawMessage), error: text });
+      hostLog.error("message.failed", { type: requestType(rawMessage), panelId: managed.state?.panelId, agentId: managed.state?.agentId, error: describeError(error) });
       if (managed.disposed) return;
       try { await this.post(managed.panel, { type: "host.notice", level: "error", text }); }
       catch (notice) { console.error("[Agent Factory] Chat request failure could not be shown", { type: requestType(rawMessage), error: String(notice) }); }
@@ -1039,7 +1046,13 @@ export class ChatPanelManager implements vscode.Disposable {
 
   private async handleMessage(managed: ManagedPanel, rawMessage: unknown): Promise<void> {
     const message = parseClientMessage(rawMessage);
+    if (message) {
+      // Operation names and identifiers only; the chat text and attachments stay out of the log.
+      hostLog.debug("message.received", { type: message.type, panelId: managed.state?.panelId, agentId: managed.state?.agentId,
+        ...("id" in message && typeof message.id === "string" ? { messageId: message.id } : {}) });
+    }
     if (message && (managed.disposed || (managed.state && (this.removedChat(managed.state) || this.deletingPanels.has(managed.state.panelId))))) {
+      hostLog.warn("message.ignored", { type: message.type, panelId: managed.state?.panelId, reason: managed.disposed ? "panel-disposed" : "chat-removed" });
       if (message.type === "chat.send") await this.post(managed.panel, { type: "chat.rejected", id: message.id });
       return;
     }
@@ -1047,6 +1060,7 @@ export class ChatPanelManager implements vscode.Disposable {
       const type = requestType(rawMessage);
       // Log the protocol operation only, never chat text, attachments or credentials.
       console.warn("[Agent Factory] Chat request rejected", { type, reason: "protocol-validation-failed" });
+      hostLog.warn("message.rejected", { type, panelId: managed.state?.panelId, reason: "protocol-validation-failed" });
       // A rejected upload must release its pending composer chip, or sending stays blocked.
       if ((type === "attachments.createImage" || type === "attachments.createFile")
           && typeof rawMessage === "object" && rawMessage !== null && "id" in rawMessage && typeof rawMessage.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(rawMessage.id)) {
@@ -1088,6 +1102,9 @@ export class ChatPanelManager implements vscode.Disposable {
       }
       case "chat.status":
         await this.reconcileChatRequests(managed, message.ids);
+        return;
+      case "client.log":
+        hostLog.child("webview")[message.level](message.event, { panelId: managed.state?.panelId, agentId: managed.state?.agentId, detail: message.detail });
         return;
       case "client.ready": {
         // Share the per-panel order with chat.send so a reload cannot interleave
@@ -1309,6 +1326,7 @@ export class ChatPanelManager implements vscode.Disposable {
           await managed.controller.reconnect();
         } catch (error) {
           console.error("[Agent Factory] Queue resume failed", error);
+          hostLog.error("queue.resume.failed", { panelId: managed.state.panelId, error: describeError(error) });
           await this.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.queue.resume.failed") });
         } finally {
           managed.queueResumeInFlight = false;
@@ -2435,8 +2453,10 @@ Read the exact stored child result/receipt and existing workflow status for repo
         if (managed.disposed) return;
       }
       managed.runtimeClient = connection.client;
+      const controllerLog = hostLog.child("controller");
       managed.controller = new ChatSessionController(connection.client, {
         onBound: (agentId) => {
+          controllerLog.info("session.bound", { panelId: managed.state.panelId, agentId });
           managed.state = { ...managed.state, agentId, contextUsedTokens: undefined, contextWindowTokens: undefined, weeklyUsedPercent: undefined, fiveHourUsedPercent: undefined,
             weeklyResetsAt: undefined, fiveHourResetsAt: undefined };
           this.rememberAgent(managed.state);
@@ -2447,6 +2467,7 @@ Read the exact stored child result/receipt and existing workflow status for repo
           this.scheduleAgentList(managed, true);
         },
         onRunningChanged: (running) => {
+          controllerLog.info("run.state", { panelId: managed.state.panelId, agentId: managed.state.agentId, running, runId: managed.controller?.runId, queued: managed.controller?.queueLength });
           this.notifyAgents();
           if (running) managed.botContext = "working";
           else if (managed.botContext === "working") managed.botContext = "idle";
@@ -2470,6 +2491,7 @@ Read the exact stored child result/receipt and existing workflow status for repo
           } while (preparation !== managed.chatSendPreparation);
         },
         onQueueChanged: (count) => {
+          controllerLog.info("queue.changed", { panelId: managed.state.panelId, agentId: managed.state.agentId, count });
           void this.post(managed.panel, { type: "queue.updated", count });
         },
         onAssistantText: (responseText, phase, runId, localization) => {
@@ -2483,6 +2505,7 @@ Read the exact stored child result/receipt and existing workflow status for repo
           void this.post(managed.panel, { type: "interview.question", question, runId });
         },
         onDecision: (runId, canApprove, approval) => {
+          controllerLog.info("decision.pending", { panelId: managed.state.panelId, agentId: managed.state.agentId, runId, canApprove, irreversible: approval?.irreversible?.length });
           if (runId) this.notifyRun(managed, "decision", runId);
           void this.post(managed.panel, { type: "decision.pending", runId, canApprove, ...(approval ? { approval } : {}) });
         },
@@ -2505,6 +2528,7 @@ Read the exact stored child result/receipt and existing workflow status for repo
           void this.post(managed.panel, { type: "goal.updated", goal, error });
         },
         onStatusObserved: (status) => {
+          controllerLog.info("run.status", { panelId: managed.state.panelId, agentId: managed.state.agentId, runId: managed.controller?.runId, status });
           if ((status === "completed" || status === "failed") && managed.controller?.runId) this.notifyRun(managed, status, managed.controller.runId);
           if (status === "completed" || status === "failed") {
             managed.botContext = status;
@@ -2515,6 +2539,7 @@ Read the exact stored child result/receipt and existing workflow status for repo
           this.scheduleAgentList(managed);
         },
         onError: (message, level = "error") => {
+          controllerLog[level === "cancelled" ? "info" : "error"]("run.error", { panelId: managed.state.panelId, agentId: managed.state.agentId, runId: managed.controller?.runId, level, notice: message });
           void this.post(managed.panel, { type: "host.notice", level, text: message });
         }
       }, managed.state.agentId, { maxSessions: (managed.state.role ?? "main") === "main" ? this.concurrentSessions() : 1 });

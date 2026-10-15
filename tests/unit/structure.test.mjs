@@ -35,7 +35,7 @@ test("loading animation gallery previews themed candidates from the command pale
   assert.equal(command.title, "%agentFactory.loadingAnimations.preview.title%");
   assert.equal(nls[command.title.slice(1, -1)], "Preview Loading Animations");
   assert.equal(nlsKo[command.title.slice(1, -1)], "로딩 애니메이션 미리보기");
-  assert.match(bootstrap, /registerCommand\("agentFactory\.loadingAnimations\.preview"/);
+  assert.match(bootstrap, /command\("agentFactory\.loadingAnimations\.preview"/);
   assert.match(loadingGallery, /class="sample-card/g);
   assert.match(loadingGallery, /id="motion-toggle"/);
   assert.match(loadingGalleryStyles, /var\(--vscode-editor-background/);

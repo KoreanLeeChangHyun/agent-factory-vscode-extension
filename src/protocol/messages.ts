@@ -264,6 +264,8 @@ export type ClientMessage =
   | { readonly type: "bot.model.save"; readonly model: string }
   | { readonly type: "bot.prompt.save"; readonly requestId: string; readonly prompt: string; readonly character?: "lumi" | "factory" }
   | { readonly type: "client.ready"; readonly pendingMessageIds?: readonly string[] }
+  /** A webview-side error or notable event for the host diagnostics log; never chat content. */
+  | { readonly type: "client.log"; readonly level: "warn" | "error"; readonly event: string; readonly detail?: string }
   | { readonly type: "chat.status"; readonly ids: readonly string[] }
   | { readonly type: "execution.select"; readonly mode: import("../common/types/agent-runtime").ExecutionMode }
   | { readonly type: "message.copy"; readonly text: string }

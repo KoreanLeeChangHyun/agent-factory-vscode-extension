@@ -2,6 +2,13 @@
   "use strict";
 
   const vscode = acquireVsCodeApi();
+  // Script errors and unhandled rejections reach the host diagnostics log; the chat text never does.
+  window.addEventListener("error", function (event) {
+    try { vscode.postMessage({ type: "client.log", level: "error", event: "page.error", detail: String(event.message || event.error || "") + (event.filename ? " @" + event.filename.split("/").pop() + ":" + event.lineno : "") }); } catch {}
+  });
+  window.addEventListener("unhandledrejection", function (event) {
+    try { vscode.postMessage({ type: "client.log", level: "error", event: "page.unhandledrejection", detail: String(event.reason && event.reason.stack || event.reason || "").slice(0, 2000) }); } catch {}
+  });
   const _generalSettings = globalThis.AgentFactoryChat.generalSettings({ vscode });
   let conversationClearing = false;
   let persistenceScheduled = false;

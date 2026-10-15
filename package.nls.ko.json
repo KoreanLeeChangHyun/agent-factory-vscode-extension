@@ -10,6 +10,7 @@
   "agentFactory.mainChat.rename.title": "지휘자 이름 변경",
   "agentFactory.mainChat.clearConversation.title": "대화 초기화",
   "agentFactory.loadingAnimations.preview.title": "로딩 애니메이션 미리보기",
+  "agentFactory.diagnostics.open.title": "진단 로그 열기",
   "agentFactory.sidebar.refresh.title": "에이전트 새로고침",
   "agentFactory.sidebar.open.title": "에이전트 열기",
   "agentFactory.sidebar.rename.title": "에이전트 이름 변경",

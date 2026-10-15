@@ -10,6 +10,7 @@
   "agentFactory.mainChat.rename.title": "Rename Conductor",
   "agentFactory.mainChat.clearConversation.title": "Clear Conversation",
   "agentFactory.loadingAnimations.preview.title": "Preview Loading Animations",
+  "agentFactory.diagnostics.open.title": "Open Diagnostics Log",
   "agentFactory.sidebar.refresh.title": "Refresh Agents",
   "agentFactory.sidebar.open.title": "Open Agent",
   "agentFactory.sidebar.rename.title": "Rename Agent",

@@ -24,6 +24,7 @@
     "onCommand:agentFactory.mainChat.rename",
     "onCommand:agentFactory.mainChat.clearConversation",
     "onCommand:agentFactory.loadingAnimations.preview",
+    "onCommand:agentFactory.diagnostics.open",
     "onWebviewPanel:agentFactory.mainChat",
     "onWebviewPanel:agentFactory.controlCenter",
     "onView:agentFactory.agents"
@@ -73,6 +74,11 @@
       {
         "command": "agentFactory.loadingAnimations.preview",
         "title": "%agentFactory.loadingAnimations.preview.title%",
+        "category": "Agent Factory"
+      },
+      {
+        "command": "agentFactory.diagnostics.open",
+        "title": "%agentFactory.diagnostics.open.title%",
         "category": "Agent Factory"
       },
       {

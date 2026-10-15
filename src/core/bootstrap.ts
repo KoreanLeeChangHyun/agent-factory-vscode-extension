@@ -5,29 +5,31 @@ import { ChatPanelSerializer } from "../infrastructure/vscode/chat/chat-panel-se
 import { LoadingAnimationGallery } from "../infrastructure/vscode/windows/loading-animation-gallery";
 import { ArchifyEditor } from "../infrastructure/vscode/windows/archify-editor";
 import { CONTROL_CENTER_VIEW_TYPE } from "../infrastructure/vscode/windows/control-center-window";
+import { installDiagnosticsLog } from "../infrastructure/vscode/diagnostics-log";
+import { describeError } from "../common/diagnostics";
 
 export function bootstrap(context: vscode.ExtensionContext): void {
+  const log = installDiagnosticsLog(context);
+  const diagnostics = log.diagnostics.child("host.commands");
+  /** Every command invocation and its outcome is recorded; errors are rethrown for VS Code to show. */
+  const command = (id: string, run: () => Promise<void>) => vscode.commands.registerCommand(id, async () => {
+    const started = Date.now();
+    diagnostics.info("command.invoked", { id });
+    try { await run(); diagnostics.debug("command.completed", { id, durationMs: Date.now() - started }); }
+    catch (error) { diagnostics.error("command.failed", { id, durationMs: Date.now() - started, error: describeError(error) }); throw error; }
+  });
   const container = createContainer(context);
   ArchifyEditor.register(context);
 
   context.subscriptions.push(
     container.chatPanels,
     new AgentSidebar(context, container.chatPanels),
-    vscode.commands.registerCommand("agentFactory.mainChat.open", async () => {
-      await container.chatPanels.openDraft();
-    }),
-    vscode.commands.registerCommand("agentFactory.mainChat.resume", async () => {
-      await container.chatPanels.requestResume();
-    }),
-    vscode.commands.registerCommand("agentFactory.mainChat.rename", async () => {
-      await container.chatPanels.renameActive();
-    }),
-    vscode.commands.registerCommand("agentFactory.mainChat.clearConversation", async () => {
-      await container.chatPanels.clearActiveConversation();
-    }),
-    vscode.commands.registerCommand("agentFactory.loadingAnimations.preview", async () => {
-      await LoadingAnimationGallery.open(context.extensionUri);
-    }),
+    command("agentFactory.mainChat.open", () => container.chatPanels.openDraft()),
+    command("agentFactory.mainChat.resume", () => container.chatPanels.requestResume()),
+    command("agentFactory.mainChat.rename", () => container.chatPanels.renameActive()),
+    command("agentFactory.mainChat.clearConversation", () => container.chatPanels.clearActiveConversation()),
+    command("agentFactory.loadingAnimations.preview", () => LoadingAnimationGallery.open(context.extensionUri)),
+    command("agentFactory.diagnostics.open", () => log.open()),
     vscode.window.registerWebviewPanelSerializer(
       container.chatPanels.viewType,
       new ChatPanelSerializer(container.chatPanels)
@@ -38,6 +40,6 @@ export function bootstrap(context: vscode.ExtensionContext): void {
     })
   );
   // Let a command that activated the extension open its requested chat first.
-  const startup = setTimeout(() => { void container.chatPanels.openStartup().catch(error => console.warn("[Agent Factory] Startup chat could not be opened", error)); }, 0);
+  const startup = setTimeout(() => { void container.chatPanels.openStartup().catch(error => log.diagnostics.warn("startup.chat.failed", { error: describeError(error) })); }, 0);
   context.subscriptions.push(new vscode.Disposable(() => clearTimeout(startup)));
 }

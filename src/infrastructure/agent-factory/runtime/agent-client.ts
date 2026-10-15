@@ -1,4 +1,14 @@
 import { codexConnectionEnvironment } from "./codex-connection-host";
+import { diagnostics, describeError } from "../../../common/diagnostics";
+
+const log = diagnostics("runtime");
+
+/** Identifiers of a runtime invocation; flag values other than ids are never recorded. */
+function commandSummary(arguments_: readonly string[]): Record<string, unknown> {
+  const value = (flag: string) => { const index = arguments_.indexOf(flag); return index >= 0 ? arguments_[index + 1] : undefined; };
+  return { command: arguments_.slice(0, 2).filter(part => !part.startsWith("--")).join(" "), agentId: value("--agent"), runId: value("--run-id") ?? value("--run"),
+    dispatchId: value("--dispatch-id"), flags: arguments_.filter(part => part.startsWith("--")) };
+}
 import { randomUUID } from "node:crypto";
 import { ObservedRunCache } from "./observed-run-cache";
 import { localize } from "../../../common/localization";
@@ -1941,11 +1951,24 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
 
   private async command(arguments_: readonly string[]): Promise<Record<string, unknown>> {
     const binding = arguments_[0] === "init" ? undefined : await this.location();
-    const output = await this.runRuntimeProcess(
-      [...arguments_, ...(binding ? ["--runtime-home", binding.home, "--project-id", binding.projectId] : [])],
-      COMMAND_TIMEOUT_MS,
-      MAX_PROCESS_OUTPUT_BYTES
-    );
+    const summary = commandSummary(arguments_);
+    const started = Date.now();
+    let output: ProcessOutput;
+    try {
+      output = await this.runRuntimeProcess(
+        [...arguments_, ...(binding ? ["--runtime-home", binding.home, "--project-id", binding.projectId] : [])],
+        COMMAND_TIMEOUT_MS,
+        MAX_PROCESS_OUTPUT_BYTES
+      );
+    } catch (error) {
+      log.error("command.spawn-failed", { ...summary, durationMs: Date.now() - started, error: describeError(error) });
+      throw error;
+    }
+    const durationMs = Date.now() - started;
+    // Status polling is frequent; only its failures and slow calls are kept.
+    const routine = ["status", "updates"].includes(arguments_[0] ?? "") && output.exitCode === 0 && durationMs < 1_500;
+    if (!routine) log[output.exitCode === 0 ? "info" : "warn"]("command.finished", { ...summary, exitCode: output.exitCode, durationMs, stdoutBytes: output.stdout.length,
+      stderr: output.exitCode === 0 ? undefined : output.stderr.trim().slice(-600) });
     if (output.exitCode !== 0 && ["submit", "send"].includes(arguments_[0] ?? "") && arguments_.includes("--approval-policy") &&
       /unrecognized arguments|unknown option|no such option/i.test(output.stderr)) {
       throw new Error(localize("ui.the.current.agent.factory.runtime.does.not.support.execution.permission.selection.update.the.plugin.and.try.again"));

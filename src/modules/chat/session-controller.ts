@@ -5,6 +5,9 @@ import { randomUUID } from "node:crypto";
 import type { AttachmentReference } from "../../common/types/attachment";
 import type { AgentRuntimeClient, ContextObservation, HandoffStatus } from "../../infrastructure/agent-factory/runtime/agent-client";
 import { mergePendingSends, runtimeImages, type PendingSend } from "./pending-sends";
+import { diagnostics, describeError } from "../../common/diagnostics";
+
+const log = diagnostics("controller");
 
 export { withAttachmentReferences, runtimeImages } from "./pending-sends";
 export { delegatedModelGuidance, orchestratorGuidance, orchestratorModeGuidance, taskWorkspaceGuidance, workIsolationUnavailableGuidance } from "./delegation-guidance";
@@ -382,6 +385,7 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
   }
 
   public async reconnect(): Promise<boolean> {
+    log.info("reconnect", { agentId: this.agentId, busy: this.busy, runId: this.currentRunId, queued: this.queuedSends.length });
     if (this.worktreeInFlight) await this.worktreeInFlight;
     if (this.conversationResetInFlight) await this.conversationResetInFlight;
     if ((this.options.maxSessions ?? 1) > 1) await this.recoverLanes();
@@ -456,6 +460,8 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
   }
 
   private enqueueSend(send: Omit<PendingSend, "resolve">): Promise<void> {
+    log.info("queue.enqueue", { agentId: this.agentId, messageId: send.execution.messageId, deliveryId: send.execution.deliveryId, taskMode: send.execution.taskMode,
+      queued: this.queuedSends.length + 1, busy: this.busy, runId: this.currentRunId, pendingDecisionRunId: this.pendingDecisionRunId });
     return new Promise(resolve => {
       const queued = { ...send, handoffId: this.options.handoffExperiment ? randomUUID() : undefined, resolve };
       const handoffRecord = this.options.handoffExperiment ? this.recordHandoffInputs([queued]) : undefined;
@@ -579,6 +585,8 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
           this.events.onQueueChanged?.(this.queuedSends.length);
         }
         attempted = true;
+        log.info("batch.dispatch", { agentId: this.agentId, size: next.length, messageIds: next.map(item => item.execution.messageId), taskMode: next[0]!.execution.taskMode,
+          businessMode: next[0]!.execution.businessMode, priorityAnswer, remainingQueued: this.queuedSends.length });
         const advertised = await this.delegationCapabilities(next[0]!.execution);
         const merged = mergePendingSends(next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.taskDomain, advertised.projectDomains, advertised.modelRecommendation);
         if (next.length > 1) this.events.onProgress(localize("ui.submitting.0.queued.messages.as.one.request.task.mode.model.and.reasoning.use.the.first.message.settings.permissions.use.their.common.allowed.scope", next.length));
@@ -599,6 +607,7 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
         if (!this.pendingDecisionRunId && this.events.onBeforeQueueDrain) await this.events.onBeforeQueueDrain();
       } catch (error) {
         interrupted = true;
+        log.error("batch.failed", { agentId: this.agentId, size: next.length, started, attempted, runId: this.currentRunId, error: describeError(error) });
         if (!started && !attempted && !next.some(item => item.execution.deliveryId && item.onFailure)) {
           // Discovery failure retains each original identity and completion promise.
           const retained = next.map(item => {
@@ -628,6 +637,7 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
         // delivery) that asks a question instead lets the Human's waiting messages answer it, so the queue is not
         // locked behind a question the Human never raised; the question stays in the timeline.
         const delivery = next.every(item => item.execution.deliveryId);
+        log.info("batch.ended-in-decision", { agentId: this.agentId, runId: this.pendingDecisionRunId, delivery, queued: this.queuedSends.length });
         if (!delivery || !this.queuedSends.length) break;
         this.events.onProgress(localize("ui.queued.messages.answer.the.background.report.question"));
       }
@@ -785,6 +795,7 @@ Answer the Human's current question without cancelling these workflows. For task
    * The Human chose them as the reply; nothing is cancelled and each message keeps its captured settings.
    */
   public answerDecisionWithQueued(): boolean {
+    log.info("decision.answer-with-queued", { agentId: this.agentId, pendingDecisionRunId: this.pendingDecisionRunId, busy: this.busy, queued: this.queuedSends.length });
     if (!this.pendingDecisionRunId || this.busy || this.goalControlPending || !this.queuedSends.length) return false;
     const batch = this.queuedSends.splice(0);
     this.events.onQueueChanged?.(this.queueLength);
@@ -794,6 +805,7 @@ Answer the Human's current question without cancelling these workflows. For task
   }
 
   private clearDecision(): void {
+    if (this.pendingDecisionRunId) log.info("decision.cleared", { agentId: this.agentId, runId: this.pendingDecisionRunId });
     this.pendingDecisionRunId = undefined;
     this.pendingDecisionCanApprove = false;
     this.pendingDecisionApproval = undefined;
@@ -866,6 +878,7 @@ Answer the Human's current question without cancelling these workflows. For task
   }
 
   public async cancel(): Promise<void> {
+    log.info("cancel.requested", { agentId: this.agentId, busy: this.busy, runId: this.currentRunId, lanesBusy: this.lanes.filter(lane => lane.busy).length, queued: this.queuedSends.length });
     // Stop stops every session of this chat that is running; finished work is not undone.
     const laneStops = this.lanes.filter(lane => lane.busy).map(lane => {
       lane.cancelRequested = true;
@@ -1047,6 +1060,7 @@ Answer the Human's current question without cancelling these workflows. For task
             if (approval) this.events.onDecision?.(runId, canApprove, approval);
             else this.events.onDecision?.(runId, canApprove);
           } else if (!cancelled() && result.status === "needs-human-decision" && result.text.trim() && !diagnostic && !goalError) {
+            log.info("decision.set", { agentId, runId, decisionKind: result.decisionKind, queued: this.queuedSends.length });
             this.pendingDecisionRunId = runId;
             // Irreversible operations are never approvable by one click; the Human names them in a reply.
             const approval = result.decisionKind === "approval" ? describeDecisionApproval(result.text) : undefined;

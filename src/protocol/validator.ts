@@ -37,6 +37,7 @@ const clientMessageTypes = new Set([
   "sudo.reply",
   "run.cancel",
   "queue.resume",
+  "client.log",
   "queue.answer",
   "queue.remove",
   "conversation.clear",
@@ -286,6 +287,10 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "chat.status":
       if (!Array.isArray(value.ids) || !value.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 128)) return undefined;
       return { type: value.type, ids: value.ids as string[] };
+    case "client.log":
+      if ((value.level !== "warn" && value.level !== "error") || typeof value.event !== "string" || !value.event || value.event.length > 120
+          || (value.detail !== undefined && typeof value.detail !== "string")) return undefined;
+      return { type: value.type, level: value.level, event: value.event, ...(typeof value.detail === "string" ? { detail: value.detail.slice(0, 4_000) } : {}) };
     case "client.ready":
       if (value.pendingMessageIds !== undefined && (!Array.isArray(value.pendingMessageIds) || !value.pendingMessageIds.every(id => typeof id === "string" && id.length > 0 && id.length <= 128))) return undefined;
       return { type: value.type, ...(value.pendingMessageIds ? { pendingMessageIds: value.pendingMessageIds as string[] } : {}) };
