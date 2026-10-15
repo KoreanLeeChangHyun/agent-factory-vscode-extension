@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const output = await build({ entryPoints: ['src/infrastructure/vscode/chat/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
 function fixture(initial = {}) {
   const notices = [], global = new Map(Object.entries(initial)), workspace = new Map();
-  const vscode = { window: { state: { focused: true }, showInformationMessage: (...args) => { notices.push(args); return new Promise(() => {}); }, showErrorMessage: (...args) => { notices.push(args); return new Promise(() => {}); } }, workspace: {} };
+  const vscode = { window: { state: { focused: true }, showInformationMessage: (...args) => { notices.push(args); return new Promise(() => {}); }, showErrorMessage: (...args) => { notices.push(args); return new Promise(() => {}); } }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } };
   const module = { exports: {} };
   runInNewContext(output.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name), console, process, Buffer, setTimeout, clearTimeout, global: { Date } });
   const store = map => ({ get: (key, fallback) => map.has(key) ? map.get(key) : fallback, update: async (key, value) => { map.set(key, value); } });
