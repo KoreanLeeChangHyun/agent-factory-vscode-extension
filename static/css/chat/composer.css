@@ -586,7 +586,8 @@
 
 .deploy-controls .setting-option { width: 100%; }
 
-.agent-progress-dock { flex: 1 1 0; display: flex; align-items: center; min-width: 0; padding-inline-start: var(--af-composer-controls-start); }
+/* Grows from its content width, so a narrow panel wraps the queue controls to the next line instead of crushing the status text. */
+.agent-progress-dock { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; padding-inline-start: var(--af-composer-controls-start); }
 .agent-progress-dock:has(> #agent-progress[hidden]) { display: none; }
 /* The running dot's ripple ring is what reads as its edge; the ring's largest extent, not the dot box, starts on the shared edge. */
 @media (prefers-reduced-motion: no-preference) {
@@ -800,7 +801,8 @@
 /* While a request runs: whether the next message continues it (waits) or is answered now by another session. */
 .continue-current-toggle { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; min-height: 24px; margin: 0 0 0 auto; padding: 0 4px; border: 0; color: var(--vscode-descriptionForeground); background: transparent; font-size: 12px; line-height: 16px; white-space: nowrap; cursor: pointer; }
 .continue-current-toggle[hidden] { display: none; }
-.continue-current-toggle + .pending-queue-toggle { margin-inline-start: 8px; }
+/* The gap sits on the switch, so the queued count keeps its auto margin and stays on the right border when it wraps alone. */
+.continue-current-toggle:has(+ .pending-queue-toggle:not([hidden])) { margin-inline-end: 8px; }
 .continue-current-toggle .toggle-icon { width: 24px; height: 15px; }
 .continue-current-toggle .toggle-icon rect { fill: none; stroke: currentColor; }
 .continue-current-toggle .toggle-thumb { fill: currentColor; }

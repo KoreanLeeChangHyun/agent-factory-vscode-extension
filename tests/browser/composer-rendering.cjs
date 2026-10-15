@@ -297,9 +297,11 @@ async function checkComposerStatusLine(page) {
     const context = JSON.stringify({ width, geometry });
     assert.equal(await page.locator('#run-status-label').textContent(), '앞 메시지 처리 중', 'The line names why messages wait');
     assert.equal(await page.locator('#pending-queue-label').textContent(), '남은 메시지 2건', 'The count reads as remaining messages');
-    for (const part of ['label', 'elapsed', 'count']) assert.ok(Math.abs(geometry[part].mid - geometry.dot.mid) <= 1, part + ' shares the dot line ' + context);
+    for (const part of ['label', 'elapsed']) assert.ok(Math.abs(geometry[part].mid - geometry.dot.mid) <= 1, part + ' shares the dot line ' + context);
+    // A narrow panel wraps the count below the status text instead of crushing it; it never overlaps the line above.
+    assert.ok(Math.abs(geometry.count.mid - geometry.dot.mid) <= 1 || geometry.count.top >= geometry.label.bottom, 'count shares the dot line or wraps below it ' + context);
     await aligned(2, width);
-    assert.ok(geometry.count.bottom <= geometry.composer.top && geometry.composer.top - geometry.label.bottom <= 8, 'Status line sits just above the composer ' + context);
+    assert.ok(geometry.count.bottom <= geometry.composer.top && geometry.composer.top - Math.max(geometry.label.bottom, geometry.count.bottom) <= 8, 'Status line sits just above the composer ' + context);
   }
   for (const theme of ['vscode-light', 'vscode-high-contrast', 'vscode-high-contrast-light', 'vscode-dark']) {
     await page.evaluate(theme => { document.body.className = theme; }, theme);
