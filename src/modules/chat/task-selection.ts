@@ -8,6 +8,14 @@ export function taskExecution(selection: TaskSelection = "direct"): { taskMode: 
   return { taskMode: selection, inspectionOnly: false };
 }
 
+/**
+ * Only a plain conductor-mode message enters the conductor queue. Direct, workflow-action and Goal messages keep the
+ * existing Main session route, so enabling the queue never silently changes a message's selected execution path.
+ */
+export function conductorQueueIngress(execution: { readonly taskMode?: TaskSelection; readonly goal?: boolean }): boolean {
+  return execution.taskMode === "orchestrate" && execution.goal !== true;
+}
+
 export function withInspectionGuidance(text: string): string {
   return `${text}\n\n[Verification selection: standalone inspection by Main, for this request only]
 Inspect the requested existing artifacts or changes, run appropriate checks, and report findings with evidence and limitations. Resolve the target from the actual Human request and conversation context; ask only if the target is genuinely missing or ambiguous.

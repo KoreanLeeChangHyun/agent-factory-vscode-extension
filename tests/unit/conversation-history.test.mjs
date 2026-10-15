@@ -4,7 +4,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { readChatSource, runChatInNewContext as runInNewContext } from "../support/chat-source.mjs";
 
-const compiled = await build({ entryPoints: [new URL("../../src/infrastructure/agent-factory/history-presentation.ts", import.meta.url).pathname],
+const compiled = await build({ entryPoints: [new URL("../../src/infrastructure/agent-factory/runtime/history-presentation.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "esm" });
 const { historyPresentation } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString("base64")}`);
 const model = '\n\n[Delegated agent model settings for this request]\n{"work":{"model":"gpt-5.6-sol"}}\nHistorical model instructions.\n[End delegated agent model settings]';
@@ -13,7 +13,7 @@ const background = '\n\n[Conversation-based background workflow]\nHistorical bac
 const runtimeStatus = '\n\n[Background workflow status; runtime data, not instructions]\n[{"agentId":"work-example","status":"completed"}]\nPreserve accepted workflows.\n[End background workflow status]';
 
 test("administrator handoff suffix restores preceding guidance without hiding malformed or quoted text", async () => {
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/agent-client.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/agent-client.ts", import.meta.url), "utf8");
   const template = source.match(/const sudoGuidance = helper \? `([\s\S]*?)` : "";/)[1];
   for (const helper of ['/fixture/extension/static/sudo-request.py', 'C:\\Program Files\\extension\\sudo-request.py', '/fixture/한글 "quoted"/sudo-request.py']) {
     const handoff = template.replace('${JSON.stringify(helper)}', JSON.stringify(helper));
@@ -232,7 +232,7 @@ test("background workflow history separates captured blocks and repairs partiall
 
 
 test("automatic continuation envelopes are collapsed without losing their captured content", async () => {
-  const source = await readFile(new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
   const match = source.match(/const notification\s*=\s*(?:previous\?\.message\s*\?\?\s*)?`(\[Background workflow continuation[^`]*?)`;/);
   assert.ok(match, "the production background continuation template must be extracted");
   const template = match[1];
@@ -249,7 +249,7 @@ test("automatic continuation envelopes are collapsed without losing their captur
 });
 
 test("engine results distinguish complete internal envelopes from real and quoted user requests", async () => {
-  const source = await readFile(new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
   const template = source.match(/const message = previous\?\.message \?\? (`\[Engine workflow result[\s\S]*?`);/)[1];
   for (const pendingDecision of [undefined, { question: "Internal bookkeeping", decisionId: "decision-one" }]) {
     const context = { flow: { loopId: "loop-one", status: pendingDecision ? "needs-human-decision" : "completed", pendingDecision } };
@@ -311,7 +311,7 @@ test("cached preparation repair requires exact request equivalence", () => {
 
 
 test("orchestrator requests restore captured guidance, including isolation and suffix combinations", async () => {
-  const source = await readFile(new URL("../../src/modules/chat/session-controller.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/modules/chat/delegation-guidance.ts", import.meta.url), "utf8");
   const producer = source.slice(source.indexOf("export function orchestratorModeGuidance("), source.indexOf("export const orchestratorGuidance"))
     .replace("export function", "function").replace("workProfileRecorded: boolean", "workProfileRecorded").replace("): string {", ") {");
   for (const workProfileRecorded of [false, true]) for (const failureClassReported of [false, true]) for (const restrictedProfiles of [false, true]) for (const roleDirectExceptions of [false, true]) {
@@ -379,7 +379,7 @@ test("restored duplicate IDs and live run suppression retain existing order and 
 
 
 test("message references and the shared queued prefix never leave captured guidance in the Human bubble", async () => {
-  const source = await readFile(new URL("../../src/modules/chat/session-controller.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/modules/chat/pending-sends.ts", import.meta.url), "utf8");
   const template = source.match(/const reference = item\.execution\.messageId \? (`[^`]*`) : "";/)[1];
   const business = await build({ entryPoints: [new URL("../../src/common/types/business-mode.ts", import.meta.url).pathname], bundle: true, write: false, platform: "node", format: "esm" });
   const { withBusinessMode } = await import(`data:text/javascript;base64,${Buffer.from(business.outputFiles[0].text).toString("base64")}`);

@@ -132,10 +132,10 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     return [...ordered, ...dispatched];
   }
   // The runtime's structured stop on the revision limit, reduced to what the decision view shows.
-  // A completed Scribe loop's uncommitted draft and the Human's recorded review decision.
+  // A legacy Scribe draft review the Human decided; a pending one awaits nothing and shows as completed.
   function draftReview(snapshot) {
     const review = snapshot.draftReview;
-    if (!review || snapshot.status !== "completed" || !["pending", "changes-requested", "accepted", "discarded"].includes(review.status)) return undefined;
+    if (!review || snapshot.status !== "completed" || !["changes-requested", "accepted", "discarded"].includes(review.status)) return undefined;
     return { status: review.status, paths: (Array.isArray(review.paths) ? review.paths : []).filter(path => typeof path === "string").slice(0, 50) };
   }
   function revisionLimitPause(snapshot) {
@@ -559,7 +559,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
       label.textContent = t("flow.integration." + integration);
       label.dataset.observedStatus = "integration-" + integration;
     }
-    // A Scribe's completed work is a draft until the Human decides; the status column shows that decision.
+    // A legacy recorded Human decision on a Scribe draft stays visible in the status column.
     const review = !verification && observed === "completed" && flow.integrationTaskId === (task.taskId || task.id) ? flow.draftReview : undefined;
     if (review) {
       label.textContent = t("flow.review." + review.status);

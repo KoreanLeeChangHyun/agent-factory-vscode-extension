@@ -885,9 +885,6 @@ button.act-row { cursor: pointer; }
 .managed-agent-disclosure { flex: none; }
 .managed-agent-disclosure::before { content: "▸"; display: inline-block; width: 1em; }
 .managed-agent-details[open] > summary > .managed-agent-disclosure::before { content: "▾"; }
-.factory-command-context { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; max-width: 100%; color: var(--vscode-descriptionForeground); font-size: 11px; }
-.factory-command-source { overflow-wrap: anywhere; }
-.factory-command-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .managed-agent-details > summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .managed-agent-details > summary,
 .managed-agent-card .skill-read-details > summary { cursor: pointer; color: var(--vscode-descriptionForeground); font-size: 12px; }
@@ -1028,4 +1025,18 @@ button.act-row { cursor: pointer; }
 /* Keep the latest transcript item above the compact progress overlay. The bot remains floating. */
 .chat-shell:has(.composer-status-row > .run-status:not([hidden]):not(.is-expanded)):not(:has(.composer-status-row > :not(.run-status):not([hidden]))) .timeline {
   padding-bottom: 46px;
+}
+/* Unseen-message count while the reader is above the latest entry; the button's name carries the same number. */
+.jump-to-bottom[data-count]:not([data-count=""])::after {
+  content: attr(data-count);
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--vscode-badge-foreground);
+  background: var(--vscode-badge-background);
 }

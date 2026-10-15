@@ -1,7 +1,7 @@
 import { validGeneralSetting } from "../common/types/general-settings";
 import { isBotModel } from "../modules/chat/bot-model";
 import { COMPANION_ACTIONS, type CompanionAction } from "../modules/chat/companion";
-import { validNoteFolder } from "../infrastructure/vscode/note-store";
+import { validNoteFolder } from "../infrastructure/vscode/settings/note-store";
 import { AGENT_ROLES, validAgentValue } from "../core/config/agent-settings";
 import { parseAgentPermissions } from "../common/types/agent-permissions";
 import { parseAgentFastModes, parseAgentModels, parseModelFastModes } from "../common/types/agent-models";
@@ -20,6 +20,7 @@ const clientMessageTypes = new Set([
   "deploy.detect", "deploy.run", "deploy.token",
   "notes.list", "notes.folder",
   "notes.save",
+  "promptShortcuts.list", "promptShortcuts.save", "promptShortcuts.delete",
   "bots.configure", "bot.interact",
   "bot.talk",
   "bot.prompt.save",
@@ -36,6 +37,7 @@ const clientMessageTypes = new Set([
   "sudo.reply",
   "run.cancel",
   "queue.resume",
+  "queue.remove",
   "conversation.clear",
   "goal.control",
   "sessions.request",
@@ -252,6 +254,17 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (!validNoteFolder(note.folder ?? "")) return undefined;
       return { type: value.type, scope: value.scope, note: { folder: (note.folder as string) || "", id: note.id, title: note.title, body: note.body, revision: Number(note.revision) } };
     }
+    case "promptShortcuts.list":
+      return { type: value.type };
+    case "promptShortcuts.save": {
+      // Name and body are passed through whole: no length limit and no trimming.
+      const shortcut = value.shortcut as Record<string, unknown> | undefined;
+      if (!shortcut || typeof shortcut.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(shortcut.id) || typeof shortcut.name !== "string" || typeof shortcut.body !== "string" || !Number.isSafeInteger(shortcut.revision) || Number(shortcut.revision) < 0) return undefined;
+      return { type: value.type, shortcut: { id: shortcut.id, name: shortcut.name, body: shortcut.body, revision: Number(shortcut.revision) } };
+    }
+    case "promptShortcuts.delete":
+      if (typeof value.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(value.id) || !Number.isSafeInteger(value.revision)) return undefined;
+      return { type: value.type, id: value.id, revision: Number(value.revision) };
     case "agent.preset.field":
       if ((value.scope !== "global" && value.scope !== "project" && value.scope !== "chat") || typeof value.name !== "string" || !value.name.trim() || !AGENT_ROLES.includes(value.role as typeof AGENT_ROLES[number]) || !["model", "reasoningEffort", "fast"].includes(String(value.field)) || !validAgentValue(String(value.field), value.value)) return undefined;
       return {type: value.type, scope: value.scope, name: value.name.trim(), role: value.role as typeof AGENT_ROLES[number], field: value.field as "model" | "reasoningEffort" | "fast", value: value.value as string | boolean};
@@ -279,7 +292,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return { type: value.type };
     case "conductor.control": {
       // Exact runtime identifiers and the version the Human saw; the runtime decides the transition.
-      if (!["cancel", "approve", "resolve-input", "answer-worker", "answer-question", "resolve-area", "integrate-workspace", "cleanup-workspace"].includes(String(value.action))) return undefined;
+      if (!["cancel", "approve", "resolve-input", "answer-worker", "answer-question", "resolve-area", "integrate-workspace", "cleanup-workspace", "revise"].includes(String(value.action))) return undefined;
       const optional = (key: "requestId" | "delegationId" | "inputId" | "questionId") => value[key] === undefined ? {} : isRuntimeId(value[key]) ? { [key]: value[key] as string } : undefined;
       const ids = [optional("requestId"), optional("delegationId"), optional("inputId"), optional("questionId")];
       if (ids.some(id => id === undefined)) return undefined;
@@ -293,12 +306,17 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (value.action === "answer-worker" && (!value.delegationId || typeof value.text !== "string" || !value.text.trim())) return undefined;
       if (value.action === "answer-question" && (!value.requestId || !value.questionId || typeof value.text !== "string" || !value.text.trim())) return undefined;
       if (["integrate-workspace", "cleanup-workspace"].includes(String(value.action)) && !value.delegationId) return undefined;
-      return { type: value.type, ...(["answer-worker", "answer-question"].includes(String(value.action)) ? { text: value.text as string } : {}), action: value.action as "cancel" | "approve" | "resolve-input" | "answer-worker" | "answer-question" | "resolve-area" | "integrate-workspace" | "cleanup-workspace", ...Object.assign({}, ...ids),
+      // An explicit change of direction names the original request and the version the Human saw.
+      if (value.action === "revise" && (!value.requestId || value.delegationId !== undefined || typeof value.text !== "string" || !value.text.trim())) return undefined;
+      return { type: value.type, ...(["answer-worker", "answer-question", "revise"].includes(String(value.action)) ? { text: value.text as string } : {}), action: value.action as "cancel" | "approve" | "resolve-input" | "answer-worker" | "answer-question" | "resolve-area" | "integrate-workspace" | "cleanup-workspace" | "revise", ...Object.assign({}, ...ids),
         ...(isRecord(value.area) ? { area: { domainId: value.area.domainId as string, subdomainId: value.area.subdomainId as string } } : {}),
         ...(value.chatId !== undefined ? { chatId: value.chatId as string } : {}),
         ...(value.relation ? { relation: value.relation as "new" | "followup" } : {}),
         ...(value.expectedVersion !== undefined ? { expectedVersion: Number(value.expectedVersion) } : {}) };
     }
+    case "queue.remove":
+      if (typeof value.id !== "string" || !value.id || value.id.length > 200 || (value.restore !== undefined && typeof value.restore !== "boolean")) return undefined;
+      return { type: value.type, id: value.id, ...(value.restore ? { restore: true } : {}) };
     case "queue.resume":
     case "run.cancel":
     case "conversation.clear":
@@ -505,6 +523,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         (value.execution.taskMode !== undefined && !TASK_SELECTIONS.includes(value.execution.taskMode as TaskSelection)) ||
         (value.execution.agentModels !== undefined && !parseAgentModels(value.execution.agentModels)) ||
         (value.execution.agentPermissions !== undefined && !parseAgentPermissions(value.execution.agentPermissions)) ||
+        (value.execution.conversationTarget !== undefined && value.execution.conversationTarget !== "current" && value.execution.conversationTarget !== "new") ||
         (value.execution.workIsolation !== undefined && typeof value.execution.workIsolation !== "boolean") ||
         (value.execution.model !== undefined && (
           typeof value.execution.model !== "string" || value.execution.model.length > 100
@@ -538,6 +557,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
           ...(value.execution.taskMode !== undefined ? { taskMode: value.execution.taskMode as TaskSelection } : {}),
           ...(value.execution.agentModels !== undefined ? { agentModels: parseAgentModels(value.execution.agentModels) } : {}),
           ...(value.execution.agentPermissions !== undefined ? { agentPermissions: parseAgentPermissions(value.execution.agentPermissions) } : {}),
+          ...(value.execution.conversationTarget === "current" || value.execution.conversationTarget === "new" ? { conversationTarget: value.execution.conversationTarget as "current" | "new" } : {}),
           ...(typeof value.execution.workIsolation === "boolean" ? { workIsolation: value.execution.workIsolation } : {}),
           ...(typeof value.execution.model === "string" && value.execution.model
             ? { model: value.execution.model }

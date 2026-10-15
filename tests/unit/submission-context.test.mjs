@@ -11,9 +11,9 @@ import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
 const exec = promisify(execFile);
-const { parseGitStatus, collectGitStatus, submissionContext } = await importTypeScript("src/infrastructure/agent-factory/submission-context.ts");
-const { historyPresentation } = await importTypeScript("src/infrastructure/agent-factory/history-presentation.ts");
-const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+const { parseGitStatus, collectGitStatus, submissionContext } = await importTypeScript("src/infrastructure/agent-factory/runtime/submission-context.ts");
+const { historyPresentation } = await importTypeScript("src/infrastructure/agent-factory/runtime/history-presentation.ts");
+const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
 const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
 async function directory(t) {
   const root = await mkdtemp(join(tmpdir(), "af-preparation-"));

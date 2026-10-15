@@ -6,7 +6,7 @@ import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
 const { ensureAgentFactoryAntigravityPlugin, isAntigravityAvailable } =
-  await importTypeScript("src/infrastructure/agent-factory/antigravity-plugin-dependency.ts");
+  await importTypeScript("src/infrastructure/agent-factory/plugin/antigravity-plugin-dependency.ts");
 const REPOSITORY = "https://github.com/KoreanLeeChangHyun/agent-factory-antigravity-plugin";
 
 async function withHome(run) {

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 const require = createRequire(import.meta.url);
-const output = await build({ entryPoints: ['src/infrastructure/vscode/chat-panel-manager.ts'], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'] });
+const output = await build({ entryPoints: ['src/infrastructure/vscode/chat/chat-panel-manager.ts'], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'] });
 const module = { exports: {} };
 let nativePrompts = 0;
 const forbidden = () => { nativePrompts++; throw new Error('Native creation prompt used'); };

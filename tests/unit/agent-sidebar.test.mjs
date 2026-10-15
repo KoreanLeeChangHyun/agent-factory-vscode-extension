@@ -5,7 +5,7 @@ import test from "node:test";
 import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
-const output = await build({ entryPoints: [new URL("../../src/infrastructure/vscode/agent-sidebar.ts", import.meta.url).pathname],
+const output = await build({ entryPoints: [new URL("../../src/infrastructure/vscode/windows/agent-sidebar.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs", external: ["vscode"] });
 
 function harness(storage = new Map(), options = {}) {

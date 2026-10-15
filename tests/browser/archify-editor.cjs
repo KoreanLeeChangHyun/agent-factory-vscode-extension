@@ -8,7 +8,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 async function main() {
   const { fixture, waitFor } = await import('../support/archify-editor-fixture.mjs');
   const { importTypeScript } = await import('../support/import-typescript.mjs');
-  const { ArchifyClient } = await importTypeScript('src/infrastructure/agent-factory/archify-client.ts');
+  const { ArchifyClient } = await importTypeScript('src/infrastructure/agent-factory/projects/archify-client.ts');
   const root = path.resolve('.');
   const client = new ArchifyClient(async () => ({ script: path.resolve('../plugin/scripts/archify.py'), python: 'python3', environment: process.env }));
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'archify-editor-browser-'));

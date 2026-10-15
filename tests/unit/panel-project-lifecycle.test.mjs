@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
 const require = createRequire(import.meta.url);
-const source = await build({ entryPoints: [new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url).pathname],
+const source = await build({ entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"] });
 const disposable = () => ({ dispose() {} });
 const vscode = { ViewColumn: { Active: -1 }, ExtensionMode: { Development: 2 },
@@ -48,7 +48,7 @@ function fixture(connect) {
   manager.sendAgentList = async () => {};
   manager.tabLoading = () => false;
   manager.tabIcon = () => ({});
-  manager.broadcastCompanion = () => {};
+  manager.bots.broadcastCompanion = () => {};
   manager.webviewOptions = () => ({});
   return { manager, storage, context };
 }
@@ -182,8 +182,8 @@ test("actual attachment persists the Host root and preserves newer delivery ackn
 });
 
 test("the production connection factory accepts an explicit project after folders reorder", async () => {
-  const externals = new Set(["../infrastructure/vscode/chat-panel-manager", "../infrastructure/vscode/chat-template-renderer",
-    "../infrastructure/agent-factory/plugin-locator", "../infrastructure/agent-factory/agent-client"]);
+  const externals = new Set(["../infrastructure/vscode/chat/chat-panel-manager", "../infrastructure/vscode/chat/chat-template-renderer",
+    "../infrastructure/agent-factory/plugin/plugin-locator", "../infrastructure/agent-factory/runtime/agent-client"]);
   const output = await build({ entryPoints: [new URL("../../src/core/container.ts", import.meta.url).pathname],
     bundle: true, write: false, platform: "node", format: "cjs", external: ["vscode"],
     plugins: [{ name: "fixture-runtime", setup(builder) {
@@ -304,7 +304,7 @@ test("background priming cannot erase a concurrently accepted delivery", async (
   const key = "agentFactory.background.same-main";
   const pending = f.manager.sendChat(target, "Human input", [], { fast: false, goal: false }, "input-one");
   await tick();
-  await f.manager.persistTerminalDeliveries(key, { "work/run": { state: "accepted", identity: "captured", dispatchId: "accepted-dispatch" } }, () => true);
+  await f.manager.deliveries.persistTerminalDeliveries(key, { "work/run": { state: "accepted", identity: "captured", dispatchId: "accepted-dispatch" } }, () => true);
   gate.resolve([{ agentId: "work", runId: "run", status: "completed" }]);
   await pending;
   assert.equal(f.storage.get(key)["work/run"].state, "accepted");

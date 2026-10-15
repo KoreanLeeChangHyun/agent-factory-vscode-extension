@@ -20,7 +20,7 @@ async function checkConductorQueue(page) {
   execFileSync('python3', ['-c', 'import sys; from storage import paths; paths.resolve(sys.argv[1], create=True)', project],
     { env: { ...env, PYTHONPATH: path.join(pluginRoot, 'runtime') } });
   const { importTypeScript } = await import('../support/import-typescript.mjs');
-  const { ConductorQueueChannel } = await importTypeScript('src/infrastructure/agent-factory/conductor-queue-client.ts');
+  const { ConductorQueueChannel } = await importTypeScript('src/infrastructure/agent-factory/projects/conductor-queue-client.ts');
   const channel = new ConductorQueueChannel(async () => ({ executable: 'python3', args: [script, 'serve', '--project-root', project, '--conductor-delay', '0.5'], env }));
   const chatId = 'panel-browser';
   const post = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message).catch(() => undefined);

@@ -8,6 +8,54 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
   } = host;
 
   let confirmationTimer;
+  const removing = new Set();
+
+  /** The original text, attachments and captured settings return to the composer unchanged. */
+  function restoreToComposer(id) {
+    const request = (state.pendingRequests || []).find(function (pending) { return pending.id === id; });
+    if (!request) return;
+    state.pendingRequests = state.pendingRequests.filter(function (pending) { return pending.id !== id; });
+    state.chatFeedback = "restored";
+    state.recoveredRequest = { id: request.id, execution: request.execution };
+    state.draft = request.text;
+    prompt.value = request.text;
+    state.attachments = request.attachments;
+    state.taskMode = "direct";
+    state.businessMode = "normal";
+    state.model = request.execution.model;
+    state.agentModels = request.execution.agentModels || {};
+    state.reasoning = request.execution.reasoningEffort;
+    state.fastMode = request.execution.fast;
+    renderAll();
+    resizePrompt();
+    persist();
+  }
+  function withdraw(id, restore) {
+    if (removing.has(id) || (restore && hasComposerContent())) return;
+    removing.add(id);
+    vscode.postMessage({ type: "queue.remove", id, ...(restore ? { restore: true } : {}) });
+    renderPendingQueue();
+  }
+  /** The host withdrew the message, or it had already started; focus moves to the next queued item. */
+  function handleRemoved(message) {
+    removing.delete(message.id);
+    const ids = (state.pendingRequests || []).map(function (item) { return item.id; });
+    const next = ids[ids.indexOf(message.id) + 1] || ids[ids.indexOf(message.id) - 1];
+    if (!message.removed) {
+      state.chatFeedback = "removeLate";
+      renderPendingQueue();
+      return;
+    }
+    if (message.restore && !hasComposerContent()) restoreToComposer(message.id);
+    else state.pendingRequests = (state.pendingRequests || []).filter(function (item) { return item.id !== message.id; });
+    state.chatFeedback = message.restore ? "restored" : "removed";
+    renderAll();
+    persist();
+    const focusTarget = message.restore ? prompt
+      : document.querySelector('[data-queue-remove="' + (next || "") + '"]') || document.getElementById("pending-queue-toggle");
+    if (focusTarget && !focusTarget.hidden) focusTarget.focus({ preventScroll: true });
+    else prompt.focus({ preventScroll: true });
+  }
   function checkPendingConfirmations() {
     confirmationTimer = undefined;
     const ids = (state.pendingRequests || []).filter(item => !item.rejected).map(item => item.id);
@@ -73,7 +121,9 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       const cached = pendingQueueRows.get(item.id);
       if (cached?.key === key) {
         const recover = cached.nodes[1];
-        if (recover) recover.disabled = hasComposerContent();
+        if (recover?.dataset.queueRecover) recover.disabled = hasComposerContent();
+        const edit = recover?.querySelector?.("[data-queue-edit]");
+        if (edit) edit.disabled = hasComposerContent() || removing.has(item.id);
         nodes.push(...cached.nodes);
         return;
       }
@@ -94,25 +144,31 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
         recover.disabled = hasComposerContent();
         recover.addEventListener("click", function () {
           if (hasComposerContent()) return;
-          const request = state.pendingRequests.find(function (pending) { return pending.id === item.id; });
-          if (!request) return;
-          state.pendingRequests = state.pendingRequests.filter(function (request) { return request.id !== item.id; });
-          state.chatFeedback = "restored";
-          state.recoveredRequest = { id: request.id, execution: request.execution };
-          state.draft = request.text;
-          prompt.value = request.text;
-          state.attachments = request.attachments;
-          state.taskMode = "direct";
-          state.businessMode = "normal";
-          state.model = request.execution.model;
-          state.agentModels = request.execution.agentModels || {};
-          state.reasoning = request.execution.reasoningEffort;
-          state.fastMode = request.execution.fast;
-          renderAll();
-          resizePrompt();
-          persist();
+          restoreToComposer(item.id);
         });
         rowNodes.push(recover);
+      } else if (item.hostAcknowledged) {
+        // Still waiting in the host queue: it can be withdrawn, or withdrawn back into the composer to edit.
+        const actions = document.createElement("div");
+        actions.className = "pending-queue-actions";
+        actions.setAttribute("role", "group");
+        actions.setAttribute("aria-label", t("queue.item.actions", item.text.slice(0, 40)));
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.dataset.queueEdit = item.id;
+        edit.textContent = t("queue.edit");
+        edit.setAttribute("aria-label", t("queue.edit.named", item.text.slice(0, 40)));
+        edit.disabled = hasComposerContent() || removing.has(item.id);
+        edit.addEventListener("click", function () { withdraw(item.id, true); });
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.dataset.queueRemove = item.id;
+        remove.textContent = t("queue.remove");
+        remove.setAttribute("aria-label", t("queue.remove.named", item.text.slice(0, 40)));
+        remove.disabled = removing.has(item.id);
+        remove.addEventListener("click", function () { withdraw(item.id, false); });
+        actions.append(edit, remove);
+        rowNodes.push(actions);
       }
       pendingQueueRows.set(item.id, { key, nodes: rowNodes });
       nodes.push(...rowNodes);
@@ -130,6 +186,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
   }
 
   return {
-    renderPendingQueue
+    renderPendingQueue,
+    handleRemoved
   };
 };

@@ -15,6 +15,11 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   // Optional Work profiles start from another role's settings until they have their own.
   const ROLE_FALLBACK = { workLight: "work", explore: "workLight", scribe: "workLight" };
   const DELEGATED_ROLES = ["work", "workLight", "verification", "explore", "scribe"];
+  // Same values as RESOLVER_DEFAULTS in core/config/agent-settings.ts: used only while no explicit Resolver model exists.
+  const RESOLVER_DEFAULTS = { codex: { model: "gpt-6-astra", reasoningEffort: "high" }, claude: { model: "claude-fable-5-1", reasoningEffort: "high" } };
+  function resolverDefault(expertModel) {
+    return expertModel ? RESOLVER_DEFAULTS[modelRoute(expertModel)] : undefined;
+  }
   function inheritedAgentValue(role, field) {
     for (let current = ROLE_FALLBACK[role]; current; current = ROLE_FALLBACK[current]) {
       const value = state.agentModels?.[current]?.[field];
@@ -24,6 +29,10 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   }
   function effectiveAgentValue(role, field) {
     const own = role === "main" ? (field === "model" ? state.model : field === "reasoningEffort" ? state.reasoning : state.fastMode) : state.agentModels?.[role]?.[field];
+    if (role === "resolver" && field !== "fast" && !own) {
+      const fallback = state.agentModels?.resolver?.model ? undefined : resolverDefault(state.agentModels?.work?.model || state.model);
+      return fallback?.[field] || "";
+    }
     if (field !== "fast") return own || "";
     const model = role === "main" ? state.model : state.agentModels?.[role]?.model || inheritedAgentValue(role, "model");
     return agentFastMode(role, model, own);
@@ -326,7 +335,13 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       ...Object.fromEntries(["explore", "scribe"].filter(role => values[role] || values.workLight || values.work).map(role => {
         const merged = {...(values.work || {}), ...(values.workLight || {}), ...(values[role] || {})};
         return [role, {...merged, fast: agentFastMode(role, merged.model, merged.fast)}];
-      }))
+      })),
+      // The set's explicit Resolver, or the provider default when the set has none.
+      ...(() => {
+        const own = values.resolver || {};
+        const merged = own.model ? own : { ...(resolverDefault((values.work || values.main)?.model) || {}), ...own };
+        return merged.model ? { resolver: { ...merged, fast: agentFastMode("resolver", merged.model, merged.fast) } } : {};
+      })()
     };
     state.agentSettingsScope = scope;
     state.agentSettingsSet = name;
@@ -360,7 +375,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       const column = document.createElement("span"); column.textContent = t(key); columns.append(column);
     }
     container.append(columns);
-    for (const role of ["main", "work", "workLight", "explore", "scribe", "verification"]) {
+    for (const role of ["main", "resolver", "work", "workLight", "explore", "scribe", "verification"]) {
       const row = document.createElement("div"); row.className = "agent-model-row";
       row.dataset.agentRole = role;
       row.setAttribute("role", "group");
@@ -368,7 +383,12 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       const heading = document.createElement("strong"); heading.textContent = t("ui.role." + role); heading.className = "agent-model-name"; heading.prepend(createAgentRoleIcon(role)); row.append(heading);
       for (const field of ["model", "reasoningEffort", "fast"]) {
         // Unset optional profiles show the value they inherit (Worker from Expert, Explorer/Scribe from Worker).
-        const inherited = name => { for (let r = role; r; r = ROLE_FALLBACK[r]) if (values?.[r]?.[name]) return values[r][name]; return ""; };
+        const inherited = name => {
+          for (let r = role; r; r = ROLE_FALLBACK[r]) if (values?.[r]?.[name]) return values[r][name];
+          // An unset Resolver shows the provider default it will use (explicit fields above always win).
+          if (role === "resolver" && !values?.resolver?.model) return resolverDefault((values?.work || values?.main)?.model)?.[name] || "";
+          return "";
+        };
         const selectedModel = inherited("model");
         const current = field === "fast" ? modelFastModeFromSettings(values, role, selectedModel, values?.[role]?.fast) : inherited(field);
         if (field === "fast" && (!selectedModel || modelRoute(selectedModel) !== "codex")) { row.append(createFastPlaceholder()); continue; }
@@ -510,7 +530,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       workLight: "M9 7V4h6v3M3 7h18v13H3V7Zm5 7h8",
       explore: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13Zm4.7 11.2L20 20",
       scribe: "M6 3h9l4 4v14H6V3Zm9 0v4h4M9 12h7m-7 4h5",
-      verification: "M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7l-9-4Zm-4 9 3 3 5-6"
+      verification: "M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7l-9-4Zm-4 9 3 3 5-6",
+      resolver: "M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.1-.6-.6-2.1 2.5-2.5Z"
     };
     return createModeIcon(paths[role] || paths.main, "agent-role-icon");
   }
@@ -572,7 +593,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       columns.append(column);
     }
     menu.append(columns);
-    const roles = state.role === "main" ? [["main", t("ui.role.main")], ["work", t("ui.role.work")], ["workLight", t("ui.role.workLight")], ["explore", t("ui.role.explore")], ["scribe", t("ui.role.scribe")], ["verification", t("ui.role.verification")]] : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
+    const roles = state.role === "main" ? [["main", t("ui.role.main")], ["resolver", t("ui.role.resolver")], ["work", t("ui.role.work")], ["workLight", t("ui.role.workLight")], ["explore", t("ui.role.explore")], ["scribe", t("ui.role.scribe")], ["verification", t("ui.role.verification")]] : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
     for (const [role, originalLabel] of roles) {
       const label = host.conductorUI?.roleLabel?.(role) || originalLabel;
       const row = document.createElement("div");

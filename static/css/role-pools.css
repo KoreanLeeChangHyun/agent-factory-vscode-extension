@@ -9,4 +9,36 @@
 .role-pools pre { overflow-x: auto; }
 .role-pools textarea { display: block; width: 100%; box-sizing: border-box; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border); }
 .role-pools :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-@media (max-width: 600px) { .role-pool-groups { grid-template-columns: 1fr; } }
+.performers h4 { font-size: 1em; margin: 6px 0 2px; }
+.performers p { margin: 2px 0; overflow-wrap: anywhere; }
+.performers summary span { color: var(--vscode-descriptionForeground); }
+.performers summary .performer-name { color: var(--vscode-foreground); }
+.performers .performer-wait, .performers .performer-unhired { font-style: italic; }
+.performer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0; }
+.performer-actions > p { flex-basis: 100%; }
+.performer-escalate { flex-basis: 100%; }
+.performers { max-height: none; }
+.performers-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.performers-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+.performers-toolbar input { min-width: 0; flex: 1 1 140px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); padding: 4px; }
+.performers-toolbar select { color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); padding: 4px; }
+.performers-meta, .performers-state { color: var(--vscode-descriptionForeground); }
+.performers-workspace { display: grid; grid-template-columns: minmax(220px, 2fr) minmax(0, 3fr); gap: 12px; align-items: start; }
+.performers-list { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; }
+.performer-row-button { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; text-align: start; padding: 6px 8px; color: inherit; background: transparent; border: 1px solid transparent; border-bottom-color: var(--vscode-panel-border); cursor: pointer; font: inherit; }
+.performer-row-button > span { overflow-wrap: anywhere; }
+.performer-row-button:hover { background: var(--vscode-list-hoverBackground); }
+.performer-row-button[aria-current="true"] { background: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground, inherit); }
+.performer-row-line { display: flex; gap: 8px; align-items: baseline; }
+.performer-status { white-space: nowrap; }
+.performer-row[data-status="decision"] .performer-status, .performer-row[data-status="failed"] .performer-status { color: var(--vscode-errorForeground); }
+.performers-detail { min-width: 0; }
+.performers-detail h3 { margin: 4px 0; }
+.performers-back { display: none; }
+@media (max-width: 600px) {
+  .role-pool-groups { grid-template-columns: 1fr; }
+  .performers-workspace { grid-template-columns: 1fr; }
+  .performers-workspace[data-view="list"] .performers-detail, .performers-workspace[data-view="detail"] .performers-list { display: none; }
+  .performers-workspace[data-view="detail"] .performers-back { display: inline-block; }
+}
+@media (prefers-reduced-motion: reduce) { .performer-row-button { transition: none; } }

@@ -11,8 +11,8 @@ import ts from "typescript";
 const root = new URL("../../", import.meta.url);
 const messagesPath = "src/protocol/messages.ts";
 const validatorPath = "src/protocol/validator.ts";
-const panelManagerPath = "src/infrastructure/vscode/chat-panel-manager.ts";
-const contractPanelPath = "src/infrastructure/vscode/contract-panel.ts";
+const panelManagerPath = "src/infrastructure/vscode/chat/chat-panel-manager.ts";
+const contractPanelPath = "src/infrastructure/vscode/windows/contract-panel.ts";
 
 /** The chat webview: chat.js and its feature modules. Its requests go through parseClientMessage. */
 const isChatSource = path => path === "static/js/chat.js" || /^static\/js\/chat\/[^/]+\.js$/.test(path);
@@ -214,8 +214,10 @@ test("every chat request type is sent, validated, handled and declared under the
   const chatScripts = scripts.filter(isChatSource);
   const sendingScripts = scripts.filter(path => /\bpostMessage\b/.test(parse(path).text));
   // A new script that posts messages must be assigned to a channel before its types can be checked.
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, contractSource, centerSource, "static/js/role-pools.js", archifySource]), []);
-  const sent = unique([...chatScripts, centerSource].flatMap(sentTypes));
+  // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
+  // domain-center.js posts control-center messages, checked with the center's own types.
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, contractSource, centerSource, "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", archifySource]), []);
+  const sent = unique([...chatScripts, centerSource, "static/js/domain-center.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");
 

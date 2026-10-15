@@ -12,8 +12,8 @@ async function writeLoop(agentsRoot, agent, loop, state) {
 }
 
 test("request views and restored task history preserve A/A-1/A-2 and separate an identical B", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
-  const { requestFields } = await importTypeScript("src/infrastructure/agent-factory/request-presentation.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { requestFields } = await importTypeScript("src/infrastructure/agent-factory/runtime/request-presentation.ts");
   const root = await mkdtemp(join(tmpdir(), "af-request-view-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents");
   const original = "# Goal\n설정 복원\n# Scope\n원래 범위 유지\n# Done\n재시작 검사 통과\n# Constraints\n권한 확대 금지\n";
@@ -52,7 +52,7 @@ test("request views and restored task history preserve A/A-1/A-2 and separate an
 });
 
 test("project task history reads every conversation's briefs without driving loops", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-project-tasks-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents");
@@ -95,7 +95,7 @@ test("project task protocol carries only the request type", async () => {
 
 
 test("control center projects accepted allocation, bound receipt and observed usage without driving work", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-center-")); t.after(() => rm(root, {recursive:true, force:true}));
   const agentsRoot = join(root, "agents");
   const allocation = {schemaVersion:1, unitReason:"One shared owner", profile:{id:"work",reason:"Integration"}, session:{strategy:"reuse",reason:"Same task"}, readScope:["src/"], writeScopeReason:"src/main.ts", parallelCandidate:false, inputs:[{source:"message-exact",revision:"revision-1",capturedAt:"2026-10-07T20:00:00Z",confirmed:true}], dependencies:[{taskId:"prior",source:"prior receipt",revision:"r1",capturedAt:"2026-10-07T20:00:00Z",confirmed:true}], sharedResources:[{resource:"src/main.ts",ownerTaskId:"self",confirmed:true,evidence:"Main handoff"}], secret:"DO_NOT_PROJECT"};
@@ -118,10 +118,10 @@ test("control center projects accepted allocation, bound receipt and observed us
   assert.equal(task.workAgentId,"worker");
   assert.equal(run.result.summary,"Implemented actual runtime connection.");
   // The summary is the first prose line; a bare heading such as "Summary" is used only when nothing else exists.
-  const {resultSummaryLine}=await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const {resultSummaryLine}=await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   // Outcome line: a stated value/count/remaining problem wins over narration; boilerplate and long commands are dropped;
   // nothing is added. Without a stated outcome it is undefined so the list falls back to the first sentence.
-  const {resultHighlight}=await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const {resultHighlight}=await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   assert.equal(resultHighlight("작업 B의 계산 명령을 실행했습니다. 표준 출력은 `55`, 종료 코드는 `0`입니다. 교훈 조회 결과 기록은 없었습니다. 별도 Verification은 요청되지 않았습니다."),"표준 출력은 55, 종료 코드는 0입니다.");
   assert.equal(resultHighlight("작업 A의 `python3 -c 'print(sum(range(1, 6)))'` 실행 결과는 stdout `15`, 종료 코드 `0`입니다. 기존 작업트리 변경은 보존했습니다."),"작업 A의 실행 결과는 stdout 15, 종료 코드 0입니다.");
   assert.equal(resultHighlight("48개 고유 사례를 각각 3회 실행하여 본시험 144회가 모두 통과했습니다. 수행 시간은 약 16분입니다."),"48개 고유 사례를 각각 3회 실행하여 본시험 144회가 모두 통과했습니다.");
@@ -153,7 +153,7 @@ test("control center projects accepted allocation, bound receipt and observed us
 
 
 test("worker projection distinguishes assigned missing runs, missing results, result read errors and scoped integration", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-worker-projection-")); t.after(() => rm(root, {recursive:true,force:true}));
   const agentsRoot = join(root,"agents"), runDir = join(agentsRoot,"worker","runs","run-result");
   await mkdir(runDir,{recursive:true});
@@ -186,7 +186,7 @@ test("worker projection distinguishes assigned missing runs, missing results, re
 });
 
 test("control center projects the recorded allocation domain and leaves missing or invalid domains unclassified", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-domain-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents");
   const allocation = domain => ({ schemaVersion: 1, unitReason: "u", writeScopeReason: "w", parallelCandidate: false, profile: { id: "work", reason: "r" },
@@ -206,7 +206,7 @@ test("control center projects the recorded allocation domain and leaves missing 
 });
 
 test("team records are read through loop.py pages with one revision; a changed revision restarts and an older plugin is unsupported", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-team-")); t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
   client.location = async () => ({ home: join(root, "home"), projectId: "project-test", agentsRoot: join(root, "agents") });
@@ -254,7 +254,7 @@ test("team records are read through loop.py pages with one revision; a changed r
 });
 
 test("project domains are read and edited through the plugin's domains.py as the Human, with errors kept", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-domains-")); t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
   client.location = async () => ({ home: join(root, "home"), projectId: "project-test", agentsRoot: join(root, "agents") });
@@ -304,7 +304,7 @@ test("domain edits are validated before they reach the host", async () => {
 });
 
 test("worker commands bind the exact running loop or start a same-session task; stop and removal check the worker", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-worker-control-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), log = join(root, "calls.jsonl");
   const parent = join(agentsRoot, "main-a", "runs", "run-parent", "state.json");
@@ -393,7 +393,7 @@ test("worker control messages are validated before reaching the host", async () 
 });
 
 test("a rework revises the same accepted task with only the delta and never steers another running task", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-worker-rework-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), log = join(root, "calls.jsonl");
   const loop = (status, workflowId, taskId, model, createdAt) => ({ status, createdAt, latestWorkRunId: "run-" + taskId,
@@ -431,7 +431,7 @@ test("a rework revises the same accepted task with only the delta and never stee
 });
 
 test("provider handoff runs loop.py handoff as the Human for an unfinished loop; supervision is a dry run with display fields only", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-worker-handoff-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), log = join(root, "calls.jsonl");
   const loop = (status, extra = {}) => ({ status, createdAt: "2026-10-10T00:00:00Z", latestWorkRunId: "run-a", execution: { taskBinding: { workflowId: "flow-a", taskId: "task-a" } },

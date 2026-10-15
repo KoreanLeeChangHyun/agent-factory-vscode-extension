@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { claudeExecutable, codexExecutable, runtimeEnvironment } from "../agent-factory/process-environment";
+import { claudeExecutable, codexExecutable, runtimeEnvironment } from "../agent-factory/providers/process-environment";
 
 /** Decode only the reply string, leaving incomplete escapes for the next chunk. */
 export function partialBotReply(json: string): string {

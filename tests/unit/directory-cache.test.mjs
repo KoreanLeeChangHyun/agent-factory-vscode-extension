@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importTypeScript } from '../support/import-typescript.mjs';
-const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/agent-client.ts');
+const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'af-directory-cache-'));
   const client = new AgentFactoryClient('/unused', root);
@@ -58,7 +58,7 @@ test('directory cache tracks refresh, additions, deletions and total entry evict
 
 // Cache lifecycle uses injected notifications; the runtime adapter suite covers
 // filesystem changes and fresh inspection when OS watches are unavailable.
-const { ObservedRunCache } = await importTypeScript('src/infrastructure/agent-factory/observed-run-cache.ts');
+const { ObservedRunCache } = await importTypeScript('src/infrastructure/agent-factory/runtime/observed-run-cache.ts');
 function cacheFixture(t, now = Date.now, lifetime = 10000, limit = 128) {
   const watchers = new Set();
   const cache = new ObservedRunCache(now, lifetime, limit, (path, notify) => {

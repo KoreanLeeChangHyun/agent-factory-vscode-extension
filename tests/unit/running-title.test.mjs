@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 
 const output = await build({
-  entryPoints: [new URL("../../src/infrastructure/vscode/running-title.ts", import.meta.url).pathname],
+  entryPoints: [new URL("../../src/infrastructure/vscode/chat/running-title.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs"
 });
 

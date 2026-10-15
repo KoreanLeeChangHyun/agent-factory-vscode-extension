@@ -178,6 +178,9 @@ async function checkMaestro(page) {
     return;
   }
   assert.equal(await page.locator('#maestro-refresh').getAttribute('aria-label'),'Refresh');
+  // Human request 2026-10-13: Domains is the first view; the per-performer Workers view stays one tab away.
+  assert.equal(await page.locator('#domain-center-view').getAttribute('aria-selected'),'true');
+  await page.locator('#maestro-workers-view').click();
   assert.equal(await page.locator('#maestro-workers-view').getAttribute('aria-selected'),'true');
   // The center shares Main's surface and accent: same computed colours under the same theme variables.
   const mainSurface=await chatPage.evaluate(()=>getComputedStyle(document.documentElement).backgroundColor);

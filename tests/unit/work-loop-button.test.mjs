@@ -234,8 +234,8 @@ test("ordinary submission ignores stale Goal selection and native Goal updates",
 
 test("host derives the objective from chat text and rejects blank goals before dispatch", async () => {
   const { transform } = await import("esbuild");
-  const hostSource = await readFile(new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url), "utf8");
-  const method = hostSource.slice(hostSource.indexOf("  private async sendChat("), hostSource.indexOf("  private async mutateImages("));
+  const hostSource = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+  const method = hostSource.slice(hostSource.indexOf("  private async sendChat("), hostSource.indexOf("  private statusItemsWrite:"));
   const { code } = await transform(method.replace("private async sendChat(", "async function sendChat("), { loader: "ts" });
   const sendChat = runInNewContext(code + "\nsendChat;", { taskExecution: () => ({}) });
   const calls = [];

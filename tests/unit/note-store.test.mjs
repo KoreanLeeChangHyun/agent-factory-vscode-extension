@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
-const { NoteStore } = await importTypeScript('src/infrastructure/vscode/note-store.ts');
+const { NoteStore } = await importTypeScript('src/infrastructure/vscode/settings/note-store.ts');
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
 function storage() {
   const data = new Map();

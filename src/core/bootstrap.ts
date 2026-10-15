@@ -1,10 +1,10 @@
 import * as vscode from "vscode";
-import { AgentSidebar } from "../infrastructure/vscode/agent-sidebar";
+import { AgentSidebar } from "../infrastructure/vscode/windows/agent-sidebar";
 import { createContainer } from "./container";
-import { ChatPanelSerializer } from "../infrastructure/vscode/chat-panel-serializer";
-import { LoadingAnimationGallery } from "../infrastructure/vscode/loading-animation-gallery";
-import { ArchifyEditor } from "../infrastructure/vscode/archify-editor";
-import { CONTROL_CENTER_VIEW_TYPE } from "../infrastructure/vscode/control-center-window";
+import { ChatPanelSerializer } from "../infrastructure/vscode/chat/chat-panel-serializer";
+import { LoadingAnimationGallery } from "../infrastructure/vscode/windows/loading-animation-gallery";
+import { ArchifyEditor } from "../infrastructure/vscode/windows/archify-editor";
+import { CONTROL_CENTER_VIEW_TYPE } from "../infrastructure/vscode/windows/control-center-window";
 
 export function bootstrap(context: vscode.ExtensionContext): void {
   const container = createContainer(context);

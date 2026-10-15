@@ -123,7 +123,7 @@ test("the decision view offers exactly continue and stop and both sides add the 
   assert.match(view, /type: "workflow\.decision", workAgentId: flow\.workAgentId, loopId: flow\.loopId, decision \}/);
   assert.doesNotMatch(view, /skip|finish/i, "accepting a failed Verification stays an explicit runtime command");
   assert.match(script, /const decision = live && flow\.pause && state\.role === "main";/, "only a live Main panel offers the decision");
-  const client = await readFile(new URL("../../src/infrastructure/agent-factory/agent-client.ts", import.meta.url), "utf8");
+  const client = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runtime-types.ts", import.meta.url), "utf8");
   assert.equal(script.match(/const REVISION_LIMIT_EXTENSION = (\d+);/)[1], "3");
   assert.equal(client.match(/export const REVISION_LIMIT_EXTENSION = (\d+);/)[1], "3");
   const localization = await readFile(new URL("../../static/js/localization.js", import.meta.url), "utf8");

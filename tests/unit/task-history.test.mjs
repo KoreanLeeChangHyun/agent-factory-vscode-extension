@@ -19,7 +19,7 @@ test("task delete protocol accepts only the exact task and optional project owne
 });
 
 test("runtime deletion invokes exact storage API and invalidates historical reads after acknowledgement", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/project");
   let stored = [{ id: "flow-one" }];
   client.readProjectTasks = async () => stored;
@@ -40,7 +40,7 @@ test("runtime deletion invokes exact storage API and invalidates historical read
 });
 
 test("runtime deletion rejects failure and mismatched acknowledgements without clearing stored history", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/project");
   client.readProjectTasks = async () => [{ id: "flow-one" }];
   const cached = await client.listProjectTasks();
@@ -53,7 +53,7 @@ test("runtime deletion rejects failure and mismatched acknowledgements without c
 });
 
 test("real Host client deletes runtime files and fresh clients cannot restore them", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const base = await mkdtemp(join(tmpdir(), "af-history-delete-"));
   t.after(() => rm(base, { recursive: true, force: true }));
   const project = join(base, "project"), home = join(base, "home");

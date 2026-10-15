@@ -24,7 +24,7 @@ async function fixture() {
     build.onResolve({filter:/^vscode$/},()=>({path:'vscode',namespace:'fixture'}));
     build.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'module.exports=globalThis.'+fixtureKey,loader:'js'}));
   }}]});
-  return {store:await load('src/infrastructure/vscode/agent-settings-store.ts'),Storage:(await load('src/infrastructure/vscode/agent-set-storage.ts')).AgentSetStorage,values,writes,config,global:memory(),workspace:memory(),vscode:globalThis[fixtureKey]};
+  return {store:await load('src/infrastructure/vscode/settings/agent-settings-store.ts'),Storage:(await load('src/infrastructure/vscode/settings/agent-set-storage.ts')).AgentSetStorage,values,writes,config,global:memory(),workspace:memory(),vscode:globalThis[fixtureKey]};
 }
 
 function persistent(t, f, file = path.join(os.tmpdir(), `agent-sets-test-${randomUUID()}.json`)) {
@@ -115,7 +115,7 @@ test('deleting an in-use custom set clears every project reference and preserves
     restarted.vscode.workspace.workspaceFolders=[{uri:{fsPath:project}}];
     await restarted.store.initializeAgentDefaults(restarted.global,providers,restarted.workspace,()=>{throw Error('must not reselect');});
     assert.equal(snapshot(restarted).defaultSetId,undefined);
-    assert.deepEqual(snapshot(restarted).project,{main:{},work:{},workLight:{},verification:{},explore:{},scribe:{}});
+    assert.deepEqual(snapshot(restarted).project,{main:{},work:{},workLight:{},verification:{},explore:{},scribe:{},resolver:{}});
     assert.ok(!snapshot(restarted).presets.some(set=>set.id===first.id));
   }
   restarted.vscode.workspace.workspaceFolders=[{uri:{fsPath:'/second'}}];
@@ -357,7 +357,7 @@ test('shared store serializes separate process writers and recovers an exited ow
   const {build}=await import('esbuild');
   const f=await fixture();const storage=persistent(t,f);
   await storage.transaction(()=>storage.write({count:0}));
-  const source=(await build({entryPoints:['src/infrastructure/vscode/agent-set-storage.ts'],bundle:true,format:'esm',platform:'node',write:false})).outputFiles[0].text;
+  const source=(await build({entryPoints:['src/infrastructure/vscode/settings/agent-set-storage.ts'],bundle:true,format:'esm',platform:'node',write:false})).outputFiles[0].text;
   const moduleUrl='data:text/javascript;base64,'+Buffer.from(source).toString('base64');
   const script=`const {AgentSetStorage}=await import(${JSON.stringify(moduleUrl)});const s=new AgentSetStorage(${JSON.stringify(storage.file)});for(let i=0;i<12;i++)await s.transaction(async()=>{const v=s.read();await new Promise(r=>setTimeout(r,2));await s.write({count:v.count+1});});`;
   const execute=()=>new Promise((resolve,reject)=>{

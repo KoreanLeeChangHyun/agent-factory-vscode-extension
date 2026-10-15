@@ -4,7 +4,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const { readMarkdownImage } = await importTypeScript('src/infrastructure/vscode/markdown-image.ts');
+const { readMarkdownImage } = await importTypeScript('src/infrastructure/vscode/chat/markdown-image.ts');
 test('local Markdown images resolve while outside files and invalid content are rejected', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'af-markdown-'));
   try {

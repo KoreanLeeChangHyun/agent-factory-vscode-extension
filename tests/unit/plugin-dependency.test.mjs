@@ -21,8 +21,8 @@ const importActivation = createTypeScriptImporter({ plugins: [{
   }
 }] });
 
-const dependency = await importTypeScript("src/infrastructure/agent-factory/plugin-dependency.ts");
-const codexSetup = await importTypeScript("src/infrastructure/agent-factory/codex-plugin-setup.ts");
+const dependency = await importTypeScript("src/infrastructure/agent-factory/plugin/plugin-dependency.ts");
+const codexSetup = await importTypeScript("src/infrastructure/agent-factory/plugin/codex-plugin-setup.ts");
 
 test("Codex setup uses a matching local runtime without querying the remote plugin catalog", async () => {
   const calls = [];
@@ -99,7 +99,7 @@ test("production activation ignores an inherited development plugin root", async
 });
 
 test("development root and child environment require explicit development selection", async () => {
-  const { developmentPluginRoot, pluginRuntimeEnvironment } = await importTypeScript("src/infrastructure/agent-factory/development-plugin.ts");
+  const { developmentPluginRoot, pluginRuntimeEnvironment } = await importTypeScript("src/infrastructure/agent-factory/plugin/development-plugin.ts");
   const inherited = { PATH: "/usr/bin", AGENT_FACTORY_DEV_PLUGIN_ROOT: "/local/plugin" };
   assert.equal(developmentPluginRoot(false, inherited), undefined);
   assert.equal(developmentPluginRoot(true, inherited), "/local/plugin");
@@ -111,7 +111,7 @@ test("development root and child environment require explicit development select
 });
 
 test("runtimeExecPath applies only in the development host, for activation and the chat connection alike", async t => {
-  const { runtimeExecOverride } = await importTypeScript("src/infrastructure/agent-factory/development-plugin.ts");
+  const { runtimeExecOverride } = await importTypeScript("src/infrastructure/agent-factory/plugin/development-plugin.ts");
   assert.equal(runtimeExecOverride(false, undefined, "/custom/exec.py"), undefined, "normal windows use the installed plugin");
   assert.equal(runtimeExecOverride(true, undefined, " /custom/exec.py "), "/custom/exec.py");
   assert.equal(runtimeExecOverride(true, undefined, "  "), undefined);

@@ -59,7 +59,7 @@ test("local and SSH file/folder references preserve literal metadata", async fun
 
 test("Host prepares local and SSH Explorer selections using workspace filesystem metadata", async function () {
   const require = createRequire(import.meta.url);
-  const output = await build({ entryPoints: [new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url).pathname],
+  const output = await build({ entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-attachments.ts", import.meta.url).pathname],
     bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"] });
   const inspected = [];
   const vscode = {
@@ -74,13 +74,12 @@ test("Host prepares local and SSH Explorer selections using workspace filesystem
   const module = { exports: {} };
   runInNewContext(output.outputFiles[0].text, { module, exports: module.exports, Buffer, URL, console, process,
     setTimeout, clearTimeout, global: { Date }, require: name => name === "vscode" ? vscode : require(name) });
-  const manager = Object.create(module.exports.ChatPanelManager.prototype);
   const messages = [];
-  manager.post = async (_panel, message) => messages.push(message);
+  const attachments = new module.exports.ChatAttachments({}, async (_panel, message) => messages.push(message));
   const managed = { panel: {}, state: { panelId: "explorer-test" }, imageAttachments: new Map() };
   for (const root of ["file:///home/test", "file:///C:/Users/test", "vscode-remote://ssh-remote+example/home/test"]) {
     const uris = [root + "/docs", root + "/docs/hello%20world.txt"];
-    await manager.addUriAttachments(managed, uris);
+    await attachments.addUriAttachments(managed, uris);
     const added = messages.at(-1);
     assert.equal(added.type, "attachments.add");
     assert.deepEqual(Array.from(added.attachments, item => ({ kind: item.kind, name: item.name, uri: item.uri })), [
@@ -99,7 +98,7 @@ test("runtime image construction rejects blob URLs and emits local paths", async
 
 test("preview rendering opens only host-owned attachment identifiers and drops blob persistence", async function () {
   const script = await readChatSource();
-  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url), "utf8");
+  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
   assert.match(script, /type: "attachment\.open", id: attachment\.id/);
   assert.match(script, /!item\.previewUri\?\.startsWith\("blob:"\)/);
   assert.match(script, /const \{ previewUri, pending, \.\.\.reference \} = attachment/);
@@ -107,13 +106,14 @@ test("preview rendering opens only host-owned attachment identifiers and drops b
   assert.match(script, /postMessage\(\{ type: "attachments\.restore", attachments: restoreImages \}\)/);
   assert.match(script, /function renderHistoryAttachments[\s\S]*type: "attachment\.open", id: attachment\.id/);
   assert.match(script, /const \{ previewUri, pending, \.\.\.persisted \} = attachment/);
-  assert.match(panel, /executeCommand\("vscode\.open", uri\)/);
-  assert.match(panel, /O_NOFOLLOW/);
+  const attachments = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-attachments.ts", import.meta.url), "utf8");
+  assert.match(attachments, /executeCommand\("vscode\.open", uri\)/);
+  assert.match(attachments, /O_NOFOLLOW/);
   assert.match(panel, /localResourceRoots: uniqueUris/);
 });
 
 test("sent image history retains host files while releasing only the composer budget", async function () {
-  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url), "utf8");
+  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
   const webview = await readChatSource();
   assert.match(panel, /finally\(\(\) => \{[\s\S]*managed\.imageAttachments\.delete\(item\.id\)/);
   assert.doesNotMatch(panel, /finally\(\(\) => Promise\.all\(attachments[\s\S]*removeImageAttachment/);
@@ -126,14 +126,14 @@ test("image staging accepts counts and sizes above the former ceilings", async f
   assert.equal(canStageImage(8, 20 * 1024 * 1024, 1), true);
   assert.equal(canStageImage(100, 0, 1), true);
   assert.equal(canStageImage(0, 20 * 1024 * 1024, 11 * 1024 * 1024), true);
-  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url), "utf8");
+  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-attachments.ts", import.meta.url), "utf8");
   assert.match(panel, /let imageCount = managed\.imageAttachments\.size/);
   assert.match(panel, /if \(!canStageImage\(imageCount, imageBytes, content\.byteLength\)\)/);
   assert.match(panel, /createdImageIds\.map\(id => this\.removeImageAttachment/);
 });
 
 test("runtime adapter uses a versioned file contract for both submit and send", async function () {
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/agent-client.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/agent-client.ts", import.meta.url), "utf8");
   assert.match(source, /schemaVersion: "0\.1\.0", kind: "agent-input"/);
   assert.match(source, /this\.inputCommand\(\[\s*"submit"/);
   assert.match(source, /this\.inputCommand\(\[\s*"send"/);
@@ -142,7 +142,7 @@ test("runtime adapter uses a versioned file contract for both submit and send", 
 });
 
 test("runtime adapter refuses image metadata downgrade when plugin lacks image transport", async function () {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/unused/project");
   const flags = { model: false, reasoning: false, fast: false, goal: false };
   client.command = async (args) => {
@@ -155,7 +155,7 @@ test("runtime adapter refuses image metadata downgrade when plugin lacks image t
 });
 
 test("explicit provider image limitations are not diagnosed as an outdated plugin", async function () {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   for (const diagnostic of [undefined, "Antigravity CLI unavailable: missing executable"]) {
     const client = new AgentFactoryClient("/unused/exec.py", "/unused/project");
     const flags = { model: true, reasoning: true, fast: false, goal: true, images: false };

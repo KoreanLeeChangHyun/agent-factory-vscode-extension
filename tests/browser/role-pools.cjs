@@ -20,7 +20,7 @@ d=domains.create(r,'Engineering','human','browser fixture')['domainId']
 s=domains.subdomain(r,d,'Runtime','human','browser fixture',write_scope=[])['subdomain']['id']
 print(json.dumps({'domainId':d,'subdomainId':s}))`, project], { env, encoding: 'utf8' })); } catch(error) { fs.rmSync(project,{recursive:true,force:true}); fs.rmSync(home,{recursive:true,force:true}); throw error; }
   const { importTypeScript } = await import('../support/import-typescript.mjs');
-  const { ConductorQueueChannel } = await importTypeScript('src/infrastructure/agent-factory/conductor-queue-client.ts');
+  const { ConductorQueueChannel } = await importTypeScript('src/infrastructure/agent-factory/projects/conductor-queue-client.ts');
   const channel = new ConductorQueueChannel(async () => ({ executable: 'python3', args: [path.join(plugin, 'scripts/conductor_queue.py'), 'serve', '--project-root', project, '--conductor-delay', '0.02'], env }));
   const policy = { executor: 'fake', conductor: 'fake', employment: true, approvalPolicy: 'bypass', sandbox: 'read-only', reference: 'browser fixture', work: { model: 'fixture', provider: 'codex' } };
   const settings = { ...policy.work, sandbox: policy.sandbox, approvalPolicy: 'bypass' };

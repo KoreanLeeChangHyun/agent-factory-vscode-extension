@@ -1,0 +1,69 @@
+/** The per-panel chat state the panel manager and its domain collaborators share. */
+import type { AgentRuntimeClient } from "../../agent-factory/runtime/agent-client";
+import { type BotContext, LunaBot } from "../../codex/luna-bot";
+import type { ChatPanelState } from "../../../modules/chat/chat-state";
+import { ChatSessionController } from "../../../modules/chat/session-controller";
+import type { ClientMessage, HostMessage } from "../../../protocol/messages";
+import type { DeployTarget } from "../../github/deploy-workflows";
+import { RunningTitle } from "./running-title";
+import * as vscode from "vscode";
+
+export type RuntimeConnection =
+  | { readonly available: true; readonly client: AgentRuntimeClient; readonly projectRoot?: string }
+  | { readonly available: false; readonly diagnostic: string };
+
+export function modelProvider(model: string | undefined): "codex" | "claude" | "antigravity" | undefined {
+  if (!model) return undefined;
+  if (model.startsWith("antigravity/") || model.startsWith("gemini-")) return "antigravity";
+  return model.startsWith("claude-") ? "claude" : "codex";
+}
+
+export interface ManagedPanel {
+  composerReady?: boolean;
+  composerReferences?: string[];
+  notificationKeys?: Set<string>;
+  notificationRunId?: string;
+  initialPrompt?: string;
+  contractWorkflows?: readonly Record<string, unknown>[];
+  readonly panel: vscode.WebviewPanel;
+  state: ChatPanelState;
+  readonly subscriptions: vscode.Disposable[];
+  readonly imageAttachments: Map<string, number>;
+  imageMutation: Promise<void>;
+  convertedImages?: Map<string, string>;
+  imageConversions?: Map<string, { root: string; name: string; mediaType: string }>;
+  chatSendPreparation: Promise<void>;
+  pendingMessageIds?: Set<string>;
+  startedMessages?: Extract<HostMessage, { type: "chat.started" }>[];
+  controller?: ChatSessionController;
+  runtimeClient?: AgentRuntimeClient;
+  controllerInitialization?: Promise<void>;
+  queueResumeInFlight?: boolean;
+  sessionTransition?: Promise<void>;
+  worktree?: import("../../agent-factory/runtime/agent-client").ConversationWorktree;
+  deployTarget?: { readonly root: string; readonly target: DeployTarget };
+  deployPolling?: boolean;
+  disposed?: boolean;
+  executionModeExplicit?: boolean;
+  executionMode?: import("../../agent-factory/runtime/agent-client").ExecutionMode;
+  themeRevision?: number;
+  themeSignature?: string;
+  themeReady?: boolean;
+  themeTimer?: NodeJS.Timeout;
+  agentRefreshTimer?: NodeJS.Timeout;
+  lastAgentRefreshAt?: number;
+  agentRefreshInFlight?: boolean;
+  activeChildRuns?: readonly { readonly status: string }[];
+  backgroundContinuation?: boolean;
+  branchRefreshTimer?: NodeJS.Timeout;
+  branchRefreshStarted?: boolean;
+  runningTitle?: RunningTitle;
+  lunaBot?: LunaBot;
+  botContext?: BotContext;
+}
+
+/** Sends one host message to a chat panel; disposed panels are ignored by the owner. */
+export type PostMessage = (panel: vscode.WebviewPanel, message: HostMessage) => Promise<void>;
+
+/** A chat view request narrowed to the given message types. */
+export type ClientMessageOf<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;

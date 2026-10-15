@@ -6,8 +6,9 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { ConductorQueueChannel } = await importTypeScript("src/infrastructure/agent-factory/conductor-queue-client.ts");
+const { ConductorQueueChannel } = await importTypeScript("src/infrastructure/agent-factory/projects/conductor-queue-client.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
+const { conductorQueueIngress } = await importTypeScript("src/modules/chat/task-selection.ts");
 test("canonical question and area controls preserve exact identities and reject incomplete answers", () => {
   const message = { type: "conductor.control", action: "answer-question", requestId: "req-one", questionId: "question-one", expectedVersion: 2, text: "table" };
   assert.deepEqual(parseClientMessage(message), message);
@@ -92,7 +93,7 @@ class Element {
   find(predicate) { if (predicate(this)) return this; for (const child of this.children) { const found = child.find(predicate); if (found) return found; } return undefined; }
 }
 
-async function webview() {
+async function webview(options = {}) {
   const source = await readFile(new URL("../../static/js/chat/conductor-queue.js", import.meta.url), "utf8");
   const body = new Element("body");
   const region = new Element("section");
@@ -112,7 +113,8 @@ async function webview() {
   let renders = 0;
   const queue = context.AgentFactoryChat.conductorQueue({
     state, vscode: { postMessage: message => posted.push(message) }, renderAll: () => { renders++; }, persist: () => {},
-    t: (key, ...values) => [key, ...values].join(":"), renderAssistant: (content, event) => { content.textContent = event.text; }
+    t: (key, ...values) => [key, ...values].join(":"), renderAssistant: (content, event) => { content.textContent = event.text; },
+    ...(options.draft ? { draft: options.draft } : {})
   });
   return { queue, state, posted, body, renders: () => renders };
 }
@@ -212,4 +214,46 @@ test("composer follow-ups preserve the selected request and reject malformed tar
   assert.deepEqual(parseClientMessage({ ...message, conductorTarget: { relation: "new" } }).conductorTarget, { relation: "new" });
   for (const target of [{ relation: "followup" }, { relation: "followup", requestId: "../escape" }, { relation: "new", requestId: "req-one" }])
     assert.equal(parseClientMessage({ ...message, conductorTarget: target }), undefined);
+});
+
+test("only plain conductor-mode messages enter the queue; direct, workflow and Goal messages keep the Main route", () => {
+  assert.equal(conductorQueueIngress({ taskMode: "orchestrate", goal: false }), true);
+  for (const execution of [{ taskMode: "direct", goal: false }, {}, { taskMode: "work", goal: false }, { taskMode: "plan-work-verification", goal: false },
+    { taskMode: "orchestrate", goal: true }]) assert.equal(conductorQueueIngress(execution), false, JSON.stringify(execution));
+});
+
+test("an explicit change of direction names the original request, its seen version and the new text", () => {
+  const revise = { type: "conductor.control", action: "revise", requestId: "req-1", expectedVersion: 4, text: "build B instead" };
+  assert.deepEqual(parseClientMessage(revise), revise);
+  for (const invalid of [{ ...revise, text: " " }, { ...revise, expectedVersion: undefined }, { ...revise, requestId: undefined, delegationId: "del-1" },
+    { ...revise, delegationId: "del-1" }]) assert.equal(parseClientMessage(invalid), undefined, JSON.stringify(invalid));
+});
+
+test("the board revises only with an explicit draft and shows delivered, revised and late-result states", async () => {
+  let text = "";
+  const explained = [];
+  const { queue, state, posted, body } = await webview({ draft: { read: () => text, clear: () => { text = ""; }, explain: value => explained.push(value) } });
+  queue.receive({ type: "conductor.state", enabled: true, role: "leader" });
+  const request = { id: "req-1", chatId: "panel-1", conductorId: "cond-1", title: "build", status: "delegated", version: 5, receivedAt: 1, revision: 2, output: "delivered" };
+  queue.receive({ type: "conductor.snapshot", snapshot: { cursor: 3, state: [{ key: "request:req-1", version: 3, payload: request },
+    { key: "request:req-child", version: 1, payload: { ...request, id: "req-child", parentId: "req-1", receivedAt: 2 } }],
+  chat: [entry(2, "chat", "chat:rev", 2, { role: "status", status: "revised", revision: 2, requestId: "req-1" }),
+    entry(3, "chat", "chat:late", 3, { role: "status", status: "completed", requestId: "req-1", delegationId: "del-old", title: "old",
+      admission: { current: false, reason: "stale-revision", revision: 1, currentRevision: 2 } })] } });
+  const board = body.find(node => node.id === "conductor-queue-board");
+  assert.match(board.text, /conductorQueue\.revision:2/);
+  assert.match(board.text, /conductorQueue\.output\.delivered/);
+  const revises = [];
+  board.find(node => { if (node.className?.includes("conductor-queue-revise")) revises.push(node); return false; });
+  assert.equal(revises.length, 1, "a decomposed part is never revised on its own");
+  revises[0].click();
+  assert.deepEqual(explained, ["conductorQueue.reviseEmpty"]);
+  assert.equal(posted.filter(message => message.action === "revise").length, 0);
+  text = "  build B instead ";
+  revises[0].click();
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { type: "conductor.control", action: "revise", requestId: "req-1", expectedVersion: 5, chatId: "panel-1", text: "build B instead" });
+  assert.equal(text, "");
+  const rendered = state.timeline.filter(item => item.type === "conductor").map(item => { const content = new Element("div"); queue.renderEntry(content, item); return content.text; });
+  assert.match(rendered[0], /conductorQueue\.revised:2/);
+  assert.match(rendered[1], /conductorQueue\.admission\.stale-revision/);
 });

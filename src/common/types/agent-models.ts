@@ -7,9 +7,12 @@ export interface AgentModelSetting {
 }
 /** Delegated roles with their own model settings; explore and scribe fall back to workLight. */
 export const DELEGATED_MODEL_ROLES = ["work", "workLight", "verification", "explore", "scribe"] as const;
-export type AgentModels = Partial<Record<typeof DELEGATED_MODEL_ROLES[number], AgentModelSetting>>;
+/** A chat also keeps its Resolver row (conductor-queue tier above Expert); Main's delegation guidance omits it. */
+export const CHAT_MODEL_ROLES = [...DELEGATED_MODEL_ROLES, "resolver"] as const;
+export type AgentModels = Partial<Record<typeof CHAT_MODEL_ROLES[number], AgentModelSetting>>;
 export type ModelFastModes = Readonly<Record<string, boolean>>;
-export type AgentFastModes = Partial<Record<"main" | typeof DELEGATED_MODEL_ROLES[number], ModelFastModes>>;
+/** Role-scoped Fast preferences of saved role sets; resolver is a set row only, not a delegated chat model. */
+export type AgentFastModes = Partial<Record<"main" | "resolver" | typeof DELEGATED_MODEL_ROLES[number], ModelFastModes>>;
 /** Work profile Main recorded at dispatch: `work` is Expert, `workLight` Worker, `explore` Explorer and `scribe` Scribe. */
 export type WorkProfile = "work" | "workLight" | "explore" | "scribe";
 
@@ -21,7 +24,7 @@ export function parseAgentModels(value: unknown): AgentModels | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const result: AgentModels = {};
   for (const [role, setting] of Object.entries(value)) {
-    if (!(DELEGATED_MODEL_ROLES as readonly string[]).includes(role)) return undefined;
+    if (!(CHAT_MODEL_ROLES as readonly string[]).includes(role)) return undefined;
     if (typeof setting !== "object" || setting === null || Array.isArray(setting)) return undefined;
     const fields = setting as Record<string, unknown>;
     if (Object.keys(fields).some(key => key !== "model" && key !== "reasoningEffort" && key !== "fast")) return undefined;
@@ -47,7 +50,7 @@ export function parseAgentFastModes(value: unknown): AgentFastModes | undefined 
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const result: AgentFastModes = {};
   for (const [role, modes] of Object.entries(value)) {
-    if (role !== "main" && !(DELEGATED_MODEL_ROLES as readonly string[]).includes(role)) return undefined;
+    if (role !== "main" && role !== "resolver" && !(DELEGATED_MODEL_ROLES as readonly string[]).includes(role)) return undefined;
     const parsed = parseModelFastModes(modes);
     if (!parsed) return undefined;
     result[role as keyof AgentFastModes] = parsed;

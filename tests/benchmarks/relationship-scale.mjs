@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {build} from 'esbuild';
-const built=await build({entryPoints:[new URL('../../src/infrastructure/agent-factory/agent-client.ts',import.meta.url).pathname],bundle:true,write:false,platform:'node',format:'esm'});
+const built=await build({entryPoints:[new URL('../../src/infrastructure/agent-factory/runtime/agent-client.ts',import.meta.url).pathname],bundle:true,write:false,platform:'node',format:'esm'});
 const {AgentFactoryClient}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const rows=[];
 for(const size of [500,1000]) {

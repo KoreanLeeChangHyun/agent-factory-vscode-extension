@@ -82,6 +82,7 @@
               </span>
             </div>
         </div><p id="input-feedback" class="input-feedback" role="alert" hidden></p>
+        <button id="continue-current-button" class="continue-current-toggle" type="button" aria-pressed="false" hidden><span data-i18n="ui.continue.current">Continue current request</span><svg class="toggle-icon" viewBox="0 0 28 18" aria-hidden="true" focusable="false"><rect x="1" y="1" width="26" height="16" rx="8"></rect><circle class="toggle-thumb" cx="9" cy="9" r="4"></circle></svg></button>
         <button id="pending-queue-toggle" class="pending-queue-toggle" type="button" aria-expanded="false" aria-controls="pending-message-queue" hidden>
           <span id="pending-queue-label">Queued 0</span>
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"></path></svg>
@@ -90,6 +91,7 @@
 
         </div>
         <div class="composer">
+          <div id="prompt-shortcut-menu" class="prompt-shortcut-menu" hidden></div>
           <div id="drop-overlay" class="drop-overlay" hidden>
             <strong data-i18n="ui.drop.files.or.folders.to.attach">Drop files or folders to attach</strong>
           </div>
@@ -490,6 +492,7 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/navigation.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/notes.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/pending-queue.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/prompt-shortcuts.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/providers.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/shortcuts.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/status-bar.js"></script>

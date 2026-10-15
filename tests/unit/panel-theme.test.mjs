@@ -6,7 +6,7 @@ import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const output = await build({
-  entryPoints: [new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url).pathname],
+  entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"],
   plugins: [{
     name: "theme-reader-boundary",
@@ -265,7 +265,7 @@ test("disposing cancels queued watcher refreshes and discards in-flight theme re
 test("client.ready sends host.initialize and starts refreshes when a preparation step fails", async t => {
   const host = await fixture(t, async () => { throw new Error("Runtime lookup failed"); });
   host.deferRead(async () => { throw new Error("Theme read failed"); });
-  host.manager.sendModelList = async () => { throw new Error("Model list failed"); };
+  host.manager.providers.sendModelList = async () => { throw new Error("Model list failed"); };
   const managed = host.manager.panels.values().next().value;
   await host.ready();
   const initialize = host.messages.find(message => message.type === "host.initialize");
@@ -339,7 +339,7 @@ test("deploy status polling retries transient failures and stops on persistent o
       return { ...run, ...outcome };
     });
     let done = false;
-    const deploy = host.manager.runDeploy(managed, 1, {}).then(() => { done = true; });
+    const deploy = host.manager.deploy.runDeploy(managed, 1, {}).then(() => { done = true; });
     await flush();
     while (!done) await host.fireTimers(10_000);
     await deploy;

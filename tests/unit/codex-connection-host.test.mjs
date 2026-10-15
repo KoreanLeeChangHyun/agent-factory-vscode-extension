@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { importTypeScript } from '../support/import-typescript.mjs';
 
 test('connection host coalesces starts, preserves caller environment, and closes with owner', async () => {
-  const api = await importTypeScript('src/infrastructure/agent-factory/codex-connection-host.ts');
+  const api = await importTypeScript('src/infrastructure/agent-factory/runtime/codex-connection-host.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-pool-host-'));
   const transport = join(root, 'runtime/adapters/codex');
   const stopped = join(root, 'stopped');

@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { ensureAgentFactoryClaudePlugin } = await importTypeScript("src/infrastructure/agent-factory/claude-plugin-dependency.ts");
-const { locateAgentFactoryExec } = await importTypeScript("src/infrastructure/agent-factory/plugin-locator.ts");
+const { ensureAgentFactoryClaudePlugin } = await importTypeScript("src/infrastructure/agent-factory/plugin/claude-plugin-dependency.ts");
+const { locateAgentFactoryExec } = await importTypeScript("src/infrastructure/agent-factory/plugin/plugin-locator.ts");
 
 function fakeClaude({ installed, marketplaces = [], available = "1.0.17", omitAvailable = false }) {
   const calls = [];

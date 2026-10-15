@@ -8,7 +8,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
 const { normalizeGeneralSettings, shouldNotify } = await importTypeScript('src/common/types/general-settings.ts');
 const require = createRequire(import.meta.url);
-const output = await build({ entryPoints: ['src/infrastructure/vscode/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
+const output = await build({ entryPoints: ['src/infrastructure/vscode/chat/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
 function fixture(initial = {}) {
   const notices = [], global = new Map(Object.entries(initial)), workspace = new Map();
   const vscode = { window: { state: { focused: true }, showInformationMessage: (...args) => { notices.push(args); return new Promise(() => {}); }, showErrorMessage: (...args) => { notices.push(args); return new Promise(() => {}); } }, workspace: {} };
@@ -105,7 +105,7 @@ test('controller status and decision callbacks deliver the corresponding notific
   const f = fixture();
   f.manager.connectRuntime = async () => ({ available: true, client: {} });
   f.manager.scheduleAgentList = () => {};
-  f.manager.broadcastCompanion = () => {};
+  f.manager.bots.broadcastCompanion = () => {};
   await f.manager.createController(f.managed);
   const controller = f.managed.controller;
   controller.currentRunId = 'run-live';

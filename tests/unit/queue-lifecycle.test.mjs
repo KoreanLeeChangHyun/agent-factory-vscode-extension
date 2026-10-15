@@ -953,3 +953,36 @@ test('Maestro selection preserves originals and separates normal queued inputs w
   assert.equal(accepted[1].businessMode, 'normal');
   assert.equal(controller.queueLength, 0);
 });
+
+test('a waiting queued message can be withdrawn before dispatch without touching the running run', async () => {
+  // Human request 2026-10-13 (chat UX): queued input can be removed or edited before it runs.
+  const terminal = deferred(), sent = [], queueSizes = [];
+  const controller = new ChatSessionController(runtime({
+    async send(agentId, text) { sent.push(text); return { agentId, runId: text.split('\n')[0] }; },
+    async status(_agentId, runId) { if (runId === 'first') await terminal.promise; return { status: 'completed' }; }
+  }), events({ onQueueChanged: size => queueSizes.push(size) }), 'main-existing', { pollIntervalMs: 0 });
+  const first = controller.send('first', [], { messageId: 'm1' });
+  await tick();
+  const second = controller.send('second', [], { messageId: 'm2' });
+  const third = controller.send('third', [], { messageId: 'm3' });
+  assert.equal(controller.queueLength, 2);
+  assert.equal(controller.removeQueued('m2'), true);
+  assert.equal(controller.removeQueued('m2'), false, 'a message is withdrawn once');
+  assert.equal(controller.removeQueued('m1'), false, 'the running message is not in the queue');
+  assert.equal(controller.queueLength, 1);
+  await second; // The withdrawn send settles instead of hanging.
+  terminal.resolve();
+  await Promise.all([first, third]);
+  assert.deepEqual(sent.map(text => text.split('\n')[0]), ['first', 'third']);
+  assert.ok(!sent.some(text => text.includes('second')));
+  assert.equal(controller.queueLength, 0);
+  assert.ok(queueSizes.includes(1));
+});
+
+test('queue.remove is validated before it reaches the host', async () => {
+  const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
+  assert.deepEqual(parseClientMessage({ type: 'queue.remove', id: 'm1', restore: true }), { type: 'queue.remove', id: 'm1', restore: true });
+  assert.deepEqual(parseClientMessage({ type: 'queue.remove', id: 'm1', extra: 1 }), { type: 'queue.remove', id: 'm1' });
+  assert.equal(parseClientMessage({ type: 'queue.remove', id: '' }), undefined);
+  assert.equal(parseClientMessage({ type: 'queue.remove', id: 'm1', restore: 'yes' }), undefined);
+});

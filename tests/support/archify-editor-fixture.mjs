@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 
 const require = createRequire(import.meta.url);
-const bundled = await build({entryPoints:['src/infrastructure/vscode/archify-editor.ts'], bundle:true,
+const bundled = await build({entryPoints:['src/infrastructure/vscode/windows/archify-editor.ts'], bundle:true,
   write:false, platform:'node', format:'cjs', target:'node18', external:['vscode'], define:{__AF_RELEASE__:'false'}});
 
 export function fixture(renderer, options = {}) {

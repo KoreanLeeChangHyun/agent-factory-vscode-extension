@@ -1,0 +1,166 @@
+/** Run, session and workflow records exchanged with the Agent Factory runtime. */
+import type { AccountLimits, NativeGoal, TaskMode } from "../../../common/types/agent-runtime";
+import type { ActivityDetails as ProtocolActivityDetails, ActivityKind } from "../../../protocol/messages";
+import type { WorkProfile } from "../../../common/types/agent-models";
+
+/** Activity details inside a RunUpdate, whose own `kind` is the update discriminant. */
+export type ActivityDetails = Omit<ProtocolActivityDetails, "kind"> & { readonly activityKind?: ActivityKind };
+
+export interface ContextUsage {
+  readonly usedTokens: number;
+  readonly contextWindowTokens: number;
+  readonly weeklyUsedPercent?: number;
+  readonly fiveHourUsedPercent?: number;
+  /** Unix seconds when each account window next refills, as reported by the provider. */
+  readonly weeklyResetsAt?: number;
+  readonly fiveHourResetsAt?: number;
+}
+
+export interface ContextUsageSnapshot {
+  readonly checkedAt: number;
+  readonly limitsSignature?: string;
+  readonly rolloutPath?: string;
+  readonly signature?: string;
+  readonly nextLookupAt?: number;
+  readonly usage?: ContextUsage;
+}
+
+export interface RunAcceptance {
+  readonly preparationGuidance?: string;
+  readonly agentId: string;
+  readonly runId: string;
+}
+
+export interface RuntimeImageInput {
+  readonly path: string;
+  readonly mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+}
+
+export interface RunStatus {
+  readonly taskMode?: TaskMode;
+  readonly error?: { readonly code: string; readonly message: string };
+  readonly goalError?: string;
+  readonly status: string;
+}
+
+export interface RunResult extends RunStatus {
+  readonly decisionKind?: "approval" | "clarification";
+  readonly text: string;
+}
+
+export interface RunUpdates {
+  readonly cursor: number;
+  readonly updates: readonly RunUpdate[];
+}
+
+/** Last inference observation for opt-in experiments; never cumulative billing usage. */
+export interface ContextObservation {
+  readonly usedTokens: number | null;
+  readonly contextWindowTokens: number | null;
+  readonly observedAt: string | null;
+  readonly sessionId: string | null;
+  readonly turnId: string | null;
+  readonly source: string | null;
+  readonly estimated: boolean;
+  readonly providerVersion: string | null;
+}
+
+export interface HandoffStatus {
+  readonly state: null | {
+    readonly owner: "A" | "B";
+    readonly epoch: number;
+    readonly preparation: null | { readonly status: string; readonly slot: "A" | "B" };
+  };
+  readonly preparationSnapshot: Record<string, unknown> | null;
+}
+
+export type RunUpdate =
+  | { readonly kind: "contextObservation"; readonly observation: ContextObservation }
+  | { readonly kind: "interviewQuestion"; readonly question: import("../../../common/types/business-mode").InterviewQuestion }
+  | { readonly kind: "commentary"; readonly text: string }
+  /** Live preview of text still being generated; the complete commentary or final result supersedes it. */
+  | { readonly kind: "delta"; readonly stream: "commentary" | "final"; readonly id: string; readonly text: string }
+  | { readonly kind: "status"; readonly text: string }
+  | { readonly kind: "goal"; readonly goal: NativeGoal | null; readonly error?: string }
+  | {
+      readonly kind: "usage";
+      readonly usedTokens: number;
+      readonly contextWindowTokens: number;
+      readonly weeklyUsedPercent?: number;
+      readonly fiveHourUsedPercent?: number;
+      readonly weeklyResetsAt?: number;
+      readonly fiveHourResetsAt?: number;
+    }
+  | { readonly kind: "accountLimits"; readonly limits: AccountLimits }
+  | ({
+      readonly kind: "activity";
+      readonly id: string;
+      readonly category: "command" | "file" | "tool";
+      readonly phase: "started" | "completed" | "failed";
+      readonly text: string;
+      readonly title?: string;
+      readonly diff?: string;
+      readonly output?: string;
+    } & ActivityDetails);
+
+export interface MainAgentSession {
+  readonly agentId: string;
+  readonly sessionId?: string;
+  readonly conversationId?: string;
+  readonly updatedAt?: string;
+  readonly model?: string;
+}
+
+export interface ConversationHistory {
+  readonly conversationId?: string;
+  readonly nextBefore?: string;
+  readonly messages: readonly {
+    readonly type: "user" | "assistant" | "interview";
+    readonly id: string;
+    readonly runId: string;
+    readonly text: string;
+    readonly question?: import("../../../common/types/business-mode").InterviewQuestion;
+    readonly phase?: "final";
+    readonly submission?: import("../../../protocol/messages").MessageSubmission;
+    readonly capturedRequest?: string;
+  }[];
+}
+
+export interface ChildAgentSession {
+  readonly taskBinding?: Record<string, unknown>;
+  readonly parentRunId?: string;
+  readonly parentConversationId?: string;
+  readonly currentConversation?: boolean;
+  readonly taskMode?: TaskMode;
+  readonly agentId: string;
+  readonly runId?: string;
+  readonly role: "work" | "verification";
+  readonly status: string;
+  readonly model?: string;
+  readonly reasoningEffort?: string;
+  /** Recorded by the runtime at dispatch; absent on runs that predate the record. */
+  readonly workProfile?: WorkProfile;
+  readonly updatedAt?: string;
+  /** When the runtime accepted this run; orders task cards, unlike `updatedAt` it never changes. */
+  readonly dispatchedAt?: string;
+  readonly startedAt?: string;
+  readonly finishedAt?: string;
+  readonly verifiedWorkRunId?: string;
+  /** Steps the agent's own to-do list reports done; absent when it keeps no list. */
+  readonly planProgress?: PlanProgress;
+  /** The first line of the agent's latest commentary. */
+  readonly activity?: string;
+  /** Localizable current phase from this exact run’s provider events. */
+  readonly progressKey?: string;
+}
+
+export interface PlanProgress { readonly completed: number; readonly total: number; }
+
+export type RevisionLimitDecision = "continue" | "stop";
+/** Revisions one "계속" click authorizes after a loop stopped on its revision limit. */
+export const REVISION_LIMIT_EXTENSION = 3;
+
+export interface WorkerCommandResult { readonly mode: "addition" | "task" | "revision"; readonly loopId: string; readonly runId?: string; readonly taskId?: string;
+  readonly rework?: { readonly workflowId: string; readonly taskId: string } }
+/** What the sender saw: the running loop/run for an addition, or the ended task a rework revises. */
+export interface WorkerCommandTarget { readonly loopId?: string; readonly runId?: string; readonly rework?: { readonly workflowId: string; readonly taskId: string; readonly runId?: string } }

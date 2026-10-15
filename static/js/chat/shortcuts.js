@@ -91,8 +91,13 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
     if (/^(Arrow|Page)|^(Home|End)$/.test(key) && action.scope !== "tabs") return "ui.shortcuts.needs.modifier";
     return "";
   }
+  // isComposing alone misses some IMEs (for example the Enter that ends a Hangul composition), so the
+  // composition events themselves are tracked; the end clears only after that same key event has run.
+  let composing = false;
+  document.addEventListener("compositionstart", function () { composing = true; }, true);
+  document.addEventListener("compositionend", function () { setTimeout(function () { composing = false; }, 0); }, true);
   function shortcutComposing(event) {
-    return event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229;
+    return composing || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229;
   }
   function matchesShortcut(event, binding) {
     return !!binding && !shortcutComposing(event) && shortcutFromEvent(event) === binding;

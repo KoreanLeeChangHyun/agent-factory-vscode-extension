@@ -22,7 +22,7 @@ async function load(file, mock) {
     } }] : [] });
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
 }
-const { discoverWslWorkspace } = await load('infrastructure/agent-factory/wsl-discovery.ts');
+const { discoverWslWorkspace } = await load('infrastructure/agent-factory/providers/wsl-discovery.ts');
 
 test('WSL discovery decodes UTF-16, skips failed distributions and passes paths as opaque arguments', async () => {
   const calls = [];
@@ -83,7 +83,7 @@ test('Windows handoff opens one remote URI in a new window and refuses remote or
     extensions: { getExtension: () => ({}) },
     commands: { executeCommand: async (...args) => { calls.push(args); } }
   };
-  const { openWslWorkspace } = await load('infrastructure/vscode/wsl-workspace.ts', true);
+  const { openWslWorkspace } = await load('infrastructure/vscode/work-units/wsl-workspace.ts', true);
   let probes = 0;
   const discover = async path => { probes++; assert.equal(path, 'C:\\workspace\\wishbone'); return { distribution: 'Ubuntu', path: '/mnt/c/workspace/wishbone' }; };
   assert.equal(await openWslWorkspace(discover, 'win32'), true);

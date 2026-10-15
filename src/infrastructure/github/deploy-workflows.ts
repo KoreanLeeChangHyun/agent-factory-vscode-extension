@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { runtimeEnvironment } from "../agent-factory/process-environment";
+import { runtimeEnvironment } from "../agent-factory/providers/process-environment";
 
 /** A `workflow_dispatch` input as declared in the workflow file. */
 export interface DeployInput {

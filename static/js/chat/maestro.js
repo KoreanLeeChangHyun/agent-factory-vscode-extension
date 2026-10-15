@@ -1703,8 +1703,9 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       }
       element.value = value || "";
     }
-    workerView?.setAttribute("aria-selected", String(workers)); taskView?.setAttribute("aria-selected", String(!workers));
-    workerView?.setAttribute("tabindex", workers ? "0" : "-1"); taskView?.setAttribute("tabindex", workers ? "-1" : "0");
+    // The Domains tab (domain-center.js) owns its own selection; these two tabs reflect only their own views.
+    workerView?.setAttribute("aria-selected", String(workers)); taskView?.setAttribute("aria-selected", String(state.centerView === "tasks"));
+    workerView?.setAttribute("tabindex", workers ? "0" : "-1"); taskView?.setAttribute("tabindex", state.centerView === "tasks" ? "0" : "-1");
     list.setAttribute("aria-label", t(workers ? "maestro.workers" : "maestro.tasks"));
     list.classList.toggle("is-workers", workers);
     // Groups are the listed domains; a worker without a real membership is listed under "membership required".

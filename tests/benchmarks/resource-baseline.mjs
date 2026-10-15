@@ -51,7 +51,7 @@ export async function open(path, flags, mode) {
 }
 `);
 
-const sourcePath = join(extensionRoot, "src/infrastructure/agent-factory/agent-client.ts");
+const sourcePath = join(extensionRoot, "src/infrastructure/agent-factory/runtime/agent-client.ts");
 const source = await readFile(sourcePath);
 const instrumentCurrentAdapter = { name: "instrument-current-runtime-adapter", setup(buildApi) {
   buildApi.onLoad({ filter: /agent-client\.ts$/ }, async args => ({ loader: "ts", contents:
@@ -60,7 +60,7 @@ const instrumentCurrentAdapter = { name: "instrument-current-runtime-adapter", s
 const compiled = await build({ entryPoints: [sourcePath], bundle: true, format: "esm", platform: "node", target: "node18", write: false, plugins: [instrumentCurrentAdapter] });
 const { AgentFactoryClient } = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 
-const managerPath = join(extensionRoot, "src/infrastructure/vscode/chat-panel-manager.ts");
+const managerPath = join(extensionRoot, "src/infrastructure/vscode/chat/chat-panel-manager.ts");
 const managerBuild = await build({ entryPoints: [managerPath], bundle: true, format: "cjs", platform: "node", target: "node18", write: false, external: ["vscode"] });
 const require = createRequire(import.meta.url);
 const vscode = {
@@ -164,7 +164,7 @@ const managedPanel = agentId => ({ state: { agentId, role: "main" }, panel: { we
 
 const evidence = {
   schemaVersion: 2, label: "Agent Factory extension bounded resource baseline",
-  source: { adapter: { path: "src/infrastructure/agent-factory/agent-client.ts", sha256: createHash("sha256").update(source).digest("hex") }, panelManager: { path: "src/infrastructure/vscode/chat-panel-manager.ts", sha256: createHash("sha256").update(await readFile(managerPath)).digest("hex") } },
+  source: { adapter: { path: "src/infrastructure/agent-factory/runtime/agent-client.ts", sha256: createHash("sha256").update(source).digest("hex") }, panelManager: { path: "src/infrastructure/vscode/chat/chat-panel-manager.ts", sha256: createHash("sha256").update(await readFile(managerPath)).digest("hex") } },
   environment: { node: process.version, platform: process.platform, architecture: process.arch },
   isolation: { disposableFixture: true, realRuntimeHistoryUsed: false, networkUsed: false, boundedRuns: 610, maxPanels: 4 },
   closedIdleLifecycle: [], openIdleLifecycle: [], childListComponent: [], history: [], active: [], renderingProxy: [],

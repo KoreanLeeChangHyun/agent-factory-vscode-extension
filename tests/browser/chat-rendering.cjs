@@ -155,6 +155,37 @@ async function main() {
       console.log('Conductor task threads, two questions, filters, target guard, projection replay and responsive checks passed.');
       return;
     }
+    if (process.argv.includes('--domain-resolver-only')) {
+      const check = require('./domain-resolver.cjs');
+      await check.checkDomainCenter(page);
+      await check.checkResolverMenu(page);
+      assert.deepEqual(pageErrors, [], 'domain view or Resolver menu caused a browser error');
+      console.log('Domains-first control center (multi-domain history, narrow detail) and Resolver default/explicit menu passed.');
+      return;
+    }
+    if (process.argv.includes('--prompt-shortcuts-only')) {
+      await require('./prompt-shortcuts.cjs').checkPromptShortcuts(page);
+      assert.deepEqual(pageErrors, [], 'prompt shortcuts caused a browser error');
+      console.log('Prompt shortcut add/edit/delete, "/" search, insertion without sending, IME, Escape and narrow layout passed.');
+      return;
+    }
+    if (process.argv.includes('--composer-alignment-only')) {
+      await require('./composer-alignment.cjs').checkComposerAlignment(page);
+      assert.deepEqual(pageErrors, [], 'composer alignment caused a browser error');
+      console.log('Composer toolbar centres, shared text edges, right inset and narrow wrapping passed.');
+      return;
+    }
+    if (process.argv.includes('--queue-edit-only')) {
+      await require('./queue-edit.cjs').checkQueueEdit(page);
+      assert.deepEqual(pageErrors, [], 'queue editing caused a browser error');
+      console.log('Queued message removal/edit, late removal, IME composition Enter and unseen-message count passed.');
+      return;
+    }
+    if (process.argv.includes('--performers-only')) {
+      await require('./performers.cjs').checkPerformers(page);
+      assert.deepEqual(pageErrors, [], 'performer view caused a browser error');
+      return;
+    }
     if (process.argv.includes('--role-pools-only')) {
       await require('./role-pools.cjs').checkRolePools(page);
       assert.deepEqual(pageErrors, [], 'role pools caused a browser error');
@@ -388,7 +419,7 @@ async function main() {
     }
     if (process.argv.includes('--history-guidance-only')) {
       const { build } = require('esbuild');
-      const compiled = await build({ entryPoints: [path.join(root, 'src/infrastructure/agent-factory/history-presentation.ts')], bundle: true, write: false, platform: 'node', format: 'esm' });
+      const compiled = await build({ entryPoints: [path.join(root, 'src/infrastructure/agent-factory/runtime/history-presentation.ts')], bundle: true, write: false, platform: 'node', format: 'esm' });
       const { historyPresentation } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
       const guidance = '\n\n[Orchestrator mode]\nThis is ordinary conversation in orchestrator mode, not a Human-selected workflow.\nRecorded internal instructions.\n[End orchestrator mode]';
       const human = '원문 [Orchestrator mode] · 직접 입력한 Maestro\n\n```text\n[Orchestrator mode]\n사용자 인용 코드\n[End orchestrator mode]\n```\n첨부 설명: image.png';

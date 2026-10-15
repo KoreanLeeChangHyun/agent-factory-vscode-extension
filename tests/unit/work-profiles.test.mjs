@@ -156,7 +156,7 @@ test("the client reports the advertised capability and each run's recorded profi
     await rm(home, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });
   });
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const { parseWorkProfile } = await importTypeScript("src/common/types/agent-models.ts");
   assert.deepEqual(["work", "workLight", "explore", "scribe", "light", "", undefined, true].map(parseWorkProfile),
     ["work", "workLight", "explore", "scribe", undefined, undefined, undefined, undefined]);
@@ -271,7 +271,9 @@ test("Explorer and Scribe are offered to Main only by a runtime that enforces th
   assert.match(restricted, /a failed explore run is reported, not retried with write access\. Only you dispatch agents\./);
   // Without the recorded profile flag there is nothing to choose, and the base guidance is unchanged.
   assert.equal(orchestratorModeGuidance(false, false, true), orchestratorModeGuidance(false));
-  assert.match(restricted, /record the answer with loop\.py review --actor human --decision accepted\|changes-requested\|discarded/);
+  // Human decision 2026-10-14: a completed scribe loop is reported directly, without a separate review gate.
+  assert.match(restricted, /A completed scribe loop is complete: report its result and changed paths directly/);
+  assert.doesNotMatch(restricted, /loop\.py review|request changes or discard/);
   assert.match(restricted, /give scribe the read-only workspace plan \(the shared checkout\), never a code plan/);
   assert.match(restricted, /prepare rule candidates with lessons\.py candidate/);
   assert.equal(restricted.replace(/ Two more profiles keep agents[^\]]*?approval of that draft\./, ""), orchestratorModeGuidance(true));
@@ -350,7 +352,7 @@ test("the Work isolation toggle maps to the runtime flag and validates on the pr
   assert.equal(parseClientMessage({ ...send, execution: { ...send.execution, workIsolation: true } }).execution.workIsolation, true);
   assert.equal("workIsolation" in parseClientMessage(send).execution, false);
   assert.equal(parseClientMessage({ ...send, execution: { ...send.execution, workIsolation: "yes" } }), undefined);
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/agent-client.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runtime-process.ts", import.meta.url), "utf8");
   assert.match(source, /--work-isolation", execution\.workIsolation \? "on" : "off"/);
 });
 
@@ -358,7 +360,7 @@ test("Explorer and Scribe have their own model settings, falling back to the Wor
   // Human request 2026-10-06: dedicated Explorer/Scribe model settings.
   const { parseAgentModels, parseAgentFastModes } = await importTypeScript("src/common/types/agent-models.ts");
   const { AGENT_ROLES, AGENT_ROLE_FALLBACK } = await importTypeScript("src/core/config/agent-settings.ts");
-  const { factoryAgentPresets } = await importTypeScript("src/infrastructure/agent-factory/provider-defaults.ts");
+  const { factoryAgentPresets } = await importTypeScript("src/infrastructure/agent-factory/providers/provider-defaults.ts");
   const models = { explore: { model: "claude-haiku-4-5-20251001", reasoningEffort: "low" }, scribe: { model: "claude-sonnet-5-5" } };
   assert.deepEqual(parseAgentModels(models), models);
   assert.deepEqual(parseAgentFastModes({ explore: { "gpt-6-luna": true } }), { explore: { "gpt-6-luna": true } });
@@ -403,8 +405,10 @@ test("a completed Scribe loop shows its draft review decision in the task status
   const context = {};
   runInNewContext(between("  function draftReview(", "  function revisionLimitPause("), context);
   const review = snapshot => runInNewContext("draftReview(snapshot)", { ...context, snapshot });
-  assert.deepEqual(JSON.parse(JSON.stringify(review({ status: "completed", draftReview: { status: "pending", paths: ["docs/a.md", 3] } }))),
-    { status: "pending", paths: ["docs/a.md"] });
+  assert.deepEqual(JSON.parse(JSON.stringify(review({ status: "completed", draftReview: { status: "accepted", paths: ["docs/a.md", 3] } }))),
+    { status: "accepted", paths: ["docs/a.md"] });
+  // A legacy pending review is no longer a wait state; the completed task shows as completed.
+  assert.equal(review({ status: "completed", draftReview: { status: "pending", paths: ["docs/a.md"] } }), undefined);
   assert.equal(review({ status: "active", draftReview: { status: "pending", paths: [] } }), undefined);
   assert.equal(review({ status: "completed", draftReview: { status: "merged" } }), undefined);
   assert.equal(review({ status: "completed" }), undefined);

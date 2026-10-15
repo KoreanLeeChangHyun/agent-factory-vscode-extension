@@ -11,10 +11,13 @@ const nlsKo = JSON.parse(await readFile(new URL("../../package.nls.ko.json", imp
 const packageJson = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
 const template = await readFile(new URL("../../templates/chat.html", import.meta.url), "utf8");
 const chatScript = await readChatSource();
-const templateRenderer = await readFile(new URL("../../src/infrastructure/vscode/chat-template-renderer.ts", import.meta.url), "utf8");
+const templateRenderer = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-template-renderer.ts", import.meta.url), "utf8");
 const chatStyles = readChatStylesSync();
-const agentClient = await readFile(new URL("../../src/infrastructure/agent-factory/agent-client.ts", import.meta.url), "utf8");
-const panelManager = await readFile(new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url), "utf8");
+const runEvents = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/run-events.ts", import.meta.url), "utf8");
+const runtimeProcess = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runtime-process.ts", import.meta.url), "utf8");
+const childAgentReferences = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/child-agent-references.ts", import.meta.url), "utf8");
+const panelManager = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+const chatAttachments = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-attachments.ts", import.meta.url), "utf8");
 const syntaxHighlighter = await readFile(new URL("../../src/webview/syntax-highlighter.ts", import.meta.url), "utf8");
 const loadingGallery = await readFile(new URL("../../templates/loading-animation-gallery.html", import.meta.url), "utf8");
 const loadingGalleryStyles = await readFile(new URL("../../static/css/loading-animation-gallery.css", import.meta.url), "utf8");
@@ -170,16 +173,16 @@ test("image attachments render as previews inside the composer", function () {
   assert.match(chatScript, /URL\.createObjectURL\(file\)/);
   assert.match(chatStyles, /\.attachment-image\s*\{/);
   assert.match(chatStyles, /\.attachment-preview\s*\{[^}]*object-fit: cover/);
-  assert.match(panelManager, /previewUri: panel\.webview\.asWebviewUri\(uri\)\.toString\(\)/);
+  assert.match(chatAttachments, /previewUri: panel\.webview\.asWebviewUri\(uri\)\.toString\(\)/);
 });
 
 test("long pasted text becomes a real text-file attachment", function () {
   assert.match(chatScript, /longPasteThreshold = 8_000/);
   assert.match(chatScript, /event\.target === prompt && text\.length >= longPasteThreshold/);
   assert.match(chatScript, /type: "attachments\.createText", text/);
-  assert.match(panelManager, /"pasted-text"/);
-  assert.match(panelManager, /vscode\.workspace\.fs\.writeFile\(uri, contents\)/);
-  assert.match(panelManager, /name: "Pasted text\.txt"/);
+  assert.match(chatAttachments, /"pasted-text"/);
+  assert.match(chatAttachments, /vscode\.workspace\.fs\.writeFile\(uri, contents\)/);
+  assert.match(chatAttachments, /name: "Pasted text\.txt"/);
   assert.match(chatScript, /function hasComposerContent\(\)[\s\S]*?return prompt\.value\.trim\(\)\.length > 0 \|\| state\.attachments\.length > 0;/);
   assert.match(template, /id="input-feedback"[^>]*role="alert"/);
 });
@@ -200,10 +203,10 @@ test("status bar includes active Work and Verification counts", function () {
   assert.match(chatScript, /fill\.style\.width = remainingRatio \* 100 \+ "%"/);
   assert.match(chatScript, /fill\.dataset\.level = remainingRatio < 0\.1 \? "critical" : remainingRatio < 0\.3 \? "warning" : "healthy"/);
   assert.match(chatStyles, /\.context-token-meter/);
-  assert.match(agentClient, /last_token_usage/);
-  assert.match(agentClient, /model_context_window/);
-  assert.match(agentClient, /readRateLimitWindow\(payload\.rate_limits, 7 \* 24 \* 60\)/);
-  assert.match(agentClient, /readRateLimitWindow\(payload\.rate_limits, 5 \* 60\)/);
+  assert.match(runEvents, /last_token_usage/);
+  assert.match(runEvents, /model_context_window/);
+  assert.match(runEvents, /readRateLimitWindow\(payload\.rate_limits, 7 \* 24 \* 60\)/);
+  assert.match(runEvents, /readRateLimitWindow\(payload\.rate_limits, 5 \* 60\)/);
   assert.match(chatScript, /agents: main \? state\.workUnitsKnown \? t\("status\.agents", state\.workUnits\.workActive, state\.workUnits\.verificationActive\)/);
   assert.match(template, /id="agents-menu"[^>]*aria-label="Called work and verification agents"/);
   assert.match(chatScript, /type: "agents\.request"/);
@@ -218,8 +221,8 @@ test("status bar includes active Work and Verification counts", function () {
   assert.doesNotMatch(panelManager, /catch \(error\) \{\s*await this\.post\(managed\.panel, \{ type: "agents\.list", agents: \[\] \}\)/);
   assert.match(panelManager, /actor: "human" as const/);
   assert.match(panelManager, /verifiedWorkRunId: managed\.state\.verifiedWorkRunId/);
-  assert.match(agentClient, /--\$\{flag\}/);
-  assert.match(agentClient, /"--verified-work-run-id"/);
+  assert.match(childAgentReferences, /--\$\{flag\}/);
+  assert.match(runtimeProcess, /"--verified-work-run-id"/);
 });
 
 test("composer settings persist and Goal is scoped to one submission", function () {
@@ -304,11 +307,11 @@ test("commands, file changes, tools, and assistant responses have distinct prese
 test("recognized read commands use concise activity labels instead of Bash text", function () {
   assert.match(chatScript, /skillDocuments\?\.\(event\.text\)/);
   assert.match(chatScript, /message\.title\.length <= 200/);
-  assert.doesNotMatch(agentClient, /return truncate\(summary, 140\)/);
-  assert.match(agentClient, /return summary\.trim\(\) \|\| undefined/);
-  assert.match(agentClient, /title === "Read run request"/);
-  assert.match(agentClient, /return \[statusUpdate\(localize\("ui\.main\.agent\.is\.analyzing\.the\.request"\)\)\]/);
-  assert.match(agentClient, /return "Read run result"/);
+  assert.doesNotMatch(runEvents, /return truncate\(summary, 140\)/);
+  assert.match(runEvents, /return summary\.trim\(\) \|\| undefined/);
+  assert.match(runEvents, /title === "Read run request"/);
+  assert.match(runEvents, /return \[statusUpdate\(localize\("ui\.main\.agent\.is\.analyzing\.the\.request"\)\)\]/);
+  assert.match(runEvents, /return "Read run result"/);
   assert.match(chatScript, /context\.title = command/);
   assert.match(chatScript, /text\.append\(context\);[\s\S]*container\.append\(row\);[\s\S]*return;/);
 });

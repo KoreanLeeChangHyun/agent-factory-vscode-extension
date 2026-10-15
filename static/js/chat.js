@@ -273,7 +273,7 @@
   });
   let elapsedTimerId;
   // Outcomes that need no action stay briefly after a run, then the status line clears; failures and decisions remain.
-  const SETTLED_FEEDBACK = ["completed", "ended", "cancelled", "ready", "restored"];
+  const SETTLED_FEEDBACK = ["completed", "ended", "cancelled", "ready", "restored", "removed", "removeLate"];
   const SETTLED_FEEDBACK_MS = 4000;
   let settledFeedbackTimer;
   let followLatest = true;
@@ -378,6 +378,11 @@
     vscode, attachmentList, state, t, updateSendButton, persist, appendNotice, createId,
     get chatImageConverter() { return chatImageConverter; }
   });
+  const chatPromptShortcuts = globalThis.AgentFactoryChat.promptShortcuts({
+    t, vscode, prompt, menu: document.getElementById("prompt-shortcut-menu"),
+    isComposing: event => chatShortcuts.shortcutComposing(event),
+    onDraftChanged: function () { resizePrompt(); updateComposerControls(); persist(); }
+  });
   const chatPendingQueue = globalThis.AgentFactoryChat.pendingQueue({
     state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution,
     hasComposerContent, renderSubmission, prompt, renderAll, resizePrompt, persist
@@ -391,6 +396,12 @@
   });
   const chatConductorQueue = globalThis.AgentFactoryChat.conductorQueue({
     state, t, vscode, renderAll, persist,
+    // An explicit change of direction reuses the composer draft; it is never inferred from an ordinary message.
+    draft: {
+      read: () => prompt.value,
+      clear: () => { state.draft = ""; prompt.value = ""; resizePrompt(); persist(); },
+      explain: text => { inputFeedback.textContent = text; inputFeedback.hidden = false; prompt.focus(); }
+    },
     renderAssistant: (content, event) => event.streaming ? renderPreviewMarkdown(content, event.text, event) : renderAssistantContent(content, event)
   });
   const chatConductorUi = globalThis.AgentFactoryChat.conductorUi({
@@ -717,8 +728,37 @@
   function updateJumpToBottom() {
     const hidden = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop <= 24;
     if (jumpToBottom.hidden !== hidden) jumpToBottom.hidden = hidden;
+    if (hidden) countNewMessages(0);
   }
+  // While the reader is away from the bottom, newly added timeline entries are counted on the jump button.
+  let unseenMessages = 0;
+  // Re-rendering moves existing entries; only an entry never seen before counts as new.
+  const seenMessages = new WeakSet();
+  function countNewMessages(value) {
+    if (!value) for (const node of timeline.querySelectorAll(":scope > .message")) seenMessages.add(node);
+    if (value === unseenMessages) return;
+    unseenMessages = value;
+    jumpToBottom.dataset.count = value ? String(value) : "";
+    const name = value ? t("ui.new.messages.jump", value) : t("ui.jump.to.latest.message");
+    jumpToBottom.setAttribute("aria-label", name);
+    jumpToBottom.title = name;
+  }
+  new MutationObserver(function (records) {
+    // Entries that arrive while the timeline still follows the latest one are read in place, not unseen.
+    if (jumpToBottom.hidden || (state.autoScroll && followLatest)) { for (const record of records) for (const node of record.addedNodes) if (node.nodeType === 1) seenMessages.add(node); return; }
+    let added = 0;
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node.nodeType !== 1 || !node.classList?.contains("message") || seenMessages.has(node)) continue;
+      seenMessages.add(node);
+      added++;
+    }
+    if (added) countNewMessages(unseenMessages + added);
+  }).observe(timeline, { childList: true });
 
+  document.getElementById("continue-current-button").addEventListener("click", function () {
+    state.continueCurrent = state.continueCurrent !== true;
+    updateComposerControls();
+  });
   jumpToBottom.addEventListener("click", function () {
     followLatest = true;
     updateAutoScrollControl();
@@ -730,6 +770,7 @@
     cancelAnimationFrame(autoScrollFrame);
     followLatest = false;
     updateAutoScrollControl();
+    countNewMessages(0); // Count only what arrives after the reader starts reading upward.
   }
   // Upward input pauses before the browser applies it, so a pending render cannot pull the reader down.
   timeline.addEventListener("wheel", function (event) {
@@ -755,6 +796,7 @@
     updateAutoScrollControl();
     const hidden = distance <= 24;
     if (jumpToBottom.hidden !== hidden) jumpToBottom.hidden = hidden;
+    if (hidden) countNewMessages(0);
   }, { passive: true });
   timeline.addEventListener("toggle", updateJumpToBottom, true);
   timeline.addEventListener("load", updateJumpToBottom, true);
@@ -1628,6 +1670,13 @@
         persist(false);
         break;
       }
+      case "promptShortcuts.result":
+        chatPromptShortcuts.receive(message);
+        break;
+      case "chat.removed":
+        chatPendingQueue.handleRemoved(message);
+        renderRunStatus();
+        break;
       case "chat.rejected": {
         const pending = (state.pendingRequests || []).find(function (item) { return item.id === message.id; });
         if (pending) pending.rejected = true;
@@ -1771,7 +1820,8 @@
       return;
     }
     const recovered = choiceAnswer === null && action === enterAction() && workflow === "normal" && !asGoal ? state.recoveredRequest : undefined;
-    const conductorTarget = recovered?.conductorTarget || chatConductorUi.submissionTarget?.();
+    // Only a plain conductor-mode message is routed by the conductor queue; other actions keep their Main route.
+    const conductorTarget = action === "orchestrate" && !asGoal ? recovered?.conductorTarget || chatConductorUi.submissionTarget?.() : undefined;
     const targetError = chatConductorUi.submissionError?.(conductorTarget);
     if (targetError) { inputFeedback.textContent = targetError; inputFeedback.hidden = false; return; }
     if (!recovered && workflow === "normal" && state.role === "main" && state.maestroMode) workflow = "maestro";
@@ -1794,9 +1844,13 @@
         reasoningEffort: currentCapabilities().reasoning ? chatAgentSettings.effectiveAgentValue("main", "reasoningEffort") || undefined : undefined,
         fast: currentCapabilities().fast === true && state.fastMode,
         goal,
-        ...(goal ? { goalObjective: text } : {})
+        ...(goal ? { goalObjective: text } : {}),
+        // While a request runs, the message is independent (another session answers now) unless the Human chose to
+        // continue the running request. The choice applies to this one message.
+        ...(state.role === "main" && state.running && choiceAnswer === null ? { conversationTarget: state.continueCurrent ? "current" : "new" } : {})
       }
     };
+    state.continueCurrent = false;
     const submittedAttachments = (choiceAnswer === null ? state.attachments : []).map(function (attachment) {
       const { pending, ...submitted } = attachment;
       return submitted;
@@ -2334,13 +2388,8 @@
       message.dataset.id = event.id;
       const compaction = event.type === "activity" && event.category === "tool" &&
         ["Context compaction", "컨텍스트 압축", t("ui.context.compaction")].includes(event.title);
-      // Factory script runs keep their cards; every other action is one tracking row.
-      let factoryScripts = [];
-      if (event.type === "activity" && event.category === "command" && !managedGroup) {
-        factoryScripts = globalThis.agentFactoryExecutionReferences?.runtimeScripts(event.output) || [];
-        if (!factoryScripts.length) factoryScripts = globalThis.agentFactoryExecutionReferences?.scriptInvocations(event.text) || [];
-      }
-      const activityRow = event.type === "activity" && !compaction && !managedGroup && !factoryScripts.length;
+      // Managed agent runs keep their cards; every other action, Factory utilities included, is one tracking row.
+      const activityRow = event.type === "activity" && !compaction && !managedGroup;
       if (event.type === "assistant" || event.type === "interview") {
         message.classList.add(event.phase === "commentary" ? "message-commentary" : "message-final");
       }
@@ -2406,9 +2455,6 @@
       } else if (event.type === "activity" && managedGroup) {
         message.classList.add("message-activity-agent");
         chatActivities.renderManagedAgent(content, managedGroup.managed, managedGroup.events);
-      } else if (event.type === "activity" && factoryScripts.length) {
-        message.classList.add("message-activity-agent");
-        chatActivities.renderFactoryScripts(content, factoryScripts, globalThis.agentFactoryExecutionReferences?.skillDocuments(event.text) || [], event);
       } else {
         content.textContent = event.text;
       }
@@ -2553,7 +2599,8 @@
     }
     const elapsed = Math.max(0, Date.now() - state.runStartedAt);
     runStatusLabel.textContent = state.cancellationRequested ? t("ui.cancellation.requested") : localizedText(state.runProgress, state.runProgressLocalization) || t("ui.working");
-    runStatusLabel.title = state.cancellationRequested ? t("ui.cancellation.requested") : localizedText(state.runProgress, state.runProgressLocalization) || t("ui.working");
+    // A stop request is not a confirmed end, and finished effects are not undone; the title says so.
+    runStatusLabel.title = state.cancellationRequested ? t("ui.cancellation.requested") + " — " + t("ui.cancellation.requested.note") : localizedText(state.runProgress, state.runProgressLocalization) || t("ui.working");
     if (phase && (!state.cancellationRequested || ["completed", "failed", "cancelled"].includes(phase))) {
       const label = t("feedback." + phase);
       runStatusLabel.textContent = label;
@@ -2781,7 +2828,7 @@
   // Draft edits affect send/recovery controls, not queue contents or run panels.
   function updateComposerControls() {
     const hasContent = hasComposerContent();
-    document.querySelectorAll("[data-queue-recover]").forEach(function (button) {
+    document.querySelectorAll("[data-queue-recover], [data-queue-edit]").forEach(function (button) {
       if (button.disabled !== hasContent) button.disabled = hasContent;
     });
     const queuesMessage = (state.running || (state.pendingRequests || []).length > 0) && hasContent;
@@ -2798,6 +2845,17 @@
     sendIcon.toggleAttribute("hidden", stopsRun || goalActive);
     goalSendIcon.toggleAttribute("hidden", stopsRun || !goalActive);
     stopIcon.toggleAttribute("hidden", !state.running || queuesMessage);
+    const continueCurrent = document.getElementById("continue-current-button");
+    continueCurrent.hidden = !(state.running && state.role === "main");
+    continueCurrent.setAttribute("aria-pressed", String(state.continueCurrent === true));
+    continueCurrent.title = t(state.continueCurrent ? "ui.continue.current.on" : "ui.continue.current.off");
+    // What this input will be captured with, read from the same state the submission uses.
+    if (state.role === "main" && !stopsRun) {
+      const summary = [enterAction() === "orchestrate" ? t("ui.role.main") : t("ui.capture.direct"), state.model, state.reasoning,
+        currentCapabilities().fast === true ? t(state.fastMode ? "ui.capture.fast.on" : "ui.capture.fast.off") : ""].filter(Boolean).join(" · ");
+      sendButton.title += "\n" + t("ui.capture.summary", summary);
+      sendButton.dataset.captureSummary = summary;
+    } else delete sendButton.dataset.captureSummary;
     updateSendButton();
   }
 

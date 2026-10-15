@@ -1,14 +1,14 @@
 import { localize } from "../common/localization";
 import * as vscode from "vscode";
 import { resolveStatusItems } from "./config/resolver";
-import { ChatPanelManager } from "../infrastructure/vscode/chat-panel-manager";
-import { ChatTemplateRenderer } from "../infrastructure/vscode/chat-template-renderer";
-import { locateAgentFactoryExec } from "../infrastructure/agent-factory/plugin-locator";
-import { AgentFactoryClient } from "../infrastructure/agent-factory/agent-client";
+import { ChatPanelManager } from "../infrastructure/vscode/chat/chat-panel-manager";
+import { ChatTemplateRenderer } from "../infrastructure/vscode/chat/chat-template-renderer";
+import { locateAgentFactoryExec } from "../infrastructure/agent-factory/plugin/plugin-locator";
+import { AgentFactoryClient } from "../infrastructure/agent-factory/runtime/agent-client";
 import { AsyncCache } from "../common/async-cache";
-import { developmentPluginRoot, runtimeExecOverride } from "../infrastructure/agent-factory/development-plugin";
-import { defaultPythonCommand } from "../infrastructure/agent-factory/process-environment";
-import { affectsProviderPaths, affectsPluginUpdateMode, configuredDevelopmentPluginRoot } from "../infrastructure/vscode/provider-settings";
+import { developmentPluginRoot, runtimeExecOverride } from "../infrastructure/agent-factory/plugin/development-plugin";
+import { defaultPythonCommand } from "../infrastructure/agent-factory/providers/process-environment";
+import { affectsProviderPaths, affectsPluginUpdateMode, configuredDevelopmentPluginRoot } from "../infrastructure/vscode/settings/provider-settings";
 
 type RuntimeConnection = { readonly available: true; readonly client: AgentFactoryClient; readonly projectRoot: string } | { readonly available: false; readonly diagnostic: string };
 

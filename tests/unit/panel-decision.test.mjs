@@ -12,7 +12,7 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 
 const require = createRequire(import.meta.url);
 const output = await build({
-  entryPoints: [new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url).pathname],
+  entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"]
 });
 let configuredMode;
@@ -1469,7 +1469,7 @@ test('global bot setting disposes every companion and prevents inference while p
   }
   configuredMode = false;
   try {
-    for (const panel of manager.panels.values()) manager.reactBot(panel);
+    for (const panel of manager.panels.values()) manager.bots.reactBot(panel);
     assert.equal(inferred, 0);
     await manager.refreshBots();
     assert.equal(disposed, 3);
@@ -1483,7 +1483,7 @@ test('global bot setting disposes every companion and prevents inference while p
     const panel = manager.panels.get('main');
     let lateReply;
     panel.lunaBot = { react(_context, publish) { inferred++; lateReply = publish; }, dispose() {} };
-    manager.reactBot(panel);
+    manager.bots.reactBot(panel);
     assert.equal(inferred, 1);
     configuredMode = false;
     lateReply('cheerful');
@@ -1497,7 +1497,7 @@ test('bot talk validates drafts, forwards only their text and reports failure wi
   const posted = [], seen = [];
   const manager = new module.exports.ChatPanelManager({ globalState: { get: (_key, fallback) => fallback, async update() {} } }, {}, () => [], async () => { throw Error('Must not connect task runtime'); });
   let enabled = true;
-  manager.botsEnabled = () => enabled;
+  manager.bots.botsEnabled = () => enabled;
   const managed = { state: {}, panel: { webview: { async postMessage(message) { posted.push(message); return true; } } },
     lunaBot: { async talk(text) { seen.push(text); if (text === 'fail') throw Error('auth'); return 'hello'; } } };
   for (const message of [{ type: 'bot.talk', text: 'x' }, { type: 'bot.talk', requestId: 'x', text: ' ' },

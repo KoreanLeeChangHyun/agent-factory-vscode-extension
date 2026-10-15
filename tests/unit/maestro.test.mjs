@@ -52,7 +52,7 @@ test('control center distinguishes actual completion receipts, decisions, blocke
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 const nodeRequire = createRequire(import.meta.url);
-const centerBundle = await build({ entryPoints: ['src/infrastructure/vscode/control-center-window.ts'], bundle:true, write:false, platform:'node', format:'cjs', external:['vscode'] });
+const centerBundle = await build({ entryPoints: ['src/infrastructure/vscode/windows/control-center-window.ts'], bundle:true, write:false, platform:'node', format:'cjs', external:['vscode'] });
 function editorFixture({ supported = true, web = false, active = true, moveError = false, read, orderStore } = {}) {
   const panels = [], moves = [], actions = [], reads = [], timers = [];
   const groupListeners=new Set(), tabListeners=new Set();

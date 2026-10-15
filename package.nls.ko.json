@@ -52,6 +52,7 @@
   "agentFactory.agents.verification.reasoningEffort.description": "이 범위에서 사용할 검증자 추론 수준입니다. 복사된 설정은 이후 독립적으로 유지됩니다.",
   "agentFactory.agents.verification.fast.description": "이 범위의 검증자에서 Codex Fast 실행 티어를 사용합니다. 추론 수준은 바꾸지 않습니다.",
   "agentFactory.workUnits.warnDefaultBranch.description": "main·master 브랜치에서 직접 작업할 때 저장소별 알림을 표시합니다.",
+  "agentFactory.chat.concurrentSessions.description": "한 채팅이 동시에 실행할 수 있는 Main 세션 수입니다. 요청이 실행 중일 때 독립 메시지는 다른 세션이 답합니다. 1이면 모든 메시지가 실행 중인 요청을 기다립니다.",
   "agentFactory.conductorQueue.enabled.description": "실험용 개발 하네스: 채팅을 가짜 지휘자·수행자 드라이버를 쓰는 다중 지휘자 큐로 보냅니다.",
   "agentFactory.conductorQueue.drivers.description": "지휘자 큐 드라이버: fake(개발용, 모델 호출 없음) 또는 managed(지휘자와 수행자가 이 채팅의 Conductor·Work 모델과 권한으로 플러그인을 통해 실행).",
   "agentFactory.conductorQueue.approval.description": "큐 하네스에서 지휘자가 만든 수행자 위임을 승인 후 시작(required)하거나 바로 시작(bypass)합니다.",

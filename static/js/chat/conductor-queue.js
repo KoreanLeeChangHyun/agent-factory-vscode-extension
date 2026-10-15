@@ -4,7 +4,7 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
 
   // The chat passes no container (the board sits above the composer); the control center passes its own
   // section and asks for the worker list. Both read the same projection rows and versions.
-  const { state, t, vscode, renderAll, persist, renderAssistant, boardContainer, showWorkers } = host;
+  const { state, t, vscode, renderAll, persist, renderAssistant, boardContainer, showWorkers, draft } = host;
   const TERMINAL = new Set(["completed", "failed", "cancelled"]);
   // Canonical projection rows by key (request:, worker:, conductor:, input:) with their versions.
   const board = new Map();
@@ -71,7 +71,7 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
     if (timelineItem(id)) return;
     state.timeline.push({ type: "conductor", id, kind: value.role, requestId: value.requestId, delegationId: value.delegationId,
       conductorId: value.conductorId, label: value.conductorId ? conductorLabel(value.conductorId) : "", title: value.title || requestTitle(value.requestId),
-      status: value.status, code: value.code, text: value.text || "", inputId: value.inputId, question: value.question,
+      status: value.status, code: value.code, text: value.text || "", inputId: value.inputId, question: value.question, revision: value.revision, admission: value.admission,
       detail: value.detail, questionId: value.questionId, catalog: value.catalog, intents: value.intents, count: value.count, candidates: value.candidates, attemptCount: value.attemptCount, at: value.at,
       inputStatus: value.inputId ? board.get("input:" + value.inputId)?.payload.status : undefined });
   }
@@ -183,7 +183,9 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
     if (event.kind === "status") {
       body.textContent = event.delegationId
         ? t("conductorQueue.delegation", event.title, statusText(event.status)) + (event.attemptCount > 1 ? " · " + t("conductorQueue.attempt", event.attemptCount) : "")
-        : t("conductorQueue.request", statusText(event.status));
+        : event.status === "revised" ? t("conductorQueue.revised", event.revision) : t("conductorQueue.request", statusText(event.status));
+      // A late result stays on record but is not part of the current answer.
+      if (event.admission && event.admission.current === false) body.textContent += " · " + t("conductorQueue.admission." + event.admission.reason);
       return;
     }
     if (event.kind === "question" && event.question === "relation") {
@@ -287,6 +289,8 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
       const text = document.createElement("span");
       text.className = "conductor-queue-request";
       text.textContent = [conductorLabel(request.conductorId), request.title, statusText(request.status),
+        request.revision > 1 ? t("conductorQueue.revision", request.revision) : "",
+        request.output === "delivered" ? t("conductorQueue.output.delivered") : "",
         own.length ? t("conductorQueue.progress", done, own.length) : ""].filter(Boolean).join(" · ");
       row.append(text);
       if (request.intent) {
@@ -296,6 +300,12 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
         row.append(detail);
       }
       if (request.status !== "cancelling") {
+        if (draft && !request.parentId) row.append(button(t("conductorQueue.revise"), () => {
+          const value = draft.read().trim();
+          if (!value) { draft.explain(t("conductorQueue.reviseEmpty")); return; }
+          control({ action: "revise", requestId: request.id, expectedVersion: request.version, chatId: request.chatId, text: value });
+          draft.clear();
+        }, "conductor-queue-revise"));
         row.append(button(t("conductorQueue.cancel"), () => control({ action: "cancel", requestId: request.id, expectedVersion: request.version, chatId: request.chatId }), "conductor-queue-cancel"));
       }
       for (const worker of own.filter(item => item.status === "awaiting-approval")) {

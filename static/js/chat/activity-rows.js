@@ -224,6 +224,27 @@
     return lines.length ? { key: "activity.result.output", values: [lines.length] } : undefined;
   }
 
+  // Agent Factory utility commands (lessons, help, environment checks, unidentified requests) are ordinary
+  // rows; only managed agent runs keep cards. Each recognized script names its purpose beside the result.
+  const FACTORY_ACTIONS = { doctor: "ui.check.execution.environment", capabilities: "ui.check.supported.features", submit: "ui.submit.task",
+    send: "ui.send.follow.up", status: "ui.check.task.status", result: "ui.read.task.result", start: "ui.start.task", cancel: "ui.cancel",
+    reconcile: "ui.reconcile.work", "recover-receipt": "ui.recover.run" };
+  const LESSON_ACTIONS = new Set(["retrieve", "record", "resolve", "audit", "apply"]);
+
+  function factoryScripts(event) {
+    const references = globalThis.agentFactoryExecutionReferences;
+    if (!references) return [];
+    const structured = references.runtimeScripts(event.output);
+    return structured.length ? structured : references.scriptInvocations(event.text);
+  }
+
+  function factoryLabel(script) {
+    if (script.help) return script.script === "loop.py" && script.action === "start" ? "activity.factory.help.start" : "activity.factory.help.title";
+    if (script.skill === "agent" && ["exec.py", "loop.py"].includes(script.script) && Object.hasOwn(FACTORY_ACTIONS, script.action)) return FACTORY_ACTIONS[script.action];
+    if (script.script === "lessons.py" && LESSON_ACTIONS.has(script.action)) return "activity.factory.lessons." + script.action;
+    return undefined;
+  }
+
   function webTitles(key) {
     const message = globalThis.AgentFactoryI18n?.messages?.[key];
     return message ? Object.values(message) : [];
@@ -248,6 +269,10 @@
         return [{ ...base, key: "0", kind: "skill", target: skills.map(item => item.skill).join(", "), detail: "command",
           result: { text: [...new Set(skills.map(item => item.document))].join(", ") } }];
       }
+      const scripts = factoryScripts(event);
+      const labels = [...new Set(scripts.map(factoryLabel).filter(Boolean))].map(key => ({ key, values: [] }));
+      // Factory runtime JSON can report an error even when the shell exited cleanly.
+      const phase = scripts.length && globalThis.agentFactoryExecutionReferences.commandOutcome(event).status === "failed" ? "failed" : base.phase;
       const classified = classifyCommand(event.text);
       const kind = provided || classified.kind;
       const sameAction = classified.kind === kind;
@@ -260,8 +285,9 @@
         ? range.lineEnd && range.lineEnd !== range.lineStart ? { key: "activity.result.lines.range", values: [range.lineStart, range.lineEnd] }
           : { key: "activity.result.lines.from", values: [range.lineStart] }
         : outputResult(kind, event);
-      return [{ ...base, key: "0", kind, target, scope, path: ["read", "list"].includes(kind) && !scope, detail: "command",
-        result: exit && result ? [exit, result] : exit || result }];
+      const parts = [...labels, exit, result].filter(Boolean);
+      return [{ ...base, phase, key: "0", kind, target, scope, path: ["read", "list"].includes(kind) && !scope, detail: "command",
+        result: parts.length > 1 ? parts : parts[0] }];
     }
     // Tools: web search, page, provider read/search/list tools and connected tools.
     const legacyTool = /^([A-Za-z0-9_.-]+)\/([^\s/]+)$/.exec(event.text || "");

@@ -52,6 +52,7 @@
   "agentFactory.agents.verification.reasoningEffort.description": "Verification agent reasoning effort for this scope. Copied settings remain independent.",
   "agentFactory.agents.verification.fast.description": "Use the Codex Fast service tier for Verification in this scope. This does not change reasoning effort.",
   "agentFactory.workUnits.warnDefaultBranch.description": "Show a repository-specific notice when working directly on main/master.",
+  "agentFactory.chat.concurrentSessions.description": "Main sessions one chat may run at once. While a request runs, an independent message is answered by another session; 1 keeps every message waiting for the running one.",
   "agentFactory.conductorQueue.enabled.description": "Experimental development harness: route chat through the multi-conductor queue with fake conductor and worker drivers.",
   "agentFactory.conductorQueue.drivers.description": "Conductor queue drivers: fake (development, no model calls) or managed (conductor and workers run through the plugin with this chat's Conductor and Work models and permissions).",
   "agentFactory.conductorQueue.approval.description": "Worker delegations created by a conductor in the queue harness wait for approval (required) or start immediately (bypass).",

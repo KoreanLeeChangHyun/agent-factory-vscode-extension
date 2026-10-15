@@ -10,7 +10,7 @@ import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const output = await build({
-  entryPoints: [new URL("../../src/infrastructure/vscode/chat-panel-manager.ts", import.meta.url).pathname],
+  entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"]
 });
 function uri(path) {
@@ -50,7 +50,7 @@ test("image staging and restoration keep panel options stable and panel-scoped",
     const content = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9XcAAAAASUVORK5CYII=", "base64");
     const managed = { panel, state: { panelId: "panel-one" }, imageAttachments: new Map() };
     for (const id of ["aa-first", "bb-second"]) {
-      await manager.createImageAttachment(managed, { id, name: "image.png", mediaType: "image/png", size: content.length, data: content.toString("base64") });
+      await manager.attachments.createImageAttachment(managed, { id, name: "image.png", mediaType: "image/png", size: content.length, data: content.toString("base64") });
     }
     assert.deepEqual(posted.map(value => value.type), ["attachments.add", "attachments.add"]);
     for (const message of posted) {
@@ -60,18 +60,18 @@ test("image staging and restoration keep panel options stable and panel-scoped",
     }
     const droppedPath = join(root, "Finder image.png");
     await writeFile(droppedPath, content);
-    await manager.addUriAttachments(managed, [pathToFileURL(droppedPath).href]);
+    await manager.attachments.addUriAttachments(managed, [pathToFileURL(droppedPath).href]);
     assert.equal(posted.at(-1).type, "attachments.add");
     assert.equal(posted.at(-1).attachments[0].kind, "image");
     assert.equal(posted.at(-1).attachments[0].name, "Finder image.png");
     assert.notEqual(fileURLToPath(posted.at(-1).attachments[0].uri), droppedPath);
-    await manager.restoreImageAttachments(managed, [
+    await manager.attachments.restoreImageAttachments(managed, [
       { id: "aa-first", name: "first.png", target: "composer" },
       { id: "bb-second", name: "second.png", target: "history" }
     ]);
     assert.equal(posted.at(-1).type, "attachments.restored");
     assert.equal(posted.at(-1).attachments.length, 2);
-    await manager.createImageAttachment(managed, { id: "invalid", name: "bad.png", mediaType: "image/png", size: 1, data: "AA==" });
+    await manager.attachments.createImageAttachment(managed, { id: "invalid", name: "bad.png", mediaType: "image/png", size: 1, data: "AA==" });
     assert.deepEqual(posted.slice(-2).map(value => value.type), ["attachment.rejected", "host.notice"]);
     assert.equal(posted.at(-1).level, "error");
   } finally {

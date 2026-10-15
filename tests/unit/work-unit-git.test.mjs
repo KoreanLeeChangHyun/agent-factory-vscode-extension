@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const output = await build({ entryPoints: ['src/infrastructure/vscode/work-unit-git.ts'], bundle: true, platform: 'node', format: 'esm', write: false });
+const output = await build({ entryPoints: ['src/infrastructure/vscode/work-units/work-unit-git.ts'], bundle: true, platform: 'node', format: 'esm', write: false });
 const { unitGit, validateUnitBranch, directBranchEvidence, completedGitOperations } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
 test('only confirmed push and merge reflogs reset a notice, never reset or fetch', () => {
   assert.deepEqual(completedGitOperations('HEAD@{date}\treset: moving to HEAD~1\ta\norigin/main@{date}\tfetch origin: fast-forward\tb'), []);

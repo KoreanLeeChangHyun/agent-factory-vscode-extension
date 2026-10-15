@@ -11,14 +11,18 @@ async function checkFactoryRendering(page) {
   for (const event of events) {
     await page.evaluate(event => window.postMessage({ type: 'run.activity', category: 'command', phase: 'completed', ...event }, '*'), event);
   }
-  await page.waitForSelector('[data-id="factory-util"] .managed-agent-card');
-  for (const id of ['factory-util', 'factory-plan', 'factory-multi']) {
-    assert.equal(await page.locator(`[data-id="${id}"] .managed-agent-card`).count(), 1);
+  // Only a managed agent run is a card; Factory utilities and batches are ordinary rows.
+  await page.waitForSelector('[data-id="factory-util"] .act-row');
+  assert.equal(await page.locator('[data-id="factory-plan"] .managed-agent-card').count(), 1);
+  for (const id of ['factory-util', 'factory-multi']) {
+    assert.equal(await page.locator(`[data-id="${id}"] .managed-agent-card`).count(), 0, id + ' has no card');
+    assert.equal(await page.locator(`[data-id="${id}"] .act-row`).count(), 1, id + ' is one row');
   }
   assert.match(await page.locator('[data-id="factory-plan"] .managed-agent-heading').textContent(), /Plan/);
   assert.equal(await page.locator('[data-id="factory-skill"] .act-row-wrap[data-kind="skill"]').count(), 1);
   assert.equal(await page.locator('[data-id="ordinary-example"] .managed-agent-card').count(), 0);
-  assert.match(await page.locator('[data-id="factory-util"] .managed-agent-heading').textContent(), /Check supported features.*Command completed/);
+  assert.match(await page.locator('[data-id="factory-util"] .act-meta').textContent(), /Check supported features/);
+  assert.equal(await page.locator('[data-id="factory-util"] .act-row-wrap').getAttribute('data-phase'), 'completed');
   const failed = { id: 'failed-submit', text: 'python3 skills/agent/scripts/exec.py submit --agent work-failed --role work', output: JSON.stringify({ kind: 'error', error: { code: 'invalid_dispatch_id', message: 'Invalid ID <script>unsafe</script>' } }) };
   await page.evaluate(event => window.postMessage({ type: 'run.activity', category: 'command', phase: 'failed', ...event }, '*'), failed);
   await page.waitForSelector('[data-id="failed-submit"] .command-error-summary');
@@ -39,7 +43,8 @@ async function checkFactoryRendering(page) {
     assert.equal(await content.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
     assert.equal(await content.locator('.managed-agent-card').count(), 0);
   }
-  assert.equal(await page.locator('[data-id="factory-util"] .managed-agent-card').evaluate(el => getComputedStyle(el).borderTopStyle), 'solid');
+  assert.equal(await page.locator('[data-id="factory-plan"] .managed-agent-card').evaluate(el => getComputedStyle(el).borderTopStyle), 'solid');
+  assert.equal(await page.locator('[data-id="factory-util"] > .message-content').evaluate(el => getComputedStyle(el).borderTopStyle), 'none');
   // Ordinary commands are tracking rows; their output opens from the row.
   await page.locator('[data-id="plain-test"] .act-row').click();
   const ordinaryDetails = page.locator('[data-id="plain-test"] .terminal-output-details');
@@ -49,13 +54,17 @@ async function checkFactoryRendering(page) {
   assert.equal(await page.locator('[data-id="plain-failure"] .act-error').textContent(), 'Broken link');
   // A utility's lifecycle updates one item; it does not append another card.
   await page.evaluate(() => window.postMessage({ type: 'run.activity', id: 'factory-util', category: 'command', phase: 'failed', text: 'env X=1 python3 -u skills/agent/scripts/exec.py capabilities', output: 'failed output' }, '*'));
-  await page.waitForFunction(() => document.querySelector('[data-id="factory-util"] .managed-agent-status')?.textContent === 'Failed');
+  await page.waitForFunction(() => document.querySelector('[data-id="factory-util"] .act-row-wrap')?.dataset.phase === 'failed');
   assert.equal(await page.locator('[data-id="factory-util"]').count(), 1);
   await page.evaluate(() => window.postMessage({ type: 'run.activity', id: 'wrapped-submit', category: 'command', phase: 'failed', text: "python3 - <<'PY'\n# runtime wrapper\nPY", output: JSON.stringify({ kind: 'error', operation: { schemaVersion: 1, provider: 'agent-factory', script: 'exec.py', action: 'submit' }, error: { code: 'invalid_dispatch_id', message: 'Use a valid ID' } }) }, '*'));
-  await page.waitForSelector('[data-id="wrapped-submit"] .managed-agent-card');
-  assert.match(await page.locator('[data-id="wrapped-submit"] .managed-agent-heading').textContent(), /Submit task.*Failed/);
-  await page.locator('[data-id="factory-multi"] .factory-command-details > summary').click();
-  assert.match(await page.locator('[data-id="factory-multi"]').textContent(), /both-outputs/);
+  // A request without an identified agent run is not an agent card, whatever its action.
+  await page.waitForSelector('[data-id="wrapped-submit"] .act-row-wrap[data-phase="failed"]');
+  assert.equal(await page.locator('[data-id="wrapped-submit"] .managed-agent-card').count(), 0);
+  assert.match(await page.locator('[data-id="wrapped-submit"] .act-meta').textContent(), /Submit task/);
+  assert.equal(await page.locator('[data-id="wrapped-submit"] .act-error').textContent(), 'invalid_dispatch_id: Use a valid ID');
+  await page.locator('[data-id="factory-multi"] .act-row').click();
+  assert.match(await page.locator('[data-id="factory-multi"] .act-detail .syntax-code').textContent(), /work-1.*work-2/);
+  assert.match(await page.locator('[data-id="factory-multi"] .act-detail').textContent(), /both-outputs/);
 
   const activity = async event => {
     await page.evaluate(event => window.postMessage({ type: 'run.activity', category: 'command', ...event }, '*'), event);
@@ -63,45 +72,53 @@ async function checkFactoryRendering(page) {
   };
   const lessonCommand = 'python3 "/home/test/.codex/plugins/cache/personal/agent-factory/local/scripts/lessons.py" --project-root "/work/repository with spaces" record --input "/tmp/lesson.json"';
   await activity({ id: 'lesson-record', phase: 'started', text: lessonCommand });
-  await page.waitForSelector('[data-id="lesson-record"] .factory-command-context');
+  // Lesson commands are ordinary command rows: one line that opens to the command and its output.
+  await page.waitForSelector('[data-id="lesson-record"] .act-row');
   const lessonCard = page.locator('[data-id="lesson-record"]');
-  assert.match(await lessonCard.locator('.managed-agent-heading').textContent(), /Record a lesson.*In progress/);
-  assert.equal(await lessonCard.locator('.factory-command-target').textContent(), 'repository with spaces');
-  assert.equal(await lessonCard.locator('.factory-command-target').getAttribute('title'), '/work/repository with spaces');
-  const lessonDetails = lessonCard.locator('.factory-command-details');
-  await lessonDetails.locator('summary').focus();
+  const lessonRow = lessonCard.locator('.act-row');
+  const lessonDetails = lessonCard.locator('.act-detail');
+  assert.equal(await lessonCard.locator('.managed-agent-card').count(), 0);
+  assert.equal(await lessonCard.locator('.act-row-wrap').getAttribute('data-kind'), 'run');
+  assert.equal(await lessonCard.locator('.act-row-wrap').getAttribute('data-phase'), 'started');
+  assert.match(await lessonCard.locator('.act-meta').textContent(), /Record a lesson/);
+  await lessonRow.focus();
   await page.keyboard.press('Enter');
-  assert.equal(await lessonDetails.getAttribute('open'), '');
+  assert.equal(await lessonRow.getAttribute('aria-expanded'), 'true');
   await activity({ id: 'lesson-record', phase: 'completed', text: lessonCommand, output: '{"id":"lesson-1","status":"unresolved"}' });
-  await page.waitForFunction(() => document.querySelector('[data-id="lesson-record"] .managed-agent-card')?.dataset.status === 'completed');
-  assert.equal(await lessonDetails.getAttribute('open'), '', 'Keep raw command details open after lifecycle update');
-  assert.match(await lessonDetails.textContent(), /--project-root/);
-  assert.match(await lessonCard.locator('.managed-agent-status').textContent(), /Command completed/);
+  await page.waitForFunction(() => document.querySelector('[data-id="lesson-record"] .act-row-wrap')?.dataset.phase === 'completed');
+  assert.equal(await lessonRow.getAttribute('aria-expanded'), 'true', 'Keep raw command details open after lifecycle update');
+  assert.equal(await lessonDetails.locator('.syntax-code').textContent(), lessonCommand);
   assert.match(await lessonDetails.textContent(), /lesson-1/);
   await activity({ id: 'ordinary-exec', phase: 'completed', text: 'python3 /some-app/scripts/exec.py status --agent ordinary', output: 'ordinary output' });
   assert.equal(await page.locator('[data-id="ordinary-exec"] .managed-agent-card').count(), 0);
   await activity({ id: 'factory-exit-failed', phase: 'completed', exitCode: 2, text: lessonCommand, output: 'usage: invalid input' });
-  await page.waitForSelector('[data-id="factory-exit-failed"] .managed-agent-card[data-status="failed"]');
+  await page.waitForSelector('[data-id="factory-exit-failed"] .act-row-wrap[data-phase="failed"]');
+  assert.equal(await page.locator('[data-id="factory-exit-failed"] .act-mark').textContent(), '!');
+  assert.equal(await page.locator('[data-id="factory-exit-failed"] .act-error').textContent(), 'usage: invalid input');
   await activity({ id: 'relocated-factory', phase: 'completed', text: 'python3 /custom/location/scripts/exec.py doctor', output: JSON.stringify({ operation: { schemaVersion: 1, provider: 'agent-factory', script: 'exec.py', action: 'doctor' } }) });
-  assert.match(await page.locator('[data-id="relocated-factory"] .managed-agent-heading').textContent(), /Check execution environment/);
+  assert.match(await page.locator('[data-id="relocated-factory"] .act-meta').textContent(), /Check execution environment/);
   const command = 'python3 skills/agent/scripts/exec.py';
   const helpCommand = 'python3 /home/deus/workspace/agent-factory/plugin/scripts/loop.py start --help';
   const helpCard = page.locator('[data-id="factory-help"]');
+  // Help lookups are rows too, even for start/submit commands.
   await activity({ id: 'factory-help', phase: 'started', text: helpCommand });
-  assert.match(await helpCard.locator('.managed-agent-heading').textContent(), /Check task start command help.*Reading help/);
+  assert.equal(await helpCard.locator('.managed-agent-card').count(), 0);
+  assert.match(await helpCard.locator('.act-meta').textContent(), /Check task start command help/);
+  assert.equal(await helpCard.locator('.act-row-wrap').getAttribute('data-phase'), 'started');
   await activity({ id: 'factory-help', phase: 'completed', text: helpCommand, output: 'usage: loop.py start [-h]\n  --help show this help message and exit' });
-  assert.match(await helpCard.locator('.managed-agent-status').textContent(), /Help lookup completed/);
-  await helpCard.locator('.factory-command-details > summary').focus();
+  assert.equal(await helpCard.locator('.act-row-wrap').getAttribute('data-phase'), 'completed');
+  await helpCard.locator('.act-row').focus();
   await page.keyboard.press('Enter');
   assert.equal(await helpCard.locator('.syntax-code').textContent(), helpCommand);
-  assert.match(await helpCard.locator('.factory-command-details').textContent(), /usage: loop.py start/);
+  assert.match(await helpCard.locator('.act-detail').textContent(), /usage: loop.py start/);
   await activity({ id: 'factory-help-short', phase: 'completed', text: command + ' submit -h --agent help-only', output: 'usage: exec.py submit [-h]' });
-  assert.match(await page.locator('[data-id="factory-help-short"] .managed-agent-heading').textContent(), /Check command help.*Help lookup completed/);
-  assert.equal(await page.locator('[data-id="factory-help-short"] .managed-agent-open').count(), 0);
+  assert.match(await page.locator('[data-id="factory-help-short"] .act-meta').textContent(), /Check command help/);
+  assert.equal(await page.locator('[data-id="factory-help-short"] .managed-agent-card').count(), 0);
   await activity({ id: 'factory-help-failed', phase: 'failed', exitCode: 2, text: command + ' --help', output: 'help unavailable' });
-  assert.match(await page.locator('[data-id="factory-help-failed"] .managed-agent-status').textContent(), /Help lookup failed/);
+  assert.equal(await page.locator('[data-id="factory-help-failed"] .act-row-wrap').getAttribute('data-phase'), 'failed');
   await activity({ id: 'factory-real-start', phase: 'completed', text: helpCommand.replace(' --help', ''), output: '{}' });
-  assert.match(await page.locator('[data-id="factory-real-start"] .managed-agent-heading').textContent(), /Request task.*Request command completed/);
+  assert.equal(await page.locator('[data-id="factory-real-start"] .managed-agent-card').count(), 0, 'A start without an agent run is not an agent card');
+  assert.match(await page.locator('[data-id="factory-real-start"] .act-meta').textContent(), /Request task/);
   await activity({ id: 'previous-run', phase: 'completed', text: command + ' status --agent repeat-agent --run-id run-old', output: JSON.stringify({ agentId: 'repeat-agent', runId: 'run-old', status: 'completed' }) });
   await activity({ id: 'next-send', phase: 'started', text: command + ' send --agent repeat-agent --message next' });
   await page.waitForSelector('[data-id="next-send"] .managed-agent-card', { timeout: 2000 });
@@ -137,12 +154,12 @@ async function checkFactoryRendering(page) {
   await page.locator('#settings-tab-general').click();
   await page.locator('#ui-language').selectOption('ko');
   await page.locator('#status-settings-close').click();
-  assert.match(await lessonCard.locator('.managed-agent-heading').textContent(), /교훈 기록.*명령 완료/);
-  assert.match(await helpCard.locator('.managed-agent-heading').textContent(), /작업 시작 명령 도움말 확인.*도움말 조회 완료/);
+  assert.match(await lessonCard.locator('.act-meta').textContent(), /교훈 기록/);
+  assert.match(await helpCard.locator('.act-meta').textContent(), /작업 시작 명령 도움말 확인/);
   await helpCard.screenshot({ path: path.join(artifactDir, 'help-korean.png') });
-  assert.equal(await lessonDetails.getAttribute('open'), '', 'Language changes preserve disclosure');
+  assert.equal(await lessonRow.getAttribute('aria-expanded'), 'true', 'Language changes preserve disclosure');
   assert.equal(await lessonDetails.locator('.syntax-code').textContent(), lessonCommand);
-  await lessonDetails.locator(':scope > summary').click();
+  await lessonRow.click();
   await lessonCard.screenshot({ path: path.join(artifactDir, 'lesson-korean.png') });
   // Reproduce the two running task cards and utility card shown in the report.
   await page.evaluate(() => {
@@ -161,7 +178,11 @@ async function checkFactoryRendering(page) {
   const geometry = [];
   for (const width of [795, 320]) {
     await page.setViewportSize({ width, height: 740 });
-    for (const id of ['compact-explore', 'compact-scribe', 'compact-utility']) {
+    const utility = page.locator('[data-id="compact-utility"] .act-row');
+    assert.equal(await page.locator('[data-id="compact-utility"] .managed-agent-card').count(), 0, 'A lesson lookup is not a card at ' + width);
+    assert.ok((await utility.boundingBox()).height <= await utility.evaluate(node => parseFloat(getComputedStyle(node).lineHeight)) + 1, 'A lesson lookup is one row at ' + width);
+    await utility.screenshot({ path: path.join(artifactDir, 'compact-utility-' + width + '.png') });
+    for (const id of ['compact-explore', 'compact-scribe']) {
       const card = page.locator(`[data-id="${id}"] .managed-agent-card`);
       const measured = await card.evaluate((node, info) => {
         const badge = node.querySelector('.managed-agent-status');
@@ -170,12 +191,10 @@ async function checkFactoryRendering(page) {
       }, { id, width });
       geometry.push(measured);
       assert.equal(measured.overflow, false, id + ' fits at ' + width);
-      if (id !== 'compact-utility') {
-        assert.ok(measured.height <= 70, 'Collapsed tasks keep two rows at ' + width);
-        assert.equal(measured.dot, 'rgb(55, 148, 255)', 'Running uses blue even with a grey progress bar');
-        assert.equal(await card.locator('.managed-agent-identity').isVisible(), false, 'Identifiers stay in details');
-        assert.equal(await card.locator('.managed-agent-open').evaluate(node => node.parentElement.className), 'managed-agent-heading');
-      } else if (width === 795) assert.ok(measured.height <= 65, 'Utility metadata and disclosure share a row');
+      assert.ok(measured.height <= 70, 'Collapsed tasks keep two rows at ' + width);
+      assert.equal(measured.dot, 'rgb(55, 148, 255)', 'Running uses blue even with a grey progress bar');
+      assert.equal(await card.locator('.managed-agent-identity').isVisible(), false, 'Identifiers stay in details');
+      assert.equal(await card.locator('.managed-agent-open').evaluate(node => node.parentElement.className), 'managed-agent-heading');
       await card.screenshot({ path: path.join(artifactDir, id + '-' + width + '.png') });
     }
   }
@@ -214,10 +233,11 @@ async function checkFactoryRendering(page) {
   });
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
-  await page.waitForSelector('[data-id="lesson-record"] .factory-command-context');
-  assert.equal(await lessonCard.locator('.factory-command-target').getAttribute('title'), '/work/repository with spaces');
+  await page.waitForSelector('[data-id="lesson-record"] .act-row');
+  assert.equal(await lessonCard.locator('.managed-agent-card').count(), 0);
   assert.equal(await page.locator('[data-id="ordinary-exec"] .managed-agent-card').count(), 0);
-  assert.match(await helpCard.locator('.managed-agent-heading').textContent(), /작업 시작 명령 도움말 확인.*도움말 조회 완료/);
+  assert.match(await helpCard.locator('.act-meta').textContent(), /작업 시작 명령 도움말 확인/);
+  await helpCard.locator('.act-row').click();
   assert.equal(await helpCard.locator('.syntax-code').textContent(), helpCommand);
   assert.equal(await compact.locator('.managed-agent-identity').isVisible(), false);
   await compact.locator('.managed-agent-details > summary').click();

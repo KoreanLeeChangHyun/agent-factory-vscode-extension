@@ -7,7 +7,7 @@ import { performance } from 'node:perf_hooks';
 import { build } from 'esbuild';
 const seconds=Number(process.argv[2]||900),output=process.argv[3];
 assert.ok(Number.isInteger(seconds)&&seconds>=10&&seconds<=86400&&output);
-const compiled=await build({entryPoints:[new URL('../../src/infrastructure/agent-factory/agent-client.ts',import.meta.url).pathname],bundle:true,write:false,platform:'node',format:'esm'});
+const compiled=await build({entryPoints:[new URL('../../src/infrastructure/agent-factory/runtime/agent-client.ts',import.meta.url).pathname],bundle:true,write:false,platform:'node',format:'esm'});
 const {AgentFactoryClient}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const root=await mkdtemp(join(tmpdir(),'af-relationship-soak-'));const agents=join(root,'agents');
 const client=new AgentFactoryClient('/unused',root);client.location=async()=>({agentsRoot:agents});

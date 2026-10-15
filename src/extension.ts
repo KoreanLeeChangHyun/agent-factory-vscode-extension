@@ -1,16 +1,16 @@
-import { disposeCodexConnections } from "./infrastructure/agent-factory/codex-connection-host";
+import { disposeCodexConnections } from "./infrastructure/agent-factory/runtime/codex-connection-host";
 import { localize, setHostLanguage } from "./common/localization";
 import * as vscode from "vscode";
 import { bootstrap } from "./core/bootstrap";
-import { ensureAgentFactoryCodexRuntime } from "./infrastructure/agent-factory/codex-plugin-setup";
-import { ensureAgentFactoryClaudePlugin } from "./infrastructure/agent-factory/claude-plugin-dependency";
-import { ensureAgentFactoryAntigravityPlugin } from "./infrastructure/agent-factory/antigravity-plugin-dependency";
-import { developmentPluginRoot, runtimeExecOverride, validateDevelopmentPlugin } from "./infrastructure/agent-factory/development-plugin";
-import { locateAgentFactoryExec } from "./infrastructure/agent-factory/plugin-locator";
-import { detectProviders } from "./infrastructure/agent-factory/provider-detection";
-import { configuredDevelopmentPluginRoot, configuredProviderPaths } from "./infrastructure/vscode/provider-settings";
-import { openWslWorkspace } from "./infrastructure/vscode/wsl-workspace";
-import { bindAgentSetStorage, initializeAgentDefaults } from "./infrastructure/vscode/agent-settings-store";
+import { ensureAgentFactoryCodexRuntime } from "./infrastructure/agent-factory/plugin/codex-plugin-setup";
+import { ensureAgentFactoryClaudePlugin } from "./infrastructure/agent-factory/plugin/claude-plugin-dependency";
+import { ensureAgentFactoryAntigravityPlugin } from "./infrastructure/agent-factory/plugin/antigravity-plugin-dependency";
+import { developmentPluginRoot, runtimeExecOverride, validateDevelopmentPlugin } from "./infrastructure/agent-factory/plugin/development-plugin";
+import { locateAgentFactoryExec } from "./infrastructure/agent-factory/plugin/plugin-locator";
+import { detectProviders } from "./infrastructure/agent-factory/providers/provider-detection";
+import { configuredDevelopmentPluginRoot, configuredProviderPaths } from "./infrastructure/vscode/settings/provider-settings";
+import { openWslWorkspace } from "./infrastructure/vscode/work-units/wsl-workspace";
+import { bindAgentSetStorage, initializeAgentDefaults } from "./infrastructure/vscode/settings/agent-settings-store";
 
 export interface ProviderAvailability {
   readonly codex: boolean;

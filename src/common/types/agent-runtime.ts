@@ -77,6 +77,11 @@ export interface ExecutionOptions {
   readonly goalObjective?: string;
   readonly actor?: "main" | "human";
   readonly verifiedWorkRunId?: string;
+  /**
+   * Which conversation a message sent during a running request belongs to: "current" continues that request (it waits
+   * for it, as before); "new" (the default) is an independent message another session of the chat may answer meanwhile.
+   */
+  readonly conversationTarget?: "current" | "new";
 }
 
 export interface NativeGoal {

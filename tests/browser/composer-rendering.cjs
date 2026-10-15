@@ -249,18 +249,23 @@ async function checkComposerStatusLine(page) {
     let drawnScale = null;
     if (ring) { const time = ring.currentTime; ring.pause(); ring.currentTime = 1799; drawnScale = new DOMMatrix(getComputedStyle(dot, '::before').transform).a; ring.currentTime = time; ring.play(); }
     const chevronRight = chevron ? chevron.getBoundingClientRect().right + parseFloat(getComputedStyle(chevron).strokeWidth) * chevron.ownerSVGElement.getBoundingClientRect().width / 16 / 2 : null;
-    return { promptLeft, dotLeft: rest.left + rest.width / 2 - rest.width * ringScale / 2, ringScale, drawnScale, modelLeft: box('#model-label').left, sendRight: box('#send-button').right, chevronRight,
+    return { promptLeft, dotLeft: rest.left + rest.width / 2 - rest.width * ringScale / 2, ringScale, drawnScale, modelLeft: box('#model-label').left, sendRight: box('#send-button').right, chevronRight, composerLeft: box('.composer').left, composerRight: box('.composer').right,
       label: document.getElementById('run-status-label').textContent, queueHidden: document.getElementById('pending-queue-toggle').hidden };
   });
   const aligned = async (queued, width) => {
     await page.mouse.move(1, 1); await page.locator('#prompt').blur(); await page.waitForTimeout(250);
     const value = await edges(), context = JSON.stringify({ queued, width, value });
     if (value.drawnScale !== null) assert.ok(Math.abs(value.drawnScale - value.ringScale) <= 0.01, 'The ripple ring grows to the scale used for alignment ' + context);
-    assert.ok(Math.abs(value.dotLeft - value.modelLeft) <= 1, 'Dot starts on the model label edge ' + context);
     assert.ok(Math.abs(value.promptLeft - value.modelLeft) <= 0.25, 'Prompt and model share the left edge ' + context);
-    assert.ok(Math.abs(value.dotLeft - value.promptLeft) <= 1, 'Dot and prompt share the left edge ' + context);
-    if (queued) assert.ok(Math.abs(value.chevronRight - value.sendRight) <= 1, 'Queued count ends on the send button edge ' + context);
-    else assert.equal(value.queueHidden, true, 'No queued count without queued messages ' + context);
+    // With messages waiting, the queue header spans the composer's outer border: dot on the left border, chevron on the right.
+    if (queued) {
+      assert.ok(Math.abs(value.dotLeft - value.composerLeft) <= 1, 'Queued status dot starts on the composer border ' + context);
+      assert.ok(Math.abs(value.chevronRight - value.composerRight) <= 1, 'Queued count ends on the composer border ' + context);
+    } else {
+      assert.ok(Math.abs(value.dotLeft - value.modelLeft) <= 1, 'Dot starts on the model label edge ' + context);
+      assert.ok(Math.abs(value.dotLeft - value.promptLeft) <= 1, 'Dot and prompt share the left edge ' + context);
+      assert.equal(value.queueHidden, true, 'No queued count without queued messages ' + context);
+    }
   };
   for (const width of [795, 360, 320]) { await page.setViewportSize({ width, height: 700 }); await aligned(0, width); }
   // Response phases keep the same edges as the first-response wait.

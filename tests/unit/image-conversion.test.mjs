@@ -7,7 +7,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
 
 test('conversion output preserves existing files and allocates unique names concurrently', async () => {
-  const { saveConvertedImage } = await importTypeScript('src/infrastructure/vscode/converted-image-store.ts');
+  const { saveConvertedImage } = await importTypeScript('src/infrastructure/vscode/attachments/converted-image-store.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-convert-'));
   try {
     const paths = await Promise.all(Array.from({ length: 6 }, () => saveConvertedImage(root, '사진.webp', 'image/png', png.toString('base64'), png.length)));
@@ -23,7 +23,7 @@ test('conversion output preserves existing files and allocates unique names conc
 });
 
 test('conversion refuses output directories linked outside the project', async () => {
-  const { saveConvertedImage } = await importTypeScript('src/infrastructure/vscode/converted-image-store.ts');
+  const { saveConvertedImage } = await importTypeScript('src/infrastructure/vscode/attachments/converted-image-store.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-convert-'));
   const external = await mkdtemp(join(tmpdir(), 'af-external-'));
   try {
@@ -54,7 +54,7 @@ test('host binds output to a confirmed request, preserves source, and reveals th
   const { createRequire } = await import('node:module');
   const { runInNewContext } = await import('node:vm');
   const require = createRequire(import.meta.url);
-  const output = await build({ entryPoints: [new URL('../../src/infrastructure/vscode/chat-panel-manager.ts', import.meta.url).pathname], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
+  const output = await build({ entryPoints: [new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url).pathname], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
   const root = await mkdtemp(join(tmpdir(), 'af-convert-host-'));
   const source = join(root, 'original.png');
   const { writeFile } = await import('node:fs/promises');
@@ -74,20 +74,20 @@ test('host binds output to a confirmed request, preserves source, and reveals th
   runInNewContext(output.outputFiles[0].text, { module, exports: module.exports, Buffer, URL, console, process, setTimeout, clearTimeout, global: { Date },
     require: name => name === 'vscode' ? vscode : require(name) });
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: false }));
-  manager.imageAttachmentPath = async () => ({ fsPath: source });
+  manager.attachments.imageAttachmentPath = async () => ({ fsPath: source });
   manager.post = async (_panel, message) => { notices.push(message); };
   const managed = { state: { panelId: 'panel' }, panel: {} };
   try {
-    await manager.convertImageAttachment(managed, 'image-one', 'original.png', 'convert-one', 'image/webp');
+    await manager.attachments.convertImageAttachment(managed, 'image-one', 'original.png', 'convert-one', 'image/webp');
     const encode = notices.find(message => message.type === 'attachment.encode');
     assert.ok(encode); assert.equal(encode.mediaType, 'image/webp');
-    await manager.finishImageConversion(managed, { type: 'attachment.converted', id: encode.id, name: 'forged', mediaType: 'image/png', size: png.length, data: png.toString('base64') });
+    await manager.attachments.finishImageConversion(managed, { type: 'attachment.converted', id: encode.id, name: 'forged', mediaType: 'image/png', size: png.length, data: png.toString('base64') });
     assert.equal(commands.length, 0);
     assert.equal(managed.imageConversions.size, 0);
     managed.imageConversions.set('confirmed', { root, name: 'original.webp', mediaType: 'image/png' });
     const result = { type: 'attachment.converted', id: 'confirmed', name: '../forged', mediaType: 'image/png', size: png.length, data: png.toString('base64') };
-    await manager.finishImageConversion(managed, result);
-    await manager.finishImageConversion(managed, result);
+    await manager.attachments.finishImageConversion(managed, result);
+    await manager.attachments.finishImageConversion(managed, result);
     assert.equal(commands.length, 0);
     const saved = notices.find(message => message.type === 'attachment.conversionResult' && message.id === 'confirmed');
     assert.equal(saved.path, join(root, 'docs/output/original.png'));

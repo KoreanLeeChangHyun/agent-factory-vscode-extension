@@ -7,7 +7,7 @@ import { runInThisContext } from "node:vm";
 import test from "node:test";
 import { build } from "esbuild";
 
-const bundle = await build({ entryPoints: [new URL("../../src/infrastructure/agent-factory/cli-theme.ts", import.meta.url).pathname], write: false, bundle: true, platform: "node", format: "cjs", target: "node18" });
+const bundle = await build({ entryPoints: [new URL("../../src/infrastructure/agent-factory/providers/cli-theme.ts", import.meta.url).pathname], write: false, bundle: true, platform: "node", format: "cjs", target: "node18" });
 const module = { exports: {} };
 // Match CommonJS's realm so strict assertions keep their original semantics.
 runInThisContext(`(function(module, exports, require) {\n${bundle.outputFiles[0].text}\n})`)(module, module.exports, createRequire(import.meta.url));

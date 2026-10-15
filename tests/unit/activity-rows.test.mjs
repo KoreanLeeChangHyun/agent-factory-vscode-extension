@@ -100,6 +100,18 @@ test("saved history without row fields still renders with a classified target", 
   ]);
 });
 
+test("Agent Factory utility commands are command rows labelled by purpose, failing on runtime errors", () => {
+  const lesson = "python3 /p/agent-factory/scripts/lessons.py --project-root /r audit --input-json '{}'";
+  const [audit] = describe({ category: "command", phase: "completed", text: lesson, output: "{\"missing\":[]}" });
+  assert.deepEqual([audit.kind, audit.phase, audit.detail, audit.result], ["run", "completed", "command",
+    [{ key: "activity.factory.lessons.audit", values: [] }, { key: "activity.result.output", values: [1] }]]);
+  const [help] = describe({ category: "command", phase: "started", text: "python3 /p/agent-factory/scripts/loop.py start --help" });
+  assert.deepEqual([help.kind, help.phase, help.result], ["run", "started", { key: "activity.factory.help.start", values: [] }]);
+  const error = JSON.stringify({ kind: "error", error: { code: "bad_input", message: "Invalid" } });
+  assert.equal(describe({ category: "command", phase: "completed", text: lesson.replace("audit", "record"), output: error })[0].phase, "failed");
+  assert.equal(describe({ category: "command", phase: "completed", text: "echo ok", output: error })[0].phase, "completed");
+});
+
 test("paths shorten to their names, with parent directories only where names collide", () => {
   assert.deepEqual(plain(rows.splitPaths("a/x.ts, b/y.ts")), ["a/x.ts", "b/y.ts"]);
   assert.deepEqual(plain(rows.shortPaths(["static/js/chat/terminal.js"])), ["terminal.js"]);

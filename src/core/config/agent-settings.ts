@@ -1,7 +1,9 @@
 import { parseAgentFastModes, parseModelFastModes, type AgentFastModes, type AgentModelSetting, type ModelFastModes } from "../../common/types/agent-models";
 // workLight is the optional light Work profile Main uses for bounded, already-decided changes.
 // explore (Explorer) and scribe (Scribe) are optional restricted Work profiles; unset fields fall back to workLight.
-export const AGENT_ROLES = ["main", "work", "workLight", "verification", "explore", "scribe"] as const;
+// resolver (Resolver) is a tier above Expert for the conductor queue; it has no fallback, so an unset row means the
+// Human must still select its model. It is not a delegated Main profile and never enters a chat's agentModels.
+export const AGENT_ROLES = ["main", "work", "workLight", "verification", "explore", "scribe", "resolver"] as const;
 /** Each optional Work profile's fallback when its own setting is empty. */
 export const AGENT_ROLE_FALLBACK: Partial<Record<typeof AGENT_ROLES[number], typeof AGENT_ROLES[number]>> = { workLight: "work", explore: "workLight", scribe: "workLight" };
 export type AgentRole = typeof AGENT_ROLES[number];
@@ -30,6 +32,29 @@ export interface AgentDefaultsSnapshot {
   global: AgentDefaults;
   project: AgentDefaults;
   projectAvailable: boolean;
+}
+/**
+ * Product Resolver defaults by provider (Human request 2026-10-13: a high-end tier; Anthropic uses Fable). They apply only
+ * while a set or chat has no explicit Resolver model; an explicit model, effort or Fast is always kept. Antigravity has
+ * no default, so its Resolver stays "selection required".
+ */
+export const RESOLVER_DEFAULTS: Readonly<Record<"codex" | "claude", AgentModelSetting>> = {
+  codex: { model: "gpt-6-astra", reasoningEffort: "high" },
+  claude: { model: "claude-fable-5-1", reasoningEffort: "high" }
+};
+export function modelRouteOf(model: string | undefined): "codex" | "claude" | "antigravity" | undefined {
+  if (!model) return undefined;
+  if (model.startsWith("antigravity/") || model.startsWith("gemini-")) return "antigravity";
+  return model.startsWith("claude-") ? "claude" : "codex";
+}
+/** The Resolver setting a set or chat effectively uses, and whether it is explicit or the provider default. */
+export function effectiveResolver(settings: AgentDefaults): { readonly setting?: AgentModelSetting; readonly source: "explicit" | "default" | "unset" } {
+  const own = settings.resolver ?? {};
+  if (own.model) return { setting: { ...own }, source: "explicit" };
+  const provider = modelRouteOf(settings.work?.model ?? settings.main?.model);
+  const fallback = provider === "codex" || provider === "claude" ? RESOLVER_DEFAULTS[provider] : undefined;
+  if (!fallback) return { source: "unset" };
+  return { setting: { ...fallback, ...(own.reasoningEffort ? { reasoningEffort: own.reasoningEffort } : {}), ...(typeof own.fast === "boolean" ? { fast: own.fast } : {}) }, source: "default" };
 }
 export function validAgentValue(field: string, value: unknown): value is string | boolean {
   if (field === "fast") return typeof value === "boolean";

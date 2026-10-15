@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
 import { fixture, waitFor } from '../support/archify-editor-fixture.mjs';
-const { ArchifyClient } = await importTypeScript('src/infrastructure/agent-factory/archify-client.ts');
+const { ArchifyClient } = await importTypeScript('src/infrastructure/agent-factory/projects/archify-client.ts');
 
 const diagram=title=>({title,type:'architecture',svg:'<svg viewBox="0 0 640 240"></svg>',styles:''});
 

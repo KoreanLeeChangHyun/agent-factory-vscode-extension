@@ -16,7 +16,7 @@ test('local file upload validates size, encoding and path-free names', async () 
 });
 
 test('selected file bytes are stored on the host and acknowledged only after storage succeeds', async () => {
-  const source = await readFile('src/infrastructure/vscode/chat-panel-manager.ts', 'utf8');
+  const source = await readFile('src/infrastructure/vscode/chat/chat-attachments.ts', 'utf8');
   const method = source.slice(source.indexOf('  private async createFileAttachment('), source.indexOf('  private async createTextAttachment('));
   const { code } = await transform(method.replace('private async createFileAttachment(', 'async function createFileAttachment('), { loader: 'ts' });
   const writes = [], messages = [];
@@ -41,10 +41,10 @@ test('selected file bytes are stored on the host and acknowledged only after sto
 });
 
 test('attachment storage uses a file URI when global storage is exposed as vscode-userdata', async () => {
-  const source = await readFile('src/infrastructure/vscode/chat-panel-manager.ts', 'utf8');
-  const start = source.indexOf('  private storageRoot(): vscode.Uri {');
+  const source = await readFile('src/infrastructure/vscode/chat/chat-attachments.ts', 'utf8');
+  const start = source.indexOf('  public storageRoot(): vscode.Uri {');
   const method = source.slice(start, source.indexOf('\n  }\n', start) + 4);
-  const { code } = await transform(method.replace('private storageRoot(): vscode.Uri {', 'function storageRoot() {'), { loader: 'ts' });
+  const { code } = await transform(method.replace('public storageRoot(): vscode.Uri {', 'function storageRoot() {'), { loader: 'ts' });
   const vscode = { Uri: { file: path => ({ scheme: 'file', fsPath: path }) } };
   const storageRoot = runInNewContext(code + '\nstorageRoot', { vscode });
   const path = '/Users/me/Library/Application Support/Code/User/globalStorage/agent-factory';
