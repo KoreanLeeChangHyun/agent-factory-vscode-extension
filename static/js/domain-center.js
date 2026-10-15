@@ -39,7 +39,7 @@
     function taskTitle(run) {
       if (!run) return "";
       const entry = entries.find(item => item.id === run.workflowId);
-      return entry?.tasks?.find(task => task.id === run.taskId)?.title || run.taskId || "";
+      return entry?.tasks?.find(task => task.id === run.taskId)?.title || "";
     }
     const ACTIVE = new Set(["decision", "failed", "contested", "running", "waiting"]);
     const runAt = run => run?.updatedAt || run?.finishedAt || run?.startedAt || run?.acceptedAt || "";
@@ -56,7 +56,7 @@
         const runs = (task.runs || []).filter(r => members.has(r.agentId));
         if (!runs.length && task.domain !== domain.id && task.domain !== domain.name) continue;
         const latest = [...runs].sort((a, b) => runAt(b).localeCompare(runAt(a)))[0];
-        out.push({ workflowId: entry.id, id: task.id, title: task.title || task.id, state: task.workStatus || "", runs, latest, at: runAt(latest) || entry.updatedAt || "" });
+        out.push({ workflowId: entry.id, id: task.id, title: task.title || label("제목 없음", "untitled"), state: task.workStatus || "", runs, latest, at: runAt(latest) || entry.updatedAt || "" });
       }
       return out.sort((a, b) => b.at.localeCompare(a.at));
     }
@@ -87,11 +87,18 @@
       const text = [domain.name, ...domain.members.map(w => w.agentId), domain.task?.title, taskTitle(domain.recent)].filter(Boolean).join(" ").toLocaleLowerCase();
       return text.includes(query.toLocaleLowerCase());
     }
+    /** How many performers are assigned to the domain and how many of them are working now. */
+    function staffing(domain) {
+      const n = domain.members.length, a = domain.acting.length;
+      if (!n) return label("배치 0명", "0 assigned");
+      return ko ? `배치 ${n}명 · 진행 중 ${a}명` : `${n} assigned · ${a} working`;
+    }
     function performerLine(domain) {
       if (!domain.members.length) return label("미고용 — 고용 합의 필요", "Not hired — employment agreement needed");
       if (domain.acting.length > 1) return label(`수행자 경합: ${domain.acting.length}명이 동시에 활동 중 — 상세에서 확인`, `Contested: ${domain.acting.length} performers active — see details`);
       const w = domain.current;
-      return `${label("수행자", "Performer")}: ${w.agentId}${w.workProfile ? " · " + (profiles[w.workProfile] || w.workProfile) : ""}`;
+      // The row keeps the short description; hold state and run counts belong to the detail.
+      return `${label("수행자", "Performer")}: ${[w.workProfile && (profiles[w.workProfile] || w.workProfile), w.provider, w.model].filter(Boolean).join(" · ") || label("정보 없음", "no details")}`;
     }
     function row(domain) {
       const item = el("li", undefined, "domain-row"); item.dataset.status = domain.status;
@@ -99,11 +106,14 @@
       b.setAttribute("aria-current", String(view === "detail" && domain.id === selectedId));
       b.setAttribute("aria-expanded", String(view === "detail" && domain.id === selectedId));
       const head = el("span", undefined, "domain-row-line");
-      head.append(el("span", `${statuses[domain.status].symbol} ${statuses[domain.status].text}`, "domain-status"), el("strong", domain.name));
+      // Title on the left; the status sits at the right end. Acting performers are counted beside the title.
+      head.append(el("strong", domain.name, "domain-row-name"));
+      head.append(el("span", staffing(domain), "domain-row-working"));
+      head.append(el("span", `${statuses[domain.status].symbol} ${statuses[domain.status].text}`, "domain-status"));
       b.append(head, el("span", performerLine(domain), domain.members.length ? "domain-performer" : "domain-unhired"));
       if (ACTIVE.has(domain.status)) {
         item.className += " domain-row-active";
-        b.append(el("span", domain.task ? `${label("현재 작업", "Current task")}: ${domain.task.title || domain.task.taskId}` : label("현재 작업 없음", "No current task"), "domain-row-task"));
+        b.append(el("span", domain.task ? `${label("현재 작업", "Current task")}: ${domain.task.title || label("제목 없음", "untitled")}` : label("현재 작업 없음", "No current task"), "domain-row-task"));
         const line = resultLine(domain.recent);
         if (line) b.append(el("span", line, "domain-row-result"));
       } else if (domain.recent) {
@@ -130,7 +140,8 @@
       d.append(el("summary", title)); fill(d); return d;
     }
     function workerSummary(worker) {
-      return [worker.agentId, worker.workProfile && (profiles[worker.workProfile] || worker.workProfile), [worker.provider, worker.model].filter(Boolean).join(" · "),
+      // Generated performer IDs are not shown; the profile, provider and model describe a performer to a reader.
+      return [worker.workProfile && (profiles[worker.workProfile] || worker.workProfile), [worker.provider, worker.model].filter(Boolean).join(" · "),
         worker.availability && worker.availability !== "idle" ? holds[worker.availability] || worker.availability : null, `${label("실행", "runs")} ${worker.runCount || 0}`].filter(Boolean).join(" · ");
     }
     /** The detail pane opens only from a row click and closes from its button, Escape or a second click on the row. */
@@ -188,7 +199,7 @@
     }
     let activeSplit;
     // A panel resize re-applies the saved width within the new bounds.
-    window.addEventListener("resize", () => { if (activeSplit && activeSplit.workspace.isConnected) applyListWidth(activeSplit.workspace, activeSplit.splitter); });
+    if (typeof window !== "undefined") window.addEventListener("resize", () => { if (activeSplit && activeSplit.workspace.isConnected) applyListWidth(activeSplit.workspace, activeSplit.splitter); });
     function detail(domain) {
       const pane = el("article", undefined, "domain-detail"); pane.setAttribute("aria-label", `${label("상세", "Details")}: ${domain.name}`);
       pane.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); closeDetail(domain.id); } });
@@ -197,7 +208,7 @@
       const closeLabel = label("상세 닫기", "Close details"); close.setAttribute("aria-label", closeLabel); close.title = closeLabel;
       close.append(icon("M4 4l8 8M12 4l-8 8"));
       close.addEventListener("click", () => closeDetail(domain.id));
-      head.append(el("h3", `${statuses[domain.status].symbol} ${domain.name} · ${statuses[domain.status].text}`), close);
+      head.append(el("h3", domain.name), el("span", `${staffing(domain)} · ${statuses[domain.status].symbol} ${statuses[domain.status].text}`, "domain-status"), close);
       pane.append(head);
       const owner = domain.focus;
       pane.append(el("p", owner ? `${label("담당", "Owner")}: ${workerSummary(owner)}${domain.earlier.length ? ` · ${label("이전", "earlier")} ${domain.earlier.length}` : ""}` : performerLine(domain), "domain-owner"));
@@ -209,7 +220,7 @@
       // The current task (if any) leads; the rest of the history follows in one timeline instead of repeating the row.
       const tasks = domainTasks(domain);
       if (domain.task && !tasks.some(task => task.id === domain.task.taskId && task.workflowId === domain.task.workflowId)) {
-        tasks.unshift({ workflowId: domain.task.workflowId, id: domain.task.taskId, title: domain.task.title || domain.task.taskId, state: domain.task.state || "", runs: [], latest: domain.recent, at: "" });
+        tasks.unshift({ workflowId: domain.task.workflowId, id: domain.task.taskId, title: domain.task.title || label("제목 없음", "untitled"), state: domain.task.state || "", runs: [], latest: domain.recent, at: "" });
       }
       const history = el("section", undefined, "domain-history");
       history.append(el("h4", `${label("작업 이력", "Task history")} ${tasks.length}`));
@@ -241,11 +252,10 @@
       }
       history.append(list); pane.append(history);
       const focus = domain.focus;
-      if (focus) pane.append(disclosure(domain.id + ":sessions", `${label("내부 세션·모델", "Sessions and model")}`, d => {
+      if (focus) pane.append(disclosure(domain.id + ":sessions", `${label("수행자·모델", "Performer and model")}`, d => {
         d.append(el("p", workerSummary(focus)));
-        if (focus.latestRun?.sessionId) d.append(el("p", `${label("세션", "Session")}: ${focus.latestRun.sessionId} · ${label("시도", "attempt")} ${focus.latestRun.attempt ?? "—"}`));
         if (focus.lastModel && focus.lastModel !== focus.model) d.append(el("p", `${label("최근 실행 모델", "Last run model")}: ${focus.lastModel}`));
-        for (const t of focus.queuedTasks || []) d.append(el("p", `${label("대기 작업", "Queued")}: ${t.title || t.taskId}`));
+        for (const t of focus.queuedTasks || []) d.append(el("p", `${label("대기 작업", "Queued")}: ${t.title || label("제목 없음", "untitled")}`));
       }));
       if (domain.earlier.length) pane.append(disclosure(domain.id + ":history", `${label("이전 수행자", "Earlier performers")} ${domain.earlier.length}`, d => {
         for (const worker of domain.earlier) d.append(el("p", `${workerSummary(worker)} · ${label("최근", "last")} ${when(lastAt(worker))}${worker.latestRun ? " · " + (runStates[worker.latestRun.status] || worker.latestRun.status) : ""}`));
@@ -289,21 +299,10 @@
       if (!selected) view = "list";
       const workspace = el("div", undefined, "domain-workspace"); workspace.dataset.view = view;
       listNode = el("div", undefined, "domain-list"); listNode.setAttribute("aria-label", label("도메인 목록", "Domain list"));
-      const activeDomains = visible.filter(d => ACTIVE.has(d.status)), quiet = visible.filter(d => !ACTIVE.has(d.status));
-      if (activeDomains.length) {
-        const list = el("ul", undefined, "domain-group domain-group-active"); list.setAttribute("aria-label", label("조치·진행 중", "Needs action or in progress"));
-        for (const d of activeDomains) list.append(row(d));
-        listNode.append(list);
-      } else listNode.append(el("p", label("지금 조치가 필요하거나 진행 중인 도메인이 없습니다.", "No domain needs action or is in progress right now."), "domain-state domain-quiet-notice"));
-      if (quiet.length) {
-        const group = el("details", undefined, "domain-group domain-group-quiet"); group.open = !activeDomains.length || open.has("quiet");
-        group.addEventListener("toggle", () => { if (group.open) open.add("quiet"); else open.delete("quiet"); });
-        const counts = ["done", "idle", "unhired"].map(s => [s, quiet.filter(d => d.status === s).length]).filter(([, n]) => n).map(([s, n]) => `${statuses[s].text} ${n}`).join(" · ");
-        group.append(el("summary", `${label("완료·유휴·미고용", "Completed, idle and not hired")} ${quiet.length}${counts ? ` (${counts})` : ""}`));
-        const list = el("ul", undefined, "domain-group-list");
-        for (const d of quiet) list.append(row(d));
-        group.append(list); listNode.append(group);
-      }
+      // One flat list, ordered by status: every domain shows its assigned and working performer counts.
+      const list = el("ul", undefined, "domain-group domain-group-active"); list.setAttribute("aria-label", label("도메인", "Domains"));
+      for (const d of visible) list.append(row(d));
+      listNode.append(list);
       workspace.append(listNode);
       activeSplit = undefined;
       if (selected) {

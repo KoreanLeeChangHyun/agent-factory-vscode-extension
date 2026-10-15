@@ -63,7 +63,10 @@ test("the Resolver is its own role-set row with no fallback and no supplied pres
 });
 
 class Node {
-  constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.attributes = {}; this.listeners = {}; this.textContent = ""; }
+  constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.attributes = {}; this.listeners = {}; this.textContent = ""; this.style = { setProperty() {}, removeProperty() {} }; this.isConnected = true; }
+  getBoundingClientRect() { return { x: 0, y: 0, width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 }; }
+  setPointerCapture() {}
+  releasePointerCapture() {}
   append(...nodes) { for (const n of nodes) this.children.push(typeof n === "string" ? Object.assign(new Node("#text"), { textContent: n }) : n); }
   prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren() { this.children = []; }
@@ -213,7 +216,7 @@ test("the Domains view lists each domain once with its current performer, contes
   assert.deepEqual(rows.map(r => r.dataset.status), ["contested", "running", "unhired"]);
   assert.equal(rows.length, 3, "one row per domain");
   assert.match(rows[0].text(), /수행자 경합: 2명/);
-  assert.match(rows[1].text(), /수행자: now-1 · 전문가/);
+  assert.match(rows[1].text(), /수행자: 전문가 · codex · gpt-6-luna/, "the row shows the performer's profile, provider and model, not its internal id");
   assert.match(rows[1].text(), /현재 작업: 목록 정리/);
   assert.match(rows[2].text(), /미고용 — 고용 합의 필요/);
   assert.doesNotMatch(rows[1].text(), /old-1|old-2/, "earlier performers stay out of the summary");
@@ -221,7 +224,7 @@ test("the Domains view lists each domain once with its current performer, contes
   rows[1].find(n => n.tagName === "button").listeners.click();
   const detail = container.find(n => n.className === "domain-detail");
   assert.match(detail.text(), /이전 수행자 2/);
-  assert.match(detail.text(), /내부 세션·모델/);
+  assert.match(detail.text(), /수행자·모델/);
   assert.equal(detail.all(n => n.tagName === "details").every(d => !d.open), true, "history and sessions start collapsed");
   detail.find(n => n.tagName === "button" && n.textContent === "작업 보기").listeners.click();
   assert.deepEqual(JSON.parse(JSON.stringify(opened)), [{ workflowId: "wf", taskId: "t2" }]);
