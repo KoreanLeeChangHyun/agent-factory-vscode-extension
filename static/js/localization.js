@@ -2480,6 +2480,18 @@
     "en": "Queued messages retain their execution action. Only matching actions run together.",
     "ko": "대기 메시지는 각 실행 방식을 유지합니다. 같은 방식의 메시지만 함께 실행합니다."
   },
+  "ui.send.queued.messages.as.the.answer.now": {
+    "en": "Send queued messages as the answer now",
+    "ko": "대기 메시지를 답변으로 지금 보내기"
+  },
+  "ui.queue.answer.unavailable": {
+    "en": "No queued messages are waiting for a decision right now.",
+    "ko": "지금 결정을 기다리는 대기 메시지가 없습니다."
+  },
+  "ui.queued.messages.answer.the.background.report.question": {
+    "en": "A background report asked a question; the queued messages are sent as its answer.",
+    "ko": "배경 보고가 질문으로 끝나 대기 메시지를 그 답변으로 보냅니다."
+  },
   "ui.check.run.status.and.resume.queue": {
     "en": "Check run status and resume queue",
     "ko": "실행 상태 확인 및 대기열 재개"

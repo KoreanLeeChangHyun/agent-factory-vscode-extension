@@ -103,6 +103,15 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       resume.onclick = function () { vscode.postMessage({ type: "queue.resume" }); };
       nodes.push(resume);
     }
+    if (pending.some(function (item) { return !item.rejected; }) && !state.running && state.pendingDecisionRunId) {
+      // The waiting messages are the Human's reply: send them as the answer instead of leaving them locked behind the question.
+      const answer = queue.querySelector("[data-queue-answer]") || document.createElement("button");
+      answer.dataset.queueAnswer = "true";
+      answer.type = "button";
+      answer.textContent = t("ui.send.queued.messages.as.the.answer.now");
+      answer.onclick = function () { vscode.postMessage({ type: "queue.answer" }); };
+      nodes.push(answer);
+    }
     if (pending.some(function (item) { return !item.rejected; }) && state.running && !state.pendingDecisionRunId) {
       // Stopping the current run dispatches the queue next; unlike Escape it always retries.
       const sendNow = queue.querySelector("[data-queue-send-now]") || document.createElement("button");

@@ -166,6 +166,49 @@ test('decision-required pauses batching until an explicit answer is accepted', a
   assert.deepEqual(promoted, ['queued', 'also queued']);
 });
 
+test('queued messages can be sent as the answer to a pending decision from the queue panel', async () => {
+  const terminal = deferred(), sent = [], promoted = [], queueCounts = [];
+  const controller = new ChatSessionController(runtime({
+    async send(agentId, text) { sent.push(text); return { agentId, runId: text.startsWith('proposal') ? 'proposal' : 'next' }; },
+    async status(_agentId, runId) { if (runId === 'proposal') await terminal.promise; return { status: 'completed' }; },
+    async result(_agentId, runId) { return { status: runId === 'proposal' ? 'needs-human-decision' : 'completed', text: 'result', decisionKind: runId === 'proposal' ? 'clarification' : undefined }; }
+  }), events({ onQueueChanged: count => queueCounts.push(count) }), 'main-existing', { pollIntervalMs: 0 });
+  assert.equal(controller.answerDecisionWithQueued(), false, 'nothing pending, nothing queued');
+  const first = controller.send('proposal', [], {});
+  await tick();
+  const second = controller.send('yes, that one', [], {}, () => promoted.push('yes'));
+  const third = controller.send('and keep the rest', [], {}, () => promoted.push('rest'));
+  terminal.resolve(); await first;
+  assert.equal(controller.queueLength, 2, 'a Human question still holds the queue');
+  assert.equal(controller.answerDecisionWithQueued(), true);
+  assert.equal(controller.answerDecisionWithQueued(), false, 'the batch is already on its way');
+  await Promise.all([second, third]);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /대기 메시지 1 시작 ---\nyes, that one/);
+  assert.match(sent[1], /대기 메시지 2 시작 ---\nand keep the rest/);
+  assert.deepEqual(promoted, ['yes', 'rest']);
+  assert.equal(queueCounts.at(-1), 0);
+});
+
+test('a background report that ends in a question does not lock the Human\'s queued messages behind it', async () => {
+  const terminal = deferred(), sent = [], promoted = [], decisions = [];
+  const controller = new ChatSessionController(runtime({
+    async send(agentId, text) { sent.push(text); return { agentId, runId: text.startsWith('[Engine') ? 'report' : 'answer' }; },
+    async status(_agentId, runId) { if (runId === 'report') await terminal.promise; return { status: 'completed' }; },
+    async result(_agentId, runId) { return { status: runId === 'report' ? 'needs-human-decision' : 'completed', text: 'Is the outer border the reference?', decisionKind: runId === 'report' ? 'clarification' : undefined }; }
+  }), events({ onDecision: (...args) => decisions.push(args) }), 'main-existing', { pollIntervalMs: 0 });
+  const report = controller.send('[Engine workflow result]', [], { deliveryId: 'delivery-1', actor: 'main' });
+  await tick();
+  const human = controller.send('test', [], {}, () => promoted.push('test'));
+  terminal.resolve(); await report; await human;
+  assert.equal(sent.length, 2, 'the Human message follows the report without a manual answer');
+  assert.match(sent[1], /^test/);
+  assert.deepEqual(promoted, ['test']);
+  assert.ok(decisions.some(args => args[0] === 'report'), 'the question was shown');
+  assert.equal(decisions.at(-1)[0], null, 'and cleared once the queued message answered it');
+  assert.equal(controller.queueLength, 0);
+});
+
 test('reconnect restores the latest pending decision before conversation reset', async () => {
   const decisions = [];
   const controller = new ChatSessionController(runtime({

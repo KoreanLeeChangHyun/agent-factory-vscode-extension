@@ -37,6 +37,7 @@ const clientMessageTypes = new Set([
   "sudo.reply",
   "run.cancel",
   "queue.resume",
+  "queue.answer",
   "queue.remove",
   "conversation.clear",
   "goal.control",
@@ -318,6 +319,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (typeof value.id !== "string" || !value.id || value.id.length > 200 || (value.restore !== undefined && typeof value.restore !== "boolean")) return undefined;
       return { type: value.type, id: value.id, ...(value.restore ? { restore: true } : {}) };
     case "queue.resume":
+    case "queue.answer":
     case "run.cancel":
     case "conversation.clear":
     case "contracts.request":

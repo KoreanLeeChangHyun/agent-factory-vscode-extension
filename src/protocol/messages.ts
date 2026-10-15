@@ -300,6 +300,8 @@ export type ClientMessage =
   | { readonly type: "docsAudit.set"; readonly interval: import("../common/types/docs-audit").DocsAuditInterval }
   | { readonly type: "docsAudit.started" }
   | { readonly type: "queue.resume" }
+  /** Send the waiting queued messages as the answer to the pending Human decision. */
+  | { readonly type: "queue.answer" }
   /** Withdraw a queued message before it runs; `restore` returns its text to the composer for editing. */
   | { readonly type: "queue.remove"; readonly id: string; readonly restore?: boolean }
   | { readonly type: "conductor.control"; readonly action: "cancel" | "approve" | "resolve-input" | "answer-worker" | "answer-question" | "resolve-area" | "integrate-workspace" | "cleanup-workspace" | "revise"; readonly requestId?: string; readonly delegationId?: string;

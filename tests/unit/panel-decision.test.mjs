@@ -1597,6 +1597,21 @@ test('queue resume reaches the controller and coalesces concurrent button reques
   assert.equal(calls, 2);
 });
 
+test('queue answer reaches the controller and reports when nothing can be answered', async () => {
+  const posted = [];
+  let answers = 0, accepted = true;
+  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({}));
+  const managed = { state: {}, panel: { webview: { async postMessage(message) { posted.push(message); } } },
+    controller: { answerDecisionWithQueued() { answers++; return accepted; } } };
+  await manager.handleMessage(managed, { type: 'queue.answer' });
+  assert.equal(answers, 1);
+  assert.equal(posted.length, 0);
+  accepted = false;
+  await manager.handleMessage(managed, { type: 'queue.answer' });
+  assert.equal(posted.at(-1).type, 'host.notice');
+  assert.equal(posted.at(-1).level, 'warning');
+});
+
 test('queue resume failure is actionable and allows a subsequent retry', async () => {
   const posted = [];
   let calls = 0;

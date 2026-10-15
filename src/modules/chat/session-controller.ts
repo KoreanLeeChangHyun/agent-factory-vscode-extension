@@ -623,7 +623,14 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
       }
       for (const item of next) item.resolve?.();
       this.primaryRequest = undefined;
-      if (this.pendingDecisionRunId) break;
+      if (this.pendingDecisionRunId) {
+        // A Human request that ends in a question waits for the Human's answer. A background report (engine
+        // delivery) that asks a question instead lets the Human's waiting messages answer it, so the queue is not
+        // locked behind a question the Human never raised; the question stays in the timeline.
+        const delivery = next.every(item => item.execution.deliveryId);
+        if (!delivery || !this.queuedSends.length) break;
+        this.events.onProgress(localize("ui.queued.messages.answer.the.background.report.question"));
+      }
       priorityAnswer = false;
       checkActiveRun = false;
       next = this.queuedSends.splice(0);
@@ -770,6 +777,19 @@ Answer the Human's current question without cancelling these workflows. For task
     const text = approvalMessage(runId, this.pendingDecisionApproval?.request, language);
     const { taskMode, businessMode, inspectionOnly, agentModels, agentPermissions } = this.pendingDecisionExecution ?? {};
     void this.sendAndDrainQueue(text, [], { ...execution, agentModels, agentPermissions, inspectionOnly, ...(taskMode ? { taskMode } : {}), ...(businessMode ? { businessMode } : {}), actor: "human" }, true, (submission) => this.events.onHumanDecision?.(text, submission));
+    return true;
+  }
+
+  /**
+   * Send the messages already waiting in this chat's queue as the answer to the pending decision, in one batch.
+   * The Human chose them as the reply; nothing is cancelled and each message keeps its captured settings.
+   */
+  public answerDecisionWithQueued(): boolean {
+    if (!this.pendingDecisionRunId || this.busy || this.goalControlPending || !this.queuedSends.length) return false;
+    const batch = this.queuedSends.splice(0);
+    this.events.onQueueChanged?.(this.queueLength);
+    const first = batch[0]!;
+    void this.sendAndDrainQueue(first.text, first.attachments, { ...first.execution, actor: "human" }, false, first.onStarted, batch);
     return true;
   }
 

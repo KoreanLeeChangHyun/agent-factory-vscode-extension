@@ -1314,6 +1314,11 @@ export class ChatPanelManager implements vscode.Disposable {
           managed.queueResumeInFlight = false;
         }
         return;
+      case "queue.answer":
+        if (!managed.controller?.answerDecisionWithQueued()) {
+          await this.post(managed.panel, { type: "host.notice", level: "warning", text: localize("ui.queue.answer.unavailable") });
+        }
+        return;
       case "run.cancel":
         if (!managed.controller) {
           await this.post(managed.panel, { type: "run.state", running: false });
