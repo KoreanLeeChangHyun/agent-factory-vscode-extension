@@ -6,6 +6,8 @@ import type { AttachmentReference } from "../../common/types/attachment";
 import type { AgentRuntimeClient, ContextObservation, HandoffStatus } from "../../infrastructure/agent-factory/runtime/agent-client";
 import { mergePendingSends, runtimeImages, type PendingSend } from "./pending-sends";
 import { diagnostics, describeError } from "../../common/diagnostics";
+import { ChatOutputPresenter, type ChatOutput, type MessageRoute, type PresentedRun } from "./output-presenter";
+import { selectSession, semanticExecution, type SemanticInference, type SessionSelection, type SessionTopic } from "./semantic-dialogue";
 
 const log = diagnostics("controller");
 
@@ -16,6 +18,8 @@ import type { ExecutionOptions, NativeGoal, GoalAction, AccountLimits } from "..
 const TERMINAL_STATES = new Set(["completed", "needs-human-decision", "failed", "cancelled"]);
 
 export interface SessionControllerEvents {
+  readonly onRoute?: (route: MessageRoute) => void;
+  readonly onOutput?: (output: ChatOutput) => void;
   readonly onHandoffError?: (error: unknown) => void;
   readonly onHandoffPreparation?: (status: HandoffStatus) => void;
   readonly onContextObservation?: (observation: ContextObservation, runId: string) => void;
@@ -50,6 +54,8 @@ export interface SessionControllerEvents {
 }
 
 export interface SessionControllerOptions {
+  /** Host-provided, tool-free model inference for topic routing and response synthesis. */
+  readonly semanticInference?: SemanticInference;
   /** Explicit host opt-in for a Main created with --handoff-experiment. */
   readonly handoffExperiment?: boolean;
   readonly pollIntervalMs?: number;
@@ -63,6 +69,19 @@ export interface SessionControllerOptions {
   readonly maxSessions?: number;
 }
 
+const INTERNAL_SESSION = /^(.+)-c(\d+)$/;
+const PRIMARY_MAIN_ID = /^main-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * An internal Main session (`<primary>-c<N>`) that a chat creates to answer independent messages concurrently.
+ * It has no chat window of its own, so session catalogs list only its primary. The primary may already be
+ * deleted; a standard primary identity still marks the derived session as internal.
+ */
+export function isInternalMainSession(agentId: string, knownAgentIds: ReadonlySet<string> = new Set()): boolean {
+  const match = INTERNAL_SESSION.exec(agentId);
+  return Boolean(match && (knownAgentIds.has(match[1]!) || PRIMARY_MAIN_ID.test(match[1]!)));
+}
+
 /** Another internal Main session of this chat; its agent ID is derived from the primary so a restart finds it again. */
 interface ConcurrentLane {
   readonly agentId: string;
@@ -70,6 +89,7 @@ interface ConcurrentLane {
   busy: boolean;
   runId?: string;
   cancelRequested: boolean;
+  uncertain?: boolean;
   /** Messages the Human sent "to the current request" while this session ran it; they continue in this session. */
   readonly followUps: PendingSend[];
 }
@@ -105,6 +125,12 @@ export class ChatSessionController {
   private conversationResetInFlight: Promise<{ readonly conversationId: string; readonly startedAt: string }> | undefined;
   private worktreeInFlight?: Promise<import("../../common/types/agent-runtime").ConversationWorktree>;
   private disposed = false;
+  private queueRecoveryTimer?: ReturnType<typeof setTimeout>;
+  private readonly runObservations = new Map<string, {
+    cursor: number;
+    lastCommentary?: string;
+    readonly openActivities: Map<string, Parameters<SessionControllerEvents["onActivity"]>[0]>;
+  }>();
   private readonly queuedSends: PendingSend[] = [];
   private readonly lanes: ConcurrentLane[] = [];
   private laneDecision: LaneDecision | undefined;
@@ -112,6 +138,17 @@ export class ChatSessionController {
   private primaryRequest: { readonly text: string; readonly runId?: string } | undefined;
   /** Recent Human messages and final answers of this chat, oldest first (context for another session, not a record). */
   private readonly recentTurns: { readonly role: "human" | "assistant"; readonly text: string }[] = [];
+  private readonly output: ChatOutputPresenter;
+  private readonly routeProducer = randomUUID();
+  private readonly routes = new Map<string, MessageRoute>();
+  private readonly topics = new Map<string, { role: string; text: string; runId?: string }[]>();
+  private readonly historicalOutputs = new Map<string, PresentedRun>();
+  /** flexible: an independent message; its target is only the preferred topical owner and any free session may take it. */
+  private readonly routedSends: { item: PendingSend; target?: string; flexible?: boolean; abort: AbortController }[] = [];
+  private routingTail: Promise<void> = Promise.resolve();
+  private topicsLoaded = false;
+  private topicsLoading?: Promise<void>;
+  private readonly bindingWaiters = new Set<() => void>();
 
   public constructor(
     private readonly runtime: AgentRuntimeClient,
@@ -120,10 +157,16 @@ export class ChatSessionController {
     private readonly options: SessionControllerOptions = {}
   ) {
     this.agentId = agentId;
+    this.output = new ChatOutputPresenter(value => this.events.onOutput?.(value), options.semanticInference);
   }
 
   public get running(): boolean {
     return this.busy || (this.goalControlPending && this.pendingGoalAction === "reopen") || this.lanes.some(lane => lane.busy);
+  }
+
+  public replayPresentation(): void {
+    for (const route of this.routes.values()) this.events.onRoute?.(route);
+    this.output.replay();
   }
 
   /** Run state shown to the Human: the primary session or any other session of the chat is working. */
@@ -138,11 +181,25 @@ export class ChatSessionController {
     if (this.recentTurns.length > RECENT_TURNS) this.recentTurns.splice(0, this.recentTurns.length - RECENT_TURNS);
   }
 
+  private traceRoute(execution: ExecutionOptions, change: Partial<MessageRoute>): void {
+    const messageId = execution.messageId;
+    if (!messageId) return;
+    const old = this.routes.get(messageId);
+    const route: MessageRoute = { status: "waiting", ...old, ...change, messageId,
+      producer: this.routeProducer, revision: (old?.revision ?? 0) + 1, observedAt: new Date().toISOString() };
+    this.routes.set(messageId, route);
+    this.events.onRoute?.(route);
+  }
+
   /** A message another session may answer now: an independent, ordinary message while the primary session works. */
   private laneEligible(execution: ExecutionOptions): boolean {
-    return (this.options.maxSessions ?? 1) > 1 && Boolean(this.agentId) && !this.options.handoffExperiment &&
+    return Boolean(this.agentId) && this.semanticEligible(execution);
+  }
+
+  private semanticEligible(execution: ExecutionOptions): boolean {
+    return (this.options.maxSessions ?? 1) > 1 && !this.options.handoffExperiment &&
       execution.conversationTarget !== "current" && !execution.deliveryId && execution.goalMode !== true &&
-      execution.businessMode !== "maestro" && !execution.verifiedWorkRunId && execution.actor !== "main";
+      !execution.verifiedWorkRunId && execution.actor !== "main";
   }
 
   private acquireLane(): ConcurrentLane | undefined {
@@ -152,6 +209,202 @@ export class ChatSessionController {
     const lane: ConcurrentLane = { agentId: `${this.agentId}-c${this.lanes.length + 1}`, created: false, busy: false, cancelRequested: false, followUps: [] };
     this.lanes.push(lane);
     return lane;
+  }
+
+  private noteTopic(agentId: string, role: string, text: string, runId?: string): void {
+    const messages = this.topics.get(agentId) ?? [];
+    const reservation = messages.find(message => role === "user" && message.role === role && !message.runId && message.text === text);
+    if (reservation && runId) { reservation.runId = runId; return; }
+    if (!messages.some(message => message.role === role && message.runId === runId && message.text === text)) messages.push({ role, text, runId });
+    this.topics.set(agentId, messages);
+  }
+
+  /** Rebuild the topic index from current-conversation records, including idle internal sessions. */
+  private async restoreTopics(): Promise<void> {
+    if (this.topicsLoaded || !this.agentId) return;
+    if (this.topicsLoading) return this.topicsLoading;
+    this.topicsLoading = this.loadTopics();
+    try { await this.topicsLoading; } finally { this.topicsLoading = undefined; }
+  }
+
+  private async loadTopics(): Promise<void> {
+    if (this.runtime.history && this.runtime.listSessions) {
+      const root = this.agentId!;
+      const sessions = (await this.runtime.listSessions()).filter(session => session.agentId === root ||
+        (INTERNAL_SESSION.exec(session.agentId)?.[1] === root));
+      for (const session of sessions) {
+        const history = await this.runtime.history(session.agentId);
+        for (const message of history.messages) {
+          if (message.type === "user" || message.type === "assistant") this.noteTopic(session.agentId, message.type, message.text, message.runId);
+          if (message.type === "user") this.historicalOutputs.set(`output-${message.runId}`, {
+            agentId: session.agentId, runId: message.runId, request: message.text, messageIds: [],
+            status: "unknown", text: "", final: false, conflicts: []
+          });
+        }
+        if (session.agentId !== root && !this.lanes.some(lane => lane.agentId === session.agentId)) {
+          this.lanes.push({ agentId: session.agentId, created: true, busy: false, cancelRequested: false, followUps: [] });
+        }
+      }
+    }
+    await this.recoverLanes();
+    if (this.agentId && !this.busy && !this.currentRunId) {
+      const active = await this.runtime.activeRun(this.agentId);
+      if (active && !this.disposed && !this.busy) {
+        await this.restoreActiveTopic(active.agentId, active.runId);
+        this.currentRunId = active.runId; this.currentRunAgentId = active.agentId;
+        this.busy = true; this.emitRunning(true);
+        void this.followExistingRun(active.agentId, active.runId);
+      }
+    }
+    this.topicsLoaded = true;
+  }
+
+  private async restoreActiveTopic(agentId: string, runId: string): Promise<void> {
+    if (!this.runtime.requestView) return;
+    const view = await this.runtime.requestView(agentId, runId);
+    if (view.agentId !== agentId || view.runId !== runId) throw new Error("Active session topic identity mismatch");
+    this.noteTopic(agentId, "user", view.original, runId);
+    this.output.start(agentId, runId, view.original);
+  }
+
+  /** Serialize routing decisions, not executions. A chosen busy owner keeps its own FIFO. */
+  private sendRouted(item: PendingSend): Promise<void> {
+    return new Promise(resolve => {
+      const queued: (typeof this.routedSends)[number] = { item: { ...item, resolve } as PendingSend, target: undefined, abort: new AbortController() };
+      this.routedSends.push(queued);
+      this.events.onQueueChanged?.(this.queueLength);
+      this.routingTail = this.routingTail.then(async () => {
+        if (queued.abort.signal.aborted || this.disposed) return;
+        try {
+          if (!this.agentId && this.busy) await new Promise<void>(ready => {
+            const done = () => { this.bindingWaiters.delete(done); queued.abort.signal.removeEventListener("abort", done); ready(); };
+            this.bindingWaiters.add(done); queued.abort.signal.addEventListener("abort", done, { once: true });
+          });
+          if (queued.abort.signal.aborted || this.disposed) return;
+          if (!this.agentId) throw new Error("The first conversation was not accepted; restore this message and retry");
+          await this.restoreTopics();
+          if (queued.abort.signal.aborted || this.disposed) return;
+          const inventory = new Map([...this.topics].map(([id, messages]) => [id, [...messages]]));
+          for (const pending of this.routedSends) if (pending.target) {
+            const messages = inventory.get(pending.target) ?? [];
+            messages.push({ role: "user", text: pending.item.text }); inventory.set(pending.target, messages);
+          }
+          const candidates: SessionTopic[] = [...inventory].filter(([, messages]) => messages.length).map(([agentId, messages]) => ({
+            agentId, messages, busy: agentId === this.agentId ? this.busy : this.lanes.some(lane => lane.agentId === agentId && lane.busy)
+          }));
+          this.traceRoute(item.execution, candidates.length ? { status: "running", model: semanticExecution(item.execution, "router").model }
+            : { status: "skipped", reason: "no-candidates" });
+          let stalled = false;
+          const selected = await selectSession(this.options.semanticInference!, item.text, candidates, this.recentTurns,
+            item.execution, queued.abort.signal, this.outputRequests()).catch((error: unknown): SessionSelection => {
+            if ((error as { code?: unknown })?.code !== "stream_stalled" || queued.abort.signal.aborted || this.disposed) throw error;
+            // The router's answer stopped mid-stream on every attempt. The message still runs: the primary session
+            // keeps this chat's context, so it is the placement that cannot lose a continuation.
+            stalled = true;
+            log.warn("routing.fallback", { messageId: item.execution.messageId, agentId: this.agentId, reason: "router-stalled" });
+            return { agentId: this.agentId!, question: "", reason: localize("routing.fallback.stalled"), relatedOutputIds: [], continuation: true };
+          });
+          if (queued.abort.signal.aborted || this.disposed) return;
+          if (selected.question.trim()) throw new Error(selected.question);
+          // Read only explicitly selected historical evidence. A history row alone is not completion proof.
+          for (const id of selected.relatedOutputIds ?? []) {
+            const historical = this.historicalOutputs.get(id);
+            if (!historical || this.output.requests().some(output => output.runs.some(run => run.runId === historical.runId))) continue;
+            const result = await this.runtime.result(historical.agentId, historical.runId);
+            if (queued.abort.signal.aborted || this.disposed) return;
+            this.output.start(historical.agentId, historical.runId, historical.request);
+            if (TERMINAL_STATES.has(result.status)) this.output.finish(historical.runId, result.status, result.text);
+            else this.output.uncertain(historical.runId);
+          }
+          if (item.execution.messageId) this.output.relate(item.execution.messageId, selected.relatedOutputIds ?? []);
+          if (selected.agentId) {
+            queued.target = selected.agentId;
+            // A shared topic alone does not bind an independent message to a busy owner (Human decision 2026-10-17).
+            queued.flexible = selected.continuation === false;
+          } else if (!selected.newSession && !this.topics.get(this.agentId!)?.length && !this.busy) queued.target = this.agentId;
+          else {
+            // maxSessions bounds concurrent turns, not the number of topic histories retained.
+            let index = 1;
+            while (this.lanes.some(lane => lane.agentId === `${this.agentId}-c${index}`)) index++;
+            queued.target = `${this.agentId}-c${index}`;
+            this.lanes.push({ agentId: queued.target, created: false, busy: false, cancelRequested: false, followUps: [] });
+          }
+          queued.item = { ...queued.item, routing: { agentId: queued.target!, routingOnly: selected.routingOnly === true } };
+          log.info("routing.selected", { messageId: item.execution.messageId, agentId: queued.target,
+            existing: selected.agentId !== null, newSession: selected.newSession === true, routingOnly: selected.routingOnly === true,
+            continuation: selected.continuation,
+            candidateIds: candidates.map(candidate => candidate.agentId), relatedOutputIds: selected.relatedOutputIds ?? [] });
+          this.traceRoute(item.execution, { status: candidates.length ? "completed" : "skipped", agentId: queued.target,
+            selection: selected.agentId ? "existing" : "new", explanation: selected.reason, ...(stalled ? { reason: "router-stalled" } : {}),
+            topic: (inventory.get(queued.target!)?.find(message => message.role === "user")?.text || item.text).slice(0, 100) });
+          this.drainRouted();
+        } catch (error) {
+          if (!queued.abort.signal.aborted && !this.disposed) {
+            this.traceRoute(item.execution, { status: "failed", explanation: errorMessage(error) });
+            if (item.onFailure) item.onFailure(error);
+            else this.events.onError(errorMessage(error));
+          }
+          const index = this.routedSends.indexOf(queued);
+          if (index >= 0) this.routedSends.splice(index, 1);
+          resolve();
+          this.events.onQueueChanged?.(this.queueLength);
+        }
+      });
+    });
+  }
+
+  private outputRequests(): readonly { id: string; runs: readonly PresentedRun[] }[] {
+    const current = this.output.requests();
+    const represented = new Set(current.flatMap(output => output.runs.map(run => run.runId)));
+    return [...current, ...[...this.historicalOutputs].filter(([, run]) => !represented.has(run.runId))
+      .map(([id, run]) => ({ id, runs: [run] }))];
+  }
+
+  private sessionFree(agentId: string): boolean {
+    const lane = this.lanes.find(value => value.agentId === agentId);
+    return lane ? !(lane.busy || lane.uncertain || lane.followUps.length > 0) : !(this.busy || Boolean(this.currentRunId));
+  }
+
+  /** The session an independent message may use now: the idle primary, an idle internal session, or a new one. */
+  private freeSession(): string | undefined {
+    if (this.agentId && !this.busy && !this.currentRunId && !this.pendingDecisionRunId) return this.agentId;
+    const idle = this.lanes.find(lane => !lane.busy && !lane.uncertain && !lane.followUps.length && this.laneDecision?.lane !== lane);
+    if (idle) return idle.agentId;
+    if (!this.agentId) return undefined;
+    let index = 1;
+    while (this.lanes.some(lane => lane.agentId === `${this.agentId}-c${index}`)) index++;
+    const lane: ConcurrentLane = { agentId: `${this.agentId}-c${index}`, created: false, busy: false, cancelRequested: false, followUps: [] };
+    this.lanes.push(lane);
+    return lane.agentId;
+  }
+
+  private drainRouted(): void {
+    if (this.disposed || this.goalControlPending || this.conversationResetInFlight) return;
+    for (const queued of [...this.routedSends]) {
+      if (!queued.target || queued.abort.signal.aborted) continue;
+      if (Number(this.busy || Boolean(this.currentRunId)) + this.lanes.filter(lane => lane.busy || lane.uncertain).length >= (this.options.maxSessions ?? 1)) break;
+      if (!this.sessionFree(queued.target)) {
+        // Independent messages do not wait behind a busy topical owner while another session of this chat is free.
+        const free = queued.flexible ? this.freeSession() : undefined;
+        if (!free) continue;
+        log.info("routing.distributed", { messageId: queued.item.execution.messageId, preferred: queued.target, agentId: free });
+        queued.target = free;
+        queued.item = { ...queued.item, routing: { agentId: free, routingOnly: queued.item.routing?.routingOnly === true } };
+        this.traceRoute(queued.item.execution, { agentId: free, selection: "free" });
+      }
+      const lane = this.lanes.find(value => value.agentId === queued.target);
+      this.routedSends.splice(this.routedSends.indexOf(queued), 1);
+      this.events.onQueueChanged?.(this.queueLength);
+      // Reserve the topic synchronously so the next routing call sees this accepted input even before provider acceptance.
+      this.noteTopic(queued.target, "user", queued.item.text);
+      if (lane) {
+        const decision = this.laneDecision?.lane === lane;
+        if (decision) { this.laneDecision = undefined; this.events.onDecision?.(this.pendingDecisionRunId ?? null); }
+        void this.runOnLane(lane, queued.item, decision);
+      } else {
+        void this.sendAndDrainQueue(queued.item.text, queued.item.attachments, queued.item.execution, true, queued.item.onStarted, [queued.item]);
+      }
+    }
   }
 
   private async laneContext(lane: ConcurrentLane): Promise<string> {
@@ -178,7 +431,8 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
       const merged = mergePendingSends([item], advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.taskDomain, advertised.projectDomains, advertised.modelRecommendation);
       const { workIsolation, ...withoutIsolation } = merged.execution;
       const execution = advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation;
-      const request = merged.text + (decisionAnswer ? "" : await this.laneContext(lane)) + await this.backgroundWorkflowStatus([this.agentId!, ...this.lanes.filter(other => other.created).map(other => other.agentId)], execution);
+      const request = merged.text + (decisionAnswer || item.routing?.routingOnly ? "" : await this.laneContext(lane))
+        + (item.routing?.routingOnly ? "" : await this.backgroundWorkflowStatus([this.agentId!, ...this.lanes.filter(other => other.created).map(other => other.agentId)], execution));
       const images = runtimeImages(item.attachments);
       let accepted: Awaited<ReturnType<AgentRuntimeClient["submit"]>>;
       if (!lane.created) {
@@ -194,6 +448,8 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
         accepted = await this.runtime.send(lane.agentId, request, execution, images);
       }
       lane.runId = accepted.runId;
+      this.output.start(lane.agentId, accepted.runId, item.text, item.execution.messageId ? [item.execution.messageId] : [], item.execution);
+      this.noteTopic(lane.agentId, "user", item.text, accepted.runId);
       started = true;
       this.remember("human", item.text);
       const submission = merged.submissions[0]!;
@@ -202,18 +458,23 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
       const { inspectionOnly, businessMode, taskMode, agentModels, agentPermissions } = execution;
       await this.pollUntilTerminal(lane.agentId, accepted.runId, { lane, execution: { inspectionOnly, businessMode, taskMode, agentModels, agentPermissions } });
     } catch (error) {
+      if (this.options.semanticInference && started) lane.uncertain = true;
+      this.traceRoute(item.execution, { sessionStatus: "unknown", sessionError: errorMessage(error) });
+      if (lane.runId) this.output.uncertain(lane.runId);
       if (!started && item.onFailure) item.onFailure(error);
       else if (!this.disposed) this.events.onError(errorMessage(error));
     } finally {
       lane.busy = false;
-      lane.runId = undefined;
+      if (!lane.uncertain) lane.runId = undefined;
       lane.cancelRequested = false;
       item.resolve?.();
       if (!this.disposed) {
         // A follow-up to this session's request continues here, before the session takes other work.
-        const followUp = lane.followUps.shift();
+        const followUp = lane.uncertain ? undefined : lane.followUps.shift();
         if (followUp) { this.events.onQueueChanged?.(this.queueLength); void this.runOnLane(lane, followUp, true); }
         else { this.emitRunning(this.busy); this.drainToLane(); }
+        this.drainRouted();
+        if (lane.uncertain) this.scheduleQueueRecovery();
       }
     }
   }
@@ -233,26 +494,35 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
   /** After a restart, follow runs other sessions of this chat still have, under their stable derived IDs. */
   private async recoverLanes(): Promise<void> {
     if (!this.agentId || !this.runtime.activeRun) return;
-    for (let index = 1; index < (this.options.maxSessions ?? 1); index += 1) {
-      const agentId = `${this.agentId}-c${index}`;
+    const ids = this.options.semanticInference ? this.lanes.map(lane => lane.agentId)
+      : Array.from({ length: Math.max(0, (this.options.maxSessions ?? 1) - 1) }, (_, index) => `${this.agentId}-c${index + 1}`);
+    for (const agentId of ids) {
       let lane = this.lanes.find(candidate => candidate.agentId === agentId);
       if (lane?.busy) continue;
-      const active = await this.runtime.activeRun(agentId).catch(() => undefined);
+      if (this.options.semanticInference && lane && !lane.created && !lane.runId) continue;
+      const active = lane?.uncertain && lane.runId ? { agentId, runId: lane.runId }
+        : this.options.semanticInference ? await this.runtime.activeRun(agentId) : await this.runtime.activeRun(agentId).catch(() => undefined);
       if (!active || this.disposed) continue;
       if (!lane) { lane = { agentId, created: true, busy: false, cancelRequested: false, followUps: [] }; this.lanes.push(lane); }
+      if (this.options.semanticInference) await this.restoreActiveTopic(agentId, active.runId);
       lane.created = true;
       lane.busy = true;
+      lane.uncertain = false;
       lane.runId = active.runId;
       this.emitRunning(this.busy);
       const owned = lane;
       void this.pollUntilTerminal(agentId, active.runId, { lane: owned, execution: {} })
-        .catch(error => { if (!this.disposed) this.events.onError(errorMessage(error)); })
-        .finally(() => { owned.busy = false; owned.runId = undefined; if (!this.disposed) { this.emitRunning(this.busy); this.drainToLane(); } });
+        .catch(error => { if (!this.disposed) { owned.uncertain = Boolean(this.options.semanticInference); this.output.uncertain(active.runId); this.events.onError(errorMessage(error)); } })
+        .finally(() => {
+          owned.busy = false;
+          if (!owned.uncertain) owned.runId = undefined;
+          if (!this.disposed) { this.emitRunning(this.busy); this.drainToLane(); this.drainRouted(); if (owned.uncertain) this.scheduleQueueRecovery(); }
+        });
     }
   }
 
   public get runId(): string | undefined { return this.currentRunId; }
-  public get queueLength(): number { return this.queuedSends.length + this.lanes.reduce((count, lane) => count + lane.followUps.length, 0); }
+  public get queueLength(): number { return this.routedSends.length + this.queuedSends.length + this.lanes.reduce((count, lane) => count + lane.followUps.length, 0); }
 
   /** The running request the Human sees: the primary session's, else the other session that is working. */
   private runningLane(): ConcurrentLane | undefined {
@@ -264,6 +534,14 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
    * into a dispatch batch is no longer here and is reported as not removed; nothing is cancelled or relabelled.
    */
   public removeQueued(messageId: string): boolean {
+    const routed = this.routedSends.findIndex(value => value.item.execution.messageId === messageId);
+    if (routed >= 0) {
+      const [removed] = this.routedSends.splice(routed, 1);
+      removed!.abort.abort(); removed!.item.resolve?.();
+      this.traceRoute(removed!.item.execution, { status: "cancelled" });
+      this.events.onQueueChanged?.(this.queueLength);
+      return true;
+    }
     const queues = [this.queuedSends, ...this.lanes.map(lane => lane.followUps)];
     for (const queue of queues) {
       const index = queue.findIndex(item => item.execution.messageId === messageId);
@@ -300,8 +578,8 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     if (this.worktreeInFlight) return localize("worktree.busy");
     if (this.conversationResetInFlight) return localize("ui.a.conversation.reset.is.already.processing");
     if (this.running || this.currentRunId) return localize("ui.finish.or.cancel.the.current.run.first");
-    if (this.queuedSends.length) return localize("ui.send.restore.or.remove.queued.messages.first");
-    if (this.pendingDecisionRunId) return localize("ui.resolve.the.pending.human.decision.first");
+    if (this.queueLength) return localize("ui.send.restore.or.remove.queued.messages.first");
+    if (this.pendingDecisionRunId || this.laneDecision) return localize("ui.resolve.the.pending.human.decision.first");
     if (this.goalControlPending) return localize("ui.wait.for.the.goal.control.request.to.finish");
     return undefined;
   }
@@ -313,7 +591,15 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     const reset = this.resetConversationWithGoalRefresh(this.agentId);
     this.conversationResetInFlight = reset;
     try {
-      return await reset;
+      const result = await reset;
+      if (this.options.semanticInference) {
+        for (const lane of this.lanes.filter(value => value.created)) await this.runtime.resetConversation(lane.agentId);
+        this.topics.clear(); this.historicalOutputs.clear(); this.topicsLoaded = true;
+      }
+      this.output.clear();
+      this.routes.clear();
+      this.recentTurns.splice(0);
+      return result;
     } finally {
       if (this.conversationResetInFlight === reset) this.conversationResetInFlight = undefined;
     }
@@ -379,6 +665,12 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
 
   public dispose(): void {
     this.disposed = true;
+    for (const ready of this.bindingWaiters) ready();
+    for (const queued of this.routedSends.splice(0)) { queued.abort.abort(); queued.item.resolve?.(); }
+    this.output.clear();
+    this.routes.clear();
+    clearTimeout(this.queueRecoveryTimer);
+    this.runObservations.clear();
     for (const queued of this.queuedSends.splice(0)) queued.resolve?.();
     for (const lane of this.lanes) for (const queued of lane.followUps.splice(0)) queued.resolve?.();
     this.events.onQueueChanged?.(0);
@@ -388,8 +680,13 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     log.info("reconnect", { agentId: this.agentId, busy: this.busy, runId: this.currentRunId, queued: this.queuedSends.length });
     if (this.worktreeInFlight) await this.worktreeInFlight;
     if (this.conversationResetInFlight) await this.conversationResetInFlight;
-    if ((this.options.maxSessions ?? 1) > 1) await this.recoverLanes();
+    if ((this.options.maxSessions ?? 1) > 1) {
+      if (this.options.semanticInference) await this.restoreTopics();
+      await this.recoverLanes();
+    }
     if (this.disposed || this.busy || (this.goalControlPending && this.pendingGoalAction === "reopen")) return this.running;
+    clearTimeout(this.queueRecoveryTimer);
+    this.queueRecoveryTimer = undefined;
     if (!this.agentId) {
       this.releaseBusyAndDrainQueue();
       return this.running;
@@ -421,10 +718,11 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
         this.clearDecision();
       }
       this.releaseBusyAndDrainQueue();
-      return false;
+      return this.lanes.some(lane => lane.busy);
     } catch (error) {
       this.busy = false;
       this.emitRunning(false);
+      this.scheduleQueueRecovery();
       throw error;
     }
   }
@@ -436,10 +734,26 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     } catch (error) {
       this.busy = false;
       if (!this.disposed) {
+        this.output.uncertain(runId);
         this.events.onError(errorMessage(error));
         this.emitRunning(false);
+        this.scheduleQueueRecovery();
       }
     }
+  }
+
+  /** Observation failure is not a queue pause. Recheck the existing run before taking any unsent input. */
+  private scheduleQueueRecovery(): void {
+    const uncertain = this.lanes.some(lane => lane.uncertain);
+    if (this.disposed || (!uncertain && (this.busy || this.goalControlPending || this.pendingDecisionRunId)) ||
+        (!this.queueLength && !uncertain) || this.queueRecoveryTimer) return;
+    this.queueRecoveryTimer = setTimeout(() => {
+      this.queueRecoveryTimer = undefined;
+      void this.reconnect().catch(error => {
+        if (!this.disposed) this.events.onError(errorMessage(error));
+      });
+    }, this.options.pollIntervalMs ?? 1000);
+    this.queueRecoveryTimer.unref();
   }
 
   private releaseBusyAndDrainQueue(): void {
@@ -457,6 +771,7 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     } else {
       for (const item of batch) item.resolve?.();
     }
+    this.drainRouted();
   }
 
   private enqueueSend(send: Omit<PendingSend, "resolve">): Promise<void> {
@@ -485,6 +800,12 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     if (this.disposed) return;
     execution = { ...execution, ...(execution.agentPermissions ? { agentPermissions: structuredClone(execution.agentPermissions) } : {}), ...(execution.agentModels ? { agentModels: structuredClone(execution.agentModels) } : {}) };
     attachments = attachments.map(attachment => ({ ...attachment }));
+    const routed = Boolean(this.options.semanticInference && this.semanticEligible(execution) && (this.agentId || this.busy));
+    this.traceRoute(execution, routed ? { status: "waiting", request: text } : { status: "skipped", request: text,
+      reason: !this.options.semanticInference ? "unavailable" : !this.agentId && !this.busy ? "first-message" : "fixed-target" });
+    if (this.options.semanticInference && this.semanticEligible(execution) && (this.agentId || this.busy)) {
+      return this.sendRouted({ text, attachments, execution, onStarted, onFailure });
+    }
     // A pending decision from another session is answered in that session, by its next message.
     if (this.laneDecision && !this.laneDecision.lane.busy && execution.conversationTarget !== "current" && this.laneEligible(execution)) {
       const { lane } = this.laneDecision;
@@ -598,16 +919,22 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
         await this.sendOne(merged.text, merged.attachments, execution, (preparationGuidance) => {
           started = true;
           this.primaryRequest = { text: this.primaryRequest?.text ?? "", runId: this.currentRunId };
+          this.output.start(this.currentRunAgentId!, this.currentRunId!, this.primaryRequest.text,
+            next.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []), execution);
+          this.noteTopic(this.currentRunAgentId!, "user", this.primaryRequest.text, this.currentRunId);
           for (const item of next) this.remember("human", item.text);
           next.forEach((item, index) => {
             const submission = merged.submissions[index]!;
             item.onStarted?.({ ...submission, runId: this.currentRunId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (preparationGuidance ?? "") });
           });
-        }, handoffIds);
+        }, handoffIds, next.every(item => item.routing?.routingOnly));
         if (!this.pendingDecisionRunId && this.events.onBeforeQueueDrain) await this.events.onBeforeQueueDrain();
       } catch (error) {
         interrupted = true;
+        if (!this.agentId) for (const ready of this.bindingWaiters) ready();
+        if (this.currentRunId) this.output.uncertain(this.currentRunId);
         log.error("batch.failed", { agentId: this.agentId, size: next.length, started, attempted, runId: this.currentRunId, error: describeError(error) });
+        for (const item of next) this.traceRoute(item.execution, { sessionStatus: "unknown", sessionError: errorMessage(error) });
         if (!started && !attempted && !next.some(item => item.execution.deliveryId && item.onFailure)) {
           // Discovery failure retains each original identity and completion promise.
           const retained = next.map(item => {
@@ -653,6 +980,8 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     }
     this.busy = false;
     if (!this.disposed) this.emitRunning(false);
+    this.drainRouted();
+    if (interrupted) this.scheduleQueueRecovery();
     await Promise.all(retainedCompletions);
   }
 
@@ -728,7 +1057,8 @@ Answer the Human's current question without cancelling these workflows. For task
     attachments: readonly AttachmentReference[],
     execution: ExecutionOptions,
     onStarted: (preparationGuidance?: string) => void,
-    handoffIds: readonly string[] = []
+    handoffIds: readonly string[] = [],
+    routingOnly = false
   ): Promise<void> {
     // Apply at dispatch so initial sends and decision continuations share the boundary.
     if (execution.inspectionOnly || execution.taskMode === "verification") {
@@ -740,13 +1070,14 @@ Answer the Human's current question without cancelling these workflows. For task
     this.submittedDecisionExecution = { inspectionOnly, businessMode, taskMode, agentModels, agentPermissions };
     // Request and display guidance were captured together before dispatch.
     let request = text;
-    if (this.agentId) request += await this.backgroundWorkflowStatus([this.agentId, ...this.lanes.filter(lane => lane.created).map(lane => lane.agentId)], execution);
+    if (this.agentId && !routingOnly) request += await this.backgroundWorkflowStatus([this.agentId, ...this.lanes.filter(lane => lane.created).map(lane => lane.agentId)], execution);
     const images = runtimeImages(attachments);
     let accepted: Awaited<ReturnType<AgentRuntimeClient["submit"]>>;
     if (!this.agentId) {
       const candidateAgentId = `main-${randomUUID()}`;
       accepted = await this.runtime.submit(candidateAgentId, request, execution, images);
       this.agentId = accepted.agentId;
+      for (const ready of this.bindingWaiters) ready();
       this.events.onBound(this.agentId);
     } else {
       await this.handoffAtBoundary();
@@ -874,6 +1205,7 @@ Answer the Human's current question without cancelling these workflows. For task
       this.busy = false;
       this.emitRunning(false);
       this.events.onError(errorMessage(error));
+      this.scheduleQueueRecovery();
     }
   }
 
@@ -929,6 +1261,8 @@ Answer the Human's current question without cancelling these workflows. For task
   }
 
   private async pollUntilTerminal(agentId: string, runId: string, laneRun?: { readonly lane: ConcurrentLane; readonly execution: DecisionExecution }): Promise<void> {
+    // Reattached runs have authoritative identities even when their request text is not cached.
+    this.output.start(agentId, runId);
     const cancelled = () => laneRun ? laneRun.lane.cancelRequested : this.cancelRequested;
     // Observation duration is not an execution deadline. Long-running work remains attached.
     const maxPolls = this.options.maxPolls ?? Number.POSITIVE_INFINITY;
@@ -938,10 +1272,16 @@ Answer the Human's current question without cancelling these workflows. For task
     // Status is authoritative but costlier than reading new events; check it on a time budget, not per poll.
     const statusIntervalMs = this.options.pollIntervalMs === undefined ? 750 : 0;
     let lastStatusAt = Number.NEGATIVE_INFINITY;
-    let cursor = 0;
-    let lastCommentary: string | undefined;
+    // Reconnection continues the same event stream, so already displayed deltas are not appended again.
+    const observationKey = JSON.stringify([agentId, runId]);
+    let observation = this.runObservations.get(observationKey);
+    if (!observation) {
+      observation = { cursor: 0, openActivities: new Map() };
+      this.runObservations.set(observationKey, observation);
+    }
+    let { cursor, lastCommentary } = observation;
     // Activities whose completion event never arrives (e.g. a cancelled compaction) must not keep spinning.
-    const openActivities = new Map<string, Parameters<SessionControllerEvents["onActivity"]>[0]>();
+    const openActivities = observation.openActivities;
     for (let poll = 0; poll < maxPolls; poll += 1) {
       if (this.disposed) return;
       const updates = await this.runtime.updates(agentId, runId, cursor);
@@ -950,7 +1290,10 @@ Answer the Human's current question without cancelling these workflows. For task
       let streaming = false;
       let pendingDelta: { runId: string; stream: "commentary" | "final"; id: string; text: string } | undefined;
       const flushDelta = () => {
-        if (pendingDelta && !cancelled()) this.events.onAssistantDelta?.(pendingDelta);
+        if (pendingDelta && !cancelled()) {
+          if (this.events.onOutput) this.output.delta(runId, pendingDelta.id, pendingDelta.text, pendingDelta.stream);
+          else this.events.onAssistantDelta?.(pendingDelta);
+        }
         pendingDelta = undefined;
       };
       for (const update of updates.updates) {
@@ -973,7 +1316,8 @@ Answer the Human's current question without cancelling these workflows. For task
           this.events.onInterviewQuestion?.(update.question, runId);
         } else if (update.kind === "commentary") {
           if (update.text.trim() && update.text !== lastCommentary) {
-            this.events.onAssistantText(update.text, "commentary", runId);
+            if (this.events.onOutput) this.output.progress(runId, update.text);
+            else this.events.onAssistantText(update.text, "commentary", runId);
             lastCommentary = update.text;
           }
         } else if (update.kind === "status") {
@@ -1006,14 +1350,18 @@ Answer the Human's current question without cancelling these workflows. For task
         }
       }
       flushDelta();
+      observation.cursor = cursor;
+      observation.lastCommentary = lastCommentary;
       if (Date.now() - lastStatusAt >= statusIntervalMs) {
         lastStatusAt = Date.now();
         const status = await this.runtime.status(agentId, runId);
         if (this.disposed) return;
         this.events.onStatusObserved?.(status.status);
+        if (!TERMINAL_STATES.has(status.status)) this.output.observed(runId);
         if (TERMINAL_STATES.has(status.status)) {
           const result = await this.runtime.result(agentId, runId);
           if (this.disposed) return;
+          this.noteTopic(agentId, "assistant", result.text, runId);
           if (this.terminalCancellationRefusal?.agentId === agentId && this.terminalCancellationRefusal.runId === runId) {
             // A refused stop cannot suppress an already completed answer. A
             // cancelled run still follows the existing cancellation policy.
@@ -1034,6 +1382,12 @@ Answer the Human's current question without cancelling these workflows. For task
           const goalError = result.goalError ?? status.goalError;
           if (goalError) this.events.onGoal?.(null, goalError);
           const summary = terminalSummary(result.status);
+          let presented = false;
+          const present = (text: string, localization?: LocalizedMessage) => {
+            presented = true;
+            if (this.events.onOutput) this.output.finish(runId, result.status, text, localization);
+            else this.events.onAssistantText(text, "final", runId, localization);
+          };
           this.events.onProgress(summary);
           if ((result.status !== "completed" && result.status !== "needs-human-decision") || diagnostic || goalError) {
             const noticeLevel = result.status === "cancelled" && !diagnostic && !goalError ? "cancelled" : "error";
@@ -1043,15 +1397,16 @@ Answer the Human's current question without cancelling these workflows. For task
               const partialResult = result.text.trim();
               if (!cancelled() && partialResult && partialResult !== summary) {
                 const text = localize("ui.preserved.partial.result.completion.unconfirmed.0", partialResult);
-                this.events.onAssistantText(text, "final", runId, describeLocalizedMessage(text));
+                present(text, describeLocalizedMessage(text));
               }
             } else {
               const text = !cancelled() && result.text.trim() ? localize("ui.0.preserved.partial.result.completion.unconfirmed.1", describeLocalizedMessage(summary) ?? summary, result.text.trim()) : summary;
-              this.events.onAssistantText(text, "final", runId, describeLocalizedMessage(text));
+              present(text, describeLocalizedMessage(text));
             }
           } else if (!cancelled()) {
-            this.events.onAssistantText(result.text.trim() || summary, "final", runId, result.text.trim() ? undefined : describeLocalizedMessage(summary));
+            present(result.text.trim() || summary, result.text.trim() ? undefined : describeLocalizedMessage(summary));
           }
+          if (!presented) this.output.finish(runId, result.status, summary, describeLocalizedMessage(summary));
           if (result.status === "completed" && !cancelled() && result.text.trim()) this.remember("assistant", result.text);
           if (!cancelled() && result.status === "needs-human-decision" && result.text.trim() && !diagnostic && !goalError && laneRun) {
             const approval = result.decisionKind === "approval" ? describeDecisionApproval(result.text) : undefined;
@@ -1071,6 +1426,7 @@ Answer the Human's current question without cancelling these workflows. For task
             if (approval) this.events.onDecision?.(runId, this.pendingDecisionCanApprove, approval);
             else this.events.onDecision?.(runId, this.pendingDecisionCanApprove);
           }
+          this.runObservations.delete(observationKey);
           return;
         }
       }

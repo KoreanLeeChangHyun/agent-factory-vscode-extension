@@ -943,6 +943,6 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
   return {
     renderWorkLoopPanel, renderProjectHistory, currentTaskFlows, workflowDecisionsPending, finishTaskStop, finishTaskDelete, extractTaskFlows,
     releaseWorkflowDecisions, taskFlowParseCache, createTaskFlow, displayTaskFlows, visibleTaskFlows, taskDismissKey, unfinishedFlow,
-    childTaskName
+    childTaskName, updateTaskDuration, startTaskDurationTimer
   };
 };

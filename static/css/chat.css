@@ -1,30 +1,19 @@
+@import url("./elements.css");
+
 :root {
   --af-chat-background: var(--vscode-terminal-background, var(--vscode-editor-background, #1e1e1e));
-  --af-color-accent: #0080e8;
-  --af-color-accent-hover: #0874c9;
-  color-scheme: light dark;
+  --af-color-accent: var(--af-accent);
+  --af-color-accent-hover: var(--af-primary-hover);
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size);
   color: var(--vscode-editor-foreground);
-  background: var(--af-chat-background);
-}
+  background: var(--af-chat-background); }
 
-* {
-  box-sizing: border-box;
-}
-
-/* Keep the conversation scrollbar visible; auxiliary surfaces still scroll
-   normally with wheel, touch and keyboard, without reserving a scrollbar lane. */
-body :not(#timeline) {
-  scrollbar-width: none;
-  scrollbar-gutter: auto;
-}
-
-body :not(#timeline)::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
+/* Preserve the chat's quiet auxiliary surfaces; the transcript opts in below. */
+body {
+  --af-scrollbar-width: none;
+  --af-scrollbar-size: 0px;
+  --af-scrollbar-display: none; }
 
 html,
 body {
@@ -32,17 +21,7 @@ body {
   height: 100%;
   margin: 0;
   padding: 0;
-  overflow: hidden;
-}
-
-button,
-textarea {
-  font: inherit;
-}
-
-button {
-  color: inherit;
-}
+  overflow: hidden; }
 
 .chat-shell {
   position: relative;
@@ -51,23 +30,12 @@ button {
   width: 100%;
   height: 100%;
   margin: 0 auto;
-  overflow: hidden;
-}
+  overflow: hidden; }
 
 .brand-mark {
   position: relative;
   display: block;
   width: 64px;
-  height: 64px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition: none !important;
-  }
-}
+  height: 64px; }
 
 .has-message-guidance { position: relative; padding-right: 28px; }

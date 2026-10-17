@@ -143,7 +143,9 @@ export function projectDomains(value: Record<string, unknown>): ProjectDomains {
   const domains = (Array.isArray(value.domains) ? value.domains : []).flatMap(item => {
     const domain = readRecordOrUndefined(item);
     if (!domain || typeof domain.id !== "string" || !/^domain-[0-9a-f]{12}$/.test(domain.id) || typeof domain.name !== "string") return [];
-    return [{ id: domain.id, name: domain.name, ...(domain.provisional === true ? { provisional: true } : {}), aliases: Array.isArray(domain.aliases) ? domain.aliases.filter((alias): alias is string => typeof alias === "string") : [],
+    return [{ id: domain.id, name: domain.name,
+      ...(Number.isSafeInteger(domain.maxSessions) && Number(domain.maxSessions) > 0 ? { maxSessions: domain.maxSessions as number } : {}),
+      ...(Array.isArray(domain.operatingAgentIds) ? { operatingAgentIds: domain.operatingAgentIds.filter((id): id is string => typeof id === "string" && MANAGED_ID.test(id)) } : {}), ...(domain.provisional === true ? { provisional: true } : {}), aliases: Array.isArray(domain.aliases) ? domain.aliases.filter((alias): alias is string => typeof alias === "string") : [],
       createdBy: change(domain.createdBy), nameSetBy: change(domain.nameSetBy) }];
   });
   const assignments = Object.fromEntries(Object.entries(readRecordOrUndefined(value.assignments) ?? {}).flatMap(([agentId, item]) => {
@@ -194,7 +196,8 @@ export function resultSummaryLine(text: string): string | undefined {
 
 export function projectTaskRun(run: Record<string, unknown>, receipt?: Record<string, unknown>, expectedWorkRunId?: string): import("../../../protocol/messages").ProjectTaskRun {
   const options = readRecordOrUndefined(run.executionOptions);
-  const fields = Object.fromEntries(["parentRunId", "acceptedAt", "startedAt", "finishedAt", "updatedAt", "workProfile"].flatMap(key => typeof run[key] === "string" ? [[key, run[key]]] : []));
+  const fields = Object.fromEntries(["parentRunId", "sessionId", "acceptedAt", "startedAt", "finishedAt", "updatedAt", "workProfile"].flatMap(key => typeof run[key] === "string" && run[key] ? [[key, run[key]]] : []));
+  const binding = readRecordOrUndefined(run.taskBinding);
   const tokens = readRecordOrUndefined(run.tokenUsage);
   const usage = tokens && Object.fromEntries(["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens"].map(key => [key, typeof tokens[key] === "number" && Number.isSafeInteger(tokens[key]) && Number(tokens[key]) >= 0 ? tokens[key] : null]));
   const contextSource = readRecordOrUndefined(run.contextUsage);
@@ -223,6 +226,7 @@ export function projectTaskRun(run: Record<string, unknown>, receipt?: Record<st
     && (receipt?.decision === "pass" ? findings.length === 0 : receipt?.decision === "fail" && findings.length > 0);
   return { agentId: String(run.agentId), runId: String(run.runId), role: run.role === "verification" ? "verification" : "work", status: typeof run.status === "string" ? run.status : "unknown",
     ...fields, ...(typeof options?.model === "string" ? { model: options.model } : {}),
+    ...(typeof binding?.description === "string" ? { instruction: binding.description } : {}),
     // Without a recorded model the run used its provider's default; the provider still identifies it.
     ...(typeof run.provider === "string" && run.provider ? { provider: run.provider } : {}),
     ...(Number.isInteger(run.attempt) ? { attempt: Number(run.attempt) } : {}),

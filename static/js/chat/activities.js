@@ -88,24 +88,41 @@ globalThis.AgentFactoryChat.activities = function (host) {
     container.append(detail);
   }
 
-  function renderManagedAgent(container, managed, events) {
+  // Parse display text without inserting provider content as HTML. Originals stay in details.
+  function managedPlainText(value) {
+    const text = typeof value === "string" ? value : "";
+    const flatten = tokens => tokens.map(token => token.children ? flatten(token.children) :
+      ["text", "code_inline", "code_block", "fence"].includes(token.type) ? token.content :
+      ["softbreak", "hardbreak"].includes(token.type) || token.block ? " " : "").join("");
+    return (host.chatMarkdown.markdown ? flatten(host.chatMarkdown.markdown.parse(text, {})) : text).replace(/\s+/g, " ").trim();
+  }
+
+  function managedExcerpt(text, length) {
+    const chars = Array.from(managedPlainText(text));
+    return chars.length > length ? chars.slice(0, length).join("").trimEnd() + "…" : chars.join("");
+  }
+
+  function renderManagedAgent(container, managed, events, view) {
     container.classList.add("managed-agent-card");
     const child = state.childAgents.find(function (agent) { return agent.agentId === managed.agentId; });
     const pendingRequest = ["submit", "send", "start", "resume"].includes(managed.action) && !managed.runId;
-    const matchesRun = managed.kind !== "loop" && child && !pendingRequest && (!managed.runId || child.runId === managed.runId);
+    view = view || globalThis.agentFactoryExecutionReferences.managedView(managed, state.childAgents, state.workflows);
     const role = managed.role || child?.role;
     const last = events[events.length - 1];
     const outcome = globalThis.agentFactoryExecutionReferences.commandOutcome(last);
-    const status = pendingRequest && outcome.status === "failed" ? "failed" : matchesRun ? child.status : managed.observedStatus || "unknown";
+    const status = pendingRequest && outcome.status === "failed" ? "failed" : view.status;
+    const failed = ["failed", "runtime-error"].includes(status);
     container.dataset.status = status;
     const heading = document.createElement("div");
     heading.className = "managed-agent-heading";
     const label = document.createElement("strong");
-    label.textContent = managed.taskMode === "plan" ? t("ui.plan.work.agent") : managed.kind === "loop" ? taskModeNames()[managed.taskMode] || t("ui.work.verification") : role === "verification" ? t("ui.verification.agent") : role === "work" ? t("ui.work.agent") : t("ui.agent");
+    const fullTitle = view.title || (view.taskMode === "plan" ? t("ui.plan.work.agent") : managed.kind === "loop" ? taskModeNames()[view.taskMode] || t("ui.work.verification") : role === "verification" ? t("ui.verification.agent") : role === "work" ? t("ui.work.agent") : t("ui.agent"));
+    label.textContent = managedExcerpt(fullTitle, 48);
+    label.title = fullTitle;
     const badge = document.createElement("span");
     badge.className = "managed-agent-status";
     badge.textContent = status === "active" ? t("ui.in.progress") : status === "runtime-error" ? t("ui.runtime.error") : chatAgents.childAgentStatusLabel(status);
-    if (["work", "plan-work"].includes(managed.taskMode) && status === "completed") badge.textContent += t("ui.no.separate.verification.requested");
+    if (["work", "plan-work"].includes(view.taskMode) && status === "completed" && !view.details?.tasks?.length) badge.textContent += t("ui.no.separate.verification.requested");
     heading.append(label, badge);
     const identity = document.createElement("div");
     identity.className = "managed-agent-identity";
@@ -117,10 +134,12 @@ globalThis.AgentFactoryChat.activities = function (host) {
     if (["submit", "send", "start", "resume"].includes(managed.action)) {
       progress.textContent = outcome.status === "failed" ? t("activity.request.failed") :
         outcome.status === "running" ? t("activity.request.pending") :
-        managed.runId && (matchesRun || ["accepted", "queued", "starting", "running", "active", "completed", "failed", "cancelled", "needs-human-decision"].includes(managed.observedStatus)) ? t("activity.request.accepted") : t("activity.request.unconfirmed");
+        managed.runId && (view.confirmed || ["accepted", "queued", "starting", "running", "active", "completed", "failed", "cancelled", "needs-human-decision"].includes(managed.observedStatus)) ? t("activity.request.accepted") : t("activity.request.unconfirmed");
     }
     container.append(heading);
-    renderCommandError(container, outcome);
+    renderManagedInformation(container, { ...view, status });
+    const controls = document.createElement("div");
+    controls.className = "managed-agent-actions";
     if (child && state.role === "main") {
       const open = document.createElement("button");
       open.type = "button";
@@ -129,16 +148,32 @@ globalThis.AgentFactoryChat.activities = function (host) {
       open.addEventListener("click", function () {
         if (state.childAgents.some(function (agent) { return agent.agentId === managed.agentId; })) vscode.postMessage({ type: "agent.open", agentId: managed.agentId });
       });
-      heading.insertBefore(open, badge);
+      controls.append(open);
     }
+    const logs = document.createElement("button");
+    logs.type = "button"; logs.className = "managed-agent-open af-button";
+    if (failed) logs.classList.add("af-button--primary");
+    logs.textContent = t(failed ? "card.inspectFailure" : "logs.open");
+    logs.disabled = !(view.details?.current?.runId || managed.kind !== "loop" && managed.runId || view.details?.workflowId);
+    logs.addEventListener("click", () => {
+      const current = view.details?.current;
+      if (current?.agentId && current?.runId) vscode.postMessage({ type: "control.logs.open", agentId: current.agentId, runId: current.runId });
+      else if (managed.kind !== "loop" && managed.runId) vscode.postMessage({ type: "control.logs.open", agentId: managed.agentId, runId: managed.runId });
+      else if (view.details?.workflowId) vscode.postMessage({ type: "control.logs.open", workflowId: view.details.workflowId });
+    });
+    if (failed) controls.prepend(logs);
+    else controls.append(logs);
+    container.insertBefore(controls, container.querySelector(".managed-agent-evidence"));
     const details = document.createElement("details");
     details.className = "managed-agent-details";
+    details.dataset.disclosureKey = "managed-commands";
     const summary = document.createElement("summary");
     const disclosure = document.createElement("span");
     disclosure.className = "managed-agent-disclosure";
     disclosure.textContent = t("ui.command.and.run.history") + events.length;
-    summary.append(progress, disclosure);
-    details.append(summary, identity);
+    summary.append(disclosure);
+    details.append(summary, progress, identity);
+    renderCommandError(details, outcome);
     for (const event of events) {
       const raw = document.createElement("div");
       chatTerminal.renderTerminalCommand(raw, event.text, event.phase, event.title);
@@ -149,6 +184,130 @@ globalThis.AgentFactoryChat.activities = function (host) {
       details.append(raw);
     }
     container.append(details);
+  }
+
+  function renderManagedInformation(container, view) {
+    const info = view.details || {}, current = info.current;
+    const tasks = info.tasks || [];
+    const selected = (current?.runId && tasks.find(task => task.work?.runId === current.runId || task.verification?.runId === current.runId)) || (tasks.length === 1 ? tasks[0] : undefined);
+    const element = (tag, text, className) => {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    };
+    const row = (list, key, value) => {
+      const field = element("div", undefined, "managed-agent-field");
+      field.append(element("dt", t(key)), element("dd", value || t("card.unrecorded")));
+      list.append(field);
+      return field.lastElementChild;
+    };
+    const statusLabel = status => status ? chatAgents.childAgentStatusLabel(status) : t("card.unrecorded");
+    const performer = run => [run?.workProfile ? t("ui.role." + run.workProfile) : run?.role ? t("ui.role." + run.role) : "",
+      run?.provider, run?.model].filter(Boolean).join(" · ");
+    const verificationLabel = task => {
+      const verification = task?.verification?.card?.verification;
+      if (verification && task.work?.runId && verification.verifiedWorkRunId === task.work.runId) {
+        return t("maestro.verification" + (verification.decision === "pass" ? "Pass" : "Fail"));
+      }
+      return info.humanSkip && task?.verification?.status !== "completed" ? t("card.skipped") :
+        ["work", "plan-work", "plan"].includes(view.taskMode) ? t("card.notRequested") : t("card.verificationUnknown");
+    };
+    const evidence = current?.card;
+    const failed = ["failed", "runtime-error"].includes(view.status);
+    const reason = evidence?.error || info.reason;
+    const summary = element("dl", undefined, "managed-agent-facts");
+    if (failed) {
+      const failure = row(summary, "card.failure", !reason ? t("card.failureUnknown") :
+        reason === "managed child did not complete" ? t("card.childIncomplete") : managedExcerpt(reason, 180));
+      failure.classList.add("managed-agent-failure");
+    }
+    row(summary, "card.performer", performer(current));
+    if (selected) {
+      row(summary, "card.verification", verificationLabel(selected));
+    }
+    const date = value => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString(uiLocale()) : undefined;
+    const start = Date.parse(current?.startedAt), finish = Date.parse(current?.finishedAt);
+    const running = ["running", "verifying", "cancelling"].includes(current?.status) && ["active", "running", "verifying", "cancelling"].includes(view.status);
+    if (Number.isFinite(start) && (running || Number.isFinite(finish) && finish >= start)) {
+      const time = row(summary, "card.elapsed", "");
+      time.classList.add("task-flow-progress", "managed-agent-duration");
+      time.dataset.durationStart = String(start);
+      if (!running) time.dataset.durationEnd = String(finish);
+      host.chatTaskFlow.updateTaskDuration(time);
+      if (running) host.chatTaskFlow.startTaskDurationTimer();
+    }
+    if (evidence?.result && !failed) {
+      const result = row(summary, "card.result", managedExcerpt(evidence.result.summary, 180) || t("card.result." + evidence.result.availability));
+      result.classList.add("managed-agent-excerpt"); result.title = managedPlainText(evidence.result.summary) || result.textContent;
+    }
+    if (!failed && (evidence?.error || info.reason && view.status !== "completed")) row(summary, "card.reason", managedPlainText(reason));
+    if (Array.isArray(evidence?.receipt?.changedPaths)) row(summary, "card.files", evidence.receipt.changedPaths.length
+      ? t("card.filesCount", evidence.receipt.changedPaths.length) : t("card.noFiles"));
+    if (typeof info.question === "string") row(summary, "card.question", info.question);
+    container.append(summary);
+    const detail = element("details", undefined, "managed-agent-evidence");
+    detail.dataset.disclosureKey = "managed-evidence";
+    detail.append(element("summary", t("card.evidence")));
+    const markdownRow = (list, key, value) => {
+      const cell = row(list, key, "");
+      if (value) host.chatMarkdown.renderAssistantMarkdown(cell, value);
+      return cell;
+    };
+    const metadata = element("dl", undefined, "managed-agent-facts");
+    if (view.title) markdownRow(metadata, "card.title", view.title);
+    if (reason && (failed || evidence?.error)) row(metadata, "card.reason", reason);
+    if (selected?.domain) row(metadata, "card.domain", selected.domain);
+    const phaseKey = "card.phase." + info.phase;
+    if (info.phase && t(phaseKey) !== phaseKey) row(metadata, "card.stage", t(phaseKey));
+    if (current?.activity || current?.progressKey) markdownRow(metadata, "card.activity", current.activity || t(current.progressKey));
+    if (date(current?.startedAt)) row(metadata, "card.started", date(current.startedAt));
+    if (date(current?.runUpdatedAt || current?.updatedAt)) row(metadata, "card.updated", date(current.runUpdatedAt || current.updatedAt));
+    if (!tasks.length && evidence?.result) markdownRow(metadata, "card.result", evidence.result.summary || t("card.result." + evidence.result.availability));
+    if (!tasks.length && evidence?.receipt?.changedPaths?.length) row(metadata, "card.files", evidence.receipt.changedPaths.join("\n"));
+    detail.append(metadata);
+    for (const task of tasks) {
+      const section = element("section", undefined, "managed-agent-task");
+      section.append(element("h4", managedPlainText(task.title)));
+      const facts = element("dl", undefined, "managed-agent-facts");
+      markdownRow(facts, "card.goal", task.description);
+      markdownRow(facts, "card.criteria", task.criteria);
+      row(facts, "card.work", statusLabel(task.work?.status));
+      const verification = task.verification?.card?.verification;
+      const verified = verification && task.work?.runId && verification.verifiedWorkRunId === task.work.runId;
+      row(facts, "card.verification", verificationLabel(task));
+      if (task.verification) row(facts, "card.verifier", performer(task.verification) + " · " + statusLabel(task.verification.status));
+      for (const run of [task.work, task.verification].filter(Boolean)) {
+        if (run.card?.result) markdownRow(facts, run.role === "work" ? "card.result" : "card.verifierResult",
+          run.card.result.summary || t("card.result." + run.card.result.availability));
+      }
+      const receipt = task.work?.card?.receipt;
+      if (receipt) row(facts, "card.checks", [receipt.checksRun === true ? t("maestro.checksPerformed") : receipt.checksRun === false ? t("maestro.checksNotRun") : "", receipt.checks].filter(Boolean).join(" · "));
+      if (receipt?.changedPaths?.length) row(facts, "card.files", receipt.changedPaths.join("\n"));
+      if (verified) for (const finding of verification.findings || []) row(facts, "maestro.finding", [finding.path, finding.problem, finding.evidence, finding.correction].filter(Boolean).join("\n"));
+      section.append(facts);
+      const actions = element("div", undefined, "managed-agent-links");
+      const action = (label, send) => {
+        const button = element("button", label, "setting-button"); button.type = "button";
+        button.addEventListener("click", send); actions.append(button);
+      };
+      for (const run of [task.work, task.verification].filter(Boolean)) {
+        const role = t("ui.role." + run.role);
+        action(role + " · " + t("ui.open.chat"), () => vscode.postMessage({ type: "agent.open", agentId: run.agentId, runId: run.runId }));
+        if (info.workflowId && task.id) {
+          for (const target of ["request", "result"]) {
+            if (target === "result" && run.card?.result?.availability !== "recorded") continue;
+            action(role + " · " + t("card." + target), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target, agentId: run.agentId, runId: run.runId }));
+          }
+        }
+      }
+      if (info.workflowId && task.id) action(t("card.records"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "records" }));
+      section.append(actions); detail.append(section);
+    }
+    // No runtime field certifies a separate conductor assessment; do not manufacture one.
+    const verdict = element("dl", undefined, "managed-agent-facts");
+    row(verdict, "card.conductor", t("card.unrecorded"));
+    detail.append(verdict); container.append(detail);
   }
 
   return {

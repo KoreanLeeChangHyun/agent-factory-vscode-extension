@@ -213,7 +213,8 @@
       return item && !item.pending && !item.previewUri?.startsWith("blob:") && item.data === undefined;
     }) : [],
     startedMessageIds: Array.isArray(saved?.startedMessageIds) ? saved.startedMessageIds : [],
-    pendingRequests: Array.isArray(saved?.pendingRequests) ? saved.pendingRequests.map(item => ({ ...item, hostAcknowledged: false })) : [],
+    pendingRequests: Array.isArray(saved?.pendingRequests) ? saved.pendingRequests.map(item => ({ ...item, hostAcknowledged: false, rejected: false, confirming: true })) : [],
+    messageRoutes: saved?.messageRoutes || {},
     recoveredRequest: saved?.recoveredRequest,
     conductorView: {
       filter: ["all", "tasks", "decisions"].includes(saved?.conductorView?.filter) ? saved.conductorView.filter : "all",
@@ -391,15 +392,22 @@
     onDraftChanged: function () { resizePrompt(); updateComposerControls(); persist(); }
   });
   const chatPendingQueue = globalThis.AgentFactoryChat.pendingQueue({
+    renderFlow: (...args) => chatOutputPresenter.renderFlow(...args),
+    flowKey: (...args) => chatOutputPresenter.flowKey(...args),
     state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution,
     hasComposerContent, renderSubmission, prompt, renderAll, resizePrompt, persist
   });
   const chatActivities = globalThis.AgentFactoryChat.activities({
-    state, t, uiLocale, vscode, activityPhaseAccessibleLabel, chatTerminal, taskModeNames, chatAgents
+    state, t, uiLocale, vscode, activityPhaseAccessibleLabel, chatTerminal, taskModeNames, chatAgents, chatTaskFlow, chatMarkdown
   });
   const chatInterview = globalThis.AgentFactoryChat.interview({
     indexedTimeline, state, submit, renderAll, persist,
     get conductorUI() { return chatConductorUi; }
+  });
+  const chatOutputPresenter = globalThis.AgentFactoryChat.outputPresenter({
+    state, t,
+    revealOutput: id => { timelineEndId = id; renderTimeline(); },
+    renderAssistant: (content, event) => event.streaming ? renderPreviewMarkdown(content, event.text, event) : renderAssistantContent(content, event)
   });
   const chatConductorQueue = globalThis.AgentFactoryChat.conductorQueue({
     state, t, vscode, renderAll, persist,
@@ -431,7 +439,7 @@
   prompt.value = state.draft;
   renderAll();
   resizePrompt();
-  vscode.postMessage({ type: "client.ready", pendingMessageIds: state.pendingRequests.map(item => item.id) });
+  vscode.postMessage({ type: "client.ready", pendingMessageIds: state.pendingRequests.map(item => item.id), pendingRequests: chatPendingQueue.requestSnapshots() });
   const restoreImages = state.attachments.filter(function (item) { return item.kind === "image"; })
     .map(function (item) { return { id: item.id, name: item.name, target: "composer" }; });
   for (const event of [...state.timeline, ...state.pendingRequests]) {
@@ -555,9 +563,7 @@
   document.addEventListener("pointerdown", function (event) {
     if (!chatBot.botMenu.contains(event.target) && !factoryBot.contains(event.target)) chatBot.closeBotMenu();
   });
-  const chatNotes = globalThis.AgentFactoryChat.notes({
-    saved, persist, vscode, prompt, t
-  });
+  let legacyNoteDraft = saved?.noteDraft || null;
 
   const chatHistory = globalThis.AgentFactoryChat.history({
     handleSettingMenuKeydown, vscode, submissionMenu, questionButton, t, closeQuestionMenu: chatNavigation.closeQuestionMenu,
@@ -831,11 +837,6 @@
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
       if (chatWorkUnits.unitDialog.open || document.getElementById("image-converter").open) return;
-      if (!chatNotes.notesPanel.hidden) {
-        event.preventDefault();
-        chatNotes.setNotesOpen(false);
-        return;
-      }
       // Let the native picker consume Escape before closing its settings dialog.
       if (CSS.supports("selector(select:open)") && document.querySelector("#model-menu select:open, #status-settings select:open")) return;
       if (!statusSettings.hidden) { event.preventDefault(); chatStatusBar.closeStatusSettings(); return; }
@@ -1285,6 +1286,7 @@
             messageViewStates.clear();
             state.guidanceExpanded = [];
             state.timeline = [];
+            state.messageRoutes = {};
             state.taskFlows = [];
             followLatest = true;
             renderTimeline();
@@ -1313,9 +1315,8 @@
           persist();
         }
         break;
-      case "notes.list.result":
-      case "notes.save.result":
-        chatNotes.receiveNotes(message);
+      case "notes.draft.accepted":
+        if (legacyNoteDraft?.id === message.id && legacyNoteDraft.scope === message.scope) { legacyNoteDraft = null; persist(); }
         break;
       case "contracts.list":
         contractListMessage = message;
@@ -1511,6 +1512,32 @@
         updateExecutionControl();
         chatStatusBar.renderStatusBar();
         break;
+      case "chat.route":
+        if (chatOutputPresenter.receiveRoute(message.route)) {
+          chatPendingQueue.renderPendingQueue();
+          scheduleTimelineRender();
+          persist(false);
+        }
+        break;
+      case "chat.output":
+        if (chatOutputPresenter.receive(message.output)) {
+          if (state.running && message.output.runs.some(run => run.text)) {
+            state.chatFeedback = message.output.runs.some(run => !run.final && run.text) ? "streaming" : "response";
+          }
+          for (const run of message.output.runs) {
+            const flows = chatTaskFlow.extractTaskFlows(run.text).flows;
+            if (flows.length) {
+              const snapshots = new Map(chatTaskFlow.currentTaskFlows().map(flow => [flow.id, flow]));
+              for (const flow of flows) snapshots.set(flow.id, flow);
+              state.taskFlows = [...snapshots.values()].slice(-100);
+            }
+          }
+          scheduleTimelineRender();
+          chatPendingQueue.renderPendingQueue();
+          chatTaskFlow.renderWorkLoopPanel();
+          persist(false);
+        }
+        break;
       case "chat.assistant":
         if (typeof message.text === "string" && message.text) {
           if (message.runId && state.timeline.some(function (entry) {
@@ -1669,9 +1696,24 @@
         chatStatusBar.renderStatusBar();
         persist(false);
         break;
+      case "chat.restored": {
+        for (const request of message.requests) {
+          if (!(state.pendingRequests || []).some(item => item.id === request.id) &&
+              !state.timeline.some(item => item.type === "user" && item.id === request.id)) {
+            (state.pendingRequests ??= []).push({ ...request, confirming: true, hostAcknowledged: false });
+          }
+        }
+        chatPendingQueue.renderPendingQueue();
+        renderRunStatus();
+        persist(false);
+        break;
+      }
+      case "chat.status.failed":
+        chatPendingQueue.confirmationFailed();
+        break;
       case "chat.pending": {
         const pending = (state.pendingRequests || []).find(item => item.id === message.id);
-        if (pending) { pending.rejected = false; pending.hostAcknowledged = true; }
+        if (pending) { pending.rejected = false; pending.hostAcknowledged = true; pending.confirming = false; pending.retryable = false; }
         chatPendingQueue.renderPendingQueue();
         renderRunStatus();
         persist(false);
@@ -1686,7 +1728,7 @@
         break;
       case "chat.rejected": {
         const pending = (state.pendingRequests || []).find(function (item) { return item.id === message.id; });
-        if (pending) pending.rejected = true;
+        if (pending) { pending.rejected = true; pending.retryable = message.retryable === true; pending.confirming = false; pending.hostAcknowledged = false; }
         if (pending) document.getElementById("pending-queue-toggle").setAttribute("aria-expanded", "true");
         chatPendingQueue.renderPendingQueue();
         renderRunStatus();
@@ -1724,6 +1766,7 @@
         const acknowledged = state.timeline.find(function (item) { return item.type === "user" && item.id === message.id; });
         if (acknowledged && message.submission) acknowledged.submission = message.submission;
         state.startedMessageIds = [...new Set([...(state.startedMessageIds || []), message.id])].slice(-400);
+        chatOutputPresenter.anchorMessage(message.id);
         renderAll();
         if (openSettingId === "model") chatAgentSettings.renderModelSettings(modelMenu, true);
         // Acceptance inserts the submitted request after the initial send scroll.
@@ -1842,7 +1885,7 @@
       }),
       execution: recovered?.execution || {
         ...(state.role === "main" ? { taskMode: action, businessMode: workflow } : {}),
-        agentModels: state.role === "main" ? chatAgentSettings.effectiveDelegatedModels() : undefined,
+        agentModels: state.role === "main" ? chatAgentSettings.effectiveChatModels() : undefined,
         agentPermissions: state.role === "main" ? Object.fromEntries(["main", "work", "verification"].map(role => [role, state.executionMode || "cli-default"])) : undefined,
         ...(state.role === "main" ? { workIsolation: workIsolationActive() } : {}),
         // Preserve an explicit selection so the host can reject an unavailable
@@ -2183,7 +2226,7 @@
         group = { managed, events: [] };
         groups.set(key, group);
       } else {
-        group.managed = { ...group.managed, ...managed, role: managed.role || group.managed.role, runId: managed.runId || group.managed.runId, observedStatus: managed.observedStatus || group.managed.observedStatus };
+        group.managed = { ...group.managed, ...managed, role: managed.role || group.managed.role, runId: managed.runId || group.managed.runId, observedStatus: managed.observedStatus || group.managed.observedStatus, title: managed.title || group.managed.title };
       }
       group.events.push(event);
       byEvent.set(event.id, group);
@@ -2361,16 +2404,20 @@
       if (event.type === "user" && event.submission?.backgroundContinuation === true && event.text === "") continue;
       const managedGroup = managedByEvent.get(event.id);
       if (managedGroup && managedGroup.events[0] !== event) continue;
+      const managedView = managedGroup && globalThis.agentFactoryExecutionReferences.managedView(managedGroup.managed, state.childAgents, state.workflows);
       retainedIds.add(event.id);
       const existing = existingMessages.get(event.id);
       const renderKey = [eventVersion(event), chatSyntax.syntaxRevision, uiLocale(),
+        event.presentation ? JSON.stringify([event.presentation, state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
         chatConductorUi.key?.(event),
+        event.type === "user" ? chatOutputPresenter.flowKey(event.id, event.submission?.runId) : null,
         event.type === "assistant" ? assistantContext : null,
         event.type === "assistant" || event.type === "interview" ? chatInterview.canAnswerInterview(event) : null,
         event.type === "assistant" && event.runId === state.pendingDecisionRunId && event.runId
           ? JSON.stringify([state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
         managedGroup ? state.role + ":" + (commandContexts.get(managedGroup.managed.agentId) || "") : null,
         managedGroup ? JSON.stringify([managedGroup.managed, managedGroup.events.map(eventVersion)]) : null,
+        managedGroup ? JSON.stringify(managedView) : null,
         event.type === "activity" && event.phase === "started" ? state.running : null];
       const previousKey = existing && messageRenderKeys.get(existing);
       if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
@@ -2420,11 +2467,11 @@
         message.dataset.category = event.category || "tool";
         message.dataset.phase = event.phase || "started";
       }
-      if (event.type === "user" || event.type === "assistant" || event.type === "interview") {
-        const marker = event.type === "user" ? document.createElement("span") : createTranscriptDot();
+      if (event.type === "user") {
+        const marker = document.createElement("span");
         marker.classList.add("transcript-marker");
         marker.setAttribute("aria-hidden", "true");
-        if (event.type === "user") marker.append(createModeIcon("m9 5 7 7-7 7", "submission-chevron"));
+        marker.append(createModeIcon("m9 5 7 7-7 7", "submission-chevron"));
         message.append(marker);
       }
       const content = document.createElement("div");
@@ -2448,6 +2495,8 @@
         const text = document.createElement("span");
         text.textContent = localizedText(event.text, event.localization);
         content.append(mark, text);
+      } else if (event.presentation) {
+        chatOutputPresenter.render(content, event);
       } else if (event.type === "assistant" && event.streaming) {
         renderPreviewMarkdown(content, event.text, event);
       } else if (event.type === "interview") {
@@ -2461,11 +2510,15 @@
         chatActivityRows.render(content, event);
       } else if (event.type === "activity" && managedGroup) {
         message.classList.add("message-activity-agent");
-        chatActivities.renderManagedAgent(content, managedGroup.managed, managedGroup.events);
+        chatActivities.renderManagedAgent(content, managedGroup.managed, managedGroup.events, managedView);
       } else {
         content.textContent = event.text;
       }
-      if (event.type === "user") renderSubmission(content, event.submission, event.id);
+      if (event.type === "user") {
+        renderSubmission(content, event.submission, event.id);
+        chatOutputPresenter.renderFlow(content, event.id, event.submission?.runId);
+        chatOutputPresenter.renderAssignment(content, event.id);
+      }
       if (event.type === "user" && Array.isArray(event.attachments)) chatAttachments.renderHistoryAttachments(content, event.attachments);
       message.append(content);
       const display = displayStates.get(event.id);
@@ -2582,8 +2635,8 @@
   function renderRunStatus() {
     const pending = state.pendingRequests || [];
     const phase = !state.running && pending.length
-      ? pending.some(item => !item.rejected && !item.hostAcknowledged) ? "sending"
-        : pending.some(item => !item.rejected) ? "queued" : "rejected"
+      ? pending.some(item => item.rejected) ? pending.some(item => item.rejected && !item.retryable) ? "rejected" : "sendFailed"
+        : pending.some(item => !item.hostAcknowledged) ? "sending" : "queued"
       : state.chatFeedback;
     scheduleSettledFeedback(phase);
     document.getElementById("agent-progress").hidden = !state.running && !phase;
@@ -2987,6 +3040,7 @@
     messageViewStates.clear();
     state.guidanceExpanded = [];
     state.timeline = [];
+    state.messageRoutes = {};
     state.taskFlows = [];
     state.pendingRequests = [];
     state.recoveredRequest = undefined;
@@ -3215,10 +3269,11 @@
       startedMessageIds: state.startedMessageIds,
       guidanceExpanded: state.guidanceExpanded,
       pendingRequests: state.pendingRequests,
+      messageRoutes: state.messageRoutes,
       recoveredRequest: state.recoveredRequest,
       conductorView: state.conductorView,
-      notesScope: chatNotes.selectedNotesScope,
-      noteDraft: chatNotes.noteDraft && (chatNotes.noteDirty || chatNotes.noteSending) ? { ...chatNotes.noteDraft } : null,
+      notesScope: saved?.notesScope,
+      noteDraft: legacyNoteDraft,
       panelId: state.panelId,
       agentId: state.agentId,
       conversationId: state.conversationId,
@@ -3390,7 +3445,7 @@
       /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/.test(model) && typeof enabled === "boolean"));
   }
   function normalizeAgentFastModes(value, legacy) {
-    const roles = ["main", "work", "workLight", "verification", "explore", "scribe"];
+    const roles = ["main", "router", "editor", "resolver", "work", "workLight", "verification", "explore", "scribe"];
     const legacyModes = normalizeModelFastModes(legacy);
     const result = {};
     for (const role of roles) {

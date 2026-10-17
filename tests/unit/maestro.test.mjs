@@ -53,7 +53,7 @@ import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 const nodeRequire = createRequire(import.meta.url);
 const centerBundle = await build({ entryPoints: ['src/infrastructure/vscode/windows/control-center-window.ts'], bundle:true, write:false, platform:'node', format:'cjs', external:['vscode'] });
-function editorFixture({ supported = true, web = false, active = true, moveError = false, read, orderStore } = {}) {
+function editorFixture({ supported = true, web = false, active = true, moveError = false, read, orderStore, notes } = {}) {
   const panels = [], moves = [], actions = [], reads = [], timers = [];
   const groupListeners=new Set(), tabListeners=new Set();
   const mainGroup={tabs:[],viewColumn:1};const tabGroups={all:[mainGroup],
@@ -91,12 +91,39 @@ function editorFixture({ supported = true, web = false, active = true, moveError
     setInterval(callback){const timer={callback,unref(){}};timers.push(timer);return timer;},
     clearInterval(timer){timer.cleared=true;}, require:name=>name==='vscode'?vscode:nodeRequire(name) });
   const windows = new module.exports.ControlCenterWindows({localResourceRoots:[],async render(_webview,name){assert.equal(name,'control-center.html');return '<html>Center</html>'; }},
-    async root=>{reads.push(root);return read?read(root):[{id:root,tasks:[]}];},async(root,message)=>{actions.push({root,message});},undefined,undefined,undefined,orderStore);
+    async root=>{reads.push(root);return read?read(root):[{id:root,tasks:[]}];},async(root,message)=>{actions.push({root,message});},undefined,undefined,undefined,orderStore,undefined,undefined,notes);
   return {windows,panels,moves,actions,reads,timers,prompts,documents,answer:value=>{answer=value;},
     moveTab(){const group={tabs:mainGroup.tabs.splice(0),viewColumn:2};tabGroups.all=[group];
       for(const listener of groupListeners)listener({closed:[mainGroup],opened:[group],changed:[]});}};
 }
 const settle = () => new Promise(resolve=>setImmediate(resolve));
+
+test('control center receives live message paths, preserves project boundaries and restores cached evidence without execution', async () => {
+  const values = new Map();
+  const orderStore = { get: key => values.get(key), async update(key, value) { values.set(key, JSON.parse(JSON.stringify(value))); } };
+  const f = editorFixture({ orderStore });
+  const route = { messageId: 'm1', producer: 'p', revision: 1, status: 'completed', agentId: 'main-a', request: 'Input' };
+  f.windows.recordFlow('/projects/A', 'chat-a', 'A', { route });
+  f.windows.recordFlow('/projects/B', 'chat-b', 'B', { route: { ...route, messageId: 'secret-other-project' } });
+  await f.windows.showFlow('/projects/A', 'chat-a', 'm1');
+  const panel = f.panels[0]; panel.send({ type: 'client.ready' }); await settle();
+  const snapshot = panel.messages.find(message => message.type === 'control.flow.snapshot');
+  assert.equal(snapshot.chats.length, 1);
+  assert.equal(snapshot.chats[0].chatId, 'chat-a');
+  assert.equal(panel.messages.find(message => message.type === 'control.flow.selection').messageId, 'm1');
+  f.windows.recordFlow('/projects/A', 'chat-a', 'A', { route: { ...route, revision: 2, sessionStatus: 'unknown', sessionError: 'ACK missing' } });
+  await settle();
+  assert.equal(panel.messages.filter(message => message.type === 'control.flow.snapshot').at(-1).chats[0].routes[0].sessionError, 'ACK missing');
+  panel.send({ type: 'client.ready' }); await settle();
+  assert.equal(panel.messages.filter(message => message.type === 'control.flow.selection').length, 1);
+  f.windows.dispose(); await settle();
+  const restored = editorFixture({ orderStore });
+  await restored.windows.open('/projects/A'); restored.panels[0].send({ type: 'client.ready' }); await settle();
+  const cached = restored.panels[0].messages.find(message => message.type === 'control.flow.snapshot');
+  assert.equal(cached.chats[0].routes[0].restored, true);
+  assert.equal(restored.actions.length, 0);
+  restored.windows.dispose();
+});
 
 test('editor tab is singleton per project under concurrent opening; close/reopen leaves task state alone', async()=>{
   const f=editorFixture();
@@ -656,4 +683,79 @@ test('worker sub-area display uses a recorded area distinct from its group and n
   assert.equal(index([row('작업 목록','통제 화면')]).responsibility,'작업 목록');
   assert.equal(index([row('작업 조율','작업 조율')]).responsibility,'');
   assert.equal(index([row(undefined,'작업 조율')]).responsibility,'','A meaningful task title does not supply a missing sub-area');
+});
+
+test('control logs open the exact selected run and bind reads to the panel project, with explicit errors', async () => {
+  const f = editorFixture(), reads = [];
+  const team = { async roster() { return { status: 'ok', workers: [] }; }, async history() { return { status: 'ok' }; }, async runDocument() {},
+    async logRuns(root) { reads.push({ root }); return { runs: [{ agentId: 'work-one', runId: 'run-old' }], issues: [] }; },
+    async runLogs(root, query) { reads.push({ root, query }); if (query.search === 'fail') throw new Error('read denied'); return { rows: [], total: 0, issues: [{ source: 'trace.jsonl', status: 'missing' }] }; } };
+  const windows = new f.windows.constructor({ localResourceRoots: [], async render() { return '<html>Center</html>'; } }, async () => [], async () => {}, undefined, undefined, undefined, undefined, team);
+  await windows.showLogs('/projects/logs', { agentId: 'work-one', runId: 'run-old' });
+  const panel = f.panels.at(-1); panel.send({ type: 'client.ready' });
+  for (let i = 0; i < 4; i++) await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(panel.messages.find(value => value.type === 'control.logs.selection').selection)), { agentId: 'work-one', runId: 'run-old' });
+  panel.send({ type: 'logs.runs.request', requestId: 1 });
+  panel.send({ type: 'logs.read.request', requestId: 2, projectRoot: '/projects/other', query: { agentId: 'work-one', runId: 'run-old' } });
+  for (let i = 0; i < 4; i++) await settle();
+  assert.ok(reads.every(read => read.root === '/projects/logs'));
+  assert.equal(reads.at(-1).query.runId, 'run-old');
+  assert.equal(panel.messages.find(value => value.type === 'logs.page' && value.requestId === 2).issues[0].status, 'missing');
+  panel.send({ type: 'usage.request', requestId: 8, projectRoot: '/projects/other' });
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(reads.at(-1).root, '/projects/logs');
+  assert.equal(panel.messages.find(value => value.type === 'usage.report' && value.requestId === 8).runs[0].runId, 'run-old');
+  panel.send({ type: 'logs.read.request', requestId: 3, query: { search: 'fail' } });
+  for (let i = 0; i < 4; i++) await settle();
+  assert.match(panel.messages.find(value => value.type === 'logs.page' && value.requestId === 3).error, /read denied/);
+  const count = reads.length; panel.send({ type: 'logs.read.request', requestId: 4, query: { agentId: '../other' } }); await settle(); assert.equal(reads.length, count);
+  panel.send({ type: 'client.ready' });
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(panel.messages.filter(value => value.type === 'control.logs.selection').length, 1, 'Reload does not override saved filters with an already delivered card navigation');
+  await windows.showLogs('/projects/logs', { agentId: 'work-one', runId: 'run-next' });
+  assert.equal(panel.messages.filter(value => value.type === 'control.logs.selection').at(-1).selection.runId, 'run-next', 'A new card navigation still takes effect');
+  windows.dispose(); f.windows.dispose();
+});
+
+test('notes center reuses stored notes, preserves revisions and binds insertion and draft handoff to the source chat', async () => {
+  const { NoteStore } = await importTypeScript('src/infrastructure/vscode/settings/note-store.ts');
+  const memory = () => { const values = new Map(); return { keys: () => [...values.keys()], get: key => values.get(key), async update(key, value) { values.set(key, value); } }; };
+  const store = new NoteStore(memory(), memory());
+  const existing = await store.save('workspace', { id: 'existing', title: 'Keep', body: 'Existing body', revision: 0 });
+  const inserted = [], accepted = [];
+  const f = editorFixture({ notes: { store, async insert(...args) { inserted.push(args); if (args[1] === 'fail') throw new Error('Chat closed'); }, async draftAccepted(...args) { accepted.push(args); } } });
+  const draft = { id: 'recovered', scope: 'workspace', title: 'Draft', body: 'Unsaved', revision: 0 };
+  await f.windows.showNotes('/projects/A', { sourceChatId: 'chat-a', chatTitle: 'Chat A', draft });
+  const panel = f.panels[0];
+  assert.equal(panel.messages.some(message => message.type === 'control.notes.open'), false);
+  panel.send({ type: 'client.ready' }); await settle();
+  assert.equal(panel.messages.find(message => message.type === 'control.notes.open').draft.body, 'Unsaved');
+  panel.send({ type: 'notes.draft.accepted', id: 'other', scope: 'workspace' }); await settle();
+  assert.equal(accepted.length, 0);
+  panel.send({ type: 'notes.draft.accepted', id: draft.id, scope: draft.scope }); await settle();
+  assert.equal(accepted[0][0], 'chat-a');
+  const opens = panel.messages.filter(message => message.type === 'control.notes.open').length;
+  panel.send({ type: 'client.ready' }); await settle();
+  assert.equal(panel.messages.filter(message => message.type === 'control.notes.open').length, opens);
+  panel.send({ type: 'notes.list', scope: 'workspace' }); await settle();
+  assert.equal(panel.messages.findLast(message => message.type === 'notes.list.result').notes[0].body, existing.body);
+  panel.send({ type: 'notes.folder.create', scope: 'workspace', parent: '', name: 'New folder', requestId: 'create-one' }); await settle();
+  assert.equal(panel.messages.findLast(message => message.type === 'notes.list.result').folder, 'New folder');
+  panel.send({ type: 'notes.folder.rename', scope: 'workspace', folder: 'New folder', name: 'Renamed', requestId: 'rename-one' }); await settle();
+  assert.equal(panel.messages.findLast(message => message.type === 'notes.list.result').folder, 'Renamed');
+  panel.send({ type: 'notes.save', scope: 'workspace', note: { ...existing, body: 'Updated', folder: 'Renamed' } }); await settle();
+  assert.equal(panel.messages.findLast(message => message.type === 'notes.save.result').note.revision, 2);
+  panel.send({ type: 'notes.save', scope: 'workspace', note: existing }); await settle();
+  assert.ok(panel.messages.findLast(message => message.type === 'notes.save.result').error);
+  assert.equal((await store.list('workspace'))[0].body, 'Updated');
+  assert.equal((await store.list('global')).length, 0);
+  panel.send({ type: 'notes.insert', text: 'To composer only', requestId: 'insert-one' }); await settle();
+  assert.deepEqual(inserted[0], ['/projects/A', 'To composer only', 'chat-a']);
+  panel.send({ type: 'notes.insert', text: 'fail', requestId: 'insert-two' }); await settle();
+  assert.match(panel.messages.findLast(message => message.type === 'notes.insert.result').error, /Chat closed/);
+  assert.equal(f.actions.length, 0);
+  await f.windows.open('/projects/B');
+  f.panels[1].send({ type: 'notes.insert', text: 'Choose a chat', requestId: 'insert-three' }); await settle();
+  assert.deepEqual(inserted[2], ['/projects/B', 'Choose a chat', undefined]);
+  f.windows.dispose();
 });

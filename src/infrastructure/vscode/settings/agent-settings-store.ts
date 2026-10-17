@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { localize } from "../../../common/localization";
 import { parseAgentFastModes, parseModelFastModes } from "../../../common/types/agent-models";
 import { factoryAgentPresets } from "../../agent-factory/providers/provider-defaults";
-import { AGENT_ROLES, AGENT_FIELDS, REQUIRED_AGENT_ROLES, mergeAgentSettings, type AgentDefaultsSnapshot, type AgentDefaults, type AgentPresetScope, validAgentValue } from "../../../core/config/agent-settings";
+import { AGENT_ROLES, AGENT_FIELDS, REQUIRED_AGENT_ROLES, mergeAgentSettings, semanticProfileModels, type AgentDefaultsSnapshot, type AgentDefaults, type AgentPresetScope, validAgentValue } from "../../../core/config/agent-settings";
 const section = "agentFactory.agents";
 type PresetState = Pick<vscode.Memento, "get" | "update">;
 type DetectedProviders = { codex: boolean; claude: boolean; antigravity?: boolean };
@@ -170,7 +170,7 @@ function upgradeFactorySets(library: Library): void {
     const provider = factory.id.slice("factory-".length);
     const previousModel = provider === "codex" ? "gpt-6-astra" : provider === "claude" ? "claude-opus-5-5" : "gemini-3.8-flash";
     // The previous supplied sets predate the Explorer, Scribe and Resolver rows.
-    const previous = mergeAgentSettings(Object.fromEntries(AGENT_ROLES.filter(role => role !== "explore" && role !== "scribe" && role !== "resolver").map(role => [role, {
+    const previous = mergeAgentSettings(Object.fromEntries(AGENT_ROLES.filter(role => role !== "explore" && role !== "scribe" && role !== "resolver" && role !== "router" && role !== "editor").map(role => [role, {
       model: previousModel, reasoningEffort: provider === "antigravity" ? "high" : "medium", ...(provider === "codex" ? {fast: false} : {})
     }])));
     if (old && !settingsEqual(old.settings, factory.settings) &&
@@ -326,7 +326,8 @@ export function updateAgentPresetField(globalState: PresetState, workspaceState:
     const set = library.sets.find(item => item.name === name);
     if (!set) throw new Error(localize("preset.missing"));
     assertCustom(set);
-    set.settings = mergeAgentSettings(set.settings, {[role]: {[field]: value}});
+    const copied = role === "router" || role === "editor" ? semanticProfileModels(set.settings)[role] : {};
+    set.settings = mergeAgentSettings(set.settings, {[role]: {...copied, [field]: value}});
     await writeLibrary(globalState, library);
   });
 }
@@ -339,6 +340,7 @@ export function updateAgentPresetFastMode(globalState: PresetState, workspaceSta
     if (!set) throw new Error(localize("preset.missing"));
     assertCustom(set);
     set.settings.fastByRoleModel = {...set.settings.fastByRoleModel, [role]: {...set.settings.fastByRoleModel?.[role], [model]: value}};
+    if (role === "router" || role === "editor") set.settings[role] = semanticProfileModels(set.settings)[role];
     await writeLibrary(globalState, library);
   });
 }

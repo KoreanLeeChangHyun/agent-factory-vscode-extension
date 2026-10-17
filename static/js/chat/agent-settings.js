@@ -15,6 +15,29 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   // Optional Work profiles start from another role's settings until they have their own.
   const ROLE_FALLBACK = { workLight: "work", explore: "workLight", scribe: "workLight" };
   const DELEGATED_ROLES = ["work", "workLight", "verification", "explore", "scribe"];
+  const SEMANTIC_ROLES = ["router", "editor"];
+  function semanticModelSettings(values) {
+    return Object.fromEntries(SEMANTIC_ROLES.map(role => {
+      const own = values?.[role] || {};
+      const copied = own.model ? {...own} : {...values?.main, ...own};
+      const mainFast = !own.model ? values?.fastByRoleModel?.main?.[copied.model] : undefined;
+      return [role, {...copied, fast: values?.fastByRoleModel?.[role]?.[copied.model] ?? own.fast ?? mainFast ?? copied.fast ?? false}];
+    }));
+  }
+  function currentSemanticModels() {
+    return semanticModelSettings({main: {model: state.model, reasoningEffort: state.reasoning, fast: state.fastMode},
+      ...state.agentModels, fastByRoleModel: state.agentFastModes});
+  }
+  function effectiveChatModels() {
+    const models = currentSemanticModels();
+    for (const role of SEMANTIC_ROLES) {
+      if (models[role].model && modelRoute(models[role].model) !== "codex") delete models[role].fast;
+      // Empty controls mean unset; they are not model or reasoning identifiers.
+      if (!models[role].model) delete models[role].model;
+      if (!models[role].reasoningEffort) delete models[role].reasoningEffort;
+    }
+    return {...effectiveDelegatedModels(), ...models};
+  }
   // Same values as RESOLVER_DEFAULTS in core/config/agent-settings.ts: used only while no explicit Resolver model exists.
   const RESOLVER_DEFAULTS = { codex: { model: "gpt-6-astra", reasoningEffort: "high" }, claude: { model: "claude-fable-5-1", reasoningEffort: "high" } };
   function resolverDefault(expertModel) {
@@ -28,6 +51,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     return "";
   }
   function effectiveAgentValue(role, field) {
+    if (SEMANTIC_ROLES.includes(role)) return currentSemanticModels()[role][field] ?? "";
     const own = role === "main" ? (field === "model" ? state.model : field === "reasoningEffort" ? state.reasoning : state.fastMode) : state.agentModels?.[role]?.[field];
     if (role === "resolver" && field !== "fast" && !own) {
       const fallback = state.agentModels?.resolver?.model ? undefined : resolverDefault(state.agentModels?.work?.model || state.model);
@@ -83,7 +107,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       wrapper.append(control);
       return wrapper;
     }
-    const explicitValues = field === "model" ? [...new Set([...settingOptions.model, current].filter(value => typeof value === "string" && value.length > 0))] : settingOptions.reasoning.filter(Boolean);
+    const explicitValues = field === "model" ? [...new Set([...settingOptions.model, current].filter(value => typeof value === "string" && value.length > 0 &&
+      (!SEMANTIC_ROLES.includes(role) || value === current || modelRoute(value) !== "antigravity")))] : settingOptions.reasoning.filter(Boolean);
     const values = explicitValues;
     const isReasoning = field === "reasoningEffort";
     const control = document.createElement(isReasoning ? "input" : "button");
@@ -329,6 +354,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     if (nextOwn.model) state.fastMode = agentFastMode("main", nextOwn.model, nextOwn.fast);
     if (state.role === "main") state.agentModels = {
       ...state.agentModels,
+      ...semanticModelSettings(values),
       ...(values.work ? {work: {...values.work, fast: agentFastMode("work", values.work.model, values.work.fast)}} : {}),
       ...(values.workLight || values.work ? {workLight: {...(values.work || {}), ...(values.workLight || {}), fast: agentFastMode("workLight", values.workLight?.model || values.work?.model, values.workLight?.fast ?? values.work?.fast)}} : {}),
       ...(values.verification ? {verification: {...values.verification, fast: agentFastMode("verification", values.verification.model, values.verification.fast)}} : {}),
@@ -375,7 +401,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       const column = document.createElement("span"); column.textContent = t(key); columns.append(column);
     }
     container.append(columns);
-    for (const role of ["main", "resolver", "work", "workLight", "explore", "scribe", "verification"]) {
+    for (const role of ["main", "router", "editor", "resolver", "work", "workLight", "explore", "scribe", "verification"]) {
       const row = document.createElement("div"); row.className = "agent-model-row";
       row.dataset.agentRole = role;
       row.setAttribute("role", "group");
@@ -384,18 +410,19 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       for (const field of ["model", "reasoningEffort", "fast"]) {
         // Unset optional profiles show the value they inherit (Worker from Expert, Explorer/Scribe from Worker).
         const inherited = name => {
+          if (SEMANTIC_ROLES.includes(role)) return semanticModelSettings(values)[role][name] ?? "";
           for (let r = role; r; r = ROLE_FALLBACK[r]) if (values?.[r]?.[name]) return values[r][name];
           // An unset Resolver shows the provider default it will use (explicit fields above always win).
           if (role === "resolver" && !values?.resolver?.model) return resolverDefault((values?.work || values?.main)?.model)?.[name] || "";
           return "";
         };
         const selectedModel = inherited("model");
-        const current = field === "fast" ? modelFastModeFromSettings(values, role, selectedModel, values?.[role]?.fast) : inherited(field);
+        const current = field === "fast" ? modelFastModeFromSettings(values, role, selectedModel, SEMANTIC_ROLES.includes(role) ? inherited(field) : values?.[role]?.fast) : inherited(field);
         if (field === "fast" && (!selectedModel || modelRoute(selectedModel) !== "codex")) { row.append(createFastPlaceholder()); continue; }
         row.append(createAgentSettingControl(role, t("ui.role." + role), field, current, value => {
           const nextSettings = field === "fast"
             ? {...(values || {}), fastByRoleModel: {...values?.fastByRoleModel, [role]: {...values?.fastByRoleModel?.[role], [selectedModel]: value === true}}}
-            : {...(values || {}), [role]: {...(values?.[role] || {}), [field]: value}};
+            : {...(values || {}), [role]: {...(SEMANTIC_ROLES.includes(role) ? semanticModelSettings(values)[role] : values?.[role] || {}), [field]: value}};
           if (selected) {
             selected.settings = nextSettings;
             if (field === "fast") autoSavePresetFast(role, selectedModel, value === true);
@@ -526,6 +553,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   function createAgentRoleIcon(role) {
     const paths = {
       main: "M4 5h16v11H9l-5 4V5Zm4 4h8m-8 3h5",
+      router: "M12 3v7M5 21v-7h14v7M12 10v4M2 18l3 3 3-3m8 0 3 3 3-3",
+      editor: "m4 16 12-12 4 4L8 20H4v-4Zm10-10 4 4M12 20h8",
       work: "M9 7V4h6v3M3 7h18v13H3V7Zm0 5h18m-11 0v3h4v-3",
       workLight: "M9 7V4h6v3M3 7h18v13H3V7Zm5 7h8",
       explore: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13Zm4.7 11.2L20 20",
@@ -542,6 +571,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   }
 
   function renderModelSettings(menu, _preserveScope = false, globalEditor = false) {
+    if (state.role === "main") state.agentModels = {...state.agentModels, ...currentSemanticModels()};
     const changedEditor = settingsEditor !== globalEditor;
     settingsEditor = globalEditor;
     if (changedEditor) document.getElementById("agent-preset-select").value = "";
@@ -593,7 +623,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       columns.append(column);
     }
     menu.append(columns);
-    const roles = state.role === "main" ? [["main", t("ui.role.main")], ["resolver", t("ui.role.resolver")], ["work", t("ui.role.work")], ["workLight", t("ui.role.workLight")], ["explore", t("ui.role.explore")], ["scribe", t("ui.role.scribe")], ["verification", t("ui.role.verification")]] : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
+    const roles = state.role === "main" ? [["main", t("ui.role.main")], ["router", t("ui.role.router")], ["editor", t("ui.role.editor")], ["resolver", t("ui.role.resolver")], ["work", t("ui.role.work")], ["workLight", t("ui.role.workLight")], ["explore", t("ui.role.explore")], ["scribe", t("ui.role.scribe")], ["verification", t("ui.role.verification")]] : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
     for (const [role, originalLabel] of roles) {
       const label = host.conductorUI?.roleLabel?.(role) || originalLabel;
       const row = document.createElement("div");
@@ -627,7 +657,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
           persist();
           saveComposerSettings();
           if ((field === "model" || field === "fast") && host.openSettingId === "model") renderModelSettings(modelMenu, true);
-        }));
+        }, !SEMANTIC_ROLES.includes(role)));
       }
       if (state.agentSettingsScope === "global" && state.agentSettingsSet) {
         for (const control of row.querySelectorAll("input, button, select")) control.disabled = true;
@@ -717,6 +747,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     get pendingPresetAction() { return pendingPresetAction; },
     set pendingPresetAction(value) { pendingPresetAction = value; },
     applyAgentSettingsToChat, renderAgentDefaults, renderAgentPresets, renderModelSettings,
-    effectiveDelegatedModels, effectiveAgentValue, renderGeneralSettings, modelOptionLabel
+    effectiveDelegatedModels, effectiveChatModels, effectiveAgentValue, renderGeneralSettings, modelOptionLabel
   };
 };

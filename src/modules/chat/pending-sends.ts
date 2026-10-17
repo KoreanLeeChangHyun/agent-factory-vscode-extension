@@ -14,6 +14,8 @@ export interface PendingSend {
   readonly text: string;
   readonly attachments: readonly AttachmentReference[];
   readonly execution: ExecutionOptions;
+  /** Host routing observation, never inferred by the receiving Main from prior performer history. */
+  readonly routing?: { readonly agentId: string; readonly routingOnly: boolean };
   readonly resolve?: () => void;
   readonly onStarted?: (submission: MessageSubmission) => void;
   readonly onFailure?: (error: unknown) => void;
@@ -25,7 +27,7 @@ export function mergePendingSends(items: readonly PendingSend[], workProfileReco
   // Off (the default) keeps the shared checkout; only the Human's toggle selects isolated Work Units.
   const isolationGuidance = first.execution.workIsolation !== true ? ""
     : taskWorkspaces && workIsolation ? taskWorkspaceGuidance : workIsolationUnavailableGuidance;
-  const modelGuidance = mode === "direct"
+  const modelGuidance = mode === "direct" || items.every(item => item.routing?.routingOnly)
     ? ""
     : (mode === "orchestrate" ? orchestratorModeGuidance(workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions, taskAllocation, taskDomain, projectDomains, modelRecommendation) : backgroundWorkflowGuidance) + delegatedModelGuidance(first.execution.agentModels, workProfileRecorded) + delegatedPermissionGuidance(first.execution.agentPermissions) + isolationGuidance;
   const inspectionGuidance = first.execution.inspectionOnly ? withInspectionGuidance("") : "";
@@ -34,7 +36,11 @@ export function mergePendingSends(items: readonly PendingSend[], workProfileReco
     const restricted = item.execution.inspectionOnly || item.execution.taskMode === "verification";
     const businessMode = restricted ? "normal" : item.execution.businessMode ?? "normal";
     const reference = item.execution.messageId ? `\n[Message reference: ${item.execution.messageId}; receivedAt: ${item.execution.receivedAt ?? "unknown"}]\n` : "";
-    const workflowGuidance = reference + withBusinessMode("", businessMode) + withContractExecutionGuidance(item.execution.taskMode);
+    const routingGuidance = item.routing ? `\n[Main conversation routing observation]\nThe host has already routed this exact message to Main session ${JSON.stringify(item.routing.agentId)} of this chat. Routing to a Main conversation is not delegation to a performer. Do not dispatch another Agent to repeat this message delivery.
+${item.routing.routingOnly ? "This request only tests or asks for message delivery to a Main session. Acknowledge receipt briefly in the user's language. No project work, worker lookup, status CLI call, skill workflow, or performer dispatch is requested. Historical performer work does not authorize repeating it." : "Handle the substantive user request under its captured task mode and permissions. The routing observation itself grants no extra work or delegation authority."}
+The chat already marks the assignment on the user's message. Do not mention routing, the assigned session or session IDs in the reply unless the user explicitly asks which session handles this message.
+[End Main conversation routing observation]\n` : "";
+    const workflowGuidance = reference + withBusinessMode("", businessMode) + withContractExecutionGuidance(item.execution.taskMode) + routingGuidance;
     workflowGuidanceParts.push(workflowGuidance);
     return {
       taskMode: item.execution.taskMode ?? "direct",
@@ -50,7 +56,8 @@ export function mergePendingSends(items: readonly PendingSend[], workProfileReco
     text: withAttachmentReferences(first.text, first.attachments) + submissions[0]!.guidance,
     submissions
   };
-  const execution = { ...first.execution };
+  const composerMessageIds = items.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []);
+  const execution = { ...first.execution, ...(composerMessageIds.length ? { composerMessageIds } : {}) };
   // cli-default/omitted can inherit read-only or another unknown session policy.
   // Never infer its permissions from an explicit mode on a different message.
   const inherited = (value: ExecutionOptions["executionMode"]) => value === undefined || value === "cli-default";

@@ -1,0 +1,127 @@
+@import url("./theme.css");
+@import url("./components.css");
+@import url("./motion.css");
+
+/* Native HTML theme shared by every Webview entry stylesheet.
+   Keep selectors weak: feature CSS owns layout and explicit component variants.
+   Scroll visibility is a surface policy, configured with --af-scrollbar-*.
+   Native controls retain browser semantics; enhanced pickers are progressive. */
+:root {
+  --af-control-height: 34px;
+  --af-control-border: var(--vscode-input-border, var(--vscode-panel-border, #80808060));
+  --af-control-focus: var(--vscode-focusBorder, #007fd4);
+  --af-control-accent: var(--vscode-focusBorder, var(--af-primary-background));
+  color-scheme: light dark;
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+  font-size: var(--vscode-font-size, 13px);
+  color: var(--af-foreground);
+  background-color: var(--vscode-editor-background, #1e1e1e); }
+:where(body.vscode-light, body.vscode-high-contrast-light) { color-scheme: light; }
+:where(body.vscode-dark, body.vscode-high-contrast) { color-scheme: dark; }
+:where(*, *::before, *::after) { box-sizing: border-box; }
+:where(body) { margin: 0; }
+:where([hidden]) { display: none !important; }
+:where(button, input, select, textarea, optgroup, option, output) { font: inherit; }
+:where(button, input, select, textarea) { max-width: 100%; }
+:where(input, textarea)::placeholder { color: var(--vscode-input-placeholderForeground, GrayText); opacity: 1; }
+:where(input, textarea)[readonly] { color: var(--af-muted); }
+:where(input, select, textarea)[aria-invalid="true"] { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); }
+::selection { background: var(--vscode-editor-selectionBackground, Highlight); color: var(--vscode-editor-selectionForeground, inherit); }
+
+/* Scrollbar styling is owned here, including dynamically added containers. */
+:where(*) {
+  scrollbar-width: var(--af-scrollbar-width, thin);
+  scrollbar-color: var(--vscode-scrollbarSlider-background, #80808066) transparent;
+  scrollbar-gutter: var(--af-scrollbar-gutter, auto); }
+::-webkit-scrollbar { display: var(--af-scrollbar-display, block); width: var(--af-scrollbar-size, 8px); height: var(--af-scrollbar-size, 8px); }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--vscode-scrollbarSlider-background, #80808066); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--vscode-scrollbarSlider-hoverBackground, #80808099); }
+::-webkit-scrollbar-thumb:active { background: var(--vscode-scrollbarSlider-activeBackground, #808080bb); }
+
+:where(button, input[type="button"], input[type="submit"], input[type="reset"]) {
+  padding: 5px 10px;
+  border: 1px solid var(--af-button-border);
+  border-radius: var(--af-control-radius);
+  color: var(--af-button-foreground);
+  background: var(--af-button-background);
+  cursor: pointer; }
+:where(button:hover:not(:disabled):not([aria-disabled="true"]), input[type="button"]:hover:not(:disabled), input[type="submit"]:hover:not(:disabled), input[type="reset"]:hover:not(:disabled)) {
+  background-color: var(--af-button-hover); }
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="reset"], [type="hidden"]), textarea) {
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--af-control-border);
+  border-radius: var(--af-control-radius);
+  color: var(--vscode-input-foreground, var(--af-foreground));
+  background-color: var(--vscode-input-background, var(--vscode-editor-background)); }
+:where(textarea) { resize: vertical; }
+:where(input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter) { accent-color: var(--af-control-accent); }
+:where(input[type="checkbox"], input[type="radio"]) { vertical-align: middle; }
+:where(input[type="range"]) { cursor: pointer; }
+:where(input[type="color"]) { min-height: var(--af-control-height); padding: 2px; }
+::file-selector-button {
+  font: inherit; padding: 4px 8px; margin-inline-end: 8px;
+  color: var(--af-button-foreground);
+  background: var(--af-button-background);
+  border: 1px solid var(--af-control-border); border-radius: var(--af-control-radius); cursor: pointer; }
+
+:where(select) {
+  min-width: 0; height: var(--af-control-height); padding: 0 9px;
+  color: var(--vscode-dropdown-foreground, var(--af-foreground));
+  background-color: var(--vscode-dropdown-background, var(--vscode-editor-background));
+  border: 1px solid var(--vscode-dropdown-border, var(--af-control-border));
+  border-radius: var(--af-control-radius); cursor: pointer; }
+:where(select):hover:not(:disabled) { border-color: var(--af-muted); }
+:where(select:not([multiple]):not([size]), select[size="1"]:not([multiple])) {
+  appearance: none; padding-inline: 12px 32px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 16px center, right 12px center;
+  background-size: 4px 4px; background-repeat: no-repeat; }
+:where(select[multiple], select[size]:not([size="1"])) { height: auto; padding: 4px; }
+:where(option, optgroup) { color: var(--vscode-dropdown-foreground, var(--af-foreground)); background-color: var(--vscode-dropdown-background, var(--vscode-editor-background)); }
+@supports (appearance: base-select) {
+  :where(select:not([multiple]):not([size]), select[size="1"]:not([multiple])),
+  :where(select:not([multiple]):not([size]), select[size="1"]:not([multiple]))::picker(select) { appearance: base-select; }
+  :where(select:not([multiple]):not([size]), select[size="1"]:not([multiple])) { align-items: center; }
+  select::picker-icon { display: none; }
+  select::picker(select) {
+    --af-scrollbar-width: thin; --af-scrollbar-display: block; --af-scrollbar-size: 8px;
+    min-width: 144px; max-width: calc(100vw - 24px); max-height: min(300px, 60vh);
+    overflow: auto; margin-block: 5px; padding: 5px;
+    border: 1px solid var(--vscode-dropdown-border, var(--af-control-border)); border-radius: var(--af-control-radius);
+    background: var(--vscode-dropdown-background, var(--vscode-editorWidget-background));
+    color: var(--vscode-dropdown-foreground, var(--af-foreground));
+    box-shadow: 0 6px 20px var(--vscode-widget-shadow, #0004); font: inherit; }
+  :where(select:not([multiple]):not([size]), select[size="1"]:not([multiple])) option {
+    display: flex; align-items: center; gap: 12px; min-height: 30px; padding: 6px 10px;
+    border-radius: 4px; background: transparent; cursor: pointer; }
+  :where(option):checked { background-color: var(--af-selected-background); color: var(--af-selected-foreground); }
+  :where(option):hover, :where(option):focus-visible { background-color: var(--af-list-hover);--af-focus-offset: -1px; }
+  option::checkmark { order: 1; margin-inline-start: auto; color: currentColor; }
+}
+
+:where(a) { color: var(--vscode-textLink-foreground, #3794ff); }
+:where(a):hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
+:where(summary) { cursor: pointer; }
+:where(fieldset) { min-width: 0; border: 1px solid var(--af-control-border); border-radius: var(--af-control-radius); }
+:where(legend) { padding-inline: 4px; color: var(--af-muted); }
+:where(hr) { border: 0; border-top: 1px solid var(--vscode-panel-border, var(--af-control-border)); }
+:where(table) { border-collapse: collapse; }
+:where(th, td) { text-align: start; padding: 6px 8px; border-bottom: 1px solid var(--vscode-panel-border, var(--af-control-border)); }
+:where(caption) { text-align: start; color: var(--af-muted); }
+:where(code, pre, kbd, samp) { font-family: var(--vscode-editor-font-family, monospace); }
+:where(pre) { overflow: auto; }
+:where(kbd) { padding: 1px 4px; border: 1px solid var(--vscode-keybindingLabel-border, var(--af-control-border)); border-radius: 3px; background: var(--vscode-keybindingLabel-background); color: var(--vscode-keybindingLabel-foreground, inherit); }
+:where(blockquote) { border-inline-start: 3px solid var(--vscode-textBlockQuote-border, var(--af-control-border)); padding-inline-start: 12px; }
+:where(mark) { color: var(--vscode-editor-foreground); background: var(--vscode-editor-findMatchHighlightBackground, Mark); }
+:where(progress, meter) { vertical-align: middle; }
+:where(dialog, [popover]) { color: var(--vscode-editorWidget-foreground, var(--af-foreground)); background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); border: 1px solid var(--vscode-widget-border, var(--af-control-border)); border-radius: var(--af-control-radius); }
+::backdrop { background: #0006; }
+
+@media (forced-colors: active) {
+  :where(button, input, select, textarea, fieldset, dialog, [popover]) { border-color: ButtonBorder; }
+  :where(select), select::picker(select) { appearance: auto; background-image: none; }
+  :where(option):checked { background: Highlight; color: HighlightText; }
+  :where(*) { scrollbar-color: auto; }
+}

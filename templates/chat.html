@@ -8,6 +8,7 @@
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="{{styleUri}}" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/appearance.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/controls.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/markdown.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/panels.css" />
@@ -41,27 +42,6 @@
             </ol>
           </div>
         </section>
-        <button id="notes-toggle" class="jump-to-bottom notes-toggle" type="button" aria-controls="notes-panel" aria-expanded="false" data-i18n-title="notes.title" data-i18n-aria-label="notes.title" title="Notes" aria-label="Notes">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5ZM8 8h8M8 12h8M8 16h5"></path></svg>
-        </button>
-        <aside id="notes-panel" class="notes-panel" aria-label="Notes" data-i18n-aria-label="notes.title" hidden>
-          <div id="notes-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize notes" data-i18n-aria-label="notes.resize"></div>
-          <header><strong data-i18n="notes.title">Notes</strong><div class="notes-header-actions"><button id="notes-new" type="button" data-i18n="notes.new">New note</button><button id="notes-close" type="button" data-i18n="ui.close">Close</button></div></header>
-          <div id="notes-scope" class="notes-scope-tabs" role="tablist" aria-label="Storage scope" data-i18n-aria-label="notes.scope">
-            <button id="notes-tab-global" type="button" role="tab" aria-selected="true" aria-controls="notes-content" data-notes-scope="global" data-i18n="notes.global">Global</button>
-            <button id="notes-tab-workspace" type="button" role="tab" aria-selected="false" aria-controls="notes-content" tabindex="-1" data-notes-scope="workspace" data-i18n="notes.workspace">Workspace</button>
-          </div>
-          <div id="notes-content" role="tabpanel" aria-labelledby="notes-tab-global">
-          <div id="notes-list-view"><form id="notes-folder-form"><input id="notes-folder-name" aria-label="Folder name" data-i18n-aria-label="notes.folder.name" placeholder="Folder name" data-i18n-placeholder="notes.folder.name" required /><button type="submit" data-i18n="notes.folder.add">New folder</button></form><div id="notes-breadcrumb"></div><div id="notes-list"></div></div>
-          <div id="notes-editor" hidden>
-            <button id="notes-back" type="button" data-i18n="notes.back">Back to list</button>
-            <input id="notes-title" type="text" aria-label="Title" placeholder="Title" data-i18n-aria-label="notes.note.title" data-i18n-placeholder="notes.note.title" />
-            <textarea id="notes-body" aria-label="Note" placeholder="Write freely…" data-i18n-aria-label="notes.body" data-i18n-placeholder="notes.placeholder"></textarea>
-            <div class="notes-actions"><button id="notes-copy" type="button" data-i18n="notes.copy">Copy</button><button id="notes-insert" type="button" data-i18n="notes.insert">Insert into input</button><button id="notes-save-copy" type="button" hidden data-i18n="notes.save.copy">Save a copy</button></div>
-          </div>
-          </div>
-          <p id="notes-status" role="status" aria-live="polite"></p>
-        </aside>
         <button id="jump-to-bottom" class="jump-to-bottom" type="button" title="Jump to latest message" aria-label="Jump to latest message" aria-controls="timeline" hidden data-i18n-title="ui.jump.to.latest.message" data-i18n-aria-label="ui.jump.to.latest.message">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 5 6 6 6-6m-12 8 6 6 6-6"></path></svg>
         </button>
@@ -281,6 +261,7 @@
         </div>
         <div id="settings-panel-general" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-general">
           <label class="general-language" for="ui-language"><span data-i18n="ui.display.language">Display language</span><select id="ui-language"><option value="auto" data-i18n="ui.automatic.vs.code">Automatic (VS Code)</option><option value="ko">한국어</option><option value="en">English</option></select></label>
+          <label class="general-language" for="general-color-theme"><span data-i18n="general.colorTheme">Color theme</span><select id="general-color-theme" data-general-setting="colorTheme" disabled><option value="auto" data-i18n="general.colorTheme.auto">Follow VS Code theme</option><option value="agent-factory-blue">Agent Factory Blue</option><option value="dark-modern">Dark Modern</option><option value="carbon-gray-100">Carbon Gray 100</option><option value="radix-gray-blue">Radix Gray / Blue</option></select></label>
           <label class="general-language" for="general-startup"><span data-i18n="general.startup">On startup</span><select id="general-startup" data-general-setting="startup" disabled><option value="restore" data-i18n="general.startup.restore">Restore last chat</option><option value="new" data-i18n="general.startup.new">New chat</option></select></label>
           <div id="general-permissions" class="general-section"></div>
           <fieldset class="general-notifications general-section">
@@ -483,6 +464,7 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/agents.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/attachments.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/bot.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/output-presenter.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor-queue.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor-ui.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/history.js"></script>
@@ -490,7 +472,6 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/interview.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/markdown.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/navigation.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/notes.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/pending-queue.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/prompt-shortcuts.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/providers.js"></script>

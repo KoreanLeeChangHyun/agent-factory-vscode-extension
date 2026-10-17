@@ -53,7 +53,7 @@ test("the Resolver is its own role-set row with no fallback and no supplied pres
     { model: "claude-fable-5-1", reasoningEffort: "high" });
   assert.deepEqual(parseAgentFastModes({ resolver: { "gpt-6-astra": true } }), { resolver: { "gpt-6-astra": true } });
   const settings = readFileSync(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
-  assert.match(settings, /"main", "resolver", "work", "workLight", "explore", "scribe", "verification"\]\) \{/);
+  assert.match(settings, /"main", "router", "editor", "resolver", "work", "workLight", "explore", "scribe", "verification"\]\) \{/);
   const host = readFileSync(new URL("../../src/infrastructure/vscode/windows/control-center-window.ts", import.meta.url), "utf8");
   assert.match(host, /message\.action === "configure-resolver" \? "resolver"/);
   assert.match(host, /Select the Resolver model in the agent settings first/);
@@ -191,9 +191,9 @@ test("Resolver defaults follow the set's provider and never override an explicit
   assert.match(settings, /\["resolver", t\("ui\.role\.resolver"\)\]/, "the chat menu lists the Resolver row");
 });
 
-test("the Domains view lists each domain once with its current performer, contested owners and earlier performers in details", async () => {
+test("the Domains view groups parallel performers and preserves each task and decision state", async () => {
   const { runInNewContext } = await import("node:vm");
-  const context = { globalThis: {}, document: { createElement: tag => new Node(tag), activeElement: null }, Date };
+  const context = { globalThis: {}, document: { createElement: tag => new Node(tag), activeElement: null }, Date, queueMicrotask };
   context.globalThis = context;
   runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
@@ -213,33 +213,207 @@ test("the Domains view lists each domain once with its current performer, contes
   const domains = { domains: [{ id: "docs", name: "문서 관리" }, { id: "ui", name: "확장 UI" }, { id: "deploy", name: "배포" }] };
   view.receive({ type: "project.tasks", entries: [{ id: "wf", tasks: [{ id: "t1", title: "이전 작업" }, { id: "t2", title: "목록 정리" }] }], domains, team });
   const rows = container.all(n => (n.className || "").startsWith("domain-row") && n.tagName === "li");
-  assert.deepEqual(rows.map(r => r.dataset.status), ["contested", "running", "unhired"]);
+  assert.deepEqual(rows.map(r => r.dataset.status), ["decision", "running", "unhired"]);
   assert.equal(rows.length, 3, "one row per domain");
-  assert.match(rows[0].text(), /수행자 경합: 2명/);
-  assert.match(rows[1].text(), /수행자: 전문가 · codex · gpt-6-luna/, "the row shows the performer's profile, provider and model, not its internal id");
-  assert.match(rows[1].text(), /현재 작업: 목록 정리/);
+  assert.doesNotMatch(rows[0].text(), /경합/);
+  const performers = rows[0].all(n => n.className === "domain-task-preview");
+  assert.equal(performers.length, 2);
+  assert.deepEqual(performers.map(n => n.dataset.status), ["running", "decision"]);
+  assert.equal(rows[0].all(n => n.className === "domain-performer-task").length, 2, "each parallel model line keeps its own task");
+  assert.equal(rows[0].dataset.running, "true", "running work remains visible alongside a pending decision");
+  assert.match(rows[1].find(n => n.className?.split(" ").includes("domain-performer-role")).text(), /전문가/);
+  assert.match(rows[1].find(n => n.className === "domain-task-preview").title, /codex · gpt-6-luna/, "full identity stays on the summary and detail");
+  assert.match(rows[1].text(), /목록 정리/);
   assert.match(rows[2].text(), /미고용 — 고용 합의 필요/);
   assert.doesNotMatch(rows[1].text(), /old-1|old-2/, "earlier performers stay out of the summary");
   assert.equal(view.count(), 3);
-  rows[1].find(n => n.tagName === "button").listeners.click();
+  rows[1].find(n => n.className === "domain-row-title").listeners.click();
   const detail = container.find(n => n.className === "domain-detail");
-  assert.match(detail.text(), /이전 수행자 2/);
-  assert.match(detail.text(), /수행자·모델/);
-  assert.equal(detail.all(n => n.tagName === "details").every(d => !d.open), true, "history and sessions start collapsed");
-  detail.find(n => n.tagName === "button" && n.textContent === "작업 보기").listeners.click();
-  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [{ workflowId: "wf", taskId: "t2" }]);
+  assert.equal(detail.all(n => (n.className || "").includes("domain-worker-history")).length, 0);
+  assert.equal(detail.all(n => (n.className || "").includes("domain-session-history")).length, 3);
+  detail.find(n => n.dataset?.taskId === "t2").find(n => n.tagName === "button" && n.textContent === "작업 관리").listeners.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [{ workflowId: "wf", taskId: "t2", agentId: "now-1" }]);
   // The detail opens only from a row click and closes from its button or a second click on the same row.
   detail.find(n => n.className === "maestro-icon-button domain-close").listeners.click();
   assert.ok(!container.find(n => n.className === "domain-detail"), "the close button removes the detail");
-  const docsRow = () => container.all(n => (n.className || "").startsWith("domain-row") && n.tagName === "li")[1].find(n => n.tagName === "button");
+  const docsRow = () => container.all(n => (n.className || "").startsWith("domain-row") && n.tagName === "li")[1].find(n => n.className === "domain-row-title");
   docsRow().listeners.click(); assert.ok(container.find(n => n.className === "domain-detail"), "a row click opens the detail");
-  docsRow().listeners.click(); assert.ok(!container.find(n => n.className === "domain-detail"), "a second click closes it");
-  const filter = container.find(n => n.dataset?.domainField === "filter");
-  filter.value = "attention"; filter.listeners.change();
-  assert.deepEqual(container.all(n => (n.className || "").startsWith("domain-row") && n.tagName === "li").map(r => r.dataset.status), ["contested"]);
-  const search = container.find(n => n.dataset?.domainField === "search");
-  filter.value = "all"; filter.listeners.change(); search.value = "없는 도메인"; search.listeners.input();
-  assert.match(container.text(), /현재 검색·필터에 일치하는 도메인이 없습니다/);
+  docsRow().listeners.click(); assert.ok(container.find(n => n.className === "domain-detail"), "a domain click restores all sessions");
+  container.find(n => n.className === "domain-task-preview" && n.dataset.agentId === "b").listeners.click();
+  assert.match(container.find(n => n.className === "domain-acting").text(), /B/);
+  team.workers.find(w => w.agentId === "a").latestRun = run("a", "running", "2026-10-14T11:00:00Z");
+  view.receive({ type: "project.tasks", team });
+  assert.equal(container.find(n => n.className === "domain-task-preview" && n.dataset.agentId === "b").attributes["aria-current"], "true", "newer activity does not rotate the open model line");
   view.receive({ type: "project.tasks", error: "boom" });
   assert.match(container.text(), /최근 갱신 실패/);
+});
+
+
+test("domain session lines use concise titles and the selected run's observed activity", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const context = { globalThis: {}, document: { createElement: tag => new Node(tag), activeElement: null }, Date, queueMicrotask };
+  context.globalThis = context;
+  runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
+  const container = new Node("section");
+  const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
+  const original = "# Goal\n제목: 세션 재사용 검사\n# Scope\n이 요청 원문과 경로 및 세부 지시 전체는 목록 제목에 표시하지 않습니다.";
+  const worker = { agentId: "one", role: "work", workProfile: "workLight", model: "gpt-6-luna", availability: "busy",
+    domain: { domainId: "ui", name: "확장 UI" }, currentTasks: [{ workflowId: "wf", taskId: "one", title: original }],
+    latestRun: { runId: "run-one", status: "running", workflowId: "wf", taskId: "one", liveActivity: { kind: "read", phase: "started" } } };
+  const other = { ...worker, agentId: "two", workProfile: "work", currentTasks: [{ title: "UI 테스트" }], latestRun: { runId: "run-two", status: "running", liveActivity: { kind: "test", phase: "started" } } };
+  const team = { status: "ok", workers: [worker, other] };
+  const post = () => view.receive({ type: "project.tasks", team, domains: { domains: [{ id: "ui", name: "확장 UI" }] }, entries: [] });
+  const row = () => container.find(n => n.className === "domain-row-button");
+  let agentId = "one";
+  const line = () => row().find(n => n.className === "domain-task-preview" && n.dataset.agentId === agentId);
+  const field = cls => line().find(n => n.className?.split(" ").includes(cls));
+  post();
+  assert.deepEqual(row().children.map(n => n.className), ["domain-row-top", "domain-model-lines"]);
+  assert.equal(row().find(n => n.className === "domain-model-lines").children.length, 2);
+  assert.deepEqual(line().children.map(n => n.className),
+    ["domain-performer-info", "domain-performer-task", "domain-performer-activity", "domain-performer-duration", "domain-performer-state"]);
+  assert.equal(field("domain-performer-task").textContent, "세션 재사용 검사");
+  assert.equal(field("domain-performer-task").title, original, "original requests remain available");
+  assert.equal(field("domain-performer-state").textContent, "진행");
+  assert.equal(row().all(n => n.className === "domain-performer-choice").length, 0);
+  assert.equal(field("domain-performer-model").textContent, "gpt-6-luna");
+  assert.doesNotMatch(row().find(n => n.className === "domain-row-top").text(), /작업자|gpt-6-luna|[!✓✔]/);
+  assert.equal(field("domain-performer-role").textContent, "작업자");
+  assert.match(field("domain-performer-info").title, /gpt-6-luna/, "the model remains available in the identity tooltip");
+
+  for (const [kind, expected] of [["read", "읽기"], ["think", "생각"], ["test", "테스트"], ["run", "실행"]]) {
+    worker.latestRun.liveActivity = { kind, phase: "started" }; post();
+    assert.equal(field("domain-performer-activity").textContent, expected);
+  }
+  worker.latestRun.liveActivity = { kind: "test", phase: "completed" }; post();
+  assert.equal(field("domain-performer-activity").textContent, "", "completed tools do not remain active");
+  worker.latestRun.progressKey = "flow.activity.reasoning"; post();
+  assert.equal(field("domain-performer-activity").textContent, "생각");
+  delete worker.latestRun.progressKey;
+  worker.latestRun.liveActivity = { kind: "test", phase: "started" };
+  for (const [availability, status, expected] of [["waiting-human", "needs-human-decision", "대기"], ["idle", "failed", "실패"], ["idle", "completed", "완료"], ["idle", "", "대기"]]) {
+    worker.availability = availability; worker.latestRun.status = status; post();
+    assert.equal(field("domain-performer-state").textContent, expected);
+    assert.equal(field("domain-performer-activity").textContent, "", "inactive sessions never inherit stale activity");
+  }
+  agentId = "two"; line().listeners.click();
+  assert.equal(field("domain-performer-task").textContent, "UI 테스트");
+  assert.equal(field("domain-performer-role").textContent, "전문가", "session switching updates the performer column");
+  assert.equal(field("domain-performer-activity").textContent, "테스트");
+  assert.equal(field("domain-performer-state").textContent, "진행");
+  other.currentTasks[0].title = "긴 작업 요청을 모든 세부 조건과 함께 전달합니다. " + "세부 조건 ".repeat(40); post();
+  assert.ok(Array.from(field("domain-performer-task").textContent).length <= 36);
+  assert.doesNotMatch(field("domain-performer-task").textContent, /세부 조건 세부 조건/);
+  other.currentTasks[0].title = "테스트를 실행한다는 요청만으로 현재 활동을 추정하지 않습니다";
+  delete other.latestRun.liveActivity; post();
+  assert.equal(field("domain-performer-activity").textContent, "");
+});
+
+
+test("domain headings have no disclosure arrows; summaries refresh and navigation reaches every line", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const context = { document: { createElement: tag => new Node(tag), activeElement: null }, Date, queueMicrotask };
+  context.globalThis = context;
+  runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
+  const container = new Node("section");
+  const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
+  const id = 'ui / "한글"';
+  const domains = { domains: [{ id, name: "확장 UI" }, { id: "docs", name: "문서 관리" }] };
+  const worker = { agentId: "one", role: "work", availability: "failed", domain: { domainId: id }, currentTasks: [] };
+  const post = () => view.receive({ type: "project.tasks", domains, entries: [], team: { status: "ok", workers: [worker] } });
+  const row = domainId => container.find(n => n.dataset?.domainId === domainId);
+  const lines = domainId => row(domainId).find(n => n.className === "domain-model-lines");
+  post();
+  assert.equal(container.find(n => /domain-collapse/.test(n.className || "")), null, "domain headings have no disclosure arrows");
+  assert.equal(lines(id).hidden, undefined); assert.equal(lines("docs").hidden, undefined, "every domain shows its performer lines");
+  assert.match(row(id).find(n => n.className === "domain-summary").text(), /실패 1/);
+  worker.availability = "waiting-human"; post();
+  assert.match(row(id).find(n => n.className === "domain-summary").text(), /결정 필요 1/);
+  assert.equal(row(id).find(n => n.className === "domain-assigned").textContent, "배정 1");
+  const name = row(id).find(n => n.className === "domain-row-title");
+  row(id).listeners.keydown({ target: name, key: "ArrowDown", preventDefault() {} });
+  assert.equal(row(id).find(n => n.className === "domain-task-preview").focused, true, "vertical navigation moves from the heading to its performer line");
+  name.listeners.click();
+  assert.ok(container.find(n => n.className === "domain-detail"), "name activation opens the detail");
+  container.find(n => n.className === "maestro-icon-button domain-close").listeners.click();
+  assert.equal(container.find(n => n.className === "domain-detail"), null);
+});
+
+test("domain headings count operating lines, prioritize attention and show only recorded activity times", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const context = { document: { createElement: tag => new Node(tag), activeElement: null }, Date, queueMicrotask };
+  context.globalThis = context;
+  runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
+  const container = new Node("section");
+  const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
+  const worker = (agentId, availability, extra = {}) => ({ agentId, role: "work", workProfile: "workLight", model: "same-model",
+    domain: { domainId: "ui", name: "확장 UI" }, availability, currentTasks: [], ...extra });
+  const workers = [worker("run-one", "busy"), worker("run-two", "busy"), worker("decision", "waiting-human"), worker("failure", "failed"),
+    worker("queued", "queued"), worker("idle", "idle"), worker("done", "idle", { latestRun: { status: "completed" } }),
+    worker("removed", "failed", { removed: true }), worker("outside", "failed")];
+  const domains = { domains: [{ id: "ui", name: "확장 UI", maxSessions: 9, operatingAgentIds: workers.slice(0, 8).map(w => w.agentId) }, { id: "empty", name: "빈 도메인" }] };
+  const entries = [{ id: "wf", tasks: [{ id: "old", domain: "ui", title: "이전 작업", runs: [
+    { agentId: "run-one", runId: "old-failure", status: "failed", updatedAt: "2026-10-12T10:00:00Z" },
+    { agentId: "archived", runId: "archived", status: "completed", updatedAt: "invalid", finishedAt: "2026-10-16T11:20:00Z", acceptedAt: "2026-10-13T08:00:00Z" }
+  ] }] }];
+  const post = () => view.receive({ type: "project.tasks", team: { status: "ok", workers }, domains, entries });
+  const heading = () => container.find(n => n.dataset?.domainId === "ui").find(n => n.className === "domain-row-top");
+  const counts = () => heading().all(n => n.className === "domain-summary-status").map(n => [n.dataset.status, n.textContent]);
+  post();
+  assert.deepEqual(counts(), [["decision", "결정 필요 1"], ["failed", "실패 1"], ["running", "실행 중 2"], ["waiting", "대기 1"], ["done", "완료 1"], ["idle", "유휴 1"]]);
+  assert.equal(heading().find(n => n.className === "domain-assigned").textContent, "배정 7", "same-model lines count separately; removed, unassigned and historical lines do not count");
+  assert.equal(container.find(n => n.dataset?.domainId === "ui").all(n => n.className === "domain-task-preview").length, 7);
+  assert.doesNotMatch(heading().text(), /상태 확인|미고용|[!✓✔]/);
+  container.find(n => n.dataset?.domainFocus === "ui").listeners.click();
+  const recent = () => container.find(n => n.className === "domain-recent-activity");
+  assert.equal(recent().find(n => n.tagName === "time").attributes.datetime, "2026-10-16T11:20:00.000Z", "the newest valid recorded timestamp wins, including archived executions");
+  assert.match(container.find(n => n.className === "domain-detail-summary").text(), /배정 7.*실행 중 2/);
+  workers.find(w => w.agentId === "failure").availability = "idle";
+  workers.find(w => w.agentId === "failure").latestRun = { status: "completed" };
+  workers.find(w => w.agentId === "decision").availability = "busy";
+  post();
+  assert.deepEqual(counts(), [["running", "실행 중 3"], ["waiting", "대기 1"], ["done", "완료 2"], ["idle", "유휴 1"]], "live snapshots clear stale attention counts without counting previous attempts");
+  container.find(n => n.dataset?.domainFocus === "empty").listeners.click();
+  assert.equal(recent(), null, "no timestamp or placeholder is invented for an unrecorded domain");
+});
+
+test("domain elapsed time follows exact run timestamps and stops ticking when inactive", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const start = Date.parse("2026-10-16T12:00:00Z"); let now = start + 125000;
+  const timers = new Set();
+  const context = { globalThis: {}, document: { createElement: tag => new Node(tag), activeElement: null },
+    Date: class extends Date { static now() { return now; } }, queueMicrotask,
+    setInterval: fn => { timers.add(fn); return fn; }, clearInterval: fn => timers.delete(fn) };
+  context.globalThis = context;
+  runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
+  const container = new Node("section");
+  const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
+  const worker = { agentId: "one", role: "work", workProfile: "workLight", availability: "busy", domain: { domainId: "ui", name: "UI" },
+    currentTasks: [{ workflowId: "wf", taskId: "task", title: "검사" }],
+    latestRun: { runId: "run-one", workflowId: "wf", taskId: "task", status: "running", startedAt: new Date(start).toISOString() } };
+  let entries = [];
+  const post = () => view.receive({ type: "project.tasks", entries, team: { status: "ok", workers: [worker] }, domains: { domains: [{ id: "ui", name: "UI" }] } });
+  const cell = () => container.find(n => n.className === "domain-performer-duration");
+  post(); assert.equal(cell().textContent, "02:05"); assert.equal(timers.size, 1);
+  const firstCell = cell(); now += 2000; for (const tick of timers) tick();
+  assert.equal(cell(), firstCell, "clock updates preserve DOM and focus"); assert.equal(cell().textContent, "02:07");
+  post(); assert.equal(timers.size, 1, "snapshot refresh replaces its previous timer");
+  worker.availability = "idle"; worker.latestRun.status = "completed";
+  worker.latestRun.finishedAt = new Date(start + 3665000).toISOString();
+  post(); assert.equal(cell().textContent, "1:01:05"); assert.equal(timers.size, 0);
+  now += 5000; post(); assert.equal(cell().textContent, "1:01:05", "finished durations do not grow");
+  delete worker.latestRun.finishedAt; worker.latestRun.updatedAt = new Date(now).toISOString();
+  post(); assert.equal(cell().textContent, "—", "a metadata update is not an invented finish time");
+  delete worker.latestRun.startedAt;
+  const recorded = { agentId: "one", runId: "run-one", startedAt: new Date(start).toISOString(), finishedAt: new Date(start + 5000).toISOString() };
+  entries = [{ id: "wf", tasks: [{ id: "task", title: "검사", runs: [recorded] }] }];
+  post(); assert.equal(cell().textContent, "00:05", "same-run history supplies recorded timing");
+  recorded.agentId = "other"; post(); assert.equal(cell().textContent, "—", "another performer's timestamps are never borrowed");
+  worker.currentTasks[0].taskId = "next-task"; worker.latestRun.startedAt = new Date(start).toISOString();
+  worker.latestRun.finishedAt = new Date(start + 5000).toISOString();
+  post(); assert.equal(cell().textContent, "—", "a newly assigned task does not show the previous run's time");
+  worker.currentTasks[0].taskId = "task"; worker.latestRun.startedAt = "invalid";
+  post(); assert.equal(cell().textContent, "—");
+  worker.latestRun.startedAt = new Date(start + 6000).toISOString();
+  post(); assert.equal(cell().textContent, "—", "negative time is not displayed");
 });

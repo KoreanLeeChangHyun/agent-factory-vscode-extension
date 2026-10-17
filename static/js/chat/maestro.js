@@ -1,4 +1,20 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
+// The request dialog and domain history share the same inert Markdown rendering.
+globalThis.AgentFactoryChat.requestMarkdown = function (text, tableLabel) {
+  const body = document.createElement("div"); body.className = "maestro-request-markdown";
+  if (!globalThis.markdownit) { body.textContent = text; body.classList.add("maestro-request-text"); return body; }
+  const md = globalThis.markdownit({ html: false, linkify: false });
+  md.renderer.rules.link_open = (tokens, index) => '<span class="document-link" title="' + md.utils.escapeHtml(tokens[index].attrGet("href") || "") + '">';
+  md.renderer.rules.link_close = () => "</span>";
+  md.renderer.rules.image = (tokens, index) => md.utils.escapeHtml(tokens[index].content || tokens[index].attrGet("src") || "");
+  body.innerHTML = md.render(text);
+  for (const table of body.querySelectorAll("table")) {
+    const scroll = document.createElement("div"); scroll.className = "maestro-request-table";
+    scroll.tabIndex = 0; scroll.setAttribute("role", "region"); scroll.setAttribute("aria-label", tableLabel);
+    table.before(scroll); scroll.append(table);
+  }
+  return body;
+};
 // Display is a projection of recorded state. Opening a view never drives a loop.
 globalThis.AgentFactoryChat.maestroStatus = function (entry, task) {
   const run = task.runs?.find(value => value.role === "work");
@@ -2180,28 +2196,78 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const dialog = node("dialog", undefined, "maestro-request-view");
     dialog.setAttribute("aria-labelledby", "request-view-title");
     const header = node("header", undefined, "maestro-detail-title");
-    const title = node("h2", view.title); title.id = "request-view-title";
+    const title = node("h2", view.backgroundContinuation ? t("request.internalNotification") : view.title); title.id = "request-view-title";
     const close = button("", () => dialog.close(), "maestro-icon-button");
     close.setAttribute("aria-label", t("request.close")); close.append(icon("M4 4l8 8M12 4l-8 8"));
     header.append(title, close); dialog.append(header);
-    for (const key of ["goal", "scope", "completion", "constraints"]) {
-      const section = node("section", undefined, "maestro-block");
-      section.append(node("h3", t("request." + key)), node("p", view.fields?.[key] || t("maestro.unrecorded"), "maestro-request-text"));
-      dialog.append(section);
+    if (!view.backgroundContinuation) {
+      const tabs = node("div", undefined, "maestro-request-tabs");
+      tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", t("request.form"));
+      const baseline = node("section"), additions = node("section");
+      const panels = [baseline, additions];
+      const labels = [t("request.baseline"), t("request.additions", view.changes?.length || 0)];
+      const select = index => {
+        panels.forEach((panel, i) => {
+          panel.hidden = i !== index;
+          tabs.children[i].setAttribute("aria-selected", String(i === index));
+          tabs.children[i].tabIndex = i === index ? 0 : -1;
+        });
+      };
+      panels.forEach((panel, index) => {
+        panel.id = "request-panel-" + index; panel.setAttribute("role", "tabpanel");
+        panel.setAttribute("aria-labelledby", "request-tab-" + index);
+        const tab = button(labels[index], () => select(index), "maestro-button");
+        tab.id = "request-tab-" + index; tab.setAttribute("role", "tab"); tab.setAttribute("aria-controls", panel.id);
+        tab.addEventListener("keydown", event => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index;
+          select(next); tabs.children[next].focus();
+        });
+        tabs.append(tab);
+      });
+      dialog.append(tabs, baseline, additions); select(0);
+      for (const key of ["goal", "scope", "completion", "constraints"]) {
+        const text = view.fields?.[key]?.trim();
+        if (!text) continue;
+        const section = node("section", undefined, "maestro-block");
+        section.append(node("h3", t("request." + key)), app.requestMarkdown(text, t("request.form")));
+        baseline.append(section);
+      }
+      if (!view.changes?.length) additions.append(node("p", t("request.noAdditions"), "maestro-text"));
+      for (const change of view.changes || []) {
+        const form = node("article", undefined, "maestro-request-change");
+        form.append(node("h3", Number.isInteger(change.number) ? t("request.correctionNumber", change.number) : t("maestro.commandAddition")));
+        const facts = node("dl", undefined, "maestro-request-facts");
+        const fact = (key, value) => { if (value) facts.append(node("dt", t("request." + key)), node("dd", value, "maestro-request-text")); };
+        fact("linkedTask", [view.workflowId, view.taskId].filter(Boolean).join(" / ") || view.title);
+        if (change.id) fact("identity", change.id);
+        if (change.kind) fact("kind", t(change.kind === "revision" ? "request.kindRevision" : "request.kindAddition"));
+        fact("basedOn", Number.isInteger(change.baseRevision) ? t("request.baseRevision", change.baseRevision) : "");
+        if (change.requestRevision !== undefined) fact("linkedRevision", String(change.requestRevision));
+        if (change.runId) fact("linkedRun", change.runId);
+        fact("receivedAt", change.at);
+        fact("delivery", commandStatusLabel(change.status));
+        fact("application", t("request.applicationUnknown"));
+        form.append(facts);
+        for (const key of ["content", "reason", "impact", "completion"]) {
+          const value = key === "content" ? (change.fields ? change.fields.content : change.text) : change.fields?.[key];
+          if (!value?.trim()) continue;
+          const section = node("section", undefined, "maestro-block");
+          section.append(node("h4", t("request." + key)), app.requestMarkdown(value, t("request.form")));
+          form.append(section);
+        }
+        if (change.fields && change.fields.content !== change.text) {
+          const source = node("details"); source.append(node("summary", t("request.changeOriginal")), node("pre", change.text, "maestro-request-text"));
+          form.append(source);
+        }
+        additions.append(form);
+      }
     }
-    const changes = node("section", undefined, "maestro-block");
-    changes.append(node("h3", t("request.changes")));
-    if (!view.changes?.length) changes.append(node("p", t("maestro.none")));
-    for (const change of view.changes || []) {
-      const label = [Number.isInteger(change.number) ? t("request.correctionNumber", change.number) : t("maestro.commandAddition"),
-        Number.isInteger(change.baseRevision) ? t("request.baseRevision", change.baseRevision) : "",
-        change.at, change.status ? commandStatusLabel(change.status) : ""].filter(Boolean).join(" · ");
-      changes.append(node("h4", label), node("p", change.text, "maestro-request-text"));
-    }
-    dialog.append(changes);
     for (const [key, text] of [["original", view.original], ["metadata", view.metadata]]) {
       const fold = disclosure("request-view-" + key + view.agentId + view.runId, t("request." + key), false);
       fold.open = false;
+      fold.dataset.requestRecord = key;
       fold.append(node("pre", text, "maestro-request-text")); dialog.append(fold);
     }
     dialog.addEventListener("close", () => { dialog.remove(); if (priorFocus?.isConnected) priorFocus.focus(); else document.getElementById("maestro-refresh")?.focus(); });

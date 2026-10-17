@@ -9,7 +9,7 @@ const output = await build({ entryPoints: [new URL("../../src/infrastructure/vsc
   bundle: true, write: false, platform: "node", format: "cjs", external: ["vscode"] });
 
 function harness(storage = new Map(), options = {}) {
-  const commands = new Map(), inputs = [], picks = [], opened = [], renamed = [], confirmations = [], deleted = [];
+  const commands = new Map(), inputs = [], picks = [], opened = [], renamed = [], confirmations = [], deleted = [], errors = [], deleteOptionsSeen = [], warnings = [];
   const agents = options.agents ?? [{ state: { panelId: "draft-one", title: "First", role: "main" }, running: false },
     { state: { panelId: "second", agentId: "main-second", title: "Second" }, running: true }];
   let listener;
@@ -22,8 +22,8 @@ function harness(storage = new Map(), options = {}) {
     TreeItemCollapsibleState: { None: 0, Expanded: 2 },
     window: { createTreeView() { return tree; }, async showInputBox() { return inputs.shift(); },
       async showQuickPick(items) { const index = picks.shift(); return index === undefined ? undefined : items[index]; },
-      async showWarningMessage(_message, _options, action) { return confirmations.shift() ? action : undefined; },
-      async showErrorMessage(message) { throw new Error(message); } },
+      async showWarningMessage(message, _options, action) { warnings.push(message); return confirmations.shift() ? action : undefined; },
+      async showErrorMessage(message, options) { errors.push({ message, options }); if (!options?.modal) throw new Error(message); } },
     commands: { registerCommand(id, handler) { commands.set(id, handler); return { dispose() { commands.delete(id); } }; } }
   };
   const module = { exports: {} };
@@ -31,8 +31,10 @@ function harness(storage = new Map(), options = {}) {
     require: name => name === "vscode" ? vscode : require(name) });
   const panels = { async sidebarAgents() { return agents; },
     onAgentsChanged(callback) { listener = callback; return { dispose() { listener = undefined; } }; },
-    async deleteSidebarAgent(state) {
-      if (options.deleteError) throw new Error(options.deleteError);
+    ...(options.preview ? { async previewSidebarAgentDeletion() { return options.preview(); } } : {}),
+    async deleteSidebarAgent(state, deleteOptions) {
+      deleteOptionsSeen.push(deleteOptions);
+      if (options.deleteError) throw Object.assign(new Error(options.deleteError), { code: options.deleteCode });
       deleted.push(state.panelId);
       agents.splice(agents.findIndex(agent => agent.state.panelId === state.panelId), 1);
     },
@@ -46,7 +48,7 @@ function harness(storage = new Map(), options = {}) {
       else storage.set(key, snapshot);
     }
   } }, panels);
-  return { sidebar, agents, inputs, picks, opened, renamed, confirmations, deleted, storage, tree, notify: () => listener?.(),
+  return { sidebar, agents, inputs, picks, opened, renamed, confirmations, deleted, errors, deleteOptionsSeen, warnings, storage, tree, notify: () => listener?.(),
     run: (name, node) => commands.get(`agentFactory.sidebar.${name}`)(node) };
 }
 
@@ -308,15 +310,50 @@ test("delete calls the Host only after confirmation and prunes saved layout", as
   h.sidebar.dispose();
 });
 
-test("delete failures remain visible and are surfaced to the user", async () => {
+test("delete failures remain visible and are surfaced in a modal dialog", async () => {
   const h = harness(new Map(), { deleteError: "Finish the active run before deleting this agent" });
   await h.sidebar.refresh();
   const running = h.sidebar.getChildren()[1];
   h.confirmations.push(true);
-  await assert.rejects(h.run("delete", running), /Finish the active run/);
+  await h.run("delete", running);
+  assert.equal(h.errors.length, 1);
+  assert.equal(h.errors[0].options.modal, true);
+  assert.match(h.errors[0].options.detail, /Finish the active run before deleting this agent/);
   assert.equal(h.sidebar.getChildren().length, 2);
   assert.equal(h.agents[1].running, true);
   assert.equal(h.storage.has("agentFactory.sidebar.archived"), false);
+  h.sidebar.dispose();
+});
+
+test("known runtime refusal codes are shown in the user's language", async () => {
+  const h = harness(new Map(), { deleteError: "Another agent or child task still references this agent", deleteCode: "agent_delete_shared" });
+  await h.sidebar.refresh();
+  h.confirmations.push(true);
+  await h.run("delete", h.sidebar.getChildren()[1]);
+  assert.equal(h.errors[0].options.modal, true);
+  assert.doesNotMatch(h.errors[0].options.detail, /still references this agent/);
+  assert.notEqual(h.errors[0].options.detail, "ui.sidebar.delete.refused.shared");
+  h.sidebar.dispose();
+});
+
+test("delete previews dispatched tasks, names them in the confirmation and deletes them together", async () => {
+  const h = harness(new Map(), { preview: async () => 3 });
+  await h.sidebar.refresh();
+  h.confirmations.push(true);
+  await h.run("delete", h.sidebar.getChildren()[1]);
+  assert.match(h.warnings[0], /3/);
+  assert.equal(JSON.stringify(h.deleteOptionsSeen), JSON.stringify([{ withTasks: true }]));
+  h.sidebar.dispose();
+});
+
+test("a preview refusal is shown before confirmation and deletes nothing", async () => {
+  const h = harness(new Map(), { preview: async () => { throw Object.assign(new Error("task active"), { code: "agent_delete_active" }); } });
+  await h.sidebar.refresh();
+  h.confirmations.push(true);
+  await h.run("delete", h.sidebar.getChildren()[1]);
+  assert.equal(h.warnings.length, 0);
+  assert.equal(h.errors[0].options.modal, true);
+  assert.equal(h.deleted.length, 0);
   h.sidebar.dispose();
 });
 

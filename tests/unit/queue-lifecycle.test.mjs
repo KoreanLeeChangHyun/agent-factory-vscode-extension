@@ -7,6 +7,24 @@ import { readChatSource } from "../support/chat-source.mjs";
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
+function recoveryClock(t) {
+  const timers = new Set();
+  t.mock.method(globalThis, 'setTimeout', callback => {
+    const timer = { callback, unref() {} };
+    timers.add(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', timer => timers.delete(timer));
+  return {
+    get pending() { return timers.size; },
+    async advance() {
+      const due = [...timers];
+      timers.clear();
+      for (const timer of due) timer.callback();
+      await tick();
+    }
+  };
+}
 function events(extra = {}) {
   return { onBound() {}, onRunningChanged() {}, onAssistantText() {}, onProgress() {}, onActivity() {}, onUsage() {}, onError() {}, ...extra };
 }
@@ -248,6 +266,155 @@ test('polling loss preserves the current run and cannot dispatch queued input be
   assert.deepEqual(promoted, ['second']);
 });
 
+test('queued input automatically recovers observation loss without replaying the accepted run', async t => {
+  const clock = recoveryClock(t);
+  for (const failure of ['updates', 'status', 'result']) {
+    const observed = deferred(), lost = deferred(), terminal = deferred();
+    const calls = [], promoted = [], finals = [], errors = [], deltas = [], cursors = [], activities = [];
+    let offline = true, observing = 0, peak = 0;
+    const controller = new ChatSessionController(runtime({
+      async send(agentId, text, execution, images) {
+        calls.push({ text, execution, images });
+        return { agentId, runId: calls.length === 1 ? 'active' : 'next' };
+      },
+      async updates(_agent, runId, cursor) {
+        if (runId === 'active') cursors.push(cursor);
+        return { cursor: 1, updates: cursor ? [] : [
+          { kind: 'delta', stream: 'final', id: 'partial', text: 'partial' },
+          { kind: 'activity', id: 'compaction', category: 'tool', phase: 'started', text: 'compacting' }
+        ] };
+      },
+      async result() { return { status: 'failed', text: '' }; },
+      async [failure](_agent, runId) {
+        if (runId === 'active') {
+          observed.resolve();
+          if (offline) { await lost.promise; throw new Error(`${failure} unavailable`); }
+          observing++; peak = Math.max(peak, observing);
+          await terminal.promise;
+          observing--;
+        }
+        return failure === 'updates' ? { cursor: 0, updates: [] } : { status: 'completed', text: 'done' };
+      }
+    }), events({ onAssistantText: text => finals.push(text), onError: error => errors.push(error),
+      onAssistantDelta: delta => deltas.push(delta.text), onActivity: activity => activities.push(activity) }),
+    'main-existing', { pollIntervalMs: 1000 });
+    t.after(() => controller.dispose());
+    const active = controller.send('active', [], {});
+    await observed.promise;
+    const image = { id: 'photo', name: 'photo.png', kind: 'image', uri: 'file:///tmp/photo.png', mediaType: 'image/png' };
+    const queued = controller.send('next', [image], { messageId: 'original-id', taskMode: 'work', executionMode: 'workspace-write', fast: false }, () => promoted.push('next'));
+    lost.resolve(); await active;
+    assert.equal(controller.runId, 'active');
+    assert.equal(controller.queueLength, 1);
+    assert.equal(clock.pending, 1, 'one recovery owner is scheduled');
+    // A failed recovery also retains the queue and arranges another observation.
+    await clock.advance();
+    assert.equal(clock.pending, 1);
+    offline = false;
+    await clock.advance();
+    assert.equal(calls.length, 1, 'a still-unobserved run must not be bypassed');
+    assert.deepEqual(promoted, []);
+    await controller.reconnect();
+    assert.equal(peak, 1, 'manual reconnect cannot create a second observer');
+    terminal.resolve(); await queued; await tick();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].execution.messageId, 'original-id');
+    assert.equal(calls[1].execution.taskMode, 'work');
+    assert.equal(calls[1].execution.executionMode, 'workspace-write');
+    assert.equal(calls[1].execution.fast, false);
+    assert.equal(calls[1].images[0].path, '/tmp/photo.png');
+    assert.deepEqual(promoted, ['next']);
+    if (failure !== 'updates') {
+      assert.equal(cursors[0], 0);
+      assert.ok(cursors.slice(1).every(cursor => cursor === 1), 'recovery resumes after displayed events');
+      assert.deepEqual(deltas, ['partial', 'partial'], 'one delta per run, even after reconnection');
+    }
+    if (failure !== 'result') {
+      assert.equal(activities.filter(activity => activity.phase === 'failed').length, failure === 'updates' ? 0 : 2,
+        'terminal failure settles activities preserved across observation loss');
+    }
+    assert.equal(finals.length, 2);
+    assert.ok(errors.length >= 1);
+    assert.equal(controller.queueLength, 0);
+    assert.equal(controller.runId, undefined);
+    assert.equal(controller.running, false);
+    assert.equal(clock.pending, 0);
+  }
+});
+
+test('failed acceptance does not strand the next action or replay an ambiguously accepted batch', async t => {
+  const clock = recoveryClock(t);
+  for (const accepted of [false, true]) {
+    const terminal = deferred(), recovery = deferred(), calls = [], promoted = [], failures = [];
+    let attempted = false, lookupUnavailable = false;
+    const controller = new ChatSessionController(runtime({
+      async activeRun() {
+        if (lookupUnavailable) { lookupUnavailable = false; throw new Error('lookup unavailable'); }
+        return attempted && accepted ? { agentId: 'main-existing', runId: 'lost-ack' } : undefined;
+      },
+      async send(agentId, text, execution) {
+        calls.push({ text, execution });
+        if (text.includes('lost-ack')) { attempted = true; throw new Error('acceptance response lost'); }
+        return { agentId, runId: calls.length === 1 ? 'first' : 'next' };
+      },
+      async status(_agent, runId) {
+        if (runId === 'first') await terminal.promise;
+        if (runId === 'lost-ack') { await recovery.promise; attempted = false; }
+        return { status: 'completed' };
+      }
+    }), events(), 'main-existing', { pollIntervalMs: 1000 });
+    t.after(() => controller.dispose());
+    const first = controller.send('first', [], {}); await tick();
+    const failed = controller.send('lost-ack', [], { taskMode: 'work' }, () => promoted.push('lost-ack'), error => failures.push(error));
+    const next = controller.send('next', [], { taskMode: 'direct' }, () => promoted.push('next'));
+    terminal.resolve(); await first; await failed;
+    assert.equal(controller.queueLength, 1);
+    assert.equal(clock.pending, 1);
+    lookupUnavailable = true;
+    await clock.advance();
+    assert.equal(clock.pending, 1, 'a failed discovery also arranges recovery');
+    assert.equal(calls.length, 2);
+    await clock.advance();
+    if (accepted) {
+      assert.equal(calls.length, 2, 'recover acceptance before dispatching the next action');
+      recovery.resolve();
+    }
+    await next; await tick();
+    assert.equal(calls.length, 3);
+    assert.match(calls[1].text, /^lost-ack/);
+    assert.equal(calls[2].text, 'next');
+    assert.deepEqual(promoted, ['next']);
+    assert.equal(failures.length, 1);
+    assert.equal(controller.queueLength, 0);
+    assert.equal(controller.running, false);
+  }
+});
+
+test('queued input recovers observation of an accepted Goal reopen before running once', async t => {
+  const clock = recoveryClock(t), observed = deferred(), disconnected = deferred(), calls = [];
+  let broken = true;
+  const controller = new ChatSessionController(runtime({
+    async goal() { return { accepted: { agentId: 'main-existing', runId: 'goal-run' } }; },
+    async updates(_agent, runId) {
+      if (runId === 'goal-run' && broken) { observed.resolve(); await disconnected.promise; throw new Error('updates unavailable'); }
+      return { cursor: 0, updates: [] };
+    },
+    async send(agentId, text) { calls.push(text); return { agentId, runId: 'next' }; }
+  }), events(), 'main-existing', { pollIntervalMs: 1000 });
+  t.after(() => controller.dispose());
+  const goal = controller.controlGoal('reopen');
+  await observed.promise;
+  const queued = controller.send('after-goal', [], {});
+  disconnected.resolve(); await goal;
+  assert.equal(controller.runId, 'goal-run');
+  assert.equal(clock.pending, 1);
+  assert.deepEqual(calls, []);
+  broken = false;
+  await clock.advance(); await queued;
+  assert.deepEqual(calls, ['after-goal']);
+  assert.equal(controller.queueLength, 0);
+});
+
 test('explicit stop targets only the current run and preserves queued requests', async () => {
   const stopped = deferred(), cancelled = [], sent = [];
   const controller = new ChatSessionController(runtime({
@@ -402,6 +569,8 @@ test('webview acceptance replay promotes exactly once and preserves queued image
     message: { type: 'chat.started', id: 'one', text: 'request', attachments: [] },
     openSettingId: undefined,
     summarizeChildAgents: () => ({}), renderAll() {}, persist() {},
+    // Acceptance anchors already published answer blocks under the message; the presenter is a fixture here.
+    chatOutputPresenter: { anchorMessage() { return false; } },
     timeline: { scrollTop: 0, scrollHeight: 1000 }, updateAutoScrollControl() {}, updateJumpToBottom() {}
   };
   const replay = () => runInNewContext(`${submissionHelper}
@@ -535,23 +704,64 @@ test('batch includes all prepared images and preserves attachment-only message b
   assert.equal(calls[1].options.goalObjective, 'shared');
 });
 
-test('discovery failure retains original batch members for a single later dispatch', async () => {
+test('discovery failure automatically recovers original batch members for a single later dispatch', async t => {
+  const clock = recoveryClock(t);
   const discovery = deferred(), calls = [], promoted = [];
   let firstDiscovery = true;
   const controller = new ChatSessionController(runtime({
     async activeRun() { if (firstDiscovery) { firstDiscovery = false; await discovery.promise; throw new Error('offline'); } },
     async send(agentId, text) { calls.push(text); return { agentId, runId: 'batch' }; }
   }), events(), 'main-existing', { pollIntervalMs: 0 });
+  t.after(() => controller.dispose());
   const first = controller.send('first', [], {}, () => promoted.push('first'));
   const second = controller.send('second', [], {}, () => promoted.push('second'));
   discovery.resolve(); await tick();
   assert.equal(controller.queueLength, 2);
   assert.deepEqual(calls, []);
   assert.deepEqual(promoted, []);
-  await controller.reconnect(); await Promise.all([first, second]);
+  assert.equal(clock.pending, 1);
+  await clock.advance(); await Promise.all([first, second]);
   assert.equal(calls.length, 1);
   assert.ok(calls[0].indexOf('first') < calls[0].indexOf('second'));
   assert.deepEqual(promoted, ['first', 'second']);
+});
+
+test('automatic recovery preserves decision holds and disposal cancels pending queue observation', async t => {
+  const clock = recoveryClock(t);
+  for (const dispose of [false, true]) {
+    const terminal = deferred(), calls = [], decisions = [];
+    let broken = true, discoveries = 0;
+    const controller = new ChatSessionController(runtime({
+      async activeRun() { discoveries++; },
+      async send(agentId, text) { calls.push(text); return { agentId, runId: text }; },
+      async updates(_agent, runId) {
+        if (runId === 'proposal' && broken) { await terminal.promise; throw new Error('disconnected'); }
+        return { cursor: 0, updates: [] };
+      },
+      async result(_agent, runId) { return { status: runId === 'proposal' ? 'needs-human-decision' : 'completed', text: 'result', decisionKind: 'clarification' }; }
+    }), events({ onDecision: runId => decisions.push(runId) }), 'main-existing', { pollIntervalMs: 1000 });
+    t.after(() => controller.dispose());
+    const first = controller.send('proposal', [], {}); await tick();
+    const queued = controller.send('waiting', [], {});
+    terminal.resolve(); await first;
+    assert.equal(clock.pending, 1);
+    broken = false;
+    if (dispose) {
+      const before = discoveries;
+      controller.dispose();
+      await clock.advance(); await queued;
+      assert.equal(discoveries, before);
+      assert.deepEqual(calls, ['proposal']);
+    } else {
+      await clock.advance();
+      assert.equal(controller.queueLength, 1);
+      assert.equal(clock.pending, 0, 'an explicit decision is a real pause');
+      assert.equal(decisions.at(-1), 'proposal');
+      assert.deepEqual(calls, ['proposal']);
+      await controller.send('answer', [], {}); await queued;
+      assert.deepEqual(calls, ['proposal', 'answer', 'waiting']);
+    }
+  }
 });
 
 test('batch drain waits for already received attachment preparation before taking its snapshot', async () => {
@@ -969,6 +1179,26 @@ test('confirmation protocol validates request identities and retains legacy read
   for (const value of [null, [null], [''], ['x'.repeat(129)], 'first']) {
     assert.equal(parseClientMessage({ type: 'chat.status', ids: value }), undefined);
     assert.equal(parseClientMessage({ type: 'client.ready', pendingMessageIds: value }), undefined);
+  }
+});
+
+test('restored composer rows normalize only transport metadata and empty model controls', async () => {
+  const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
+  const row = { id: 'original', text: 'preserved', attachments: [{ id: 'file', name: 'original.md', kind: 'file', uri: 'file:///original.md' }],
+    execution: { fast: false, goal: false, taskMode: 'work', conversationTarget: 'current',
+      agentPermissions: { main: 'workspace-write' }, agentModels: { router: { model: '', reasoningEffort: '', fast: false } } },
+    submittedAt: '2026-10-16T19:00:00Z', rejected: true };
+  for (const request of [{ type: 'client.ready', pendingMessageIds: [row.id] }, { type: 'chat.status', ids: [row.id], retry: true }]) {
+    const parsed = parseClientMessage({ ...request, pendingRequests: [row] });
+    assert.ok(parsed);
+    assert.deepEqual(parsed.pendingRequests[0], { type: 'chat.send', id: row.id, text: row.text, attachments: row.attachments,
+      execution: { ...row.execution, agentModels: { router: { fast: false } } } });
+    for (const invalid of [
+      { ...row, type: 'sudo.reply' },
+      { ...row, execution: { ...row.execution, fast: 'false' } },
+      { ...row, execution: { ...row.execution, agentPermissions: { main: 'grant-everything' } } },
+      { ...row, execution: { ...row.execution, agentModels: { router: { model: '../invalid' } } } }
+    ]) assert.equal(parseClientMessage({ ...request, pendingRequests: [invalid] }), undefined);
   }
 });
 

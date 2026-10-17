@@ -1,0 +1,610 @@
+/* Shared motion recipes and bindings. Existing names and state selectors remain
+   stable so live task animation continuity and specialized artwork are preserved.
+   --af-motion-scale controls all CSS timing; reduced motion always wins. */
+
+@media (prefers-reduced-motion: reduce) {
+*,
+  *::before,
+  *::after { scroll-behavior: auto !important; transition: none !important; }
+}
+
+.utility-button { transition: color calc(120ms * var(--af-motion-scale)) ease, background-color calc(120ms * var(--af-motion-scale)) ease, border-color calc(120ms * var(--af-motion-scale)) ease; }
+
+#conversation-clear-button[aria-busy="true"] svg { animation: compaction-spin calc(900ms * var(--af-motion-scale)) linear infinite; }
+
+.context-token-meter-fill { transition: width calc(180ms * var(--af-motion-scale)) ease-out; }
+
+.run-status-toggle { transition: color calc(140ms * var(--af-motion-scale)) ease; }
+
+.run-status.is-running > .run-status-toggle .run-status-pulse, .agent-progress.is-progressing .run-status-pulse, .task-flow-state[data-pulse="true"] > .run-status-pulse { animation: run-status-dot-breathe calc(1.8s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.run-status.is-running > .run-status-toggle .run-status-pulse::before, .run-status.is-running > .run-status-toggle .run-status-pulse::after,
+.agent-progress.is-progressing .run-status-pulse::before, .agent-progress.is-progressing .run-status-pulse::after,
+.task-flow-state[data-pulse="true"] > .run-status-pulse::before, .task-flow-state[data-pulse="true"] > .run-status-pulse::after { animation: run-status-dot-ripple calc(1.8s * var(--af-motion-scale)) ease-out infinite; }
+
+.run-status.is-running > .run-status-toggle .run-status-pulse::after, .agent-progress.is-progressing .run-status-pulse::after, .task-flow-state[data-pulse="true"] > .run-status-pulse::after { animation-delay: calc(.9s * var(--af-motion-scale)); }
+
+
+
+@keyframes run-status-dot-breathe {
+  0%, 100% { transform: scale(.85); box-shadow: 0 0 0 0 color-mix(in srgb, var(--run-status-active-color) 0%, transparent); }
+  50% { transform: scale(1.1); box-shadow: 0 0 6px 1px color-mix(in srgb, var(--run-status-active-color) 55%, transparent); }
+}
+
+
+
+@keyframes run-status-dot-ripple {
+  0% { transform: scale(1); opacity: .9; }
+  55% { opacity: .55; }
+  100% { transform: scale(var(--run-status-ring-scale)); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+.run-status.is-running > .run-status-toggle .run-status-pulse, .agent-progress.is-progressing .run-status-pulse, .task-flow-state[data-pulse="true"] > .run-status-pulse { animation: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+.run-status-pulse::before, .run-status-pulse::after { animation: none !important; }
+}
+
+
+
+@keyframes run-status-text-scan {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: 0% 0;
+  }
+}
+
+.agent-progress.is-progressing .run-status-label { animation: run-status-text-scan calc(2s * var(--af-motion-scale)) ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+.agent-progress.is-progressing .run-status-label { animation: none; }
+}
+
+.run-status-chevron { transition: transform calc(140ms * var(--af-motion-scale)) ease; }
+
+@media (prefers-reduced-motion: reduce) {
+.run-status-label { animation: none; }
+}
+
+.run-stage-list .task-flow-step[data-worker-active="true"]:is([data-status="running"], [data-status="verifying"])::before { animation: task-flow-forward calc(900ms * var(--af-motion-scale)) linear infinite; }
+
+
+@keyframes task-flow-forward { from { background-position: 0 0; } to { background-position: 12px 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+.task-flow-step::before { animation: none !important; }
+}
+
+.task-history-disclosure > summary::before { transition: transform calc(.12s * var(--af-motion-scale)) ease; }
+
+@media (prefers-reduced-motion: reduce) {
+.task-history-disclosure > summary::before { transition: none; }
+}
+
+.run-stage-list :is(.task-flow-step, .task-flow-single)[data-worker-active="true"]:is([data-status="running"], [data-status="verifying"]) { animation: task-flow-active-sweep calc(2.4s * var(--af-motion-scale)) linear infinite; }
+
+
+@keyframes task-flow-active-sweep {
+  from { background-position: 150% 0; }
+  to { background-position: -150% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+.run-stage-list :is(.task-flow-step, .task-flow-single) { animation: none !important; }
+}
+
+html[data-af-hidden="true"] *,
+html[data-af-hidden="true"] *::before,
+html[data-af-hidden="true"] *::after { animation-play-state: paused !important; }
+
+:is(#run-stage-list, #task-history-panel) summary.task-flow-row::before { transition: transform calc(120ms * var(--af-motion-scale)) ease; }
+
+@media (prefers-reduced-motion: reduce) {
+:is(#run-stage-list, #task-history-panel) summary.task-flow-row::before { transition: none; }
+}
+
+:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-model[data-running="true"] { animation: run-status-text-scan calc(2.4s * var(--af-motion-scale)) linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-model[data-running="true"] { animation: none; }
+}
+
+.agent-progress:not(.is-progressing) .run-status-label { animation: none; }
+
+.attachment-image.is-loading::after { animation: attachment-spin calc(0.8s * var(--af-motion-scale)) linear infinite; }
+
+
+
+@keyframes attachment-spin {
+  to { transform: rotate(360deg); }
+}
+
+.composer { transition: border-color calc(140ms * var(--af-motion-scale)) ease; }
+
+.icon-button,
+.send-button { transition: color calc(120ms * var(--af-motion-scale)) ease, background-color calc(120ms * var(--af-motion-scale)) ease, transform calc(120ms * var(--af-motion-scale)) ease; }
+
+.setting-button,
+.mode-button { transition: color calc(120ms * var(--af-motion-scale)) ease, background-color calc(120ms * var(--af-motion-scale)) ease; }
+
+.astra-stars { transition: opacity calc(.35s * var(--af-motion-scale)) ease; }
+
+.astra-star:nth-child(4n + 1) { animation: astra-glint calc(4.6s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.astra-star:nth-child(1) { animation-duration: calc(4.6s * var(--af-motion-scale)); animation-delay: -1.7s; }
+
+.astra-star:nth-child(5) { animation-duration: calc(5.7s * var(--af-motion-scale)); animation-delay: -8.5s; }
+
+.astra-star:nth-child(9) { animation-duration: calc(3.8s * var(--af-motion-scale)); animation-delay: -6.3s; }
+
+.astra-star:nth-child(13) { animation-duration: calc(6.1s * var(--af-motion-scale)); animation-delay: -4.1s; }
+
+.astra-star:nth-child(17) { animation-duration: calc(4.3s * var(--af-motion-scale)); animation-delay: -1.9s; }
+
+.astra-star:nth-child(21) { animation-duration: calc(5.2s * var(--af-motion-scale)); animation-delay: -8.7s; }
+
+.astra-star:nth-child(15) { animation: astra-glint calc(5.4s * var(--af-motion-scale)) ease-in-out -2.8s infinite; }
+
+
+@keyframes astra-glint {
+  0%, 65%, 100% {
+    opacity: .28;
+    box-shadow: 0 0 2px transparent;
+  }
+  30% {
+    opacity: .75;
+    box-shadow: 0 0 3px color-mix(in srgb, currentColor 25%, transparent);
+  }
+  45% {
+    opacity: .45;
+    box-shadow: 0 0 2px color-mix(in srgb, currentColor 15%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+.astra-star { animation: none !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+.astra-stars { transition: none; }
+}
+
+.hero-orbit { animation: compaction-spin calc(14s * var(--af-motion-scale)) linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+.hero-orbit { animation: none !important; }
+}
+
+.bash-command-toggle svg { transition: transform calc(140ms * var(--af-motion-scale)) ease; }
+
+.act-mark.is-running::before { animation: act-spin calc(0.9s * var(--af-motion-scale)) linear infinite; }
+
+
+@keyframes act-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+.act-mark.is-running::before { animation: none; }
+}
+
+.message-compaction[data-phase="started"] .compaction-indicator { animation: compaction-spin calc(900ms * var(--af-motion-scale)) linear infinite; }
+
+
+
+@keyframes compaction-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+.message-compaction .compaction-indicator,
+  #conversation-clear-button[aria-busy="true"] svg { animation: none !important; }
+}
+
+.managed-agent-card:is([data-status="running"], [data-status="active"], [data-status="starting"]) .managed-agent-status::before { animation: managed-agent-pulse calc(1.4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+
+@keyframes managed-agent-pulse { 50% { opacity: 0.3; } }
+
+@media (prefers-reduced-motion: reduce) {
+.managed-agent-card .managed-agent-status::before { animation: none !important; }
+}
+
+.message-user .message-copy,
+.message-user .message-guidance summary { transition: background-color calc(120ms * var(--af-motion-scale)) ease, color calc(120ms * var(--af-motion-scale)) ease; }
+
+.agent-fast-toggle .toggle-icon rect { transition: fill calc(.15s * var(--af-motion-scale)) ease, stroke calc(.15s * var(--af-motion-scale)) ease; }
+
+.agent-fast-toggle .toggle-thumb { transition: transform calc(.15s * var(--af-motion-scale)) ease, fill calc(.15s * var(--af-motion-scale)) ease; }
+
+@media (prefers-reduced-motion: reduce) {
+.agent-fast-toggle .toggle-icon rect, .agent-fast-toggle .toggle-thumb { transition: none; }
+}
+
+.factory-bot[data-reacting="true"] > svg { animation: bot-click calc(700ms * var(--af-motion-scale)) ease-in-out; }
+
+
+@keyframes bot-click {
+  0%, 100% { transform: none; }
+  30% { transform: translateY(-4px) rotate(-6deg); }
+  60% { transform: translateY(-2px) rotate(5deg); }
+}
+
+.bot-eyes { animation: bot-blink calc(6s * var(--af-motion-scale)) infinite; }
+
+.bot-body { animation: bot-breathe calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"] .bot-arm-shape { animation: bot-arm-flex calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="dance"] .bot-arm-shape { animation-duration: calc(1.6s * var(--af-motion-scale)); }
+
+.factory-bot[data-state="idle"][data-gesture="wave"] .bot-arm-right .bot-arm-shape { animation: bot-arm-wave calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="wave"] .bot-wave-hand { animation: bot-wrist-wave calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="complete"] .bot-wave-hand,
+.factory-bot[data-state="idle"][data-mood="cheerful"]:not([data-gesture]) .bot-wave-hand { animation: bot-wrist-wave calc(2.4s * var(--af-motion-scale)) ease-in-out; }
+
+.factory-bot[data-state="complete"] .bot-arm-right .bot-arm-shape,
+.factory-bot[data-state="idle"][data-mood="cheerful"]:not([data-gesture]) .bot-arm-right .bot-arm-shape { animation: bot-arm-wave calc(2.4s * var(--af-motion-scale)) ease-in-out; }
+
+
+/* Raise once, wave at the wrist, then lower: the shoulder does not oscillate. */
+@keyframes bot-arm-wave {
+  0%, 100% { d: var(--bot-arm-rest); }
+  18%, 78% { d: var(--bot-arm-extend); }
+}
+
+
+@keyframes bot-wrist-wave {
+  0%, 10%, 90%, 100% { opacity: 0; transform: rotate(0); }
+  18%, 42%, 66% { opacity: 1; transform: rotate(-22deg); }
+  30%, 54%, 78% { opacity: 1; transform: rotate(22deg); }
+}
+
+
+@keyframes bot-arm-flex {
+  0%, 100% { d: var(--bot-arm-rest); }
+  35%, 65% { d: var(--bot-arm-target); }
+}
+
+.factory-bot[data-state="idle"] .bot-body { animation: bot-idle-sway calc(5.6s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"] .bot-eyes { animation: bot-idle-look calc(7.2s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"] .bot-arm-right { animation: bot-idle-hand calc(9s * var(--af-motion-scale)) ease-in-out -2s infinite; }
+
+.factory-bot[data-state="drowsy"] .bot-eyes { animation: none; }
+
+.factory-bot[data-state="drowsy"] .bot-body { animation: bot-doze calc(3s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="sleeping"] .bot-eyes { animation: none; }
+
+.factory-bot[data-state="sleeping"] .bot-body { animation: bot-sleep calc(4s * var(--af-motion-scale)) steps(30, end) infinite; }
+
+
+@keyframes bot-doze { 0%, 100% { transform: rotate(0); } 65%, 85% { transform: rotate(10deg) translateY(2px); } }
+
+
+@keyframes bot-sleep { 0%, 100% { transform: rotate(12deg) translateY(2px); } 50% { transform: rotate(12deg) translateY(1px); } }
+
+.factory-bot[data-state="working"] .bot-body { animation: none; }
+
+.factory-bot[data-state="working"] .bot-typing-left { animation: bot-type calc(.42s * var(--af-motion-scale)) ease-in-out infinite alternate; }
+
+.factory-bot[data-state="working"] .bot-typing-right { animation: bot-type calc(.42s * var(--af-motion-scale)) ease-in-out -.42s infinite alternate; }
+
+.factory-bot[data-state="working"] .bot-signal { animation: bot-signal calc(1.4s * var(--af-motion-scale)) ease-in-out infinite alternate; }
+
+.factory-bot[data-state="waiting"] .bot-body { animation: none; }
+
+.factory-bot[data-state="complete"] .bot-arm-right { animation: bot-wave calc(2.4s * var(--af-motion-scale)) ease-in-out; }
+
+.factory-bot[data-state="offline"] .bot-body, .factory-bot[data-state="offline"] .bot-eyes { animation: none; }
+
+.factory-bot[data-state="idle"][data-mood="calm"] .bot-body { animation: bot-breathe calc(5s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-mood="curious"] .bot-body { animation: none; }
+
+.factory-bot[data-state="idle"][data-mood="cheerful"] .bot-body { animation: bot-idle-sway calc(2.8s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-mood="cheerful"] .bot-arm-right { animation: bot-wave calc(2.4s * var(--af-motion-scale)) ease-in-out; }
+
+.factory-bot[data-state="working"][data-mood="focused"] .bot-typing-left { animation-duration: calc(.28s * var(--af-motion-scale)); }
+
+.factory-bot[data-state="working"][data-mood="focused"] .bot-typing-right { animation-duration: calc(.28s * var(--af-motion-scale)); }
+
+.factory-bot[data-state="working"][data-mood="curious"] .bot-eyes { animation-duration: calc(2s * var(--af-motion-scale)); }
+
+.factory-bot[data-state="sleeping"] .bot-sleep-marks { animation: bot-dream calc(4s * var(--af-motion-scale)) steps(30, end) infinite; }
+
+.factory-bot[data-state="complete"] .bot-celebration { animation: bot-dream calc(.8s * var(--af-motion-scale)) ease-in-out 3; }
+
+.factory-bot[data-state="idle"][data-gesture] .bot-body { animation: bot-breathe calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture] .bot-eyes { animation: bot-idle-look calc(8s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture] .bot-arm { animation: none; }
+
+.factory-bot[data-state="idle"][data-gesture="wave"] .bot-arm-right { animation: bot-greet calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="stretch"] .bot-arm-left { animation: bot-stretch-left calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="stretch"] .bot-arm-right { animation: bot-stretch-right calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="look"] .bot-body { animation: bot-peek calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="dance"] .bot-body { animation: bot-dance calc(1.6s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="dance"] .bot-arm-left { animation: bot-dance-arm-left calc(1.6s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="dance"] .bot-arm-right { animation: bot-dance-arm-right calc(1.6s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="bow"] .bot-body { animation: bot-bow calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="coffee"] .bot-cup { animation: bot-sip calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="feed"] .bot-spoon { animation: bot-eat calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="read"] .bot-book-page { animation: bot-page-turn calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+
+@keyframes bot-sip { 0%, 15%, 85%, 100% { transform: none; } 40%, 60% { transform: translate(-7px, -6px); } }
+
+
+@keyframes bot-eat { 0%, 15%, 85%, 100% { transform: none; } 40%, 60% { transform: translate(-4px, -5px); } }
+
+
+@keyframes bot-page-turn { 0%, 25%, 85%, 100% { transform: scaleX(1); opacity: .7; } 55% { transform: scaleX(-1); opacity: .3; } }
+
+.factory-bot[data-state="idle"][data-gesture="coffee"] .bot-steam { animation: bot-dream calc(2s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="read"] .bot-eyes { animation: bot-read calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="balance"] .bot-body { animation: bot-balance calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="balance"] .bot-arm-left { animation: bot-balance-left calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="balance"] .bot-arm-right { animation: bot-balance-right calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="shy"] .bot-arm-right { animation: bot-shy calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-gesture="shy"] .bot-body { animation: bot-peek calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot[data-state="idle"][data-glance="true"] .bot-body { animation: none; }
+
+.factory-bot[data-state="idle"][data-glance="true"] .bot-eyes { animation: none; }
+
+
+@keyframes bot-greet { 0%, 100% { transform: rotate(0); } 18%, 78% { transform: rotate(-135deg); } }
+
+
+@keyframes bot-stretch-left { 0%, 100% { transform: rotate(0); } 35%, 65% { transform: rotate(145deg); } }
+
+
+@keyframes bot-stretch-right { 0%, 100% { transform: rotate(0); } 35%, 65% { transform: rotate(-145deg); } }
+
+
+@keyframes bot-peek { 0%, 100% { transform: rotate(0); } 25%, 40% { transform: rotate(-9deg); } 65%, 80% { transform: rotate(9deg); } }
+
+
+/* A shared beat keeps the side-to-side groove coordinated and below the face. */
+@keyframes bot-dance-arm-left { 0%, 50%, 100% { transform: rotate(0); } 25% { transform: rotate(28deg); } 75% { transform: rotate(8deg); } }
+
+
+@keyframes bot-dance-arm-right { 0%, 50%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 75% { transform: rotate(-28deg); } }
+
+
+@keyframes bot-balance-left { 0%, 100% { transform: rotate(0); } 25%, 65% { transform: rotate(60deg); } }
+
+
+@keyframes bot-balance-right { 0%, 100% { transform: rotate(0); } 25%, 65% { transform: rotate(-60deg); } }
+
+
+@keyframes bot-shy { 0%, 100% { transform: rotate(0); } 25%, 65% { transform: rotate(-155deg); } }
+
+
+@keyframes bot-dance { 0%, 50%, 100% { transform: none; } 25% { transform: translate(-1px, .5px) rotate(-5deg); } 75% { transform: translate(1px, .5px) rotate(5deg); } }
+
+
+@keyframes bot-bow { 0%, 80%, 100% { transform: none; } 35%, 55% { transform: translateY(3px) scaleY(.87); } }
+
+
+@keyframes bot-balance { 0%, 100% { transform: none; } 25% { transform: rotate(-12deg) translateY(-1px); } 65% { transform: rotate(12deg) translateY(-1px); } }
+
+
+@keyframes bot-read { 0%, 100% { transform: none; } 20% { transform: translate(-1px, 1px); } 70% { transform: translate(2px, 1px); } }
+
+
+@keyframes bot-dream { 0%, 100% { opacity: .25; } 50% { opacity: .9; transform: translateY(-1px); } }
+
+
+@keyframes bot-idle-sway {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  18%, 28% { transform: translateY(-2px) rotate(-7deg); }
+  48%, 58% { transform: translateY(-1px) rotate(6deg); }
+  78%, 88% { transform: translateY(0) rotate(0); }
+}
+
+
+@keyframes bot-idle-look {
+  0%, 10%, 90%, 100% { transform: translateX(0) scaleY(1); }
+  20%, 34% { transform: translateX(-2px) scaleY(1); }
+  45%, 62% { transform: translateX(2px) scaleY(1); }
+  72%, 80% { transform: translateX(0) scaleY(1); }
+  76% { transform: translateX(0) scaleY(.1); }
+}
+
+
+@keyframes bot-idle-hand {
+  0%, 58%, 86%, 100% { transform: rotate(0); }
+  66%, 78% { transform: rotate(-65deg); }
+  72% { transform: rotate(-40deg); }
+}
+
+
+@keyframes bot-blink { 0%, 44%, 48%, 100% { transform: scaleY(1); } 46% { transform: scaleY(.1); } }
+
+
+@keyframes bot-breathe { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+
+
+@keyframes bot-type { from { transform: translateY(-1px); } to { transform: translateY(1px); } }
+
+
+@keyframes bot-signal { from { opacity: .4; } to { opacity: 1; } }
+
+
+@keyframes bot-wave { 0%, 100% { transform: rotate(0); } 18%, 78% { transform: rotate(-135deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+.factory-bot * { animation: none !important; }
+}
+
+.factory-bot[data-animations="false"] * { animation: none !important; }
+
+.factory-bot.sd-companion[data-animations="true"][data-interaction="pet"] .companion-sprite { animation: companion-nuzzle calc(1s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.factory-bot.sd-companion[data-animations="true"][data-interaction="praise"] .companion-sprite,
+.factory-bot.sd-companion[data-animations="true"][data-interaction="play"] .companion-sprite,
+.factory-bot.sd-companion[data-animations="true"][data-interaction="call"] .companion-sprite { animation: companion-hop calc(800ms * var(--af-motion-scale)) ease-in-out 2; }
+
+
+@keyframes companion-nuzzle { 0%,100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg) scale(.98); } }
+
+
+@keyframes companion-hop { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+
+:root[data-af-hidden="true"] .companion-sprite { animation: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+.companion-sprite { animation: none !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+.performer-row-button { transition: none; }
+}
+
+.domain-performer-choice[data-status="running"] .domain-choice-state { animation: maestro-activity-pulse calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+.domain-performer-choice[data-status="running"] .domain-choice-state { animation: none; }
+}
+
+.maestro-splitter::before { transition: background-color calc(120ms * var(--af-motion-scale)) ease; }
+
+@media (prefers-reduced-motion: reduce) {
+.maestro-splitter::before { transition: none; }
+}
+
+.maestro-section-toggle svg { transition: transform calc(120ms * var(--af-motion-scale)) ease; }
+
+.maestro-group > summary svg { transition: transform calc(120ms * var(--af-motion-scale)) ease; }
+
+@media (prefers-reduced-motion: reduce) {
+.maestro-center svg { transition: none !important; }
+}
+
+.maestro-worker-activity.is-active::before { animation: maestro-activity-pulse calc(1.2s * var(--af-motion-scale)) ease-in-out infinite; }
+
+
+@keyframes maestro-activity-pulse { 50% { opacity: .35; } }
+
+@media (prefers-reduced-motion: reduce) {
+.maestro-worker-activity.is-active::before { animation: none; }
+}
+
+.maestro-worker-status .maestro-state[data-status="running"]::before { animation: maestro-status-dot-pulse calc(1.5s * var(--af-motion-scale)) ease-in-out infinite; }
+
+
+@keyframes maestro-status-dot-pulse {
+  0%, 100% { opacity: .68; transform: scale(.92); }
+  50% { opacity: 1; transform: scale(1.45); }
+}
+
+.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::before { animation: maestro-row-breathe calc(3.6s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::after { animation: maestro-row-scan calc(4.8s * var(--af-motion-scale)) linear infinite; }
+
+
+@keyframes maestro-row-breathe {
+  0%, 100% { opacity: .35; }
+  50% { opacity: 1; }
+}
+
+
+@keyframes maestro-row-scan {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+.maestro-worker-status .maestro-state[data-status="running"]::before { animation: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::before { animation: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::after { animation: none; }
+}
+
+
+
+@keyframes text-shimmer { from { background-position: 98% 0; } to { background-position: 2% 0; } }
+
+.variant-shimmer .status-label { animation: text-shimmer calc(2.4s * var(--af-motion-scale)) linear infinite; }
+
+
+
+@keyframes soft-pulse { 0%, 100% { transform: scale(.72); opacity: .55; box-shadow: 0 0 0 0 transparent; } 50% { transform: scale(1); opacity: 1; box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent); } }
+
+.variant-pulse .pulse-dot { animation: soft-pulse calc(1.65s * var(--af-motion-scale)) ease-in-out infinite; }
+
+
+
+@keyframes orbit-spin { to { transform: rotate(360deg); } }
+
+.orbit { animation: orbit-spin calc(1.25s * var(--af-motion-scale)) linear infinite; }
+
+
+
+@keyframes dot-rise { 0%, 60%, 100% { transform: translateY(1px); opacity: .35; } 30% { transform: translateY(-2px); opacity: 1; } }
+
+.dots i { animation: dot-rise calc(1.05s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.dots i:nth-child(2) { animation-delay: calc(.14s * var(--af-motion-scale)); }
+
+.dots i:nth-child(3) { animation-delay: calc(.28s * var(--af-motion-scale)); }
+
+
+
+@keyframes signal-wave { 0%, 100% { height: 3px; opacity: .45; } 50% { height: 10px; opacity: 1; } }
+
+.signal i { animation: signal-wave calc(.9s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.signal i:nth-child(2) { animation-delay: calc(.12s * var(--af-motion-scale)); }
+
+.signal i:nth-child(3) { animation-delay: calc(.24s * var(--af-motion-scale)); }
+
+.signal i:nth-child(4) { animation-delay: calc(.36s * var(--af-motion-scale)); }
+
+
+
+@keyframes track-slide { from { transform: translateX(-120%); } to { transform: translateX(520%); } }
+
+.track { animation: track-slide calc(1.8s * var(--af-motion-scale)) ease-in-out infinite; }
+
+.is-paused *, .is-paused *::before, .is-paused *::after { animation-play-state: paused !important; }
+
+.is-replaying .status-preview *, .is-replaying .status-preview *::before, .is-replaying .status-preview *::after { animation-delay: calc(0s * var(--af-motion-scale)); }
+
+@media (prefers-reduced-motion: reduce) {
+*, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

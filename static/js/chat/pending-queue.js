@@ -3,12 +3,32 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
   "use strict";
 
   const {
-    state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution,
-    hasComposerContent, renderSubmission, prompt, renderAll, resizePrompt, persist
+    state, t, pendingQueueRows, vscode, uiLocale,
+    hasComposerContent, prompt, renderAll, resizePrompt, persist
   } = host;
 
   let confirmationTimer;
   const removing = new Set();
+
+  // Persisted rows contain UI state; transport snapshots always use the chat.send contract.
+  function requestSnapshots(items = state.pendingRequests || []) {
+    return items.map(item => ({ type: "chat.send", id: item.id, text: item.text,
+      attachments: item.attachments.map(({ previewUri, pending, ...reference }) => reference),
+      execution: item.execution, ...(item.conductorTarget ? { conductorTarget: item.conductorTarget } : {}) }));
+  }
+
+  function confirmationFailed() {
+    clearTimeout(confirmationTimer);
+    confirmationTimer = undefined;
+    for (const item of state.pendingRequests || []) {
+      item.rejected = true;
+      item.retryable = false;
+      item.confirming = false;
+      item.hostAcknowledged = false;
+    }
+    document.getElementById("pending-queue-toggle").setAttribute("aria-expanded", "true");
+    renderAll(); persist();
+  }
 
   /** The original text, attachments and captured settings return to the composer unchanged. */
   function restoreToComposer(id) {
@@ -59,7 +79,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
   function checkPendingConfirmations() {
     confirmationTimer = undefined;
     const ids = (state.pendingRequests || []).filter(item => !item.rejected).map(item => item.id);
-    if (ids.length) vscode.postMessage({ type: "chat.status", ids });
+    if (ids.length) vscode.postMessage({ type: "chat.status", ids, pendingRequests: requestSnapshots(state.pendingRequests.filter(item => ids.includes(item.id))) });
     scheduleConfirmationCheck();
   }
   function scheduleConfirmationCheck() {
@@ -76,7 +96,9 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     const expanded = pending.length > 0 && toggle.getAttribute("aria-expanded") === "true";
     toggle.hidden = pending.length === 0;
     toggle.setAttribute("aria-expanded", String(expanded));
-    label.textContent = t("queue.count", pending.length);
+    const failed = pending.filter(item => item.rejected && item.retryable);
+    const unknown = pending.filter(item => item.rejected && !item.retryable);
+    label.textContent = t(failed.length === pending.length ? "queue.failedCount" : unknown.length === pending.length ? "queue.unknownCount" : "queue.count", pending.length);
     toggle.setAttribute("aria-label", t("queue.items", pending.length));
     toggle.title = t("queue.expand", pending.length);
     toggle.onclick = function () {
@@ -91,17 +113,24 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       return;
     }
     const nodes = [];
-    const description = queue.querySelector(".pending-queue-description") || document.createElement("p");
-    description.className = "pending-queue-description";
-    description.textContent = state.pendingDecisionRunId ? t("ui.queued.messages.will.run.together.after.your.decision") : t("ui.queued.messages.retain.their.execution.action.only.matching.actions.run.together");
-    nodes.push(description);
-    if (pending.some(function (item) { return !item.rejected; }) && !state.running && !state.pendingDecisionRunId) {
-      const resume = queue.querySelector("[data-queue-resume]") || document.createElement("button");
-      resume.dataset.queueResume = "true";
-      resume.type = "button";
-      resume.textContent = t("ui.check.run.status.and.resume.queue");
-      resume.onclick = function () { vscode.postMessage({ type: "queue.resume" }); };
-      nodes.push(resume);
+    if (failed.length || unknown.length) {
+      const notice = queue.querySelector(".pending-queue-description") || document.createElement("p");
+      notice.className = "pending-queue-description";
+      notice.setAttribute("role", "status");
+      notice.textContent = t(unknown.length ? "queue.unknown" : "queue.failed");
+      nodes.push(notice);
+      const action = queue.querySelector("[data-queue-check]") || document.createElement("button");
+      action.type = "button";
+      action.dataset.queueCheck = "true";
+      action.textContent = t(unknown.length ? "queue.checkAgain" : "queue.retry");
+      action.onclick = function () {
+        const items = unknown.length ? unknown : failed;
+        items.forEach(item => { item.rejected = false; item.hostAcknowledged = false; item.confirming = true; });
+        vscode.postMessage({ type: "chat.status", ids: items.map(item => item.id),
+          pendingRequests: requestSnapshots(items), ...(!unknown.length ? { retry: true } : {}) });
+        renderAll(); persist();
+      };
+      nodes.push(action);
     }
     if (pending.some(function (item) { return !item.rejected; }) && !state.running && state.pendingDecisionRunId) {
       // The waiting messages are the Human's reply: send them as the answer instead of leaving them locked behind the question.
@@ -112,25 +141,15 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       answer.onclick = function () { vscode.postMessage({ type: "queue.answer" }); };
       nodes.push(answer);
     }
-    if (pending.some(function (item) { return !item.rejected; }) && state.running && !state.pendingDecisionRunId) {
-      // Stopping the current run dispatches the queue next; unlike Escape it always retries.
-      const sendNow = queue.querySelector("[data-queue-send-now]") || document.createElement("button");
-      sendNow.dataset.queueSendNow = "true";
-      sendNow.type = "button";
-      sendNow.textContent = t("ui.stop.current.run.and.send.queued.messages.now");
-      sendNow.onclick = function () { cancelRun(true); };
-      nodes.push(sendNow);
-    }
     const ids = new Set(pending.map(function (item) { return item.id; }));
     for (const id of pendingQueueRows.keys()) {
       if (!ids.has(id)) pendingQueueRows.delete(id);
     }
     pending.forEach(function (item) {
-      const key = JSON.stringify([uiLocale(), item.text, item.attachments.map(function (attachment) { return attachment.name; }), submissionFromExecution(item.execution), Boolean(item.rejected), Boolean(item.hostAcknowledged)]);
+      const key = JSON.stringify([uiLocale(), item.text, item.attachments.map(function (attachment) { return attachment.name; }), Boolean(item.rejected), Boolean(item.retryable), Boolean(item.confirming), Boolean(item.hostAcknowledged)]);
       const cached = pendingQueueRows.get(item.id);
       if (cached?.key === key) {
         const recover = cached.nodes[1];
-        if (recover?.dataset.queueRecover) recover.disabled = hasComposerContent();
         const edit = recover?.querySelector?.("[data-queue-edit]");
         if (edit) edit.disabled = hasComposerContent() || removing.has(item.id);
         nodes.push(...cached.nodes);
@@ -138,25 +157,14 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       }
       const rowNodes = [];
       const entry = document.createElement("div");
+      entry.className = "pending-queue-item";
       entry.textContent = item.text + (item.attachments.length ? " · " + item.attachments.map(function (attachment) { return attachment.name; }).join(", ") : "");
       const status = document.createElement("span");
       status.className = "pending-request-feedback";
-      status.textContent = t(item.rejected ? "feedback.rejected" : item.hostAcknowledged ? "feedback.queued" : "feedback.sending");
+      status.textContent = t(item.rejected ? item.retryable ? "queue.failedShort" : "queue.unknownShort" : item.hostAcknowledged ? "queue.waitingShort" : item.confirming ? "queue.checkingShort" : "queue.sendingShort");
       entry.append(status);
-      renderSubmission(entry, submissionFromExecution(item.execution));
       rowNodes.push(entry);
-      if (item.rejected) {
-        const recover = document.createElement("button");
-        recover.type = "button";
-        recover.textContent = t("ui.submission.unconfirmed.restore.to.input");
-        recover.dataset.queueRecover = "true";
-        recover.disabled = hasComposerContent();
-        recover.addEventListener("click", function () {
-          if (hasComposerContent()) return;
-          restoreToComposer(item.id);
-        });
-        rowNodes.push(recover);
-      } else if (item.hostAcknowledged) {
+      if ((!item.rejected && item.hostAcknowledged) || item.retryable) {
         // Still waiting in the host queue: it can be withdrawn, or withdrawn back into the composer to edit.
         const actions = document.createElement("div");
         actions.className = "pending-queue-actions";
@@ -196,6 +204,8 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
 
   return {
     renderPendingQueue,
-    handleRemoved
+    handleRemoved,
+    requestSnapshots,
+    confirmationFailed
   };
 };

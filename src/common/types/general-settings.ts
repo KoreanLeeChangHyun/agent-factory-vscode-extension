@@ -1,5 +1,6 @@
 export interface GeneralSettings {
   readonly startup: "restore" | "new";
+  readonly colorTheme: "auto" | "agent-factory-blue" | "dark-modern" | "carbon-gray-100" | "radix-gray-blue";
   readonly notifyCompleted: boolean;
   readonly notifyFailed: boolean;
   readonly notifyDecision: boolean;
@@ -8,12 +9,13 @@ export interface GeneralSettings {
 }
 
 export const GENERAL_SETTINGS_DEFAULTS: GeneralSettings = {
-  startup: "restore", notifyCompleted: true, notifyFailed: true,
+  startup: "restore", colorTheme: "auto", notifyCompleted: true, notifyFailed: true,
   notifyDecision: true, notifyBackgroundOnly: true, notifySound: false
 };
 
 export function validGeneralSetting(key: unknown, value: unknown): key is keyof GeneralSettings {
   if (key === "startup") return value === "restore" || value === "new";
+  if (key === "colorTheme") return typeof value === "string" && ["auto", "agent-factory-blue", "dark-modern", "carbon-gray-100", "radix-gray-blue"].includes(value);
   return typeof key === "string" && ["notifyCompleted", "notifyFailed", "notifyDecision", "notifyBackgroundOnly", "notifySound"].includes(key)
     && typeof value === "boolean";
 }

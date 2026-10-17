@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
 async function writeLoop(agentsRoot, agent, loop, state) {
@@ -11,9 +12,67 @@ async function writeLoop(agentsRoot, agent, loop, state) {
   await writeFile(path, JSON.stringify(state));
 }
 
+test("request fields do not repeat structured sections as a missing goal or change", async () => {
+  const { requestFields, changeRequestFields } = await importTypeScript("src/infrastructure/agent-factory/runtime/request-presentation.ts");
+  assert.deepEqual(requestFields("## Scope\n- 설정 저장\n## Done\n재열기 통과"),
+    { goal: "", scope: "- 설정 저장", completion: "재열기 통과", constraints: "" });
+  assert.deepEqual(requestFields("설정을 복원합니다.\n\n## Scope\n저장 경로\n## Constraints\n삭제 금지"),
+    { goal: "설정을 복원합니다.", scope: "저장 경로", completion: "", constraints: "삭제 금지" });
+  assert.deepEqual(changeRequestFields("## 요청 사유\n복원 누락\n## 완료 기준\n재열기 통과"),
+    { content: "", reason: "복원 누락", impact: "", completion: "재열기 통과" });
+  assert.deepEqual(changeRequestFields("재열기를 추가합니다.\n## 영향 범위\n설정 검사"),
+    { content: "재열기를 추가합니다.", reason: "", impact: "설정 검사", completion: "" });
+  assert.equal(requestFields("## Scope\n첫 범위\n## Scope\n둘째 범위").scope, "첫 범위\n\n둘째 범위");
+  const unknown = "## 참고\n반드시 보존할 경로: `src/config.ts`";
+  assert.equal(requestFields(unknown).goal, unknown, "Unrecognized content is preserved without summarizing");
+  assert.deepEqual(requestFields("   ## Goal\n복원\n   ## Done\n통과"),
+    { goal: "복원", scope: "", completion: "통과", constraints: "" });
+});
+
+test("Main request views separate internal notifications and captured guidance without changing the original", async t => {
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const notificationContext = await importTypeScript("src/infrastructure/agent-factory/runtime/workflow-notification.ts");
+  const root = await mkdtemp(join(tmpdir(), "af-internal-request-")); t.after(() => rm(root, { recursive: true, force: true }));
+  const agentsRoot = join(root, "agents");
+  const source = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+  const template = source.match(/const message = previous\?\.message \?\? (`\[Engine workflow result[\s\S]*?`);/)[1];
+  const engine = pendingDecision => {
+    const context = { ...notificationContext, flow: { loopId: "loop-one", status: pendingDecision ? "needs-human-decision" : "completed", pendingDecision,
+      workflow: { description: "# Goal\n내부 작업 설명", tasks: [{ id: "task-one", result: "원문😀".repeat(2000) }] } } };
+    runInNewContext(`notification = ${template};`, context);
+    return context.notification;
+  };
+  const notification = engine();
+  const guidance = '\n\n[Delegated agent model settings for this request]\n{"work":"fixture-model"}\n[End delegated agent model settings]';
+  const cases = [
+    { raw: notification, internal: true, goal: "" },
+    { raw: engine({ id: "decision-one", question: "Missing input" }) + guidance, internal: true, goal: "" },
+    { raw: "사용자 요청😀" + guidance, goal: "사용자 요청😀" },
+    { raw: "이 알림을 설명해 주세요.\n" + notification, goal: "이 알림을 설명해 주세요.\n" + notification },
+    { raw: "```text\n" + notification + "\n```", goal: "```text\n" + notification + "\n```" },
+    { raw: notification.replace('"loopId":', '"otherId":'), goal: notification.replace('"loopId":', '"otherId":') },
+    { raw: notification, role: "work", goal: notification },
+    { raw: notification, binding: { description: "# Goal\n기록된 작업 목표", completionCriteria: "완료 기준" }, goal: "기록된 작업 목표" }
+  ];
+  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  for (const [index, fixture] of cases.entries()) {
+    const runId = "run-case-" + index;
+    const directory = join(agentsRoot, "main", "runs", runId); await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "state.json"), JSON.stringify({ agentId: "main", runId, role: fixture.role || "main", taskBinding: fixture.binding }));
+    await writeFile(join(directory, "request.md"), fixture.raw);
+    const view = await client.requestView("main", runId);
+    assert.equal(view.backgroundContinuation, fixture.internal, "classification of fixture " + index);
+    assert.equal(view.fields.goal, fixture.goal, "visible content of fixture " + index);
+    assert.equal(view.fields.completion, fixture.binding?.completionCriteria || "");
+    assert.equal(view.original, fixture.raw, "Internal data and app guidance remain available verbatim");
+    assert.equal(await readFile(join(directory, "request.md"), "utf8"), fixture.raw, "Presentation never rewrites runtime records");
+  }
+});
+
 test("request views and restored task history preserve A/A-1/A-2 and separate an identical B", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
-  const { requestFields } = await importTypeScript("src/infrastructure/agent-factory/runtime/request-presentation.ts");
+  const { requestFields, changeRequestFields } = await importTypeScript("src/infrastructure/agent-factory/runtime/request-presentation.ts");
   const root = await mkdtemp(join(tmpdir(), "af-request-view-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents");
   const original = "# Goal\n설정 복원\n# Scope\n원래 범위 유지\n# Done\n재시작 검사 통과\n# Constraints\n권한 확대 금지\n";
@@ -21,10 +80,14 @@ test("request views and restored task history preserve A/A-1/A-2 and separate an
   assert.equal(requestFields("Free text\n```md\n# Goal\nQuoted heading\n```").goal, "Free text\n```md\n# Goal\nQuoted heading\n```", "Code fences are never interpreted as fields");
   assert.equal(requestFields("## 1. 범위\n### 포함\n저장\n### 제외\n삭제\n## 2. 완료 기준\n복원 확인").scope,
     "### 포함\n저장\n### 제외\n삭제", "Nested sections remain inside their explicit scope");
+  assert.deepEqual(changeRequestFields("## 1. 변경 내용\n재열기 검사 추가\n## 2. 요청 사유\n복원 누락\n## 3. 영향 범위\n설정 검사만\n## 4. 완료 기준\n재열기 통과"),
+    { content: "재열기 검사 추가", reason: "복원 누락", impact: "설정 검사만", completion: "재열기 통과" });
+  const delta = "짧은 추가 요청\n```md\n# Reason\n인용일 뿐\n```";
+  assert.deepEqual(changeRequestFields(delta), { content: delta, reason: "", impact: "", completion: "" }, "Free text and code stay intact; missing reasons are not inferred");
   const task = { id: "task-A", title: "동일 제목", description: original, completionCriteria: "재시작 검사 통과",
     workStatus: "completed", workAgentId: "worker", workRunId: "run-A2", requestRevision: 3, userRevisionCount: 2 };
   const history = [0, 1, 2].map(number => ({ agentId: "worker", runId: "run-A" + number, role: "work", workflowId: "flow-A", taskId: "task-A", requestRevision: number + 1 }));
-  const corrections = [1, 2].map(number => ({ taskId: "task-A", number, baseRequestRevision: number,
+  const corrections = [1, 2].map(number => ({ id: "change-" + number, taskId: "task-A", number, baseRequestRevision: number,
     previousRunId: "run-A" + (number - 1), continuationRunId: "run-A" + number, message: "수정 " + number,
     status: "delivered", actor: "human", createdAt: `2026-10-12T13:0${number}:00Z` }));
   await writeLoop(agentsRoot, "worker", "loop-A", { status: "completed", workAgentId: "worker", workflow: { id: "flow-A", title: "A", tasks: [task] },
@@ -32,20 +95,34 @@ test("request views and restored task history preserve A/A-1/A-2 and separate an
   for (const [index, item] of history.entries()) {
     const directory = join(agentsRoot, "worker", "runs", item.runId); await mkdir(directory, { recursive: true });
     await writeFile(join(directory, "state.json"), JSON.stringify({ ...item, status: "completed", acceptedAt: `2026-10-12T13:0${index}:01Z`,
+      sessionId: index < 2 ? "session-reused" : "session-new", parentAgentId: "main", parentRunId: "source",
       taskBinding: { workflowId: "flow-A", taskId: "task-A", title: task.title, description: original, completionCriteria: task.completionCriteria } }));
     await writeFile(join(directory, "request.md"), index ? "Exact delta " + index + "\n" : original);
   }
   await writeLoop(agentsRoot, "worker", "loop-B", { status: "completed", workAgentId: "worker", workflow: { id: "flow-B", title: "B", tasks: [{ ...task, id: "task-B", workRunId: undefined, userRevisionCount: 0 }] }, execution: { taskMode: "work" } });
   const client = () => { const value = new AgentFactoryClient(join(root, "exec.py"), root); value.location = async () => ({ home: root, projectId: "project-test", agentsRoot }); return value; };
+  const parent = join(agentsRoot, "main", "runs", "source"); await mkdir(parent, { recursive: true });
+  await writeFile(join(parent, "state.json"), JSON.stringify({ agentId: "main", runId: "source", role: "main" }));
+  await writeFile(join(parent, "request.md"), "원래 사용자 요청");
+  // A new loop for the same brief must not erase the previous session's attempts.
+  await writeLoop(agentsRoot, "worker", "loop-A-new", { status: "completed", updatedAt: "2026-10-13T00:00:00Z", workAgentId: "worker",
+    workflow: { id: "flow-A", title: "A", tasks: [{ ...task, description: "Revised task overview" }] }, dispatchHistory: [history[2]], userRevisions: corrections, execution: { taskMode: "work" } });
   const entries = await client().listProjectTasks();
   assert.equal(entries.length, 2);
   const a = entries.find(entry => entry.id === "flow-A").tasks[0];
   assert.equal(a.runs.length, 3); assert.equal(a.userRevisionCount, 2);
+  assert.deepEqual(a.runs.map(run => run.sessionId), ["session-reused", "session-reused", "session-new"], "sessions come from each execution, not the current worker");
+  assert.equal(a.description, "Revised task overview");
+  assert.equal(a.runs[0].instruction, original, "old attempts keep their captured instruction");
+  assert.deepEqual(a.runs[0].humanRequest, { agentId: "main", runId: "source", text: "원래 사용자 요청" });
   assert.deepEqual(a.commands.map(command => command.kind), ["request", "revision", "revision"]);
   assert.deepEqual((await client().requestView("worker", "run-A0")).changes, [], "Historical original cannot acquire future corrections");
   const view = await client().requestView("worker", "run-A2");
   assert.deepEqual(view.fields, requestFields(original));
   assert.deepEqual(view.changes.map(change => [change.number, change.baseRevision, change.text]), [[1, 1, "수정 1"], [2, 2, "수정 2"]]);
+  assert.deepEqual(view.changes.map(change => [change.id, change.kind, change.runId, change.requestRevision]),
+    [["change-1", "revision", "run-A1", 2], ["change-2", "revision", "run-A2", 3]]);
+  assert.deepEqual(view.changes[0].fields, { content: "수정 1", reason: "", impact: "", completion: "" });
   assert.equal(view.original, "Exact delta 2\n");
   assert.equal(JSON.parse(view.metadata).taskBinding.description, original);
   await assert.rejects(client().requestView("../escape", "run-A0"));
@@ -470,4 +547,18 @@ test("provider handoff runs loop.py handoff as the Human for an unfinished loop;
   const entry = (await client.listProjectTasks()).find(value => value.loopId === "loop-a");
   assert.deepEqual(entry.handoffs, [{ id: "handoff-0", fromAgentId: "worker-0", toAgentId: "worker-a", taskId: "task-a", fromProvider: "codex", toProvider: "codex",
     fromModel: "m0", toModel: "m1", reason: "earlier", actor: "human", createdAt: "2026-10-09T00:00:00Z" }]);
+});
+
+
+test("domain capacity is projected and accepts only positive integer revision-bound edits", async () => {
+  const { projectDomains } = await importTypeScript("src/infrastructure/agent-factory/projects/project-tasks.ts");
+  const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
+  const id = "domain-123456abcdef";
+  const projected = projectDomains({ revision: 4, domains: [{ id, name: "Work", maxSessions: 3, operatingAgentIds: ["worker-a", "../invalid"] }], assignments: {} });
+  assert.equal(projected.domains[0].maxSessions, 3);
+  assert.deepEqual(projected.domains[0].operatingAgentIds, ["worker-a"]);
+  const edit = { type: "domain.capacity", domainId: id, maxSessions: 2, revision: 4 };
+  assert.deepEqual(parseClientMessage(edit), edit);
+  for (const maxSessions of [0, -1, 1.5, "2", null, true, Number.MAX_SAFE_INTEGER + 1]) assert.equal(parseClientMessage({ ...edit, maxSessions }), undefined);
+  assert.equal(parseClientMessage({ ...edit, revision: -1 }), undefined);
 });

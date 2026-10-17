@@ -1,0 +1,116 @@
+/* Reusable component skins. Existing class aliases allow incremental markup
+   migration; new UI can use af-tab, af-icon-button, af-card and af-menu directly.
+   Size, placement, flow, visibility and task state belong to the feature. */
+
+/* One keyboard focus policy, including controls whose feature styles reset
+   outlines. The offset may be inset for clipped rows and small toolbars. */
+:focus-visible {
+  outline: var(--af-focus-ring) !important;
+  outline-offset: var(--af-focus-offset, 2px) !important;
+}
+:where(button, input, select, textarea):disabled,
+:where(button, [role="button"])[aria-disabled="true"] { opacity: var(--af-disabled-opacity); cursor: default; }
+
+.af-button, .maestro-button {
+  color: var(--af-button-foreground); background: var(--af-button-background);
+  border: 1px solid var(--af-button-border); border-radius: var(--af-control-radius); cursor: pointer;
+}
+:is(.af-button, .maestro-button):hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-button-hover); }
+.af-button--primary, .maestro-button.is-primary {
+  color: var(--af-primary-foreground); background: var(--af-primary-background); border-color: transparent;
+}
+:is(.af-button--primary, .maestro-button.is-primary):hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-primary-hover); }
+.af-button--danger, .maestro-button.maestro-danger { color: var(--vscode-errorForeground, #f85149); }
+
+.af-tab, [role="tab"], .maestro-views button, .model-vendor-tab,
+.notes-scope-tabs button, .question-tabs button, .settings-tabs button {
+  color: var(--af-muted); background: var(--af-tab-background);
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+  box-shadow: none; cursor: pointer; --af-focus-offset: -2px;
+}
+:is(.af-tab, [role="tab"], .maestro-views button, .model-vendor-tab, .notes-scope-tabs button, .question-tabs button, .settings-tabs button):hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--af-hover-foreground); background-color: var(--af-hover-background);
+}
+:is(.af-tab, [role="tab"], .maestro-views button, .model-vendor-tab, .notes-scope-tabs button, .question-tabs button, .settings-tabs button):is([aria-selected="true"], [aria-current="page"]) {
+  color: var(--af-tab-selected-foreground); background-color: var(--af-tab-selected-background);
+  border-bottom-color: var(--af-tab-indicator); box-shadow: none;
+}
+
+.af-icon-button, .utility-button, .maestro-icon-button, .agent-settings-close {
+  color: var(--af-muted); background: transparent;
+  border: 1px solid transparent; border-radius: var(--af-control-radius);
+  cursor: pointer; --af-focus-offset: -1px;
+}
+:is(.af-icon-button, .utility-button, .maestro-icon-button, .agent-settings-close):is(:hover, [aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) {
+  color: var(--af-hover-foreground); background-color: var(--af-hover-background); border-color: var(--af-border);
+}
+.af-icon, .af-icon-button > svg {
+  width: var(--af-icon-size); height: var(--af-icon-size); flex: 0 0 auto;
+  fill: none; stroke: currentColor; stroke-width: var(--af-icon-stroke-width);
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+.af-card, .managed-agent-card, .maestro-card, .provider-row, .sample-card, .task-flow {
+  background-color: var(--af-card-background); color: var(--af-foreground);
+  border: 1px solid var(--af-card-border); border-radius: var(--af-card-radius);
+}
+:is(.af-card, .maestro-card):is(button, a, [role="button"]):hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-list-hover); }
+:is(.af-card, .maestro-card)[aria-current="true"] { background-color: var(--af-inactive-selection); box-shadow: inset 2px 0 var(--af-focus-color); }
+
+.af-menu, .setting-menu, .utility-list-menu, .model-picker-popup, .maestro-filter-popover {
+  color: var(--af-menu-foreground); background-color: var(--af-menu-background);
+  border: 1px solid var(--af-menu-border); border-radius: var(--af-control-radius); box-shadow: var(--af-menu-shadow);
+}
+:where(.af-menu) :where([role="menuitem"], [role="option"]):is(:hover, :focus-visible, [aria-selected="true"]):not([aria-disabled="true"]) {
+  color: var(--af-menu-selection-foreground); background-color: var(--af-menu-selection);
+}
+
+@media (forced-colors: active) {
+  :is(.af-tab, [role="tab"], .maestro-views button, .model-vendor-tab):is([aria-selected="true"], [aria-current="page"]) {
+    border-bottom-color: Highlight; color: CanvasText;
+  }
+  :is(.af-card, .maestro-card)[aria-current="true"] { outline: 1px solid Highlight; }
+}
+
+/* Existing stroked UI icons share the same rendering contract. */
+.utility-button svg,
+.icon-button svg,
+.send-button svg,
+.setting-check,
+.setting-button .submission-robot-icon,
+.setting-button .chevron-icon,
+.question-copy-icon,
+#worktree-button svg,
+.status-settings button svg,
+.run-status-chevron,
+.task-mode-icon,
+.execution-mode-icon,
+.task-history > summary svg,
+.task-flow-row > .task-flow-session svg,
+:is(.task-flow-row, .task-history-disclosure > summary, .task-history-legacy) .task-flow-dismiss svg,
+.mode-button svg,
+.mode-button.toggle-control .toggle-icon rect,
+.pending-queue-toggle svg,
+.submission-chevron,
+.submit-icon,
+.toggle-control .scroll-state-icon,
+.continue-current-toggle .toggle-icon rect,
+.bash-command-toggle svg,
+.act-icon,
+.jump-to-bottom svg,
+.message-user .message-copy svg,
+.message-user .message-guidance summary svg,
+.agent-settings-close-icon,
+.agent-role-icon,
+:is(#model-menu, #global-agent-settings) .agent-preset-icon svg,
+.bot-arm, .bot-antenna, .bot-feet, .bot-mouth, .bot-badge, .bot-eyes,
+.bot-typing-hand,
+.bot-prop-line, .bot-steam, .bot-sleep-marks, .bot-celebration,
+.bot-menu > button > svg,
+.bot-menu .companion-actions svg,
+.maestro-icon-button svg,
+.maestro-add > svg,
+.maestro-section-toggle svg,
+.maestro-group > summary svg,
+.maestro-activity-icon,
+.maestro-open-glyph { fill: none; stroke: currentColor; stroke-width: var(--af-icon-stroke-width); stroke-linecap: round; stroke-linejoin: round; }

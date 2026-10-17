@@ -22,6 +22,24 @@ test("agent deletion validates identity, acknowledgement and invalidates session
   assert.equal(calls.length, 3);
 });
 
+test("agent deletion preview and task-inclusive deletion use explicit runtime flags", async () => {
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const client = new AgentFactoryClient("/unused/exec.py", "/project");
+  const calls = [];
+  client.command = async args => {
+    calls.push(args);
+    return args.includes("--preview") ? { kind: "agent-delete-preview", agentId: "main-one", tasks: 2 } : { kind: "agent-deleted", agentId: "main-one" };
+  };
+  assert.deepEqual(await client.previewAgentDeletion("main-one"), { tasks: 2 });
+  await client.deleteAgent("main-one", { withTasks: true });
+  await client.deleteAgent("main-one");
+  assert.ok(calls[0].includes("--preview"));
+  assert.ok(calls[1].includes("--with-tasks"));
+  assert.ok(!calls[2].includes("--with-tasks"));
+  client.command = async () => ({ kind: "agent-delete-preview", agentId: "main-other", tasks: 2 });
+  await assert.rejects(client.previewAgentDeletion("main-one"), /preview/);
+});
+
 test("failed or mismatched agent deletion preserves cached sessions", async () => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/project");

@@ -8,6 +8,13 @@ globalThis.AgentFactoryChat.interview = function (host) {
 
   function canAnswerInterview(event) {
     if (event.streaming) return false;
+    if (event.outputParentId) {
+      const parent = state.timeline.find(item => item.id === event.outputParentId);
+      const run = parent?.presentation?.runs.find(item => item.runId === event.runId);
+      const current = state.pendingDecisionRunId === event.runId ||
+        (indexedTimeline().latestTurn === parent && parent?.presentation?.runs.at(-1)?.runId === event.runId);
+      return Boolean(run?.final && !run.conflicts?.length && current && !event.choiceAnswer && !state.running && !state.pendingRequests?.length && state.runtimeAvailable);
+    }
     const scoped = host.conductorUI?.canAnswerChoice?.(event);
     if (scoped !== undefined) return scoped;
     if (event.type === "interview") {

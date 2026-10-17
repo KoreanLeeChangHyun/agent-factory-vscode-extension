@@ -1,69 +1,194 @@
-/* Domains view: list of domains with the selected domain's detail; narrow panels alternate list and detail. */
-.domain-center { padding: 8px 12px; min-height: 0; overflow: auto; }
+/* The domain detail opens beside the list; the list shrinks to the remaining width. */
+.domain-center { --domain-surface: var(--af-chat-background, var(--vscode-editor-background, #1e1e1e)); --domain-columns: 136px minmax(0, 1fr) 36px 40px 32px; display: flex; flex-direction: column; padding: 0 6px 6px; min-width: 0; min-height: 0; overflow: hidden; background: var(--domain-surface); }
 .domain-center[hidden] { display: none; }
-/* Search, status filter and the domain count sit in the header row beside the view tabs, in the shared search/select design. */
-.domain-toolbar { display: flex; flex: 1 1 260px; flex-wrap: wrap; gap: 6px 8px; align-items: center; min-width: 0; padding: 4px 0; }
-.domain-toolbar[hidden] { display: none; }
-.domain-toolbar .domain-search { flex: 1 1 140px; }
-.domain-toolbar .domain-filter { flex: 0 1 130px; min-width: 96px; }
-.domain-toolbar .domain-filter select { box-sizing: border-box; width: 100%; height: var(--settings-control-height, 34px); padding: 0 28px 0 9px; border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border, #ffffff20)); border-radius: 6px; font: inherit; font-size: 12px; color: var(--vscode-dropdown-foreground, var(--vscode-foreground)); background: var(--vscode-dropdown-background, var(--vscode-editor-background)); appearance: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.domain-toolbar .domain-filter select:hover { border-color: var(--vscode-descriptionForeground); }
-.domain-toolbar .domain-filter select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-@media (forced-colors: active) { .domain-toolbar .domain-filter select { appearance: auto; } }
-.domain-toolbar .domain-meta { flex: 0 0 auto; margin: 0; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.domain-meta, .domain-state { margin: 4px 0; color: var(--vscode-descriptionForeground); }
-.domain-workspace { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
-/* Detail: list | draggable splitter | detail. The list's width is --domain-list-width (the saved choice, clamped so both
-   panes stay usable); without a choice the panes share the width 2:3. Same splitter design as the Workers view. */
-.domain-workspace[data-view="detail"] { grid-template-columns: var(--domain-list-width, minmax(240px, 2fr)) 6px minmax(0, 3fr); }
-.domain-workspace[data-view="detail"] > .domain-detail { padding-inline-start: 12px; }
-.domain-splitter { position: relative; z-index: 2; align-self: stretch; width: 6px; min-height: 100%; cursor: col-resize; touch-action: none; background: transparent; }
-/* A 1px rule centred in the 6px hit area; it takes the focus colour while hovered, focused or dragged. */
-.domain-splitter::before { content: ""; position: absolute; inset-block: 0; inset-inline: 2px; background: var(--maestro-separator, var(--vscode-panel-border, #454545)); transition: background-color 120ms ease; }
-.domain-splitter:is(:hover, :focus-visible, .is-dragging)::before { background: var(--vscode-focusBorder, var(--af-color-accent)); }
-.domain-splitter:focus-visible { outline: none; }
-.domain-workspace.is-resizing { user-select: none; }
-@media (prefers-reduced-motion: reduce) { .domain-splitter::before { transition: none; } }
-.domain-list { margin: 0; padding: 0; max-height: calc(100vh - 140px); overflow: auto; }
-.domain-group { list-style: none; margin: 0; padding: 0; }
-.domain-group-active { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 12px; }
+.domain-state { margin: 4px 0; color: var(--af-muted); }
+.domain-workspace { position: relative; display: grid; flex: 1 1 0; min-width: 0; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+.domain-workspace[data-view="detail"] { grid-template-columns: minmax(0, 1fr) auto; }
+.domain-list { container: domain-list / inline-size; margin: 0; padding: 0; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+/* Each domain heading is followed by all matching model-bearing performer lines. */
+.domain-group, .domain-table { list-style: none; margin: 0; padding: 0; }
+.domain-table { box-sizing: border-box; width: 100%; min-width: 0; }
 .domain-row { min-width: 0; }
-.domain-group-active .domain-row { border: 1px solid var(--maestro-separator, var(--vscode-panel-border, #ffffff20)); border-radius: 8px; }
-.domain-group-active .domain-row-button { border-bottom-color: transparent; border-radius: 8px; }
-.domain-row-active .domain-row-result { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--vscode-foreground); }
-.domain-row-button { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px; text-align: start; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-bottom-color: var(--vscode-panel-border); cursor: pointer; }
-.domain-row-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.domain-row-button:hover { background: var(--vscode-list-hoverBackground); }
-.domain-row-button[aria-current="true"] { background: var(--vscode-list-inactiveSelectionBackground, color-mix(in srgb, currentColor 10%, transparent)); box-shadow: inset 2px 0 0 var(--vscode-focusBorder, var(--af-color-accent)); }
-.domain-row-button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.domain-row-line { display: flex; gap: 8px; align-items: baseline; }
-.domain-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.domain-row-working { flex: 0 0 auto; color: var(--vscode-descriptionForeground); font-size: 11px; }
-.domain-status { flex: 0 0 auto; margin-inline-start: auto; }
-.domain-row[data-status="decision"] .domain-status, .domain-row[data-status="failed"] .domain-status, .domain-row[data-status="contested"] .domain-status { color: var(--vscode-errorForeground); }
-.domain-row-task, .domain-row-result, .domain-unhired { color: var(--vscode-descriptionForeground); }
-.domain-unhired { font-style: italic; }
-.domain-detail { min-width: 0; overflow-wrap: anywhere; }
-.domain-detail h3 { margin: 4px 0; font-size: 1.05em; }
-.domain-detail h4 { margin: 10px 0 2px; font-size: 1em; }
-.domain-detail p { margin: 2px 0; }
-.domain-owner { color: var(--vscode-descriptionForeground); }
-.domain-timeline { list-style: none; margin: 4px 0 0; padding: 0 0 0 10px; border-inline-start: 2px solid var(--maestro-separator, var(--vscode-panel-border, #ffffff20)); }
-.domain-timeline-item { position: relative; display: grid; gap: 2px; padding: 4px 0 10px 10px; }
-.domain-timeline-item::before { content: ""; position: absolute; left: -16px; top: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-descriptionForeground); }
-.domain-timeline-current::before { background: var(--vscode-focusBorder, var(--af-color-accent)); }
-.domain-timeline-when, .domain-timeline-state { color: var(--vscode-descriptionForeground); font-size: 11px; font-variant-numeric: tabular-nums; }
+.domain-task-preview { display: grid; grid-template-columns: var(--domain-columns); column-gap: 6px; }
+.domain-row-button { display: block; box-sizing: border-box; padding-block: 0 4px; padding-inline: 0; min-width: 0; font-size: 12px; line-height: 18px; border-bottom: 1px solid var(--vscode-contrastBorder, color-mix(in srgb, var(--af-foreground) 12%, var(--domain-surface))); }
+.domain-row-top { display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-width: 0; height: 28px; margin: 0; padding-inline: 0 6px; border: 0; background: transparent; font: inherit; }
+.domain-row-title, .domain-task-preview { border: 0; border-radius: 0; color: inherit; background: transparent; padding: 0; min-width: 0; text-align: start; font: inherit; cursor: pointer; }
+.domain-row-title { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; max-width: 60%; height: 100%; }
+.domain-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); font-size: 11px; font-weight: 400; }
+.domain-summary-separator { color: var(--af-muted); }
+.domain-assigned { flex: none; color: var(--af-muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.domain-tag { display: inline-block; vertical-align: middle; box-sizing: border-box; max-width: 100%; padding: 0 0 0 6px; border: 0; border-inline-start: 2px solid var(--vscode-contrastBorder, var(--domain-color, #3296f6)); border-radius: 0; background: transparent; color: var(--af-foreground); font-size: 12px; font-weight: 600; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.domain-performer-state, .domain-summary-status)[data-status="failed"] { color: var(--vscode-errorForeground, #f48771); }
+:is(.domain-performer-state, .domain-summary-status):is([data-status="decision"], [data-status="uncertain"]) { color: var(--vscode-editorWarning-foreground, #cca700); }
+:is(.domain-performer-state, .domain-summary-status)[data-status="running"] { color: var(--vscode-textLink-foreground, #3794ff); }
+.domain-task-preview:hover, .domain-row-title:hover { background: var(--af-list-hover); }
+.domain-task-preview[aria-current="true"] { background: var(--af-inactive-selection); }
+.domain-row-title:focus-visible, .domain-task-preview:focus-visible { --af-focus-offset: -1px; }
+.domain-task-preview { box-sizing: border-box; align-items: center; width: 100%; height: 22px; padding-inline-end: 6px; line-height: 22px; overflow: hidden; }
+.domain-performer-info { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+/* Performer lines start at the domain name's text, one shallow step below the heading. */
+.domain-list .domain-performer-info { box-sizing: border-box; padding-inline-start: 8px; }
+.domain-list .domain-unhired { padding-inline-start: 8px; }
+.domain-performer-role { flex: none; min-width: 0; }
+/* Role is secondary metadata, not another colored badge. */
+.domain-center .domain-performer-role.maestro-role { padding: 0; border: 0; border-radius: 0; color: var(--af-muted); background: transparent; font-size: 11px; font-weight: 400; line-height: 16px; }
+.domain-performer-task { display: block; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 12px; font-weight: 400; color: var(--af-foreground); }
+.domain-performer-activity, .domain-performer-duration, .domain-performer-state { min-width: 0; color: var(--af-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.domain-performer-state { text-align: end; }
+.domain-performer-duration { text-align: end; font-variant-numeric: tabular-nums; }
+.domain-unhired { display: block; color: var(--af-muted); font-style: italic; }
+.domain-status { display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; }
+.domain-acting { list-style: none; margin: 0; padding: 0; }
+.domain-acting li { overflow-wrap: anywhere; color: var(--af-foreground); font-size: 12px; font-weight: 400; line-height: 1.5; padding-block: 5px; }
+.domain-worker-history[data-selected="true"] > summary { color: var(--vscode-textLink-foreground, var(--af-color-accent)); }
+/* The title and current performers stay in place; only the history below them scrolls. */
+.domain-detail { position: relative; box-sizing: border-box; width: var(--domain-detail-width, 520px); max-width: 100%; padding: 10px 12px; border-inline-start: 1px solid var(--maestro-separator); background: var(--domain-surface); display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; overflow-wrap: anywhere; }
+.domain-detail .maestro-button { color: var(--af-foreground); border-color: var(--vscode-panel-border, #454545); background: transparent; }
+.domain-detail .maestro-button:hover:not(:disabled) { background: var(--af-list-hover); }
+.domain-detail-resize { position: absolute; z-index: 4; inset-block: 0; inset-inline-start: 0; width: 7px; cursor: col-resize; touch-action: none; }
+.domain-detail-resize::before { content: ""; position: absolute; inset-inline-start: 2px; top: 50%; height: 32px; width: 2px; transform: translateY(-50%); background: var(--af-muted); opacity: .5; border-radius: 1px; }
+.domain-detail-resize:is(:hover, .is-dragging)::before { opacity: 1; }
+.domain-detail-resize.is-dragging { background: color-mix(in srgb, var(--af-foreground) 8%, transparent); }
+.domain-detail-resize:focus-visible {--af-focus-offset: -1px; }
+.domain-detail > :not(.domain-detail-body) { flex: none; }
+.domain-detail > .domain-acting { flex: 0 1 auto; min-height: 0; max-height: 40%; overflow-y: auto; overscroll-behavior: contain; }
+.domain-detail-body { flex: 1 1 80px; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.domain-detail-body:focus-visible, .domain-acting:focus-visible {--af-focus-offset: -1px; }
+.domain-detail h3 { margin: 0; font-size: 1.05em; }
+.domain-detail h4 { margin: 10px 0 6px; font-size: 12px; }
+.domain-detail p { margin: 0; }
+.domain-overview { margin-block: 4px 8px; overflow-wrap: anywhere; font-size: 11px; line-height: 1.6; }
+.domain-recent-activity { color: var(--af-muted); font-variant-numeric: tabular-nums; }
+.domain-owner { color: var(--af-muted); }
+.domain-timeline { list-style: none; margin: 0; padding: 0; }
+.domain-timeline-item { position: relative; display: grid; gap: 4px; padding: 10px 0; line-height: 1.5; border-top: 1px solid var(--maestro-separator, var(--vscode-panel-border, #ffffff20)); }
+.domain-timeline-item:first-child { border-top: 0; }
+.domain-timeline-current { box-shadow: inset 2px 0 var(--vscode-focusBorder, var(--af-color-accent)); padding-inline-start: 8px; }
+.domain-timeline-item[aria-current="true"] { background: var(--af-inactive-selection); }
+.domain-timeline-item:focus-visible {--af-focus-offset: -1px; }
+.domain-timeline-when, .domain-timeline-state { color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .domain-timeline-body { display: grid; gap: 2px; }
 .domain-timeline-result { margin: 0; }
-.domain-timeline-actions { display: flex; gap: 6px; margin-top: 4px; }
-.domain-disclosure { margin-top: 10px; }
-.domain-disclosure summary { cursor: pointer; }
-.domain-detail-head { display: flex; align-items: center; gap: 8px; }
-.domain-detail-head h3 { flex: 1 1 auto; min-width: 0; }
-.domain-detail-head .domain-status { margin-inline-start: 0; color: var(--vscode-descriptionForeground); }
+.domain-timeline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.domain-timeline-actions .maestro-button { min-height: 26px; padding: 3px 8px; }
+.domain-disclosure { margin-top: 6px; }
+.domain-disclosure summary { cursor: pointer; line-height: 1.6; padding-block: 3px; }
+.domain-detail-head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.domain-detail-head h3 { flex: 0 0 auto; min-width: 0; max-width: 50%; }
+.domain-detail-head .domain-status { flex: 1 1 0; min-width: 0; color: var(--af-muted); font-size: 11px; }
 .domain-close { flex: 0 0 auto; }
-@media (max-width: 600px) {
-  .domain-workspace[data-view="detail"] { grid-template-columns: 1fr; }
-  .domain-workspace[data-view="detail"] .domain-list, .domain-workspace[data-view="detail"] .domain-splitter { display: none; }
-  .domain-workspace[data-view="detail"] > .domain-detail { padding-inline-start: 0; }
+.domain-worker-history { border-top: 1px solid var(--maestro-separator, var(--vscode-panel-border, #ffffff20)); padding-top: 4px; }
+.domain-worker-history > summary { font-weight: 600; }
+.domain-session-history { margin-inline-start: 0; padding: 8px 0 0; border-top: 1px solid var(--vscode-panel-border); }
+.domain-session-history > summary { overflow-wrap: anywhere; font-size: 11px; font-weight: 500; color: var(--af-muted); }
+.domain-history-fields { display: grid; min-width: 0; gap: 2px; margin: 4px 0; }
+.domain-history-fields dt { font-size: 11px; font-weight: 600; color: var(--af-muted); }
+.domain-history-fields dd { min-width: 0; margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.domain-history-fields .domain-history-work { white-space: normal; }
+.domain-history-request > button { display: block; margin-top: 6px; }
+.domain-document-missing { font-size: 11px; color: var(--af-muted); }
+/* The list narrows beside the detail: drop the activity column, then the model and elapsed time. */
+@container domain-list (max-width: 560px) {
+  .domain-task-preview { grid-template-columns: 136px minmax(0, 1fr) 40px 32px; }
+  .domain-performer-activity { display: none; }
 }
+@container domain-list (max-width: 400px) {
+  .domain-task-preview { grid-template-columns: 44px minmax(0, 1fr) 32px; column-gap: 4px; }
+  :is(.domain-performer-model, .domain-performer-duration) { display: none; }
+}
+/* Management/report actions remain contextual to the single Domains navigation. */
+#maestro-workspace[data-domain-detail="true"] { grid-template-columns: minmax(0, 1fr); }
+#maestro-workspace[data-domain-detail="true"] > :is(#maestro-tasks, #maestro-splitter) { display: none; }
+#maestro-workspace[data-domain-detail="true"] > #maestro-detail { min-width: 0; border: 0; }
+@media (max-width: 600px) {
+  .domain-workspace[data-view="detail"] { grid-template-columns: minmax(0, 1fr); }
+  .domain-workspace[data-view="detail"] > .domain-list { visibility: hidden; }
+  .domain-workspace[data-view="detail"] > .domain-detail { position: absolute; inset: 0; width: 100%; border-inline-start: 0; padding-inline: 10px; }
+  .domain-detail-resize { display: none; }
+}
+
+/* 32 identity accents; keep DOMAIN_TONE_COUNT in domain-center.js in sync.
+   Execution status colors stay separate. Light variants preserve text contrast. */
+[data-tone="0"] { --domain-color: #3296f6; }
+.vscode-light [data-tone="0"] { --domain-color: #215fa6; }
+[data-tone="1"] { --domain-color: #39d5b5; }
+.vscode-light [data-tone="1"] { --domain-color: #136b62; }
+[data-tone="2"] { --domain-color: #b995ff; }
+.vscode-light [data-tone="2"] { --domain-color: #6854a2; }
+[data-tone="3"] { --domain-color: #ffad5c; }
+.vscode-light [data-tone="3"] { --domain-color: #8b5222; }
+[data-tone="4"] { --domain-color: #ff83b6; }
+.vscode-light [data-tone="4"] { --domain-color: #924362; }
+[data-tone="5"] { --domain-color: #b5d966; }
+.vscode-light [data-tone="5"] { --domain-color: #536c28; }
+[data-tone="6"] { --domain-color: #51c9ed; }
+.vscode-light [data-tone="6"] { --domain-color: #34647c; }
+[data-tone="7"] { --domain-color: #ff8c80; }
+.vscode-light [data-tone="7"] { --domain-color: #795353; }
+[data-tone="8"] { --domain-color: #fa38fa; }
+.vscode-light [data-tone="8"] { --domain-color: #a904a9; }
+[data-tone="9"] { --domain-color: #826afb; }
+.vscode-light [data-tone="9"] { --domain-color: #2004a9; }
+[data-tone="10"] { --domain-color: #fa3838; }
+.vscode-light [data-tone="10"] { --domain-color: #a90404; }
+[data-tone="11"] { --domain-color: #c557db; }
+.vscode-light [data-tone="11"] { --domain-color: #7c1e8f; }
+[data-tone="12"] { --domain-color: #fa38b9; }
+.vscode-light [data-tone="12"] { --domain-color: #a90472; }
+[data-tone="13"] { --domain-color: #f5daa3; }
+.vscode-light [data-tone="13"] { --domain-color: #9c6e11; }
+[data-tone="14"] { --domain-color: #a3bef5; }
+.vscode-light [data-tone="14"] { --domain-color: #11409c; }
+[data-tone="15"] { --domain-color: #db5783; }
+.vscode-light [data-tone="15"] { --domain-color: #8f1e44; }
+[data-tone="16"] { --domain-color: #abe2ed; }
+.vscode-light [data-tone="16"] { --domain-color: #1e7c8f; }
+[data-tone="17"] { --domain-color: #a281e4; }
+.vscode-light [data-tone="17"] { --domain-color: #441e8f; }
+[data-tone="18"] { --domain-color: #fa7938; }
+.vscode-light [data-tone="18"] { --domain-color: #a93b04; }
+[data-tone="19"] { --domain-color: #db6d57; }
+.vscode-light [data-tone="19"] { --domain-color: #8f311e; }
+[data-tone="20"] { --domain-color: #b26afb; }
+.vscode-light [data-tone="20"] { --domain-color: #5704a9; }
+[data-tone="21"] { --domain-color: #dc9cfc; }
+.vscode-light [data-tone="21"] { --domain-color: #7204a9; }
+[data-tone="22"] { --domain-color: #da38fa; }
+.vscode-light [data-tone="22"] { --domain-color: #8e04a9; }
+[data-tone="23"] { --domain-color: #db57af; }
+.vscode-light [data-tone="23"] { --domain-color: #8f1e69; }
+[data-tone="24"] { --domain-color: #38b9fa; }
+.vscode-light [data-tone="24"] { --domain-color: #0472a9; }
+[data-tone="25"] { --domain-color: #fa3879; }
+.vscode-light [data-tone="25"] { --domain-color: #a9043b; }
+[data-tone="26"] { --domain-color: #fa9938; }
+.vscode-light [data-tone="26"] { --domain-color: #a95704; }
+[data-tone="27"] { --domain-color: #8181e4; }
+.vscode-light [data-tone="27"] { --domain-color: #1e1e8f; }
+[data-tone="28"] { --domain-color: #fa38da; }
+.vscode-light [data-tone="28"] { --domain-color: #a9048e; }
+[data-tone="29"] { --domain-color: #fa3899; }
+.vscode-light [data-tone="29"] { --domain-color: #a90457; }
+[data-tone="30"] { --domain-color: #5799db; }
+.vscode-light [data-tone="30"] { --domain-color: #1e578f; }
+[data-tone="31"] { --domain-color: #c381e4; }
+.vscode-light [data-tone="31"] { --domain-color: #691e8f; }
+.domain-performer-model { color: var(--af-foreground); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.domain-history-controls, .domain-capacity { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 0; min-width: 0; margin: 0; }
+.domain-history-controls select { flex: 1 1 140px; min-width: 0; max-width: 100%; height: auto; padding-block: 3px; }
+.domain-history-controls button[aria-pressed="true"] { background: color-mix(in srgb, var(--af-foreground) 12%, var(--domain-surface)); font-weight: 600; }
+.domain-capacity label { display: flex; align-items: center; gap: 6px; }
+.domain-capacity input { width: 65px; padding: 3px 5px; }
+.domain-capacity-error { flex-basis: 100%; color: var(--vscode-errorForeground); }
+/* High-contrast themes retain the host's text and edge colors. */
+:is(.vscode-high-contrast, .vscode-high-contrast-light) .domain-tag {
+  color: var(--vscode-foreground); border-color: var(--vscode-contrastBorder, var(--vscode-foreground));
+}
+@media (forced-colors: active) {
+  .domain-row-button { border-bottom-color: CanvasText; }
+  .domain-tag { color: CanvasText; background: Canvas; border-color: CanvasText; }
+  .domain-task-preview[aria-current="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+}
+
+.vscode-light :is(.domain-summary-state, .domain-performer-state)[data-status="failed"] { color: #a1260d; }
+.vscode-light :is(.domain-summary-state, .domain-performer-state):is([data-status="decision"], [data-status="uncertain"]) { color: #765900; }

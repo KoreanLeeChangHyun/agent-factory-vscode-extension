@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { build } from "esbuild";
 import { readChatSource, runChatInNewContext as runInNewContext } from "../support/chat-source.mjs";
+import { importTypeScript } from "../support/import-typescript.mjs";
+
+const notificationContext = await importTypeScript("src/infrastructure/agent-factory/runtime/workflow-notification.ts");
 
 const compiled = await build({ entryPoints: [new URL("../../src/infrastructure/agent-factory/runtime/history-presentation.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "esm" });
@@ -236,7 +239,9 @@ test("automatic continuation envelopes are collapsed without losing their captur
   const match = source.match(/const notification\s*=\s*(?:previous\?\.message\s*\?\?\s*)?`(\[Background workflow continuation[^`]*?)`;/);
   assert.ok(match, "the production background continuation template must be extracted");
   const template = match[1];
-  const notification = template.replace('${JSON.stringify(child)}', JSON.stringify({ agentId: "work-example", runId: "run-example", status: "completed" }));
+  const context = { ...notificationContext, child: { agentId: "work-example", runId: "run-example", status: "completed" } };
+  runInNewContext(`globalThis.notification = \`${template}\`;`, context);
+  const notification = context.notification;
   for (const suffix of ["", background + runtimeStatus, background + runtimeStatus + preparation]) {
     const restored = historyPresentation(notification + suffix, "work", false);
     assert.equal(restored.text, "");
@@ -252,7 +257,7 @@ test("engine results distinguish complete internal envelopes from real and quote
   const source = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
   const template = source.match(/const message = previous\?\.message \?\? (`\[Engine workflow result[\s\S]*?`);/)[1];
   for (const pendingDecision of [undefined, { question: "Internal bookkeeping", decisionId: "decision-one" }]) {
-    const context = { flow: { loopId: "loop-one", status: pendingDecision ? "needs-human-decision" : "completed", pendingDecision } };
+    const context = { ...notificationContext, flow: { loopId: "loop-one", status: pendingDecision ? "needs-human-decision" : "completed", pendingDecision } };
     runInNewContext(`globalThis.notification = ${template};`, context);
     const notification = context.notification;
     for (const suffix of ["", background + runtimeStatus + preparation]) {
@@ -311,16 +316,15 @@ test("cached preparation repair requires exact request equivalence", () => {
 
 
 test("orchestrator requests restore captured guidance, including isolation and suffix combinations", async () => {
-  const source = await readFile(new URL("../../src/modules/chat/delegation-guidance.ts", import.meta.url), "utf8");
-  const producer = source.slice(source.indexOf("export function orchestratorModeGuidance("), source.indexOf("export const orchestratorGuidance"))
-    .replace("export function", "function").replace("workProfileRecorded: boolean", "workProfileRecorded").replace("): string {", ") {");
+  const producer = await build({ entryPoints: [new URL("../../src/modules/chat/delegation-guidance.ts", import.meta.url).pathname],
+    bundle: true, write: false, platform: "node", format: "esm" });
+  const { orchestratorModeGuidance } = await import(`data:text/javascript;base64,${Buffer.from(producer.outputFiles[0].text).toString("base64")}`);
   for (const workProfileRecorded of [false, true]) for (const failureClassReported of [false, true]) for (const restrictedProfiles of [false, true]) for (const roleDirectExceptions of [false, true]) {
-    const context = { workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions };
-    runInNewContext(producer + "\nguidance = orchestratorModeGuidance(workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions);", context);
+    const orchestrator = orchestratorModeGuidance(workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions);
     for (const isolation of ["", "\n\n[Work isolation: task Work Units]\nRecorded isolation instructions.\n[End Work isolation]", "\n\n[Work isolation]\nUnavailable isolation instructions.\n[End Work isolation]"]) {
       for (const suffix of ["", model + permissions + isolation + runtimeStatus + preparation]) {
         const text = "원문\n\n첨부 참조:\n- [image] image.png: file:///fixture/image.png (image/png, 9371 bytes)";
-        const guidance = context.guidance + suffix;
+        const guidance = orchestrator + suffix;
         const restored = historyPresentation(text + guidance, "orchestrate", false);
         assert.equal(restored.text, text);
         assert.equal(restored.submission.guidance, guidance);
@@ -436,4 +440,54 @@ test("engine results recorded by earlier releases are restored as background con
     assert.equal(restored.submission.guidance, raw);
     assert.equal(historyPresentation(notification + "\nPlease explain.", "direct", false).text, notification + "\nPlease explain.");
   }
+});
+
+test("the previous reference-index instructions remain restorable after further prompt compaction", () => {
+  const { WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_READ_GUIDANCE } = notificationContext;
+  const engine = '[Engine workflow result — not a new Human request]\n{"loopId":"loop-old","status":"completed"}\n'
+    + WORKFLOW_REPORT_READ_GUIDANCE + "The engine owns execution. Read and acknowledge the exact stored result/receipt identity and report the result or exception. Distinguish Work completion, checks, integration, preservation, cleanup and required input. Do not review implementation or rerun tests. Goal completion alone is not a pass. Do not redispatch Work or grant missing approval.";
+  const child = '[Background workflow continuation — not a new Human request]\n{"agentId":"worker","runId":"old-run","status":"failed"}\n'
+    + CHILD_REPORT_READ_GUIDANCE + "Read the exact stored child result/receipt and existing workflow status for reporting. The engine owns loop transitions; do not reconcile or advance the loop, redispatch completed Work, review implementation or rerun tests. Goal completion is not a Verification pass. Preserve the accepted identities and captured route. If the child needs a Human decision or failed, report it; do not automatically grant approval or retry failed work. Report completion only when the captured route has completed; otherwise report the current stage and return promptly. When the workflow is bound to a work contract, record the terminal task statuses and result/receipt evidence in its Main-owned progress record. Answer any pending Human questions while preserving this workflow.";
+  for (const raw of [engine, child]) {
+    const restored = historyPresentation(raw, "direct", false);
+    assert.equal(restored.text, "");
+    assert.equal(restored.submission.guidance, raw);
+    assert.equal(restored.submission.backgroundContinuation, true);
+    assert.equal(historyPresentation("Explain this:\n" + raw, "direct", false).text, "Explain this:\n" + raw);
+  }
+});
+
+test("session routing observations never leave captured guidance in the restored Human bubble", async () => {
+  const { mergePendingSends } = await importTypeScript("src/modules/chat/pending-sends.ts");
+  const execution = (messageId, extra = {}) => ({ messageId, receivedAt: "2026-10-17T09:10:32.904Z", taskMode: "orchestrate", fast: false, goal: false,
+    agentPermissions: { main: "bypass", work: "workspace-write" }, agentModels: { work: { model: "gpt-6-sol" } }, ...extra });
+  const send = (text, messageId, routing, extra) => ({ text, attachments: [], execution: execution(messageId, extra), routing });
+  for (const routingOnly of [true, false]) {
+    for (const businessMode of ["maestro", "normal"]) {
+      const routing = { agentId: "main-d8e4d06a-deb7-4adb-84b3-b10280342c72-c1", routingOnly };
+      const single = mergePendingSends([send("분산 확인 1번입니다.", "message-one", routing, { businessMode })], true);
+      assert.match(single.text, /\[End Main conversation routing observation\]/);
+      const recorded = single.text + preparation;
+      const restored = historyPresentation(recorded, "orchestrate", false);
+      assert.equal(restored.text, "분산 확인 1번입니다.", `routingOnly=${routingOnly} ${businessMode}`);
+      assert.equal(restored.text + restored.submission.guidance, recorded, "captured guidance keeps the exact request bytes");
+      assert.equal(restored.submission.businessMode, businessMode);
+    }
+  }
+  // Queued batches carry one routing observation inside each original envelope.
+  const batch = mergePendingSends(["첫 번째", "두 번째"].map((text, index) =>
+    send(text, "batch-" + index, { agentId: "main-d8e4d06a-deb7-4adb-84b3-b10280342c72", routingOnly: false })), true);
+  const queued = historyPresentation(batch.text + preparation, "orchestrate", false);
+  assert.equal(queued.text, ["첫 번째", "두 번째"].map((text, index) => `--- 대기 메시지 ${index + 1} 시작 ---\n${text}\n--- 대기 메시지 ${index + 1} 끝 ---`).join("\n\n"));
+  assert.ok(!queued.text.includes("routing observation"));
+  // Requests recorded before the reply rule was added used a two-line body.
+  const legacy = "지휘자 랜덤 배정 테스트\n[Message reference: legacy; receivedAt: 2026-10-17T01:01:27.263Z]\n" +
+    "\n[Main conversation routing observation]\nThe host has already routed this exact message to Main session \"main-legacy\" of this chat. Routing to a Main conversation is not delegation to a performer. Do not dispatch another Agent to repeat this message delivery.\n" +
+    "This request only tests or asks for message delivery to a Main session. Acknowledge receipt briefly in the user's language, using your actual session identity if needed.\n[End Main conversation routing observation]\n" + preparation;
+  assert.equal(historyPresentation(legacy, "orchestrate", false).text, "지휘자 랜덤 배정 테스트");
+  // The Human's own heading, a fenced quote or an unrecognized body stays visible.
+  for (const visible of [
+    "메모\n[Main conversation routing observation]\n세션을 바꿔 주세요.\n[End Main conversation routing observation]",
+    "```text\n[Main conversation routing observation]\nThe host has already routed this exact message to Main session \"x\" of this chat. Routing to a Main conversation is not delegation to a performer.\n[End Main conversation routing observation]\n```"
+  ]) assert.equal(historyPresentation(visible, "orchestrate", false).text, visible);
 });

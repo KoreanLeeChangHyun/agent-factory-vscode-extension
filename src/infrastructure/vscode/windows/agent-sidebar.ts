@@ -10,6 +10,22 @@ type Node = { kind: "group"; group: Group } | { kind: "agent"; agent: SidebarAge
 const VIEW = "agentFactory.agents";
 const STORAGE = "agentFactory.sidebar.groups";
 const ARCHIVE_STORAGE = "agentFactory.sidebar.archived";
+// Runtime refusal codes shown in the user's language; unknown codes keep the runtime text.
+const DELETE_REFUSALS: Readonly<Record<string, string>> = {
+  agent_delete_active: "ui.sidebar.delete.refused.active",
+  agent_delete_process: "ui.sidebar.delete.refused.process",
+  agent_delete_shared: "ui.sidebar.delete.refused.shared",
+  agent_delete_work_unit: "ui.sidebar.delete.refused.work.unit",
+  agent_delete_incomplete: "ui.sidebar.delete.refused.incomplete",
+  agent_delete_owner: "ui.sidebar.delete.refused.owner",
+  agent_delete_path: "ui.sidebar.delete.refused.path"
+};
+
+function deleteRefusal(error: unknown): string {
+  const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "";
+  const key = Object.hasOwn(DELETE_REFUSALS, code) ? DELETE_REFUSALS[code] : undefined;
+  return key ? localize(key) : error instanceof Error ? error.message : String(error);
+}
 const DRAG_MIME = "application/vnd.code.tree.agentfactory.agents";
 
 export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeDragAndDropController<Node>, vscode.Disposable {
@@ -98,13 +114,21 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
     if (node?.kind !== "agent") return;
     const current = this.agents.find(agent => agent.state.panelId === node.agent.state.panelId);
     if (!current) return;
-    const confirmed = await vscode.window.showWarningMessage(
-      localize("ui.sidebar.delete.confirm", current.state.title), { modal: true }, localize("ui.delete"));
+    let tasks: number | undefined;
+    if ("previewSidebarAgentDeletion" in this.panels && typeof this.panels.previewSidebarAgentDeletion === "function") {
+      try { tasks = await this.panels.previewSidebarAgentDeletion(current.state); }
+      catch (error) { return this.showDeleteFailure(current.state.title, error); }
+    }
+    const confirmed = await vscode.window.showWarningMessage(tasks
+      ? localize("ui.sidebar.delete.confirm.tasks", current.state.title, tasks)
+      : localize("ui.sidebar.delete.confirm", current.state.title), { modal: true }, localize("ui.delete"));
     if (confirmed !== localize("ui.delete")) return;
     if (!("deleteSidebarAgent" in this.panels) || typeof this.panels.deleteSidebarAgent !== "function") {
       throw new Error(localize("ui.sidebar.delete.unavailable"));
     }
-    const deleted = await this.panels.deleteSidebarAgent(current.state);
+    let deleted: readonly string[];
+    try { deleted = await this.panels.deleteSidebarAgent(current.state, { withTasks: Boolean(tasks) }); }
+    catch (error) { return this.showDeleteFailure(current.state.title, error); }
     const ids = new Set(Array.isArray(deleted) ? deleted : [current.state.panelId]);
     this.agents = this.agents.filter(agent => !ids.has(agent.state.panelId));
     for (const id of ids) delete this.layout.assignments[id];
@@ -112,6 +136,11 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
     this.layoutVersion += 1;
     await this.save();
     await this.refresh();
+  }
+
+  /** A refusal answers a modal confirmation, so it uses the same kind of dialog. */
+  private async showDeleteFailure(title: string, error: unknown): Promise<void> {
+    await vscode.window.showErrorMessage(localize("ui.sidebar.delete.failed", title), { modal: true, detail: deleteRefusal(error) });
   }
 
   private async restoreArchived(): Promise<void> {

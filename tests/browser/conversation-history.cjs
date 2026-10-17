@@ -59,14 +59,15 @@ async function checkConversationHistory(page) {
   const path = require('node:path');
   const vm = require('node:vm');
   const root = path.resolve(__dirname, '../..');
-  const compiled = await require('esbuild').build({ entryPoints: [path.join(root, 'src/infrastructure/agent-factory/runtime/history-presentation.ts')],
+  const compiled = await require('esbuild').build({ stdin: { contents: "export { historyPresentation } from './history-presentation'; export * from './workflow-notification';",
+    resolveDir: path.join(root, 'src/infrastructure/agent-factory/runtime') },
     bundle: true, write: false, platform: 'node', format: 'cjs' });
   const bundledModule = { exports: {} };
   vm.runInNewContext(compiled.outputFiles[0].text, { module: bundledModule, exports: bundledModule.exports });
   const { historyPresentation } = bundledModule.exports;
   const manager = fs.readFileSync(path.join(root, 'src/infrastructure/vscode/chat/chat-panel-manager.ts'), 'utf8');
   const template = manager.match(/const message = previous\?\.message \?\? (`\[Engine workflow result[\s\S]*?`);/)[1];
-  const fixture = { flow: { loopId: 'loop-history', status: 'completed', latestWorkRunId: 'work-history' } };
+  const fixture = { ...bundledModule.exports, flow: { loopId: 'loop-history', status: 'completed', latestWorkRunId: 'work-history' } };
   vm.runInNewContext(`notification = ${template};`, fixture);
   const raw = fixture.notification;
   const internal = { type: 'user', id: 'history-user-engine', runId: 'engine', ...historyPresentation(raw, 'direct', false) };

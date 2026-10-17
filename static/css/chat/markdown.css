@@ -1,24 +1,19 @@
 .markdown-body > :first-child {
-  margin-top: 0;
-}
+  margin-top: 0; }
 
 .markdown-body > :last-child {
-  margin-bottom: 0;
-}
+  margin-bottom: 0; }
 
 /* Live previews split finished blocks from the growing tail; keep the parts layout-transparent. */
 .markdown-preview-part {
-  display: contents;
-}
+  display: contents; }
 
 .markdown-preview-part:first-child > :first-child {
-  margin-top: 0;
-}
+  margin-top: 0; }
 
 .markdown-preview-part:last-child > :last-child,
 .markdown-preview-part:has(+ .markdown-preview-part:empty) > :last-child {
-  margin-bottom: 0;
-}
+  margin-bottom: 0; }
 
 .markdown-body h1,
 .markdown-body h2,
@@ -30,8 +25,7 @@
   color: var(--af-cli-foreground);
   font-size: 1em;
   font-weight: 600;
-  line-height: 1.35;
-}
+  line-height: 1.35; }
 
 /* Text carries the highlight colour; containers stay neutral. */
 .markdown-body :is(h1, h2, h3, h4) { color: var(--af-cli-heading); }
@@ -48,13 +42,11 @@
 .markdown-body h1,
 .markdown-body h2 {
   padding-bottom: 0.25em;
-  border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 70%, transparent);
-}
+  border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 70%, transparent); }
 
 .markdown-body h5,
 .markdown-body h6 {
-  color: var(--af-cli-muted);
-}
+  color: var(--af-cli-muted); }
 
 .markdown-body p,
 .markdown-body ul,
@@ -62,51 +54,41 @@
 .markdown-body blockquote,
 .markdown-body pre,
 .markdown-body table {
-  margin: 0 0 1em;
-}
+  margin: 0 0 1em; }
 
 .markdown-body ul,
 .markdown-body ol {
-  padding-left: 1.7em;
-}
+  padding-left: var(--af-list-inset, 1.7em); }
 
 .markdown-body li + li {
-  margin-top: 0.2em;
-}
+  margin-top: 0.2em; }
 
 /* Nested lists and loose-list paragraphs must not open full paragraph gaps inside an item. */
 .markdown-body li > ul,
 .markdown-body li > ol {
-  margin: 0.2em 0 0;
-}
+  margin: 0.2em 0 0; }
 
 .markdown-body li > p {
-  margin: 0 0 0.4em;
-}
+  margin: 0 0 0.4em; }
 
 .markdown-body li > p:last-child {
-  margin-bottom: 0;
-}
+  margin-bottom: 0; }
 
 .markdown-body li::marker {
-  color: var(--af-cli-muted);
-}
+  color: var(--af-cli-muted); }
 
 .markdown-body hr {
   height: 0;
   margin: 1.2em 0;
   border: 0;
-  border-top: 1px solid var(--vscode-panel-border);
-}
+  border-top: 1px solid var(--vscode-panel-border); }
 
 .markdown-body img {
   max-width: 100%;
-  height: auto;
-}
+  height: auto; }
 
 .markdown-body del {
-  color: var(--af-cli-muted);
-}
+  color: var(--af-cli-muted); }
 
 .markdown-body :is(th, td).align-center { text-align: center; }
 .markdown-body :is(th, td).align-right { text-align: right; }
@@ -115,16 +97,14 @@
   padding: 0 0.15em;
   border-radius: 2px;
   color: inherit;
-  background: color-mix(in srgb, var(--af-cli-strong) 30%, transparent);
-}
+  background: color-mix(in srgb, var(--af-cli-strong) 30%, transparent); }
 
 .markdown-body :is(sub, sup) { font-size: 0.75em; line-height: 0; }
 
 .markdown-body .math-block {
   margin: 0 0 1em;
   overflow-x: auto;
-  text-align: center;
-}
+  text-align: center; }
 
 .markdown-body .math-block math { font-size: 1.15em; }
 .markdown-body .math-inline math { font-size: 1.05em; }
@@ -133,8 +113,7 @@
 .markdown-body :is(.math-inline, .math-block)[data-tex],
 .markdown-body .math-error {
   color: var(--af-cli-code);
-  font-family: var(--vscode-editor-font-family, monospace);
-}
+  font-family: var(--vscode-editor-font-family, monospace); }
 
 .markdown-body .mermaid-diagram {
   margin: 0 0 1em;
@@ -143,8 +122,7 @@
   border: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent);
   border-radius: 4px;
   background: var(--vscode-textCodeBlock-background, color-mix(in srgb, var(--af-cli-foreground) 5%, transparent));
-  text-align: center;
-}
+  text-align: center; }
 
 .markdown-body .mermaid-diagram img { max-width: 100%; height: auto; }
 
@@ -154,18 +132,15 @@
   border-bottom-width: 2px;
   border-radius: 3px;
   font-family: var(--vscode-editor-font-family, monospace);
-  font-size: 0.9em;
-}
+  font-size: 0.9em; }
 
 .markdown-body a {
   color: var(--af-cli-link);
-  text-decoration: none;
-}
+  text-decoration: none; }
 
 .markdown-body a:hover {
   color: var(--af-cli-link);
-  text-decoration: underline;
-}
+  text-decoration: underline; }
 
 .markdown-body code {
   color: var(--af-cli-code);
@@ -173,8 +148,7 @@
   border-radius: 3px;
   background: var(--vscode-textCodeBlock-background, color-mix(in srgb, var(--af-cli-foreground) 8%, transparent));
   font-family: var(--vscode-editor-font-family, monospace);
-  font-size: 1em;
-}
+  font-size: 1em; }
 
 .markdown-body pre {
   padding: 0.6em 0.9em;
@@ -182,63 +156,53 @@
   border: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent);
   border-radius: 4px;
   background: var(--vscode-textCodeBlock-background, color-mix(in srgb, var(--af-cli-foreground) 5%, transparent));
-  line-height: 1.45;
-}
+  line-height: 1.45; }
 
 .markdown-body pre code {
   color: var(--af-cli-foreground);
   padding: 0;
   background: transparent;
-  white-space: pre;
-}
+  white-space: pre; }
 
 .markdown-body blockquote {
   padding: 0.1em 0 0.1em 12px;
   border-left: 3px solid var(--vscode-textBlockQuote-border);
-  color: var(--af-cli-muted);
-}
+  color: var(--af-cli-muted); }
 
 .markdown-body table {
   display: block;
   max-width: 100%;
   overflow-x: auto;
-  border-collapse: collapse;
-}
+  border-collapse: collapse; }
 
 .markdown-body th,
 .markdown-body td {
   padding: 6px 9px;
   border: 1px solid var(--vscode-panel-border);
-  text-align: left;
-}
+  text-align: left; }
 
 .markdown-body th {
   background: var(--vscode-editorWidget-background);
-  font-weight: 600;
-}
+  font-weight: 600; }
 
 .markdown-body tbody tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--af-cli-foreground) 3%, transparent);
-}
+  background: color-mix(in srgb, var(--af-cli-foreground) 3%, transparent); }
 
 .markdown-body th code,
 .markdown-body td code {
   background: transparent;
-  padding: 0;
-}
+  padding: 0; }
 
 /* Cells wrap only between words, never inside identifiers or Korean words; wide tables scroll instead.
    Inline code (paths, names) stays on one line, so a column of identifiers keeps its width. */
 .markdown-body th,
 .markdown-body td {
   overflow-wrap: normal;
-  word-break: keep-all;
-}
+  word-break: keep-all; }
 
 .markdown-body th,
 .markdown-body td code {
-  white-space: nowrap;
-}
+  white-space: nowrap; }
 
 .markdown-body .execution-references {
   gap: 0;
@@ -247,8 +211,7 @@
   border: 1px solid var(--vscode-panel-border);
   border-radius: 6px;
   background: var(--vscode-editorWidget-background);
-  list-style: none;
-}
+  list-style: none; }
 .markdown-body .execution-reference + .execution-reference { margin-top: 0; }
 
 /* Keep the option label and number controls intact in narrow chat panels. */
@@ -261,5 +224,4 @@ table.interview-options td:first-child {
   white-space: nowrap;
   word-break: normal;
   overflow-wrap: normal;
-  text-align: center;
-}
+  text-align: center; }

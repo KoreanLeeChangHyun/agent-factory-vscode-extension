@@ -1,3 +1,4 @@
+import { listLogRuns, readRunLogs, type LogCatalog, type LogPage, type LogQuery } from "./run-logs";
 import { codexConnectionEnvironment } from "./codex-connection-host";
 import { diagnostics, describeError } from "../../../common/diagnostics";
 
@@ -27,7 +28,7 @@ import { AsyncCache } from "../../../common/async-cache";
 import { parseInterviewQuestion } from "../../../common/types/business-mode";
 import type { ProjectDomainEdit, ProjectDomains, ProjectTaskEntry, TeamHistory, TeamActivity, TeamRoster, TeamWorker } from "../../../protocol/messages";
 import type { RequestView } from "../../../protocol/messages";
-import { requestFields } from "./request-presentation";
+import { changeRequestFields, requestFields } from "./request-presentation";
 import {
   DISPATCH_ID,
   TASK_MODES,
@@ -63,6 +64,14 @@ const MAX_EVENTS_BYTES = Infinity;
 const COMMAND_TIMEOUT_MS = 0;
 const CONTEXT_USAGE_REFRESH_INTERVAL_MS = 1_000;
 
+export interface PreparedComposerDispatch {
+  readonly agentId: string;
+  readonly arguments_: string[];
+  readonly message: string;
+  readonly images: readonly RuntimeImageInput[];
+  readonly preparationGuidance?: string;
+}
+
 export interface AgentRuntimeClient {
   handoff?(agentId: string, action: "status" | "configure" | "ready" | "switch" | "event", payload?: Record<string, unknown>): Promise<HandoffStatus>;
   worktreeRepositories?(): Promise<readonly WorktreeRepository[]>;
@@ -75,6 +84,9 @@ export interface AgentRuntimeClient {
   status(agentId: string, runId: string): Promise<RunStatus>;
   /** Resolve a durable dispatch. Only an explicit not-found response proves absence. */
   dispatchAcceptance?(agentId: string, dispatchId: string): Promise<RunAcceptance | undefined>;
+  messageAcceptances?(ids: readonly string[], mainAgentId?: string): Promise<Record<string, RunAcceptance>>;
+  prepareComposerDispatch?(method: "submit" | "send", agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<PreparedComposerDispatch>;
+  dispatchPreparedComposer?(prepared: PreparedComposerDispatch): Promise<RunAcceptance>;
   updates(agentId: string, runId: string, cursor: number): Promise<RunUpdates>;
   result(agentId: string, runId: string): Promise<RunResult>;
   cancel(agentId: string, runId: string): Promise<void>;
@@ -87,11 +99,14 @@ export interface AgentRuntimeClient {
   listChildSessions(mainAgentId: string, runId?: string): Promise<readonly ChildAgentSession[]>;
   stopTask?(mainAgentId: string, target: TaskStopTarget): Promise<Record<string, unknown> | undefined>;
   deleteTask?(mainAgentId: string, workflowId: string, taskId: string): Promise<Record<string, unknown>>;
-  deleteAgent?(agentId: string): Promise<Record<string, unknown>>;
+  deleteAgent?(agentId: string, options?: { readonly withTasks?: boolean }): Promise<Record<string, unknown>>;
+  previewAgentDeletion?(agentId: string): Promise<{ readonly tasks: number }>;
   closeWorkflow?(mainAgentId: string, workAgentId: string, loopId: string): Promise<Record<string, unknown>>;
   decideRevisionLimit?(mainAgentId: string, workAgentId: string, loopId: string, decision: RevisionLimitDecision): Promise<Record<string, unknown>>;
   answerWorkflow?(mainAgentId: string, workAgentId: string, loopId: string, decisionId: string, questionHash: string, answer: string): Promise<Record<string, unknown>>;
   advanceWorkflows?(mainAgentId: string, agents: readonly ChildAgentSession[], drive?: boolean): Promise<readonly Record<string, unknown>[]>;
+  logRuns?(): Promise<LogCatalog>;
+  runLogs?(query: LogQuery): Promise<LogPage>;
   listProjectTasks?(): Promise<readonly ProjectTaskEntry[]>;
   listProjectDomains?(): Promise<ProjectDomains | undefined>;
   editProjectDomains?(edit: ProjectDomainEdit): Promise<ProjectDomains>;
@@ -352,6 +367,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
   }
 
   public async submit(agentId: string, message: string, execution: ExecutionOptions, images: readonly RuntimeImageInput[] = []): Promise<RunAcceptance> {
+    if (execution.composerDispatchId !== undefined && !DISPATCH_ID.test(execution.composerDispatchId)) throw new Error("Invalid composer dispatch identity");
     const { document, preparationGuidance } = await this.inputCommand([
       "submit",
       "--project-root",
@@ -360,6 +376,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
       agentId,
       "--role",
       "main",
+      ...(execution.composerDispatchId ? ["--dispatch-id", execution.composerDispatchId] : []),
       ...executionPolicyArguments(execution.executionMode),
       ...await this.checkedExecution("submit", execution, undefined, images.length > 0)
     ], message, images);
@@ -368,6 +385,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
   }
 
   public async send(agentId: string, message: string, execution: ExecutionOptions, images: readonly RuntimeImageInput[] = []): Promise<RunAcceptance> {
+    if (execution.composerDispatchId !== undefined && !DISPATCH_ID.test(execution.composerDispatchId)) throw new Error("Invalid composer dispatch identity");
     if (execution.deliveryId !== undefined && !DISPATCH_ID.test(execution.deliveryId)) {
       throw Object.assign(new Error("Invalid engine dispatch identity"), { code: "invalid_dispatch_id" });
     }
@@ -377,7 +395,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
       this.projectRoot,
       "--agent",
       agentId,
-      ...(execution.deliveryId ? ["--dispatch-id", execution.deliveryId] : []),
+      ...(execution.deliveryId ?? execution.composerDispatchId ? ["--dispatch-id", (execution.deliveryId ?? execution.composerDispatchId)!] : []),
       ...executionPolicyArguments(execution.executionMode),
       ...await this.checkedExecution("send", execution, agentId, images.length > 0)
     ], message, images);
@@ -385,7 +403,28 @@ export class AgentFactoryClient implements AgentRuntimeClient {
     return { ...readAcceptance(document, agentId), ...(preparationGuidance ? { preparationGuidance } : {}) };
   }
 
+  public async prepareComposerDispatch(method: "submit" | "send", agentId: string, message: string, execution: ExecutionOptions, images: readonly RuntimeImageInput[] = []): Promise<PreparedComposerDispatch> {
+    if (!execution.composerDispatchId || !DISPATCH_ID.test(execution.composerDispatchId) || execution.deliveryId) throw new Error("Invalid composer dispatch identity");
+    const arguments_ = [method, "--project-root", this.projectRoot, "--agent", agentId,
+      ...(method === "submit" ? ["--role", "main"] : []), "--dispatch-id", execution.composerDispatchId,
+      ...executionPolicyArguments(execution.executionMode),
+      ...await this.checkedExecution(method, execution, method === "send" ? agentId : undefined, images.length > 0)];
+    const prepared = await this.prepareInput(arguments_, message, true);
+    return { agentId, arguments_, images, ...prepared };
+  }
+
+  public async dispatchPreparedComposer(prepared: PreparedComposerDispatch): Promise<RunAcceptance> {
+    const document = await this.rawInputCommand(prepared.arguments_, prepared.message, prepared.images);
+    this.invalidateCapabilities(prepared.agentId);
+    return { ...readAcceptance(document, prepared.agentId), ...(prepared.preparationGuidance ? { preparationGuidance: prepared.preparationGuidance } : {}) };
+  }
+
   private async inputCommand(arguments_: string[], message: string, images: readonly RuntimeImageInput[]): Promise<{ document: Record<string, unknown>; preparationGuidance?: string }> {
+    const prepared = await this.prepareInput(arguments_, message);
+    return { document: await this.rawInputCommand(arguments_, prepared.message, images), preparationGuidance: prepared.preparationGuidance };
+  }
+
+  private async prepareInput(arguments_: string[], message: string, includeSudo = !arguments_.includes("--dispatch-id")): Promise<{ message: string; preparationGuidance?: string }> {
     let preparationGuidance: string | undefined;
     const modeIndex = arguments_.indexOf("--task-mode");
     if (modeIndex >= 0 && arguments_[modeIndex + 1] !== "direct") {
@@ -394,13 +433,13 @@ export class AgentFactoryClient implements AgentRuntimeClient {
       const directory = arguments_[0] === "send" && this.worktreeAgents.has(agent) ? await this.workingDirectory(agent) : this.projectRoot;
       preparationGuidance = await submissionContext(directory, this.execPath);
     }
-    const helper = arguments_.includes("--dispatch-id") ? undefined : sudoHandoffEnvironment().AGENT_FACTORY_SUDO_HELPER;
+    const helper = includeSudo ? sudoHandoffEnvironment().AGENT_FACTORY_SUDO_HELPER : undefined;
     const sudoGuidance = helper ? `
 [Agent Factory administrator command handoff]
 When a command needs sudo and the Human has requested it, use python3 ${JSON.stringify(helper)} -- <executable> <arguments...>. This opens a protected password form in the current Main chat. Pass exact argument tokens, never a shell command string. Wait for the command result before reporting completion. Never ask for the password in a normal chat message.
 ` : "";
     preparationGuidance = (preparationGuidance ?? "") + sudoGuidance;
-    return { document: await this.rawInputCommand(arguments_, message + preparationGuidance, images), preparationGuidance };
+    return { message: message + preparationGuidance, preparationGuidance };
   }
 
   private async rawInputCommand(arguments_: string[], message: string, images: readonly RuntimeImageInput[]): Promise<Record<string, unknown>> {
@@ -443,6 +482,29 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
 
   public async status(agentId: string, runId: string): Promise<RunStatus> {
     return this.statusCache.get(JSON.stringify([agentId, runId]), () => this.readStatus(agentId, runId));
+  }
+
+  /** Migration for queues saved by older Webviews, before durable dispatch keys existed.
+   * Include active runs; history() deliberately omits them. A read failure is not absence.
+   */
+  public async messageAcceptances(ids: readonly string[], mainAgentId?: string): Promise<Record<string, RunAcceptance>> {
+    const found: Record<string, RunAcceptance> = {};
+    for (const session of await this.listSessions()) {
+      if (mainAgentId && session.agentId !== mainAgentId && !session.agentId.startsWith(`${mainAgentId}-c`)) continue;
+      const runsPath = await this.managedPath(session.agentId, "runs");
+      const runs = await this.managedDirectoryEntries(runsPath).catch(error => { if (isMissingFile(error)) return []; throw error; });
+      for (const run of runs.filter(item => item.isDirectory() && !item.isSymbolicLink() && MANAGED_ID.test(item.name))) {
+        const statePath = await this.managedPath(session.agentId, "runs", run.name, "state.json");
+        const state = readRecord(JSON.parse((await readManagedBytes(statePath, 256 * 1024)).toString("utf8")), "composer acceptance");
+        if (state.agentId !== session.agentId || state.runId !== run.name) throw new Error("Invalid composer acceptance binding");
+        const path = await this.managedPath(session.agentId, "runs", run.name, "request.md");
+        const request = (await readManagedBytes(path, 8 * 1024 * 1024)).toString("utf8");
+        for (const id of ids) if (request.includes(`[Message reference: ${id}; receivedAt:`)) {
+          found[id] ??= { agentId: session.agentId, runId: run.name };
+        }
+      }
+    }
+    return found;
   }
 
   public async dispatchAcceptance(agentId: string, dispatchId: string): Promise<RunAcceptance | undefined> {
@@ -577,9 +639,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     const messages: ConversationHistory["messages"][number][] = [];
     const ordered = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && MANAGED_ID.test(entry.name) &&
       (!options?.before || entry.name < options.before)).sort((a, b) => a.name.localeCompare(b.name));
-    // Archived pagination counts only runs from the selected conversation.
+    // Pages count only finished runs of the selected conversation, current or archived. Runs from before a
+    // conversation reset are not part of it, so they never make an empty "load earlier messages" page.
     const selected = [];
-    if (options?.conversationId !== undefined) {
+    if (options) {
       for (const entry of ordered) {
         const path = await this.managedPath(agentId, "runs", entry.name, "state.json");
         let state: Record<string, unknown>;
@@ -909,10 +972,21 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return result;
   }
 
-  public async deleteAgent(agentId: string): Promise<Record<string, unknown>> {
+  /** Checks deletability without deleting and counts the ended tasks this Main dispatched. */
+  public async previewAgentDeletion(agentId: string): Promise<{ readonly tasks: number }> {
     if (!MANAGED_ID.test(agentId)) throw new Error("Invalid agent deletion identity");
     const result = await this.command(["delete-agent", "--project-root", this.projectRoot, "--agent", agentId,
-      "--actor", "human", "--authorization-reference", `sidebar-trash:${agentId}`]);
+      "--actor", "human", "--authorization-reference", `sidebar-trash:${agentId}`, "--preview"]);
+    if (result.kind !== "agent-delete-preview" || result.agentId !== agentId || typeof result.tasks !== "number") {
+      throw new Error("Agent deletion preview does not match the selected agent");
+    }
+    return { tasks: result.tasks };
+  }
+
+  public async deleteAgent(agentId: string, options: { readonly withTasks?: boolean } = {}): Promise<Record<string, unknown>> {
+    if (!MANAGED_ID.test(agentId)) throw new Error("Invalid agent deletion identity");
+    const result = await this.command(["delete-agent", "--project-root", this.projectRoot, "--agent", agentId,
+      "--actor", "human", "--authorization-reference", `sidebar-trash:${agentId}`, ...(options.withTasks ? ["--with-tasks"] : [])]);
     if (result.kind !== "agent-deleted" || result.agentId !== agentId) {
       throw new Error("Agent deletion acknowledgement does not match the selected agent");
     }
@@ -1042,6 +1116,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
           const captured = await this.latestRunInfo(agentId, runId);
           if (captured.model) task[role + "Model"] = captured.model;
           if (role === "work" && captured.workProfile) task.workProfile = captured.workProfile;
+          if (captured.runId === runId && captured.status !== "unknown") task[role + "Run"] = { ...captured, agentId, role };
         }
       }));
     }
@@ -1135,6 +1210,21 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   private async readProjectTasks(): Promise<readonly ProjectTaskEntry[]> {
     const location = await this.location();
     const latest = new Map<string, ProjectTaskEntry>();
+    const origins = new Map<string, Promise<import("../../../protocol/messages").ProjectTaskRun["humanRequest"]>>();
+    const humanRequest = (run: Record<string, unknown>) => {
+      const agentId = textOf(run.parentAgentId), runId = textOf(run.parentRunId);
+      if (!agentId || !runId || !MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) return undefined;
+      const key = agentId + "/" + runId;
+      if (!origins.has(key)) origins.set(key, (async () => {
+        const parent = await this.cachedRunState(await this.managedPath(agentId, "runs", runId, "state.json"), Infinity);
+        if (parent?.role !== "main" || parent.agentId !== agentId || parent.runId !== runId) return undefined;
+        const raw = (await readManagedBytes(await this.managedPath(agentId, "runs", runId, "request.md"), Infinity)).toString("utf8");
+        const visible = historyPresentation(raw, "direct", false);
+        // An engine continuation is not a new user request. Do not relabel machine notifications as user text.
+        return visible.submission.backgroundContinuation ? undefined : { agentId, runId, text: visible.text };
+      })().catch(error => { if (isMissingFile(error)) return undefined; throw error; }));
+      return origins.get(key);
+    };
     for (const agent of await this.managedDirectoryEntries(location.agentsRoot)) {
       if (!agent.isDirectory() || !MANAGED_ID.test(agent.name)) continue;
       const members = await this.managedDirectoryEntries(await this.managedPath(agent.name)).catch(error => {
@@ -1194,7 +1284,8 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
               if (isMissingFile(error)) return { availability: "missing" as const };
               throw error;
             });
-            runs.push({ ...projected, ...(result ? { result } : {}), request });
+            const origin = await humanRequest(run);
+            runs.push({ ...projected, ...(origin ? { humanRequest: origin } : {}), ...(result ? { result } : {}), request });
           }
           runs.sort((left, right) => (left.acceptedAt ?? left.startedAt ?? "").localeCompare(right.acceptedAt ?? right.startedAt ?? "") || left.runId.localeCompare(right.runId));
           const workspace = readRecordOrUndefined(readRecordOrUndefined(state?.taskWorkspaces)?.[task.id]);
@@ -1206,8 +1297,20 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
           }) : undefined;
           Object.assign(task, { runs, ...(integration ? { integration } : {}), commands: projectTaskCommands(state ?? {}, task, runs) });
         }
-        // A brief re-dispatched in a newer loop keeps one row: the most recent state wins.
-        if (entry && !((latest.get(entry.id)?.updatedAt ?? "") > (entry.updatedAt ?? ""))) latest.set(entry.id, entry);
+        // A brief keeps its newest task state, but earlier loops' executions remain in its session history.
+        if (entry) {
+          const known = latest.get(entry.id);
+          const newer = known && (known.updatedAt ?? "") > (entry.updatedAt ?? "") ? known : entry;
+          const older = newer === entry ? known : entry;
+          const tasks = new Map(newer.tasks.map(task => [task.id, task]));
+          for (const old of older?.tasks ?? []) {
+            const current = tasks.get(old.id);
+            if (!current) { tasks.set(old.id, old); continue; }
+            const runs = new Map([...(old.runs ?? []), ...(current.runs ?? [])].map(run => [run.agentId + "/" + run.runId, run]));
+            tasks.set(old.id, { ...current, runs: [...runs.values()].sort((a, b) => (a.acceptedAt ?? a.startedAt ?? "").localeCompare(b.acceptedAt ?? b.startedAt ?? "") || a.runId.localeCompare(b.runId)) });
+          }
+          latest.set(entry.id, { ...newer, tasks: [...tasks.values()] });
+        }
       }
     }
     return [...latest.values()].sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? "") || left.id.localeCompare(right.id));
@@ -1267,6 +1370,9 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   }
 
   /** The exact run file inside this project's managed records, or undefined when it was never written. */
+  public async logRuns(): Promise<LogCatalog> { return listLogRuns((await this.location()).agentsRoot); }
+  public async runLogs(query: LogQuery): Promise<LogPage> { return readRunLogs((await this.location()).agentsRoot, query); }
+
   public async teamRunDocument(agentId: string, runId: string, document: "request" | "result" | "receipt"): Promise<string | undefined> {
     if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) return undefined;
     const path = await this.managedPath(agentId, "runs", runId, document === "receipt" ? "receipt.json" : document + ".md");
@@ -1279,6 +1385,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     if (!state || state.agentId !== agentId || state.runId !== runId) throw new Error("The recorded request is unavailable");
     const original = (await readManagedBytes(await this.managedPath(agentId, "runs", runId, "request.md"), Infinity)).toString("utf8");
     const binding = readRecordOrUndefined(state.taskBinding) ?? readRecordOrUndefined(readRecordOrUndefined(state.dispatchTuple)?.taskBinding) ?? {};
+    // Main requests include captured app guidance and automatic engine reports.
+    // Reuse history's exact envelope recognition; keep bound task briefs intact.
+    const description = textOf(binding.description);
+    const presented = state.role === "main" && !description ? historyPresentation(original, "direct", false) : undefined;
     const matches = (value: { state: Record<string, unknown> }) => {
       const workflow = readRecordOrUndefined(value.state.workflow);
       return !!workflow && workflow.id === binding.workflowId && Array.isArray(workflow.tasks)
@@ -1294,22 +1404,31 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     const history = Array.isArray(loop?.state.dispatchHistory) ? loop.state.dispatchHistory.map(readRecordOrUndefined).filter(Boolean) : [];
     const index = history.findIndex(item => item?.runId === runId && item.agentId === agentId);
     const deliveredRuns = new Set((index >= 0 ? history.slice(0, index + 1) : []).map(item => item?.runId));
-    const additions = [...(Array.isArray(loop?.state.userRevisions) ? loop.state.userRevisions : []),
-      ...(Array.isArray(loop?.state.steering) ? loop.state.steering : [])].flatMap(value => {
+    const additions = [
+      ...(Array.isArray(loop?.state.userRevisions) ? loop.state.userRevisions : []).map(value => ({ value, kind: "revision" as const })),
+      ...(Array.isArray(loop?.state.steering) ? loop.state.steering : []).map(value => ({ value, kind: "addition" as const }))
+    ].flatMap<Record<string, unknown> & { kind: "revision" | "addition" }>(({ value, kind }) => {
         const item = readRecordOrUndefined(value);
         if (!item || item.taskId !== binding.taskId || typeof item.message !== "string") return [];
         if (index >= 0 && !deliveredRuns.has(item.continuationRunId)) return [];
         if (index < 0 && typeof state.acceptedAt === "string" && typeof item.createdAt === "string" && item.createdAt > state.acceptedAt) return [];
-        return [item];
+        return [{ ...item, kind }];
       });
-    const changes = additions.map(item => ({ text: String(item.message),
+    const changes = additions.map(item => {
+      const dispatch = history.find(value => value?.runId === item.continuationRunId && value?.taskId === binding.taskId);
+      return { text: String(item.message), kind: item.kind, fields: changeRequestFields(String(item.message)),
+      ...(textOf(item.id) ? { id: String(item.id) } : {}),
+      ...(textOf(item.continuationRunId) ? { runId: String(item.continuationRunId) } : {}),
+      ...(Number.isSafeInteger(dispatch?.requestRevision) ? { requestRevision: Number(dispatch?.requestRevision) } : {}),
       ...(Number.isSafeInteger(item.number) ? { number: Number(item.number) } : {}),
       ...(Number.isSafeInteger(item.baseRequestRevision) ? { baseRevision: Number(item.baseRequestRevision) } : {}),
-      ...(textOf(item.createdAt) ? { at: String(item.createdAt) } : {}), ...(textOf(item.status) ? { status: String(item.status) } : {}) }));
+      ...(textOf(item.createdAt) ? { at: String(item.createdAt) } : {}), ...(textOf(item.status) ? { status: String(item.status) } : {}) };
+    });
     return { agentId, runId, title: textOf(binding.title) || runId,
+      ...(presented?.submission.backgroundContinuation ? { backgroundContinuation: true } : {}),
       ...(textOf(binding.workflowId) ? { workflowId: String(binding.workflowId) } : {}),
       ...(textOf(binding.taskId) ? { taskId: String(binding.taskId) } : {}),
-      fields: requestFields(textOf(binding.description) || original, textOf(binding.completionCriteria)), changes, original,
+      fields: requestFields(description || (presented?.text ?? original), textOf(binding.completionCriteria)), changes, original,
       metadata: JSON.stringify({ taskBinding: binding, requestHash: state.requestHash, receiptRequestHash: state.receiptRequestHash,
         executionPolicy: state.executionPolicy, humanApprovalPolicy: state.humanApprovalPolicy, workProfile: state.workProfile,
         taskWorkspace: state.taskWorkspace,
@@ -1352,7 +1471,8 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   public async editProjectDomains(edit: ProjectDomainEdit): Promise<ProjectDomains> {
     const write = ["--actor", "human", "--source", "control-center", "--expected-revision", String(edit.revision)];
     // Only the real-domain calls: create with a name, rename, assign to a listed domain (no --placeholder/--unclassified).
-    const command = edit.type === "domain.create" ? ["create", ...write, "--name", edit.name]
+    const command = edit.type === "domain.capacity" ? ["capacity", ...write, "--domain-id", edit.domainId, "--max-sessions", String(edit.maxSessions)]
+      : edit.type === "domain.create" ? ["create", ...write, "--name", edit.name]
       : edit.type === "domain.rename" ? ["rename", ...write, "--domain-id", edit.domainId, "--name", edit.name]
         : ["assign", ...write, "--agent", edit.agentId, "--domain-id", edit.domainId];
     const result = await this.domainsCommand(command);
@@ -1643,6 +1763,8 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         role: agent.role,
         ...(latest.taskBinding ? { taskBinding: latest.taskBinding } : {}),
         status: latest.status,
+        ...(latest.card ? { card: latest.card } : {}),
+        ...(latest.provider ? { provider: latest.provider } : {}),
         ...(latest.model ? { model: latest.model } : {}),
         ...(latest.reasoningEffort ? { reasoningEffort: latest.reasoningEffort } : {}),
         ...(latest.workProfile ? { workProfile: latest.workProfile } : {}),
@@ -1654,6 +1776,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         ...(latest.activity ? { activity: latest.activity } : {}),
         ...(latest.progressKey ? { progressKey: latest.progressKey } : {}),
         ...(typeof agent.updatedAt === "string" ? { updatedAt: agent.updatedAt } : {}),
+        ...(latest.updatedAt ? { runUpdatedAt: latest.updatedAt } : {}),
         ...(latest.dispatchedAt ? { dispatchedAt: latest.dispatchedAt } : {})
       });
     }
@@ -1905,7 +2028,33 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return "ui.working";
   }
 
-  private async latestRunInfo(agentId: string, runId?: string): Promise<{ readonly status: string; readonly runId?: string; readonly verifiedWorkRunId?: string; readonly parentAgentId?: string; readonly parentRunId?: string; readonly taskBinding?: Record<string, unknown>; readonly model?: string; readonly reasoningEffort?: string; readonly workProfile?: WorkProfile; readonly dispatchedAt?: string; readonly startedAt?: string; readonly finishedAt?: string; readonly planProgress?: PlanProgress; readonly activity?: string; readonly progressKey?: string }> {
+  /** Read-only evidence. A missing/malformed document never prevents status display. */
+  private async runCardEvidence(state: Record<string, unknown>, agentId: string, runId: string): Promise<ChildAgentSession["card"]> {
+    const card: { result?: import("../../../protocol/messages").ProjectTaskRun["result"]; receipt?: import("../../../protocol/messages").ProjectTaskRun["receipt"]; verification?: import("../../../protocol/messages").ProjectTaskRun["verification"]; error?: string } = {};
+    // Do not attach a different run's receipt or result to this card.
+    if (state.agentId !== agentId || state.runId !== runId) return undefined;
+    try {
+      const receipt = await this.cachedRunState(await this.managedPath(agentId, "runs", runId, "receipt.json"), Infinity);
+      const projected = projectTaskRun(state, receipt);
+      const expectedHash = state.receiptRequestHash ?? state.requestHash;
+      if (projected.receipt && typeof expectedHash === "string" && expectedHash) card.receipt = projected.receipt;
+      if (projected.verification) card.verification = projected.verification;
+    } catch { /* Missing or invalid evidence remains unconfirmed. */ }
+    const error = readRecordOrUndefined(state.error);
+    if (typeof error?.message === "string") card.error = error.message;
+    if (typeof state.resultPath === "string") {
+      try {
+        const text = await this.readManagedResult(state.resultPath, agentId, runId);
+        const summary = resultSummaryLine(text);
+        card.result = { availability: "recorded", ...(summary ? { summary } : {}) };
+      } catch (error) {
+        card.result = { availability: isMissingFile(error) ? "missing" : "error" };
+      }
+    }
+    return Object.keys(card).length ? card : undefined;
+  }
+
+  private async latestRunInfo(agentId: string, runId?: string): Promise<{ readonly card?: ChildAgentSession["card"]; readonly provider?: string; readonly updatedAt?: string; readonly status: string; readonly runId?: string; readonly verifiedWorkRunId?: string; readonly parentAgentId?: string; readonly parentRunId?: string; readonly taskBinding?: Record<string, unknown>; readonly model?: string; readonly reasoningEffort?: string; readonly workProfile?: WorkProfile; readonly dispatchedAt?: string; readonly startedAt?: string; readonly finishedAt?: string; readonly planProgress?: PlanProgress; readonly activity?: string; readonly progressKey?: string }> {
     const runsDirectory = await this.managedPath(agentId, "runs");
     try {
       const runs = runId ? [{ name: runId }] : (await this.managedDirectoryEntries(runsDirectory))
@@ -1922,6 +2071,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
             return {
               ...(readRecordOrUndefined(state.taskBinding) ? { taskBinding: readRecordOrUndefined(state.taskBinding) } : {}),
               status: state.status,
+              ...(typeof state.provider === "string" ? { provider: state.provider } : {}),
+              ...(typeof state.updatedAt === "string" ? { updatedAt: state.updatedAt } : {}),
+              ...(["completed", "failed", "cancelled", "needs-human-decision", "runtime-error"].includes(state.status)
+                ? { card: await this.runCardEvidence(state, agentId, run.name) } : {}),
               ...(state.status === "running" ? { progressKey: await this.childProgressKey(agentId, run.name) } : {}),
               runId: run.name,
               ...(typeof executionOptions?.model === "string" && executionOptions.model ? { model: executionOptions.model } : {}),
@@ -2058,4 +2211,3 @@ function imageSuffix(mediaType: RuntimeImageInput["mediaType"]): string {
   if (!suffix) throw new Error(localize("ui.unsupported.image.format"));
   return suffix;
 }
-

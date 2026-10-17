@@ -262,15 +262,19 @@ test("running state appears above the composer in the accessible progress dock",
   assert.match(chatStyles, /\.run-status\.is-running\s*\{[^}]*--run-status-active-color: var\(--vscode-textLink-foreground, var\(--vscode-progressBar-background, var\(--vscode-focusBorder, var\(--af-color-accent\)\)\)\)[^}]*--run-status-text-color: var\(--run-status-active-color\)/);
   assert.match(chatStyles, /\.run-status-label\s*\{[^}]*color: var\(--run-status-text-color\)[^}]*background-clip: text/);
   // The shimmer runs only while Main is observed running; the base label stays still.
-  assert.doesNotMatch(chatStyles.match(/\.run-status-label\s*\{[^}]*\}/)[0], /animation/);
+  const baseLabelRules = [...chatStyles.matchAll(/(?:^|\n)\.run-status-label\s*\{([^}]*)\}/g)];
+  assert.ok(baseLabelRules.length > 0);
+  // Reduced-motion rules may disable motion; no unqualified label rule starts it.
+  for (const [, declarations] of baseLabelRules) assert.doesNotMatch(declarations, /animation\s*:(?!\s*none\b)/);
   assert.match(chatStyles, /\.agent-progress\.is-progressing \.run-status-label\s*\{\s*animation: run-status-text-scan/);
   assert.match(chatStyles, /\.agent-progress\.is-progressing \.run-status-pulse::before[\s\S]*?animation: run-status-dot-ripple/);
   assert.match(chatStyles, /var\(--run-status-text-color\) 42%,[\s\S]*var\(--run-status-scan-color, color-mix\(in srgb, var\(--run-status-text-color\) 70%, var\(--af-chat-background\)\)\) 50%,[\s\S]*var\(--run-status-text-color\) 58%/);
-  assert.doesNotMatch(chatStyles.match(/\.run-status-label\s*\{[^}]*\}/)[0], /ansiCyan|#94e2d5/);
+  for (const [, declarations] of baseLabelRules) assert.doesNotMatch(declarations, /ansiCyan|#94e2d5/);
   assert.doesNotMatch(chatStyles.match(/\.run-status-copy\s*\{[^}]*\}/)[0], /animation|transparent|background-image/);
   assert.match(chatStyles, /\.run-status-meta\s*\{[^}]*color: var\(--run-status-text-color\)/);
   assert.match(chatStyles, /prefers-reduced-motion: reduce\)\s*\{\s*\.agent-progress\.is-progressing \.run-status-label \{ animation: none; \}/);
-  assert.match(chatStyles, /prefers-reduced-motion: reduce\)[^@]*\.run-status-pulse::before, \.run-status-pulse::after \{ content: none !important; animation: none !important; \}/);
+  assert.match(chatStyles, /prefers-reduced-motion: reduce\)[^@]*\.run-status-pulse::before, \.run-status-pulse::after \{ animation: none !important; \}/);
+  assert.match(chatStyles, /prefers-reduced-motion: reduce\)[^@]*\.run-status-pulse::before, \.run-status-pulse::after \{ content: none !important;\s*\}/);
   assert.doesNotMatch(chatStyles, /\.run-status::after/);
   assert.doesNotMatch(chatStyles, /\.message-running/);
   assert.match(chatScript, /runPanelExpanded: saved\?\.runPanelExpanded === true/);

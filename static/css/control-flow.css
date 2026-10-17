@@ -1,0 +1,20 @@
+.control-flow { min-width: 0; overflow: auto; padding: 12px; }
+.control-flow[hidden] { display: none; }
+.flow-conversation h2 { font-size: 14px; }
+.flow-message { border-top: 1px solid var(--vscode-panel-border); padding: 10px 0; min-width: 0; }
+.flow-message h4 { font-size: 13px; font-weight: normal; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 6px; }
+.flow-session > h3 { font-size: 13px; margin: 14px 0 4px; }
+.flow-owner { font-size: 11px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; margin: 0 0 8px; }
+.flow-selected { border-left: 2px solid var(--vscode-focusBorder); padding-left: 8px; }
+.control-flow .message-flow { color: var(--af-muted); font-size: 12px; }
+.control-flow summary { cursor: pointer; line-height: 1.8; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; }
+.control-flow summary::before { content: "▸"; }
+.control-flow details[open] > summary::before { content: "▾"; }
+.control-flow .message-flow-step { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.control-flow .message-flow-topic { margin-left: 4px; overflow-wrap: anywhere; }
+.control-flow dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; }
+.control-flow dd { margin: 0; color: var(--af-foreground); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.control-flow [data-status="failed"], .control-flow [data-status="conflict"] { color: var(--vscode-errorForeground); }
+.control-flow :focus-visible {--af-focus-offset: 2px; }
+.flow-sources { border-top: 1px solid var(--vscode-panel-border); margin-top: 12px; }
+.flow-sources p, .flow-sources pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

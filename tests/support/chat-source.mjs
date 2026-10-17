@@ -18,7 +18,12 @@ export function readChatSourceSync() {
 export function readChatStylesSync() {
   const template = readFileSync(new URL("../../templates/chat.html", import.meta.url), "utf8");
   const names = [...template.matchAll(/href="\{\{chatStyleBaseUri\}\}\/(chat\/[a-z-]+\.css)"/g)].map(match => match[1]);
-  return ["chat.css", ...names].map(name => readFileSync(new URL("../css/" + name, directory), "utf8")).join("\n");
+  const readStyle = url => {
+    const source = readFileSync(url, "utf8");
+    const imports = [...source.matchAll(/@import\s+url\(["']([^"']+)["']\)\s*;/g)];
+    return [...imports.map(match => readStyle(new URL(match[1], url))), source].join("\n");
+  };
+  return ["chat.css", ...names].map(name => readStyle(new URL("../css/" + name, directory))).join("\n");
 }
 
 export async function readChatSource() {

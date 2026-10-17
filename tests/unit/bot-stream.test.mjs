@@ -9,7 +9,7 @@ const native = createRequire(import.meta.url);
 const bundle = await build({ entryPoints: ['src/infrastructure/codex/bot-stream.ts'], absWorkingDir: new URL('../..', import.meta.url).pathname, bundle: true, write: false, platform: 'node', format: 'cjs' });
 function load(spawn) {
   const module = { exports: {} };
-  runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, process,
+  runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, process, setTimeout, clearTimeout,
     require: name => name === 'node:child_process' ? { spawn } : native(name) });
   return module.exports;
 }
@@ -63,6 +63,37 @@ test('premature process exit rejects instead of saving a partial reply', async (
     queueMicrotask(() => child.emit('close', 1)); return child;
   });
   await assert.rejects(streamBotTurn('codex', '', {}, '', '/tmp', new AbortController().signal, () => {}), /before completion/);
+});
+
+for (const fast of [false, true]) test('semantic inference keeps selected model, effort and advertised Fast tier without tool authority: ' + fast, async () => {
+  const requests = [];
+  let invocation;
+  const { streamBotTurn } = load((command, args, options) => {
+    invocation = { command, args, options };
+    const child = new EventEmitter(); child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.kill = () => {};
+    const emit = event => child.stdout.write(JSON.stringify(event) + '\n');
+    child.stdin.on('data', buffer => {
+      const request = JSON.parse(buffer.toString()); requests.push(request);
+      if (request.id === 1) queueMicrotask(() => emit({ id: 1, result: {} }));
+      if (request.id === 2) queueMicrotask(() => emit({ id: 2, result: { thread: { id: 'semantic' } } }));
+      if (request.id === 4) queueMicrotask(() => emit({ id: 4, result: { data: [{ model: 'chosen-model', serviceTiers: [{ id: 'priority', name: 'Fast' }] }] } }));
+      if (request.id === 3) queueMicrotask(() => {
+        emit({ method: 'item/completed', params: { item: { type: 'agentMessage', id: 'answer', text: '{"agentId":"topic-a"}' } } });
+        emit({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
+      });
+    });
+    return child;
+  });
+  const schema = { type: 'object' };
+  const result = await streamBotTurn('codex', 'Route only', schema, 'chosen-model', '/isolated', new AbortController().signal, () => {},
+    { reasoningEffort: 'high', fast, isolated: true });
+  assert.equal(JSON.parse(result).agentId, 'topic-a');
+  const thread = requests.find(request => request.id === 2).params;
+  const turn = requests.find(request => request.id === 3).params;
+  assert.equal(thread.model, 'chosen-model'); assert.equal(thread.sandbox, 'read-only'); assert.equal(thread.ephemeral, true);
+  assert.equal(thread.approvalPolicy, 'never'); assert.equal(thread.config.project_doc_max_bytes, 0);
+  assert.equal(turn.effort, 'high'); assert.equal(turn.serviceTier, fast ? 'priority' : 'default');
+  assert.equal(invocation.args.includes('shell_tool'), true); assert.equal(invocation.args.includes('multi_agent'), true);
 });
 
 async function codexMessages(events, status = 'completed') {
@@ -139,4 +170,38 @@ test('Codex request errors reject instead of returning completed earlier text', 
   await assert.rejects(codexMessages([
     completed('old', reply('old'), 'final_answer'), { id: 3, error: { code: -1, message: 'failure' } },
   ]), /Bot stream request failed/);
+});
+
+// A stream that stops mid-answer is reported as stalled; silence while the model is still reasoning is not.
+test('answer stall detection bounds only silence after answer text started', async () => {
+  const run = (events, provider = 'codex', answerStallMs = 30) => {
+    let killed = false;
+    const { streamBotTurn } = load(() => {
+      const child = new EventEmitter(); child.stdin = new PassThrough(); child.stdout = new PassThrough();
+      child.kill = () => { killed = true; };
+      const emit = event => child.stdout.write(JSON.stringify(event) + '\n');
+      child.stdin.on('data', buffer => {
+        if (provider === 'claude') return;
+        const message = JSON.parse(buffer.toString());
+        if (message.id === 1) queueMicrotask(() => emit({ id: 1, result: {} }));
+        if (message.id === 2) queueMicrotask(() => emit({ id: 2, result: { thread: { id: 'stall' } } }));
+        if (message.id === 3) (async () => { for (const [wait, event] of events) { await new Promise(resolve => setTimeout(resolve, wait)); emit(event); } })();
+      });
+      if (provider === 'claude') queueMicrotask(async () => { for (const [wait, event] of events) { await new Promise(resolve => setTimeout(resolve, wait)); emit(event); } });
+      return child;
+    });
+    return { promise: streamBotTurn(provider, 'route', {}, 'model', '/tmp', new AbortController().signal, () => {}, { answerStallMs }), killed: () => killed };
+  };
+  const stalled = run([[0, { method: 'item/started', params: { item: { type: 'agentMessage', id: 'a' } } }], [0, { method: 'item/agentMessage/delta', params: { itemId: 'a', delta: '{"agentId":' } }]]);
+  await assert.rejects(stalled.promise, error => error.code === 'stream_stalled');
+  assert.equal(stalled.killed(), true, 'the stalled provider process is stopped');
+  const reasoning = run([[80, { method: 'item/agentMessage/delta', params: { itemId: 'a', delta: '{"reply":"late"}' } }],
+    [5, { method: 'item/completed', params: { item: { type: 'agentMessage', id: 'a', text: '{"reply":"late"}' } } }],
+    [80, { method: 'turn/completed', params: { turn: { status: 'completed' } } }]]);
+  assert.equal(JSON.parse(await reasoning.promise).reply, 'late', 'reasoning before the answer and the gap after its completion are not stalls');
+  const claude = run([[0, { type: 'stream_event', event: { delta: { type: 'input_json_delta', partial_json: '{"reply":' } } }]], 'claude');
+  await assert.rejects(claude.promise, error => error.code === 'stream_stalled');
+  const unbounded = run([[60, { method: 'item/agentMessage/delta', params: { itemId: 'a', delta: '{"reply":"slow"}' } }],
+    [60, { method: 'turn/completed', params: { turn: { status: 'completed' } } }]], 'codex', 0);
+  assert.equal(JSON.parse(await unbounded.promise).reply, 'slow', 'callers without a stall setting keep the previous behaviour');
 });

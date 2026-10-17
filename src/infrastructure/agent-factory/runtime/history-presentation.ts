@@ -1,5 +1,6 @@
 import type { MessageSubmission } from "../../../protocol/messages";
 import type { TaskMode } from "./agent-client";
+import { CHILD_REPORT_READ_GUIDANCE, WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_GUIDANCE, WORKFLOW_REPORT_GUIDANCE, WORKFLOW_DECISION_GUIDANCE } from "./workflow-notification";
 
 /** Recover captured guidance, never regenerate historical instructions from current templates. */
 export function historyPresentation(request: string, taskMode: TaskMode, goal: boolean): {
@@ -44,6 +45,21 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
       blocks.unshift(text.slice(index));
       text = text.slice(0, index);
       continue;
+    }
+    // mergePendingSends appends the host's session routing observation after the workflow
+    // guidance, joined by a single newline. Accept only the recorded opening sentence.
+    const routingEnd = "[End Main conversation routing observation]";
+    const routingStart = "\n[Main conversation routing observation]\n";
+    if (!separated.has("Main conversation routing observation") && text.trimEnd().endsWith(routingEnd)) {
+      const index = text.lastIndexOf(routingStart);
+      const body = index < 0 ? "" : text.slice(index + routingStart.length, text.lastIndexOf(routingEnd));
+      if (index >= 0 && outsideCodeFence(text, index) && !body.includes(`\n${routingEnd}`) &&
+          /^The host has already routed this exact message to Main session "[^"\n]+" of this chat\. Routing to a Main conversation is not delegation to a performer\.(?: |\n|$)/.test(body)) {
+        blocks.unshift(text.slice(index));
+        separated.add("Main conversation routing observation");
+        text = text.slice(0, index);
+        continue;
+      }
     }
     // mergePendingSends records each message's identity as one unclosed line before
     // its workflow guidance; separating it lets the preceding route blocks follow.
@@ -123,8 +139,10 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
   // Recognize the recorded envelope and payload without hiding quoted user prose.
   let backgroundContinuation = false;
   const lines = text.trimEnd().split("\n");
+  // New notifications carry reference indexes; older captured envelopes remain valid.
+  const instruction = (prefix: string) => lines[2]?.startsWith(prefix) ? lines[2].slice(prefix.length) : lines[2];
   if (lines.length === 3 && lines[0] === "[Background workflow continuation — not a new Human request]" &&
-      ["Inspect this exact child result and the existing workflow from conversation context. Reconcile its existing loop and continue only the captured, already-authorized route. Do not duplicate dispatch. If the child needs a Human decision or failed, report it; do not automatically grant approval or retry failed work. Return promptly after any next child is accepted. Answer any pending Human questions while preserving this workflow.", "Read the exact stored child result/receipt and existing workflow status for reporting. The engine owns loop transitions; do not reconcile or advance the loop, redispatch completed Work, review implementation or rerun tests. Goal completion is not a Verification pass. Preserve the accepted identities and captured route. If the child needs a Human decision or failed, report it; do not automatically grant approval or retry failed work. Report completion only when the captured route has completed; otherwise report the current stage and return promptly. Answer any pending Human questions while preserving this workflow.", "Read the exact stored child result/receipt and existing workflow status for reporting. The engine owns loop transitions; do not reconcile or advance the loop, redispatch completed Work, review implementation or rerun tests. Goal completion is not a Verification pass. Preserve the accepted identities and captured route. If the child needs a Human decision or failed, report it; do not automatically grant approval or retry failed work. Report completion only when the captured route has completed; otherwise report the current stage and return promptly. When the workflow is bound to a work contract, record the terminal task statuses and result/receipt evidence in its Main-owned progress record. Answer any pending Human questions while preserving this workflow."].includes(lines[2]!)) {
+      [CHILD_REPORT_GUIDANCE, "Inspect this exact child result and the existing workflow from conversation context. Reconcile its existing loop and continue only the captured, already-authorized route. Do not duplicate dispatch. If the child needs a Human decision or failed, report it; do not automatically grant approval or retry failed work. Return promptly after any next child is accepted. Answer any pending Human questions while preserving this workflow.", "Read the exact stored child result/receipt and existing workflow status for reporting. The engine owns loop transitions; do not reconcile or advance the loop, redispatch completed Work, review implementation or rerun tests. Goal completion is not a Verification pass. Preserve the accepted identities and captured route. If the child needs a Human decision or failed, report it; do not automatically grant approval or retry failed work. Report completion only when the captured route has completed; otherwise report the current stage and return promptly. Answer any pending Human questions while preserving this workflow.", "Read the exact stored child result/receipt and existing workflow status for reporting. The engine owns loop transitions; do not reconcile or advance the loop, redispatch completed Work, review implementation or rerun tests. Goal completion is not a Verification pass. Preserve the accepted identities and captured route. If the child needs a Human decision or failed, report it; do not automatically grant approval or retry failed work. Report completion only when the captured route has completed; otherwise report the current stage and return promptly. When the workflow is bound to a work contract, record the terminal task statuses and result/receipt evidence in its Main-owned progress record. Answer any pending Human questions while preserving this workflow."].includes(instruction(CHILD_REPORT_READ_GUIDANCE)!)) {
     try {
       const child = JSON.parse(lines[1]!);
       backgroundContinuation = child !== null && typeof child === "object" && !Array.isArray(child) &&
@@ -133,9 +151,9 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
   }
   // Earlier releases recorded the same notification with the older instruction lines.
   if (lines[0] === "[Engine workflow result — not a new Human request]" && (lines.length === 3 || lines.length === 4) &&
-      ["The engine owns execution. Read and acknowledge the exact stored result/receipt identity and report the result or exception. Distinguish Work completion, checks, integration, preservation, cleanup and required input. Do not review implementation or rerun tests. Goal completion alone is not a pass. Do not redispatch Work or grant missing approval.",
+      [WORKFLOW_REPORT_GUIDANCE, "The engine owns execution. Read and acknowledge the exact stored result/receipt identity and report the result or exception. Distinguish Work completion, checks, integration, preservation, cleanup and required input. Do not review implementation or rerun tests. Goal completion alone is not a pass. Do not redispatch Work or grant missing approval.",
         "The engine owns execution and has stopped at this recorded state. Acknowledge the exact result/receipt identity and report the complete result or exception to the Human. Do not review implementation or rerun tests. Distinguish Work completion, independent Verification pass, failure, cancellation and required Human input; Goal completion alone is not a pass. Do not dispatch a next task, restart this workflow, or grant missing approval.",
-        "The engine owns execution and has stopped at this recorded state. Report the complete result or the exact exception to the Human. Do not dispatch a next task, restart this workflow, or grant missing approval."].includes(lines[2]!)) {
+        "The engine owns execution and has stopped at this recorded state. Report the complete result or the exact exception to the Human. Do not dispatch a next task, restart this workflow, or grant missing approval."].includes(instruction(WORKFLOW_REPORT_READ_GUIDANCE)!)) {
     try {
       const flow = JSON.parse(lines[1]!);
       backgroundContinuation = flow !== null && typeof flow === "object" && !Array.isArray(flow) &&
@@ -143,7 +161,7 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
         typeof flow.status === "string" && Boolean(flow.status) && flow.status !== "active" &&
         // A pendingDecision recorded before the decision line was added has three lines.
         (flow.pendingDecision
-          ? lines.length === 3 || lines[3] === "Treat pendingDecision.question as internal worker context. In the Main conversation, summarize the blocker and ask only the concrete question that requires the Human's input. Do not paste the internal report or ask the Human to resolve routine internal bookkeeping. If no Human-owned choice or missing input is identified, report the execution exception without inventing an approval request. Preserve the loop and decision identity; relay an actual Human answer through the existing loop answer command only after it is received."
+          ? lines.length === 3 || lines[3] === WORKFLOW_DECISION_GUIDANCE || lines[3] === "Treat pendingDecision.question as internal worker context. In the Main conversation, summarize the blocker and ask only the concrete question that requires the Human's input. Do not paste the internal report or ask the Human to resolve routine internal bookkeeping. If no Human-owned choice or missing input is identified, report the execution exception without inventing an approval request. Preserve the loop and decision identity; relay an actual Human answer through the existing loop answer command only after it is received."
           : lines.length === 3);
     } catch { /* Malformed or quoted notifications remain visible user text. */ }
   }

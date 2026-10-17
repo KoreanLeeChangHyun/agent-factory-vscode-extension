@@ -188,6 +188,7 @@
       const role = script[1] === "loop" ? "work" : option("--role") || child?.role;
       let runId = option(script[1] === "loop" ? "--loop-id" : "--run-id");
       let observedStatus;
+      let title;
       let taskMode = option("--task-mode");
       try {
         const data = JSON.parse(output);
@@ -197,11 +198,62 @@
           runId = runId || outputId;
           observedStatus = run.status;
           taskMode = run.taskMode || taskMode;
+          title = script[1] === "loop" ? run.workflow?.title : run.taskBinding?.title;
         }
       } catch { /* Command output remains available as raw evidence. */ }
-      candidates.push({ ...(["direct", "work", "plan", "verification", "plan-work", "work-verification", "plan-work-verification"].includes(taskMode) ? { taskMode } : {}), agentId, role: ["work", "verification"].includes(role) ? role : undefined, runId, observedStatus, action, kind: script[1] });
+      candidates.push({ ...(["direct", "work", "plan", "verification", "plan-work", "work-verification", "plan-work-verification"].includes(taskMode) ? { taskMode } : {}), ...(typeof title === "string" && title.trim() ? { title } : {}), agentId, role: ["work", "verification"].includes(role) ? role : undefined, runId, observedStatus, action, kind: script[1] });
     }
     return candidates.length === 1 ? candidates[0] : undefined;
+  }
+
+  // A loop ID identifies the workflow, not its performer's latest run. Resolve both
+  // kinds from their exact recorded identity; session reuse must not relabel history.
+  function managedView(managed, children = [], workflows = []) {
+    const child = managed.kind !== "loop" && managed.runId
+      ? children.find(agent => agent.agentId === managed.agentId && agent.runId === managed.runId) : undefined;
+    const loop = managed.kind === "loop" && managed.runId
+      ? workflows.find(flow => flow.loopId === managed.runId && flow.workAgentId === managed.agentId) : undefined;
+    let task;
+    let taskFlow;
+    if (managed.kind !== "loop" && managed.runId) {
+      for (const flow of workflows) {
+        task = flow.workflow?.tasks?.find(item =>
+          (item.workAgentId || flow.workAgentId) === managed.agentId && item.workRunId === managed.runId ||
+          (item.verificationAgentId || flow.verificationAgentId) === managed.agentId && item.verificationRunId === managed.runId);
+        if (task) { taskFlow = flow; break; }
+      }
+    }
+    const taskStatus = task && ((task.workAgentId || taskFlow?.workAgentId) === managed.agentId && task.workRunId === managed.runId ? task.workStatus : task.verificationStatus);
+    const title = loop?.workflow?.title || child?.taskBinding?.title || task?.title || managed.title;
+    const tasks = loop?.workflow?.tasks || (task ? [task] : child?.taskBinding ? [child.taskBinding] : []);
+    const stages = tasks.map(item => {
+      const run = role => {
+        const agentId = item[role + "AgentId"] || (loop || taskFlow)?.[role + "AgentId"];
+        const runId = item[role + "RunId"];
+        const exact = children.find(agent => agent.agentId === agentId && agent.runId === runId);
+        const captured = item[role + "Run"];
+        const source = exact || (captured?.agentId === agentId && captured?.runId === runId ? captured : undefined);
+        return agentId && runId ? { agentId, runId, role, model: item[role + "Model"], ...(role === "work" ? { workProfile: item.workProfile } : {}),
+          status: item[role + "Status"], ...source } : undefined;
+      };
+      return { id: item.id || item.taskId, title: item.title, description: item.description, criteria: item.completionCriteria,
+        domain: item.allocation?.domain, work: child?.role === "work" && !loop ? child : run("work"),
+        verification: child?.role === "verification" && !loop ? child : run("verification") };
+    });
+    const selected = loop && Number.isInteger(loop.workflow?.index)
+      ? stages[Math.min(loop.workflow.index, stages.length - 1)] : stages.length === 1 ? stages[0] : undefined;
+    const current = child || (managed.kind === "loop"
+      ? loop?.phase?.startsWith("verification") ? selected?.verification : selected?.work
+      : [selected?.work, selected?.verification].find(run => run?.agentId === managed.agentId && run.runId === managed.runId));
+    return {
+      status: loop?.status || child?.status || taskStatus || managed.observedStatus || "unknown",
+      title: typeof title === "string" && title.trim() ? title : undefined,
+      taskMode: loop?.taskMode || managed.taskMode,
+      confirmed: Boolean(loop || child || task),
+      details: { tasks: stages, current, workflowId: (loop || taskFlow)?.workflow?.id || child?.taskBinding?.workflowId,
+        phase: loop?.phase, reason: loop?.controlPlaneError?.message || loop?.terminalReason?.message,
+        question: loop?.pendingDecision?.question, humanSkip: Boolean(loop?.humanSkip) }
+    };
   }
 
   function skillDocuments(command) {
@@ -242,5 +294,5 @@
     return [{ skill: "agent", script: operation.script, action: operation.action, path: "", args: [] }];
   }
 
-  globalThis.agentFactoryExecutionReferences = Object.freeze({ extract, managedCommand, skillDocuments, scriptInvocations, commandOutcome, runtimeScripts });
+  globalThis.agentFactoryExecutionReferences = Object.freeze({ extract, managedCommand, managedView, skillDocuments, scriptInvocations, commandOutcome, runtimeScripts });
 })();

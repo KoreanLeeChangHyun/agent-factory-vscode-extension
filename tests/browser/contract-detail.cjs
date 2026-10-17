@@ -12,6 +12,10 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
   const root=path.resolve(__dirname,'../..');
   // VS Code injects default webview body padding before extension styles.
   await page.addStyleTag({content:'body { padding: 0 20px; }'});
+  // Inline fixture styles have no URL against which the production @import resolves.
+  for (const name of ['theme', 'components', 'motion', 'elements']) {
+    await page.addStyleTag({path:path.join(root,`static/css/${name}.css`)});
+  }
   await page.addStyleTag({path:path.join(root,'static/css/contracts.css')});
   await page.addScriptTag({path:path.join(root,'static/vendor/markdown-it.min.js')});
   await page.addScriptTag({path:path.join(root,'static/vendor/mermaid.min.js')});

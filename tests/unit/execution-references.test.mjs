@@ -45,6 +45,72 @@ const managed = (command, output, children = []) => {
   return result && JSON.parse(JSON.stringify(result));
 };
 const exec = 'python3 skills/agent/scripts/exec.py';
+const fullView = (command, children = [], workflows = []) => JSON.parse(JSON.stringify(
+  context.agentFactoryExecutionReferences.managedView(command, children, workflows)));
+const view = (...args) => { const value = fullView(...args); delete value.details; return value; };
+
+test('card information keeps exact historical run evidence and does not borrow a newer assignment', () => {
+  const command = { kind: 'loop', agentId: 'worker', runId: 'loop' };
+  const captured = { agentId: 'worker', runId: 'old', role: 'work', status: 'completed', model: 'saved-model',
+    startedAt: '2026-10-15T10:00:00Z', finishedAt: '2026-10-15T10:01:00Z', card: { result: { availability: 'recorded', summary: 'Saved result' } } };
+  const loop = { loopId: 'loop', workAgentId: 'worker', taskMode: 'work-verification', phase: 'ended', workflow: {
+    id: 'flow', index: 1, tasks: [{ id: 'task', title: 'Original', description: 'Goal', completionCriteria: 'Criteria', allocation: { domain: 'UI' },
+      workRunId: 'old', workRun: captured, workStatus: 'completed' }] } };
+  const child = { ...captured, runId: 'new', model: 'new-model', card: { result: { summary: 'Wrong result' } } };
+  const details = fullView(command, [child], [loop]).details;
+  assert.equal(details.current.model, 'saved-model');
+  assert.equal(details.current.card.result.summary, 'Saved result');
+  assert.equal(details.tasks[0].domain, 'UI');
+  assert.equal(details.tasks[0].criteria, 'Criteria');
+  assert.equal(details.workflowId, 'flow');
+  loop.workflow.tasks[0].workRun = child;
+  assert.equal(fullView(command, [child], [loop]).details.current.card, undefined);
+  assert.equal(fullView({ ...command, runId: 'other' }, [child], [loop]).details.current, undefined);
+  loop.verificationAgentId = 'verifier';
+  loop.workflow.tasks[0].workProfile = 'workLight';
+  loop.workflow.tasks[0].verificationRunId = 'verify-old';
+  loop.workflow.tasks[0].verificationStatus = 'completed';
+  const verification = fullView({ kind: 'exec', agentId: 'verifier', runId: 'verify-old' }, [], [loop]).details.current;
+  assert.equal(verification.role, 'verification');
+  assert.equal(verification.workProfile, undefined, 'Verifier never inherits the work profile');
+});
+
+test('managed cards follow the exact loop snapshot, independently of its latest performer run', () => {
+  const command = { kind: 'loop', agentId: 'work-1', runId: 'loop-1', observedStatus: 'active', taskMode: 'work' };
+  const child = { agentId: 'work-1', runId: 'new-run', status: 'completed', taskBinding: { title: 'Unrelated task' } };
+  const loop = { workAgentId: 'work-1', loopId: 'loop-1', status: 'active', taskMode: 'work-verification', workflow: { title: 'Fix card state', tasks: [] } };
+  for (const status of ['active', 'completed', 'failed', 'cancelled', 'runtime-error', 'needs-human-decision']) {
+    assert.deepEqual(view(command, [child], [{ ...loop, status }]), { status, title: 'Fix card state', taskMode: 'work-verification', confirmed: true });
+  }
+  for (const other of [{ ...loop, loopId: 'loop-2' }, { ...loop, workAgentId: 'work-2' }]) {
+    assert.deepEqual(view(command, [child], [other]), { status: 'active', taskMode: 'work', confirmed: false });
+  }
+  assert.equal(view({ ...command, runId: undefined }, [child], [loop]).confirmed, false);
+});
+
+test('exact historical runs get task titles and states without borrowing a reused session', () => {
+  const command = { kind: 'exec', agentId: 'work-1', runId: 'old-run' };
+  const child = { agentId: 'work-1', runId: 'new-run', status: 'running', taskBinding: { title: 'New task' } };
+  assert.deepEqual(view(command, [child]), { status: 'unknown', confirmed: false });
+  const loop = { workAgentId: 'work-1', verificationAgentId: 'verify-1', status: 'active', workflow: { tasks: [
+    { title: 'Original task', workRunId: 'old-run', workStatus: 'completed', verificationRunId: 'verify-run', verificationStatus: 'running' }
+  ] } };
+  assert.deepEqual(view(command, [child], [loop]), { status: 'completed', title: 'Original task', confirmed: true });
+  assert.equal(view({ ...command, agentId: 'other' }, [child], [loop]).status, 'unknown');
+  assert.equal(view({ ...command, agentId: 'verify-1', runId: 'verify-run' }, [], [loop]).status, 'running');
+  assert.equal(view(command, [{ ...child, runId: 'old-run', status: 'failed', taskBinding: { title: 'Exact title' } }], [loop]).title, 'Exact title');
+});
+
+test('command title fallback is captured only from matching runtime output', () => {
+  const command = 'python3 skills/agent/scripts/loop.py status --work-agent work-1 --loop-id loop-1';
+  const output = { workAgentId: 'work-1', loopId: 'loop-1', workflow: { title: '작업 상태 수정' }, status: 'completed' };
+  assert.equal(view(managed(command, JSON.stringify(output))).title, '작업 상태 수정');
+  assert.equal(managed(command, JSON.stringify({ ...output, loopId: 'other' })).title, undefined);
+  assert.equal(managed(command, JSON.stringify({ ...output, workflow: { title: {} } })).title, undefined);
+  assert.equal(managed(exec + ' status --agent work-1 --run-id old-run', JSON.stringify({ run: {
+    agentId: 'work-1', runId: 'old-run', taskBinding: { title: 'Stored title' }
+  } })).title, 'Stored title');
+});
 test('structured runtime operations render without shell parsing and reject unknown contracts', () => {
   const scripts = output => JSON.parse(JSON.stringify(context.agentFactoryExecutionReferences.runtimeScripts(JSON.stringify(output))));
   const operation = { schemaVersion: 1, provider: 'agent-factory', script: 'exec.py', action: 'submit' };

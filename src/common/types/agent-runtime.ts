@@ -62,6 +62,9 @@ export interface ExecutionOptions {
   readonly receivedAt?: string;
   /** Host-owned idempotency identity for a durable engine-result delivery. */
   readonly deliveryId?: string;
+  /** Host-owned composer outbox identity, independent of engine-result delivery. */
+  readonly composerDispatchId?: string;
+  readonly composerMessageIds?: readonly string[];
   readonly inspectionOnly?: boolean;
   readonly businessMode?: BusinessMode;
   readonly taskMode?: TaskMode;

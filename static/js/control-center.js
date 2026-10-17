@@ -2,41 +2,145 @@
   "use strict";
   const vscode = acquireVsCodeApi();
   const saved = vscode.getState() || {};
-  const state = { centerSelection: saved.centerSelection, centerFilter: saved.centerFilter, centerView: saved.centerViewVersion === 2 ? saved.centerView || "domains" : "domains", centerViewVersion: 2, centerCollapsed: saved.centerCollapsed || {}, centerDetailOpen: saved.centerDetailOpen !== false, centerListWidth: Number.isFinite(saved.centerListWidth) ? saved.centerListWidth : undefined, domainListWidth: Number.isFinite(saved.domainListWidth) ? saved.domainListWidth : undefined, centerScope: ["active", "all"].includes(saved.centerScope) ? saved.centerScope : undefined, centerCommandLog: Array.isArray(saved.centerCommandLog) ? saved.centerCommandLog : [], projectRoot: typeof saved.projectRoot === "string" ? saved.projectRoot : undefined, workerOrder: Array.isArray(saved.workerOrder) ? saved.workerOrder : undefined, domainOrder: Array.isArray(saved.domainOrder) ? saved.domainOrder : undefined, projectTasks: [], timeline: [] };
+  const state = { centerSelection: saved.centerSelection, centerFilter: saved.centerFilter, centerView: "domains", centerViewVersion: 3, centerCollapsed: saved.centerCollapsed || {}, centerDetailOpen: saved.centerDetailOpen !== false, centerListWidth: Number.isFinite(saved.centerListWidth) ? saved.centerListWidth : undefined, domainDetailWidth: Number.isFinite(saved.domainDetailWidth) ? saved.domainDetailWidth : undefined, centerScope: ["active", "all"].includes(saved.centerScope) ? saved.centerScope : undefined, centerCommandLog: Array.isArray(saved.centerCommandLog) ? saved.centerCommandLog : [], projectRoot: typeof saved.projectRoot === "string" ? saved.projectRoot : undefined, workerOrder: Array.isArray(saved.workerOrder) ? saved.workerOrder : undefined, domainOrder: Array.isArray(saved.domainOrder) ? saved.domainOrder : undefined, projectTasks: [], timeline: [] };
   const language = globalThis.AgentFactoryI18n.locale("auto", document.documentElement.dataset.hostLanguage);
   const t = (key, ...args) => globalThis.AgentFactoryI18n.format(key, language, ...args);
-  const persist = () => vscode.setState({ centerViewVersion: 2, centerSelection: state.centerSelection, centerFilter: state.centerFilter, centerView: state.centerView, centerCollapsed: state.centerCollapsed, centerDetailOpen: state.centerDetailOpen, centerCommandLog: state.centerCommandLog, projectRoot: state.projectRoot, workerOrder: state.workerOrder, domainOrder: state.domainOrder, centerListWidth: state.centerListWidth, domainListWidth: state.domainListWidth, centerScope: state.centerScope });
+  let notes;
+  let notesVisible = saved.notesVisible === true;
+  let flowsVisible = saved.flowsVisible === true;
+  let auxiliary = false, logsVisible = saved.logsVisible === true;
+  let usageVisible = saved.usageVisible === true, usageFilters = saved.usageFilters;
+  if (usageVisible) logsVisible = false;
+  if (flowsVisible) { logsVisible = false; usageVisible = false; }
+  let logQuery = saved.logQuery;
+  const persist = () => { if (auxiliary && state.centerDetailOpen === false) returnToDomains(); vscode.setState({ flowsVisible, usageVisible, usageFilters, notesVisible, notesScope: notes?.selectedNotesScope ?? saved.notesScope, noteDraft: notes ? ((notes.noteDirty || notes.noteSending) ? notes.noteDraft : null) : saved.noteDraft, logsVisible, logQuery, centerViewVersion: 3, centerSelection: state.centerSelection, centerFilter: state.centerFilter, centerView: state.centerView, centerCollapsed: state.centerCollapsed, centerDetailOpen: state.centerDetailOpen, centerCommandLog: state.centerCommandLog, projectRoot: state.projectRoot, workerOrder: state.workerOrder, domainOrder: state.domainOrder, centerListWidth: state.centerListWidth, domainDetailWidth: state.domainDetailWidth, centerScope: state.centerScope }); };
   document.documentElement.lang = language;
   globalThis.AgentFactoryI18n.apply(document, language);
+  notes = globalThis.AgentFactoryChat.notes({ saved, persist, vscode, t });
+  const notesButton = document.getElementById("control-notes-view");
+  let notesReturnFocus;
+  function hideNotes() {
+    if (notesVisible) notes.setNotesOpen(false);
+    notesVisible = false;
+    notesButton.setAttribute("aria-expanded", "false");
+  }
+  function closeNotes() {
+    hideNotes();
+    const target = notesReturnFocus?.isConnected && notesReturnFocus.getClientRects().length ? notesReturnFocus : notesButton;
+    target.focus({ preventScroll: true });
+    persist();
+  }
+  function showNotes(draft, chatTitle) {
+    const alreadyVisible = notesVisible;
+    if (!alreadyVisible) notesReturnFocus = document.activeElement === document.body ? notesButton : document.activeElement;
+    const accepted = draft ? notes.acceptDraft(draft) : false;
+    notesVisible = true;
+    showView();
+    if (!alreadyVisible || accepted) notes.setNotesOpen(true);
+    if ((!alreadyVisible || accepted) && !notes.notesPanel.contains(document.activeElement)) {
+      document.getElementById(notes.noteDraft ? "notes-body" : "notes-search").focus();
+    }
+    if (draft && accepted) vscode.postMessage({ type: "notes.draft.accepted", id: draft.id, scope: draft.scope });
+    else if (draft) document.getElementById("notes-status").textContent = t("notes.draft.busy");
+    if (chatTitle) document.getElementById("notes-insert").title = t("notes.insert.into", chatTitle);
+    persist();
+  }
+  notesButton.addEventListener("click", () => notesVisible ? closeNotes() : showNotes());
+  document.getElementById("notes-close").addEventListener("click", closeNotes);
+  notes.notesPanel.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented) {
+      event.preventDefault(); event.stopPropagation(); closeNotes();
+    }
+  });
+  document.getElementById("maestro-refresh").addEventListener("click", event => {
+    if (notesVisible) { event.stopImmediatePropagation(); notes.setNotesOpen(true); }
+  }, true);
   const center = globalThis.AgentFactoryChat.maestro({ state, t, vscode, persist, language });
   // The conductor queue section reads the same projection rows and versions as the chats.
   const conductorQueue = globalThis.AgentFactoryChat.conductorQueue({ state: { timeline: [] }, t, vscode, renderAll() {}, persist() {},
     renderAssistant() {}, boardContainer: document.getElementById("conductor-queue-workers"), showWorkers: true });
   const rolePools = globalThis.AgentFactoryRolePools?.({ container: document.getElementById("role-pools"), vscode, language });
   const performers = globalThis.AgentFactoryPerformers?.({ container: document.getElementById("performers"), vscode, language });
-  // Domains are the first view: one row per domain with its current performer, task, status and recent result.
-  const domainTab = document.getElementById("domain-center-view"), domainSection = document.getElementById("domain-center"), domainTools = document.getElementById("domain-center-tools");
-  const maestroParts = ["maestro-workspace", "maestro-scope-switch"].map(id => document.getElementById(id));
-  const maestroTools = [".maestro-search", ".maestro-filter-menu", "#maestro-domain-add"].map(selector => document.querySelector(selector));
+  // A single domain entry point; existing task/performer controls open as contextual details.
+  const domainTab = document.getElementById("domain-center-view"), domainSection = document.getElementById("domain-center");
+  const back = document.getElementById("domain-center-back"), workspace = document.getElementById("maestro-workspace");
+  back.textContent = language.startsWith("ko") ? "도메인으로 돌아가기" : "Back to domains";
+  const logTab = document.getElementById("control-logs-view"), logSection = document.getElementById("control-logs");
+  const logs = globalThis.AgentFactoryControlLogs({ container: logSection, vscode, t, language, saved: logQuery,
+    persist(query) { logQuery = query; persist(); } });
+  const usageTab = document.getElementById("control-usage-view"), usageSection = document.getElementById("control-usage");
+  const usage = globalThis.AgentFactoryControlUsage({ container: usageSection, vscode, t, language, saved: usageFilters,
+    persist(filters) { usageFilters = filters; persist(); }, openLogs: showLogs });
+  usageTab.addEventListener("click", () => {
+    flowsVisible = false;
+    hideNotes();
+    usageVisible = true; logsVisible = false; auxiliary = false; logs.setVisible(false);
+    showView(); usage.setVisible(true); persist();
+  });
+  function showLogs(selection) {
+    flowsVisible = false;
+    hideNotes();
+    usageVisible = false; usage.setVisible(false);
+    logsVisible = true; auxiliary = false; showView(); logs.setVisible(true, selection); persist();
+  }
+  logTab.addEventListener("click", () => showLogs());
+  const flowTab = document.getElementById("control-flow-view"), flowSection = document.getElementById("control-flow");
+  function showFlows() {
+    hideNotes(); usageVisible = false; usage.setVisible(false); logsVisible = false; logs.setVisible(false);
+    auxiliary = false; flowsVisible = true; showView(); persist();
+  }
+  const flows = globalThis.AgentFactoryControlFlow({ container: flowSection, vscode, t, show: showFlows });
+  flowTab.addEventListener("click", showFlows);
   function showView() {
-    const domains = state.centerView === "domains";
-    domainSection.hidden = !domains;
-    if (domainTools) domainTools.hidden = !domains;
-    domainTab.setAttribute("aria-selected", String(domains)); domainTab.tabIndex = domains ? 0 : -1;
-    for (const part of maestroParts) if (part) part.style.display = domains ? "none" : "";
-    for (const tool of maestroTools) if (tool) tool.style.display = domains ? "none" : "";
+    flowSection.hidden = !flowsVisible;
+    flowTab.setAttribute("aria-current", flowsVisible ? "page" : "false");
+    flows.setVisible(flowsVisible);
+    notes.notesPanel.hidden = !notesVisible;
+    notesButton.setAttribute("aria-expanded", String(notesVisible));
+    usageSection.hidden = !usageVisible;
+    usageTab.setAttribute("aria-current", usageVisible ? "page" : "false");
+    domainSection.hidden = auxiliary || logsVisible || usageVisible || flowsVisible;
+    logSection.hidden = !logsVisible;
+    back.hidden = !auxiliary;
+    domainTab.setAttribute("aria-current", logsVisible || usageVisible || flowsVisible ? "false" : "page");
+    logTab.setAttribute("aria-current", logsVisible ? "page" : "false");
+    workspace.style.display = auxiliary && !logsVisible && !usageVisible && !flowsVisible ? "grid" : "none";
+    workspace.dataset.domainDetail = String(auxiliary);
+    for (const selector of ["#maestro-scope-switch", ".maestro-header > .maestro-search", ".maestro-filter-menu", "#maestro-domain-add"]) {
+      const node = document.querySelector(selector); if (node) node.style.display = "none";
+    }
     const count = domainCenter?.count?.(); document.getElementById("domain-center-count").textContent = count ? String(count) : "";
   }
-  const domainCenter = globalThis.AgentFactoryDomainCenter?.({ container: domainSection, toolbar: domainTools, vscode, language,
-    listWidth: state.domainListWidth, saveListWidth(width) { state.domainListWidth = width; persist(); },
-    openTask(selection) { state.centerSelection = selection; state.centerFilter = {}; state.centerView = "tasks"; state.centerDetailOpen = true; center.render(); showView(); persist(); } });
-  domainTab.addEventListener("click", () => { state.centerView = "domains"; center.render(); showView(); persist(); });
-  domainTab.addEventListener("keydown", event => { if (event.key === "ArrowRight") { event.preventDefault(); document.getElementById("maestro-workers-view").click(); document.getElementById("maestro-workers-view").focus(); } });
-  for (const id of ["maestro-workers-view", "maestro-tasks-view"]) document.getElementById(id).addEventListener("click", showView);
-  // The supervision report opens in the Workers detail pane, so it leaves the Domains view.
-  document.getElementById("maestro-supervision").addEventListener("click", () => { if (state.centerView === "domains") { state.centerView = "workers"; center.render(); showView(); persist(); } }, true);
-  document.getElementById("maestro-workers-view").addEventListener("keydown", event => { if (event.key === "ArrowLeft") { event.preventDefault(); event.stopImmediatePropagation(); domainTab.click(); domainTab.focus(); } }, true);
+  function returnToDomains() {
+    flowsVisible = false;
+    hideNotes();
+    usageVisible = false; usage.setVisible(false);
+    logsVisible = false; logs.setVisible(false);
+    auxiliary = false; state.centerView = "domains"; showView();
+    domainCenter?.restoreFocus();
+    persist();
+  }
+  function openDetails(view, selection) {
+    flowsVisible = false;
+    hideNotes();
+    usageVisible = false; usage.setVisible(false);
+    logsVisible = false; logs.setVisible(false);
+    auxiliary = true; state.centerView = view; state.centerSelection = selection; state.centerFilter = {};
+    state.centerDetailOpen = true; center.render(); showView(); persist();
+    document.getElementById("maestro-detail").focus();
+  }
+  const domainCenter = globalThis.AgentFactoryDomainCenter?.({ container: domainSection, vscode, language,
+    detailWidth: state.domainDetailWidth, saveDetailWidth(width) { state.domainDetailWidth = width; persist(); },
+    openTask(selection) { openDetails("tasks", selection); }, openWorker(agentId) { openDetails("workers", { agentId }); } });
+  domainTab.addEventListener("click", returnToDomains);
+  back.addEventListener("click", returnToDomains);
   window.addEventListener("message", ({ data: message }) => {
+    if (flows.receive(message)) return;
+    if (message.type === "control.notes.open") { showNotes(message.draft, message.chatTitle); return; }
+    if (message.type === "notes.list.result" || message.type === "notes.save.result" || message.type === "notes.insert.result") { notes.receiveNotes(message); return; }
+    usage.receive(message);
+    logs.receive(message);
+    if (message.type === "control.logs.selection") { showLogs(message.selection); return; }
     rolePools?.receive(message);
     performers?.receive(message);
     if (message.type === "project.tasks") {
@@ -60,11 +164,8 @@
       // VS Code returns this saved state to the host when it restores the tab after reload or restart.
       if (typeof message.projectRoot === "string" && message.projectRoot !== state.projectRoot) { state.projectRoot = message.projectRoot; persist(); }
     } else if (message.type === "control.center.selection") {
-      state.centerSelection = { workflowId: message.workflowId, taskId: message.taskId };
-      state.centerFilter = {};
-      state.centerView = "tasks";
-      state.centerDetailOpen = true;
-      center.render(); showView(); persist();
+      returnToDomains();
+      domainCenter?.selectTask(message.workflowId, message.taskId);
     } else if (message.type === "request.view") {
       center.requestView(message.view);
     } else if (message.type === "worker.result") {
@@ -81,6 +182,7 @@
       center.domainOrderResult(message);
     } else if (message.type === "domain.result") {
       center.domainResult(message);
+      domainCenter?.domainResult(message);
     } else if (message.type === "host.notice") {
       center.showNotice(message.text);
     } else if (message.type === "conductor.state" || message.type === "conductor.snapshot" || message.type === "conductor.feed") {
@@ -90,5 +192,8 @@
   center.render();
   domainCenter?.render();
   showView();
+  if (logsVisible) logs.setVisible(true);
+  if (usageVisible) usage.setVisible(true);
+  if (notesVisible) notes.setNotesOpen(true);
   vscode.postMessage({ type: "client.ready" });
 })();

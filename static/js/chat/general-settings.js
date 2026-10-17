@@ -6,6 +6,10 @@ globalThis.AgentFactoryChat.generalSettings = function (host) {
     const status = document.getElementById("general-settings-status");
     let settings = {};
     let audio;
+    function applyTheme(value) {
+      const theme = ["agent-factory-blue", "dark-modern", "carbon-gray-100", "radix-gray-blue"].includes(value) ? value : "auto";
+      document.documentElement.dataset.afTheme = theme;
+    }
     function prepareAudio() {
       if (!settings.notifySound) return;
       try {
@@ -29,6 +33,7 @@ globalThis.AgentFactoryChat.generalSettings = function (host) {
         const key = control.dataset.generalSetting;
         const value = control.type === "checkbox" ? control.checked : control.value;
         settings = { ...settings, [key]: value };
+        if (key === "colorTheme") applyTheme(value);
         if (key === "notifySound") prepareAudio();
         vscode.postMessage({ type: "general.set", key, value });
       });
@@ -42,11 +47,13 @@ globalThis.AgentFactoryChat.generalSettings = function (host) {
         : message.type === "general.updated" ? message.settings : undefined;
       if (!value) return;
       settings = value;
+      applyTheme(settings.colorTheme);
       for (const control of controls) {
         const field = settings[control.dataset.generalSetting];
         if (control.type === "checkbox") control.checked = field === true;
-        else control.value = field;
-        control.disabled = false;
+        else control.value = field ?? (control.dataset.generalSetting === "colorTheme" ? "auto" : "");
+        // An older, still-running host cannot persist the new theme preference.
+        control.disabled = control.dataset.generalSetting === "colorTheme" && !["auto", "agent-factory-blue", "dark-modern", "carbon-gray-100", "radix-gray-blue"].includes(field);
       }
       status.textContent = message.error || "";
       status.hidden = !message.error;

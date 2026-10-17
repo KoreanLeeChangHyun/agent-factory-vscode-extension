@@ -1,0 +1,23 @@
+.control-logs { min-width: 0; padding: 12px; overflow: auto; }
+.control-logs[hidden] { display: none; }
+.logs-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.logs-toolbar label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; min-width: 0; max-width: 100%; }
+.logs-toolbar input, .logs-toolbar select { width: 200px; }
+.logs-toolbar input[type="checkbox"] { width: auto; align-self: start; }
+.logs-status, .logs-identity, .logs-issues { color: var(--af-muted); font-size: 12px; overflow-wrap: anywhere; }
+.logs-issues { margin-bottom: 12px; }
+.logs-list { min-width: 0; }
+.logs-row { border-top: 1px solid var(--vscode-panel-border); padding: 8px 0; }
+.logs-row > summary { display: flex; flex-wrap: wrap; gap: 6px 12px; cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }
+.logs-row > summary::before { content: "▸"; }
+.logs-row[open] > summary::before { content: "▾"; }
+.logs-row[data-severity="ERROR"] > summary { color: var(--vscode-errorForeground); }
+.logs-row pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
+.logs-pager { display: flex; gap: 8px; margin-top: 12px; }
+
+.usage-body { min-width: 0; }
+.usage-table-wrap { max-width: 100%; overflow: auto; margin: 12px 0; }
+.usage-table { border-collapse: collapse; font-size: 12px; width: 100%; }
+.usage-table th, .usage-table td { padding: 7px 10px; text-align: start; border-bottom: 1px solid var(--vscode-panel-border); white-space: nowrap; }
+.usage-table th { color: var(--af-muted); font-weight: normal; }
+.usage-table td:first-child { max-width: 280px; white-space: normal; overflow-wrap: anywhere; }

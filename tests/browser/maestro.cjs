@@ -133,7 +133,7 @@ async function checkMaestro(page) {
     window.saved=JSON.parse(sessionStorage.getItem('submission-restoration-fixture')||'null');window.sentMessages=[];
     window.acquireVsCodeApi=()=>({getState:()=>window.saved,setState:value=>{window.saved=value;},postMessage:message=>window.sentMessages.push(message)});
   });
-  await page.goto(new URL((process.argv.includes('--request-view-only') || process.argv.includes('--worker-display-only')) ? '/center?lang=ko' : '/center',chatPage.url()).href);
+  await page.goto(new URL((process.argv.includes('--request-view-only') || process.argv.includes('--request-format-only') || process.argv.includes('--worker-display-only')) ? '/center?lang=ko' : '/center',chatPage.url()).href);
   const centerPost=message=>page.evaluate(message=>window.dispatchEvent(new MessageEvent('message',{data:message})),message);
   if (process.argv.includes('--worker-detail-only')) {
     await checkWorkerControl(page, centerPost);
@@ -171,7 +171,7 @@ async function checkMaestro(page) {
     assert.deepEqual(centerErrors, []);
     await page.close(); return;
   }
-  if (process.argv.includes('--request-view-only')) {
+  if (process.argv.includes('--request-view-only') || process.argv.includes('--request-format-only')) {
     await checkRequestView(page, centerPost);
     assert.deepEqual(centerErrors, []);
     await page.close();
@@ -524,9 +524,12 @@ async function openWorkerTask(page, task, agent) {
 async function checkRequestView(page, post) {
   const original = '# 목표\n' + '긴 한국어 요청과😀원문 보존\n'.repeat(1800) + '마지막 완료 조건을 보존합니다.';
   const view = { title: '작업 A · 설정 복원과 재작업 이력', agentId: 'worker-A', runId: 'run-A2',
+    workflowId: 'flow-A', taskId: 'task-A',
     fields: { goal: '다시 열어도 선택한 설정이 복원됩니다.', scope: '설정 저장과 복원만 수정합니다.\n다른 동작을 보존합니다.',
       completion: '재시작과 창 재열기 검사를 통과합니다.', constraints: '원래 권한을 유지합니다.' },
-    changes: [{ number: 1, baseRevision: 1, text: 'A-1: 창 재열기 검사 추가', status: 'delivered' },
+    changes: [{ id: 'change-1', kind: 'revision', number: 1, baseRevision: 1, requestRevision: 2, runId: 'run-A1',
+      text: '# 변경 내용\nA-1: 창 재열기 검사 추가\n# 요청 사유\n복원 누락\n# 영향 범위\n설정 검사', status: 'delivered',
+      fields: { content: 'A-1: 창 재열기 검사 추가', reason: '복원 누락', impact: '설정 검사', completion: '' } },
       { number: 2, baseRevision: 2, text: 'A-2: 한국어 긴 요청을 보존', status: 'delivered' }],
     original, metadata: JSON.stringify({ taskId: 'task-A', requestRevision: 3, receiptRequestHash: 'original-bound-hash' }, null, 2) };
   const focus = page.locator('#maestro-refresh');
@@ -538,26 +541,103 @@ async function checkRequestView(page, post) {
       const dialog = page.getByRole('dialog'); await dialog.waitFor({ state: 'visible' });
       assert.equal(await dialog.getAttribute('aria-labelledby'), 'request-view-title');
       assert.match(await dialog.locator('h3').first().textContent(), /목표/);
-      assert.match(await dialog.textContent(), /A-1: 창 재열기 검사 추가/);
-      assert.match(await dialog.textContent(), /A-2: 한국어 긴 요청을 보존/);
-      assert.equal(await dialog.locator('details').count(), 2);
+      assert.equal(await dialog.getByRole('tab', { name: '작업요청서', exact: true }).getAttribute('aria-selected'), 'true');
+      assert.doesNotMatch(await dialog.innerText(), /A-1: 창 재열기 검사 추가/, 'Baseline and delta forms are separate');
+      await dialog.getByRole('tab', { name: '작업요청서', exact: true }).focus();
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await dialog.getByRole('tab', { name: '추가 작업 요청 (2)', exact: true }).getAttribute('aria-selected'), 'true');
+      assert.match(await dialog.innerText(), /A-1: 창 재열기 검사 추가/);
+      assert.match(await dialog.innerText(), /A-2: 한국어 긴 요청을 보존/);
+      assert.match(await dialog.innerText(), /flow-A \/ task-A/);
+      assert.match(await dialog.innerText(), /요청 사유[\s\S]*복원 누락/);
+      assert.match(await dialog.innerText(), /전달 상태[\s\S]*전달됨[\s\S]*반영 결과[\s\S]*확인 기록 없음/);
+      assert.doesNotMatch(await dialog.innerText(), /반영 완료/);
+      assert.equal(await dialog.locator('.maestro-request-change').count(), 2);
+      assert.equal(await dialog.locator('details[data-request-record]').count(), 2);
       assert.equal(await dialog.locator('details[open]').count(), 0, 'Original and machine records begin separated and collapsed');
-      const originalFold = dialog.locator('details').first(); await originalFold.locator('summary').focus();
+      const originalFold = dialog.locator('details[data-request-record="original"]'); await originalFold.locator('summary').focus();
       await page.keyboard.press('Enter');
       assert.equal(await originalFold.locator('pre').textContent(), original, 'No clipping or replacement of the long multibyte original');
-      const metadataFold = dialog.locator('details').last(); await metadataFold.locator('summary').click();
+      const metadataFold = dialog.locator('details[data-request-record="metadata"]'); await metadataFold.locator('summary').click();
       assert.equal(await metadataFold.locator('pre').textContent(), view.metadata);
       const geometry = await dialog.evaluate(el => ({ scroll: el.scrollWidth, width: el.clientWidth, left: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right, viewport: innerWidth }));
       assert.ok(geometry.scroll <= geometry.width + 1 && geometry.left >= 0 && geometry.right <= geometry.viewport, JSON.stringify(geometry));
       if (process.env.REQUEST_VIEW_EVIDENCE && theme === 'vscode-dark') {
         await originalFold.locator('summary').click(); await metadataFold.locator('summary').click();
         await dialog.evaluate(el => { el.scrollTop = 0; });
-        await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'request-view-' + width + '.png') });
+        await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'request-format-additions-' + width + '.png') });
+        await dialog.getByRole('tab', { name: '작업요청서', exact: true }).click();
+        await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'request-format-baseline-' + width + '.png') });
       }
       await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });
       assert.equal(await focus.evaluate(el => document.activeElement === el), true, 'Closing restores keyboard focus to its origin');
     }
   }
+  await post({ type: 'request.view', view: { ...view, changes: [] } });
+  await page.getByRole('tab', { name: '추가 작업 요청 (0)', exact: true }).click();
+  assert.match(await page.getByRole('dialog').innerText(), /이 실행에 연결된 추가 작업 요청이 없습니다/);
+  await page.getByRole('tab', { name: '작업요청서', exact: true }).click();
+  assert.match(await page.getByRole('dialog').innerText(), /다시 열어도 선택한 설정이 복원됩니다/);
+  await page.keyboard.press('Escape');
+  const code = '## Scope\n' + 'unchanged_path_'.repeat(30) + '\n';
+  const markdown = '선택한 **설정**을 복원합니다.\n\n- 저장\n- 복원\n\n| 파일 | 조건 |\n| --- | --- |\n| `src/config.ts` | ' + '긴식별자'.repeat(70)
+    + ' |\n\n```text\n' + code + '```\n\n[참고](https://example.invalid/reference)\n\n'
+    + '<img src="https://example.invalid/raw" onerror="window.requestScriptExecuted=true">\n\n![첨부](https://example.invalid/image)';
+  const requests = [];
+  const trackRequest = request => { if (request.url().includes('example.invalid')) requests.push(request.url()); };
+  page.on('request', trackRequest);
+  for (const width of [320, 890]) {
+    await page.setViewportSize({ width, height: 650 });
+    await post({ type: 'request.view', view: { ...view, fields: { goal: markdown, scope: '', completion: '', constraints: '' },
+      changes: [{ text: '# 요청 사유\n복원 누락', fields: { content: '', reason: '**복원** 누락', impact: '', completion: '' } }] } });
+    const dialog = page.getByRole('dialog');
+    const baseline = dialog.locator('#request-panel-0');
+    assert.equal(await baseline.locator('.maestro-block').count(), 1, 'Empty sections have no headings or placeholder copy');
+    assert.equal(await baseline.locator('strong').textContent(), '설정');
+    assert.equal(await baseline.locator('ul > li').count(), 2);
+    assert.equal(await baseline.locator('table tbody tr').count(), 1);
+    assert.equal(await baseline.locator('pre code').textContent(), code, 'Code preserves literal headings, newlines and long lines');
+    assert.equal(await baseline.locator('.document-link').getAttribute('title'), 'https://example.invalid/reference');
+    assert.equal(await baseline.locator('img, script, iframe, a').count(), 0, 'Request content cannot load resources or navigate');
+    assert.equal(await page.evaluate(() => !!window.requestScriptExecuted), false);
+    assert.doesNotMatch(await baseline.innerText(), /기록 없음/);
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Wide tables and code do not widen the dialog');
+    assert.ok(await baseline.locator('.maestro-request-table').evaluate(el => el.scrollWidth > el.clientWidth), 'Wide table scrolls locally');
+    await baseline.locator('.maestro-request-table').focus();
+    assert.equal(await baseline.locator('.maestro-request-table').evaluate(el => document.activeElement === el), true);
+    if (process.env.REQUEST_VIEW_EVIDENCE) await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'request-markdown-' + width + '.png') });
+    await dialog.getByRole('tab', { name: '추가 작업 요청 (1)', exact: true }).click();
+    assert.equal(await dialog.locator('#request-panel-1 .maestro-block').count(), 1, 'A reason-only change does not duplicate the source as content');
+    assert.equal(await dialog.locator('#request-panel-1 strong').textContent(), '복원');
+    assert.equal(await dialog.locator('#request-panel-1 details pre').textContent(), '# 요청 사유\n복원 누락');
+    await page.keyboard.press('Escape');
+  }
+  page.off('request', trackRequest);
+  assert.deepEqual(requests, [], 'Rendering requests performs no network loads');
+  const notification = '[Engine workflow result — not a new Human request]\n' + JSON.stringify({
+    loopId: 'loop-internal', status: 'completed', workflow: { description: '# Goal\n원래 작업 설명',
+      tasks: [{ id: 'task-internal', result: '내부 실행 기록😀'.repeat(2400) }] }
+  });
+  for (const width of [320, 890]) {
+    await page.setViewportSize({ width, height: 650 }); await focus.focus();
+    await post({ type: 'request.view', view: { agentId: 'main', runId: 'run-internal', title: 'run-internal',
+      backgroundContinuation: true, fields: { goal: '', scope: '', completion: '', constraints: '' }, changes: [],
+      original: notification, metadata: '{"executionPolicy":{"mode":"direct"}}' } });
+    const dialog = page.getByRole('dialog');
+    assert.equal(await dialog.locator('h2').textContent(), '내부 실행 알림');
+    assert.equal(await dialog.getByRole('tab').count(), 0, 'Machine notifications are not presented as work requests or additions');
+    assert.equal(await dialog.locator('.maestro-block').count(), 0);
+    assert.doesNotMatch(await dialog.innerText(), /Engine workflow result|loop-internal|executionPolicy|내부 실행 기록/);
+    assert.equal(await dialog.locator('details[open]').count(), 0);
+    if (process.env.REQUEST_VIEW_EVIDENCE) await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'internal-request-' + width + '.png') });
+    const originalFold = dialog.locator('details[data-request-record="original"]');
+    await originalFold.locator('summary').focus(); await page.keyboard.press('Enter');
+    assert.equal(await originalFold.locator('pre').textContent(), notification, 'Full internal record stays readable on demand');
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await page.keyboard.press('Escape');
+    assert.equal(await focus.evaluate(el => document.activeElement === el), true);
+  }
+  if (process.argv.includes('--request-format-only')) return;
   const task = { id: 'task-A', title: '같은 제목', workAgentId: 'worker-A', userRevisionCount: 2, verificationDisposition: 'not-requested',
     runs: [{ role: 'work', agentId: 'worker-A', runId: 'run-A2', status: 'running' }] };
   const entry = { id: 'flow-A', title: 'A', workAgentId: 'worker-A', status: 'active', tasks: [{ ...task, workStatus: 'running' }] };
@@ -927,13 +1007,13 @@ async function checkDomainEditing(page, post) {
   const toolbar=()=>page.evaluate(()=>{
     const box=id=>{const r=document.getElementById(id).getBoundingClientRect();return {top:Math.round(r.top),center:Math.round(r.top+r.height/2),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width)};};
     const header=document.querySelector('.maestro-header');
-    return {tabs:box('maestro-workers-view'),scope:box('maestro-scope-switch'),search:box('maestro-search'),toggle:box('maestro-filter-toggle'),add:box('maestro-domain-add'),supervision:box('maestro-supervision'),refresh:box('maestro-refresh'),header:header.getBoundingClientRect(),overflow:header.scrollWidth>header.clientWidth};
+    return {tabs:box('maestro-workers-view'),scope:box('maestro-scope-switch'),search:box('maestro-search'),toggle:box('maestro-filter-toggle'),add:box('maestro-domain-add'),refresh:box('maestro-refresh'),header:header.getBoundingClientRect(),overflow:header.scrollWidth>header.clientWidth};
   });
   // Measured with a proportional UI font like VS Code's; the shared fixture's 14px monospace is wider than any real UI font.
   await page.evaluate(()=>{document.documentElement.style.setProperty('--vscode-font-family','sans-serif');document.documentElement.style.setProperty('--vscode-font-size','13px');});
   for (const width of [1100,890]) {
     await page.setViewportSize({width,height:600});const bar=await toolbar();
-    assert.ok([bar.tabs,bar.scope,bar.toggle,bar.add,bar.supervision,bar.refresh].every(item=>item.center===bar.search.center),width+': one row '+JSON.stringify(bar));
+    assert.ok([bar.tabs,bar.scope,bar.toggle,bar.add,bar.refresh].every(item=>item.center===bar.search.center),width+': one row '+JSON.stringify(bar));
     assert.equal(bar.overflow,false,width+': no header overflow');
     assert.ok(bar.search.width>=120,width+': search retains an operable width');
   }
@@ -957,7 +1037,7 @@ async function checkDomainEditing(page, post) {
   for (const width of [465,320]) {
     await page.setViewportSize({width,height:600});const bar=await toolbar();
     assert.equal(bar.overflow,false,width+': no header overflow');
-    assert.ok([bar.search,bar.toggle,bar.add,bar.supervision,bar.refresh].every(item=>item.width>0),width+': controls remain available');
+    assert.ok([bar.search,bar.toggle,bar.add,bar.refresh].every(item=>item.width>0),width+': controls remain available');
     await page.locator('#maestro-filter-toggle').click();
     assert.equal(await page.locator('#maestro-filter-popover').isVisible(),true,width+': filter popover opens');
     assert.ok(await page.locator('#maestro-filter-popover').evaluate(element=>element.scrollWidth<=element.clientWidth+1),width+': filter controls fit');
@@ -968,12 +1048,12 @@ async function checkDomainEditing(page, post) {
   await page.setViewportSize({width:890,height:600});
   const koreanToolbar=await page.evaluate(()=>{
     const byId=id=>document.getElementById(id),label=(id,value)=>{const element=byId(id).querySelector('[data-i18n]');element.textContent=value;};
-    const original={workers:byId('maestro-workers-view').querySelector('[data-i18n]').textContent,count:byId('maestro-workers-count').textContent,tasks:byId('maestro-tasks-view').textContent,active:byId('maestro-scope-active').textContent,all:byId('maestro-scope-all').textContent,search:byId('maestro-search').placeholder,filters:byId('maestro-filter-toggle').querySelector('[data-i18n]').textContent,domain:byId('maestro-domain-add').querySelector('[data-i18n]').textContent,supervision:byId('maestro-supervision').textContent};
-    label('maestro-workers-view','수행자');byId('maestro-workers-count').textContent='14';byId('maestro-tasks-view').textContent='작업';byId('maestro-scope-active').textContent='진행·주의 0';byId('maestro-scope-all').textContent='전체 29';byId('maestro-search').placeholder='수행자, 작업 검색';label('maestro-filter-toggle','필터');label('maestro-domain-add','새 분류');byId('maestro-supervision').textContent='감독 보고';
-    const ids=['maestro-workers-view','maestro-tasks-view','maestro-scope-switch','maestro-search','maestro-filter-toggle','maestro-domain-add','maestro-supervision','maestro-refresh'];
+    const original={workers:byId('maestro-workers-view').querySelector('[data-i18n]').textContent,count:byId('maestro-workers-count').textContent,tasks:byId('maestro-tasks-view').textContent,active:byId('maestro-scope-active').textContent,all:byId('maestro-scope-all').textContent,search:byId('maestro-search').placeholder,filters:byId('maestro-filter-toggle').querySelector('[data-i18n]').textContent,domain:byId('maestro-domain-add').querySelector('[data-i18n]').textContent};
+    label('maestro-workers-view','수행자');byId('maestro-workers-count').textContent='14';byId('maestro-tasks-view').textContent='작업';byId('maestro-scope-active').textContent='진행·주의 0';byId('maestro-scope-all').textContent='전체 29';byId('maestro-search').placeholder='수행자, 작업 검색';label('maestro-filter-toggle','필터');label('maestro-domain-add','새 분류');
+    const ids=['maestro-workers-view','maestro-tasks-view','maestro-scope-switch','maestro-search','maestro-filter-toggle','maestro-domain-add','maestro-refresh'];
     const centers=ids.map(id=>{const rect=byId(id).getBoundingClientRect();return Math.round(rect.top+rect.height/2);});
     const header=document.querySelector('.maestro-header');
-    label('maestro-workers-view',original.workers);byId('maestro-workers-count').textContent=original.count;byId('maestro-tasks-view').textContent=original.tasks;byId('maestro-scope-active').textContent=original.active;byId('maestro-scope-all').textContent=original.all;byId('maestro-search').placeholder=original.search;label('maestro-filter-toggle',original.filters);label('maestro-domain-add',original.domain);byId('maestro-supervision').textContent=original.supervision;
+    label('maestro-workers-view',original.workers);byId('maestro-workers-count').textContent=original.count;byId('maestro-tasks-view').textContent=original.tasks;byId('maestro-scope-active').textContent=original.active;byId('maestro-scope-all').textContent=original.all;byId('maestro-search').placeholder=original.search;label('maestro-filter-toggle',original.filters);label('maestro-domain-add',original.domain);
     return {centers,overflow:header.scrollWidth>header.clientWidth};
   });
   assert.ok(koreanToolbar.centers.every(center=>center===koreanToolbar.centers[0]),'890: Korean title, tabs, active/all counts, search, filters and actions share one row '+JSON.stringify(koreanToolbar));

@@ -15,7 +15,7 @@ async function checkPerformers(page) {
   try { configured = JSON.parse(execFileSync('python3', ['-c', `import sys,json
 from pathlib import Path
 from storage import paths
-from tasks import domains
+from conductor import domains
 r=Path(paths.resolve(sys.argv[1],create=True)['runtimeRoot'])
 d=domains.create(r,'에이전트 실행·조율','human','browser fixture')['domainId']
 s=domains.subdomain(r,d,'런타임','human','browser fixture',write_scope=[])['subdomain']['id']

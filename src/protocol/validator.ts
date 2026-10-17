@@ -18,8 +18,8 @@ const clientMessageTypes = new Set([
   "client.ready",
   "worktree.create", "worktree.merge", "worktree.refresh", "worktree.repositories",
   "deploy.detect", "deploy.run", "deploy.token",
-  "notes.list", "notes.folder",
-  "notes.save",
+  "notes.list", "notes.folder.create", "notes.folder.rename", "notes.folder.move",
+  "notes.save", "notes.insert", "notes.draft.accepted",
   "promptShortcuts.list", "promptShortcuts.save", "promptShortcuts.delete",
   "bots.configure", "bot.interact",
   "bot.talk",
@@ -61,6 +61,7 @@ const clientMessageTypes = new Set([
   "contract.open",
   "contracts.request",
   "project.tasks.request",
+  "domain.capacity",
   "domain.create",
   "domain.rename",
   "domain.assign",
@@ -79,6 +80,10 @@ const clientMessageTypes = new Set([
   "conductor.resync",
   "project.task.open",
   "control.center.open",
+  "control.logs.open",
+  "logs.runs.request",
+  "usage.request",
+  "logs.read.request",
   "conversations.request",
   "conversation.read",
   "task.stop",
@@ -186,7 +191,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "workIsolation.set":
       return typeof value.value === "boolean" ? { type: "workIsolation.set", value: value.value } : undefined;
     case "general.set":
-      return validGeneralSetting(value.key, value.value) ? { type: "general.set", key: value.key, value: value.value as boolean | "restore" | "new" } : undefined;
+      return validGeneralSetting(value.key, value.value) ? { type: "general.set", key: value.key, value: value.value as import("../common/types/general-settings").GeneralSettings[keyof import("../common/types/general-settings").GeneralSettings] } : undefined;
     case "docsAudit.set":
       return value.interval === "off" || value.interval === "daily" || value.interval === "weekly" ? { type: "docsAudit.set", interval: value.interval } : undefined;
     case "docsAudit.started":
@@ -244,8 +249,23 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "attachment.remove":
       if (!isRuntimeId(value.id)) return undefined;
       return { type: value.type, id: value.id };
-    case "notes.folder":
-      return (value.scope === "global" || value.scope === "workspace") && validNoteFolder(value.folder) && value.folder ? { type: value.type, scope: value.scope, folder: value.folder } : undefined;
+    case "notes.folder.move":
+      return (value.scope === "global" || value.scope === "workspace") && isRuntimeId(value.requestId)
+        && validNoteFolder(value.folder) && value.folder && validNoteFolder(value.parent)
+        ? { type: value.type, scope: value.scope, folder: value.folder, parent: value.parent, requestId: value.requestId } : undefined;
+    case "notes.folder.create":
+    case "notes.folder.rename": {
+      if ((value.scope !== "global" && value.scope !== "workspace") || !isRuntimeId(value.requestId)
+        || !validNoteFolder(value.name) || !value.name || value.name.includes("/") || value.name !== value.name.trim()) return undefined;
+      if (value.type === "notes.folder.create") {
+        return validNoteFolder(value.parent) ? { type: value.type, scope: value.scope, parent: value.parent, name: value.name, requestId: value.requestId } : undefined;
+      }
+      return validNoteFolder(value.folder) && value.folder ? { type: value.type, scope: value.scope, folder: value.folder, name: value.name, requestId: value.requestId } : undefined;
+    }
+    case "notes.insert":
+      return typeof value.text === "string" && isRuntimeId(value.requestId) ? { type: value.type, text: value.text, requestId: value.requestId } : undefined;
+    case "notes.draft.accepted":
+      return isRuntimeId(value.id) && (value.scope === "global" || value.scope === "workspace") ? { type: value.type, id: value.id, scope: value.scope } : undefined;
     case "notes.list":
       if (value.scope !== "global" && value.scope !== "workspace") return undefined;
       return { type: value.type, scope: value.scope };
@@ -284,16 +304,23 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "agent.defaults.fast":
       if ((value.scope !== "global" && value.scope !== "project") || !AGENT_ROLES.includes(value.role as typeof AGENT_ROLES[number]) || !validAgentValue("model", value.model) || typeof value.value !== "boolean") return undefined;
       return { type: value.type, scope: value.scope, role: value.role as typeof AGENT_ROLES[number], model: value.model as string, value: value.value };
-    case "chat.status":
+    case "chat.status": {
       if (!Array.isArray(value.ids) || !value.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 128)) return undefined;
-      return { type: value.type, ids: value.ids as string[] };
+      if (value.retry !== undefined && typeof value.retry !== "boolean") return undefined;
+      const pendingRequests = parsePendingRequests(value.pendingRequests);
+      if (pendingRequests === null) return undefined;
+      return { type: value.type, ids: value.ids as string[], ...(value.retry === true ? { retry: true } : {}), ...(pendingRequests ? { pendingRequests } : {}) };
+    }
     case "client.log":
       if ((value.level !== "warn" && value.level !== "error") || typeof value.event !== "string" || !value.event || value.event.length > 120
           || (value.detail !== undefined && typeof value.detail !== "string")) return undefined;
       return { type: value.type, level: value.level, event: value.event, ...(typeof value.detail === "string" ? { detail: value.detail.slice(0, 4_000) } : {}) };
-    case "client.ready":
+    case "client.ready": {
       if (value.pendingMessageIds !== undefined && (!Array.isArray(value.pendingMessageIds) || !value.pendingMessageIds.every(id => typeof id === "string" && id.length > 0 && id.length <= 128))) return undefined;
-      return { type: value.type, ...(value.pendingMessageIds ? { pendingMessageIds: value.pendingMessageIds as string[] } : {}) };
+      const pendingRequests = parsePendingRequests(value.pendingRequests);
+      if (pendingRequests === null) return undefined;
+      return { type: value.type, ...(value.pendingMessageIds ? { pendingMessageIds: value.pendingMessageIds as string[] } : {}), ...(pendingRequests ? { pendingRequests } : {}) };
+    }
     case "conductor.resync":
       return { type: value.type };
     case "conductor.control": {
@@ -398,11 +425,57 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         (!isRuntimeId(value.runId))) return undefined;
       return { type: value.type, agentId: value.agentId,
         ...(value.type === "agent.open" && typeof value.runId === "string" ? { runId: value.runId } : {}) };
+    case "control.logs.open": {
+      const ids: { agentId?: string; runId?: string; workflowId?: string; taskId?: string } = {};
+      for (const key of ["agentId", "runId", "workflowId", "taskId"] as const) {
+        if (value[key] !== undefined) { if (!isRuntimeId(value[key])) return undefined; ids[key] = value[key] as string; }
+      }
+      if (ids.runId && !ids.agentId || ids.taskId && !ids.workflowId) return undefined;
+      return { type: value.type, ...ids };
+    }
+    case "usage.request":
+    case "logs.runs.request":
+      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0) return undefined;
+      return { type: value.type, requestId: Number(value.requestId) };
+    case "logs.read.request": {
+      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || !value.query || typeof value.query !== "object" || Array.isArray(value.query)) return undefined;
+      const raw = value.query as Record<string, unknown>;
+      const query: import("./messages").RunLogQuery = {};
+      for (const key of ["agentId", "runId", "workflowId", "taskId"] as const) {
+        if (raw[key] !== undefined) { if (!isRuntimeId(raw[key])) return undefined; query[key] = raw[key] as string; }
+      }
+      if (query.runId && !query.agentId || query.taskId && !query.workflowId) return undefined;
+      for (const key of ["search", "event", "from", "to"] as const) {
+        if (raw[key] !== undefined) {
+          if (typeof raw[key] !== "string" || raw[key].length > 4096) return undefined;
+          if ((key === "from" || key === "to") && !Number.isFinite(Date.parse(raw[key]))) return undefined;
+          query[key] = raw[key];
+        }
+      }
+      if (query.from && query.to && Date.parse(query.from) > Date.parse(query.to)) return undefined;
+      if (raw.errorsOnly !== undefined) { if (typeof raw.errorsOnly !== "boolean") return undefined; query.errorsOnly = raw.errorsOnly; }
+      if (raw.offset !== undefined) { if (!Number.isSafeInteger(raw.offset) || Number(raw.offset) < 0) return undefined; query.offset = Number(raw.offset); }
+      return { type: value.type, requestId: Number(value.requestId), query };
+    }
     case "control.center.open":
+      if (value.view === "flow") {
+        if (value.workflowId !== undefined || value.taskId !== undefined || value.draft !== undefined) return undefined;
+        if (value.messageId !== undefined && (typeof value.messageId !== "string" || !value.messageId.trim() || value.messageId.length > 256)) return undefined;
+        return { type: value.type, view: "flow", ...(value.messageId === undefined ? {} : { messageId: value.messageId as string }) };
+      }
+      if (value.view === "notes") {
+        if (value.workflowId !== undefined || value.taskId !== undefined) return undefined;
+        if (value.draft === undefined) return { type: value.type, view: "notes" };
+        const draft = value.draft as Record<string, unknown> | null;
+        const parsed = draft && parseClientMessage({ type: "notes.save", scope: draft.scope, note: draft });
+        return parsed?.type === "notes.save" ? { type: value.type, view: "notes", draft: { ...parsed.note, scope: parsed.scope } } : undefined;
+      }
+      if (value.view !== undefined || value.draft !== undefined) return undefined;
       if (value.workflowId === undefined && value.taskId === undefined) return { type: value.type };
       if (typeof value.workflowId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.workflowId)
           || typeof value.taskId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.taskId)) return undefined;
       return { type: value.type, workflowId: value.workflowId, taskId: value.taskId };
+    case "domain.capacity":
     case "domain.create":
     case "domain.rename":
     case "domain.assign": {
@@ -413,6 +486,8 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         && !/[\u0000-\u001f\u007f]/.test(candidate);
       const domainId = (candidate: unknown) => typeof candidate === "string" && /^domain-[0-9a-f]{12}$/.test(candidate);
       // A new domain always has a real name, and a worker is only ever placed in a domain (no unclassified choice).
+      if (value.type === "domain.capacity") return domainId(value.domainId) && Number.isSafeInteger(value.maxSessions) && Number(value.maxSessions) > 0
+        ? { type: value.type, domainId: value.domainId as string, maxSessions: value.maxSessions as number, revision } : undefined;
       if (value.type === "domain.create") return name(value.name) && value.placeholder === undefined ? { type: value.type, name: value.name as string, revision } : undefined;
       if (value.type === "domain.rename") return domainId(value.domainId) && name(value.name)
         ? { type: value.type, domainId: value.domainId as string, name: value.name as string, revision } : undefined;
@@ -632,4 +707,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isRuntimeId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
+}
+
+function parsePendingRequests(value: unknown): Extract<ClientMessage, { type: "chat.send" }>[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  const requests: Extract<ClientMessage, { type: "chat.send" }>[] = [];
+  for (const item of value) {
+    // Older Webviews persisted composer rows before adding the transport type.
+    // Normalize that discriminator and blank model controls; payload and authority
+    // still pass the same chat.send validation (no permission or model defaults added).
+    if (!isRecord(item) || (item.type !== undefined && item.type !== "chat.send")) return null;
+    const execution = isRecord(item.execution) && isRecord(item.execution.agentModels)
+      ? { ...item.execution, agentModels: Object.fromEntries(Object.entries(item.execution.agentModels).map(([role, setting]) => [role,
+        isRecord(setting) ? Object.fromEntries(Object.entries(setting).filter(([key, field]) =>
+          !((key === "model" || key === "reasoningEffort") && field === ""))) : setting])) }
+      : item.execution;
+    const parsed = parseClientMessage({ ...item, execution, type: "chat.send" });
+    if (parsed?.type !== "chat.send") return null;
+    requests.push(parsed);
+  }
+  return requests;
 }

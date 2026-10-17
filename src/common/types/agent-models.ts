@@ -7,12 +7,15 @@ export interface AgentModelSetting {
 }
 /** Delegated roles with their own model settings; explore and scribe fall back to workLight. */
 export const DELEGATED_MODEL_ROLES = ["work", "workLight", "verification", "explore", "scribe"] as const;
-/** A chat also keeps its Resolver row (conductor-queue tier above Expert); Main's delegation guidance omits it. */
-export const CHAT_MODEL_ROLES = [...DELEGATED_MODEL_ROLES, "resolver"] as const;
+/** Tool-free chat roles, independent of managed performer profiles. */
+export const SEMANTIC_MODEL_ROLES = ["router", "editor"] as const;
+export type SemanticModelRole = typeof SEMANTIC_MODEL_ROLES[number];
+/** Chat also keeps inference and Resolver rows; delegation guidance omits those roles. */
+export const CHAT_MODEL_ROLES = [...DELEGATED_MODEL_ROLES, "resolver", ...SEMANTIC_MODEL_ROLES] as const;
 export type AgentModels = Partial<Record<typeof CHAT_MODEL_ROLES[number], AgentModelSetting>>;
 export type ModelFastModes = Readonly<Record<string, boolean>>;
 /** Role-scoped Fast preferences of saved role sets; resolver is a set row only, not a delegated chat model. */
-export type AgentFastModes = Partial<Record<"main" | "resolver" | typeof DELEGATED_MODEL_ROLES[number], ModelFastModes>>;
+export type AgentFastModes = Partial<Record<"main" | typeof CHAT_MODEL_ROLES[number], ModelFastModes>>;
 /** Work profile Main recorded at dispatch: `work` is Expert, `workLight` Worker, `explore` Explorer and `scribe` Scribe. */
 export type WorkProfile = "work" | "workLight" | "explore" | "scribe";
 
@@ -50,7 +53,7 @@ export function parseAgentFastModes(value: unknown): AgentFastModes | undefined 
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const result: AgentFastModes = {};
   for (const [role, modes] of Object.entries(value)) {
-    if (role !== "main" && role !== "resolver" && !(DELEGATED_MODEL_ROLES as readonly string[]).includes(role)) return undefined;
+    if (role !== "main" && !(CHAT_MODEL_ROLES as readonly string[]).includes(role)) return undefined;
     const parsed = parseModelFastModes(modes);
     if (!parsed) return undefined;
     result[role as keyof AgentFastModes] = parsed;

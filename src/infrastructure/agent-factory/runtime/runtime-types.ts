@@ -127,6 +127,10 @@ export interface ConversationHistory {
 }
 
 export interface ChildAgentSession {
+  /** Exact run evidence, separate from workflow completion. */
+  readonly card?: Pick<import("../../../protocol/messages").ProjectTaskRun, "result" | "receipt" | "verification"> & { readonly error?: string };
+  readonly provider?: string;
+  readonly runUpdatedAt?: string;
   readonly taskBinding?: Record<string, unknown>;
   readonly parentRunId?: string;
   readonly parentConversationId?: string;

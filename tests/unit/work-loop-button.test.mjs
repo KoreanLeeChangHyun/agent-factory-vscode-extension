@@ -7,7 +7,8 @@ import { readChatSource } from "../support/chat-source.mjs";
 const script = await readChatSource();
 const submit = script.slice(script.indexOf("  function submit("), script.indexOf("  function cancelRun("))
   // submit() resolves delegated model settings through these helpers.
-  + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function createAgentSettingControl('));
+  + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function createAgentSettingControl('))
+  + script.slice(script.indexOf('  function modelRoute('), script.indexOf('  function modelVendor('));
 const controls = script.slice(script.indexOf("  function updateSendButton()"), script.indexOf("  function updateRunControls()"));
 
 function harness(overrides = {}, text = "오류 수정") {
@@ -240,7 +241,7 @@ test("host derives the objective from chat text and rejects blank goals before d
   const sendChat = runInNewContext(code + "\nsendChat;", { taskExecution: () => ({}) });
   const calls = [];
   let isolation = false;
-  const host = { context: {}, async ensureController() {}, async post() {}, workIsolation: () => isolation };
+  const host = { context: {}, chatOutbox: () => undefined, async ensureController() {}, async post() {}, workIsolation: () => isolation };
   const managed = {
     state: { role: "main", panelId: "panel" },
     controller: { async send(text, attachments, execution, onStarted) { calls.push(execution); onStarted(); } }

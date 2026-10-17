@@ -1,25 +1,22 @@
 .conductor-filters {
-  display: flex; gap: 4px; flex: 0 0 auto; padding: 6px 12px;
-}
+  display: flex; gap: 4px; flex: 0 0 auto; padding: 6px 12px; }
 .conductor-ui-enabled .chat-shell { grid-template-rows: minmax(0, 1fr) auto auto auto; }
 .conductor-ui-enabled .timeline-region { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .conductor-ui-enabled #timeline { flex: 1 1 auto; min-height: 0; }
 .conductor-ui-enabled .status-footer { height: auto; min-height: 22px; }
 .conductor-filters button, .conductor-task-band, .conductor-waiting button, .conductor-sessions button {
-  font: inherit; color: var(--vscode-foreground); background: transparent;
+  font: inherit; color: var(--af-foreground); background: transparent;
   border: 1px solid var(--vscode-panel-border); border-radius: 4px; padding: 4px 8px;
-  cursor: pointer;
-}
+  cursor: pointer; }
 .conductor-filters button[aria-pressed="true"] {
-  background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground);
-}
+  background: var(--af-selected-background); color: var(--af-selected-foreground); }
 .conductor-target-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 12px; font-size: 11px; }
-.conductor-target-row select { max-width: 100%; min-width: 0; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-panel-border); border-radius: 4px; font: inherit; padding: 4px; }
+.conductor-target-row select { max-width: 100%; min-width: 0; height: 28px; }
 #conductor-models { overflow-wrap: anywhere; }
 .conductor-waiting { padding: 4px 12px; font-size: 11px; }
 .conductor-waiting ul { max-height: 90px; overflow: auto; list-style: none; margin: 4px 0; padding: 0; }
 .conductor-waiting li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
-.conductor-waiting time { color: var(--vscode-descriptionForeground); }
+.conductor-waiting time { color: var(--af-muted); }
 .conductor-thread { flex: 0 0 auto; min-width: 0; margin: 8px 0; border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
 .conductor-thread > summary { padding: 6px 8px; cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }
 .conductor-thread-body { display: flex; flex-direction: column; padding: 0 8px; }
@@ -34,15 +31,15 @@
 .conductor-question-card { padding: 6px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
 .conductor-question-card input { max-width: 100%; min-width: 0; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-panel-border); padding: 4px; }
 .conductor-question-metadata { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 6px 0 0; font-size: 11px; }
-.conductor-question-metadata dt { color: var(--vscode-descriptionForeground); }
+.conductor-question-metadata dt { color: var(--af-muted); }
 .conductor-question-metadata dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.conductor-question-classification { font-size: 11px; color: var(--vscode-descriptionForeground); }
-.conductor-sessions { max-width: min(560px, 90vw); max-height: 70vh; overflow: auto; font: inherit; color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
+.conductor-question-classification { font-size: 11px; color: var(--af-muted); }
+.conductor-sessions { max-width: min(560px, 90vw); max-height: 70vh; overflow: auto; font: inherit; color: var(--af-foreground); background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
 .conductor-sessions li { overflow-wrap: anywhere; }
 .conductor-ui-enabled #work-isolation-button { display: none; }
 .conductor-ui-enabled .conductor-queue-request { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .conductor-ui-enabled #status-bar { flex-wrap: wrap; height: auto; overflow: visible; }
 .conductor-ui-enabled #status-bar .status-item { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
-.conductor-filters button:focus-visible, .conductor-task-band:focus-visible, .conductor-target-row select:focus-visible, .conductor-thread summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.conductor-filters button:focus-visible, .conductor-task-band:focus-visible, .conductor-target-row select:focus-visible, .conductor-thread summary:focus-visible {--af-focus-offset: 2px; }
 .conductor-filters[hidden], .conductor-target-row[hidden], .conductor-waiting[hidden] { display: none; }
-@media (max-width: 500px) { .conductor-target-row { gap: 3px; } .conductor-target-row select { width: 100%; } }
+@media (max-width: 500px) { .conductor-target-row { gap: 3px; } .conductor-target-row select { max-width: 100%; min-width: 0; height: 28px; } }

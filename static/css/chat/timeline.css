@@ -1,4 +1,6 @@
 .timeline {
+  --af-transcript-inset: 2ch;
+  --af-list-inset: 1.7em;
   --af-cli-foreground: var(--vscode-terminal-foreground, var(--vscode-editor-foreground, #cdd6f4));
   --af-cli-background: var(--af-chat-background);
   --af-cli-muted: color-mix(in srgb, var(--af-cli-foreground) 62%, var(--af-cli-background));
@@ -24,10 +26,10 @@
   padding: 14px 12px 18px;
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: var(--vscode-editor-font-size, 13px);
-  scrollbar-color: var(--vscode-scrollbarSlider-background, color-mix(in srgb, var(--af-cli-foreground) 35%, transparent)) var(--af-chat-background);
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-}
+  --af-scrollbar-width: thin;
+  --af-scrollbar-size: 8px;
+  --af-scrollbar-display: block;
+  --af-scrollbar-gutter: stable; }
 
 .history-pages {
   display: flex;
@@ -36,8 +38,7 @@
   align-self: flex-start;
   flex: 0 0 auto;
   max-width: 100%;
-  margin: 0 0 8px;
-}
+  margin: 0 0 8px; }
 
 .history-control,
 .history-older,
@@ -51,46 +52,43 @@
   padding: 4px 8px;
   border: 1px solid var(--vscode-panel-border, #454545);
   border-radius: 6px;
-  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground, #d4d4d4));
-  background: var(--vscode-button-secondaryBackground, var(--vscode-editor-background, #1e1e1e));
+  color: var(--af-button-foreground);
+  background: var(--af-button-background);
   font-family: var(--vscode-font-family);
   font-size: 12px;
   line-height: 18px;
   overflow-wrap: anywhere;
-  cursor: pointer;
-}
+  cursor: pointer; }
 
 .history-older {
   align-self: flex-start;
   flex: 0 0 auto;
-  margin: 0 0 8px;
-}
+  margin: 0 0 8px; }
 
 .history-control[hidden],
 .history-pages[hidden],
 .history-older[hidden] { display: none; }
 .history-control:hover:not(:disabled),
 .history-older:hover:not(:disabled),
-.history-pages button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-button-secondaryBackground, var(--vscode-editor-background, #1e1e1e))); }
+.history-pages button:hover:not(:disabled) { background: var(--af-button-hover); }
 .history-control:focus-visible,
 .history-older:focus-visible,
-.history-pages button:focus-visible { outline: 2px solid var(--vscode-focusBorder, var(--af-color-accent)); outline-offset: 2px; }
+.history-pages button:focus-visible {--af-focus-offset: 2px; }
 .history-control:disabled,
 .history-older:disabled,
-.history-pages button:disabled { color: var(--vscode-disabledForeground, var(--vscode-button-secondaryForeground, var(--vscode-foreground, #d4d4d4))); opacity: 1; cursor: default; }
+.history-pages button:disabled { color: var(--vscode-disabledForeground, var(--af-button-foreground)); opacity: 1; cursor: default; }
 
 .history-feedback {
   flex: 0 0 auto;
   max-width: 100%;
   margin: 0 0 8px;
-  color: var(--vscode-descriptionForeground, var(--vscode-foreground));
+  color: var(--af-muted);
   font-family: var(--vscode-font-family);
   font-size: 12px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
-}
+  overflow-wrap: anywhere; }
 .history-feedback[hidden] { display: none; }
-.pending-request-feedback { display: block; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.pending-request-feedback { display: block; font-size: 12px; color: var(--af-muted); }
 
 .empty-state {
   display: flex;
@@ -99,17 +97,14 @@
   align-items: center;
   justify-content: center;
   padding: 0 0 7vh;
-  text-align: center;
-}
+  text-align: center; }
 
 .empty-state[hidden] {
-  display: none;
-}
+  display: none; }
 
 .timeline:has(> .history-feedback:not([hidden])) > .empty-state {
   min-height: 0;
-  flex: 1 0 auto;
-}
+  flex: 1 0 auto; }
 
 .hero-mark {
   position: relative;
@@ -117,23 +112,19 @@
   width: 104px;
   height: 104px;
   margin-bottom: 16px;
-  place-items: center;
-}
+  place-items: center; }
 
 .hero-glow {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--vscode-button-background, #0e7fe8) 16%, transparent) 0%, transparent 70%);
-}
+  background: radial-gradient(circle, color-mix(in srgb, var(--af-primary-background) 16%, transparent) 0%, transparent 70%); }
 
 .hero-orbit {
   position: absolute;
   inset: 0;
-  border: 1px dashed color-mix(in srgb, var(--vscode-button-background, #0e7fe8) 30%, transparent);
-  border-radius: 50%;
-  animation: compaction-spin 14s linear infinite;
-}
+  border: 1px dashed color-mix(in srgb, var(--af-primary-background) 30%, transparent);
+  border-radius: 50%; }
 
 .hero-spark {
   position: absolute;
@@ -142,24 +133,17 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--vscode-button-background, #0e7fe8);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hero-orbit { animation: none !important; }
-}
+  background: var(--af-primary-background); }
 
 .empty-state h1 {
   margin: 0;
   font-size: clamp(22px, 3vw, 30px);
   font-weight: 590;
-  letter-spacing: -0.025em;
-}
+  letter-spacing: -0.025em; }
 
 .empty-state p {
   margin: 10px 0 15px;
-  color: var(--vscode-descriptionForeground);
-}
+  color: var(--af-muted); }
 
 .hero-flow {
   display: flex;
@@ -167,17 +151,15 @@
   margin: 4px 0 0;
   padding: 0;
   list-style: none;
-  color: var(--vscode-descriptionForeground);
+  color: var(--af-muted);
   font-size: 12px;
-  opacity: .8;
-}
+  opacity: .8; }
 
 .hero-flow li { white-space: nowrap; }
 .hero-flow li + li::before {
   content: "→";
   margin: 0 8px;
-  opacity: .6;
-}
+  opacity: .6; }
 
 .message {
   position: relative;
@@ -191,14 +173,12 @@
      rendered, and the clip margin keeps focus outlines visible. */
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
-  overflow-clip-margin: 4px;
-}
+  overflow-clip-margin: 4px; }
 
 .message-user {
   padding: 6px 40px 6px 0;
   min-height: 38px;
-  background: var(--af-cli-user-background);
-}
+  background: var(--af-cli-user-background); }
 
 .transcript-marker {
   position: absolute;
@@ -206,24 +186,23 @@
   left: 0;
   width: 2ch;
   height: 1.5em;
-  color: var(--af-cli-muted);
-}
+  color: var(--af-cli-muted); }
 
 .message-user .transcript-marker { top: 0.25em; }
 
 .message-user .message-content,
 .message-assistant .message-content {
   min-width: 0;
-  padding-left: 2ch;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+  overflow-wrap: anywhere; }
+
+.message-user .message-content {
+  padding-left: var(--af-transcript-inset); }
 
 .message-heading {
   display: flex;
   min-height: 1.5em;
-  align-items: center;
-}
+  align-items: center; }
 
 .message-kind { color: var(--af-cli-foreground); font: inherit; }
 
@@ -231,57 +210,48 @@
   width: 2ch;
   height: 1.5em;
   flex: 0 0 2ch;
-  color: var(--af-cli-muted);
-}
+  color: var(--af-cli-muted); }
 
 .message-phase-completed { color: var(--af-cli-success); }
 
 .message-phase-failed { color: var(--af-cli-failure); }
 
 .message-assistant .markdown-body {
-  white-space: normal;
-}
+  white-space: normal; }
 
 .message-notice .message-content {
   display: flex;
   gap: 9px;
   align-items: flex-start;
   padding: 0;
-  color: var(--af-cli-muted);
-}
+  color: var(--af-cli-muted); }
 
 .message-activity {
   margin-bottom: 0.5em;
   color: var(--af-cli-muted);
   font-size: inherit;
-  line-height: 1.5;
-}
+  line-height: 1.5; }
 
 .message-activity .message-content {
   min-width: 0;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+  overflow-wrap: anywhere; }
 
-.message-activity > .message-content:not(.terminal-command-content):not(.git-diff-content) {
-  padding-left: 2ch;
-}
+.message-activity > .message-content:not(.terminal-command-content):not(.git-diff-content):not(.act-list):not(.managed-agent-card) {
+  padding-left: var(--af-transcript-inset); }
 
 .message-activity-command .message-content {
   color: var(--af-cli-foreground);
-  font-family: var(--vscode-editor-font-family, monospace);
-}
+  font-family: var(--vscode-editor-font-family, monospace); }
 
 .terminal-command-row {
   display: flex;
   min-width: 0;
   align-items: flex-start;
-  gap: 0;
-}
+  gap: 0; }
 
 .terminal-command-block {
-  min-width: 0;
-}
+  min-width: 0; }
 
 .terminal-command-prompt { color: var(--af-cli-muted); }
 /* The state label is text-coloured only; the command itself stays syntax highlighted. */
@@ -301,13 +271,11 @@
   text-indent: -2ch;
   /* Long commands break between arguments, not inside flags or paths. */
   overflow-wrap: break-word;
-  word-break: normal;
-}
+  word-break: normal; }
 
 .bash-command-text.is-expanded {
   max-height: none;
-  overflow: visible;
-}
+  overflow: visible; }
 
 .bash-command-toggle {
   display: grid;
@@ -320,139 +288,119 @@
   color: var(--af-cli-link);
   background: transparent;
   font: inherit;
-  cursor: pointer;
-}
+  cursor: pointer; }
 
 .bash-command-toggle[hidden] {
-  display: none;
-}
+  display: none; }
 
-.bash-command-toggle svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.5;
-  transition: transform 140ms ease;
-}
+.bash-command-toggle svg {width: var(--af-icon-size-small);height: var(--af-icon-size-small); }
 
 .bash-command-toggle.is-expanded {
-  margin-top: 3px;
-}
+  margin-top: 3px; }
 
 .bash-command-toggle.is-expanded svg {
-  transform: rotate(180deg);
-}
+  transform: rotate(180deg); }
 
 .bash-command-toggle:hover {
   color: var(--af-cli-link);
-  text-decoration: underline;
-}
+  text-decoration: underline; }
 
 .git-diff-overview {
   display: flex;
   align-items: flex-start;
-  color: var(--af-cli-foreground);
-}
+  color: var(--af-cli-foreground); }
 
 .git-diff-stats,
 .git-diff-file-stats {
-  color: var(--af-cli-foreground);
-}
+  color: var(--af-cli-foreground); }
 
 .git-diff-files {
   display: grid;
   margin: 0 0 0.5em 2ch;
   gap: 0;
-  font-family: var(--vscode-editor-font-family, monospace);
-}
+  font-family: var(--vscode-editor-font-family, monospace); }
 
 .git-diff-file {
   display: flex;
   min-width: 0;
-  gap: 1ch;
-}
+  gap: 1ch; }
 
 .git-diff-file > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  white-space: nowrap; }
 
 .git-diff-preview {
-  margin-left: 2ch;
-}
+  margin-left: 2ch; }
 
 .git-diff-preview summary {
   color: var(--af-cli-link);
   cursor: pointer;
-  user-select: none;
-}
+  user-select: none; }
 
 .git-diff-preview pre {
   max-height: min(420px, 52vh);
   margin: 0.5em 0 0;
   padding: 0;
   overflow: auto;
-  background: transparent;
-}
+  background: transparent; }
 
 .git-diff-preview code {
   display: block;
   min-width: max-content;
   font-family: var(--vscode-editor-font-family, monospace);
-  white-space: pre;
-}
+  white-space: pre; }
 
 .git-diff-line {
   display: block;
-  padding: 0;
-}
+  padding: 0; }
 
 .git-diff-addition {
   color: var(--af-cli-addition);
-  background: var(--af-cli-addition-background);
-}
+  background: var(--af-cli-addition-background); }
 
 .git-diff-deletion {
   color: var(--af-cli-deletion);
-  background: var(--af-cli-deletion-background);
-}
+  background: var(--af-cli-deletion-background); }
 
 .git-diff-hunk {
-  color: var(--af-cli-hunk);
-}
+  color: var(--af-cli-hunk); }
 
 /* Tracking rows: one action per line; only raw command, output, diff or summary folds. */
 .message.message-activity-row { margin-bottom: 0; }
 .message-activity-row + .message:not(.message-activity-row) { margin-top: 0.5em; }
-.message-activity-row > .message-content.act-list { min-width: 0; white-space: normal; }
-/* Mark, gap, icon, gap, verb, gap: where the target column starts. */
-.act-row-wrap { --act-target-start: calc(1ch + 1em + var(--act-verb-width, 0px) + 2.25ch); position: relative; min-width: 0; }
+.message-activity-row > .message-content.act-list {
+  min-width: 0;
+  margin-left: calc(var(--af-list-inset) - var(--af-transcript-inset));
+  white-space: normal; }
+/* Indent the icon/state into the list-marker column and align verbs with list text. */
+.act-row-wrap { --act-target-start: calc(var(--af-transcript-inset) + var(--act-verb-width, 0px) + 0.75ch); position: relative; min-width: 0; }
 
 .act-row {
+  position: relative;
   display: flex;
   width: 100%;
   min-width: 0;
   /* Verb, target and result share one text baseline; the icon and mark are centred separately. */
   align-items: baseline;
   gap: 0.75ch;
-  padding: 0;
+  padding: 0 0 0 var(--af-transcript-inset);
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
   line-height: 1.5;
   text-align: left;
-  white-space: nowrap;
-}
+  white-space: nowrap; }
 button.act-row { cursor: pointer; }
 .act-row:hover { color: var(--af-cli-foreground); }
-.act-row:focus-visible { outline: 1px solid var(--vscode-focusBorder, #0080e8); outline-offset: 1px; }
+.act-row:focus-visible {--af-focus-offset: 1px; }
 
-.act-mark { flex: 0 0 1ch; align-self: center; width: 1ch; text-align: center; }
+.act-mark { position: absolute; left: 0; align-self: center; width: 1em; text-align: center; visibility: hidden; }
+.act-mark.is-running,
+.act-row-wrap[data-phase="failed"] .act-mark { visibility: visible; }
+.act-mark.is-running + .act-icon,
+.act-row-wrap[data-phase="failed"] .act-icon { visibility: hidden; }
 .act-row-wrap[data-phase="failed"] .act-mark { color: var(--af-cli-failure); font-weight: 700; }
 .act-mark.is-running::before {
   content: "";
@@ -462,25 +410,15 @@ button.act-row { cursor: pointer; }
   border: 1.5px solid var(--af-cli-link);
   border-right-color: transparent;
   border-radius: 50%;
-  vertical-align: -0.05em;
-  animation: act-spin 0.9s linear infinite;
-}
-@keyframes act-spin { to { transform: rotate(360deg); } }
+  vertical-align: -0.05em; }
 @media (prefers-reduced-motion: reduce) {
-  .act-mark.is-running::before { animation: none; border-right-color: var(--af-cli-link); }
+  .act-mark.is-running::before { border-right-color: var(--af-cli-link); }
 }
 
 .act-icon {
-  flex: 0 0 auto;
-  align-self: center;
-  width: 1em;
-  height: 1em;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
+  position: absolute;
+  left: 0;
+  align-self: center;width: 1em;height: 1em; }
 /* Consecutive rows share their longest verb's width (set by activity-rows.js), so targets start in one column. */
 .act-verb { flex: 0 0 auto; min-width: var(--act-verb-width, 0); color: var(--af-cli-foreground); }
 .act-row-wrap[data-phase="started"] .act-verb { color: var(--af-cli-link); }
@@ -488,23 +426,19 @@ button.act-row { cursor: pointer; }
 /* Paths show their names only; full paths open in the detail. */
 .act-target {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
-  font-family: var(--vscode-editor-font-family, monospace);
-}
+  font-family: var(--vscode-editor-font-family, monospace); }
 .act-target > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .act-target-head { flex: 0 100 auto; }
 .act-target-tail { flex: 0 1 auto; }
 .act-scope { flex: 0 1000 auto; color: var(--af-cli-muted); }
 .act-meta {
   flex: 0 0 auto;
-  margin-left: auto;
-  padding-left: 1ch;
   color: var(--af-cli-muted);
   font-size: 0.92em;
-  font-variant-numeric: tabular-nums;
-}
+  font-variant-numeric: tabular-nums; }
 .act-result-compact { display: none; }
 @media (max-width: 560px) {
   .act-result-full { display: none; }
@@ -516,8 +450,7 @@ button.act-row { cursor: pointer; }
   padding-left: var(--act-target-start);
   color: color-mix(in srgb, var(--af-cli-failure) 70%, var(--af-cli-foreground));
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  white-space: nowrap; }
 .act-detail { margin: 0 0 0.25em var(--act-target-start); min-width: 0; }
 .act-detail[hidden] { display: none; }
 .act-detail .git-diff-overview { display: none; }
@@ -538,44 +471,38 @@ button.act-row { cursor: pointer; }
   padding: 4px 8px;
   border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-panel-border, #454545));
   background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background, #252526));
-  color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground, #cccccc));
+  color: var(--vscode-editorHoverWidget-foreground, var(--af-foreground));
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 0.92em;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  pointer-events: none;
-}
+  pointer-events: none; }
 .act-tooltip[hidden] { display: none; }
 
 .message-activity-tool {
-  --activity-heading-color: var(--af-cli-foreground);
-}
+  --activity-heading-color: var(--af-cli-foreground); }
 
 /* Status dot, label and tool identifier share one row; long identifiers truncate. */
 .message.message-activity-tool:not(.message-compaction) {
   display: flex;
   min-width: 0;
   align-items: baseline;
-  gap: 1ch;
-}
+  gap: 1ch; }
 
 .message.message-activity-tool:not(.message-compaction) > .message-heading {
   flex: 0 0 auto;
-  white-space: nowrap;
-}
+  white-space: nowrap; }
 
 .message.message-activity-tool:not(.message-compaction) > .message-content {
   flex: 1 1 auto;
   padding-left: 0;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
-}
+  text-overflow: ellipsis; }
 
 .message-activity .message-kind {
-  color: var(--activity-heading-color, var(--af-cli-foreground));
-}
+  color: var(--activity-heading-color, var(--af-cli-foreground)); }
 
 .message.message-activity.message-compaction > .message-content {
   display: flex;
@@ -583,8 +510,7 @@ button.act-row { cursor: pointer; }
   gap: 8px;
   padding-left: 0;
   font-size: 12px;
-  line-height: 20px;
-}
+  line-height: 20px; }
 
 .compaction-indicator {
   box-sizing: border-box;
@@ -592,54 +518,35 @@ button.act-row { cursor: pointer; }
   width: 12px;
   height: 12px;
   line-height: 12px;
-  text-align: center;
-}
+  text-align: center; }
 
 .message-compaction[data-phase="started"] .compaction-indicator {
-  border: 1.5px solid var(--vscode-descriptionForeground);
+  border: 1.5px solid var(--af-muted);
   border-right-color: transparent;
-  border-radius: 50%;
-  animation: compaction-spin 900ms linear infinite;
-}
-
-@keyframes compaction-spin { to { transform: rotate(360deg); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .message-compaction .compaction-indicator,
-  #conversation-clear-button[aria-busy="true"] svg { animation: none !important; }
-}
+  border-radius: 50%; }
 
 .message-notice[data-level="warning"] {
-  --notice-color: var(--vscode-editorWarning-foreground, #cca700);
-}
+  --notice-color: var(--vscode-editorWarning-foreground, #cca700); }
 
 .message-notice[data-level="cancelled"] {
-  --notice-color: var(--vscode-editorWarning-foreground, #cca700);
-}
+  --notice-color: var(--vscode-editorWarning-foreground, #cca700); }
 
 .message-notice[data-level="error"] {
-  --notice-color: var(--vscode-editorError-foreground, #f14c4c);
-}
+  --notice-color: var(--vscode-editorError-foreground, #f14c4c); }
 
 .notice-mark {
   color: var(--notice-color);
-  font-weight: 700;
-}
+  font-weight: 700; }
 
 .message-notice:is([data-level="warning"], [data-level="cancelled"], [data-level="error"]) .message-content {
-  color: color-mix(in srgb, var(--notice-color) 75%, var(--af-cli-foreground));
-}
+  color: color-mix(in srgb, var(--notice-color) 75%, var(--af-cli-foreground)); }
 
 .message-user:focus-visible,
-.message-user.message-jump-target {
-  outline: 1px solid var(--af-color-accent);
-  outline-offset: 3px;
-}
+.message-user.message-jump-target {--af-focus-offset: 3px; }
 
 @media (max-width: 560px) {
   .timeline {
-    padding-inline: 12px;
-  }
+    padding-inline: 12px; }
 }
 
 .terminal-command-output {
@@ -649,17 +556,14 @@ button.act-row { cursor: pointer; }
   color: var(--af-cli-muted);
   font: inherit;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+  overflow-wrap: anywhere; }
 
 .message[data-phase="failed"] .terminal-command-output {
-  color: color-mix(in srgb, var(--af-cli-failure) 70%, var(--af-cli-foreground));
-}
+  color: color-mix(in srgb, var(--af-cli-failure) 70%, var(--af-cli-foreground)); }
 
 .terminal-output-preview {
   max-height: 4.5em;
-  overflow: hidden;
-}
+  overflow: hidden; }
 
 .terminal-output-block:has(.terminal-output-details[open]) .terminal-output-preview,
 .terminal-output-collapsed .terminal-output-preview { display: none; }
@@ -676,8 +580,7 @@ button.act-row { cursor: pointer; }
   margin: 0 0 0.5em 2ch;
   overflow-x: auto;
   font: inherit;
-  white-space: pre;
-}
+  white-space: pre; }
 
 .git-diff-inline .git-diff-source { color: var(--af-cli-foreground); }
 .git-diff-line-number {
@@ -686,8 +589,7 @@ button.act-row { cursor: pointer; }
   margin-right: 1ch;
   color: var(--af-cli-muted);
   text-align: right;
-  user-select: none;
-}
+  user-select: none; }
 .git-diff-more { color: var(--af-cli-muted); }
 
 .terminal-command-output > svg {
@@ -695,19 +597,16 @@ button.act-row { cursor: pointer; }
   left: 0;
   top: 0;
   width: 2ch;
-  height: 1.5em;
-}
+  height: 1.5em; }
 
 .git-diff-inline-file {
   display: block;
   color: var(--af-cli-foreground);
-  margin-top: 0.5em;
-}
+  margin-top: 0.5em; }
 
 .message-final {
   padding-top: 1em;
-  border-top: 1px solid var(--vscode-panel-border);
-}
+  border-top: 1px solid var(--vscode-panel-border); }
 
 .message-final .transcript-marker { top: 1em; }
 
@@ -723,14 +622,12 @@ button.act-row { cursor: pointer; }
   --af-cli-hunk: var(--vscode-terminal-ansiCyan, #087e8b);
   --af-cli-heading: var(--vscode-terminal-ansiBlue, #1f5fbf);
   --af-cli-strong: var(--vscode-terminal-ansiYellow, #8a5a00);
-  --af-cli-emphasis: var(--vscode-terminal-ansiMagenta, #8839a8);
-}
+  --af-cli-emphasis: var(--vscode-terminal-ansiMagenta, #8839a8); }
 
 .vscode-high-contrast .timeline,
 .vscode-high-contrast-light .timeline {
   --af-cli-muted: var(--af-cli-foreground);
-  --af-cli-user-background: var(--vscode-input-background, var(--af-cli-background));
-}
+  --af-cli-user-background: var(--vscode-input-background, var(--af-cli-background)); }
 
 .git-diff-count-addition,
 .git-diff-addition .git-diff-sign { color: var(--af-cli-addition); }
@@ -744,31 +641,28 @@ button.act-row { cursor: pointer; }
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
-}
+  margin-top: 12px; }
 
 .decision-actions button {
   padding: 5px 10px;
-  border: 1px solid var(--vscode-button-border, transparent);
+  border: 1px solid var(--af-button-border);
   border-radius: 3px;
-  background: var(--vscode-button-background);
-  color: var(--vscode-button-foreground);
+  background: var(--af-primary-background);
+  color: var(--af-primary-foreground);
   font: inherit;
-  cursor: pointer;
-}
+  cursor: pointer; }
 
-.decision-actions button:hover { background: var(--vscode-button-hoverBackground); }
+.decision-actions button:hover { background: var(--af-primary-hover); }
 .decision-actions .decision-reply {
-  background: var(--vscode-button-secondaryBackground);
-  color: var(--vscode-button-secondaryForeground);
-}
-.decision-actions .decision-reply:hover { background: var(--vscode-button-secondaryHoverBackground); }
-.decision-actions button:focus-visible { outline: 1px solid var(--af-color-accent); outline-offset: 2px; }
-.decision-actions button:disabled { opacity: 0.5; cursor: default; }
-.decision-target { margin: 12px 0 0; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+  background: var(--af-button-background);
+  color: var(--af-button-foreground); }
+.decision-actions .decision-reply:hover { background: var(--af-button-hover); }
+.decision-actions button:focus-visible {--af-focus-offset: 2px; }
+.decision-actions button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
+.decision-target { margin: 12px 0 0; color: var(--af-muted); overflow-wrap: anywhere; }
 .decision-target + .decision-actions { margin-top: 6px; }
 .decision-target-label { font-weight: 600; }
-.decision-irreversible { margin-top: 12px; color: var(--vscode-descriptionForeground); }
+.decision-irreversible { margin-top: 12px; color: var(--af-muted); }
 .decision-irreversible p { margin: 0; }
 .decision-irreversible ul { margin: 4px 0 0; padding-left: 18px; }
 .decision-irreversible code { overflow-wrap: anywhere; }
@@ -780,18 +674,16 @@ button.act-row { cursor: pointer; }
   min-width: 0;
   align-items: baseline;
   gap: 10px;
-  padding: 3px 10px;
-}
+  padding: 3px 10px; }
 .execution-reference-main .agent-role {
   flex: 0 0 9em;
   padding: 0;
-  color: var(--vscode-descriptionForeground);
+  color: var(--af-muted);
   background: transparent;
-  font-size: 11px;
-}
+  font-size: 11px; }
 .execution-reference-id { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
-.execution-reference-copy { height: 20px; padding: 0 6px; color: var(--vscode-descriptionForeground); font-size: 11px; }
-.execution-reference-copy:hover { color: var(--vscode-foreground); }
+.execution-reference-copy { height: 20px; padding: 0 6px; color: var(--af-muted); font-size: 11px; }
+.execution-reference-copy:hover { color: var(--af-foreground); }
 .execution-reference-main:not(button) { cursor: text; }
 .execution-reference-main:not(button):hover { color: inherit; background: transparent; }
 .execution-reference-id { overflow-wrap: anywhere; user-select: text; }
@@ -799,12 +691,9 @@ button.act-row { cursor: pointer; }
 
 .managed-agent-card {
   --af-card-accent: var(--vscode-panel-border);
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 6px;
-  padding: 6px 10px;
-  background: var(--vscode-editorWidget-background);
-  min-width: 0;
-}
+  padding: 10px;
+  padding-left: calc(var(--af-transcript-inset) - 1px);
+  min-width: 0; }
 /* Card borders and backgrounds stay grey; only the status tag and its text carry the state colour. */
 .managed-agent-card[data-status="running"],
 .managed-agent-card[data-status="active"],
@@ -816,80 +705,85 @@ button.act-row { cursor: pointer; }
 .managed-agent-card[data-status="runtime-error"] { --af-card-accent: var(--af-cli-failure, var(--vscode-errorForeground)); }
 .managed-agent-card[data-status="needs-human-decision"] { --af-card-accent: var(--vscode-editorWarning-foreground, #cca700); }
 .managed-agent-card[data-status="cancelled"],
-.managed-agent-card[data-status="cancelling"] { --af-card-accent: var(--af-cli-muted, var(--vscode-descriptionForeground)); }
+.managed-agent-card[data-status="cancelling"] { --af-card-accent: var(--af-cli-muted, var(--af-muted)); }
 
 .managed-agent-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
-.managed-agent-heading > strong { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--af-cli-heading, var(--vscode-foreground)); }
+.managed-agent-heading > strong { flex: 1 1 180px; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--af-foreground); }
+.managed-agent-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.managed-agent-failure { font-weight: 600; }
+.managed-agent-open,
 .managed-agent-status {
   display: inline-flex;
   flex: none;
-  margin-inline-start: auto;
   max-width: 100%;
   box-sizing: border-box;
+  min-height: 24px;
+  height: auto;
   align-items: center;
+  padding: 3px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 16px; }
+.managed-agent-status {
+  margin-inline-start: auto;
   gap: 5px;
-  padding: 1px 8px;
   border: 1px solid color-mix(in srgb, var(--af-card-accent) 45%, transparent);
-  border-radius: 999px;
   background: color-mix(in srgb, var(--af-card-accent) 14%, transparent);
-  color: color-mix(in srgb, var(--af-card-accent) 70%, var(--vscode-foreground));
-  font-size: 11px;
-  line-height: 16px;
+  color: color-mix(in srgb, var(--af-card-accent) 70%, var(--af-foreground));
   white-space: normal;
-  overflow-wrap: anywhere;
-}
+  overflow-wrap: anywhere; }
 .managed-agent-status::before {
   width: 6px;
   height: 6px;
   flex: none;
   border-radius: 50%;
   background: var(--af-card-accent);
-  content: "";
-}
-.managed-agent-card:is([data-status="running"], [data-status="active"], [data-status="starting"]) .managed-agent-status::before {
-  animation: managed-agent-pulse 1.4s ease-in-out infinite;
-}
-@keyframes managed-agent-pulse { 50% { opacity: 0.3; } }
-@media (prefers-reduced-motion: reduce) {
-  .managed-agent-card .managed-agent-status::before { animation: none !important; }
-}
+  content: ""; }
 
-.managed-agent-progress { color: var(--vscode-descriptionForeground); font-size: 12px; }
+.managed-agent-progress { color: var(--af-muted); font-size: 12px; }
+.managed-agent-facts { margin: 8px 0; font-size: 12px; line-height: 1.6; min-width: 0; }
+.managed-agent-field { display: grid; grid-template-columns: minmax(74px, 100px) minmax(0, 1fr); gap: 8px; margin: 4px 0; }
+.managed-agent-field dt { color: var(--af-muted); }
+.managed-agent-field dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.managed-agent-field .managed-agent-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.managed-agent-field .managed-agent-duration { grid-column: auto; }
+.managed-agent-evidence { margin-top: 5px; }
+.managed-agent-evidence > summary { cursor: pointer; color: var(--vscode-textLink-foreground); font-size: 12px; }
+.managed-agent-field dd.markdown-body { white-space: normal; font-size: inherit; }
+.managed-agent-field dd.markdown-body > :first-child { margin-top: 0; }
+.managed-agent-field dd.markdown-body > :last-child { margin-bottom: 0; }
+.managed-agent-task { margin-block: 8px; }
+.managed-agent-task h4 { margin: 5px 0; overflow-wrap: anywhere; }
+.managed-agent-links { display: flex; flex-wrap: wrap; gap: 5px; }
+.managed-agent-links button { width: auto; white-space: normal; overflow-wrap: anywhere; }
 .managed-agent-identity {
   margin: 5px 0 0;
   overflow-wrap: anywhere;
-  color: var(--vscode-descriptionForeground);
+  color: var(--af-muted);
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 11px;
-  user-select: text;
-}
+  user-select: text; }
 .managed-agent-open {
-  display: inline-flex;
-  flex: none;
   width: auto;
-  height: 24px;
   margin: 0;
-  padding: 0 7px;
-  border: 1px solid var(--vscode-button-border, color-mix(in srgb, var(--vscode-foreground) 25%, transparent));
-  border-radius: 4px;
-  background: var(--vscode-button-secondaryBackground, transparent);
-  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
-  font-size: 12px;
-  cursor: pointer;
-}
-.managed-agent-open:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-toolbar-hoverBackground)); }
-.managed-agent-open:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+  cursor: pointer; }
+.managed-agent-open:not(.af-button--primary) {
+  border: 1px solid var(--af-button-border);
+  background: var(--af-button-background);
+  color: var(--af-button-foreground); }
+.managed-agent-open:not(.af-button--primary):hover { background: var(--af-button-hover); }
+.managed-agent-open:focus-visible {--af-focus-offset: 1px; }
 .managed-agent-details { margin-top: 3px; }
 .managed-agent-details > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-height: 22px; list-style: none; }
 .managed-agent-details > summary::-webkit-details-marker { display: none; }
 .managed-agent-disclosure { flex: none; }
 .managed-agent-disclosure::before { content: "▸"; display: inline-block; width: 1em; }
 .managed-agent-details[open] > summary > .managed-agent-disclosure::before { content: "▾"; }
-.managed-agent-details > summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.managed-agent-details > summary:focus-visible {--af-focus-offset: 2px; }
 .managed-agent-details > summary,
-.managed-agent-card .skill-read-details > summary { cursor: pointer; color: var(--vscode-descriptionForeground); font-size: 12px; }
+.managed-agent-card .skill-read-details > summary { cursor: pointer; color: var(--af-muted); font-size: 12px; }
 .managed-agent-details > summary:hover,
-.skill-read-details > summary:hover { color: var(--vscode-foreground); }
+.skill-read-details > summary:hover { color: var(--af-foreground); }
 .managed-agent-details > div { margin-top: 8px; }
 .managed-agent-card .skill-read-details { margin-top: 4px; }
 .command-error-summary {
@@ -901,29 +795,29 @@ button.act-row { cursor: pointer; }
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 12px;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
+  white-space: pre-wrap; }
 
 .skill-read-document { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; list-style-position: inside; }
-.skill-read-document strong { color: var(--af-cli-strong, var(--vscode-foreground)); }
+.skill-read-document strong { color: var(--af-cli-strong, var(--af-foreground)); }
 .skill-read-document span { color: var(--af-cli-muted); }
 .skill-read-details > summary { cursor: pointer; color: var(--af-cli-muted); }
 
 #execution-mode-menu .setting-option span {
   white-space: normal;
-  max-width: 280px;
-}
+  max-width: 280px; }
 
 /* Submission intent is separate from live execution status. */
-.message-submission { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; color: var(--vscode-descriptionForeground); font-size: 12px; }
+.message-submission { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; color: var(--af-muted); font-size: 12px; }
 .message-user .message-submission { display: inline-flex; vertical-align: baseline; margin: 0 8px 0 0; }
 .message-submission span { padding: 1px 6px; border-radius: 4px; background: var(--vscode-editorWidget-background); }
+/* The routed session, shown once on the user's message instead of in the reply. */
+.message-assignment { margin-top: 2px; overflow: hidden; color: var(--af-muted); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
 
-.message-guidance { margin: 0; white-space: normal; color: var(--vscode-descriptionForeground); }
+.message-guidance { margin: 0; white-space: normal; color: var(--af-muted); }
 .message-guidance[open] { margin-top: 8px; }
 .message-guidance summary { position: absolute; top: 0; right: 4px; display: grid; place-items: center; width: 20px; height: 1.5em; border-radius: 3px; cursor: pointer; }
-.message-guidance summary:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground, #ffffff10); }
-.message-guidance summary:focus-visible { outline: 1px solid var(--af-color-accent); outline-offset: 2px; }
+.message-guidance summary:hover { color: var(--af-foreground); background: var(--af-hover-background); }
+.message-guidance summary:focus-visible {--af-focus-offset: 2px; }
 .message-guidance pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 
 .message-guidance summary { list-style: none; }
@@ -944,15 +838,14 @@ button.act-row { cursor: pointer; }
   padding: 8px;
   border: 1px solid var(--vscode-panel-border, #454545);
   border-radius: 50%;
-  color: var(--vscode-foreground);
+  color: var(--af-foreground);
   background: var(--vscode-editorWidget-background, var(--af-chat-background));
   box-shadow: 0 2px 8px #0004;
-  cursor: pointer;
-}
+  cursor: pointer; }
 .jump-to-bottom[hidden] { display: none; }
-.jump-to-bottom:hover { background: var(--vscode-list-hoverBackground, var(--af-chat-background)); }
-.jump-to-bottom:focus-visible { outline: 2px solid var(--af-color-accent); outline-offset: 2px; }
-.jump-to-bottom svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.jump-to-bottom:hover { background: var(--af-list-hover); }
+.jump-to-bottom:focus-visible {--af-focus-offset: 2px; }
+.jump-to-bottom svg {width: 18px;height: 18px; }
 @media (max-width: 560px) {
   .jump-to-bottom { right: 17px; }
 }
@@ -975,34 +868,20 @@ button.act-row { cursor: pointer; }
   padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--af-muted);
   background: color-mix(in srgb, currentColor 7%, transparent);
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
+  cursor: pointer; }
 .message-user .message-guidance summary { right: 36px; }
 .message-user .message-copy svg,
 .message-user .message-guidance summary svg {
-  display: block;
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
+  display: block;width: 15px;height: 15px; }
 .message-user .message-copy:hover,
 .message-user .message-guidance summary:hover,
 .message-user .message-guidance[open] summary {
-  color: var(--vscode-foreground);
-  background: var(--vscode-toolbar-hoverBackground, #ffffff18);
-}
+  color: var(--af-foreground);
+  background: var(--af-hover-background); }
 .message-user .message-copy:focus-visible,
-.message-user .message-guidance summary:focus-visible {
-  outline: 2px solid var(--vscode-focusBorder, #007acc);
-  outline-offset: 1px;
-}
+.message-user .message-guidance summary:focus-visible {--af-focus-offset: 1px; }
 
 .interview-choice {
   display: inline-grid;
@@ -1010,22 +889,18 @@ button.act-row { cursor: pointer; }
   min-width: 28px;
   min-height: 28px;
   padding: 2px 6px;
-  border: 1px solid var(--vscode-button-border, transparent);
+  border: 1px solid var(--af-button-border);
   border-radius: 6px;
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-  cursor: pointer;
-}
-.interview-choice:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
-.interview-choice:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
-.interview-choice:disabled { opacity: 0.5; cursor: default; }
-
-.notes-toggle { top: 12px; bottom: auto; z-index: 3; }
+  color: var(--af-primary-foreground);
+  background: var(--af-primary-background);
+  cursor: pointer; }
+.interview-choice:hover:not(:disabled) { background: var(--af-primary-hover); }
+.interview-choice:focus-visible {--af-focus-offset: 2px; }
+.interview-choice:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
 
 /* Keep the latest transcript item above the compact progress overlay. The bot remains floating. */
 .chat-shell:has(.composer-status-row > .run-status:not([hidden]):not(.is-expanded)):not(:has(.composer-status-row > :not(.run-status):not([hidden]))) .timeline {
-  padding-bottom: 46px;
-}
+  padding-bottom: 46px; }
 /* Unseen-message count while the reader is above the latest entry; the button's name carries the same number. */
 .jump-to-bottom[data-count]:not([data-count=""])::after {
   content: attr(data-count);
@@ -1038,5 +913,19 @@ button.act-row { cursor: pointer; }
   font-size: 10px;
   line-height: 16px;
   color: var(--vscode-badge-foreground);
-  background: var(--vscode-badge-background);
-}
+  background: var(--vscode-badge-background); }
+.output-summary, .output-request { color: var(--af-muted); }
+.message-flow { display: block; margin-top: 6px; color: var(--af-muted); font-size: 12px; text-align: left; }
+.message-flow summary { cursor: pointer; line-height: 1.8; overflow-wrap: anywhere; }
+.message-flow-step { display: inline-flex; align-items: baseline; max-width: 100%; white-space: nowrap; }
+.message-flow-topic { display: inline-block; max-width: 12em; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.message-flow dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 8px 0; }
+.message-flow dt { color: var(--af-muted); }
+.message-flow dd { margin: 0; color: var(--af-foreground); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+.message-flow dd.message-flow-identity { overflow-x: auto; white-space: nowrap; overflow-wrap: normal; }
+.message-flow summary:focus-visible, .message-flow button:focus-visible {--af-focus-offset: 2px; }
+.message-flow [data-status="failed"], .message-flow [data-status="conflict"] { color: var(--vscode-errorForeground); }
+.output-response + .output-response { border-top: 1px solid var(--vscode-panel-border); margin-top: 12px; padding-top: 8px; }
+.output-request-title { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--af-foreground); }
+
+.timeline > * { --af-scrollbar-width: none; --af-scrollbar-size: 0px; --af-scrollbar-display: none; --af-scrollbar-gutter: auto; }

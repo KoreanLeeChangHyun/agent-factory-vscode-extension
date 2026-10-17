@@ -51,11 +51,11 @@ async function main() {
   let browser;
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
-    if (url.pathname === '/' || url.pathname === '/gallery' || url.pathname === '/center') {
-      let html = fs.readFileSync(path.join(root, url.pathname === '/gallery' ? 'templates/loading-animation-gallery.html' : url.pathname === '/center' ? 'templates/control-center.html' : 'templates/chat.html'), 'utf8');
+    if (url.pathname === '/' || url.pathname === '/gallery' || url.pathname === '/center' || url.pathname === '/archify') {
+      let html = fs.readFileSync(path.join(root, url.pathname === '/archify' ? 'templates/archify.html' : url.pathname === '/gallery' ? 'templates/loading-animation-gallery.html' : url.pathname === '/center' ? 'templates/control-center.html' : 'templates/chat.html'), 'utf8');
       for (const [key, value] of Object.entries({
-        hostLanguage: ["ko", "en", "fr"].includes(url.searchParams.get("lang")) ? url.searchParams.get("lang") : "en", cspSource: "'self'", nonce: 'browser-regression', styleUri: url.pathname === '/gallery' ? '/static/css/loading-animation-gallery.css' : '/static/css/chat.css',
-        localizationScriptUri: '/static/js/localization.js', chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: url.pathname === '/gallery' ? '/static/js/loading-animation-gallery.js' : '/static/js/chat.js', markdownScriptUri: '/static/vendor/markdown-it.min.js',
+        hostLanguage: ["ko", "en", "fr"].includes(url.searchParams.get("lang")) ? url.searchParams.get("lang") : "en", cspSource: "'self'", nonce: 'browser-regression', styleUri: url.pathname === '/archify' ? '/static/css/archify.css' : url.pathname === '/gallery' ? '/static/css/loading-animation-gallery.css' : '/static/css/chat.css',
+        localizationScriptUri: '/static/js/localization.js', chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: url.pathname === '/archify' ? '/static/js/archify.js' : url.pathname === '/gallery' ? '/static/js/loading-animation-gallery.js' : '/static/js/chat.js', markdownScriptUri: '/static/vendor/markdown-it.min.js',
         syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg'
       })) html = html.replaceAll('{{' + key + '}}', value);
       response.setHeader('Content-Type', 'text/html');
@@ -100,11 +100,29 @@ async function main() {
           window.persistenceBytes = JSON.stringify(value).length;
           window.persistenceCalls = (window.persistenceCalls || 0) + 1;
         }
-      }, postMessage(message) { window.sentMessages.push(message); } });
+      }, postMessage(message) { window.sentMessages.push(structuredClone(message)); } });
     }, fixture);
     await page.goto('http://127.0.0.1:' + server.address().port);
     // A startup exception (e.g. a TDZ access) stops chat.js entirely; fail here instead of timing out in a later check.
     assert.deepEqual(pageErrors, [], 'chat.js threw during startup');
+    if (process.argv.includes('--output-presenter-only')) {
+      await require('./output-presenter.cjs').checkOutputPresenter(page);
+      assert.deepEqual(errors, []);
+      console.log('Common output presentation, decisions, replay, restore and narrow layout passed.');
+      return;
+    }
+    if (process.argv.includes('--message-flow-only')) {
+      await require('./output-presenter.cjs').checkMessageFlow(page);
+      assert.deepEqual(pageErrors, [], 'Message flow caused a browser error');
+      assert.deepEqual(errors, []);
+      console.log('Message routing, execution, editor evidence, source navigation and restore passed.');
+      return;
+    }
+    if (process.argv.includes('--managed-state-only')) {
+      await require('./managed-state.cjs').checkManagedState(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes('--status-placement-only')) {
       await require('./status-placement.cjs').checkStatusPlacement(page);
       assert.deepEqual(pageErrors, []);
@@ -122,6 +140,26 @@ async function main() {
     }
     if (process.argv.includes('--conversation-scale-only')) {
       await require('./conversation-scale.cjs').checkConversationScale(page);
+      assert.deepEqual(pageErrors, []);
+      return;
+    }
+    if (process.argv.includes('--component-theme-only')) {
+      await require('./component-theme.cjs').checkComponentTheme(page);
+      assert.deepEqual(pageErrors, []);
+      return;
+    }
+    if (process.argv.includes('--native-elements-only')) {
+      await require('./native-elements.cjs').checkNativeElements(page);
+      assert.deepEqual(pageErrors, []);
+      return;
+    }
+    if (process.argv.includes('--control-logs-only')) {
+      await require('./control-logs.cjs').checkControlLogs(page);
+      assert.deepEqual(pageErrors, []);
+      return;
+    }
+    if (process.argv.includes('--control-usage-only')) {
+      await require('./control-usage.cjs').checkControlUsage(page);
       assert.deepEqual(pageErrors, []);
       return;
     }
@@ -143,7 +181,7 @@ async function main() {
       console.log('Control center kanban, card summary, rework, performer session navigation and handoff checks passed.');
       return;
     }
-    if (process.argv.includes('--maestro-only') || process.argv.includes('--request-view-only') || process.argv.includes('--worker-display-only')) {
+    if (process.argv.includes('--maestro-only') || process.argv.includes('--request-view-only') || process.argv.includes('--request-format-only') || process.argv.includes('--worker-display-only')) {
       await require('./maestro.cjs').checkMaestro(page);
       assert.deepEqual(pageErrors, [], 'Maestro view caused a browser error');
       console.log('Maestro selection, runtime projection, navigation, restoration and responsive checks passed.');
@@ -153,6 +191,19 @@ async function main() {
       await require('./conductor-ui.cjs').checkConductorUI(page);
       assert.deepEqual(pageErrors, [], 'conductor UI caused a browser error');
       console.log('Conductor task threads, two questions, filters, target guard, projection replay and responsive checks passed.');
+      return;
+    }
+    if (process.argv.includes('--domain-request-only')) {
+      await require('./domain-resolver.cjs').checkDomainRequestRendering(page);
+      assert.deepEqual(pageErrors, [], 'Domain work requests caused a browser error');
+      console.log('Domain work requests: compact recorded goals, Markdown details, exact source links and responsive refresh passed.');
+      return;
+    }
+    if (process.argv.includes('--domain-palette-only')) {
+      await require('./domain-resolver.cjs').checkDomainPalette(page);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(errors, []);
+      console.log('Populated domain labels: distinct accents, preserved backgrounds, contrast, narrow layout and high contrast passed.');
       return;
     }
     if (process.argv.includes('--domain-resolver-only')) {
@@ -173,6 +224,20 @@ async function main() {
       await require('./composer-alignment.cjs').checkComposerAlignment(page);
       assert.deepEqual(pageErrors, [], 'composer alignment caused a browser error');
       console.log('Composer toolbar centres, shared text edges, right inset and narrow wrapping passed.');
+      return;
+    }
+    if (process.argv.includes('--control-appearance-only')) {
+      await require('./appearance.cjs').checkControlCenterAppearance(page);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(errors, []);
+      console.log('Control Center blue accents, preserved surfaces, narrow layout and high contrast passed.');
+      return;
+    }
+    if (process.argv.includes('--appearance-only')) {
+      await require('./appearance.cjs').checkAppearance(page);
+      assert.deepEqual(pageErrors, [], 'Appearance settings caused a browser error');
+      assert.deepEqual(errors, []);
+      console.log('Theme selection, host persistence acknowledgement, restore, rollback, high contrast and narrow settings passed.');
       return;
     }
     if (process.argv.includes('--queue-edit-only')) {
@@ -463,6 +528,12 @@ async function main() {
       }
       assert.deepEqual(errors, []);
       console.log('Live, cached, restored and queued messages hide internal guidance; Human quotes, attachments and captured metadata survive.');
+      return;
+    }
+    if (process.argv.includes('--transcript-alignment-only')) {
+      await require('./transcript-alignment.cjs').checkTranscriptAlignment(page);
+      assert.deepEqual(errors, []);
+      console.log('Transcript text alignment, state indicators and expanded details passed.');
       return;
     }
     if (process.argv.includes('--message-layout-only')) {
@@ -937,6 +1008,12 @@ async function main() {
       await checkAgentModels(page);
       assert.deepEqual(errors, []);
       console.log('Combined agent model settings checks passed.');
+      return;
+    }
+    if (process.argv.includes('--semantic-settings-only')) {
+      await require('./agent-models.cjs').checkSemanticSettings(page);
+      assert.deepEqual(errors, []);
+      console.log('Semantic role settings browser checks passed.');
       return;
     }
     if (process.argv.includes('--reasoning-slider-only')) {

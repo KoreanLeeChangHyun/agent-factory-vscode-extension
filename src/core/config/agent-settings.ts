@@ -1,9 +1,9 @@
-import { parseAgentFastModes, parseModelFastModes, type AgentFastModes, type AgentModelSetting, type ModelFastModes } from "../../common/types/agent-models";
+import { parseAgentFastModes, parseModelFastModes, SEMANTIC_MODEL_ROLES, type AgentFastModes, type AgentModelSetting, type ModelFastModes } from "../../common/types/agent-models";
 // workLight is the optional light Work profile Main uses for bounded, already-decided changes.
 // explore (Explorer) and scribe (Scribe) are optional restricted Work profiles; unset fields fall back to workLight.
 // resolver (Resolver) is a tier above Expert for the conductor queue; it has no fallback, so an unset row means the
 // Human must still select its model. It is not a delegated Main profile and never enters a chat's agentModels.
-export const AGENT_ROLES = ["main", "work", "workLight", "verification", "explore", "scribe", "resolver"] as const;
+export const AGENT_ROLES = ["main", ...SEMANTIC_MODEL_ROLES, "work", "workLight", "verification", "explore", "scribe", "resolver"] as const;
 /** Each optional Work profile's fallback when its own setting is empty. */
 export const AGENT_ROLE_FALLBACK: Partial<Record<typeof AGENT_ROLES[number], typeof AGENT_ROLES[number]>> = { workLight: "work", explore: "workLight", scribe: "workLight" };
 export type AgentRole = typeof AGENT_ROLES[number];
@@ -15,6 +15,16 @@ export interface AgentDefaults extends Partial<Record<typeof AGENT_ROLES[number]
   fastByRoleModel?: AgentFastModes;
   /** Legacy model-wide preferences, read only for compatibility. */
   fastByModel?: ModelFastModes;
+}
+/** Materialize old sets' Main settings once when copying into a chat, retaining independent role overrides. */
+export function semanticProfileModels(settings: AgentDefaults): Pick<AgentDefaults, "router" | "editor"> {
+  return Object.fromEntries(SEMANTIC_MODEL_ROLES.map(role => {
+    const own = settings[role] ?? {};
+    const copied = own.model ? { ...own } : { ...settings.main, ...own };
+    const model = copied.model;
+    const mainFast = !own.model && model ? settings.fastByRoleModel?.main?.[model] : undefined;
+    return [role, { ...copied, fast: (model ? settings.fastByRoleModel?.[role]?.[model] : undefined) ?? own.fast ?? mainFast ?? copied.fast ?? false }];
+  }));
 }
 export type AgentPresetScope = "global" | "project" | "chat";
 export interface AgentPreset {

@@ -16,5 +16,5 @@ export function factoryAgentPresets(): {id: string; name: string; settings: Agen
   ];
   return sets.map(([id, name, models]) => ({id: `factory-${id}`, name,
     // Explorer and Scribe start from the Worker (workLight) model of each set. Supplied sets never choose a Resolver.
-    settings: mergeAgentSettings(Object.fromEntries(AGENT_ROLES.filter(role => role !== "resolver").map((role, index) => [role, {...(models[index] ?? models[2])}])))}));
+    settings: mergeAgentSettings(Object.fromEntries(AGENT_ROLES.filter(role => role !== "resolver" && role !== "router" && role !== "editor").map((role, index) => [role, {...(models[index] ?? models[2])}])))}));
 }

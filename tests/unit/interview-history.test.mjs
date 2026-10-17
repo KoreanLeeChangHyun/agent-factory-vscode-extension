@@ -54,3 +54,20 @@ test('structured question remains answerable after its final text and is superse
   state.timeline.push({ type: 'user' });
   assert.equal(answer(question), false);
 });
+
+test('presented choices retain their source run and cannot answer a conflicting or unfinished result', () => {
+  const parent = { type: 'assistant', id: 'output', phase: 'final', presentation: { runs: [
+    { runId: 'a', final: true, conflicts: [] }, { runId: 'b', final: true, conflicts: [] }
+  ] } };
+  const { state, answer } = setup([parent]);
+  state.pendingDecisionRunId = 'b';
+  const a = { type: 'assistant', outputParentId: 'output', runId: 'a' };
+  const b = { type: 'assistant', outputParentId: 'output', runId: 'b' };
+  assert.equal(answer(a), false);
+  assert.equal(answer(b), true);
+  parent.presentation.runs[1].conflicts.push('conflicting result');
+  assert.equal(answer(b), false);
+  parent.presentation.runs[1].conflicts = [];
+  parent.presentation.runs[1].final = false;
+  assert.equal(answer(b), false);
+});

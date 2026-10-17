@@ -16,13 +16,13 @@ async function until(condition, what, tries = 400) {
   throw new Error("timed out waiting for " + what);
 }
 
-function gatedRuntime({ existingAgents = [], activeRuns = [] } = {}) {
+function gatedRuntime({ existingAgents = ["main-chat"], activeRuns = [] } = {}) {
   const runs = new Map(), agents = new Set(existingAgents), log = [];
   let seq = 0;
   for (const run of activeRuns) { runs.set(run.runId, { status: "running", resultText: "", execution: {}, ...run }); agents.add(run.agentId); }
   const start = (op, agentId, text, execution) => {
     const runId = `run-${++seq}-${agentId}`;
-    const slow = /SLOW/.test(text);
+    const slow = /^SLOW/.test(text);
     runs.set(runId, { agentId, runId, text, execution, status: slow ? "running" : "completed", resultText: slow ? "" : `answer to ${text.split("\n")[0]}` });
     log.push({ op, agentId, runId, text, execution });
     return { agentId, runId };
@@ -41,19 +41,200 @@ function gatedRuntime({ existingAgents = [], activeRuns = [] } = {}) {
   };
 }
 
+const controllers = [];
+test.afterEach(() => { for (const controller of controllers.splice(0)) controller.dispose(); });
+
 function harness(runtime, options) {
-  const finals = [], running = [], queue = [], progress = [], decisions = [], started = [];
+  const finals = [], running = [], queue = [], progress = [], decisions = [], started = [], outputs = [], routes = [];
   const controller = new ChatSessionController(runtime, {
+    ...(options.presentOutput ? { onOutput: output => outputs.push(output) } : {}),
+    onRoute: route => routes.push(route),
     onBound() {}, onRunningChanged: value => running.push(value), onQueueChanged: count => queue.push(count),
     onAssistantText: (text, phase, runId) => { if (phase !== "commentary") finals.push({ text, runId }); },
-    onProgress: text => progress.push(text), onActivity() {}, onUsage() {}, onError: error => { throw new Error(String(error)); },
+    onProgress: text => progress.push(text), onActivity() {}, onUsage() {}, onError: (error, level) => { if (level !== "cancelled") throw new Error(String(error)); },
     onDecision: (runId, canApprove) => decisions.push({ runId, canApprove })
-  }, "main-chat", { pollIntervalMs: 0, ...options });
+  }, options.initiallyUnbound ? undefined : "main-chat", { pollIntervalMs: 0, ...options });
+  controllers.push(controller);
   const send = (text, execution = {}) => controller.send(text, [], { messageId: text, taskMode: "direct", businessMode: "normal", model: "fixed-model", reasoningEffort: "high", fast: false,
     agentPermissions: { main: "bypass", work: "workspace-write", verification: "read-only" }, ...execution }, submission => started.push({ text, runId: submission.runId }));
-  return { controller, finals, running, queue, progress, decisions, started, send };
+  return { controller, finals, running, queue, progress, decisions, started, outputs, routes, send };
 }
-const runOf = (runtime, text) => runtime.log.find(entry => entry.text.startsWith(text) && entry.op !== "cancel");
+const runOf = (runtime, text) => runtime.log.find(entry => entry.op !== "cancel" && entry.text.startsWith(text));
+
+function semantic(select, calls = []) {
+  return async (prompt, schema, execution, signal) => {
+    calls.push({ prompt, schema, execution, signal });
+    if (schema.properties.agentId) return select(prompt, schema);
+    return { reply: 'Combined evidence [1] [2]', sources: schema.properties.sources.items.enum };
+  };
+}
+
+test('a second topic waits for initial identity acceptance without merging into the first request', async () => {
+  const runtime = gatedRuntime({ existingAgents: [] });
+  const submit = runtime.submit;
+  let acceptFirst;
+  runtime.submit = async (...args) => {
+    if (args[1].startsWith('SLOW first')) await new Promise(resolve => { acceptFirst = resolve; });
+    return submit(...args);
+  };
+  const chat = harness(runtime, { initiallyUnbound: true, maxSessions: 2, semanticInference: semantic(() => ({ agentId: null, question: '' })) });
+  const first = chat.send('SLOW first topic');
+  await until(() => acceptFirst, 'initial acceptance pending');
+  const second = chat.send('Second unrelated topic');
+  await settle();
+  assert.equal(runOf(runtime, 'Second unrelated topic'), undefined);
+  acceptFirst();
+  await second;
+  const primary = runOf(runtime, 'SLOW first topic');
+  assert.equal(runOf(runtime, 'Second unrelated topic').agentId, primary.agentId + '-c1');
+  assert.ok(!primary.text.includes('Second unrelated topic'));
+  runtime.release(primary.runId);
+  await first;
+});
+
+test('semantic routing pins related follow-ups to their busy owner and reuses the topic session when primary is idle', async () => {
+  const runtime = gatedRuntime(), calls = [];
+  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(prompt => {
+    if (prompt.includes('"message":"A follow-up"')) return { agentId: 'main-chat', question: '', relatedOutputIds: ['output-run-1-main-chat'] };
+    if (prompt.includes('"message":"B follow-up"')) return { agentId: 'main-chat-c1', question: '' };
+    return { agentId: null, question: '' };
+  }, calls) });
+  const a = chat.send('SLOW A');
+  await until(() => runOf(runtime, 'SLOW A'), 'A started');
+  await chat.send('B independent topic');
+  const follow = chat.send('A follow-up', { executionMode: 'workspace-write' });
+  await until(() => chat.controller.queueLength === 1, 'follow-up queued');
+  await settle();
+  assert.equal(runOf(runtime, 'A follow-up'), undefined, 'idle B cannot steal A continuation');
+  runtime.release(runOf(runtime, 'SLOW A').runId, 'A done');
+  await Promise.all([a, follow]);
+  assert.equal(runOf(runtime, 'A follow-up').agentId, 'main-chat');
+  assert.equal(runOf(runtime, 'A follow-up').execution.executionMode, 'workspace-write');
+  await chat.send('B follow-up');
+  assert.equal(runOf(runtime, 'B follow-up').agentId, 'main-chat-c1');
+  assert.equal(runOf(runtime, 'B follow-up').op, 'send');
+  assert.ok(calls.find(call => call.prompt.includes('"message":"B follow-up"')).prompt.includes('B independent topic'));
+  await until(() => chat.outputs.some(output => output.synthesis?.status === 'ready'), 'semantic synthesis delivered');
+  assert.ok(chat.outputs.find(output => output.synthesis?.status === 'ready').synthesis.text.includes('Combined evidence'));
+});
+
+test('different topics create separate histories while concurrency stays bounded and waiting owners keep FIFO', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({ agentId: null, question: '' })) });
+  const a = chat.send('SLOW A');
+  await until(() => runOf(runtime, 'SLOW A'), 'A');
+  const b = chat.send('SLOW B');
+  await until(() => runOf(runtime, 'SLOW B'), 'B');
+  const c = chat.send('C unrelated');
+  await until(() => chat.controller.queueLength === 1, 'C queued');
+  await settle();
+  assert.equal(runOf(runtime, 'C unrelated'), undefined);
+  runtime.release(runOf(runtime, 'SLOW B').runId);
+  await Promise.all([b, c]);
+  assert.equal(runOf(runtime, 'C unrelated').agentId, 'main-chat-c2', 'new topic must not inherit B history');
+  runtime.release(runOf(runtime, 'SLOW A').runId);
+  await a;
+});
+
+test('an explicit different Main session overrides the old performer topic and delivers only the routing acknowledgement', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({
+    agentId: 'main-chat', question: '', newSession: true, routingOnly: true, relatedOutputIds: []
+  })) });
+  const first = chat.send('SLOW previous performer test');
+  await until(() => runOf(runtime, 'SLOW previous performer test'), 'old owner active');
+  const text = '분배 테스트 다른 세션에 분배하셈';
+  await chat.send(text, { taskMode: 'orchestrate', businessMode: 'maestro', executionMode: 'bypass' });
+  const delivered = runOf(runtime, text);
+  assert.equal(delivered.agentId, 'main-chat-c1');
+  assert.equal(delivered.op, 'submit');
+  assert.equal(delivered.execution.taskMode, 'orchestrate');
+  assert.equal(delivered.execution.executionMode, 'bypass');
+  assert.match(delivered.text, /host has already routed this exact message to Main session "main-chat-c1"/);
+  assert.match(delivered.text, /No project work, worker lookup, status CLI call, skill workflow, or performer dispatch is requested/);
+  // The chat marks the assignment on the user's message, so the reply does not announce the session.
+  assert.match(delivered.text, /Do not mention routing, the assigned session or session IDs in the reply unless the user explicitly asks/);
+  assert.doesNotMatch(delivered.text, /session identity if needed/);
+  assert.ok(!delivered.text.includes('[Orchestrator mode]'), 'delivery-only requests do not receive a performer dispatch recipe');
+  assert.ok(!delivered.text.includes('SLOW previous performer test'), 'routing receipt does not inherit unrelated active work');
+  assert.equal(runtime.runs.get(runOf(runtime, 'SLOW previous performer test').runId).status, 'running');
+  assert.equal(runtime.log.filter(entry => entry.op === 'submit').length, 1);
+  assert.equal(runtime.log.filter(entry => entry.op === 'cancel').length, 0);
+  runtime.release(runOf(runtime, 'SLOW previous performer test').runId);
+  await first;
+});
+
+test('substantive work routed to another Main retains its task and is not reduced to an acknowledgement', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({
+    agentId: null, question: '', newSession: true, routingOnly: false
+  })) });
+  await chat.send('First topic');
+  await chat.send('다른 메인 세션에서 입력 큐 버그를 수정해주세요.', { taskMode: 'orchestrate' });
+  const delivered = runOf(runtime, '다른 메인 세션에서');
+  assert.equal(delivered.agentId, 'main-chat-c1');
+  assert.match(delivered.text, /Handle the substantive user request under its captured task mode/);
+  assert.match(delivered.text, /Do not mention routing, the assigned session or session IDs in the reply/);
+  assert.ok(!delivered.text.includes('This request only tests or asks for message delivery'));
+});
+
+test('an unknown or ambiguous semantic owner never runs the message on a guessed session', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({ agentId: 'other-chat', question: '' })) });
+  await chat.send('First topic');
+  let failure;
+  await chat.controller.send('Ambiguous follow-up', [], { messageId: 'ambiguous' }, undefined, error => { failure = error; });
+  assert.match(failure.message, /identity/);
+  assert.equal(runOf(runtime, 'Ambiguous follow-up'), undefined);
+  assert.equal(chat.controller.queueLength, 0);
+});
+
+test('routing can be withdrawn during inference without dispatching or losing the next input', async () => {
+  const runtime = gatedRuntime();
+  let resolveRoute, signal;
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: async (_prompt, _schema, _execution, abort) => {
+    signal = abort;
+    return new Promise(resolve => { resolveRoute = resolve; });
+  } });
+  await chat.send('First topic');
+  const waiting = chat.send('Withdraw me');
+  await until(() => resolveRoute, 'routing pending');
+  assert.equal(chat.controller.removeQueued('Withdraw me'), true);
+  assert.equal(signal.aborted, true);
+  resolveRoute({ agentId: 'main-chat', question: '' });
+  await waiting;
+  assert.equal(runOf(runtime, 'Withdraw me'), undefined);
+});
+
+test('topic routing restores idle sessions outside the active concurrency window from durable histories', async () => {
+  const runtime = gatedRuntime({ existingAgents: ['main-chat', 'main-chat-c4'] });
+  runtime.listSessions = async () => [{ agentId: 'main-chat' }, { agentId: 'main-chat-c4' }, { agentId: 'another-chat-c4' }];
+  runtime.history = async agentId => ({ messages: [{ type: 'user', runId: 'old', text: agentId === 'main-chat-c4' ? 'Database migration' : 'UI colors' }] });
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => {
+    assert.ok(prompt.includes('Database migration')); assert.ok(!prompt.includes('another-chat-c4'));
+    return { agentId: 'main-chat-c4', question: '' };
+  }) });
+  await chat.send('That schema change');
+  assert.equal(runOf(runtime, 'That schema change').agentId, 'main-chat-c4');
+  assert.equal(runOf(runtime, 'That schema change').op, 'send');
+});
+
+test("the common presenter keeps unrelated concurrent questions in separate outputs", async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, presentOutput: true });
+  const a = chat.send("SLOW A");
+  await until(() => runOf(runtime, "SLOW A"), "A dispatched");
+  await chat.send("B question");
+  const partial = chat.outputs.at(-1);
+  assert.deepEqual(partial.runs.map(run => [run.request, run.status]), [["B question", "completed"]]);
+  assert.deepEqual(chat.finals, [], "raw finals cannot bypass the presenter");
+  runtime.release(runOf(runtime, "SLOW A").runId, "A result");
+  await a;
+  const complete = chat.outputs.at(-1);
+  assert.notEqual(complete.id, partial.id);
+  assert.deepEqual(complete.runs.map(run => run.text), ["A result"]);
+  assert.ok(complete.runs.every(run => run.final));
+});
 
 test("the single-session default keeps B behind slow A; two sessions answer B first (bottleneck reproduced, then removed)", async () => {
   // Before: one session. B waits in the host queue until A ends.
@@ -207,7 +388,7 @@ test("a decision asked by another session is answered in that session by the nex
   await until(() => runOf(runtime, "SLOW B"), "B dispatched");
   runtime.release(runOf(runtime, "SLOW B").runId, "Which option do you prefer?", "needs-human-decision", { decisionKind: "clarification" });
   await b;
-  assert.deepEqual(chat.decisions, [{ runId: runOf(runtime, "SLOW B").runId, canApprove: false }]);
+  assert.deepEqual(chat.decisions.filter(decision => decision.runId), [{ runId: runOf(runtime, "SLOW B").runId, canApprove: false }]);
   const answer = chat.send("Option 2");
   await answer;
   const reply = runOf(runtime, "Option 2");
@@ -220,9 +401,181 @@ test("a decision asked by another session is answered in that session by the nex
 });
 
 test("the chat.send protocol carries the Human's choice and rejects other values", () => {
-  const base = { type: "chat.send", id: "m1", text: "hello", attachments: [], execution: { taskMode: "direct" } };
+  const base = { type: "chat.send", id: "m1", text: "hello", attachments: [], execution: { taskMode: "direct", fast: false, goal: false } };
   assert.equal(parseClientMessage({ ...base, execution: { ...base.execution, conversationTarget: "new" } })?.execution.conversationTarget, "new");
   assert.equal(parseClientMessage({ ...base, execution: { ...base.execution, conversationTarget: "current" } })?.execution.conversationTarget, "current");
   assert.equal(parseClientMessage(base)?.execution.conversationTarget, undefined);
   assert.equal(parseClientMessage({ ...base, execution: { ...base.execution, conversationTarget: "other" } }), undefined);
+});
+
+test('message trace follows actual router calls, busy owner, run identity and bypass without dispatch changes', async () => {
+  const runtime = gatedRuntime(), calls = [];
+  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(() =>
+    ({ agentId: 'main-chat', question: '', reason: 'Continues the same queue issue.' }), calls) });
+  const first = chat.send('SLOW queue issue');
+  await until(() => runOf(runtime, 'SLOW queue issue'), 'first run');
+  assert.equal(chat.routes.find(route => route.messageId === 'SLOW queue issue' && route.reason === 'no-candidates').status, 'skipped');
+  assert.equal(calls.length, 0, 'an empty inventory does not invoke a router');
+  const next = chat.send('Follow-up', { agentModels: { router: { model: 'gpt-router', fast: false } } });
+  await until(() => chat.routes.some(route => route.messageId === 'Follow-up' && route.status === 'completed'), 'routing result');
+  const trace = chat.routes.filter(route => route.messageId === 'Follow-up');
+  assert.deepEqual(trace.map(route => route.status), ['waiting', 'running', 'completed']);
+  assert.equal(trace.at(-1).agentId, 'main-chat');
+  assert.equal(trace.at(-1).selection, 'existing');
+  assert.equal(trace.at(-1).model, 'gpt-router');
+  assert.equal(trace.at(-1).explanation, 'Continues the same queue issue.');
+  assert.equal(runOf(runtime, 'Follow-up'), undefined, 'selected owner is still busy');
+  runtime.release(runOf(runtime, 'SLOW queue issue').runId);
+  await Promise.all([first, next]);
+  const actual = runOf(runtime, 'Follow-up');
+  const source = chat.outputs.flatMap(output => output.runs).find(run => run.runId === actual.runId);
+  assert.deepEqual(source.messageIds, ['Follow-up']);
+  assert.equal(source.agentId, trace.at(-1).agentId);
+  assert.equal(source.model, 'fixed-model');
+  await chat.send('Explicit current', { conversationTarget: 'current' });
+  assert.equal(chat.routes.find(route => route.messageId === 'Explicit current').reason, 'fixed-target');
+});
+
+test('router failure and withdrawing pending routing produce truthful terminal routing evidence', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => { throw new Error('router offline'); }) });
+  const first = chat.send('SLOW first');
+  await until(() => runOf(runtime, 'SLOW first'), 'first run');
+  const errors = [];
+  await chat.controller.send('Rejected route', [], { messageId: 'rejected' }, undefined, error => errors.push(error.message));
+  assert.deepEqual(errors, ['router offline']);
+  assert.equal(chat.routes.filter(route => route.messageId === 'rejected').at(-1).status, 'failed');
+  assert.equal(runOf(runtime, 'Rejected route'), undefined);
+  runtime.release(runOf(runtime, 'SLOW first').runId);
+  await first;
+
+  let finish;
+  const blocked = harness(gatedRuntime(), { maxSessions: 2, semanticInference: semantic(() => new Promise(resolve => { finish = resolve; })) });
+  const active = blocked.send('SLOW owner');
+  await until(() => blocked.routes.some(route => route.reason === 'no-candidates'), 'empty inventory');
+  const waiting = blocked.send('Pending route');
+  await until(() => finish, 'routing in flight');
+  assert.equal(blocked.controller.removeQueued('Pending route'), true);
+  assert.equal(blocked.routes.filter(route => route.messageId === 'Pending route').at(-1).status, 'cancelled');
+  finish({ agentId: null, question: '', reason: 'Late result' });
+  await waiting;
+  blocked.controller.dispose();
+  await active;
+});
+
+test('maestro routes a burst before execution: related messages keep their owner and never become a merged batch', async () => {
+  const runtime = gatedRuntime(), calls = [];
+  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(prompt => {
+    const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1));
+    return { agentId: input.message.startsWith('A correction') ? 'main-chat' : null, question: '',
+      reason: '요청의 담당 세션을 유지합니다.', relatedOutputIds: input.message.startsWith('A correction') ? ['output-run-1-main-chat'] : [] };
+  }, calls) });
+  const settings = { businessMode: 'maestro', taskMode: 'orchestrate', fast: true };
+  const a = chat.send('SLOW A task', settings);
+  await until(() => runOf(runtime, 'SLOW A task'), 'primary started');
+  const queued = Array.from({ length: 16 }, (_, i) => chat.send(`A correction ${i}`, { ...settings, messageId: `maestro-${i}` }));
+  await until(() => chat.routes.filter(route => route.status === 'completed').length === 16, 'all inputs routed');
+  await chat.send('Independent B question', settings);
+  assert.notEqual(runOf(runtime, 'Independent B question').agentId, 'main-chat');
+  assert.equal(runtime.log.filter(entry => entry.text?.startsWith('A correction')).length, 0);
+  runtime.release(runOf(runtime, 'SLOW A task').runId, 'A original result');
+  await Promise.all([a, ...queued]);
+  const dispatched = runtime.log.filter(entry => entry.text?.startsWith('A correction'));
+  assert.equal(dispatched.length, 16);
+  assert.deepEqual(dispatched.map(entry => entry.execution.messageId), Array.from({ length: 16 }, (_, i) => `maestro-${i}`));
+  assert.ok(dispatched.every(entry => entry.agentId === 'main-chat' && entry.execution.businessMode === 'maestro' && entry.execution.taskMode === 'orchestrate' && entry.execution.fast));
+  assert.ok(dispatched.every(entry => !entry.text.includes('[Queued Human messages]')));
+  await until(() => chat.outputs.at(-1).synthesis?.status === 'ready', 'related final output');
+  assert.equal(chat.outputs.at(-1).runs.length, 17);
+  assert.ok(chat.outputs.at(-1).runs.every(run => run.agentId === 'main-chat'));
+  assert.ok(calls.filter(call => call.schema.properties.agentId).length >= 17);
+});
+
+test('explicit consolidation restores only selected historical results across sessions', async () => {
+  const runtime = gatedRuntime({ existingAgents: ['main-chat', 'main-chat-c1'] });
+  runtime.listSessions = async () => [{ agentId: 'main-chat' }, { agentId: 'main-chat-c1' }];
+  runtime.history = async agentId => ({ messages: [{ type: 'user', runId: `past-${agentId}`, text: agentId === 'main-chat' ? 'Storage investigation' : 'Latency investigation' }] });
+  const fetched = [];
+  const result = runtime.result;
+  runtime.result = async (agentId, runId) => {
+    if (!runId.startsWith('past-')) return result(agentId, runId);
+    fetched.push(runId);
+    return { status: agentId === 'main-chat' ? 'completed' : 'failed', text: `Recorded ${agentId}` };
+  };
+  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(() => ({
+    agentId: 'main-chat', question: '', relatedOutputIds: ['output-past-main-chat', 'output-past-main-chat-c1']
+  })) });
+  await chat.send('두 조사 결과를 함께 정리해주세요.', { businessMode: 'maestro' });
+  await until(() => chat.outputs.at(-1).synthesis?.status === 'ready', 'history synthesis');
+  assert.deepEqual(fetched, ['past-main-chat', 'past-main-chat-c1']);
+  assert.equal(chat.outputs.at(-1).runs.length, 3);
+  assert.equal(chat.outputs.at(-1).runs[1].status, 'failed');
+});
+
+test('an independent message on a busy topic goes to a free session while a continuation still waits for its owner', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => {
+    if (prompt.includes('"message":"continue A"')) return { agentId: 'main-chat', question: '', continuation: true };
+    if (prompt.includes('"message":"same topic test')) return { agentId: 'main-chat', question: '', continuation: false };
+    return { agentId: null, question: '' };
+  }) });
+  const a = chat.send('SLOW A same topic');
+  await until(() => runOf(runtime, 'SLOW A'), 'A started');
+  await chat.send('same topic test 2');
+  assert.equal(runOf(runtime, 'same topic test 2').agentId, 'main-chat-c1', 'a shared topic alone does not hold an independent message behind the busy owner');
+  assert.equal(runtime.runs.get(runOf(runtime, 'SLOW A').runId).status, 'running');
+  assert.equal(chat.routes.filter(route => route.messageId === 'same topic test 2').at(-1).selection, 'free');
+  const follow = chat.send('continue A');
+  await until(() => chat.controller.queueLength === 1, 'continuation queued');
+  await settle();
+  assert.equal(runOf(runtime, 'continue A'), undefined, 'a continuation waits for its owner even though another session is free');
+  await chat.send('same topic test 3');
+  assert.equal(runOf(runtime, 'same topic test 3').agentId, 'main-chat-c1', 'the freed internal session takes the next independent message ahead of the pinned one');
+  assert.equal(runOf(runtime, 'continue A'), undefined);
+  runtime.release(runOf(runtime, 'SLOW A').runId, 'A done');
+  await Promise.all([a, follow]);
+  assert.equal(runOf(runtime, 'continue A').agentId, 'main-chat');
+  assert.equal(chat.routes.filter(route => route.messageId === 'continue A').at(-1).selection, 'existing');
+});
+
+test('independent messages wait only while every session is busy and then take sessions in arrival order', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => prompt.includes('"message":"SLOW first"')
+    ? { agentId: null, question: '' } : { agentId: 'main-chat', question: '', continuation: false }) });
+  const first = chat.send('SLOW first');
+  await until(() => runOf(runtime, 'SLOW first'), 'first started');
+  const second = chat.send('SLOW second same topic');
+  await until(() => runOf(runtime, 'SLOW second'), 'second started on a free session');
+  assert.equal(runOf(runtime, 'SLOW second').agentId, 'main-chat-c1');
+  const third = chat.send('third same topic');
+  const fourth = chat.send('fourth same topic');
+  await until(() => chat.controller.queueLength === 2, 'both wait');
+  await settle();
+  assert.equal(runOf(runtime, 'third same topic'), undefined, 'no free session: independent messages wait');
+  runtime.release(runOf(runtime, 'SLOW second').runId, 'second done');
+  await Promise.all([second, third, fourth]);
+  assert.equal(runOf(runtime, 'third same topic').agentId, 'main-chat-c1');
+  assert.equal(runOf(runtime, 'fourth same topic').agentId, 'main-chat-c1');
+  assert.ok(runtime.log.findIndex(entry => entry.text.startsWith('third')) < runtime.log.findIndex(entry => entry.text.startsWith('fourth')));
+  assert.equal(runtime.runs.get(runOf(runtime, 'SLOW first').runId).status, 'running');
+  runtime.release(runOf(runtime, 'SLOW first').runId, 'first done');
+  await first;
+  assert.equal(runtime.log.filter(entry => entry.op === 'submit').length, 1, 'one internal session is created and reused');
+});
+
+test('a router stream that stalls runs the message on the primary session instead of holding the queue', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => {
+    if (prompt.includes('"message":"stalled route"')) throw Object.assign(new Error('Provider stream stalled while answering'), { code: 'stream_stalled' });
+    return { agentId: 'main-chat', question: '', continuation: false };
+  }) });
+  await chat.send('first topic');
+  const failures = [];
+  await chat.controller.send('stalled route', [], { messageId: 'stalled route', taskMode: 'direct' }, undefined, error => failures.push(error));
+  assert.deepEqual(failures, [], 'a stalled router never fails the message');
+  assert.equal(runOf(runtime, 'stalled route').agentId, 'main-chat');
+  const route = chat.routes.filter(item => item.messageId === 'stalled route').at(-1);
+  assert.deepEqual([route.status, route.agentId, route.reason], ['completed', 'main-chat', 'router-stalled']);
+  await chat.send('next message');
+  assert.ok(runOf(runtime, 'next message'), 'later messages keep routing after the fallback');
 });

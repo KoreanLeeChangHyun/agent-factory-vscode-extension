@@ -198,6 +198,80 @@ async function checkActivityRows(page) {
     text: 'cat package.json', exitCode: 1, output: '{\n  "name": "example"\n}' });
   assert.equal(await page.locator('[data-id="rows-brace-failure"] .act-error').count(), 0);
   assert.match(await row('rows-brace-failure').locator('.act-meta').textContent(), /exit (?:code )?1/);
+
+  // Lists use a short Korean verb; reading file contents stays a separate action.
+  await page.locator('#ui-language').evaluate(control => {
+    control.value = 'ko';
+    control.dispatchEvent(new Event('change'));
+  });
+  await settle();
+  for (const [phase, expected] of [['started', '확인 중'], ['completed', '확인함'], ['failed', '확인 실패']]) {
+    await emit({ type: 'run.activity', id: 'rows-list-label', category: 'tool', kind: 'list', phase, text: 'List', target: 'lesson-capture' });
+    assert.equal(await row('rows-list-label').locator('.act-verb').textContent(), expected);
+    assert.equal(await row('rows-read').locator('.act-verb').textContent(), '읽음');
+  }
+
+  // Collapsed commands use the same theme-aware, text-only token renderer as their detail.
+  const command = `python3 --version && printf '%s\\n' '<script>safe</script>'`;
+  await emit({ type: 'run.activity', id: 'rows-highlight', category: 'command', phase: 'completed', text: command, output: 'ok', durationMs: 24 });
+  const highlighted = row('rows-highlight').locator('.act-command');
+  const colors = [];
+  for (const theme of ['vscode-dark', 'vscode-light']) {
+    await page.evaluate(theme => { document.body.className = theme; }, theme);
+    await settle();
+    await highlighted.locator('span').first().waitFor({ state: 'attached' });
+    assert.equal(await highlighted.textContent(), command, 'Tokens preserve the exact displayed command');
+    assert.equal(await highlighted.locator('script').count(), 0, 'Shell strings never become HTML');
+    const tokens = await highlighted.locator('span').evaluateAll(elements => elements.map(element => ({ text: element.textContent, color: getComputedStyle(element).color })));
+    const executable = tokens.find(token => token.text === 'python3').color;
+    const option = tokens.find(token => token.text.includes('version')).color;
+    const string = tokens.find(token => token.text.includes('<script>')).color;
+    assert.notEqual(executable, option, 'Options are visually distinct from the executable');
+    assert.notEqual(executable, string, 'Quoted arguments are visually distinct from the executable');
+    colors.push(executable);
+    for (const width of [795, 420]) {
+      await page.setViewportSize({ width, height: 900 });
+      await settle();
+      await assertAligned(['rows-list-label', 'rows-highlight'], theme + ' highlighted at ' + width + 'px');
+      assert.ok((await row('rows-highlight').boundingBox()).height <= lineHeight + 1, 'Highlighting keeps the row on one line');
+      assert.equal(await row('rows-highlight').locator('.act-meta').evaluate(element => element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().right <= element.parentElement.getBoundingClientRect().right + 1), true, 'Result and duration remain visible');
+    }
+  }
+  assert.notEqual(colors[0], colors[1], 'Changing theme refreshes the command tokens');
+  await page.evaluate(() => { document.body.className = 'vscode-dark'; });
+  await settle();
+
+  // A full command and output keep literal tabs, blank lines and indentation when expanded.
+  const multiline = "printf '%s\\n' 'start'\nif true; then\n  printf '%s\\n' '  two spaces'\n\tprintf '%s\\n' 'tab'\n\nfi";
+  const indentedOutput = 'first\n  second\n\tthird\n';
+  await emit({ type: 'run.activity', id: 'rows-indented', category: 'command', phase: 'completed', text: multiline, output: indentedOutput });
+  await row('rows-indented').click();
+  const detail = page.locator('[data-id="rows-indented"] .act-detail');
+  await detail.locator('.syntax-code span').first().waitFor({ state: 'attached' });
+  await detail.locator('.bash-command-toggle').click();
+  assert.equal(await detail.locator('.syntax-code').textContent(), multiline);
+  assert.equal(await detail.locator('.bash-command-text').evaluate(element => getComputedStyle(element).whiteSpace), 'pre-wrap');
+  assert.equal(await detail.locator('.terminal-output-preview').textContent(), indentedOutput);
+  const targetStart = (await row('rows-indented').locator('.act-target').boundingBox()).x;
+  assert.ok(Math.abs((await detail.boundingBox()).x - targetStart) <= 1, 'Expanded command remains indented under its target');
+
+  // Highlighting is progressive: failure must leave the command readable and expandable.
+  await page.evaluate(() => {
+    window.originalActivityHighlighter = globalThis.agentFactorySyntaxHighlighter.highlight;
+    globalThis.agentFactorySyntaxHighlighter.highlight = async () => { throw new Error('Expected highlighting fallback'); };
+  });
+  try {
+    await emit({ type: 'run.activity', id: 'rows-highlight-fallback', category: 'command', phase: 'completed', text: 'node --version' });
+    assert.equal(await row('rows-highlight-fallback').locator('.act-command').textContent(), 'node --version');
+    assert.equal(await row('rows-highlight-fallback').locator('.act-command span').count(), 0);
+    await row('rows-highlight-fallback').click();
+    assert.equal(await page.locator('[data-id="rows-highlight-fallback"] .syntax-code').textContent(), 'node --version');
+  } finally {
+    await page.evaluate(() => {
+      globalThis.agentFactorySyntaxHighlighter.highlight = window.originalActivityHighlighter;
+      delete window.originalActivityHighlighter;
+    });
+  }
 }
 
 module.exports = { checkActivityRows };

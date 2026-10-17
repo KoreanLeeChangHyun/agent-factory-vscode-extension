@@ -465,7 +465,12 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
       name.dataset.paths = JSON.stringify(paths);
       target.append(name);
     } else {
-      target.append(span("act-target-head", row.target || ""));
+      const text = span("act-target-head", row.target || "");
+      target.append(text);
+      if (row.detail === "command" && ["run", "test", "git"].includes(row.kind)) {
+        text.classList.add("act-command");
+        void chatSyntax.applySyntaxHighlighting(text, row.target, "bash");
+      }
     }
     if (row.scope) {
       const scopes = model.splitPaths(row.scope);

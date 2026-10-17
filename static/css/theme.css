@@ -1,0 +1,66 @@
+/* Shared visual tokens. Feature styles own geometry, not a second palette.
+   Components may override a token locally for a documented semantic variant. */
+:root {
+  --af-foreground: var(--vscode-foreground, var(--vscode-editor-foreground, #cccccc));
+  --af-muted: var(--vscode-descriptionForeground, #969696);
+  --af-accent: var(--vscode-focusBorder, #0080e8);
+  --af-border: var(--vscode-panel-border, #80808060);
+  --af-hover-background: var(--vscode-toolbar-hoverBackground, #80808020);
+  --af-hover-foreground: var(--af-foreground);
+  --af-list-hover: var(--vscode-list-hoverBackground, var(--af-hover-background));
+  --af-selected-background: var(--vscode-list-activeSelectionBackground, #094771);
+  --af-selected-foreground: var(--vscode-list-activeSelectionForeground, #ffffff);
+  --af-inactive-selection: var(--vscode-list-inactiveSelectionBackground, #80808030);
+  --af-primary-background: var(--vscode-button-background, #007acc);
+  --af-primary-foreground: var(--vscode-button-foreground, #ffffff);
+  --af-primary-hover: var(--vscode-button-hoverBackground, #0062a3);
+  --af-button-background: var(--vscode-button-secondaryBackground, #3a3d41);
+  --af-button-foreground: var(--vscode-button-secondaryForeground, var(--af-foreground));
+  --af-button-hover: var(--vscode-button-secondaryHoverBackground, #45494e);
+  --af-button-border: var(--vscode-button-border, transparent);
+  --af-input-background: var(--vscode-input-background, var(--af-card-background));
+  --af-input-foreground: var(--vscode-input-foreground, var(--af-foreground));
+  --af-input-placeholder: var(--vscode-input-placeholderForeground, var(--af-muted));
+  --af-input-border: var(--vscode-input-border, var(--vscode-contrastBorder, var(--af-border)));
+  /* Composer switches and the send action share the theme's primary palette.
+     inputOption colours may be neutral even when the theme has a coloured primary action. */
+  --af-option-active-background: var(--af-primary-background);
+  --af-option-active-foreground: var(--af-primary-foreground);
+  --af-option-active-border: var(--af-primary-background);
+  --af-control-radius: 6px;
+  --af-disabled-opacity: .5;
+  --af-focus-color: var(--vscode-focusBorder, #007fd4);
+  --af-focus-ring: 2px solid var(--af-focus-color);
+  --af-card-background: var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e1e));
+  --af-card-border: var(--af-border);
+  --af-card-radius: 6px;
+  --af-menu-background: var(--vscode-menu-background, var(--af-card-background));
+  --af-menu-foreground: var(--vscode-menu-foreground, var(--af-foreground));
+  --af-menu-border: var(--vscode-menu-border, var(--vscode-widget-border, var(--af-border)));
+  --af-menu-selection: var(--vscode-menu-selectionBackground, var(--af-selected-background));
+  --af-menu-selection-foreground: var(--vscode-menu-selectionForeground, var(--af-selected-foreground));
+  --af-menu-shadow: 0 4px 14px var(--vscode-widget-shadow, #0004);
+  --af-tab-background: transparent;
+  --af-tab-selected-background: var(--vscode-tab-activeBackground, transparent);
+  --af-tab-selected-foreground: var(--vscode-tab-activeForeground, var(--af-foreground));
+  --af-tab-indicator: var(--vscode-tab-activeBorderTop, var(--af-focus-color));
+  --af-icon-size-small: 14px;
+  --af-icon-size: 16px;
+  --af-icon-size-large: 20px;
+  --af-icon-stroke-width: 1.7;
+  --af-motion-scale: 1;
+}
+@media (forced-colors: active) {
+  :root {
+    --af-focus-color: Highlight;
+    --af-option-active-background: Highlight;
+    --af-option-active-foreground: HighlightText;
+    --af-option-active-border: Highlight;
+    --af-border: CanvasText;
+    --af-card-border: CanvasText;
+    --af-selected-background: Highlight;
+    --af-selected-foreground: HighlightText;
+    --af-tab-indicator: Highlight;
+    --af-menu-shadow: none;
+  }
+}

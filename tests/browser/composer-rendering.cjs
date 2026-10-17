@@ -235,35 +235,40 @@ async function checkComposerStatusLine(page) {
   await post({ ...(await sends()).at(-1), type: 'chat.started' });
   await post({ type: 'run.observed', status: 'running' });
   assert.equal(await page.locator('#run-status-label').textContent(), '첫 응답 대기', 'Without a queue the line keeps the run phase');
-  // Compare visible edges: the prompt text inside the textarea padding, a running dot's widest ripple ring and the chevron's stroke cap.
+  // Status dots use the composer border in every phase, including when no messages are queued.
   const edges = () => page.evaluate(() => {
     const box = selector => document.querySelector(selector).getBoundingClientRect();
     const chevron = document.querySelector('#pending-queue-toggle:not([hidden]) svg path');
     const prompt = document.querySelector('#prompt');
     const promptLeft = prompt.getBoundingClientRect().left + parseFloat(getComputedStyle(prompt).paddingLeft);
-    const dot = document.querySelector('#agent-progress .run-status-pulse'), progressing = document.querySelector('#agent-progress').classList.contains('is-progressing') && matchMedia('(prefers-reduced-motion: no-preference)').matches;
-    const animation = dot.style.animation; dot.style.animation = 'none';
-    const rest = dot.getBoundingClientRect(); dot.style.animation = animation;
-    const ringScale = progressing ? parseFloat(getComputedStyle(dot).getPropertyValue('--run-status-ring-scale')) : 1;
-    const ring = progressing ? document.getAnimations().find(item => item.animationName === 'run-status-dot-ripple' && item.effect.target === dot && item.effect.pseudoElement === '::before') : null;
-    let drawnScale = null;
-    if (ring) { const time = ring.currentTime; ring.pause(); ring.currentTime = 1799; drawnScale = new DOMMatrix(getComputedStyle(dot, '::before').transform).a; ring.currentTime = time; ring.play(); }
+    const dot = document.querySelector('#agent-progress .run-status-pulse');
+    const dotAnimation = document.getAnimations().find(item => item.animationName === 'run-status-dot-breathe' && item.effect.target === dot);
+    const dotLeftSamples = [dot.getBoundingClientRect().left];
+    if (dotAnimation) {
+      const time = dotAnimation.currentTime, playState = dotAnimation.playState;
+      dotAnimation.pause();
+      for (const frame of [0, 450, 900, 1350, 1799]) {
+        dotAnimation.currentTime = frame;
+        dotLeftSamples.push(dot.getBoundingClientRect().left);
+      }
+      dotAnimation.currentTime = time;
+      if (playState === 'running') dotAnimation.play();
+    }
     const chevronRight = chevron ? chevron.getBoundingClientRect().right + parseFloat(getComputedStyle(chevron).strokeWidth) * chevron.ownerSVGElement.getBoundingClientRect().width / 16 / 2 : null;
-    return { promptLeft, dotLeft: rest.left + rest.width / 2 - rest.width * ringScale / 2, ringScale, drawnScale, modelLeft: box('#model-label').left, sendRight: box('#send-button').right, chevronRight, composerLeft: box('.composer').left, composerRight: box('.composer').right,
+    return { promptLeft, dotLeft: dot.getBoundingClientRect().left, dotLeftSamples, modelLeft: box('#model-label').left, sendRight: box('#send-button').right, chevronRight, composerLeft: box('.composer').left, composerRight: box('.composer').right,
       label: document.getElementById('run-status-label').textContent, queueHidden: document.getElementById('pending-queue-toggle').hidden };
   });
   const aligned = async (queued, width) => {
     await page.mouse.move(1, 1); await page.locator('#prompt').blur(); await page.waitForTimeout(250);
     const value = await edges(), context = JSON.stringify({ queued, width, value });
-    if (value.drawnScale !== null) assert.ok(Math.abs(value.drawnScale - value.ringScale) <= 0.01, 'The ripple ring grows to the scale used for alignment ' + context);
+    for (const left of value.dotLeftSamples) assert.ok(Math.abs(left - value.composerLeft) <= 1, 'The visible dot stays on the composer border throughout its animation ' + context);
     assert.ok(Math.abs(value.promptLeft - value.modelLeft) <= 0.25, 'Prompt and model share the left edge ' + context);
     // With messages waiting, the queue header spans the composer's outer border: dot on the left border, chevron on the right.
     if (queued) {
       assert.ok(Math.abs(value.dotLeft - value.composerLeft) <= 1, 'Queued status dot starts on the composer border ' + context);
       assert.ok(Math.abs(value.chevronRight - value.composerRight) <= 1, 'Queued count ends on the composer border ' + context);
     } else {
-      assert.ok(Math.abs(value.dotLeft - value.modelLeft) <= 1, 'Dot starts on the model label edge ' + context);
-      assert.ok(Math.abs(value.dotLeft - value.promptLeft) <= 1, 'Dot and prompt share the left edge ' + context);
+      assert.ok(Math.abs(value.dotLeft - value.composerLeft) <= 1, 'Unqueued status dot starts on the composer border ' + context);
       assert.equal(value.queueHidden, true, 'No queued count without queued messages ' + context);
     }
   };
@@ -273,6 +278,10 @@ async function checkComposerStatusLine(page) {
   await post({ type: 'chat.delta', runId, id: 'status-line-delta', stream: 'commentary', text: '진행 중' });
   assert.equal(await page.locator('#run-status-label').textContent(), '응답 수신 · 후속 결과 대기');
   for (const width of [795, 360, 320]) { await page.setViewportSize({ width, height: 700 }); await aligned(0, width); }
+  if (process.env.AF_RENDERING_ARTIFACT_DIR) await page.locator('.composer-region').screenshot({ path: require('node:path').join(process.env.AF_RENDERING_ARTIFACT_DIR, 'response-wait-status-320.png') });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await aligned(0, 320);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await post({ type: 'chat.assistant', runId, text: '응답', phase: 'final' });
   assert.equal(await page.locator('#run-status-label').textContent(), '응답 수신 · 실행 종료 확인 중');
   for (const width of [795, 360, 320]) { await page.setViewportSize({ width, height: 700 }); await aligned(0, width); }
@@ -330,12 +339,13 @@ async function checkComposerStatusLine(page) {
   assert.ok(styles.toggles.some(toggle => toggle.pressed === 'true') && styles.toggles.some(toggle => toggle.pressed === 'false'), 'Fixture covers both toggle states');
   assert.equal(new Set(styles.toggles.map(toggle => toggle.background + '|' + toggle.height)).size, 1, 'On and off chips share one surface ' + JSON.stringify(styles.toggles));
   for (const toggle of styles.toggles) assert.notEqual(toggle.color, accent, 'Toggle chips do not use the accent');
-  // An "on" switch fills its track with the project blue and an "off" track stays outlined; the thumb position and
-  // aria-pressed still carry the state, so colour is not the only cue.
+  // On tracks use the theme's active input option palette; off tracks are outlined.
   const tracks = await page.evaluate(() => ['#orchestrate-mode-button', '#work-isolation-button', '#auto-scroll-button'].map(selector => { const node = document.querySelector(selector); const rect = node.querySelector('.toggle-icon rect'), thumb = node.querySelector('.toggle-thumb');
     return { pressed: node.getAttribute('aria-pressed'), fill: getComputedStyle(rect).fill, thumbX: thumb.getBoundingClientRect().left - rect.getBoundingClientRect().left }; }));
-  for (const track of tracks) assert.equal(track.fill === accent, track.pressed === 'true', 'Only an on switch is blue ' + JSON.stringify(tracks));
+  const optionColor = await page.evaluate(() => { const probe = document.createElement('i'); probe.style.color = 'var(--af-primary-background)'; document.body.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; });
+  for (const track of tracks.filter(track => track.pressed === 'true')) assert.equal(track.fill, optionColor, 'Selected settings share the theme primary action colour');
   const on = tracks.find(track => track.pressed === 'true'), off = tracks.find(track => track.pressed === 'false');
+  assert.notEqual(on.fill, off.fill, 'On and off tracks remain distinguishable');
   assert.ok(on.thumbX > off.thumbX, 'The thumb position differs between on and off');
   await page.locator('#pending-queue-toggle').click();
   const list = await page.locator('#pending-message-queue').boundingBox(), toggle = await page.locator('#pending-queue-toggle').boundingBox(), composer = await page.locator('.composer').boundingBox();
@@ -350,6 +360,6 @@ async function checkComposerStatusLine(page) {
   for (const width of [795, 360, 320]) { await page.setViewportSize({ width, height: 700 }); await aligned(2, width); }
   await page.setViewportSize({ width: 795, height: 700 });
   if (process.env.AF_RENDERING_ARTIFACT_DIR) await page.locator('.composer-region').screenshot({ path: require('node:path').join(process.env.AF_RENDERING_ARTIFACT_DIR, 'composer-status-line-795.png') });
-  console.log('Composer status line: one line, shared edges, neutral text, blue on-switch tracks, shared toggles and icon buttons passed.');
+  console.log('Composer status line: shared edges, themed settings, shared toggles and icon buttons passed.');
 }
 module.exports = { checkComposerRendering, checkPendingQueueHeader, checkComposerStatusLine };

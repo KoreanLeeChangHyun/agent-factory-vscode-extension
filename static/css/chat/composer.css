@@ -1,12 +1,11 @@
 .composer-actions [hidden] {
-  display: none;
-}
+  display: none; }
 
 :root {
   /* Shared outer frame for the composer and the task status panel above it. */
-  --af-composer-border: 1px solid color-mix(in srgb, var(--vscode-panel-border, var(--vscode-input-border, #454545)) 84%, var(--vscode-foreground) 6%);
+  --af-composer-border: 1px solid var(--af-input-border);
   --af-composer-radius: 2px;
-  --af-composer-background: color-mix(in srgb, var(--vscode-editorWidget-background) 32%, var(--af-chat-background));
+  --af-composer-background: var(--af-input-background);
   --af-composer-padding: 14px;
   /* Where the prompt text starts: border, composer padding and the textarea's own 4px. Status text uses the same edges. */
   --af-composer-content-inset: calc(1px + var(--af-composer-padding) + 4px);
@@ -22,14 +21,12 @@
   --af-toggle-ink-inset: 1px;
   /* The queue chevron path ends at x=12 of 16 plus a 0.75 round cap, so its ink stops this far inside the svg box. */
   --af-queue-chevron-size: 14px;
-  --af-queue-chevron-inset: calc(var(--af-queue-chevron-size) * 3.25 / 16);
-}
+  --af-queue-chevron-inset: calc(var(--af-queue-chevron-size) * 3.25 / 16); }
 
 .composer-region {
   z-index: 2;
   padding: 10px 12px 12px;
-  background: var(--af-chat-background);
-}
+  background: var(--af-chat-background); }
 
 .attachment-list {
   display: flex;
@@ -37,13 +34,10 @@
   min-height: 0;
   margin: 0 0 10px;
   gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
+  overflow-x: auto; }
 
 .attachment-list:empty {
-  display: none;
-}
+  display: none; }
 
 .attachment-chip {
   position: relative;
@@ -55,8 +49,7 @@
   padding: 5px 7px 5px 9px;
   border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
   border-radius: 8px;
-  background: var(--vscode-editorWidget-background);
-}
+  background: var(--vscode-editorWidget-background); }
 
 .attachment-image {
   display: block;
@@ -65,19 +58,16 @@
   padding: 0;
   overflow: hidden;
   border-radius: 12px;
-  background: var(--vscode-editorWidget-background);
-}
+  background: var(--vscode-editorWidget-background); }
 
 .attachment-preview {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-}
+  object-fit: cover; }
 
 .attachment-preview[role="button"] {
-  cursor: pointer;
-}
+  cursor: pointer; }
 
 .attachment-image .attachment-chip-name {
   position: absolute;
@@ -87,8 +77,7 @@
   padding: 16px 8px 7px;
   color: #fff;
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.72));
-  font-size: 11px;
-}
+  font-size: 11px; }
 
 .attachment-image .attachment-remove {
   position: absolute;
@@ -96,13 +85,11 @@
   right: 6px;
   color: #fff;
   background: rgba(0, 0, 0, 0.62);
-  line-height: 18px;
-}
+  line-height: 18px; }
 
 .attachment-image .attachment-remove:hover {
   color: #fff;
-  background: rgba(0, 0, 0, 0.82);
-}
+  background: rgba(0, 0, 0, 0.82); }
 
 .attachment-image.is-loading::after {
   content: "";
@@ -114,27 +101,19 @@
   margin: -12px 0 0 -12px;
   border: 2px solid rgba(255, 255, 255, 0.45);
   border-top-color: #fff;
-  border-radius: 50%;
-  animation: attachment-spin 0.8s linear infinite;
-}
+  border-radius: 50%; }
 
 .attachment-image.preview-failed .attachment-chip-name {
   top: 0;
   display: flex;
   align-items: center;
   background: transparent;
-  color: var(--vscode-foreground);
-}
-
-@keyframes attachment-spin {
-  to { transform: rotate(360deg); }
-}
+  color: var(--af-foreground); }
 
 .attachment-chip-name {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
+  white-space: nowrap; }
 
 .attachment-remove {
   width: 19px;
@@ -142,39 +121,33 @@
   padding: 0;
   border: 0;
   border-radius: 4px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--af-muted);
   background: transparent;
-  cursor: pointer;
-}
+  cursor: pointer; }
 
 .attachment-remove:hover {
-  color: var(--vscode-foreground);
-  background: var(--vscode-toolbar-hoverBackground);
-}
+  color: var(--af-foreground);
+  background: var(--af-hover-background); }
 
 .composer {
   position: relative;
   width: 100%;
   margin: 0 auto;
-  /* The toolbar's bottom edge keeps the same visible inset as the text's left edge and the send circle's right edge. */
-  padding: var(--af-composer-padding) var(--af-composer-padding) calc(var(--af-composer-content-inset) - 1px);
+  /* Keep the toolbar's vertical breathing room independent of the text's horizontal inset. */
+  padding: var(--af-composer-padding) var(--af-composer-padding) 8px;
   border: var(--af-composer-border);
   border-radius: var(--af-composer-radius);
-  background: var(--af-composer-background);
-  box-shadow:
-    0 12px 32px color-mix(in srgb, #000 22%, transparent),
-    inset 0 1px 0 color-mix(in srgb, white 4%, transparent);
-  transition: border-color 140ms ease;
-}
+  background: var(--af-composer-background); }
 
-/* Focus uses the project blue accent (as before 6fb18a8, without the glow ring). */
-.composer:focus-within {
-  border-color: color-mix(in srgb, var(--af-color-accent) 78%, var(--vscode-panel-border, var(--vscode-input-border, #454545)));
+/* The prompt shares the composer's frame. Toolbar buttons keep their own focus rings.
+   Browsers without :has retain the native/shared input focus indicator. */
+@supports selector(:has(*)) {
+  .composer:has(#prompt:focus) { border-color: var(--af-focus-color); }
+  #prompt { --af-focus-ring: none; }
 }
 
 .utility-list-menu[hidden] {
-  display: none;
-}
+  display: none; }
 
 #prompt {
   display: block;
@@ -185,23 +158,22 @@
   overflow-y: auto;
   padding: 1px 4px 12px;
   border: 0;
+  border-radius: 0;
   outline: 0;
-  color: var(--vscode-input-foreground);
+  color: var(--af-input-foreground);
   background: transparent;
   line-height: 1.55;
-  caret-color: var(--af-color-accent);
-}
+  caret-color: currentColor; }
 
 #prompt::placeholder {
-  color: var(--vscode-input-placeholderForeground);
-}
+  color: var(--af-input-placeholder);
+  opacity: 1; }
 
 .composer-actions,
 .composer-actions-start,
 .composer-actions-end {
   display: flex;
-  align-items: center;
-}
+  align-items: center; }
 
 .composer-actions {
   position: relative;
@@ -210,27 +182,23 @@
   margin: 0 -2px;
   padding-top: 8px;
   justify-content: space-between;
-  border-top: 1px solid color-mix(in srgb, var(--vscode-panel-border, var(--vscode-input-border, #454545)) 48%, transparent);
-}
+  border-top: 1px solid var(--af-input-border); }
 
 .composer-actions-start,
 .composer-actions-end {
-  gap: 4px;
-}
+  gap: 4px; }
 
 /* Account for the toolbar overhang instead of relying on the browser's button padding. */
 #model-button {
   padding-inline-start: calc(var(--af-composer-controls-start) - var(--af-composer-toolbar-edge));
   /* Ends like a switch chip: chip padding minus the chevron's blank plus the switch track's 1px blank. */
-  padding-inline-end: calc(6px - var(--af-chevron-ink-inset) + var(--af-toggle-ink-inset));
-}
+  padding-inline-end: calc(6px - var(--af-chevron-ink-inset) + var(--af-toggle-ink-inset)); }
 /* The send group's visible edge sits on the shared right inset rather than the toolbar box edge. */
 .composer-actions > .composer-actions-end { padding-inline-end: calc(var(--af-composer-controls-end) - var(--af-composer-toolbar-edge)); }
 
 .composer-actions-start {
   min-width: 0;
-  flex-wrap: wrap;
-}
+  flex-wrap: wrap; }
 
 /* The send controls keep their size; narrow toolbars wrap the start group instead of pushing send out. */
 .composer-actions > .composer-actions-end { flex: 0 0 auto; }
@@ -239,15 +207,13 @@
 .composer-actions-start > .setting-control,
 .composer-actions-start > .utility-picker {
   display: flex;
-  align-items: center;
-}
+  align-items: center; }
 .composer-actions-start > .session-picker { display: contents; }
 .composer-actions-start :is(.icon-button, .utility-button, .setting-button, .mode-button) {
   height: 30px;
   flex-shrink: 0;
   line-height: 16px;
-  white-space: nowrap;
-}
+  white-space: nowrap; }
 .composer-actions-start :is(.icon-button, .utility-button) { width: 30px; }
 .composer-actions-start .toggle-control > span { line-height: 16px; }
 .composer-actions-start .toggle-icon { flex-shrink: 0; }
@@ -262,49 +228,39 @@
   place-items: center;
   border: 0;
   border-radius: 50%;
-  cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease, transform 120ms ease;
-}
+  cursor: pointer; }
 
 .send-button svg[hidden] {
-  display: none;
-}
+  display: none; }
 
 .icon-button {
-  color: var(--vscode-descriptionForeground);
+  color: var(--af-muted);
   background: transparent;
-  font-size: 20px;
-}
+  font-size: 20px; }
 
-/* Send is the only filled action and keeps the project blue accent (as before 6fb18a8); stop and disabled use the shared
-   neutral icon surface below, so an unavailable send never reads as ready. */
+/* Only an available send uses the shared primary action colour. */
 .composer-actions .send-button:enabled:not(.is-running) {
-  color: #ffffff;
-  background: var(--af-color-accent);
-}
+  color: var(--af-primary-foreground);
+  background: var(--af-primary-background); }
 
 .composer-actions .send-button:enabled:not(.is-running):hover {
-  color: #ffffff;
-  background: var(--af-color-accent-hover);
-}
+  color: var(--af-primary-foreground);
+  background: var(--af-primary-hover); }
 
 .setting-button,
 .mode-button {
   height: 28px;
   border: 0;
   border-radius: 8px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--af-muted);
   background: transparent;
   font-size: 12px;
-  cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
-}
+  cursor: pointer; }
 
 .setting-menu[hidden] {
-  display: none;
-}
+  display: none; }
 
-/* Shared icon button for composer actions (clear, questions, submit menu, stop): one size, one neutral surface. */
+/* Keep the reference layout's circular icon actions and paired secondary theme colours. */
 .composer-actions :is(button, summary).circular-action {
   display: grid;
   place-items: center;
@@ -316,57 +272,46 @@
   flex: 0 0 30px;
   border: 0;
   border-radius: 50%;
-  color: var(--vscode-descriptionForeground);
-  background: color-mix(in srgb, currentColor 10%, transparent);
-}
+  color: var(--af-button-foreground);
+  background: var(--af-button-background); }
+
+.composer-actions-start :is(.setting-button, .mode-button) {
+  color: var(--af-muted);
+  border-radius: var(--af-control-radius); }
 
 .composer-actions button.circular-action:enabled:hover,
 .composer-actions button.circular-action[aria-expanded="true"],
 .composer-actions summary.circular-action:hover,
 .composer-actions details[open] > summary.circular-action {
-  color: var(--vscode-foreground);
-  background: var(--vscode-toolbar-hoverBackground, #ffffff18);
-}
+  color: var(--af-foreground);
+  background: var(--af-hover-background); }
 
 .composer-actions button.circular-action:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
+  opacity: var(--af-disabled-opacity);
+  cursor: default; }
 
 .setting-button:hover,
 .mode-button:hover {
-  color: var(--vscode-foreground);
-  background: var(--vscode-toolbar-hoverBackground);
-}
+  color: var(--af-foreground);
+  background: var(--af-hover-background); }
 
 .mode-button {
   display: grid;
   width: 28px;
   min-width: 28px;
   padding: 0;
-  place-items: center;
-}
+  place-items: center; }
 
-.mode-button svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2;
-}
+.mode-button svg {width: 15px;height: 15px; }
 
 /* Toggle chips keep one shape in both states; the switch (thumb position, filled track) and aria-pressed carry the state. */
-.mode-button.toggle-control[aria-pressed="true"] { color: var(--vscode-foreground); }
-.mode-button.toggle-control .toggle-icon rect { fill: none; stroke: currentColor; }
+.mode-button.toggle-control[aria-pressed="true"] { color: var(--af-input-foreground); }
 .mode-button.toggle-control .toggle-thumb { fill: currentColor; }
-/* An "on" switch fills its track with the project blue; "off" stays an outlined neutral track, and the thumb position and
-   aria-pressed still carry the state without colour. */
-.mode-button.toggle-control[aria-pressed="true"] .toggle-icon rect { fill: var(--af-color-accent); stroke: var(--af-color-accent); }
-.mode-button.toggle-control[aria-pressed="true"] .toggle-thumb { fill: #ffffff; }
-.composer-actions :is(.mode-button, .setting-button, button.circular-action):focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--af-color-accent)); outline-offset: 1px; }
-.mode-button.toggle-control:disabled { opacity: 0.5; cursor: default; }
+/* Selected switches share the send action's theme palette and paired foreground. */
+.mode-button.toggle-control[aria-pressed="true"] .toggle-icon rect { fill: var(--af-option-active-background); stroke: var(--af-option-active-border); }
+.mode-button.toggle-control[aria-pressed="true"] .toggle-thumb { fill: var(--af-option-active-foreground); }
+.composer-actions :is(.mode-button, .setting-button, button.circular-action):focus-visible {--af-focus-offset: 1px; }
+.mode-button.toggle-control:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
 
 .drop-overlay {
   position: absolute;
@@ -378,19 +323,16 @@
   border-radius: inherit;
   padding: 12px;
   text-align: center;
-  color: var(--vscode-foreground);
+  color: var(--af-foreground);
   background: color-mix(in srgb, var(--vscode-editor-background) 88%, transparent);
-  pointer-events: none;
-}
+  pointer-events: none; }
 
 .drop-overlay[hidden] {
-  display: none;
-}
+  display: none; }
 
 @media (max-width: 560px) {
   .composer-region {
-    padding-inline: 8px;
-  }
+    padding-inline: 8px; }
 }
 
 /* Keep the queue trigger on the progress line; expanded contents stay in flow. */
@@ -399,14 +341,12 @@
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 0 8px;
-  margin: 0;
-}
+  margin: 0; }
 
 /* Feedback and queue controls must not resize the task overview above them. */
 .composer-status-row > .run-status {
   flex: 0 0 100%;
-  max-width: 100%;
-}
+  max-width: 100%; }
 
 .pending-queue-toggle {
   display: flex;
@@ -421,31 +361,21 @@
   /* The chevron's drawn edge ends where the send button ends. */
   padding: 0 calc(var(--af-composer-controls-end) - var(--af-queue-chevron-inset)) 0 4px;
   border: 0;
-  color: var(--vscode-descriptionForeground);
+  color: var(--af-muted);
   background: transparent;
   font-size: 12px;
   line-height: 16px;
   white-space: nowrap;
-  cursor: pointer;
-}
+  cursor: pointer; }
 .pending-queue-toggle[hidden] { display: none; }
 /* The queue header spans the composer's outer border: status dot on the left border, the chevron's ink on the right.
    Tied to the visible queue control, so sending/queued/running states share one position while messages wait. */
-.composer-topline:has(> .pending-queue-toggle:not([hidden])) > .agent-progress-dock { padding-inline-start: 0; }
 .composer-topline > .pending-queue-toggle { padding-inline-end: 0; margin-inline-end: calc(0px - var(--af-queue-chevron-inset)); }
 #pending-queue-label { min-width: 0; overflow-wrap: anywhere; }
-.pending-queue-toggle svg {
-  width: var(--af-queue-chevron-size);
-  height: var(--af-queue-chevron-size);
-  flex: 0 0 auto;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.5;
-}
+.pending-queue-toggle svg {width: var(--af-queue-chevron-size);height: var(--af-queue-chevron-size);
+  flex: 0 0 auto; }
 .pending-queue-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-.pending-queue-toggle:hover, .pending-queue-toggle[aria-expanded="true"] { color: var(--vscode-foreground); }
+.pending-queue-toggle:hover, .pending-queue-toggle[aria-expanded="true"] { color: var(--af-foreground); }
 
 #pending-message-queue {
   flex: 0 0 100%;
@@ -456,31 +386,31 @@
   padding: 8px calc(var(--af-composer-content-inset) - 1px);
   border: 1px solid var(--vscode-widget-border);
   border-radius: 6px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--af-muted);
   background: var(--vscode-editor-background);
-  font-size: 12px;
-}
+  font-size: 12px; }
 
 #pending-message-queue p { white-space: pre-wrap; overflow-wrap: anywhere; }
 #pending-message-queue .pending-queue-description { margin-top: 0; }
+#pending-message-queue .pending-queue-item { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; overflow-wrap: anywhere; }
+#pending-message-queue .pending-request-feedback { margin-inline-start: auto; flex-shrink: 0; font-size: 11px; }
 #pending-message-queue button {
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
   margin: 4px 8px 4px 0;
   padding: 4px 8px;
-  color: var(--vscode-button-secondaryForeground);
-  background: var(--vscode-button-secondaryBackground);
+  color: var(--af-button-foreground);
+  background: var(--af-button-background);
   border: 0;
-  border-radius: 4px;
-}
+  border-radius: 4px; }
 #pending-message-queue button:focus-visible,
-.pending-queue-toggle:focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--af-color-accent)); outline-offset: -1px; }
-#pending-message-queue button:disabled { opacity: 0.5; }
+.pending-queue-toggle:focus-visible {--af-focus-offset: -1px; }
+#pending-message-queue button:disabled { opacity: var(--af-disabled-opacity); }
 
-.submission-chevron { fill: none; stroke: currentColor; stroke-width: 1.7; width: 14px; height: 14px; vertical-align: middle; }
+.submission-chevron {width: var(--af-icon-size-small);height: var(--af-icon-size-small); vertical-align: middle; }
 
-.submit-icon { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.submit-icon {width: var(--af-icon-size);height: var(--af-icon-size); flex: 0 0 auto; }
 
 .submit-control, .toggle-control { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; padding: 0 6px; }
 
@@ -489,7 +419,7 @@
 .toggle-control[aria-pressed="true"] { box-shadow: none; }
 
 .submission-menu { right: 0; left: auto; width: min(340px, calc(100vw - 32px)); max-height: min(65vh, 520px); overflow-y: auto; }
-.submission-heading { padding: 8px 10px 3px; color: var(--vscode-descriptionForeground); font-size: 11px; font-weight: 600; }
+.submission-heading { padding: 8px 10px 3px; color: var(--af-muted); font-size: 11px; font-weight: 600; }
 .input-feedback {
   flex: 1 1 100%;
   min-width: 0;
@@ -498,64 +428,61 @@
   font-size: 12px;
   line-height: 1.4;
   overflow-wrap: anywhere;
-  color: var(--vscode-foreground);
-}
+  color: var(--af-foreground); }
 .input-feedback[hidden] { display: none; }
 
 .composer-actions-start .question-picker { margin-inline: 0; }
 
 .toggle-control .scroll-state-icon {
   /* Same visible gap after the switch as between label and switch (5px gap + the track's 1px blank). */
-  margin-inline-start: calc(var(--af-toggle-ink-inset) - var(--af-scroll-state-ink-inset));
-  width: 16px;
-  height: 16px;
+  margin-inline-start: calc(var(--af-toggle-ink-inset) - var(--af-scroll-state-ink-inset));width: var(--af-icon-size);height: var(--af-icon-size);
   flex: 0 0 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  color: var(--vscode-descriptionForeground);
-}
-.toggle-control .scroll-state-icon[data-state="following"] { color: var(--af-color-accent); }
+  color: var(--af-muted); }
+.toggle-control .scroll-state-icon[data-state="following"] { color: var(--af-option-active-border); }
 .toggle-control .scroll-state-icon[hidden] { display: none; }
+
+@media (forced-colors: active) {
+  #prompt::placeholder { color: CanvasText; }
+  .mode-button.toggle-control[aria-pressed="true"] .toggle-icon rect { fill: Highlight; stroke: Highlight; }
+  .mode-button.toggle-control[aria-pressed="true"] .toggle-thumb { fill: HighlightText; }
+}
 
 .task-history:not([open]) > .task-history-list { display: none; }
 
 /* Both decisions read as buttons of equal weight: the shared neutral outline, no status colour. */
-.task-flow-decision-action { justify-content: center; min-width: 64px; padding: 0 12px; border: 1px solid var(--vscode-button-border, var(--vscode-widget-border, #666)); color: var(--vscode-foreground); }
-.task-flow-decision-action:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 10%, transparent)); }
+.task-flow-decision-action { justify-content: center; min-width: 64px; padding: 0 12px; border: 1px solid var(--af-button-border); color: var(--af-foreground); }
+.task-flow-decision-action:hover:not(:disabled) { background: var(--af-hover-background); }
 
-#image-converter { box-sizing: border-box; width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 0; border: 1px solid var(--vscode-panel-border, #454545); border-radius: 12px; color: var(--vscode-foreground); background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); box-shadow: 0 16px 48px #0005; font-family: var(--vscode-font-family, sans-serif); }
+#image-converter { box-sizing: border-box; width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 0; border: 1px solid var(--vscode-panel-border, #454545); border-radius: 12px; color: var(--af-foreground); background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); box-shadow: 0 16px 48px #0005; font-family: var(--vscode-font-family, sans-serif); }
 #image-converter::backdrop { background: rgba(0, 0, 0, .6); }
 #image-converter header, #image-converter footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; }
 #image-converter header { padding-bottom: 12px; }
 #image-converter h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; }
 .image-converter-body { padding: 0 20px 20px; display: grid; gap: 18px; }
 .image-converter-source { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px; background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border, #454545); border-radius: 8px; }
-.image-converter-thumbnail { width: 40px; height: 40px; flex: 0 0 40px; display: grid; place-items: center; overflow: hidden; border-radius: 5px; background: var(--vscode-textCodeBlock-background, #8881); color: var(--vscode-descriptionForeground); font-size: 24px; }
+.image-converter-thumbnail { width: 40px; height: 40px; flex: 0 0 40px; display: grid; place-items: center; overflow: hidden; border-radius: 5px; background: var(--vscode-textCodeBlock-background, #8881); color: var(--af-muted); font-size: 24px; }
 #image-converter-preview { width: 100%; height: 100%; object-fit: contain; }
 .image-converter-file { min-width: 0; }
-.image-converter-caption { color: var(--vscode-descriptionForeground); font-size: 11px; }
+.image-converter-caption { color: var(--af-muted); font-size: 11px; }
 #image-converter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 4px 0 0; font-size: 12px; line-height: 1.5; }
 .image-converter-field label { font-size: 12px; font-weight: 500; }
 
-.image-converter-location { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--vscode-descriptionForeground); }
-.image-converter-location code { color: var(--vscode-foreground); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
-.image-converter-warning { border-left: 2px solid var(--vscode-panel-border, #454545); padding-left: 10px; font-size: 11px; line-height: 1.65; color: var(--vscode-descriptionForeground); }
-.image-converter-warning strong { font-weight: 500; color: var(--vscode-foreground); }
+.image-converter-location { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--af-muted); }
+.image-converter-location code { color: var(--af-foreground); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
+.image-converter-warning { border-left: 2px solid var(--vscode-panel-border, #454545); padding-left: 10px; font-size: 11px; line-height: 1.65; color: var(--af-muted); }
+.image-converter-warning strong { font-weight: 500; color: var(--af-foreground); }
 .image-converter-warning p { margin: 4px 0 0; }
 #image-converter-status { margin: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
 #image-converter-status:empty { display: none; }
 #image-converter-status[data-error="true"] { color: var(--vscode-errorForeground); }
 #image-converter footer { border-top: 1px solid var(--vscode-panel-border, #454545); flex-wrap: wrap; padding-block: 12px; }
-#image-converter button { border: 1px solid var(--vscode-panel-border, #454545); border-radius: 6px; min-height: 32px; padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); background: var(--vscode-button-secondaryBackground, #333); }
-#image-converter button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground, #444); }
-#image-converter button:disabled { opacity: .5; cursor: default; }
-#image-converter #image-converter-close { width: 28px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--vscode-descriptionForeground); font-size: 22px; line-height: 1; }
-#image-converter #image-converter-close:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, #8882); color: var(--vscode-foreground); }
-#image-converter #image-converter-submit { min-width: 80px; margin-left: auto; background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); border-color: transparent; }
-#image-converter #image-converter-submit:hover:not(:disabled) { background: var(--vscode-button-hoverBackground, #1177bb); }
+#image-converter button { border: 1px solid var(--vscode-panel-border, #454545); border-radius: 6px; min-height: 32px; padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; color: var(--af-button-foreground); background: var(--af-button-background); }
+#image-converter button:hover:not(:disabled) { background: var(--af-button-hover); }
+#image-converter button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
+#image-converter #image-converter-close { width: 28px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--af-muted); font-size: 22px; line-height: 1; }
+#image-converter #image-converter-close:hover:not(:disabled) { background: var(--af-hover-background); color: var(--af-foreground); }
+#image-converter #image-converter-submit { min-width: 80px; margin-left: auto; background: var(--af-primary-background); color: var(--af-primary-foreground); border-color: transparent; }
+#image-converter #image-converter-submit:hover:not(:disabled) { background: var(--af-primary-hover); }
 
 .composer-status-row > .sudo-panel { flex: 0 0 100%; width: 100%; min-width: 0; margin-bottom: 8px; }
 
@@ -587,25 +514,22 @@
 .deploy-controls .setting-option { width: 100%; }
 
 /* Grows from its content width, so a narrow panel wraps the queue controls to the next line instead of crushing the status text. */
-.agent-progress-dock { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; padding-inline-start: var(--af-composer-controls-start); }
+.agent-progress-dock { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; padding-inline-start: 0; }
 .agent-progress-dock:has(> #agent-progress[hidden]) { display: none; }
-/* The running dot's ripple ring is what reads as its edge; the ring's largest extent, not the dot box, starts on the shared edge. */
-@media (prefers-reduced-motion: no-preference) {
-  .agent-progress.is-progressing .run-status-pulse { margin-inline-start: calc(var(--run-status-pulse-size) * (var(--run-status-ring-scale) - 1) / 2); }
-}
+/* Align the visible dot itself; the decorative ripple must not add a left inset. */
+.agent-progress .run-status-pulse { margin-inline-start: 0; }
 /* Status text stays neutral; the accent marks only an observed running dot and a pending decision, errors use the error colour. */
-.agent-progress { --run-status-text-color: var(--vscode-descriptionForeground); --run-status-active-color: var(--af-color-accent); --run-status-scan-color: var(--vscode-foreground); color: var(--run-status-text-color); display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; font-size: 12px; line-height: 16px; }
+.agent-progress { --run-status-text-color: var(--af-muted); --run-status-active-color: var(--vscode-progressBar-background, var(--af-accent)); --run-status-scan-color: var(--af-foreground); color: var(--run-status-text-color); display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; font-size: 12px; line-height: 16px; }
 .agent-progress[hidden] { display: none; }
 .agent-progress .run-status-copy { align-items: baseline; }
 .agent-progress .run-status-meta { font-variant-numeric: tabular-nums; }
 .agent-progress .run-status-pulse { background: var(--run-status-text-color); }
-.agent-progress[data-feedback="decision"] { --run-status-text-color: var(--vscode-foreground); }
+.agent-progress[data-feedback="decision"] { --run-status-text-color: var(--af-foreground); }
 .agent-progress[data-feedback="decision"] .run-status-pulse { background: var(--af-color-accent); }
 .agent-progress:is([data-feedback="failed"], [data-feedback="rejected"]) { --run-status-text-color: var(--vscode-errorForeground, #f85149); }
 .agent-progress[data-feedback]:not([data-feedback=""]) .run-status-label {
   white-space: normal;
-  overflow-wrap: anywhere;
-}
+  overflow-wrap: anywhere; }
 .composer-status-column .run-status-toggle { margin-left: auto; }
 
 .composer-status-column .run-status { pointer-events: none; }
@@ -638,16 +562,16 @@
 .composer-status-column .run-status > .run-status-toggle { margin: 0; flex: 0 1 auto; max-width: calc(100% - 36px); }
 .composer-status-column .workflow-history { pointer-events: auto; }
 .workflow-history { position: relative; flex: 0 0 auto; display: flex; align-items: center; }
-.workflow-history::before, .workflow-history-items > details + details::before { content: ""; width: 1px; height: 12px; background: var(--vscode-descriptionForeground); opacity: .3; margin-inline: 6px; flex-shrink: 0; }
+.workflow-history::before, .workflow-history-items > details + details::before { content: ""; width: 1px; height: 12px; background: var(--af-muted); opacity: .3; margin-inline: 6px; flex-shrink: 0; }
 .workflow-history-items { display: flex; align-items: center; }
 .workflow-history-items > .task-history { display: flex; align-items: center; border: 0; margin: 0; padding: 0; }
-.history-action { display: flex; align-items: center; cursor: pointer; min-height: 24px; padding: 3px 4px; border: 0; border-radius: 0; background: transparent; color: var(--vscode-foreground); font: inherit; white-space: nowrap; list-style: none; }
+.history-action { display: flex; align-items: center; cursor: pointer; min-height: 24px; padding: 3px 4px; border: 0; border-radius: 0; background: transparent; color: var(--af-foreground); font: inherit; white-space: nowrap; list-style: none; }
 .history-action:hover { color: var(--af-color-accent); }
-.history-action:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.history-action:focus-visible {--af-focus-offset: -1px; }
 .workflow-history .history-overflow { display: none; }
 .workflow-history.is-compact .history-overflow { display: flex; }
 .workflow-history.is-compact .workflow-history-items { display: none; }
-.workflow-history.is-compact.is-open .workflow-history-items { display: flex; position: absolute; right: 0; top: 100%; z-index: 100; flex-direction: column; align-items: stretch; padding: 4px; background: var(--vscode-menu-background, var(--af-chat-background)); border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border)); }
+.workflow-history.is-compact.is-open .workflow-history-items { display: flex; position: absolute; right: 0; top: 100%; z-index: 100; flex-direction: column; align-items: stretch; padding: 4px; background: var(--af-menu-background); border: 1px solid var(--af-menu-border); }
 .workflow-history.is-compact .workflow-history-items > details + details::before { display: none; }
 .workflow-history .task-history-list.is-flyout { pointer-events: auto; }
 .chat-shell:has(~ .companion-layer .companion-dock:not([hidden])[data-moved="false"]) .workflow-history { margin-right: 80px; }
@@ -686,11 +610,9 @@
   border-radius: inherit;
   overflow: hidden;
   pointer-events: none;
-  color: color-mix(in srgb, var(--vscode-foreground) 82%, #a9baff);
+  color: var(--af-muted);
   opacity: .8;
-  transition: opacity .35s ease;
-  mask-image: linear-gradient(180deg, #000, #000 50%, transparent 92%);
-}
+  mask-image: linear-gradient(180deg, #000, #000 50%, transparent 92%); }
 .is-astra .astra-stars { display: block; }
 .prompt-surface:has(#prompt:not(:placeholder-shown)) .astra-stars { opacity: .12; }
 .astra-stars::before {
@@ -706,90 +628,66 @@
     radial-gradient(circle at 66% 35%, currentColor 0 .5px, transparent 1px),
     radial-gradient(circle at 79% 56%, currentColor 0 .4px, transparent 1px),
     radial-gradient(circle at 92% 42%, currentColor 0 .5px, transparent 1px);
-  opacity: .24;
-}
+  opacity: .24; }
 .astra-stars::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse at 67% 28%, #718fff0a, transparent 58%);
-}
+  background: radial-gradient(ellipse at 67% 28%, color-mix(in srgb, currentColor 4%, transparent), transparent 58%); }
 .astra-star {
   position: absolute;
   width: 1px;
   height: 1px;
   border-radius: 50%;
   background: currentColor;
-  opacity: .38;
-}
+  opacity: .38; }
 .astra-star:nth-child(4n + 1) {
   opacity: .55;
-  box-shadow: 0 0 2px color-mix(in srgb, currentColor 15%, transparent);
-  animation: astra-glint 4.6s ease-in-out infinite;
-}
-.astra-star:nth-child(1) { left: 4%; top: 57%; width: 1px; height: 1px; animation-duration: 4.6s; animation-delay: -1.7s; }
+  box-shadow: 0 0 2px color-mix(in srgb, currentColor 15%, transparent); }
+.astra-star:nth-child(1) { left: 4%; top: 57%; width: 1px; height: 1px; }
 .astra-star:nth-child(2) { left: 12%; top: 37%; width: 1.2px; height: 1.2px; }
 .astra-star:nth-child(3) { left: 18%; top: 68%; width: 0.8px; height: 0.8px; }
 .astra-star:nth-child(4) { left: 25%; top: 18%; width: 1px; height: 1px; }
-.astra-star:nth-child(5) { left: 29%; top: 49%; width: 1.4px; height: 1.4px; animation-duration: 5.7s; animation-delay: -8.5s; }
+.astra-star:nth-child(5) { left: 29%; top: 49%; width: 1.4px; height: 1.4px; }
 .astra-star:nth-child(6) { left: 34%; top: 74%; width: 0.8px; height: 0.8px; }
 .astra-star:nth-child(7) { left: 39%; top: 32%; width: 1px; height: 1px; }
 .astra-star:nth-child(8) { left: 44%; top: 58%; width: 0.7px; height: 0.7px; }
-.astra-star:nth-child(9) { left: 49%; top: 12%; width: 1.6px; height: 1.6px; animation-duration: 3.8s; animation-delay: -6.3s; }
+.astra-star:nth-child(9) { left: 49%; top: 12%; width: 1.6px; height: 1.6px; }
 .astra-star:nth-child(10) { left: 52%; top: 43%; width: 1px; height: 1px; }
 .astra-star:nth-child(11) { left: 57%; top: 70%; width: 0.8px; height: 0.8px; }
 .astra-star:nth-child(12) { left: 61%; top: 25%; width: 1.2px; height: 1.2px; }
-.astra-star:nth-child(13) { left: 65%; top: 52%; width: 0.7px; height: 0.7px; animation-duration: 6.1s; animation-delay: -4.1s; }
+.astra-star:nth-child(13) { left: 65%; top: 52%; width: 0.7px; height: 0.7px; }
 .astra-star:nth-child(14) { left: 68%; top: 9%; width: 0.8px; height: 0.8px; }
 .astra-star:nth-child(15) { left: 73%; top: 38%; width: 1.7px; height: 1.7px; }
 .astra-star:nth-child(16) { left: 77%; top: 66%; width: 1px; height: 1px; }
-.astra-star:nth-child(17) { left: 81%; top: 19%; width: 0.8px; height: 0.8px; animation-duration: 4.3s; animation-delay: -1.9s; }
+.astra-star:nth-child(17) { left: 81%; top: 19%; width: 0.8px; height: 0.8px; }
 .astra-star:nth-child(18) { left: 85%; top: 49%; width: 1.3px; height: 1.3px; }
 .astra-star:nth-child(19) { left: 89%; top: 29%; width: 0.7px; height: 0.7px; }
 .astra-star:nth-child(20) { left: 94%; top: 61%; width: 1.1px; height: 1.1px; }
-.astra-star:nth-child(21) { left: 97%; top: 13%; width: 1px; height: 1px; animation-duration: 5.2s; animation-delay: -8.7s; }
+.astra-star:nth-child(21) { left: 97%; top: 13%; width: 1px; height: 1px; }
 .astra-star:nth-child(22) { left: 22%; top: 59%; width: 0.7px; height: 0.7px; }
 .astra-star:nth-child(23) { left: 46%; top: 79%; width: 0.8px; height: 0.8px; }
 .astra-star:nth-child(24) { left: 70%; top: 76%; width: 0.7px; height: 0.7px; }
-.astra-star:nth-child(15) { animation: astra-glint 5.4s ease-in-out -2.8s infinite; }
-@keyframes astra-glint {
-  0%, 65%, 100% {
-    opacity: .28;
-    box-shadow: 0 0 2px transparent;
-  }
-  30% {
-    opacity: .75;
-    box-shadow: 0 0 3px color-mix(in srgb, currentColor 25%, transparent);
-  }
-  45% {
-    opacity: .45;
-    box-shadow: 0 0 2px color-mix(in srgb, currentColor 15%, transparent);
-  }
-}
 @media (max-width: 480px) {
   .astra-star:nth-child(3n) { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .astra-star { animation: none !important; }
-  .astra-stars { transition: none; }
 }
 @media (forced-colors: active) {
   .is-astra .astra-stars { display: none; }
 }
 
 /* Prompt shortcuts open above the composer; the composer's own size and controls do not move. */
-.prompt-shortcut-menu { position: absolute; z-index: 12; left: -1px; right: -1px; bottom: calc(100% + 6px); display: grid; gap: 6px; max-height: min(50vh, 420px); overflow-y: auto; padding: 8px; border: var(--af-composer-border); border-radius: 7px; color: var(--vscode-menu-foreground, var(--vscode-foreground)); background: var(--vscode-menu-background, var(--vscode-editorWidget-background)); box-shadow: 0 4px 14px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3)); }
+.prompt-shortcut-menu { position: absolute; z-index: 12; left: -1px; right: -1px; bottom: calc(100% + 6px); display: grid; gap: 6px; max-height: min(50vh, 420px); overflow-y: auto; padding: 8px; border: var(--af-composer-border); border-radius: 7px; color: var(--af-menu-foreground); background: var(--af-menu-background); box-shadow: 0 4px 14px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3)); }
 .prompt-shortcut-menu[hidden] { display: none; }
 .prompt-shortcut-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .prompt-shortcut-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .prompt-shortcut-option { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
-.prompt-shortcut-option[aria-selected="true"] { color: var(--vscode-list-activeSelectionForeground, inherit); background: var(--vscode-list-activeSelectionBackground, color-mix(in srgb, currentColor 14%, transparent)); box-shadow: inset 2px 0 0 var(--vscode-focusBorder, var(--af-color-accent)); }
+.prompt-shortcut-option[aria-selected="true"] { color: var(--af-selected-foreground); background: var(--af-selected-background); box-shadow: inset 2px 0 0 var(--vscode-focusBorder, var(--af-color-accent)); }
 .prompt-shortcut-choose { display: flex; flex: 1 1 auto; min-width: 0; gap: 8px; align-items: baseline; }
 .prompt-shortcut-choose strong { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.prompt-shortcut-preview { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); }
-.prompt-shortcut-empty, .prompt-shortcut-status { margin: 0; padding: 4px 6px; color: var(--vscode-descriptionForeground); }
-.prompt-shortcut-menu button { flex: 0 0 auto; padding: 2px 8px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px; color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); background: var(--vscode-button-secondaryBackground, transparent); cursor: pointer; }
-.prompt-shortcut-menu button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.prompt-shortcut-preview { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); }
+.prompt-shortcut-empty, .prompt-shortcut-status { margin: 0; padding: 4px 6px; color: var(--af-muted); }
+.prompt-shortcut-menu button { flex: 0 0 auto; padding: 2px 8px; border: 1px solid var(--af-button-border); border-radius: 4px; color: var(--af-button-foreground); background: var(--af-button-background); cursor: pointer; }
+.prompt-shortcut-menu button:focus-visible {--af-focus-offset: 1px; }
 .prompt-shortcut-editor { display: grid; gap: 8px; }
 .prompt-shortcut-editor label { display: grid; gap: 4px; }
 .prompt-shortcut-editor input, .prompt-shortcut-editor textarea { width: 100%; box-sizing: border-box; padding: 4px 6px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); font: inherit; }
@@ -799,14 +697,13 @@
 .prompt-shortcut-error[hidden] { display: none; }
 
 /* While a request runs: whether the next message continues it (waits) or is answered now by another session. */
-.continue-current-toggle { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; min-height: 24px; margin: 0 0 0 auto; padding: 0 4px; border: 0; color: var(--vscode-descriptionForeground); background: transparent; font-size: 12px; line-height: 16px; white-space: nowrap; cursor: pointer; }
+.continue-current-toggle { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; min-height: 24px; margin: 0 0 0 auto; padding: 0 4px; border: 0; color: var(--af-muted); background: transparent; font-size: 12px; line-height: 16px; white-space: nowrap; cursor: pointer; }
 .continue-current-toggle[hidden] { display: none; }
 /* The gap sits on the switch, so the queued count keeps its auto margin and stays on the right border when it wraps alone. */
 .continue-current-toggle:has(+ .pending-queue-toggle:not([hidden])) { margin-inline-end: 8px; }
 .continue-current-toggle .toggle-icon { width: 24px; height: 15px; }
-.continue-current-toggle .toggle-icon rect { fill: none; stroke: currentColor; }
 .continue-current-toggle .toggle-thumb { fill: currentColor; }
-.continue-current-toggle[aria-pressed="true"] { color: var(--vscode-foreground); }
-.continue-current-toggle[aria-pressed="true"] .toggle-icon rect { fill: var(--af-color-accent); stroke: var(--af-color-accent); }
-.continue-current-toggle[aria-pressed="true"] .toggle-thumb { fill: #ffffff; transform: translateX(10px); }
-.continue-current-toggle:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.continue-current-toggle[aria-pressed="true"] { color: var(--af-foreground); }
+.continue-current-toggle[aria-pressed="true"] .toggle-icon rect { fill: var(--af-option-active-background); stroke: var(--af-option-active-border); }
+.continue-current-toggle[aria-pressed="true"] .toggle-thumb { fill: var(--af-option-active-foreground); transform: translateX(10px); }
+.continue-current-toggle:focus-visible {--af-focus-offset: 1px; }

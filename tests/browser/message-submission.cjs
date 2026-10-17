@@ -63,10 +63,14 @@ async function checkMessageLayout(page) {
   await page.evaluate(text => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ timeline: [
     { type: 'user', id: 'layout-short', text: '이미지 아이콘을 확인해 주세요.' },
     { type: 'user', id: 'layout-long', text, submission: { taskMode: 'work-verification', guidance: text } },
+    { type: 'assistant', id: 'layout-commentary', phase: 'commentary', text: '확인 중입니다.' },
     { type: 'assistant', id: 'layout-answer', phase: 'final', text: '확인 결과입니다.\n\n- Work 실행: `run-example`\n- 최종 판정: pass' }
   ] })), text);
   await page.reload();
   await page.locator('[data-id="layout-long"]').waitFor({ state: 'attached' });
+  assert.equal(await page.locator('.message-assistant > .transcript-marker').count(), 0, 'Answers and progress messages have no decorative transcript dot');
+  assert.equal(await page.locator('[data-id="layout-short"] > .transcript-marker .submission-chevron').count(), 1, 'The user message chevron remains');
+  assert.equal(await page.locator('[data-id="layout-answer"] li').count(), 2, 'Markdown list items remain intact');
   for (const width of [795, 360]) {
     await page.setViewportSize({ width, height: 420 });
     {

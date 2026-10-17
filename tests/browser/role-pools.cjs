@@ -14,7 +14,7 @@ async function checkRolePools(page) {
   try { configured = JSON.parse(execFileSync('python3', ['-c', `import sys,json
 from pathlib import Path
 from storage import paths
-from tasks import domains
+from conductor import domains
 r=Path(paths.resolve(sys.argv[1],create=True)['runtimeRoot'])
 d=domains.create(r,'Engineering','human','browser fixture')['domainId']
 s=domains.subdomain(r,d,'Runtime','human','browser fixture',write_scope=[])['subdomain']['id']

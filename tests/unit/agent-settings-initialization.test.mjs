@@ -115,7 +115,7 @@ test('deleting an in-use custom set clears every project reference and preserves
     restarted.vscode.workspace.workspaceFolders=[{uri:{fsPath:project}}];
     await restarted.store.initializeAgentDefaults(restarted.global,providers,restarted.workspace,()=>{throw Error('must not reselect');});
     assert.equal(snapshot(restarted).defaultSetId,undefined);
-    assert.deepEqual(snapshot(restarted).project,{main:{},work:{},workLight:{},verification:{},explore:{},scribe:{},resolver:{}});
+    assert.deepEqual(snapshot(restarted).project,{main:{},router:{},editor:{},work:{},workLight:{},verification:{},explore:{},scribe:{},resolver:{}});
     assert.ok(!snapshot(restarted).presets.some(set=>set.id===first.id));
   }
   restarted.vscode.workspace.workspaceFolders=[{uri:{fsPath:'/second'}}];
@@ -428,4 +428,28 @@ test('storage events refresh snapshots across windows and dispose every listener
   await fs.writeFile(storage.file,'null');
   await assert.rejects(other.store.ensureAgentPresets(other.global,other.workspace),/Invalid agent set storage/);
   assert.equal(await fs.readFile(storage.file,'utf8'),'null','Corrupt storage must never be replaced with a stale cached library');
+});
+
+
+test('semantic role edits and Fast maps persist in sets independently across restart and copies', async t => {
+  const f = await fixture(); await f.store.initializeAgentDefaults(f.global, providers, f.workspace, () => 0);
+  const storage = persistent(t, f);
+  await act(f, 'save', 'Semantic', selected(f).settings);
+  await field(f, 'Semantic', 'router', 'model', 'gpt-router');
+  await field(f, 'Semantic', 'router', 'reasoningEffort', 'low');
+  await field(f, 'Semantic', 'editor', 'model', 'gpt-editor');
+  await field(f, 'Semantic', 'editor', 'reasoningEffort', 'high');
+  await f.store.updateAgentPresetFastMode(f.global, f.workspace, 'chat', 'global', 'Semantic', 'router', 'gpt-router', true);
+  await f.store.updateAgentPresetFastMode(f.global, f.workspace, 'chat', 'global', 'Semantic', 'editor', 'gpt-editor', false);
+  const copied = await act(f, 'copy', 'Semantic');
+  await field(f, 'Semantic', 'main', 'model', 'gpt-new-main');
+  const restarted = await fixture(); restarted.store.bindAgentSetStorage({globalState: restarted.global}, new restarted.Storage(storage.file));
+  const restored = await act(restarted, 'copy', 'Semantic');
+  assert.equal(restored.router.model, 'gpt-router');
+  assert.equal(restored.router.reasoningEffort, 'low');
+  assert.equal(restored.editor.model, 'gpt-editor');
+  assert.equal(restored.editor.reasoningEffort, 'high');
+  assert.equal(restored.fastByRoleModel.router['gpt-router'], true);
+  assert.equal(restored.fastByRoleModel.editor['gpt-editor'], false);
+  assert.notEqual(copied.main.model, restored.main.model);
 });

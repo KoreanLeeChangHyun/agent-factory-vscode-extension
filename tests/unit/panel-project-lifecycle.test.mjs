@@ -509,3 +509,60 @@ test("original result navigation validates both recorded agent and run without o
     await assert.rejects(f.manager.handleMessage(target,request),/unavailable/);assert.equal(opened.length,1);
   } finally {vscode.workspace.openTextDocument=oldOpen;vscode.window.showTextDocument=oldShow;}
 });
+
+test("durable composer queue resumes once after host restart and keeps recorded dispatch failures behind explicit retry", async () => {
+  const f = fixture(), previous = managed(), current = managed();
+  const sends = [];
+  f.manager.ensureController = async () => {};
+  f.manager.refreshWorktree = async () => {};
+  f.manager.ensureSudoBroker = async () => {};
+  current.controller.reconnect = async () => false;
+  f.manager.sendChat = async (_panel, text, attachments, execution, id, mode) => { sends.push({ id, text, attachments, execution, mode }); };
+  const outbox = f.manager.chatOutbox(previous);
+  const request = id => ({ type: "chat.send", id, text: id, attachments: [], execution: { taskMode: "work", fast: false, goal: false } });
+  await outbox.enqueue(request("a"), "workspace-write", true, { agentId: current.state.agentId, conversationId: current.state.conversationId });
+  await outbox.enqueue(request("b"), "bypass", false);
+  await outbox.fail("b", { kind: "dispatch", message: "controller refused", at: "2026-10-16T20:00:00.000Z" });
+  await f.manager.reconcileChatRequests(current, ["a", "b"]);
+  await f.manager.reconcileChatRequests(current, ["a", "b"]);
+  assert.deepEqual(sends.map(item => item.id), ["a"]);
+  assert.equal(sends[0].mode, "workspace-write");
+  assert.ok(current.panel.notices.some(item => item.type === "chat.rejected" && item.id === "b" && item.retryable));
+  await f.manager.reconcileChatRequests(current, ["b"], true);
+  assert.deepEqual(sends.map(item => item.id), ["a", "b"]);
+});
+
+test("legacy restoration checks acceptance across Main sessions, requeues confirmed-unsent inputs, and never treats unavailable evidence as unsent", async () => {
+  let offline = false;
+  const f = fixture(async () => ({ available: true, client: { async messageAcceptances(ids, agent) {
+    assert.equal(agent, undefined, "routing may have placed the input on another Main session");
+    if (offline) throw new Error("records unavailable");
+    return Object.fromEntries(ids.filter(id => id === "accepted").map(id => [id, { agentId: "main-other", runId: "run-original" }]));
+  } } }));
+  const view = managed(), sends = [];
+  f.manager.ensureController = f.manager.refreshWorktree = f.manager.ensureSudoBroker = async () => {};
+  view.controller.reconnect = async () => false;
+  const requests = ["accepted", "missing"].map(id => ({ type: "chat.send", id, text: id, attachments: [], execution: { fast: false, goal: false } }));
+  f.manager.sendChat = async (_panel, text, _attachments, _execution, id, mode, explicit) => { sends.push({ id, text, mode, explicit }); };
+  await f.manager.reconcileChatRequests(view, requests.map(item => item.id), false, requests);
+  assert.ok(view.panel.notices.some(item => item.type === "chat.started" && item.id === "accepted" && item.submission.runId === "run-original"));
+  assert.deepEqual(sends, [{ id: "missing", text: "missing", mode: "cli-default", explicit: false }], "a confirmed-unsent input returns to the queue and inherits the session policy");
+  assert.ok(view.panel.notices.some(item => item.type === "chat.pending" && item.id === "missing"));
+  assert.equal(f.manager.chatOutbox(view).get("accepted").acceptedAgentId, "main-other");
+  offline = true;
+  await f.manager.reconcileChatRequests(view, ["unknown"], false, [{ ...requests[0], id: "unknown" }]);
+  assert.equal(f.manager.chatOutbox(view).get("unknown"), undefined);
+  const unknown = view.panel.notices.findLast(item => item.id === "unknown");
+  assert.equal(unknown.type, "chat.rejected");
+  assert.notEqual(unknown.retryable, true);
+});
+
+test("restored inputs cannot cross a changed conversation boundary", async () => {
+  const f = fixture(), view = managed();
+  await f.manager.chatOutbox(view).enqueue({ type: "chat.send", id: "old", text: "old", attachments: [], execution: { fast: false, goal: false } },
+    "workspace-write", true, { agentId: view.state.agentId, conversationId: "conversation-old" });
+  f.manager.sendChat = async () => { throw new Error("must not dispatch in another conversation"); };
+  await f.manager.reconcileChatRequests(view, ["old"], true);
+  assert.equal(view.panel.notices.at(-1).type, "chat.rejected");
+  assert.equal(f.manager.chatOutbox(view).get("old").phase, "queued");
+});

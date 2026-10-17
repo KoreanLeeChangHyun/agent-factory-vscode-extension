@@ -1,0 +1,137 @@
+/* Chat presets drawn from the published palettes; geometry belongs to feature styles.
+   VS Code: github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_modern.json
+   Carbon: carbondesignsystem.com/building-blocks/foundations/color/overview
+   Radix: github.com/radix-ui/colors/blob/main/src/dark.ts
+   Native variables are overridden in CSS, never written over the host's inline values.
+   Removing data-af-theme therefore reveals the current host theme, including live changes. */
+/* The icon reference changes accents only. Keep all host surfaces and text intact. */
+@media (forced-colors: none) {
+  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) {
+    --vscode-focusBorder: #3296f6 !important;
+    --vscode-button-background: #2485e7 !important;
+    --vscode-button-foreground: #ffffff !important;
+    --vscode-button-hoverBackground: #3296f6 !important;
+    --vscode-inputOption-activeBackground: #2485e7 !important;
+    --vscode-inputOption-activeForeground: #ffffff !important;
+    --vscode-inputOption-activeBorder: #2485e7 !important;
+    --vscode-textLink-foreground: #3296f6 !important;
+    --vscode-textLink-activeForeground: #3296f6 !important;
+    --vscode-progressBar-background: #2485e7 !important;
+    --vscode-tab-activeBorderTop: #3296f6 !important;
+  }
+  /* Control Center shares the accent palette while retaining its neutral surfaces. */
+  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .maestro-center {
+    --af-color-accent: var(--vscode-focusBorder);
+    --af-color-accent-hover: var(--vscode-button-hoverBackground);
+  }
+  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .maestro-header {
+    --af-tab-indicator: var(--vscode-focusBorder);
+    --af-tab-selected-foreground: var(--vscode-textLink-foreground);
+  }
+  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .maestro-center :is(.maestro-views button[aria-selected="true"], .maestro-views button[aria-current="page"]) {
+    color: var(--vscode-textLink-foreground);
+    border-bottom-color: var(--vscode-focusBorder);
+  }
+  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .maestro-center :is(.maestro-add, .maestro-scope-switch button[aria-pressed="true"]) {
+    color: var(--vscode-textLink-foreground);
+    border-color: var(--vscode-focusBorder);
+  }
+}
+:root[data-af-theme="dark-modern"] {
+  --af-preset-background: #1f1f1f;
+  --af-preset-surface: #202020;
+  --af-preset-input: #313131;
+  --af-preset-border: #3c3c3c;
+  --af-preset-separator: #2b2b2b;
+  --af-preset-text: #cccccc;
+  --af-preset-muted: #9d9d9d;
+  --af-preset-placeholder: #989898;
+  --af-preset-primary: #0078d4;
+  --af-preset-primary-hover: #026ec1;
+  --af-preset-hover: #2b2b2b;
+  --af-preset-selection: #264778;
+  --af-preset-link: #4daafc;
+  --af-preset-error: #f85149;
+}
+:root[data-af-theme="carbon-gray-100"] {
+  --af-preset-background: #161616;
+  --af-preset-surface: #262626;
+  --af-preset-input: #262626;
+  --af-preset-border: #525252;
+  --af-preset-separator: #393939;
+  --af-preset-text: #f4f4f4;
+  --af-preset-muted: #c6c6c6;
+  --af-preset-placeholder: #a8a8a8;
+  --af-preset-primary: #0f62fe;
+  --af-preset-primary-hover: #0050e6;
+  --af-preset-hover: #353535;
+  --af-preset-selection: #393939;
+  --af-preset-link: #78a9ff;
+  --af-preset-error: #ff8389;
+}
+:root[data-af-theme="radix-gray-blue"] {
+  --af-preset-background: #111111;
+  --af-preset-surface: #191919;
+  --af-preset-input: #222222;
+  --af-preset-border: #484848;
+  --af-preset-separator: #3a3a3a;
+  --af-preset-text: #eeeeee;
+  --af-preset-muted: #b4b4b4;
+  --af-preset-placeholder: #b4b4b4;
+  --af-preset-primary: #0090ff;
+  --af-preset-primary-hover: #3b9eff;
+  --af-preset-hover: #2a2a2a;
+  --af-preset-selection: #003362;
+  --af-preset-link: #70b8ff;
+  --af-preset-error: #ff9592;
+}
+@media (forced-colors: none) {
+  /* High contrast always keeps the host palette; the saved preset stays selected. */
+  :root:is([data-af-theme="dark-modern"], [data-af-theme="carbon-gray-100"], [data-af-theme="radix-gray-blue"]):not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) {
+    --vscode-editor-background: var(--af-preset-background) !important;
+    --vscode-terminal-background: var(--af-preset-background) !important;
+    --vscode-editorWidget-background: var(--af-preset-surface) !important;
+    --vscode-foreground: var(--af-preset-text) !important;
+    --vscode-editor-foreground: var(--af-preset-text) !important;
+    --vscode-descriptionForeground: var(--af-preset-muted) !important;
+    --vscode-disabledForeground: var(--af-preset-muted) !important;
+    --vscode-input-background: var(--af-preset-input) !important;
+    --vscode-input-foreground: var(--af-preset-text) !important;
+    --vscode-input-placeholderForeground: var(--af-preset-placeholder) !important;
+    --vscode-input-border: var(--af-preset-border) !important;
+    --vscode-panel-border: var(--af-preset-separator) !important;
+    --vscode-widget-border: var(--af-preset-border) !important;
+    --vscode-focusBorder: var(--af-preset-focus, var(--af-preset-primary)) !important;
+    --vscode-button-background: var(--af-preset-primary) !important;
+    --vscode-button-foreground: #ffffff !important;
+    --vscode-button-hoverBackground: var(--af-preset-primary-hover) !important;
+    --vscode-button-secondaryBackground: var(--af-preset-hover) !important;
+    --vscode-button-secondaryForeground: var(--af-preset-text) !important;
+    --vscode-button-secondaryHoverBackground: var(--af-preset-border) !important;
+    --vscode-inputOption-activeBackground: var(--af-preset-primary) !important;
+    --vscode-inputOption-activeForeground: #ffffff !important;
+    --vscode-inputOption-activeBorder: var(--af-preset-primary) !important;
+    --vscode-toolbar-hoverBackground: var(--af-preset-hover) !important;
+    --vscode-list-hoverBackground: var(--af-preset-hover) !important;
+    --vscode-list-activeSelectionBackground: var(--af-preset-selection) !important;
+    --vscode-list-activeSelectionForeground: var(--af-preset-text) !important;
+    --vscode-list-inactiveSelectionBackground: var(--af-preset-hover) !important;
+    --vscode-menu-background: var(--af-preset-surface) !important;
+    --vscode-menu-foreground: var(--af-preset-text) !important;
+    --vscode-menu-border: var(--af-preset-border) !important;
+    --vscode-menu-selectionBackground: var(--af-preset-selection) !important;
+    --vscode-menu-selectionForeground: var(--af-preset-text) !important;
+    --vscode-dropdown-background: var(--af-preset-input) !important;
+    --vscode-dropdown-foreground: var(--af-preset-text) !important;
+    --vscode-dropdown-border: var(--af-preset-border) !important;
+    --vscode-textLink-foreground: var(--af-preset-link) !important;
+    --vscode-textLink-activeForeground: var(--af-preset-link) !important;
+    --vscode-progressBar-background: var(--af-preset-primary) !important;
+    --vscode-errorForeground: var(--af-preset-error) !important;
+    --vscode-tab-activeBorderTop: var(--af-preset-primary) !important;
+    --vscode-tab-activeBackground: var(--af-preset-surface) !important;
+    --vscode-tab-activeForeground: var(--af-preset-text) !important;
+    color-scheme: dark;
+  }
+  :root:is([data-af-theme="dark-modern"], [data-af-theme="carbon-gray-100"], [data-af-theme="radix-gray-blue"]) body:not(.vscode-high-contrast, .vscode-high-contrast-light) { color-scheme: dark; }
+}

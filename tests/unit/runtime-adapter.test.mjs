@@ -141,10 +141,14 @@ test("conversation history restores ordered durable messages and honors reset bo
   assert.deepEqual((await client.history("main-history")).messages.map(item => item.text), [
     "question run-001", "answer run-001", "question run-002", "answer run-002"
   ]);
-  const firstPage = await client.history("main-history", { limit: 2 });
+  // The running run is replayed separately and does not take a place on a page.
+  const fullPage = await client.history("main-history", { limit: 2 });
+  assert.equal(fullPage.nextBefore, undefined);
+  assert.deepEqual(fullPage.messages.map(item => item.runId), ["run-001", "run-001", "run-002", "run-002"]);
+  const firstPage = await client.history("main-history", { limit: 1 });
   assert.equal(firstPage.nextBefore, "run-002");
   assert.deepEqual(firstPage.messages.map(item => item.runId), ["run-002", "run-002"]);
-  const older = await client.history("main-history", { limit: 2, before: firstPage.nextBefore });
+  const older = await client.history("main-history", { limit: 1, before: firstPage.nextBefore });
   assert.equal(older.nextBefore, undefined);
   assert.deepEqual(older.messages.map(item => item.runId), ["run-001", "run-001"]);
   await assert.rejects(client.history("main-history", { limit: 0 }));
@@ -158,6 +162,17 @@ test("conversation history restores ordered durable messages and honors reset bo
   await writeFile(join(agentRoot, "runs/run-004/events.jsonl"), JSON.stringify({ type: "interview.question", question }) + "\n");
   const restored = await client.history("main-history");
   assert.equal(restored.conversationId, "conversation-new");
+  // Runs from before the reset outnumber the page, yet the current conversation has no earlier page.
+  const currentPage = await client.history("main-history", { limit: 1 });
+  assert.equal(currentPage.nextBefore, undefined, "no earlier-messages control for runs of another conversation");
+  assert.deepEqual(currentPage.messages.map(item => item.runId), ["run-004", "run-004", "run-004"]);
+  await run("run-005", { conversationId: "conversation-new" });
+  const newest = await client.history("main-history", { limit: 1 });
+  assert.equal(newest.nextBefore, "run-005");
+  const earlier = await client.history("main-history", { limit: 1, before: newest.nextBefore });
+  assert.equal(earlier.nextBefore, undefined);
+  assert.deepEqual([...new Set(earlier.messages.map(item => item.runId))], ["run-004"], "the earlier page holds this conversation's own message");
+  await rm(join(agentRoot, "runs", "run-005"), { recursive: true });
   assert.equal(restored.messages.length, 3);
   assert.deepEqual(restored.messages.map(item => item.type), ["user", "interview", "assistant"]);
   assert.deepEqual(restored.messages[1].question, question);
@@ -505,7 +520,8 @@ test("webview persistence carries weekly usage through chat state restoration", 
     currentTaskFlows: () => [],
     shortcuts: {},
     shortcutDefaultsVersion: 2,
-    chatNotes: { selectedNotesScope: "chat", noteDraft: null },
+    saved: { notesScope: "workspace" },
+    legacyNoteDraft: null,
     state: {
       panelId: "panel-one",
       title: "Main Agent",
@@ -2723,4 +2739,43 @@ test("a running run's latest action is its newest session timeline row, without 
   assert.equal(value.phase, "completed");
   assert.equal("diff" in value, false, "No diff is read for the list row");
   assert.equal(await client.childLatestActivity("worker", "run-two"), undefined, "No action leaks to another run");
+});
+
+test("composer preparation freezes the complete dispatch before replay", async () => {
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const client = new AgentFactoryClient("unused", "/workspace");
+  client.checkedExecution = async () => ["--task-mode", "direct"];
+  client.invalidateCapabilities = () => {};
+  const sent = [];
+  client.rawInputCommand = async (args, message, images) => {
+    sent.push({ args, message, images });
+    return { kind: "ack", status: "accepted", agentId: "main-test", runId: "run-test" };
+  };
+  const prepared = await client.prepareComposerDispatch("submit", "main-test", "original", { composerDispatchId: "dispatch-fixed", executionMode: "workspace-write" });
+  assert.ok(prepared.arguments_.includes("--dispatch-id"));
+  assert.equal(prepared.arguments_[prepared.arguments_.indexOf("--dispatch-id") + 1], "dispatch-fixed");
+  client.checkedExecution = async () => { throw new Error("must not recapture settings"); };
+  await client.dispatchPreparedComposer(prepared);
+  await client.dispatchPreparedComposer(structuredClone(prepared));
+  assert.deepEqual(sent[0], sent[1]);
+  await assert.rejects(client.prepareComposerDispatch("send", "main-test", "x", { composerDispatchId: "bad" }), /Invalid composer/);
+});
+
+test("legacy composer lookup includes active runs, respects Main family, and refuses incomplete records", async t => {
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const root = await mkdtemp(join(tmpdir(), "af-composer-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
+  client.listSessions = async () => [{ agentId: "main-base" }, { agentId: "main-base-c1" }, { agentId: "main-unrelated" }];
+  for (const agent of ["main-base", "main-base-c1", "main-unrelated"]) {
+    const path = join(agentsRoot(root), agent, "runs", "run-active");
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, "state.json"), JSON.stringify({ agentId: agent, runId: "run-active", status: "running" }));
+    if (agent !== "main-unrelated") await writeFile(join(path, "request.md"), `[Message reference: ${agent}; receivedAt: now]`);
+  }
+  const found = await client.messageAcceptances(["main-base", "main-base-c1"], "main-base");
+  assert.deepEqual(Object.keys(found).sort(), ["main-base", "main-base-c1"]);
+  assert.equal(found["main-base-c1"].runId, "run-active");
+  await rm(join(agentsRoot(root), "main-base", "runs", "run-active", "request.md"));
+  await assert.rejects(client.messageAcceptances(["unseen"], "main-base"));
 });

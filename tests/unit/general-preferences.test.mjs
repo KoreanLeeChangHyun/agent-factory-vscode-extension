@@ -27,6 +27,12 @@ function fixture(initial = {}) {
 test('defaults and strict setting validation preserve permissions boundaries', () => {
   const defaults = normalizeGeneralSettings({ startup: 'invalid', notifySound: 'yes', notifyFailed: false });
   assert.equal(defaults.startup, 'restore');
+  assert.equal(defaults.colorTheme, 'auto');
+  assert.equal(normalizeGeneralSettings({ colorTheme: 'untrusted' }).colorTheme, 'auto');
+  for (const value of ['auto', 'agent-factory-blue', 'dark-modern', 'carbon-gray-100', 'radix-gray-blue']) {
+    assert.ok(parseClientMessage({ type: 'general.set', key: 'colorTheme', value }));
+  }
+  for (const value of ['untrusted', '#000', true, null]) assert.equal(parseClientMessage({ type: 'general.set', key: 'colorTheme', value }), undefined);
   assert.equal(defaults.notifySound, false);
   assert.equal(defaults.notifyFailed, false);
   for (const [key, value] of [['startup', 'new'], ['notifySound', true]]) assert.ok(parseClientMessage({ type: 'general.set', key, value }));
@@ -42,11 +48,14 @@ test('concurrent preference updates persist together, broadcast, and survive man
   f.manager.panels.set('second', { panel: { webview: { postMessage: async m => second.push(m) } } });
   await Promise.all([
     f.manager.handleMessage(f.managed, { type: 'general.set', key: 'startup', value: 'new' }),
-    f.manager.handleMessage(f.managed, { type: 'general.set', key: 'notifyCompleted', value: false })
+    f.manager.handleMessage(f.managed, { type: 'general.set', key: 'notifyCompleted', value: false }),
+    f.manager.handleMessage(f.managed, { type: 'general.set', key: 'colorTheme', value: 'agent-factory-blue' })
   ]);
   const saved = f.global.get('agentFactory.general.v1');
   assert.equal(saved.startup, 'new'); assert.equal(saved.notifyCompleted, false);
   assert.equal(second.at(-1).settings.notifyCompleted, false);
+  assert.equal(second.at(-1).settings.colorTheme, 'agent-factory-blue');
+  assert.equal(fixture({ 'agentFactory.general.v1': saved }).manager.generalSettings().colorTheme, 'agent-factory-blue');
   assert.equal(fixture({ 'agentFactory.general.v1': saved }).manager.generalSettings().startup, 'new');
 });
 
@@ -56,6 +65,9 @@ test('failed persistence restores acknowledged settings with an error', async ()
   await f.manager.handleMessage(f.managed, { type: 'general.set', key: 'notifySound', value: true });
   assert.match(f.messages.at(-1).error, /save failed/);
   assert.equal(f.messages.at(-1).settings.notifySound, false);
+  await f.manager.handleMessage(f.managed, { type: 'general.set', key: 'colorTheme', value: 'radix-gray-blue' });
+  assert.equal(f.messages.at(-1).settings.colorTheme, 'auto');
+  assert.match(f.messages.at(-1).error, /save failed/);
 });
 
 test('notifications respect focus, category, deduplication and sound without awaiting dismissal', () => {

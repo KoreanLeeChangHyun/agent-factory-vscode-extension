@@ -266,3 +266,37 @@ test("workflow stage identity uses only its own captured run, including historic
     {}, { workRunId: "run-missing" }
   ]);
 });
+
+test('card evidence requires exact run and receipt binding and preserves result failures', async t => {
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const root = await mkdtemp(join(tmpdir(), 'af-card-evidence-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const client = new AgentFactoryClient('/unused', root);
+  client.managedPath = async (...parts) => join(root, ...parts);
+  const directory = join(root, 'worker', 'runs', 'run-one');
+  await mkdir(directory, { recursive: true });
+  const state = { agentId: 'worker', runId: 'run-one', role: 'work', status: 'completed', requestHash: 'hash',
+    resultPath: join(directory, 'result.md'), updatedAt: '2026-10-15T10:01:00Z' };
+  await writeFile(state.resultPath, '# Result\n\nFixed the recorded task.\n');
+  await writeFile(join(directory, 'receipt.json'), JSON.stringify({ runId: 'run-one', requestHash: 'hash', outcome: 'completed', tests: { run: true, reason: '12 checks passed' } }));
+  const evidence = await client.runCardEvidence(state, 'worker', 'run-one');
+  assert.equal(evidence.result.summary, 'Fixed the recorded task.');
+  assert.equal(evidence.receipt.checks, '12 checks passed');
+  assert.equal(evidence.verification, undefined, 'Work completion is not verification pass');
+  assert.equal(await client.runCardEvidence(state, 'worker', 'another-run'), undefined);
+  assert.equal((await client.runCardEvidence({ ...state, requestHash: 'different' }, 'worker', 'run-one')).receipt, undefined);
+  await rm(state.resultPath);
+  assert.equal((await client.runCardEvidence(state, 'worker', 'run-one')).result.availability, 'missing');
+  assert.equal((await client.runCardEvidence({ ...state, resultPath: '/elsewhere/result.md' }, 'worker', 'run-one')).result.availability, 'error');
+});
+
+test('matching verification receipt is separate evidence and identifies the inspected work run', async () => {
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const client = new AgentFactoryClient('/unused', '/fixture');
+  client.managedPath = async (...parts) => parts.join('/');
+  client.cachedRunState = async () => ({ schemaVersion: '0.1.0', kind: 'verification-receipt', runId: 'verify-run',
+    verifiedRequestHash: 'hash', verifiedWorkRunId: 'work-run', decision: 'pass', findings: [] });
+  const state = { agentId: 'verifier', runId: 'verify-run', role: 'verification', status: 'completed', requestHash: 'hash', verifiedWorkRunId: 'work-run' };
+  assert.equal((await client.runCardEvidence(state, 'verifier', 'verify-run')).verification.decision, 'pass');
+  assert.equal((await client.runCardEvidence({ ...state, verifiedWorkRunId: 'different-work' }, 'verifier', 'verify-run'))?.verification, undefined);
+});
