@@ -2751,8 +2751,11 @@
     runElapsed.textContent = formatElapsed(elapsed);
     const elapsedItem = statusBar.querySelector('[data-item-id="elapsed"]');
     if (elapsedItem) {
-      elapsedItem.textContent = chatStatusBar.statusLabel("elapsed");
-      elapsedItem.setAttribute("aria-label", elapsedItem.textContent + t("ui.move.with.alt.left.right"));
+      // Replace only the text node so the item's leading icon survives each tick.
+      const label = chatStatusBar.statusLabel("elapsed");
+      const text = [...elapsedItem.childNodes].find(node => node.nodeType === Node.TEXT_NODE);
+      if (text) text.nodeValue = label; else elapsedItem.append(label);
+      elapsedItem.setAttribute("aria-label", label + t("ui.move.with.alt.left.right"));
     }
     chatStatusBar.refreshStatusPreview();
     if (!elapsedTimerId && !document.hidden) {

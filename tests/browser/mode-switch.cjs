@@ -49,6 +49,9 @@ async function checkModeSwitch(page) {
   assert.equal(await page.locator('[data-id="conductor-history"] .message-assignment').count(), 1, 'conductor history keeps its assignment evidence');
   await emit({ type: 'run.state', running: true });
   assert.equal(await page.locator('#continue-current-button').isVisible(), false, 'performer mode has no session distribution choice');
+  // The one-second elapsed tick rewrites only the label text, so the item's icon stays.
+  await page.waitForFunction(() => /경과 [1-9]/.test(document.querySelector('#status-bar [data-item-id="elapsed"]')?.textContent || ''));
+  assert.equal(await page.locator('#status-bar [data-item-id="elapsed"] > svg.status-icon').count(), 1, 'The elapsed tick keeps the status icon');
   await emit({ type: 'run.state', running: false });
 
   await page.locator('#model-button').click();
