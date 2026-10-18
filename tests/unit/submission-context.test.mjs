@@ -233,7 +233,8 @@ test("background request indexes every active or decision task without repeating
     onError(error) { errors.push(error); }
   }, "main-index", { pollIntervalMs: 0 });
   const input = "사용자 원문😀\r\n";
-  await controller.send(input, [], { taskMode: "direct" });
+  // A direct turn carries no background index; the conductor route does.
+  await controller.send(input, [], { taskMode: "orchestrate" });
   assert.deepEqual(errors, []);
   assert.ok(delivered.startsWith(input));
   const restored = historyPresentation(delivered, "direct", false);

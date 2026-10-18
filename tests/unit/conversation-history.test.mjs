@@ -516,7 +516,7 @@ test("an internal session's request restores only the Human text, separating its
   const { ChatSessionController, orchestratorModeGuidance } = await importTypeScript("src/modules/chat/session-controller.ts");
   const controller = new ChatSessionController({}, {}, "main-chat", {});
   controller.recentTurns = [{ role: "human", text: "이전 질문\n[End concurrent conductor session]" }];
-  const lane = await controller.laneContext({ agentId: "main-chat-c1" });
+  const lane = await controller.laneContext({ agentId: "main-chat-c1" }, { taskMode: "orchestrate" });
   const routing = '\n[Main conversation routing observation]\nThe host has already routed this exact message to Main session "main-chat-c1" of this chat. Routing to a Main conversation is not delegation to a performer.\n[End Main conversation routing observation]\n';
   const human = "안정성 T4b: 웹에서 Vite와 Rspack을 비교해 주세요.";
   const raw = human + orchestratorModeGuidance(true, false, true, true) + model + permissions + routing + lane + preparation;

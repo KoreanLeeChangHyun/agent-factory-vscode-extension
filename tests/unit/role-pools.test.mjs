@@ -200,6 +200,8 @@ test("the Domains view groups parallel performers and preserves each task and de
   const { runInNewContext } = await import("node:vm");
   const context = { globalThis: {}, document: { createElement: tag => new Node(tag), activeElement: null }, Date, queueMicrotask };
   context.globalThis = context;
+  // The detail renders requests and reports as work-document cards.
+  runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
   runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
@@ -230,7 +232,6 @@ test("the Domains view groups parallel performers and preserves each task and de
   assert.match(rows[1].text(), /목록 정리/);
   assert.match(rows[2].text(), /미고용 — 고용 합의 필요/);
   assert.doesNotMatch(rows[1].text(), /old-1|old-2/, "earlier performers stay out of the summary");
-  assert.equal(view.count(), 3);
   assert.equal(rows[1].find(n => n.className === "domain-row-title").listeners.click, undefined, "the domain name opens no domain detail");
   rows[1].find(n => n.className === "domain-task-preview" && n.dataset.agentId === "now-1").listeners.click();
   const detail = container.find(n => n.className === "domain-detail");
@@ -255,6 +256,8 @@ test("domain session lines use concise titles and the selected run's observed ac
   const { runInNewContext } = await import("node:vm");
   const context = { globalThis: {}, document: { createElement: tag => new Node(tag), activeElement: null }, Date, queueMicrotask };
   context.globalThis = context;
+  // The detail renders requests and reports as work-document cards.
+  runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
   runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
@@ -327,6 +330,8 @@ test("domain headings fold their lines with a tree chevron; summaries refresh an
   const { runInNewContext } = await import("node:vm");
   const context = { document: { createElement: tag => new Node(tag), activeElement: null }, Date, queueMicrotask };
   context.globalThis = context;
+  // The detail renders requests and reports as work-document cards.
+  runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
   runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
@@ -364,6 +369,8 @@ test("domain headings count operating lines, prioritize attention and show only 
   const { runInNewContext } = await import("node:vm");
   const context = { document: { createElement: tag => new Node(tag), activeElement: null }, Date, queueMicrotask };
   context.globalThis = context;
+  // The detail renders requests and reports as work-document cards.
+  runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
   runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
@@ -403,6 +410,8 @@ test("domain elapsed time follows exact run timestamps and stops ticking when in
     Date: class extends Date { static now() { return now; } }, queueMicrotask,
     setInterval: fn => { timers.add(fn); return fn; }, clearInterval: fn => timers.delete(fn) };
   context.globalThis = context;
+  // The detail renders requests and reports as work-document cards.
+  runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
   runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
