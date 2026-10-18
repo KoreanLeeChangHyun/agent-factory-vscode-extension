@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -73,7 +74,7 @@ print(json.dumps({'domainId':d,'subdomainId':s}))`, project], { env, encoding: '
     assert.equal(tasks[0].workProfile, 'workLight');
     assert.equal(tasks[0].verificationState, 'not-requested');
     assert.equal(tasks[0].workAgentId, child.members.find(m => m.profile === 'workLight').id);
-    const artifact = path.resolve(__dirname, '../../../docs/artifact/evidence/parallel-intents-20261012');
+    const artifact = artifactDirectory('parallel-intents-20261012');
     await page.setViewportSize({ width: 1000, height: 900 });
     await page.locator('#role-pools').screenshot({ path: path.join(artifact, 'role-pools-wide.png') });
     await page.setViewportSize({ width: 360, height: 780 });

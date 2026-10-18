@@ -10,6 +10,7 @@ test('PAT-free preparation, explicit browser attempt and acceptance preserve exa
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /playwright-marketplace-handoff/);
   const prepared = f.state();
+  assert.equal(path.dirname(prepared.vsix), path.resolve(f.root, '../docs/artifact/release'));
   assert.equal(prepared.stage, 'awaiting-browser');
   assert.equal(prepared.publishVia, 'playwright');
   assert.equal(f.command('git', ['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0], prepared.commit);

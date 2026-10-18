@@ -41,9 +41,10 @@
   --af-menu-selection-foreground: var(--vscode-menu-selectionForeground, var(--af-selected-foreground));
   --af-menu-shadow: 0 4px 14px var(--vscode-widget-shadow, #0004);
   --af-tab-background: transparent;
-  --af-tab-selected-background: var(--vscode-tab-activeBackground, transparent);
-  --af-tab-selected-foreground: var(--vscode-tab-activeForeground, var(--af-foreground));
-  --af-tab-indicator: var(--vscode-tab-activeBorderTop, var(--af-focus-color));
+  /* Every tab bar marks the selection with text colour and the indicator only, never a filled box. */
+  --af-tab-selected-background: transparent;
+  --af-tab-selected-foreground: var(--vscode-textLink-foreground, var(--vscode-tab-activeForeground, var(--af-foreground)));
+  --af-tab-indicator: var(--af-tab-selected-foreground);
   --af-icon-size-small: 14px;
   --af-icon-size: 16px;
   --af-icon-size-large: 20px;

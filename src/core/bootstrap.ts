@@ -6,7 +6,9 @@ import { LoadingAnimationGallery } from "../infrastructure/vscode/windows/loadin
 import { ArchifyEditor } from "../infrastructure/vscode/windows/archify-editor";
 import { CONTROL_CENTER_VIEW_TYPE } from "../infrastructure/vscode/windows/control-center-window";
 import { installDiagnosticsLog } from "../infrastructure/vscode/diagnostics-log";
-import { describeError } from "../common/diagnostics";
+import { addDiagnosticsListener, describeError } from "../common/diagnostics";
+import { DebugBridge, DEBUG_BRIDGE_DIRECTORY } from "../infrastructure/vscode/chat/debug-bridge";
+import { join } from "node:path";
 
 export function bootstrap(context: vscode.ExtensionContext): void {
   const log = installDiagnosticsLog(context);
@@ -39,7 +41,19 @@ export function bootstrap(context: vscode.ExtensionContext): void {
       deserializeWebviewPanel: (panel, state) => container.chatPanels.reviveControlCenter(panel, state)
     })
   );
+  // Development host only: an agent tests a designated chat through files under <globalStorage>/debug-bridge.
+  if (context.extensionMode === vscode.ExtensionMode.Development) {
+    const root = context.globalStorageUri;
+    const bridge = new DebugBridge(join(root.scheme === "vscode-userdata" ? vscode.Uri.file(root.fsPath).fsPath : root.fsPath, DEBUG_BRIDGE_DIRECTORY),
+      container.chatPanels.debugHost());
+    container.chatPanels.debugTap = bridge;
+    const removeListener = addDiagnosticsListener(event => bridge.diagnostic(event));
+    context.subscriptions.push(new vscode.Disposable(() => { removeListener(); bridge.dispose(); container.chatPanels.debugTap = undefined; }));
+    void bridge.start().catch(error => log.diagnostics.warn("debug.bridge.failed", { error: describeError(error) }));
+  }
   // Let a command that activated the extension open its requested chat first.
   const startup = setTimeout(() => { void container.chatPanels.openStartup().catch(error => log.diagnostics.warn("startup.chat.failed", { error: describeError(error) })); }, 0);
-  context.subscriptions.push(new vscode.Disposable(() => clearTimeout(startup)));
+  // After visible tabs had time to revive, chats with messages still waiting resume in the background.
+  const resume = setTimeout(() => { void container.chatPanels.resumePendingQueues().catch(error => log.diagnostics.warn("queue.resume.failed", { error: describeError(error) })); }, 5_000);
+  context.subscriptions.push(new vscode.Disposable(() => { clearTimeout(startup); clearTimeout(resume); }));
 }

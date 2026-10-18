@@ -9,6 +9,7 @@ import { localize } from "../../../common/localization";
 import { pluginUpdateMode, providerVersions, redetectProviders, refreshProviderVersions, savePluginUpdateMode, saveProviderPath, updateProviderPlugins } from "../settings/provider-settings";
 import { readProviderModels } from "../../agent-factory/providers/model-catalog";
 import { readProviderVersionCatalog } from "../../agent-factory/providers/provider-version-catalog";
+import { findPackageManager, pythonAvailable, setupLaunch, SETUP_TARGETS, type SetupTarget } from "../../agent-factory/providers/provider-setup";
 import * as vscode from "vscode";
 
 export interface ProviderHubHost {
@@ -26,14 +27,17 @@ export class ProviderHub implements vscode.Disposable {
   private providerRefreshQueued = false;
   private providerErrors: Partial<Record<ProviderId, string>> = {};
   private providerAuth?: ProviderAuthentication;
+  private setupTerminal?: vscode.Terminal;
+  private setupListener?: vscode.Disposable;
 
   public constructor(private readonly host: ProviderHubHost) {}
 
   public dispose(): void {
     this.providerAuth?.dispose();
+    this.setupListener?.dispose();
   }
 
-  public async handleMessage(managed: ManagedPanel, message: ClientMessageOf<"providers.request" | "providers.detect" | "providers.configure" | "providers.pick" | "providers.updateMode.select" | "providers.update" | "providers.cli.install" | "providers.auth.request" | "providers.login" | "providers.versions.request">): Promise<void> {
+  public async handleMessage(managed: ManagedPanel, message: ClientMessageOf<"providers.request" | "providers.detect" | "providers.configure" | "providers.pick" | "providers.updateMode.select" | "providers.update" | "providers.cli.install" | "providers.auth.request" | "providers.login" | "providers.versions.request" | "providers.setup">): Promise<void> {
     switch (message.type) {
       case "providers.request":
         await this.host.post(managed.panel, { type: "providers.status", providers: providerStatuses(), busy: this.providerRefresh !== undefined, errors: this.providerErrors, pluginUpdateMode: pluginUpdateMode(), versions: providerVersions() });
@@ -87,7 +91,11 @@ export class ProviderHub implements vscode.Disposable {
           await this.host.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.providers.login.unavailable") });
         }
         return;
+      case "providers.setup":
+        await this.startSetup(managed, message.targets);
+        return;
       case "providers.versions.request":
+        void this.publishSetupState();
         void this.providerAuthentication().refresh();
         await refreshProviderVersions(this.host.context.extension?.packageJSON?.version);
         await this.host.broadcast({ type: "providers.status", providers: providerStatuses(), busy: this.providerRefresh !== undefined, errors: this.providerErrors, pluginUpdateMode: pluginUpdateMode(), versions: providerVersions() });
@@ -96,6 +104,38 @@ export class ProviderHub implements vscode.Disposable {
         ) });
         return;
     }
+  }
+
+  /** Python for the plugin runtime and which missing pieces this machine has an installer for. */
+  public async publishSetupState(): Promise<void> {
+    const [python, packageManager] = await Promise.all([pythonAvailable(), findPackageManager()]);
+    const installable = SETUP_TARGETS.filter(target => setupLaunch([target], { packageManager }) !== undefined);
+    await this.host.broadcast({ type: "providers.setup.state", python, running: this.setupTerminal !== undefined, installable });
+  }
+
+  /**
+   * Run the vendors' own installers in one visible terminal. When it closes, detection runs again; a newly
+   * found CLI then gets its Agent Factory plugin through the automatic update, and sign-in is checked.
+   */
+  private async startSetup(managed: ManagedPanel, targets: readonly SetupTarget[]): Promise<void> {
+    if (this.setupTerminal) {
+      this.setupTerminal.show();
+      return;
+    }
+    const launch = setupLaunch(targets, { packageManager: await findPackageManager() });
+    if (!launch) {
+      await this.host.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.providers.setup.unavailable") });
+      return;
+    }
+    const terminal = vscode.window.createTerminal({ name: localize("ui.providers.setup.terminal"), shellPath: launch.file, shellArgs: [...launch.args] });
+    this.setupTerminal = terminal;
+    this.setupListener ??= vscode.window.onDidCloseTerminal(closed => {
+      if (closed !== this.setupTerminal) return;
+      this.setupTerminal = undefined;
+      void this.refreshProviders().then(() => this.publishSetupState());
+    });
+    terminal.show();
+    await this.publishSetupState();
   }
 
   /** Created on first use so sign-in state is only checked once the providers tab asks for it. */
@@ -153,7 +193,8 @@ export class ProviderHub implements vscode.Disposable {
     const refresh = (async () => {
       try {
         await this.host.broadcast({ type: "providers.status", providers: providerStatuses(), busy: true, errors: this.providerErrors, pluginUpdateMode: pluginUpdateMode(), versions: providerVersions() });
-        this.providerErrors = { ...this.providerErrors, ...(await updateProviderPlugins(this.host.context, version)) };
+        // Every detected provider is updated again, so its earlier failure is replaced by this result.
+        this.providerErrors = await updateProviderPlugins(this.host.context, version);
         await refreshProviderVersions(this.host.context.extension?.packageJSON?.version);
       } catch (error) {
         console.error("[Agent Factory] Provider plugin update failed", error);

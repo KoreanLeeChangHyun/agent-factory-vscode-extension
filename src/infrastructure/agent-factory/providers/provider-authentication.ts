@@ -6,13 +6,14 @@ import { runtimeEnvironment } from "./process-environment";
  * Each provider CLI's own authentication commands, taken from its installed help:
  * `codex login status` / `codex login` (codex-cli 0.160.0) and
  * `claude auth status --json` / `claude auth login` (Claude Code 2.1.295).
- * Antigravity (agy 1.3.3) has no status or login subcommand; its interactive session shows the
- * sign-in screen when signed out and offers `/login`, so its state is never inferred here.
+ * Antigravity (agy 1.4.2) has no status or login subcommand; its interactive session shows the
+ * sign-in screen when signed out and offers `/login`. Its local `/usage` command answers only for a
+ * signed-in account, so a quota answer proves sign-in while anything else stays unknown.
  */
 export const PROVIDER_AUTH_COMMANDS: Readonly<Record<ProviderId, { readonly status?: readonly string[]; readonly login: readonly string[] }>> = {
   codex: { status: ["login", "status"], login: ["login"] },
   claude: { status: ["auth", "status", "--json"], login: ["auth", "login"] },
-  antigravity: { login: [] }
+  antigravity: { status: ["--output-format", "json", "-p=/usage"], login: [] }
 };
 
 export const AUTH_STATUS_TIMEOUT_MS = 15_000;
@@ -56,10 +57,26 @@ export function parseClaudeAuthStatus(result: AuthProbeResult): Omit<ProviderAut
   return { state: "unknown", reason: "error" };
 }
 
+/** `agy -p=/usage` returns the account's quota groups only when signed in; it never proves a sign-out. */
+export function parseAntigravityAuthStatus(result: AuthProbeResult): Omit<ProviderAuthStatus, "path"> {
+  let value: unknown;
+  try {
+    value = JSON.parse(result.stdout);
+  } catch {
+    return { state: "unknown", reason: "error" };
+  }
+  const document = value && typeof value === "object" ? value as { status?: unknown; command?: { name?: unknown; data?: { groups?: unknown } } } : undefined;
+  const groups = document?.command?.data?.groups;
+  if (result.exitCode === 0 && document?.status === "SUCCESS" && document.command?.name === "usage" && Array.isArray(groups) && groups.length) {
+    return { state: "signed-in", method: "account" };
+  }
+  return { state: "unknown", reason: "error" };
+}
+
 const PARSERS: Readonly<Record<ProviderId, ((result: AuthProbeResult) => Omit<ProviderAuthStatus, "path">) | undefined>> = {
   codex: parseCodexAuthStatus,
   claude: parseClaudeAuthStatus,
-  antigravity: undefined
+  antigravity: parseAntigravityAuthStatus
 };
 
 /** Non-interactive status command run with the Work runtime environment; output stays in this process. */

@@ -1102,15 +1102,14 @@ test('Main answers a new question with background identities after workflow acce
   await controller.send('Execute the agreed workflow', [], { taskMode: 'work' });
   assert.match(calls[0].text, /finish this Main turn promptly/);
   assert.equal(controller.running, false);
-  await controller.send('What does this setting mean?', [], { taskMode: 'direct' });
-  assert.equal(calls[1].execution.taskMode, 'direct');
+  await controller.send('What does this setting mean?', [], { taskMode: 'orchestrate' });
+  assert.equal(calls[1].execution.taskMode, 'orchestrate');
   assert.match(calls[1].text, /work-background/);
   assert.match(calls[1].text, /without cancelling/);
   assert.match(calls[1].text, /current-decision/);
   assert.doesNotMatch(calls[1].text, /past-|old-decision/);
-  children.splice(0, children.length, { agentId: 'done-history', role: 'work', status: 'completed' });
   await controller.send('Another question', [], { taskMode: 'direct' });
-  assert.doesNotMatch(calls[2].text, /Background workflow status/);
+  assert.doesNotMatch(calls[2].text, /Background workflow status|work-background/, 'performer mode omits task-assignment context');
 });
 
 for (const decisionKind of [undefined, 'clarification']) {
@@ -1258,4 +1257,22 @@ test('queue.remove is validated before it reaches the host', async () => {
   assert.deepEqual(parseClientMessage({ type: 'queue.remove', id: 'm1', extra: 1 }), { type: 'queue.remove', id: 'm1' });
   assert.equal(parseClientMessage({ type: 'queue.remove', id: '' }), undefined);
   assert.equal(parseClientMessage({ type: 'queue.remove', id: 'm1', restore: 'yes' }), undefined);
+});
+
+test('a delivered background report shows as a short label, not its runtime notification, and is not the Human\'s turn', async () => {
+  // 2026-10-18: the running report's request title showed the whole "[Engine workflow result …]" JSON record.
+  const outputs = [], sent = [];
+  const notification = '[Engine workflow result — not a new Human request]\n{"loopId":"loop-1","status":"completed"}\nReference index only.';
+  const controller = new ChatSessionController(runtime({
+    async send(agentId, text) { sent.push(text); return { agentId, runId: `run-${sent.length}` }; }
+  }), events({ onOutput: output => outputs.push(output) }), 'main-existing', { pollIntervalMs: 0 });
+  await controller.send(notification, [], { deliveryId: 'delivery-1', actor: 'main' });
+  await controller.send('다음 질문', [], {});
+  const requests = new Map(outputs.flatMap(output => output.runs.map(run => [run.runId, run.request])));
+  const { localize } = await importTypeScript('src/common/localization.ts');
+  assert.equal(requests.get('run-1'), localize('output.deliveryRequest'));
+  assert.ok(['Work result report', '작업 결과 보고'].includes(requests.get('run-1')));
+  assert.equal(requests.get('run-2'), '다음 질문');
+  assert.ok(sent[0].startsWith('[Engine workflow result'), 'the runtime still receives the exact notification');
+  assert.ok(![...requests.values()].some(text => text.includes('loopId')));
 });

@@ -1,0 +1,30 @@
+/* Work request and work report cards (static/js/work-documents.js), shared by the chat and the control center.
+   Both kinds keep one neutral frame: the header label tells them apart, not a coloured border. */
+/* The cards fill the width they are given and never widen it: a wide table inside scrolls in its own box instead of
+   stretching a grid row of the control center history (inline-size containment drops the content's intrinsic width). */
+.work-doc-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; min-width: 0; contain: inline-size; }
+.work-doc-card { box-sizing: border-box; min-width: 0; border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, .35)); border-radius: 6px;
+  background: var(--vscode-editorWidget-background, transparent); overflow: hidden; }
+.work-doc-header { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, .25)); background: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, .08)); }
+.work-doc-kind { flex: none; font-size: 12px; font-weight: 600; }
+.work-doc-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.work-doc-card[data-kind="report"] .work-doc-title { white-space: normal; overflow-wrap: anywhere; }
+.work-doc-status { flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.work-doc-open { flex: none; margin-left: auto; padding: 1px 8px; border: 1px solid var(--vscode-button-secondaryBackground, rgba(128, 128, 128, .4)); border-radius: 4px;
+  background: transparent; color: var(--vscode-textLink-foreground); font: inherit; font-size: 11px; cursor: pointer; }
+.work-doc-title + .work-doc-open, .work-doc-status + .work-doc-open { margin-left: 0; }
+.work-doc-open:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, .15)); }
+.work-doc-open:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.work-doc-meta { padding: 4px 10px 0; font-size: 11px; color: var(--vscode-descriptionForeground); }
+/* An activity row keeps its text's line breaks (pre-wrap); rendered Markdown inside a card must not turn the breaks
+   between its elements into blank lines. */
+.work-doc-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 10px 10px; white-space: normal; }
+.work-doc-body > *, .work-doc-section { min-width: 0; }
+.work-doc-heading { margin: 0 0 2px; font-size: 11px; font-weight: 600; color: var(--vscode-descriptionForeground); }
+.work-doc-section > :not(.work-doc-heading) > :first-child { margin-top: 0; }
+.work-doc-section > :not(.work-doc-heading) > :last-child { margin-bottom: 0; }
+.work-doc-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 0; font-size: 12px; }
+.work-doc-fact { display: contents; }
+.work-doc-fact dt { color: var(--vscode-descriptionForeground); }
+.work-doc-fact dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

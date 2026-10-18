@@ -605,10 +605,29 @@ button.act-row { cursor: pointer; }
   margin-top: 0.5em; }
 
 .message-final {
-  padding-top: 1em;
-  border-top: 1px solid var(--vscode-panel-border); }
+  padding-top: 0.25em; }
 
-.message-final .transcript-marker { top: 1em; }
+.message-final .transcript-marker { top: 0.25em; }
+
+/* One line per exchange: it opens each message's turn (the message, its session's rows and its answer) and never
+   splits a message from its own answer. Several sessions write into one chat, so this is the turn boundary. */
+.timeline > article.message-user:not(:first-of-type) {
+  margin-top: 1.25em;
+  /* .message paints with containment; let the line drawn above the box stay visible. */
+  overflow-clip-margin: 1em; }
+
+.timeline > article.message-user:not(:first-of-type)::before {
+  content: "";
+  position: absolute;
+  top: calc(-0.75em - 1px);
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--vscode-panel-border);
+  pointer-events: none; }
+
+/* Messages with nothing between them yet (a queued batch, or answers still pending) stay one block. */
+.timeline > article.message-user + article.message-user { margin-top: 0; }
+.timeline > article.message-user + article.message-user::before { content: none; }
 
 .vscode-light .timeline,
 .vscode-high-contrast-light .timeline {
@@ -689,9 +708,11 @@ button.act-row { cursor: pointer; }
 .execution-reference-id { overflow-wrap: anywhere; user-select: text; }
 .execution-reference-copy { flex: none; }
 
+/* Compact card: title and status, facts flowing in one or two lines, then actions and disclosures on one line. */
 .managed-agent-card {
   --af-card-accent: var(--vscode-panel-border);
-  padding: 10px;
+  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 14px;
+  padding: 6px 10px;
   padding-left: calc(var(--af-transcript-inset) - 1px);
   min-width: 0; }
 /* Card borders and backgrounds stay grey; only the status tag and its text carry the state colour. */
@@ -707,9 +728,10 @@ button.act-row { cursor: pointer; }
 .managed-agent-card[data-status="cancelled"],
 .managed-agent-card[data-status="cancelling"] { --af-card-accent: var(--af-cli-muted, var(--af-muted)); }
 
-.managed-agent-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.managed-agent-card > :not(.managed-agent-actions, .managed-agent-evidence, .managed-agent-details), .managed-agent-card > details[open] { flex: 1 0 100%; }
+.managed-agent-actions { display: flex; flex-wrap: wrap; align-self: center; gap: 6px; margin: 2px 0; }
+.managed-agent-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .managed-agent-heading > strong { flex: 1 1 180px; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--af-foreground); }
-.managed-agent-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .managed-agent-failure { font-weight: 600; }
 .managed-agent-open,
 .managed-agent-status {
@@ -717,10 +739,10 @@ button.act-row { cursor: pointer; }
   flex: none;
   max-width: 100%;
   box-sizing: border-box;
-  min-height: 24px;
+  min-height: 22px;
   height: auto;
   align-items: center;
-  padding: 3px 7px;
+  padding: 2px 7px;
   border-radius: 4px;
   font-size: 12px;
   line-height: 16px; }
@@ -743,11 +765,18 @@ button.act-row { cursor: pointer; }
 .managed-agent-progress { color: var(--af-muted); font-size: 12px; }
 .managed-agent-facts { margin: 8px 0; font-size: 12px; line-height: 1.6; min-width: 0; }
 .managed-agent-field { display: grid; grid-template-columns: minmax(74px, 100px) minmax(0, 1fr); gap: 8px; margin: 4px 0; }
+/* The card summary flows label–value pairs on a line; the result excerpt keeps its own single line. */
+.managed-agent-card > .managed-agent-facts { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 3px 0 2px; line-height: 1.5; }
+.managed-agent-card > .managed-agent-facts > .managed-agent-field { display: inline-flex; gap: 6px; min-width: 0; margin: 0; }
+.managed-agent-card > .managed-agent-facts > .managed-agent-field:has(.managed-agent-excerpt) { order: 1; flex: 1 0 100%; }
+.managed-agent-card > .managed-agent-facts > .managed-agent-field:has(.managed-agent-failure) { order: -1; flex: 1 0 100%; }
+.managed-agent-card > .managed-agent-facts .managed-agent-excerpt { -webkit-line-clamp: 1; }
+.managed-agent-card > .managed-agent-facts dt { flex: none; }
 .managed-agent-field dt { color: var(--af-muted); }
 .managed-agent-field dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .managed-agent-field .managed-agent-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .managed-agent-field .managed-agent-duration { grid-column: auto; }
-.managed-agent-evidence { margin-top: 5px; }
+.managed-agent-evidence { margin-top: 0; }
 .managed-agent-evidence > summary { cursor: pointer; color: var(--vscode-textLink-foreground); font-size: 12px; }
 .managed-agent-field dd.markdown-body { white-space: normal; font-size: inherit; }
 .managed-agent-field dd.markdown-body > :first-child { margin-top: 0; }
@@ -773,8 +802,8 @@ button.act-row { cursor: pointer; }
   color: var(--af-button-foreground); }
 .managed-agent-open:not(.af-button--primary):hover { background: var(--af-button-hover); }
 .managed-agent-open:focus-visible {--af-focus-offset: 1px; }
-.managed-agent-details { margin-top: 3px; }
-.managed-agent-details > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-height: 22px; list-style: none; }
+.managed-agent-details { margin-top: 0; }
+.managed-agent-details > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-height: 20px; list-style: none; }
 .managed-agent-details > summary::-webkit-details-marker { display: none; }
 .managed-agent-disclosure { flex: none; }
 .managed-agent-disclosure::before { content: "▸"; display: inline-block; width: 1em; }
@@ -827,9 +856,9 @@ button.act-row { cursor: pointer; }
 .timeline-region { position: relative; display: grid; min-height: 0; min-width: 0; }
 .jump-to-bottom {
   position: absolute;
-  /* Align with the bot: composer inset + border + bot inset. */
-  right: 21px;
-  bottom: 32px;
+  /* Right edge, centered on the composer's send-button column, just above the composer. */
+  right: 28px;
+  bottom: 12px;
   z-index: 1;
   display: grid;
   place-items: center;
@@ -847,7 +876,7 @@ button.act-row { cursor: pointer; }
 .jump-to-bottom:focus-visible {--af-focus-offset: 2px; }
 .jump-to-bottom svg {width: 18px;height: 18px; }
 @media (max-width: 560px) {
-  .jump-to-bottom { right: 17px; }
+  .jump-to-bottom { right: 24px; }
 }
 
 /* Compact, aligned actions for the user message. */

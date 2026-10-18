@@ -112,5 +112,6 @@
 .maestro-add > svg,
 .maestro-section-toggle svg,
 .maestro-group > summary svg,
+.domain-row-toggle svg,
 .maestro-activity-icon,
 .maestro-open-glyph { fill: none; stroke: currentColor; stroke-width: var(--af-icon-stroke-width); stroke-linecap: round; stroke-linejoin: round; }

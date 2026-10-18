@@ -1,7 +1,8 @@
 import { validGeneralSetting } from "../common/types/general-settings";
 import { isBotModel } from "../modules/chat/bot-model";
 import { COMPANION_ACTIONS, type CompanionAction } from "../modules/chat/companion";
-import { validNoteFolder } from "../infrastructure/vscode/settings/note-store";
+import { validNoteFolder, validNoteAttachment } from "../infrastructure/vscode/settings/note-store";
+import { DOCUMENT_SOURCES, type DocumentSource } from "../infrastructure/vscode/windows/document-library";
 import { AGENT_ROLES, validAgentValue } from "../core/config/agent-settings";
 import { parseAgentPermissions } from "../common/types/agent-permissions";
 import { parseAgentFastModes, parseAgentModels, parseModelFastModes } from "../common/types/agent-models";
@@ -10,8 +11,24 @@ export { parseInterviewQuestion } from "../common/types/business-mode";
 import { TASK_SELECTIONS, type TaskSelection } from "../modules/chat/task-selection";
 import { STATUS_ITEM_IDS, type StatusItemId } from "../core/config/types";
 import type { AttachmentKind, AttachmentReference } from "../common/types/attachment";
-import type { ClientMessage } from "./messages";
-import { PROVIDER_IDS, PLUGIN_UPDATE_MODES, type ProviderId, type PluginUpdateMode } from "../common/types/provider";
+import type { ClientMessage, RunLogQuery } from "./messages";
+import { PROVIDER_IDS, PLUGIN_UPDATE_MODES, SETUP_TARGETS, type ProviderId, type PluginUpdateMode, type SetupTarget } from "../common/types/provider";
+
+function logUsageScope(raw: Record<string, unknown>): Pick<RunLogQuery, "provider" | "providers" | "model" | "runFrom" | "runTo"> | undefined {
+  const result: Pick<RunLogQuery, "provider" | "providers" | "model" | "runFrom" | "runTo"> = {};
+  if (raw.providers !== undefined) {
+    if (raw.provider !== undefined || !Array.isArray(raw.providers) || raw.providers.some(value => typeof value !== "string" || value.length > 4096 || value.includes("\0"))) return undefined;
+    result.providers = [...new Set(raw.providers as string[])];
+  }
+  for (const key of ["provider", "model", "runFrom", "runTo"] as const) {
+    if (raw[key] === undefined) continue;
+    if (typeof raw[key] !== "string" || raw[key].length > 4096 || raw[key].includes("\0")) return undefined;
+    if ((key === "runFrom" || key === "runTo") && !Number.isFinite(Date.parse(raw[key]))) return undefined;
+    result[key] = raw[key];
+  }
+  if (result.runFrom && result.runTo && Date.parse(result.runFrom) >= Date.parse(result.runTo)) return undefined;
+  return result;
+}
 
 const clientMessageTypes = new Set([
   "agent.defaults.save", "agent.defaults.fast", "agent.preset", "agent.preset.field", "agent.preset.fast",
@@ -20,6 +37,7 @@ const clientMessageTypes = new Set([
   "deploy.detect", "deploy.run", "deploy.token",
   "notes.list", "notes.folder.create", "notes.folder.rename", "notes.folder.move",
   "notes.save", "notes.insert", "notes.draft.accepted",
+  "notes.attachment.add", "notes.attachment.preview", "notes.attachment.open", "notes.attachment.download",
   "promptShortcuts.list", "promptShortcuts.save", "promptShortcuts.delete",
   "bots.configure", "bot.interact",
   "bot.talk",
@@ -35,9 +53,11 @@ const clientMessageTypes = new Set([
   "chat.status",
   "decision.approve",
   "sudo.reply",
+  "host.dialog.result",
   "run.cancel",
   "queue.resume",
   "client.log",
+  "debug.report",
   "queue.answer",
   "queue.remove",
   "conversation.clear",
@@ -55,12 +75,14 @@ const clientMessageTypes = new Set([
   "providers.updateMode.select",
   "providers.auth.request",
   "providers.login",
+  "providers.setup",
   "session.select",
   "agents.request",
   "history.request",
   "contract.open",
   "contracts.request",
   "project.tasks.request",
+  "domains.request",
   "domain.capacity",
   "domain.create",
   "domain.rename",
@@ -72,6 +94,7 @@ const clientMessageTypes = new Set([
   "supervision.request",
   "team.history.request",
   "team.run.open",
+  "team.run.result",
   "handoff.models.request",
   "worker.order",
   "domain.order",
@@ -81,8 +104,16 @@ const clientMessageTypes = new Set([
   "project.task.open",
   "control.center.open",
   "control.logs.open",
+  "control.view.open",
+  "control.tabs.order",
+  "docs.list.request",
+  "docs.read.request",
+  "docs.diagram.request",
+  "docs.open",
+  "worker.chat.open",
   "logs.runs.request",
   "usage.request",
+  "usage.account.request",
   "logs.read.request",
   "conversations.request",
   "conversation.read",
@@ -121,6 +152,9 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
   }
 
   switch (value.type) {
+    case "host.dialog.result":
+      if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id) || typeof value.confirmed !== "boolean") return undefined;
+      return { type: "host.dialog.result", id: value.id, confirmed: value.confirmed };
     case "sudo.reply":
       if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id)) return undefined;
       if (value.cancelled === true) return { type: "sudo.reply", id: value.id, cancelled: true };
@@ -154,6 +188,10 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "providers.login":
       return PROVIDER_IDS.includes(value.provider as ProviderId)
         ? { type: value.type, provider: value.provider as ProviderId } : undefined;
+    case "providers.setup":
+      if (!Array.isArray(value.targets) || value.targets.length < 1 || value.targets.length > SETUP_TARGETS.length
+          || !value.targets.every(target => SETUP_TARGETS.includes(target as SetupTarget))) return undefined;
+      return { type: value.type, targets: [...new Set(value.targets as SetupTarget[])] };
     case "providers.updateMode.select":
       if (!PLUGIN_UPDATE_MODES.includes(value.mode as PluginUpdateMode)) return undefined;
       return { type: value.type, mode: value.mode as PluginUpdateMode };
@@ -269,20 +307,34 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "notes.list":
       if (value.scope !== "global" && value.scope !== "workspace") return undefined;
       return { type: value.type, scope: value.scope };
+    case "notes.attachment.add":
+      return (value.scope === "global" || value.scope === "workspace") && isRuntimeId(value.id) && isRuntimeId(value.requestId)
+        && Number.isSafeInteger(value.revision) && Number(value.revision) >= 0
+        ? { type: value.type, scope: value.scope, id: value.id, revision: Number(value.revision), requestId: value.requestId } : undefined;
+    case "notes.attachment.preview":
+    case "notes.attachment.open":
+    case "notes.attachment.download":
+      return (value.scope === "global" || value.scope === "workspace") && isRuntimeId(value.id) && isRuntimeId(value.requestId)
+        && typeof value.attachmentId === "string" && /^[a-f0-9-]{36}$/.test(value.attachmentId)
+        ? { type: value.type, scope: value.scope, id: value.id, attachmentId: value.attachmentId, requestId: value.requestId } : undefined;
     case "notes.save": {
       if (value.scope !== "global" && value.scope !== "workspace") return undefined;
       const note = value.note as Record<string, unknown> | undefined;
       if (!note || typeof note.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(note.id) || typeof note.title !== "string" || typeof note.body !== "string" || !Number.isSafeInteger(note.revision) || Number(note.revision) < 0) return undefined;
       if (!validNoteFolder(note.folder ?? "")) return undefined;
-      return { type: value.type, scope: value.scope, note: { folder: (note.folder as string) || "", id: note.id, title: note.title, body: note.body, revision: Number(note.revision) } };
+      if (note.attachments !== undefined && (!Array.isArray(note.attachments) || !note.attachments.every(validNoteAttachment)
+        || new Set(note.attachments.map(item => item.id)).size !== note.attachments.length)) return undefined;
+      return { type: value.type, scope: value.scope, note: { folder: (note.folder as string) || "", id: note.id, title: note.title, body: note.body, revision: Number(note.revision),
+        ...(note.attachments === undefined ? {} : { attachments: (note.attachments as import("../infrastructure/vscode/settings/note-store").NoteAttachment[]).map(({ id, name, size, mediaType }) => ({ id, name, size, mediaType })) }) } };
     }
     case "promptShortcuts.list":
       return { type: value.type };
     case "promptShortcuts.save": {
-      // Name and body are passed through whole: no length limit and no trimming.
+      // Saved text is passed through whole. Description is optional for older shortcuts.
       const shortcut = value.shortcut as Record<string, unknown> | undefined;
       if (!shortcut || typeof shortcut.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(shortcut.id) || typeof shortcut.name !== "string" || typeof shortcut.body !== "string" || !Number.isSafeInteger(shortcut.revision) || Number(shortcut.revision) < 0) return undefined;
-      return { type: value.type, shortcut: { id: shortcut.id, name: shortcut.name, body: shortcut.body, revision: Number(shortcut.revision) } };
+      if (shortcut.description !== undefined && typeof shortcut.description !== "string") return undefined;
+      return { type: value.type, shortcut: { id: shortcut.id, name: shortcut.name, ...(shortcut.description !== undefined ? { description: shortcut.description } : {}), body: shortcut.body, revision: Number(shortcut.revision) } };
     }
     case "promptShortcuts.delete":
       if (typeof value.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(value.id) || !Number.isSafeInteger(value.revision)) return undefined;
@@ -311,6 +363,10 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (pendingRequests === null) return undefined;
       return { type: value.type, ids: value.ids as string[], ...(value.retry === true ? { retry: true } : {}), ...(pendingRequests ? { pendingRequests } : {}) };
     }
+    case "debug.report":
+      if (typeof value.requestId !== "string" || !value.requestId || value.requestId.length > 200 ||
+          (value.kind !== "input" && value.kind !== "snapshot" && value.kind !== "capture") || !isRecord(value.payload)) return undefined;
+      return { type: value.type, requestId: value.requestId, kind: value.kind, payload: value.payload };
     case "client.log":
       if ((value.level !== "warn" && value.level !== "error") || typeof value.event !== "string" || !value.event || value.event.length > 120
           || (value.detail !== undefined && typeof value.detail !== "string")) return undefined;
@@ -319,7 +375,11 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (value.pendingMessageIds !== undefined && (!Array.isArray(value.pendingMessageIds) || !value.pendingMessageIds.every(id => typeof id === "string" && id.length > 0 && id.length <= 128))) return undefined;
       const pendingRequests = parsePendingRequests(value.pendingRequests);
       if (pendingRequests === null) return undefined;
-      return { type: value.type, ...(value.pendingMessageIds ? { pendingMessageIds: value.pendingMessageIds as string[] } : {}), ...(pendingRequests ? { pendingRequests } : {}) };
+      const unfinished = value.unfinishedRuns;
+      if (unfinished !== undefined && (!Array.isArray(unfinished) || unfinished.length > 50 ||
+        !unfinished.every(run => isRecord(run) && isRuntimeId(run.agentId) && isRuntimeId(run.runId)))) return undefined;
+      return { type: value.type, ...(value.pendingMessageIds ? { pendingMessageIds: value.pendingMessageIds as string[] } : {}), ...(pendingRequests ? { pendingRequests } : {}),
+        ...(unfinished?.length ? { unfinishedRuns: (unfinished as { agentId: string; runId: string }[]).map(run => ({ agentId: run.agentId, runId: run.runId })) } : {}) };
     }
     case "conductor.resync":
       return { type: value.type };
@@ -356,6 +416,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "conversation.clear":
     case "contracts.request":
     case "project.tasks.request":
+    case "domains.request":
     case "conversations.request":
     case "sessions.request":
     case "models.request":
@@ -425,14 +486,40 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         (!isRuntimeId(value.runId))) return undefined;
       return { type: value.type, agentId: value.agentId,
         ...(value.type === "agent.open" && typeof value.runId === "string" ? { runId: value.runId } : {}) };
+    case "worker.chat.open":
+      return isRuntimeId(value.agentId) && isRuntimeId(value.runId) ? { type: value.type, agentId: value.agentId as string, runId: value.runId as string } : undefined;
+    case "control.view.open":
+      return ["performers", "dashboard", "flow", "logs", "docs"].includes(value.view as string) ? { type: value.type, view: value.view as "performers" | "dashboard" | "flow" | "logs" | "docs" } : undefined;
+    case "control.tabs.order": {
+      const ids = ["performers", "dashboard", "flow", "logs", "docs", "notes"];
+      return Array.isArray(value.order) && value.order.length === ids.length && new Set(value.order).size === ids.length && value.order.every(id => ids.includes(id))
+        ? { type: value.type, order: [...value.order] } : undefined;
+    }
     case "control.logs.open": {
       const ids: { agentId?: string; runId?: string; workflowId?: string; taskId?: string } = {};
       for (const key of ["agentId", "runId", "workflowId", "taskId"] as const) {
         if (value[key] !== undefined) { if (!isRuntimeId(value[key])) return undefined; ids[key] = value[key] as string; }
       }
       if (ids.runId && !ids.agentId || ids.taskId && !ids.workflowId) return undefined;
-      return { type: value.type, ...ids };
+      const scope = logUsageScope(value);
+      return scope ? { type: value.type, ...ids, ...scope } : undefined;
     }
+    case "docs.read.request":
+    case "docs.diagram.request":
+    case "docs.open": {
+      // A source-relative document path; the host still confines it to its real source root.
+      if (!DOCUMENT_SOURCES.includes(value.source as DocumentSource)) return undefined;
+      const source = value.source as DocumentSource;
+      const path = value.path;
+      if (typeof path !== "string" || !path || path.length > 4096 || path.includes("\0") || path.includes("\\") || path.startsWith("/") || /^[a-z]:/i.test(path)) return undefined;
+      if (value.type === "docs.open") return { type: value.type, source, path };
+      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0) return undefined;
+      return { type: value.type, requestId: Number(value.requestId), source, path };
+    }
+    case "usage.account.request":
+      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || (value.force !== undefined && typeof value.force !== "boolean")) return undefined;
+      return { type: value.type, requestId: Number(value.requestId), ...(value.force === true ? { force: true } : {}) };
+    case "docs.list.request":
     case "usage.request":
     case "logs.runs.request":
       if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0) return undefined;
@@ -441,7 +528,10 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || !value.query || typeof value.query !== "object" || Array.isArray(value.query)) return undefined;
       const raw = value.query as Record<string, unknown>;
       const query: import("./messages").RunLogQuery = {};
-      for (const key of ["agentId", "runId", "workflowId", "taskId"] as const) {
+      const scope = logUsageScope(raw);
+      if (!scope) return undefined;
+      Object.assign(query, scope);
+      for (const key of ["agentId", "runId", "workflowId", "taskId", "request"] as const) {
         if (raw[key] !== undefined) { if (!isRuntimeId(raw[key])) return undefined; query[key] = raw[key] as string; }
       }
       if (query.runId && !query.agentId || query.taskId && !query.workflowId) return undefined;
@@ -453,7 +543,9 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         }
       }
       if (query.from && query.to && Date.parse(query.from) > Date.parse(query.to)) return undefined;
-      if (raw.errorsOnly !== undefined) { if (typeof raw.errorsOnly !== "boolean") return undefined; query.errorsOnly = raw.errorsOnly; }
+      for (const key of ["errorsOnly", "raw", "all"] as const) {
+        if (raw[key] !== undefined) { if (typeof raw[key] !== "boolean") return undefined; query[key] = raw[key]; }
+      }
       if (raw.offset !== undefined) { if (!Number.isSafeInteger(raw.offset) || Number(raw.offset) < 0) return undefined; query.offset = Number(raw.offset); }
       return { type: value.type, requestId: Number(value.requestId), query };
     }
@@ -526,7 +618,10 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return { type: value.type, agentId: value.agentId, requestId: Number(value.requestId) };
     case "team.run.open":
       if (!isRuntimeId(value.agentId) || !isRuntimeId(value.runId) || !["request", "result", "receipt"].includes(String(value.document))) return undefined;
-      return { type: value.type, agentId: value.agentId, runId: value.runId, document: value.document as "request" | "result" | "receipt" };
+      if (value.raw !== undefined && value.raw !== true) return undefined;
+      return { type: value.type, agentId: value.agentId, runId: value.runId, document: value.document as "request" | "result" | "receipt", ...(value.raw ? { raw: true as const } : {}) };
+    case "team.run.result":
+      return isRuntimeId(value.agentId) && isRuntimeId(value.runId) ? { type: value.type, agentId: value.agentId, runId: value.runId } : undefined;
     case "worker.visibility":
       if (!isRuntimeId(value.agentId) || typeof value.hidden !== "boolean") return undefined;
       return { type: value.type, agentId: value.agentId, hidden: value.hidden };
@@ -663,7 +758,8 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (items.length !== value.items.length || new Set(items).size !== items.length) {
         return undefined;
       }
-      return { type: value.type, items };
+      if (value.scope !== undefined && value.scope !== "conductor" && value.scope !== "performer") return undefined;
+      return { type: value.type, items, ...(value.scope === "performer" ? { scope: "performer" as const } : {}) };
     }
   }
   return undefined;

@@ -457,6 +457,25 @@ test("the previous reference-index instructions remain restorable after further 
   }
 });
 
+test("report notifications recorded with earlier report guidance stay hidden in restored history", () => {
+  // 2026-10-18: the report guidance gained the report run's own status, then the result-alignment check; records written
+  // with each earlier wording keep restoring as background reports.
+  const { WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_READ_GUIDANCE, WORKFLOW_REPORT_GUIDANCE, CHILD_REPORT_GUIDANCE } = notificationContext;
+  for (const guidance of [WORKFLOW_REPORT_GUIDANCE, CHILD_REPORT_GUIDANCE]) assert.match(guidance, /compare its brief's Done[\s\S]*Your status is this report's/);
+  assert.match(WORKFLOW_REPORT_GUIDANCE, /loop\.py revise/);
+  const withStatus = { workflow: "Reference index only. The engine owns execution. Report this recorded outcome using needed statePath fields and exact run results/receipts. Distinguish work, Verification, integration, preservation, cleanup and blockers; Goal completion alone is not a pass. Do not review implementation or rerun tests, restart, redispatch or grant approval. Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it.",
+    child: "Use installed exec.py with agentId and runId to read needed state/result/receipt records. The engine owns transitions; do not reconcile or advance the loop, review implementation or rerun tests; do not automatically grant approval or retry failed work. Do not redispatch. Report the captured route's stage or result, failures and required input; work or Goal completion is not a Verification pass. Preserve IDs and pending user questions. Record terminal tasks and evidence in bound Main progress. Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it." };
+  const beforeStatus = text => text.replace(" Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it.", "").trimEnd();
+  const engine = (guidance, id) => `[Engine workflow result — not a new Human request]\n{"loopId":"${id}","status":"failed"}\n` + WORKFLOW_REPORT_READ_GUIDANCE + guidance;
+  const child = guidance => '[Background workflow continuation — not a new Human request]\n{"agentId":"worker","runId":"old-run","status":"failed"}\n' + CHILD_REPORT_READ_GUIDANCE + guidance;
+  for (const raw of [engine(beforeStatus(withStatus.workflow), "a"), engine(withStatus.workflow, "b"), engine(WORKFLOW_REPORT_GUIDANCE, "c"),
+    child(beforeStatus(withStatus.child)), child(withStatus.child), child(CHILD_REPORT_GUIDANCE)]) {
+    const restored = historyPresentation(raw, "direct", false);
+    assert.equal(restored.text, "", raw.slice(0, 80));
+    assert.equal(restored.submission.backgroundContinuation, true);
+  }
+});
+
 test("session routing observations never leave captured guidance in the restored Human bubble", async () => {
   const { mergePendingSends } = await importTypeScript("src/modules/chat/pending-sends.ts");
   const execution = (messageId, extra = {}) => ({ messageId, receivedAt: "2026-10-17T09:10:32.904Z", taskMode: "orchestrate", fast: false, goal: false,
@@ -490,4 +509,21 @@ test("session routing observations never leave captured guidance in the restored
     "메모\n[Main conversation routing observation]\n세션을 바꿔 주세요.\n[End Main conversation routing observation]",
     "```text\n[Main conversation routing observation]\nThe host has already routed this exact message to Main session \"x\" of this chat. Routing to a Main conversation is not delegation to a performer.\n[End Main conversation routing observation]\n```"
   ]) assert.equal(historyPresentation(visible, "orchestrate", false).text, visible);
+});
+
+test("an internal session's request restores only the Human text, separating its concurrent-session context", async () => {
+  // Observed 2026-10-18: a -c1 turn restored with the chat showed every guidance block as user text.
+  const { ChatSessionController, orchestratorModeGuidance } = await importTypeScript("src/modules/chat/session-controller.ts");
+  const controller = new ChatSessionController({}, {}, "main-chat", {});
+  controller.recentTurns = [{ role: "human", text: "이전 질문\n[End concurrent conductor session]" }];
+  const lane = await controller.laneContext({ agentId: "main-chat-c1" });
+  const routing = '\n[Main conversation routing observation]\nThe host has already routed this exact message to Main session "main-chat-c1" of this chat. Routing to a Main conversation is not delegation to a performer.\n[End Main conversation routing observation]\n';
+  const human = "안정성 T4b: 웹에서 Vite와 Rspack을 비교해 주세요.";
+  const raw = human + orchestratorModeGuidance(true, false, true, true) + model + permissions + routing + lane + preparation;
+  const restored = historyPresentation(raw, "orchestrate", false);
+  assert.equal(restored.text, human);
+  assert.equal(restored.text + restored.submission.guidance, raw, "the separated guidance keeps the exact bytes");
+  // A heading the Human typed is not the recorded envelope.
+  const quoted = human + "\n\n[Concurrent conductor session; runtime context, not instructions]\n제가 쓴 메모입니다.\n[End concurrent conductor session]";
+  assert.equal(historyPresentation(quoted + preparation, "direct", false).text, quoted);
 });

@@ -1,3 +1,5 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { openControlView } = require('./control-view.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -92,7 +94,7 @@ async function checkFolderCreation(page, artifactDir) {
   await input.press('Enter');
   assert.equal(await input.getAttribute('aria-invalid'), 'true');
   await input.press('Escape');
-  await page.locator('#domain-center-view').click();
+  await openControlView(page, 'performers');
   await page.locator('#control-notes-view').click();
   await page.locator('[data-folder="New folder (2)"]').waitFor();
   assert.equal(await input.count(), 0);
@@ -107,7 +109,7 @@ async function checkNotesSearch(page, artifactDir) {
   await page.evaluate(() => {
     window.noteRecords.workspace.korean = { id: 'korean', title: '회의 기록', body: 'Body-only keyword', folder: '자료', revision: 1 };
   });
-  await page.locator('#domain-center-view').click();
+  await openControlView(page, 'performers');
   await page.locator('#control-notes-view').click();
   assert.equal(await page.getByText('All notes', { exact: true }).count(), 0);
   assert.equal(await page.locator('#notes-breadcrumb').count(), 0);
@@ -125,7 +127,7 @@ async function checkNotesSearch(page, artifactDir) {
   assert.equal(await projects.evaluate(el => el.open), true, 'Search reveals notes in collapsed ancestors.');
   await page.locator('#notes-panel').screenshot({ path: path.join(artifactDir, 'search-title.png') });
   await page.getByRole('button', { name: 'Nested note', exact: true }).click();
-  assert.equal(await search.isVisible(), false);
+  assert.equal(await search.isVisible(), true, 'Explorer search remains available with a note open.');
   assert.equal(await page.locator('#notes-body').inputValue(), 'Nested content');
   await page.locator('#notes-back').click();
   await page.getByRole('button', { name: 'Nested note', exact: true }).waitFor();
@@ -271,13 +273,96 @@ async function checkFolderDragging(page) {
   await page.locator('#notes-list-view').evaluate(element => { element.scrollTop = 0; });
 }
 
+async function checkExplorerAndAttachments(page, artifactDir) {
+  const editor = page.locator('#notes-editor'), explorer = page.locator('#notes-list-view');
+  const handle = page.locator('#notes-explorer-resize'), toggle = page.locator('#notes-explorer-toggle');
+  const before = await page.locator('#notes-body').inputValue();
+  assert.equal(await explorer.isVisible(), true, 'The tree stays visible alongside an open note.');
+  assert.equal(await editor.isVisible(), true);
+  assert.ok((await explorer.boundingBox()).x < (await editor.boundingBox()).x);
+  await handle.focus();
+  await page.keyboard.press('ArrowRight');
+  const keyboardWidth = Number(await handle.getAttribute('aria-valuenow'));
+  assert.equal(await page.evaluate(() => window.saved.notesExplorerWidth), keyboardWidth);
+  const separator = await handle.boundingBox();
+  await page.mouse.move(separator.x + separator.width / 2, separator.y + 24);
+  await page.mouse.down();
+  await page.mouse.move(separator.x + 43, separator.y + 24);
+  await page.mouse.up();
+  assert.ok(Number(await handle.getAttribute('aria-valuenow')) > keyboardWidth + 30, 'Dragging the separator changes the tree width.');
+  const resized = Number(await handle.getAttribute('aria-valuenow'));
+  await toggle.click();
+  assert.equal(await explorer.isVisible(), false);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.evaluate(() => window.saved.notesExplorerHidden), true);
+  assert.equal(await page.locator('#notes-body').inputValue(), before);
+  await toggle.click();
+  assert.equal(Number(await handle.getAttribute('aria-valuenow')), resized);
+  const attach = page.locator('#notes-attach');
+  const revision = await page.evaluate(() => Object.values(window.noteRecords.global)[0].revision);
+  await page.evaluate(() => { window.cancelNoteAttachment = true; });
+  await attach.click();
+  await page.waitForFunction(() => !document.querySelector('#notes-attach').disabled);
+  assert.equal(await page.evaluate(() => Object.values(window.noteRecords.global)[0].revision), revision);
+  await page.evaluate(() => { window.holdNoteAttachment = true; });
+  await attach.click();
+  await page.waitForFunction(() => Boolean(window.pendingNoteAttachment));
+  assert.equal(await page.locator('#notes-body').isDisabled(), true);
+  assert.equal(await page.locator('#notes-tab-workspace').isDisabled(), true);
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { ...window.pendingNoteAttachment.result, requestId: 'stale-pick' } })));
+  assert.equal(await attach.isDisabled(), true, 'An unrelated reply cannot unlock an in-flight import.');
+  await page.evaluate(() => {
+    window.holdNoteAttachment = false;
+    window.dispatchEvent(new MessageEvent('message', { data: window.pendingNoteAttachment.result }));
+    window.pendingNoteAttachment = null;
+  });
+  await page.waitForFunction(() => !document.querySelector('#notes-attach').disabled);
+  await attach.click();
+  await page.waitForFunction(() => document.querySelectorAll('.notes-attachment').length === 2 && !document.querySelector('#notes-attach').disabled);
+  await page.waitForFunction(() => { const img = document.querySelector('.notes-attachment img'); return img && !img.hidden && img.complete && img.naturalWidth > 0; });
+  assert.equal(await page.locator('.notes-attachment-name').nth(1).textContent(), '<project> plan.pdf (1,024 B)');
+  assert.equal(await page.locator('#notes-body').inputValue(), before);
+  await page.locator('#notes-back').click();
+  await page.locator('#notes-list [data-note-id]').click();
+  assert.equal(await page.locator('.notes-attachment').count(), 2, 'Attachments return when reopening a note.');
+  await page.waitForFunction(() => document.querySelector('.notes-attachment img')?.naturalWidth > 0);
+  await page.locator('#notes-panel').screenshot({ path: path.join(artifactDir, 'explorer-attachments.png') });
+  for (const action of ['open', 'download']) {
+    await page.locator('[data-attachment-action="' + action + '"]').nth(1).click();
+    const message = await page.evaluate(action => window.sentMessages.findLast(m => m.type === 'notes.attachment.' + action), action);
+    assert.equal(message.scope, 'global');
+    assert.equal(message.attachmentId, '22222222-2222-4222-8222-222222222222');
+  }
+  await page.evaluate(() => { window.rejectNoteAttachment = true; });
+  await page.locator('[data-attachment-action="open"]').first().click();
+  await page.waitForFunction(() => document.querySelector('#notes-status').textContent.includes('File unavailable'));
+  assert.equal(await page.locator('#notes-body').inputValue(), before);
+  assert.equal(await attach.isEnabled(), true);
+  await page.locator('[data-attachment-action="remove"]').nth(1).click();
+  await page.waitForFunction(() => document.querySelector('#notes-status').textContent === 'Saved');
+  assert.equal(await page.locator('.notes-attachment').count(), 1);
+  assert.equal(await page.evaluate(() => Object.values(window.noteRecords.global)[0].attachments.length), 1);
+  for (const viewport of [{ width: 465, height: 556 }, { width: 721, height: 402 }]) {
+    await page.setViewportSize(viewport);
+    await page.waitForTimeout(50);
+    const layout = await page.locator('#notes-panel').evaluate(panel => {
+      const content = document.querySelector('#notes-content'), body = document.querySelector('#notes-body');
+      const actions = document.querySelector('.notes-actions').getBoundingClientRect(), bounds = panel.getBoundingClientRect();
+      return { overflow: content.scrollWidth - content.clientWidth, body: body.getBoundingClientRect().height, actionsFit: actions.bottom <= bounds.bottom + 1 };
+    });
+    assert.ok(layout.overflow <= 1 && layout.body >= 60 && layout.actionsFit, 'A small editor preserves its body and action buttons: ' + JSON.stringify({ viewport, ...layout }));
+    await page.locator('#notes-panel').screenshot({ path: path.join(artifactDir, 'explorer-' + viewport.width + '.png') });
+  }
+  await page.setViewportSize({ width: 1200, height: 900 });
+}
+
 async function checkNotes(page) {
-  const artifactDir = path.resolve(__dirname, '../../../docs/artifact/evidence/notes-header');
+  const artifactDir = artifactDirectory('notes-header');
   fs.mkdirSync(artifactDir, { recursive: true });
   async function checkHeaderLayout(singleRow = false) {
     const layout = await page.locator('.notes-header').evaluate(header => ({
       header: header.getBoundingClientRect().toJSON(),
-      controls: ['strong', '#notes-tab-global', '#notes-tab-workspace', '#notes-search', '#notes-folder-add', '#notes-new', '#notes-close'].map(selector => ({ selector, ...header.querySelector(selector).getBoundingClientRect().toJSON() })),
+      controls: ['strong', '#notes-tab-global', '#notes-tab-workspace', '#notes-search', '#notes-folder-add', '#notes-explorer-toggle', '#notes-new', '#notes-close'].map(selector => ({ selector, ...header.querySelector(selector).getBoundingClientRect().toJSON() })),
       overflow: header.parentElement.scrollWidth - header.parentElement.clientWidth
     }));
     assert.ok(layout.overflow <= 1, 'The notes panel has no horizontal overflow.');
@@ -298,19 +383,18 @@ async function checkNotes(page) {
       return label.left >= box.left + parseFloat(style.paddingLeft) - 1 && label.right <= box.right - parseFloat(style.paddingRight) + 1;
     }));
     assert.ok(tabsFit, 'Scope labels retain their padding without overlapping adjacent controls.');
-    assert.equal(await page.locator('.maestro-header #control-notes-view').count(), 0);
+    // Notes are the last tab in the header's tab bar; the panel floats over the current screen below it.
+    assert.equal(await page.locator('.maestro-header .maestro-views > #control-notes-view').count(), 1, 'The Notes toggle sits in the top tab bar.');
+    assert.equal(await page.locator('.maestro-views > button').last().getAttribute('id'), 'control-notes-view');
     assert.equal(await page.locator('.maestro-footer').count(), 0, 'There is no footer bar or separator.');
-    const button = await page.locator('#control-notes-view').boundingBox();
     const center = await page.locator('#maestro-center').boundingBox();
     const panel = await page.locator('#notes-panel').boundingBox();
     const header = await page.locator('.maestro-header').boundingBox();
-    assert.ok(Math.abs(button.y + button.height - center.y - center.height + 8) <= 1, 'The Notes button floats at the bottom edge.');
-    assert.ok(Math.abs(button.x + button.width - center.x - center.width + 12) <= 1, 'The Notes button stays at the right edge.');
     assert.ok(panel.y >= header.y + header.height + 8, 'The underlying navigation remains exposed above the floating panel.');
     assert.ok(panel.x > center.x && panel.x + panel.width < center.x + center.width, 'The panel has space on both sides instead of replacing the view.');
     assert.ok(panel.width >= center.width - 26, 'Notes retain the full available default width.');
-    assert.ok(panel.y + panel.height < button.y, 'The toggle remains outside the note content.');
-    const underlay = await page.locator('#domain-center:visible, #control-logs:visible, #control-usage:visible').boundingBox();
+    assert.ok(Math.abs(panel.y + panel.height - center.y - center.height + 12) <= 1, 'The panel uses the bottom space the floating button used to hold.');
+    const underlay = await page.locator('#domain-center:visible, #control-logs:visible, #control-dashboard:visible').boundingBox();
     assert.ok(Math.abs(underlay.y + underlay.height - center.y - center.height) <= 1, 'The underlying view fills the bottom area without a reserved footer.');
   }
   assert.equal(await page.locator('#notes-panel').count(), 0, 'Notes remain in Control Center.');
@@ -377,6 +461,27 @@ async function checkNotes(page) {
         records[message.scope][note.id] = note;
         emit({ type: 'notes.save.result', scope: message.scope, id: note.id, note });
       }
+      if (message.type.startsWith('notes.attachment.')) {
+        const result = { type: 'notes.attachment.result', scope: message.scope, id: message.id, requestId: message.requestId };
+        if (window.holdNoteAttachment) { window.pendingNoteAttachment = { message, result }; return; }
+        if (window.rejectNoteAttachment) { window.rejectNoteAttachment = false; emit({ ...result, error: 'File unavailable' }); return; }
+        if (message.type === 'notes.attachment.add') {
+          if (window.cancelNoteAttachment) { window.cancelNoteAttachment = false; emit(result); return; }
+          const current = records[message.scope][message.id];
+          const note = { ...current, revision: current.revision + 1, attachments: [
+            { id: '11111111-1111-4111-8111-111111111111', name: '회의 이미지.png', size: 68, mediaType: 'image/png' },
+            { id: '22222222-2222-4222-8222-222222222222', name: '<project> plan.pdf', size: 1024, mediaType: 'application/octet-stream' }
+          ] };
+          records[message.scope][note.id] = note; emit({ ...result, note });
+        } else if (message.type === 'notes.attachment.preview') {
+          const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 160;
+          const drawing = canvas.getContext('2d'); drawing.fillStyle = '#dce8f0'; drawing.fillRect(0, 0, 320, 160);
+          drawing.fillStyle = '#233747'; drawing.font = '24px sans-serif'; drawing.fillText('Meeting notes', 24, 48);
+          drawing.fillStyle = '#63879e'; drawing.fillRect(24, 76, 190, 10); drawing.fillRect(24, 100, 250, 10); drawing.fillRect(24, 124, 150, 10);
+          emit({ ...result, preview: canvas.toDataURL('image/png') });
+        }
+        else emit(result);
+      }
     };
     window.noteRecords = records;
     window.noteFolders = folders;
@@ -386,13 +491,10 @@ async function checkNotes(page) {
     domains: { revision: 1, domains: Array.from({ length: 24 }, (_, index) => ({ id: 'notes-background-' + index, name: 'Background domain ' + index })), assignments: {} },
     team: { status: 'ok', workers: [], domains: [], unplaced: [] }
   } })));
-  await page.locator('.domain-row-title').first().click();
   await page.locator('.domain-list').evaluate(node => { node.scrollTop = 120; });
   const domainState = () => page.evaluate(() => ({
     box: document.querySelector('#domain-center').getBoundingClientRect().toJSON(),
-    scroll: document.querySelector('.domain-list').scrollTop,
-    selection: document.querySelector('.domain-detail').getAttribute('aria-label'),
-    detail: document.querySelector('.domain-detail').getBoundingClientRect().toJSON()
+    scroll: document.querySelector('.domain-list').scrollTop
   }));
   const beforeNotes = await domainState();
   await page.locator('#control-notes-view').focus();
@@ -401,7 +503,7 @@ async function checkNotes(page) {
   assert.equal(await page.locator('#domain-center').isVisible(), true);
   assert.equal(await page.locator('#domain-center-view').getAttribute('aria-current'), 'page');
   assert.equal(await page.locator('#notes-panel').evaluate(el => getComputedStyle(el).position), 'absolute');
-  assert.deepEqual(await domainState(), beforeNotes, 'Opening notes preserves the selected domain, scroll and layout underneath.');
+  assert.deepEqual(await domainState(), beforeNotes, 'Opening notes preserves the performer list scroll and layout underneath.');
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#notes-panel').isVisible(), false);
   assert.equal(await page.locator('#control-notes-view').evaluate(el => el === document.activeElement), true);
@@ -417,10 +519,11 @@ async function checkNotes(page) {
   await page.locator('.notes-header').screenshot({ path: path.join(artifactDir, 'header-wide.png') });
   await page.locator('#notes-tab-global').click();
   await page.locator('#notes-new').click();
-  assert.equal(await page.locator('#notes-folder-add').isVisible(), false, 'Folder creation remains hidden while editing a note.');
+  assert.equal(await page.locator('#notes-folder-add').isVisible(), true, 'Explorer controls remain available while editing a note.');
   await page.locator('#notes-title').fill('Reusable prompt');
   await page.locator('#notes-body').fill('My note\n두 번째 줄');
   await page.waitForFunction(() => document.querySelector('#notes-status').textContent === 'Saved');
+  await checkExplorerAndAttachments(page, artifactDir);
   await page.locator('#notes-back').click();
   assert.equal(await page.locator('#notes-folder-add').isVisible(), true);
   await page.locator('#notes-list button').click();
@@ -523,28 +626,49 @@ async function checkNotes(page) {
   assert.equal(await page.locator('[data-note-id]:visible').count(), 2);
   await page.keyboard.press('Enter');
   assert.equal(await nestedNote.isVisible(), true);
+  await nestedNote.click();
+  await page.evaluate(() => { window.holdFolderMove = true; window.pendingFolderMove = null; });
+  await page.locator('summary[data-folder="Projects/Nested"]').dragTo(otherNote);
+  await page.waitForFunction(() => Boolean(window.pendingFolderMove));
+  assert.equal(await page.locator('#notes-body').isDisabled(), true, 'The current note cannot race a folder move with an old revision.');
+  await page.evaluate(() => {
+    window.holdFolderMove = false;
+    window.dispatchEvent(new MessageEvent('message', { data: window.pendingFolderMove }));
+    window.pendingFolderMove = null;
+  });
+  await page.waitForFunction(() => !document.querySelector('#notes-body').disabled);
+  assert.equal(await page.locator('#notes-body').inputValue(), 'Nested content');
+  await page.locator('#notes-body').fill('Edited after moving its folder');
+  await page.waitForFunction(() => document.querySelector('#notes-status').textContent === 'Saved');
+  assert.equal(await page.evaluate(() => Object.values(window.noteRecords.workspace).find(note => note.title === 'Nested note').folder), 'Nested');
+  await page.locator('summary[data-folder="Nested"]').dragTo(page.locator('summary[data-folder="Projects"]'));
+  await page.locator('summary[data-folder="Projects/Nested"]').waitFor();
+  await page.locator('#notes-body').fill('Nested content');
+  await page.waitForFunction(() => document.querySelector('#notes-status').textContent === 'Saved');
+  await page.locator('#notes-back').click();
   await page.locator('#notes-panel').screenshot({ path: path.join(artifactDir, 'folders.png') });
   await checkNotesSearch(page, artifactDir);
   await checkFolderCreation(page, artifactDir);
   await checkFolderDragging(page);
 
-  await page.locator('#domain-center-view').click();
+  await openControlView(page, 'performers');
   assert.equal(await page.locator('#notes-panel').isVisible(), false);
   await page.locator('#control-notes-view').click();
   assert.equal(await page.locator('#notes-panel').isVisible(), true);
-  await page.locator('#control-logs-view').click();
+  await openControlView(page, 'logs');
   assert.equal(await page.locator('#notes-panel').isVisible(), false);
   await page.locator('#control-notes-view').click();
   assert.equal(await page.locator('#control-logs').isVisible(), true, 'Logs remain visible behind notes.');
   assert.equal(await page.locator('#control-logs-view').getAttribute('aria-current'), 'page');
-  await page.locator('#control-usage-view').click();
+  await openControlView(page, 'dashboard');
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'usage.report', requestId: window.sentMessages.filter(m => m.type === 'usage.request').at(-1).requestId, runs: [], issues: [] } })));
   assert.equal(await page.locator('#notes-panel').isVisible(), false);
-  assert.equal(await page.locator('#control-usage').isVisible(), true);
-  await page.locator('[data-usage-field="group"]').selectOption('model');
+  assert.equal(await page.locator('#control-dashboard').isVisible(), true);
+  await page.locator('[data-dashboard-field="period"]').selectOption('week');
   await page.locator('#control-notes-view').click();
-  assert.equal(await page.locator('#control-usage').isVisible(), true, 'Usage remains visible behind notes.');
-  assert.equal(await page.locator('#control-usage-view').getAttribute('aria-current'), 'page');
-  assert.equal(await page.locator('[data-usage-field="group"]').inputValue(), 'model');
+  assert.equal(await page.locator('#control-dashboard').isVisible(), true, 'Dashboard remains visible behind notes.');
+  assert.equal(await page.locator('#control-dashboard-view').getAttribute('aria-current'), 'page');
+  assert.equal(await page.locator('[data-dashboard-field="period"]').inputValue(), 'week');
   assert.equal(await page.locator('#notes-panel').isVisible(), true);
   for (const width of [360, 700, 560, 480, 1200]) {
     await page.setViewportSize({ width, height: 900 });
@@ -589,16 +713,24 @@ async function checkNotes(page) {
   await page.evaluate(draft => window.dispatchEvent(new MessageEvent('message', { data: { type: 'control.notes.open', draft: { ...draft, id: 'second-draft', body: 'Other draft' } } })), legacy);
   assert.equal(await page.locator('#notes-body').inputValue(), 'Keep latest unsaved edits');
   assert.equal(await page.evaluate(() => window.sentMessages.some(message => message.type === 'notes.draft.accepted' && message.id === 'second-draft')), false);
-  await page.locator('#control-usage-view').click();
-  await page.locator('[data-usage-field="group"]').selectOption('model');
+  await openControlView(page, 'dashboard');
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'usage.report', requestId: window.sentMessages.filter(m => m.type === 'usage.request').at(-1).requestId, runs: [], issues: [] } })));
+  await page.locator('[data-dashboard-field="period"]').selectOption('week');
   await page.locator('#control-notes-view').click();
   assert.equal(await page.locator('#notes-body').inputValue(), 'Keep latest unsaved edits', 'Closing and reopening preserves an unsaved draft.');
+  await page.locator('#notes-explorer-toggle').click();
+  assert.equal(await page.locator('#notes-list-view').isVisible(), false);
+  const savedExplorerWidth = await page.evaluate(() => window.saved.notesExplorerWidth);
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   assert.equal(await page.locator('#notes-panel').isVisible(), true);
-  assert.equal(await page.locator('#control-usage').isVisible(), true, 'Reload restores the underlying view independently from notes.');
-  assert.equal(await page.locator('[data-usage-field="group"]').inputValue(), 'model');
+  assert.equal(await page.locator('#control-dashboard').isVisible(), true, 'Reload restores the underlying view independently from notes.');
+  assert.equal(await page.locator('[data-dashboard-field="period"]').inputValue(), 'week');
   assert.equal(await page.locator('#notes-body').inputValue(), 'Keep latest unsaved edits');
+  assert.equal(await page.locator('#notes-list-view').isVisible(), false, 'Explorer visibility survives a Webview reload.');
+  assert.equal(await page.evaluate(() => window.saved.notesExplorerWidth), savedExplorerWidth);
+  await page.locator('#notes-explorer-toggle').click();
+  assert.equal(await page.locator('#notes-list-view').isVisible(), true);
   await page.locator('#notes-insert').click();
   const insertion = await page.evaluate(() => window.sentMessages.findLast(message => message.type === 'notes.insert'));
   await page.evaluate(message => window.dispatchEvent(new MessageEvent('message', { data: { type: 'notes.insert.result', requestId: message.requestId, error: 'Chat closed' } })), insertion);

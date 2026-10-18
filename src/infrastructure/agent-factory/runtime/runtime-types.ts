@@ -133,6 +133,11 @@ export interface ChildAgentSession {
   readonly runUpdatedAt?: string;
   readonly taskBinding?: Record<string, unknown>;
   readonly parentRunId?: string;
+  /**
+   * The Main session that dispatched this run: the chat's primary or one of its internal sessions (`<primary>-cN`).
+   * Its completion is reported back to that session, which holds the delegation context.
+   */
+  readonly parentAgentId?: string;
   readonly parentConversationId?: string;
   readonly currentConversation?: boolean;
   readonly taskMode?: TaskMode;

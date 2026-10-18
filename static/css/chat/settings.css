@@ -39,13 +39,13 @@
 .agent-settings-heading > strong { font-size: 14px; font-weight: 600; }
 .agent-settings-close { display: grid; place-items: center; width: 26px; height: 26px; padding: 4px; }
 .agent-settings-close-icon {width: var(--af-icon-size);height: var(--af-icon-size); }
-.agent-settings-columns, .agent-model-row { display: grid; grid-template-columns: 64px minmax(0, 1.35fr) minmax(84px, 1fr) 54px; align-items: center; gap: 8px; }
+.agent-settings-columns, .agent-model-row { display: grid; grid-template-columns: 112px minmax(0, 1.35fr) minmax(84px, 1fr) 82px; align-items: center; gap: 8px; }
 .agent-settings-columns { padding-bottom: 5px; font-size: 11px; color: var(--af-muted); }
 .agent-settings-columns > :last-child { justify-self: center; white-space: nowrap; }
 .agent-model-row { box-sizing: border-box; min-height: 64px; padding: 5px 0; min-width: 0; font-size: 12px; }
 /* Short panels: slightly tighter rows keep all six agents visible without scrolling. */
 @media (max-height: 640px) and (min-width: 465px) { .agent-model-row { min-height: 58px; padding: 2px 0; } }
-.agent-model-name { font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.agent-model-name { min-width: 0; font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agent-model-row label { min-width: 0; }
 .agent-model-caption { display: none; }
 .agent-fast-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 10px 0 2px; border-top: 1px solid var(--vscode-panel-border, #ffffff20); }
@@ -58,33 +58,39 @@
 .agent-fast-toggle .toggle-icon { width: 28px; height: 18px; flex: 0 0 auto; stroke-width: 1.5; }
 .agent-fast-control { min-width: 0; }
 .agent-fast-placeholder { min-width: 0; min-height: 74px; visibility: hidden; }
-.agent-fast-control .agent-fast-toggle { width: fit-content; min-width: 72px; justify-self: center; padding-inline: 4px; gap: 6px; }
+.agent-fast-control .agent-fast-toggle { width: fit-content; min-width: 72px; justify-self: center; padding-inline: 4px; gap: 6px; white-space: nowrap; }
 .agent-fast-control .agent-fast-toggle > span { font-size: 10px; line-height: 16px; white-space: nowrap; }
 :is(.agent-model-menu, #settings-panel-agents, #settings-panel-bot, #settings-panel-keyboard, #settings-panel-providers, #general-permissions, .general-language, #image-converter, #unit-create-dialog, .maestro-filters) select { width: 100%; height: var(--settings-control-height, var(--af-control-height)); font-size: 12px; }
 
 .provider-row { display: grid; gap: 6px; padding: 9px 10px; margin-bottom: 6px; }
-.provider-version-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-top: 6px; }
-.provider-factory-version-controls { grid-template-columns: minmax(0, 1fr) auto auto; margin: 0 0 8px; }
+.provider-version-controls { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; gap: 6px; margin-top: 6px; }
+.provider-factory-version-controls { grid-template-columns: auto minmax(0, 1fr); align-items: center; margin: 0 0 8px; }
+.provider-factory-title { font-size: 12px; color: var(--af-muted); white-space: nowrap; }
 .provider-version-controls select:focus-visible {--af-focus-offset: -1px; }
 .provider-missing { margin-top: 8px; }
 .provider-missing summary { width: fit-content; padding: 5px 2px; color: var(--vscode-textLink-foreground, var(--af-foreground)); cursor: pointer; }
 .provider-missing-list { margin-top: 6px; }
 .provider-row-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
 .provider-state { font-size: 11px; color: var(--af-muted); white-space: nowrap; }
-.provider-state[data-detected="true"] { color: var(--vscode-testing-iconPassed, var(--af-muted)); }
-.provider-version { font-size: 11px; color: var(--af-muted); }
-.provider-update-state { width: fit-content; font-size: 11px; color: var(--vscode-warningForeground, var(--af-muted)); }
-.provider-update-state[data-current="true"] { color: var(--vscode-testing-iconPassed, var(--af-muted)); }
+/* Version, its state and (only when needed) the update action share one line. */
+.provider-version-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.provider-update-state { width: fit-content; font-size: 11px; font-weight: 600; color: var(--vscode-editorWarning-foreground, var(--vscode-warningForeground, var(--af-foreground))); }
+.provider-version-row > button { margin-inline-start: auto; }
 .provider-row-head .provider-name { flex: none; }
 .provider-auth { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .provider-auth-state { min-width: 0; font-size: 11px; color: var(--af-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-settings .provider-settings .provider-auth-refresh { flex: none; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--af-muted); font-size: 13px; line-height: 1; }
 .status-settings .provider-settings .provider-auth-refresh:hover:not(:disabled) { color: var(--af-foreground); }
 .provider-auth-state[data-auth-state="signed-in"] { color: var(--vscode-testing-iconPassed, var(--af-muted)); }
-.provider-auth-state[data-auth-state="signed-out"] { color: var(--vscode-warningForeground, var(--af-muted)); }
+.provider-auth-state[data-auth-state="signed-out"] { color: var(--vscode-editorWarning-foreground, var(--vscode-warningForeground, var(--af-muted))); }
 .provider-error { margin: 0; font-size: 11px; color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
-.provider-path-edit { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
-.provider-path-edit:has(> :nth-child(4)) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+.provider-error:has(.provider-repair) { display: flex; align-items: center; gap: 8px; }
+.provider-error:has(.provider-repair) > span { flex: 1; min-width: 0; }
+.provider-error .provider-repair { flex: none; }
+.provider-setup { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 6px; }
+.provider-setup-text { flex: 1; min-width: 0; font-size: 12px; color: var(--vscode-editorWarning-foreground, var(--af-foreground)); overflow-wrap: anywhere; }
+/* Path, then however many actions apply (browse, auto, sign in). */
+.provider-path-edit { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; gap: 6px; align-items: center; }
 .provider-path-edit input { min-width: 0; width: 100%; height: var(--settings-control-height, var(--af-control-height)); padding: 0 9px; font-size: 12px; }
 .provider-path-edit input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 
@@ -174,14 +180,11 @@
 
 /* Fit the compact settings tabs by arranging content, retaining scrolling as an
    accessibility fallback for unusually small windows or enlarged text. */
-#settings-panel-general,
-#settings-panel-agents,
-#settings-panel-providers,
-#settings-panel-bot { --settings-control-height: 28px; }
 #settings-panel-general :is(.agent-permissions-row, .general-language) { margin-block: 8px; }
 #settings-panel-providers .provider-row { padding: 6px 8px; gap: 3px; margin-bottom: 5px; }
 #settings-panel-providers .provider-version-controls { margin-top: 2px; gap: 4px; }
-#settings-panel-providers .provider-factory-version-controls { margin-top: 0; margin-bottom: 5px; }
+/* The provider grid gap already separates the version bar from the cards. */
+#settings-panel-providers .provider-factory-version-controls { margin-top: 0; margin-bottom: 0; }
 #settings-panel-providers .provider-path-edit { gap: 4px; }
 #settings-panel-bot:not([hidden]) { gap: 6px; }
 
@@ -203,8 +206,10 @@
 .aligned-settings .agent-permissions-row { grid-template-columns: 88px repeat(2, minmax(0, 1fr)); }
 .aligned-settings .agent-model-picker > .model-picker-button { grid-row: 2; }
 .agent-model-picker { position: relative; }
-.model-picker-button { position: relative; box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 32px 0 12px; border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border, #ffffff20)); border-radius: 6px; color: var(--vscode-dropdown-foreground, var(--af-foreground)); background: var(--vscode-dropdown-background, var(--vscode-editor-background)); font: inherit; font-size: 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.model-picker-button::after { content: ""; position: absolute; right: 13px; top: 14px; width: 6px; height: 6px; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg); pointer-events: none; }
+.model-picker-button { position: relative; box-sizing: border-box; width: 100%; min-width: 0; height: 28px; padding: 0 32px 0 12px; border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border, #ffffff20)); border-radius: 6px; color: var(--vscode-dropdown-foreground, var(--af-foreground)); background: var(--vscode-dropdown-background, var(--vscode-editor-background)); font: inherit; font-size: 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+/* The same caret as native selects (elements.css), so a picker and a select read as one control. */
+.model-picker-button::after { content: ""; position: absolute; right: 12px; top: 50%; width: 8px; height: 4px; transform: translateY(-50%); pointer-events: none;
+  background: linear-gradient(45deg, transparent 50%, currentColor 50%) left / 4px 4px no-repeat, linear-gradient(135deg, currentColor 50%, transparent 50%) right / 4px 4px no-repeat; }
 .model-picker-button:hover:not(:disabled) { border-color: var(--af-muted); }
 .model-picker-button:focus-visible {--af-focus-offset: -1px; }
 .model-picker-button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
@@ -238,9 +243,10 @@
   .aligned-settings .agent-permissions-row p { grid-column: 1 / -1; }
 }
 
-#general-permissions .agent-permissions-row, .general-language { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 1.5fr); gap: 8px 16px; align-items: center; margin: 12px 4px; padding: 0; border: 0; }
+/* General settings share one three-column grid: labels in column 1, selects across columns 2–3, notifications one per column. */
+#general-permissions .agent-permissions-row, .general-language { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; align-items: center; margin: 12px 4px; padding: 0; border: 0; }
 #general-permissions .agent-permissions-heading { display: block; grid-column: 1; grid-row: 1; margin: 0; }
-#general-permissions .agent-permissions-row > select { grid-column: 2; grid-row: 1; }
+#general-permissions .agent-permissions-row > select, .general-language > select { grid-column: 2 / -1; grid-row: 1; }
 #general-permissions .agent-permissions-row p { grid-column: 1 / -1; margin: 0; font-size: 11px; }
 #general-permissions .conversation-settings-row > div { min-width: 0; }
 #general-permissions .conversation-settings-row p { margin-top: 4px; }
@@ -318,7 +324,7 @@
 
 #shortcut-bindings .settings-shortcuts > div { grid-template-columns: minmax(0, 1fr) auto; }
 #shortcut-bindings dd { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
-#shortcut-bindings .shortcut-binding { display: inline-flex; align-items: center; min-width: 72px; min-height: 26px; padding: 2px 8px; box-sizing: border-box; justify-content: center; white-space: nowrap; }
+#shortcut-bindings .shortcut-binding { display: inline-flex; align-items: center; min-width: 72px; min-height: var(--settings-control-height, 28px); padding: 2px 8px; box-sizing: border-box; justify-content: center; white-space: nowrap; }
 #shortcut-bindings [data-recording] .shortcut-binding { border-color: var(--vscode-focusBorder, var(--af-color-accent)); color: var(--af-foreground); }
 #shortcut-bindings [data-recording="listening"] .shortcut-binding { border-style: dashed; color: var(--af-muted); }
 
@@ -329,6 +335,18 @@
 
 .agent-model-name { display: flex; align-items: center; gap: 6px; }
 .agent-role-icon {width: var(--af-icon-size);height: var(--af-icon-size); flex: 0 0 16px; }
+/* Conductor-side roles and performer roles are listed apart under their own headings (Human request 2026-10-18). */
+/* Each side is its own quiet panel: the Conductor's chat-facing roles and the performers it dispatches. */
+.agent-role-section { box-sizing: border-box; min-width: 0; padding: 0 10px 2px; border-radius: 8px;
+  background: color-mix(in srgb, var(--af-foreground) 5%, transparent); }
+.agent-role-section + .agent-role-section { margin-top: 10px; }
+.agent-role-group { display: flex; align-items: baseline; gap: 6px; padding: 8px 0 2px; color: var(--af-foreground); font-size: 12px; font-weight: 600; }
+.agent-role-group > .agent-role-icon { align-self: center; }
+.agent-role-group-note { min-width: 0; overflow: hidden; color: var(--af-muted); font-size: 11px; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
+#global-agent-settings .agent-role-section { display: flex; flex-direction: column; flex: 3 0 auto; }
+#global-agent-settings .agent-role-section[data-group="performer"] { flex-grow: 6; }
+#global-agent-settings .agent-role-group { flex-shrink: 0; }
+@media (forced-colors: active) { .agent-role-section { border: 1px solid CanvasText; } }
 .agent-preset-controls :is(input,button) { height: 34px; box-sizing: border-box; border-radius: 6px; }
 
 /* Keep preset help compact and consistent in both chat and default scopes. */
@@ -382,7 +400,7 @@
 :is(#model-menu, #global-agent-settings) .agent-settings-heading > #agent-preset-picker { flex: 1.2 1 0; }
 :is(#model-menu, #global-agent-settings) .agent-settings-heading > .agent-scope-row { flex: 1 1 0; }
 :is(#model-menu, #global-agent-settings) :is(#agent-preset-create, #agent-preset-rename) { position: relative; flex: 0 0 28px; }
-:is(#model-menu, #global-agent-settings) .agent-preset-icon { display: flex; align-items: center; justify-content: center; width: 28px; min-width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--af-muted); cursor: pointer; box-sizing: border-box; }
+:is(#model-menu, #global-agent-settings) .agent-preset-icon { display: flex; align-items: center; justify-content: center; width: 28px; min-width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--af-control-radius); background: transparent; color: var(--af-muted); cursor: pointer; box-sizing: border-box; }
 :is(#model-menu, #global-agent-settings) .agent-preset-icon:hover { color: var(--af-foreground); background: var(--af-hover-background); }
 :is(#model-menu, #global-agent-settings) .agent-preset-icon:disabled { opacity: .4; cursor: default; }
 :is(#model-menu, #global-agent-settings) .agent-preset-icon svg {width: var(--af-icon-size);height: var(--af-icon-size); }
@@ -391,7 +409,7 @@
 :is(#model-menu, #global-agent-settings) :is(#agent-preset-name, #agent-preset-rename-name) { padding: 0 7px; }
 :is(#model-menu, #global-agent-settings) #agent-preset-content { display: contents; }
 :is(#model-menu, #global-agent-settings) #agent-preset-content .agent-preset-controls { display: none; }
-:is(#model-menu, #global-agent-settings) .agent-preset-create-row :is(input, button) { height: 28px; border-radius: 4px; font: inherit; font-size: 12px; }
+:is(#model-menu, #global-agent-settings) .agent-preset-create-row :is(input, button) { height: 28px; border-radius: var(--af-control-radius); font: inherit; font-size: 12px; }
 :is(#model-menu, #global-agent-settings) :is(#agent-preset-name, #agent-preset-rename-name) { padding: 0 7px; }
 :is(#model-menu, #global-agent-settings) :is(#agent-preset-save, #agent-preset-rename-save) { padding: 0 8px; color: var(--af-primary-foreground); background: var(--af-primary-background); border: 0; cursor: pointer; }
 :is(#model-menu, #global-agent-settings) :is(#agent-preset-save, #agent-preset-rename-save):disabled { opacity: .45; cursor: default; }
@@ -406,7 +424,9 @@
 
 .agent-scope-row[hidden], .agent-settings-close[hidden] { display: none; }
 
-.settings-tabs button { overflow-wrap: anywhere; white-space: normal; }
+/* A tab label never breaks inside a word; tabs that do not fit move to another row. */
+.status-settings .settings-tabs { flex-wrap: wrap; }
+.status-settings .settings-tabs button { flex: 1 0 auto; white-space: nowrap; }
 
 /* The global editor reuses the model panel controls in the settings window. */
 #global-agent-settings .agent-settings-heading { flex-wrap: nowrap; margin-bottom: 8px; }
@@ -464,7 +484,6 @@
 #global-agent-settings .agent-reasoning-value { flex: 0 0 30px; font-size: 10px; }
 #global-agent-settings .agent-reasoning-slider { flex: 1; min-width: 0; }
 #global-agent-settings .model-picker-button { height: 24px; }
-#global-agent-settings .model-picker-button::after { top: 8px; }
 #global-agent-settings .agent-reasoning-slider { height: 24px; }
 #global-agent-settings .agent-reasoning-slider progress { height: 18px; }
 #global-agent-settings .agent-reasoning-control input[type="range"] { height: 24px; }
@@ -473,10 +492,18 @@
 #global-agent-settings .agent-fast-toggle { min-height: 24px; }
 #global-agent-settings .agent-fast-placeholder { min-height: 24px; }
 @container (max-width: 410px) {
+  /* The fixed-height set editor keeps the two panels but drops their titles in narrow windows. */
+  #global-agent-settings .agent-role-section { position: relative; padding-top: 4px; }
+  #global-agent-settings .agent-role-group { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #global-agent-settings .agent-role-section + .agent-role-section { margin-top: 6px; }
   #global-agent-settings .agent-model-row > :is(.agent-fast-control, .agent-fast-placeholder) { min-height: 20px; }
   #global-agent-settings .agent-fast-toggle { min-height: 20px; }
 }
 @media (max-height: 480px) and (min-width: 465px) {
+  /* Short windows keep the two panels; their titles stay for assistive technology only. */
+  #global-agent-settings .agent-role-section { position: relative; padding-top: 4px; }
+  #global-agent-settings .agent-role-group { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #global-agent-settings .agent-role-section + .agent-role-section { margin-top: 4px; }
   #global-agent-settings .agent-settings-heading { margin-bottom: 2px; }
   #global-agent-settings .agent-settings-columns { padding-bottom: 0; }
   #global-agent-settings .agent-model-row { min-height: 24px; padding-block: 0; }
@@ -484,13 +511,12 @@
   #global-agent-settings .model-picker-button { height: 24px; }
   #global-agent-settings .agent-reasoning-slider { height: 24px; }
   #global-agent-settings .agent-fast-placeholder { min-height: 24px; }
-  #settings-panel-providers .provider-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; align-items: start; }
+  /* The plugin row keeps its height; provider cards share the rest of the short window. */
+  #settings-panel-providers .provider-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; grid-auto-rows: 1fr; gap: 4px; align-items: stretch; }
   #settings-panel-providers .provider-factory-version-controls,
   #settings-panel-providers .provider-missing { grid-column: 1 / -1; }
   #settings-panel-providers .provider-row { min-width: 0; margin: 0; }
   #settings-panel-providers .provider-row-head { flex-wrap: wrap; gap: 0 6px; }
-  #settings-panel-providers .provider-path-edit { grid-template-columns: minmax(0, 1fr) auto auto; }
-  #settings-panel-providers .provider-path-edit:has(> :nth-child(4)) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
   #settings-panel-providers .provider-settings button { padding-inline: 5px; }
 }
 
@@ -502,9 +528,25 @@
 }
 
 /* General preferences retain the shared controls and scroll in short windows. */
-#settings-panel-general .general-section { border: 0; border-top: 1px solid var(--vscode-panel-border, #ffffff20); padding: 8px 0 0; margin: 10px 4px 0; min-width: 0; }
+#settings-panel-general .general-section { border: 0; border-top: 1px solid var(--vscode-panel-border, #ffffff20); padding: 12px 0 0; margin: 16px 4px 0; min-width: 0; }
 #settings-panel-general #general-permissions .agent-permissions-row { margin-inline: 0; }
-.general-notifications legend { padding: 0 8px 0 0; font-weight: 500; }
-.general-notification-events { display: flex; flex-wrap: wrap; gap: 6px 16px; }
-#settings-panel-general .general-notifications .settings-option { margin: 5px 0; gap: 6px; min-width: 0; }
-.general-notifications input { flex: 0 0 auto; accent-color: var(--af-primary-background); }
+/* Each general group starts with a small muted header on the shared left edge. */
+.general-section-title { display: block; margin: 4px 4px 0; color: var(--af-muted); font-size: 11px; font-weight: inherit; }
+#settings-panel-general .general-section > .general-section-title { margin-inline: 0; }
+/* Notifications: events on the first row, delivery options on the second, on the same three columns; each row is switch + label. */
+.general-notify-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin-top: 8px; }
+.general-notify-row { display: flex; align-items: center; gap: 10px; min-height: var(--settings-control-height, 28px); margin: 0; cursor: pointer; }
+/* One vertical rhythm for every group: 8px from header to first row and between rows (28px control + 8px). */
+#settings-panel-general :is(.general-language, #general-permissions .agent-permissions-row) { margin-block: 8px; }
+.general-notify-label { min-width: 0; overflow-wrap: anywhere; }
+.general-switch { appearance: none; position: relative; flex: 0 0 auto; box-sizing: border-box; width: 30px; height: 16px; margin: 0; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, #ffffff26)); border-radius: 8px; background: var(--vscode-input-background, #ffffff10); cursor: pointer; transition: background-color 0.12s, border-color 0.12s; }
+.general-switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--af-muted); transition: transform 0.12s, background-color 0.12s; }
+.general-switch:checked { border-color: var(--af-primary-background); background: var(--af-primary-background); }
+.general-switch:checked::before { transform: translateX(14px); background: var(--af-primary-foreground, #fff); }
+.general-switch:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .general-switch, .general-switch::before { transition: none; } }
+/* Settings → Domains: one row per domain with its maximum operating sessions. */
+.domain-setting { display: grid; grid-template-columns: minmax(0, 1fr) 72px auto; align-items: center; gap: 6px 8px; padding-block: 4px; border-bottom: 1px solid var(--af-border); }
+.domain-setting-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.domain-setting input { width: 100%; box-sizing: border-box; }
+.domain-setting .provider-error { grid-column: 1 / -1; }

@@ -59,6 +59,7 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   // Keep unchanged top-level DOM (including resolved images and highlighted code),
   // but compare output from a full parse so later reference definitions can update it.
   const markdownParts = new WeakMap();
+  const reportCards = new WeakMap();
   function renderAssistantMarkdown(container, text, environment) {
     if (!markdown) {
       container.textContent = text;
@@ -298,8 +299,58 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     }
   }
 
+  // A structured agent envelope ({ status, resultPath, resultText, decisionKind }) shows only its result text.
+  function assistantDisplayText(value) {
+    if (typeof value !== "string") return value;
+    let candidate = value.trim();
+    const listItem = candidate.match(/^(?:[-+*]|\u2022)[ \t]+(\{[\s\S]*\})$/);
+    if (listItem) candidate = listItem[1];
+    if (!candidate.startsWith("{")) return value;
+    let envelope;
+    try { envelope = JSON.parse(candidate); } catch { return value; }
+    if (!envelope || Array.isArray(envelope) || typeof envelope !== "object") return value;
+    const keys = Object.keys(envelope);
+    const allowed = new Set(["decisionKind", "resultPath", "resultText", "status"]);
+    return keys.every(key => allowed.has(key)) && typeof envelope.status === "string" &&
+      typeof envelope.resultPath === "string" && typeof envelope.resultText === "string"
+      ? envelope.resultText : value;
+  }
+  /** An answer's body: execution identifiers become their list, the rest is Markdown. Shared by the chat and performer views. */
+  function renderAssistantText(container, text, phase, options) {
+    const documents = globalThis.AgentFactoryWorkDocuments;
+    const report = phase !== "commentary" && documents?.report(text, markdown);
+    if (report) {
+      text = report.body;
+      if (options?.reportCard !== false) {
+        let view = reportCards.get(container);
+        if (!view || view.card.parentNode !== container || view.title !== report.title) {
+          const body = document.createElement("div");
+          body.className = "work-doc-markdown";
+          view = { title: report.title, body, card: documents.card({ kind: "report", title: report.title, body: [body] }) };
+          container.replaceChildren(view.card);
+          markdownParts.delete(container);
+          reportCards.set(container, view);
+        }
+        container.classList.remove("markdown-body");
+        for (const child of Array.from(container.childNodes)) if (child !== view.card) child.remove();
+        container = view.body;
+      }
+    }
+    const environment = {};
+    const extracted = phase !== "commentary" && globalThis.agentFactoryExecutionReferences
+      ? globalThis.agentFactoryExecutionReferences.extract(text, markdown, environment)
+      : { text, references: [] };
+    if (extracted.references.length) {
+      renderAssistantMarkdown(container, extracted.before, environment);
+      renderExecutionReferences(container, extracted.references);
+      appendAssistantMarkdown(container, extracted.after, environment);
+    } else {
+      renderAssistantMarkdown(container, extracted.text);
+    }
+  }
+
   return {
     renderAssistantMarkdown, markdown, renderMath, renderExecutionReferences,
-    appendAssistantMarkdown
+    appendAssistantMarkdown, assistantDisplayText, renderAssistantText
   };
 };

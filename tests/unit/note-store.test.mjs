@@ -236,10 +236,10 @@ test('note insertion uses the originating chat or an explicit project-local choi
     panels.set(panelId, panel); return panel;
   };
   const a = makePanel('chat-a', '/projects/A'), b = makePanel('chat-b', '/projects/A'), other = makePanel('chat-other', '/projects/B');
-  const context = { NoteStore, localize: key => key, ControlCenterWindows: class { constructor(...args) { access = args.at(-1); } },
+  const context = { NoteStore, NoteAttachmentStore: class {}, localize: key => key, modelAliasReader: () => async () => ({}), ControlCenterWindows: class { constructor(...args) { access = args.at(-3); } }, DocumentLibrary: class {}, ArchifyEditor: {}, pluginScriptsDirectory: async () => '', dirname: path => path,
     vscode: { workspace: { workspaceFolders: [{ uri: { fsPath: '/projects/A' } }] }, window: { async showQuickPick(items) { pickerCalls++; assert.deepEqual([...items.map(item => item.label)], ['chat-a', 'chat-b']); return items.find(item => item.label === choice); } } } };
   runInNewContext(ts.transpileModule('class Manager { ' + method + ' } globalThis.manager = new Manager();', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
-  Object.assign(context.manager, { panels, context: { globalState: storage(), workspaceState: storage() }, async post(panel, message) { await panel.webview.postMessage(message); } });
+  Object.assign(context.manager, { panels, context: { globalState: storage(), workspaceState: storage(), globalStorageUri: { fsPath: '/test-storage' } }, async post(panel, message) { await panel.webview.postMessage(message); } });
   context.manager.controlCenterWindows();
   await access.insert('/projects/A', 'Keep all text\n한글', 'chat-a');
   assert.equal(a.messages[0].type, 'composer.reference');

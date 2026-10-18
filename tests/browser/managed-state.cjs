@@ -1,8 +1,11 @@
 const assert = require('node:assert/strict');
 
 exports.checkManagedState = async function (page) {
+  // Frames are counted once the chat has handled the message: its timeline draws on the next frame, so counting from the
+  // post raced that draw whenever the message was handled after the first frame.
   const emit = message => page.evaluate(message => new Promise(resolve => {
-    window.postMessage(message, '*'); requestAnimationFrame(() => requestAnimationFrame(resolve));
+    window.addEventListener('message', () => requestAnimationFrame(() => requestAnimationFrame(resolve)), { once: true });
+    window.postMessage(message, '*');
   }), message);
   const card = id => page.locator(`[data-id="${id}"] .managed-agent-card`);
   const loop = (id, status = 'active') => ({ loopId: 'loop-' + id, workAgentId: 'worker-' + id, taskMode: 'work', status,
@@ -110,7 +113,10 @@ exports.checkManagedState = async function (page) {
   assert.match(await richCard.innerText(), /Pass \(recorded\)/);
   assert.match(await richCard.innerText(), /12 regression checks passed/);
   assert.match(await richCard.innerText(), /Exact run evidence and no false verification pass/);
-  await richCard.getByRole('button', { name: 'Expert · Delivered request', exact: true }).click();
+  // Message 6c7de5cf: the opened task shows its work request and work report as cards; the request opens from its card.
+  assert.deepEqual(await richCard.locator('.managed-agent-evidence .work-doc-card .work-doc-kind').allInnerTexts(), ['Work request', 'Work report']);
+  assert.equal(await richCard.getByRole('button', { name: 'Expert · Delivered request', exact: true }).count(), 0, 'the card replaces the separate link');
+  await richCard.locator('.work-doc-card[data-kind="request"] .work-doc-open').click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'project.task.open', workflowId: 'workflow-rich', taskId: 'rich-task', target: 'request', agentId: 'worker-rich', runId: 'work-rich' });
   verifier.card.verification.verifiedWorkRunId = 'another-work-run';
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
@@ -147,7 +153,7 @@ exports.checkManagedState = async function (page) {
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
   await richCard.locator('.managed-agent-evidence > summary').click();
   assert.equal(await richCard.locator('.managed-agent-evidence').getAttribute('open'), null);
-  assert.doesNotMatch(await richCard.innerText(), /# Goal|\*\*|All submitted tasks completed|종료·중단 사유|최근 활동|작업 목표/);
+  assert.doesNotMatch(await richCard.innerText(), /# Goal|\*\*|All submitted tasks completed|종료·중단 사유|최근 활동|수행 목표/);
   assert.match(await richCard.innerText(), /전체 판정은 아직 확정할 수 없습니다/);
   assert.ok(Array.from(await richCard.locator('.managed-agent-heading > strong').textContent()).length <= 49);
   for (const width of [360, 795]) {
@@ -160,7 +166,9 @@ exports.checkManagedState = async function (page) {
   await richCard.locator('.managed-agent-evidence > summary').focus();
   await page.keyboard.press('Enter');
   assert.equal(await richCard.locator('.managed-agent-evidence').getAttribute('open'), '');
-  assert.equal(await richCard.locator('.managed-agent-evidence h1').textContent(), 'Goal');
+  assert.equal(await richCard.locator('.managed-agent-evidence .work-doc-card[data-kind="request"] .work-doc-heading').first().textContent(), '수행 목표');
+  // The activity row keeps line breaks (pre-wrap); the card's rendered Markdown must not show them as blank lines.
+  assert.equal(await richCard.locator('.managed-agent-evidence .work-doc-body').first().evaluate(node => getComputedStyle(node).whiteSpace), 'normal');
   assert.match(await richCard.locator('.managed-agent-evidence').innerText(), /지휘자–수행자 구조|자체 검사를 다시 실행/);
   assert.doesNotMatch(await richCard.locator('.managed-agent-evidence').innerText(), /\*\*|# Goal|All submitted tasks completed/);
   assert.equal(await richCard.locator('.managed-agent-heading > strong').getAttribute('title'), rich.workflow.title);
@@ -197,9 +205,9 @@ exports.checkManagedState = async function (page) {
   for (const width of [360, 725, 795]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await richCard.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
-    const headingBox = await richCard.locator('.managed-agent-heading').boundingBox();
-    const actionsBox = await richCard.locator('.managed-agent-actions').boundingBox();
-    assert.ok(actionsBox.y > headingBox.y + headingBox.height, 'Actions no longer compete with the title');
+    // Both boxes come from one layout: the timeline may scroll between two separate reads.
+    const boxes = await richCard.evaluate(node => [node.querySelector('.managed-agent-heading'), node.querySelector('.managed-agent-actions')].map(item => item.getBoundingClientRect().toJSON()));
+    assert.ok(boxes[1].y > boxes[0].y + boxes[0].height, 'Actions no longer compete with the title ' + width + ' ' + JSON.stringify(boxes));
     assert.ok(await richCard.evaluate(node => node.getBoundingClientRect().height) < 410);
     if (width === 725 && process.env.AF_MANAGED_FAILURE_SCREENSHOT) await richCard.screenshot({ path: process.env.AF_MANAGED_FAILURE_SCREENSHOT });
   }

@@ -54,7 +54,7 @@ export function createContainer(context: vscode.ExtensionContext): Container {
     if (event.affectsConfiguration("agentFactory.mainChat.botsEnabled") || event.affectsConfiguration("agentFactory.mainChat.botPrompt")) void chatPanels.refreshBots();
     if (affectsProviderPaths(event)) void chatPanels.refreshProviders();
     if (affectsPluginUpdateMode(event)) void chatPanels.refreshProviders();
-    if (event.affectsConfiguration("agentFactory.mainChat.statusItems")) {
+    if (event.affectsConfiguration("agentFactory.mainChat.statusItems") || event.affectsConfiguration("agentFactory.mainChat.performerStatusItems")) {
       void chatPanels.refreshStatusItems();
     }
   }));

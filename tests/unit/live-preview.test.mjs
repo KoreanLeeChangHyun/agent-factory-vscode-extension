@@ -20,7 +20,7 @@ function harness() {
     assistantDisplayText: value => value, localizedText: value => value,
     chatInterview: { renderInterviewChoices() {} }, chatActivities: { renderDecisionActions() {} },
     createId: () => "id-" + (id += 1), scheduleTimelineRender() { context.renders += 1; }, renderRunStatus() {}, renderWorkLoopPanel() {},
-    extractTaskFlows: text => ({ text, flows: [] }), currentTaskFlows: () => [], chatMarkdown: { renderAssistantMarkdown() {} }, persist() {}
+    extractTaskFlows: text => ({ text, flows: [] }), currentTaskFlows: () => [], chatMarkdown: { renderAssistantMarkdown() {}, assistantDisplayText: text => text, renderAssistantText(content, text) { this.renderAssistantMarkdown(content, text); } }, persist() {}
   };
   runInNewContext(helpers + "\nfunction handle(message) { switch (message.type) {\n" + handlers + "\n} }", context);
   return { context, send: message => runInNewContext("handle(" + JSON.stringify(message) + ")", context) };

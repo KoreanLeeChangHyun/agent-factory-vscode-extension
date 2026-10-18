@@ -7,7 +7,7 @@
     const ko = language.startsWith("ko");
     const label = (k, e) => ko ? k : e;
     const names = { workLight: label("작업자", "Worker"), work: label("전문가", "Expert"), verification: label("검증자", "Verifier"), explore: label("탐색자", "Explorer"), scribe: label("기록자", "Scribe") };
-    const stages = { "not-requested": label("독립 검증 미요청", "Independent verification not requested"), "waiting-assignment": label("검증자 배정 대기", "Waiting for verifier"), "waiting-result": label("작업 결과 대기", "Waiting for Work result"), verifying: label("검증 중", "Verifying"), "revision-waiting": label("수정·재검증 대기", "Waiting for revision / verification"), pass: label("검증 통과", "Verification passed"), "skipped-by-human": label("사용자 결정으로 생략", "Skipped by Human decision") };
+    const stages = { "not-requested": label("독립 검증 미요청", "Independent verification not requested"), "waiting-assignment": label("검증자 배정 대기", "Waiting for verifier"), "waiting-result": label("수행 결과 대기", "Waiting for Work result"), verifying: label("검증 중", "Verifying"), "revision-waiting": label("수정·재검증 대기", "Waiting for revision / verification"), pass: label("검증 통과", "Verification passed"), "skipped-by-human": label("사용자 결정으로 생략", "Skipped by Human decision") };
     function el(tag, text, cls) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; }
     function select(title, values, value) {
       const wrap = el("label", title), node = el("select");

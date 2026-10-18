@@ -128,23 +128,37 @@
 .notes-header > strong { grid-area: title; }
 #notes-search { grid-area: search; min-width: 0; }
 .notes-header-actions { grid-area: actions; display: flex; align-items: center; justify-self: end; gap: 6px; white-space: nowrap; }
-.notes-panel button { cursor: pointer; color: var(--af-primary-foreground); background: var(--af-primary-background); border: 0; border-radius: 4px; padding: 5px 8px; }
+.notes-panel button:not([role="tab"]) { cursor: pointer; color: var(--af-primary-foreground); background: var(--af-primary-background); border: 0; border-radius: 4px; padding: 5px 8px; }
 .notes-panel button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
 .notes-panel :is(input, textarea, select), .maestro-filters input { width: 100%; }
 
-#notes-list-view { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 2px 2px 24px; }
+#notes-list-view { min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 2px 2px 24px; }
 /* The drag controller scrolls this viewport; suppress the browser's competing auto-scroll. */
 #notes-list-view.notes-dragging { overflow: hidden; }
 #notes-list { display: grid; gap: 6px; }
 #notes-list button { text-align: left; overflow-wrap: anywhere; background: transparent; color: var(--af-foreground); border: 1px solid var(--vscode-panel-border); }
-#notes-editor { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 160px; }
-#notes-body { flex: 1; min-height: 100px; resize: vertical; }
+#notes-list button[aria-current="true"] { background: var(--af-inactive-selection); }
+#notes-editor { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow: auto; padding-left: 8px; }
+#notes-body { flex: 1 1 100px; min-height: 60px; resize: vertical; }
+#notes-back { align-self: flex-start; }
+#notes-placeholder { padding: 12px; color: var(--af-muted); }
+#notes-explorer-resize { cursor: col-resize; touch-action: none; border-left: 1px solid var(--vscode-panel-border); }
+#notes-explorer-resize:is(:hover, :focus-visible) { border-left-color: var(--vscode-focusBorder); background: var(--af-list-hover); }
+#notes-attachments { display: grid; gap: 8px; flex: 0 1 auto; min-height: 0; max-height: 35%; overflow: auto; }
+.notes-actions { flex: none; }
+.notes-attachment { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.notes-attachment img { display: block; max-width: 100%; max-height: 180px; object-fit: contain; object-position: left; }
+.notes-attachment-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.notes-attachment-name { min-width: 0; overflow-wrap: anywhere; }
+.notes-attachment-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
 .notes-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 #notes-status { margin: 0; font-size: 11px; overflow-wrap: anywhere; color: var(--af-muted); }
 
 .notes-scope-tabs { grid-area: scope; display: flex; min-width: 0; }
 .notes-panel .notes-scope-tabs button { flex: 1 0 auto; min-width: max-content; padding: 6px 8px; font: inherit; white-space: nowrap; }
-#notes-content { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+#notes-content { display: grid; flex: 1; grid-template-columns: minmax(0, var(--notes-explorer-width, 230px)) 6px minmax(0, 1fr); min-height: 0; min-width: 0; overflow: hidden; }
+#notes-content.notes-explorer-hidden { grid-template-columns: minmax(0, 1fr); }
+#notes-content.notes-explorer-hidden #notes-editor { padding-left: 0; }
 
 @container notes-panel (max-width: 620px) {
   .notes-header { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: "title scope scope actions" "search search folder folder"; }
@@ -252,3 +266,16 @@
 
 .agents-tools { display: flex; align-items: center; gap: 4px; padding: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--vscode-panel-border); }
 #agents-menu [hidden] { display: none; }
+
+/* Host confirmations (for example sidebar agent deletion) follow the same dialog surface as Work Unit creation. */
+.host-dialog { box-sizing: border-box; width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 0; color: var(--af-foreground); background: var(--vscode-editorWidget-background, #252526); border: 1px solid var(--vscode-widget-border, #454545); border-radius: 12px; box-shadow: 0 16px 48px #0006; }
+.host-dialog::backdrop { background: #0007; }
+.host-dialog header, .host-dialog footer { padding: 14px 20px; }
+.host-dialog header { border-bottom: 1px solid var(--vscode-panel-border, #ffffff18); }
+.host-dialog-body { padding: 16px 20px; overflow-y: auto; }
+.host-dialog-body p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.host-dialog-detail { margin-top: 10px !important; font-size: 12px; color: var(--af-muted); }
+.host-dialog footer { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--vscode-panel-border, #ffffff18); }
+.host-dialog button { padding: 7px 16px; border-radius: 6px; cursor: pointer; border: 1px solid var(--af-button-border); background: var(--af-button-background); color: var(--af-button-foreground); }
+.host-dialog .host-dialog-confirm { background: var(--af-primary-background); color: var(--af-primary-foreground); }
+.host-dialog button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }

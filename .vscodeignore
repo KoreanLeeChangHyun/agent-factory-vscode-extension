@@ -4,7 +4,9 @@
 !static/css/**
 !static/js/**
 !static/vendor/**
-!static/images/*
+# README images (readme-*) and their diagram sources stay out of the VSIX; vsce links README images to the repository.
+!static/images/*.svg
+!static/images/agent-factory.png
 !templates/**
 !package.json
 !README.md

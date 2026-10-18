@@ -3,14 +3,25 @@
   // Model-bearing performer lines grouped by domain above complete session history. Line/session
   // selections filter the detail; domain activation restores all sessions. Only capacity settings
   // are edited here; execution records and provider identities remain immutable.
-  globalThis.AgentFactoryDomainCenter = function ({ container, vscode, language, openTask, openWorker, detailWidth, saveDetailWidth }) {
+  globalThis.AgentFactoryDomainCenter = function ({ container, vscode, language, openWorker, detailWidth, saveDetailWidth, hiddenToggle }) {
     const ko = language.startsWith("ko");
     const label = (k, e) => ko ? k : e;
     let team, registry, entries = [], loaded = false, error = "", selectedId, view = "list", pendingTask, selectedExecution;
-    let returnToPreview = false;
+    let returnToPreview = false, modelAliases = {}, filter = { query: "", statuses: [] };
+    // Performer actions in the detail: one pending action per performer, its last error, the open form and its drafts.
+    const actionPending = new Map(), actionNotice = new Map(), actionDrafts = new Map();
+    let actionForm, handoffModels, handoffModelsError, pendingVisibility;
     let chosenDetailWidth = Number.isFinite(detailWidth) ? detailWidth : undefined;
     const open = new Set(), closed = new Set();
+    // Domains folded by their heading chevron; every domain starts expanded.
+    const collapsedDomains = new Set();
     const selectedWorkers = new Map(), workerNumbers = new Map();
+    let hiddenWorkerIds = new Set();
+    let showHiddenWorkers = false;
+    hiddenToggle?.addEventListener("click", () => {
+      showHiddenWorkers = !showHiddenWorkers; view = "list"; render(); hiddenToggle.focus();
+    });
+    hiddenToggle?.append(icon("M1 8s2.5-4 7-4 7 4 7 4-2.5 4-7 4-7-4-7-4zM10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0"));
     let layoutObserver, lineButtons = [];
     let rowButtons = new Map(), listScroll = 0, listNode, historyNode, actingNode;
     let durationTimer, durationUpdates = [];
@@ -43,7 +54,12 @@
       idle: { symbol: "○", text: label("유휴", "Idle"), rank: 6 },
       unhired: { symbol: "○", text: label("미고용", "Not hired"), rank: 7 }
     };
-    const profiles = { work: label("전문가", "Expert"), workLight: label("작업자", "Worker"), explore: label("탐색자", "Explorer"), scribe: label("기록자", "Scribe"), verification: label("검증자", "Validator") };
+    // Results render as the chat renders an answer: the same Markdown module, message markup and transcript styles.
+    const chatText = (key, ...args) => globalThis.AgentFactoryI18n?.format(key, language, ...args) ?? key;
+    const chatMarkdown = globalThis.AgentFactoryChat?.markdown?.({ t: chatText, vscode, applySyntaxHighlighting: async () => {}, state: { role: "work", childAgents: [] } });
+    // Full result texts by run, read on demand when a run is shown: { text } once read, { error } when it failed.
+    const results = new Map(), resultRequests = new Set();
+    const profiles = { work: label("전문가", "Expert"), workLight: label("작업자", "Worker"), explore: label("탐색자", "Explorer"), scribe: label("기록자", "Scribe"), verification: label("검증자", "Verifier") };
     const runStates = { completed: label("완료", "Completed"), failed: label("실패", "Failed"), cancelled: label("취소됨", "Cancelled"), "runtime-error": label("실행 오류", "Runtime error"),
       "needs-human-decision": label("결정 필요", "Decision needed"), running: label("실행 중", "Running"), starting: label("시작 중", "Starting"), queued: label("대기", "Queued"), accepted: label("접수됨", "Accepted") };
     const holds = { busy: label("실행 중", "running"), queued: label("대기열", "queued"), "waiting-human": label("사용자님 결정 대기", "waiting for your decision"), uncertain: label("상태 확인 필요", "state uncertain"), failed: label("실패", "failed") };
@@ -136,6 +152,19 @@
       });
     }
     const workerModel = worker => worker.model || worker.lastModel || worker.latestRun?.model || "";
+    const filterGroups = { running: ["running"], attention: ["decision", "failed", "uncertain"], waiting: ["waiting", "idle"], done: ["done"] };
+    const filtering = () => showHiddenWorkers || Boolean(filter.query.trim()) || filter.statuses.length > 0;
+    /** Header search matches the domain name, task, profile or model; the status choice keeps lines in that state group. */
+    function lineMatches(domain, worker) {
+      if (hiddenWorkerIds.has(worker.agentId) !== showHiddenWorkers) return false;
+      if (filter.statuses.length && !filter.statuses.some(status => filterGroups[status].includes(workerState(worker)))) return false;
+      const query = filter.query.trim().toLocaleLowerCase();
+      if (!query) return true;
+      return [domain.name, workerTask(worker), profiles[worker.workProfile], worker.provider, workerModel(worker), modelAlias(workerModel(worker))]
+        .some(text => String(text || "").toLocaleLowerCase().includes(query));
+    }
+    /** List lines show a registered short name; a model without one keeps its full ID. */
+    const modelAlias = model => Object.hasOwn(modelAliases, model) ? modelAliases[model] : model;
     /** How many performers are assigned to the domain and how many of them are working now. */
     function staffing(domain) {
       return domain.maxSessions ? `${label("운영 세션", "Operating sessions")} ${domain.members.length} / ${domain.maxSessions} · ${label("진행 중", "running")} ${domain.running.length}`
@@ -155,44 +184,7 @@
       return recorded.length ? new Date(recorded.reduce((latest, time) => Math.max(latest, time))).toISOString() : undefined;
     }
     const shortWorker = w => [w.workProfile && (profiles[w.workProfile] || w.workProfile), w.provider, workerModel(w)].filter(Boolean).join(" · ") || label("정보 없음", "no details");
-    const historyFilters = new Map(), capacityDrafts = new Map(), domainTones = new Map();
-    let capacityPending, capacityError = "";
-    const DOMAIN_TONE_COUNT = 32; // Matches the identity palette in domain-center.css.
-    function domainTone(id) {
-      if (!domainTones.has(id)) domainTones.set(id, domainTones.size % DOMAIN_TONE_COUNT);
-      return String(domainTones.get(id));
-    }
-    function sessionGroups(domain) {
-      const groups = new Map();
-      for (const item of historyItems(domain)) {
-        const key = JSON.stringify([item.worker.agentId, item.run?.provider || item.worker.provider || "", item.run?.sessionId || "unknown:" + (item.run?.runId || item.entry.id + "/" + item.task.id)]);
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(item);
-      }
-      return [...groups].map(([key, items]) => ({ key, items: items.sort((a, b) => b.at.localeCompare(a.at)) }))
-        .sort((a, b) => b.items[0].at.localeCompare(a.items[0].at) || a.key.localeCompare(b.key));
-    }
-    function capacityControl(domain) {
-      if (!domain.maxSessions) return null;
-      const form = el("form", undefined, "domain-capacity");
-      const caption = el("label", label("최대 운영 세션", "Maximum operating sessions"));
-      const input = el("input"); input.type = "number"; input.min = "1"; input.step = "1"; input.required = true;
-      input.value = capacityDrafts.get(domain.id) ?? String(domain.maxSessions);
-      input.setAttribute("aria-label", caption.textContent); input.dataset.historyFocus = "capacity";
-      input.addEventListener("input", () => capacityDrafts.set(domain.id, input.value));
-      caption.append(input);
-      const save = el("button", capacityPending === domain.id ? label("저장 중", "Saving") : label("저장", "Save"), "maestro-button"); save.type = "submit";
-      save.disabled = capacityPending !== undefined;
-      form.append(caption, save);
-      if (capacityError) { const error = el("span", capacityError, "domain-capacity-error"); error.setAttribute("role", "alert"); form.append(error); }
-      form.addEventListener("submit", event => {
-        event.preventDefault(); const maximum = Number(input.value);
-        if (!form.reportValidity() || !Number.isSafeInteger(maximum) || maximum < 1 || capacityPending) return;
-        capacityPending = domain.id; capacityError = "";
-        vscode.postMessage({ type: "domain.capacity", domainId: domain.id, maxSessions: maximum, revision: registry.revision }); render();
-      });
-      return form;
-    }
+    const historyFilters = new Map();
     function workerNumber(domain, worker) {
       if (!workerNumbers.has(domain.id)) workerNumbers.set(domain.id, new Map());
       const numbers = workerNumbers.get(domain.id);
@@ -221,38 +213,50 @@
         .replace(/^#{1,6}\s+/, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*`]/g, "")
         .split(/\s+[—–]\s+|[.!?。]\s+/)[0].replace(/\s+/g, " ").trim()
         .replace(/(?:해\s?주세요|하십시오|하세요|해라)[.!。]*$/, "").replace(/[.!。]+$/, "").trim();
-      if (!title) return label("제목 없음", "Untitled");
-      const characters = Array.from(title);
-      if (characters.length > 36) {
-        title = characters.slice(0, 35).join("");
-        const boundary = title.lastIndexOf(" ");
-        if (boundary >= 18) title = title.slice(0, boundary);
-        title += "…";
-      }
-      return title;
+      // The cell's CSS ellipsis shortens the title only when the list is actually too narrow.
+      return title || label("제목 없음", "Untitled");
     }
-    /** Activity is evidence from this selected run, never guessed from its task title. */
+    /**
+     * Activity is evidence from this selected run, never guessed from its task title. Wording follows the Main chat's
+     * in-progress activity verbs (activity.verb.*.started), one per kind (Human request 2026-10-18, message 617d70ab).
+     */
+    const activityVerbs = {
+      read: label("읽는 중", "Reading"), list: label("확인 중", "Listing"), skill: label("스킬 읽는 중", "Reading Skill"),
+      search: label("검색 중", "Searching"), web: label("웹 검색 중", "Searching the web"), page: label("페이지 여는 중", "Opening page"),
+      think: label("생각 중", "Thinking"), test: label("테스트 중", "Testing"), edit: label("수정 중", "Editing"),
+      run: label("실행 중", "Running"), git: label("Git 실행 중", "Running Git"), tool: label("도구 호출 중", "Calling tool")
+    };
+    const phaseVerbs = {
+      "flow.activity.analyzing": activityVerbs.think, "flow.activity.reasoning": activityVerbs.think, "ui.analyzing.results": activityVerbs.think,
+      "ui.finalizing.response": label("답변 작성 중", "Writing answer"), "ui.searching.the.web": activityVerbs.web,
+      "ui.applying.git.changes": activityVerbs.edit, "ui.checking.git.changes": label("확인 중", "Checking"),
+      "ui.checking.command.failure": label("확인 중", "Checking"), "ui.checking.connected.tool.failure": label("확인 중", "Checking"),
+      "ui.context.compaction.started": label("정리 중", "Compacting"), "ui.context.compaction.completed": label("정리 중", "Compacting"),
+      // Run start and commentary between tools: the model is producing its next step with no tool open, as the Main status bar says.
+      "ui.working": label("작업 중", "Working")
+    };
     function workerActivity(worker) {
       const run = worker.latestRun;
       if (workerState(worker) !== "running" || run?.status !== "running") return "";
       const phase = run.progressKey;
-      const phases = {
-        "flow.activity.analyzing": label("생각", "Thinking"), "flow.activity.reasoning": label("생각", "Thinking"),
-        "ui.analyzing.results": label("생각", "Thinking"), "ui.finalizing.response": label("응답", "Replying"),
-        "ui.searching.the.web": label("검색", "Search"), "ui.applying.git.changes": label("편집", "Editing"),
-        "ui.checking.git.changes": label("검토", "Review"), "ui.checking.command.failure": label("검토", "Review"),
-        "ui.checking.connected.tool.failure": label("검토", "Review"),
-        "ui.context.compaction.started": label("정리", "Compacting"), "ui.context.compaction.completed": label("정리", "Compacting")
-      };
-      if (phases[phase]) return phases[phase];
+      if (phaseVerbs[phase]) return phaseVerbs[phase];
       const activity = run.liveActivity;
-      const kinds = { read: label("읽기", "Reading"), list: label("읽기", "Reading"), skill: label("읽기", "Reading"),
-        search: label("검색", "Search"), web: label("검색", "Search"), page: label("읽기", "Reading"),
-        think: label("생각", "Thinking"), test: label("테스트", "Testing"), edit: label("편집", "Editing"),
-        run: label("실행", "Running"), git: label("실행", "Running"), tool: label("실행", "Running") };
-      if (activity?.phase === "started" && kinds[activity.kind]) return kinds[activity.kind];
-      return ["ui.running.command", "ui.running.connected.tool"].includes(phase) ? label("실행", "Running") : "";
+      if (activity?.phase === "started" && activityVerbs[activity.kind]) return activityVerbs[activity.kind];
+      return phase === "ui.running.command" ? activityVerbs.run : phase === "ui.running.connected.tool" ? activityVerbs.tool : "";
     }
+    /**
+     * What the running session is acting on now, as its session view shows it: the command, file, search or tool target.
+     * Only an action still in progress counts (Human report 2026-10-18: the line showed only "실행", never the work itself).
+     */
+    function workerActing(worker) {
+      const run = worker.latestRun, activity = run?.liveActivity;
+      if (workerState(worker) !== "running" || run?.status !== "running" || activity?.phase !== "started") return "";
+      // Thinking has no target; its recorded text only repeats the verb ("생각 중 · 추론").
+      if (activity.kind === "think") return "";
+      // Like the Main chat row, the target (path, query, page) names the action; the raw command only when there is none.
+      return String(activity.target || activity.text || "").replace(/\s+/g, " ").trim();
+    }
+    const activityLine = worker => [workerActivity(worker), workerActing(worker)].filter(Boolean).join(" · ");
     function sessionState(worker) {
       const state = workerState(worker);
       const text = { running: label("진행", "Running"), waiting: label("대기", "Waiting"), decision: label("대기", "Waiting"),
@@ -278,17 +282,22 @@
       return seconds >= 3600 ? `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`
         : `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
     }
+    /** Negative delays place a rebuilt running line at the wall-clock phase of the pulse (1.8s) and scan (2.4s) in domain-center.css. */
+    function syncRunningMotion(node) {
+      const scale = Number.parseFloat(globalThis.getComputedStyle?.(document.documentElement).getPropertyValue("--af-motion-scale")) || 1;
+      const now = Date.now();
+      node.style?.setProperty("--domain-pulse-delay", `-${now % (1800 * scale)}ms`);
+      node.style?.setProperty("--domain-scan-delay", `-${now % (2400 * scale)}ms`);
+    }
     const modelFocusKey = (domainId, agentId) => encodeURIComponent(JSON.stringify([domainId, agentId]));
     function row(domain) {
       for (const worker of domain.historyMembers) workerNumber(domain, worker);
       const item = el("li", undefined, "domain-row"); item.dataset.status = domain.status; item.dataset.running = String(domain.running.length > 0);
-      const row = el("div", undefined, "domain-row-button"); row.dataset.domainId = domain.id; row.dataset.tone = domainTone(domain.id);
+      const row = el("div", undefined, "domain-row-button"); row.dataset.domainId = domain.id;
       row.setAttribute("role", "group"); row.setAttribute("aria-label", domain.name);
       row.setAttribute("aria-current", String(view === "detail" && domain.id === selectedId));
       const showDetail = worker => {
-        returnToPreview = Boolean(worker);
-        if (worker) { selectedWorkers.set(domain.id, worker.agentId); historyFilters.set(domain.id, { agentId: worker.agentId }); }
-        else historyFilters.delete(domain.id);
+        returnToPreview = true; selectedWorkers.set(domain.id, worker.agentId); historyFilters.set(domain.id, { agentId: worker.agentId });
         selectedId = domain.id; view = "detail"; render();
         if (historyNode) historyNode.scrollTop = 0;
         container.querySelector(".domain-detail h3")?.focus({ preventScroll: true });
@@ -296,10 +305,22 @@
       const top = el("h2", undefined, "domain-row-top");
       const lines = el("div", undefined, "domain-model-lines"); lines.id = "domain-lines-" + encodeURIComponent(domain.id);
       lines.setAttribute("role", "group"); lines.setAttribute("aria-label", `${domain.name} · ${label("수행자", "Performers")}`);
-      const name = el("button", undefined, "domain-row-title"); name.type = "button"; name.dataset.domainFocus = domain.id;
-      name.append(el("span", domain.name, "domain-tag")); name.title = `${domain.name} · ${staffing(domain)} · ${summaryText(domain)}`;
-      name.setAttribute("aria-label", name.title); name.setAttribute("aria-expanded", String(view === "detail" && domain.id === selectedId));
-      name.addEventListener("click", () => showDetail());
+      // A tree node: the heading chevron folds the domain's lines, which hang from its indent guide.
+      const expanded = !collapsedDomains.has(domain.id);
+      const setExpanded = next => { if (next) collapsedDomains.delete(domain.id); else collapsedDomains.add(domain.id); render(); };
+      const toggle = el("button", undefined, "domain-row-toggle"); toggle.type = "button";
+      toggle.dataset.domainToggle = encodeURIComponent(domain.id);
+      toggle.setAttribute("aria-expanded", String(expanded)); toggle.setAttribute("aria-controls", lines.id);
+      toggle.setAttribute("aria-label", domain.name); toggle.title = expanded ? label("접기", "Collapse") : label("펼치기", "Expand");
+      toggle.append(icon("m6 4 4 4-4 4")); lineButtons.push(toggle);
+      lines.hidden = !expanded;
+      // Clicking anywhere on the heading folds it, as in a tree; the chevron is its keyboard control. Details open per performer line.
+      top.addEventListener("click", () => setExpanded(!expanded));
+      const name = el("span", undefined, "domain-row-title"); name.dataset.domainFocus = domain.id;
+      const recent = recentActivity(domain);
+      name.append(el("span", domain.name, "domain-tag"));
+      name.title = [domain.name, staffing(domain), summaryText(domain), recent && `${label("최근 활동", "Latest activity")} ${when(recent)}`].filter(Boolean).join(" · ");
+      if (recent) name.dataset.recent = recent;
       const summary = el("span", undefined, "domain-summary"); summary.title = summaryText(domain);
       summary.setAttribute("aria-label", summary.title);
       const states = stateSummary(domain);
@@ -310,51 +331,67 @@
       });
       const assigned = el("span", assignedLines(domain), "domain-assigned");
       assigned.title = label("현재 배정된 수행자 라인 수", "Currently assigned performer lines");
-      top.append(name, summary, assigned); row.append(top, lines); lineButtons.push(name);
-      for (const worker of [...domain.members].sort((a, b) => workerNumber(domain, a) - workerNumber(domain, b))) {
+      top.append(toggle, name, summary, assigned); row.append(top, lines);
+      if (expanded) for (const worker of domain.members.filter(worker => lineMatches(domain, worker)).sort((a, b) => workerNumber(domain, a) - workerNumber(domain, b))) {
         const preview = el("button", undefined, "domain-task-preview"); preview.type = "button";
         preview.dataset.agentId = worker.agentId; preview.dataset.modelFocus = modelFocusKey(domain.id, worker.agentId);
         preview.dataset.status = workerState(worker);
+        if (preview.dataset.status === "running") syncRunningMotion(preview);
         preview.setAttribute("aria-current", String(view === "detail" && domain.id === selectedId && historyFilters.get(domain.id)?.agentId === worker.agentId));
         const identity = `${label("수행자", "Performer")} ${workerNumber(domain, worker)} · ${shortWorker(worker)}`;
         preview.title = `${identity} — ${workerTask(worker)}`;
-        preview.setAttribute("aria-label", `${label("작업 이력 열기", "Open task history")}: ${preview.title}`);
+        preview.setAttribute("aria-label", `${label("수행 이력 열기", "Open execution history")}: ${preview.title}`);
         const info = el("span", undefined, "domain-performer-info"); info.title = identity;
         const role = el("span", profiles[worker.workProfile] || worker.workProfile || label("수행자", "Performer"), "domain-performer-role maestro-role");
         const roleType = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe", verification: "verifier" }[worker.workProfile];
         if (roleType) role.dataset.agentRole = roleType;
-        info.append(role,
-          el("span", workerModel(worker) || label("모델 미기록", "Model unrecorded"), "domain-performer-model"));
+        const model = el("span", workerModel(worker) ? modelAlias(workerModel(worker)) : label("모델 미기록", "Model unrecorded"), "domain-performer-model");
+        if (workerModel(worker)) model.title = [worker.provider, workerModel(worker)].filter(Boolean).join(" · ");
+        if (worker.provider && workerModel(worker)) model.dataset.provider = worker.provider;
+        // Status leads the line as a coloured dot; its text stays for tooltips and screen readers.
+        const state = el("span", sessionState(worker), "domain-performer-state"); state.dataset.status = workerState(worker);
+        state.title = statuses[workerState(worker)].text; state.setAttribute("role", "img"); state.setAttribute("aria-label", state.title);
+        info.append(state, role, model);
         const title = el("span", compactTaskTitle(worker), "domain-performer-task"); title.title = workerTask(worker);
-        const activity = el("span", workerActivity(worker), "domain-performer-activity");
-        if (activity.textContent) activity.setAttribute("aria-label", `${label("작업 현황", "Activity")}: ${activity.textContent}`);
+        // A re-run of the same task says so on the line; a first execution adds nothing.
+        const latestEntry = worker.latestRun && entries.find(e => e.id === worker.latestRun.workflowId);
+        const latestTask = latestEntry?.tasks?.find(t => t.id === worker.latestRun.taskId);
+        const latestRound = latestTask ? executionRound(latestTask, worker.latestRun) : "";
+        if (latestRound && (latestTask.runs || []).filter(r => r.role !== "verification").length > 1) {
+          title.dataset.round = latestRound; title.title += " · " + latestRound;
+        }
+        const activity = el("span", activityLine(worker), "domain-performer-activity");
+        if (activity.textContent) { activity.title = activity.textContent; activity.setAttribute("aria-label", `${label("작업 현황", "Activity")}: ${activity.textContent}`); }
         const timing = workerTiming(worker), duration = el("span", undefined, "domain-performer-duration");
         duration.setAttribute("aria-label", label("수행시간", "Elapsed time"));
         const updateDuration = () => { duration.textContent = elapsedTime(timing); };
         updateDuration();
         if (timing.live && Number.isFinite(timing.start)) durationUpdates.push(updateDuration);
-        const state = el("span", sessionState(worker), "domain-performer-state"); state.dataset.status = workerState(worker);
-        state.title = `${identity} · ${statuses[workerState(worker)].text}`;
-        preview.append(info, title, activity, duration, state);
+        preview.title = `${identity} · ${statuses[workerState(worker)].text} — ${workerTask(worker)}`;
+        preview.setAttribute("aria-label", `${label("수행 이력 열기", "Open execution history")}: ${preview.title}`);
+        preview.append(info, title, activity, duration);
         preview.addEventListener("click", () => showDetail(worker)); lines.append(preview); lineButtons.push(preview);
       }
-      if (!domain.members.length) {
-        const empty = el("button", label("미고용 — 고용 합의 필요", "Not hired — employment agreement needed"), "domain-task-preview domain-unhired"); empty.type = "button";
-        empty.addEventListener("click", () => showDetail()); lines.append(empty); lineButtons.push(empty);
+      if (expanded && !domain.members.length && !filtering()) {
+        lines.append(el("span", label("미고용 — 고용 합의 필요", "Not hired — employment agreement needed"), "domain-task-preview domain-unhired"));
       }
+      const firstLine = lines.querySelector?.(".domain-task-preview[data-agent-id]") || lineButtons.find(button => button.dataset.agentId && button.closest?.(".domain-row-button") === row);
       row.addEventListener("keydown", event => {
         const index = lineButtons.indexOf(event.target);
+        if (index < 0) return;
+        // Tree keys: Left folds the domain or returns to its chevron; Right unfolds it, then enters its first line.
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault();
+          if (event.target !== toggle) { if (event.key === "ArrowLeft") toggle.focus(); }
+          else if (expanded !== (event.key === "ArrowRight")) setExpanded(!expanded);
+          else if (expanded) firstLine?.focus();
+          return;
+        }
         const next = { ArrowDown: index + 1, ArrowUp: index - 1 }[event.key];
-        if (next === undefined || index < 0) return;
+        if (next === undefined) return;
         event.preventDefault(); lineButtons[Math.max(0, Math.min(lineButtons.length - 1, next))]?.focus();
       });
-      rowButtons.set(domain.id, name); item.append(row); return item;
-    }
-    function disclosure(key, title, fill, initiallyOpen = false) {
-      const d = el("details", undefined, "domain-disclosure"); d.dataset.id = key; d.open = open.has(key) || initiallyOpen && !closed.has(key);
-      d.addEventListener("toggle", () => { if (d.isConnected === false) return; if (d.open) { open.add(key); closed.delete(key); } else { open.delete(key); closed.add(key); } });
-      const summary = el("summary", title); summary.dataset.historyFocus = encodeURIComponent(key);
-      d.append(summary); fill(d); return d;
+      rowButtons.set(domain.id, firstLine || toggle); item.append(row); return item;
     }
     function workerSummary(worker) {
       // Generated performer IDs are not shown; the profile, provider and model describe a performer to a reader.
@@ -364,9 +401,8 @@
     /** Closing the detail restores focus without moving the list scroll. */
     function closeDetail(domainId) {
       view = "list"; render();
-      const name = rowButtons.get(domainId);
-      const preview = returnToPreview && name?.closest?.(".domain-row-button")?.querySelector(`[data-model-focus="${modelFocusKey(domainId, selectedWorkers.get(domainId))}"]`);
-      (preview || name)?.focus({ preventScroll: true });
+      const preview = container.querySelector?.(`[data-model-focus="${modelFocusKey(domainId, selectedWorkers.get(domainId))}"]`);
+      (preview || rowButtons.get(domainId))?.focus({ preventScroll: true });
     }
     // The detail sits beside the list; the list keeps at least 240px unless the view is too narrow.
     function detailResizer(pane) {
@@ -408,86 +444,148 @@
       });
       pane.append(handle); return apply;
     }
+    /** Details belong to one performer: its identity, current task and its own session history; domain settings stay folded below. */
     function detail(domain) {
-      const pane = el("article", undefined, "domain-detail"); pane.id = "domain-detail-panel"; pane.dataset.tone = domainTone(domain.id); pane.setAttribute("aria-label", `${label("상세", "Details")}: ${domain.name}`);
+      const agentId = historyFilters.get(domain.id)?.agentId || selectedWorkers.get(domain.id);
+      const owner = domain.historyMembers.find(w => w.agentId === agentId);
+      if (!owner) return null;
+      const pane = el("article", undefined, "domain-detail"); pane.id = "domain-detail-panel";
+      const identity = [profiles[owner.workProfile] || owner.workProfile || label("수행자", "Performer"), workerModel(owner) ? modelAlias(workerModel(owner)) : label("모델 미기록", "Model unrecorded")].join(" · ");
+      pane.setAttribute("aria-label", `${label("수행자 상세", "Performer details")}: ${identity}`);
       pane.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); closeDetail(domain.id); } });
       const head = el("div", undefined, "domain-detail-head");
       const close = el("button", undefined, "maestro-icon-button domain-close"); close.type = "button";
       const closeLabel = label("상세 닫기", "Close details"); close.setAttribute("aria-label", closeLabel); close.title = closeLabel;
       close.append(icon("M4 4l8 8M12 4l-8 8"));
       close.addEventListener("click", () => closeDetail(domain.id));
-      const heading = el("h3"); heading.tabIndex = -1; heading.dataset.historyFocus = "domain-heading"; heading.append(el("span", domain.name, "domain-tag"));
-      head.append(heading, el("span", `${staffing(domain)} · ${statuses[domain.status].symbol} ${statuses[domain.status].text}`, "domain-status"), close);
+      // The model name opens this performer's chat (view-only) in its own editor tab.
+      const heading = el("h3"); heading.tabIndex = -1; heading.dataset.historyFocus = "domain-heading";
+      const runId = owner.latestRun?.runId;
+      heading.append(el("span", `${profiles[owner.workProfile] || owner.workProfile || label("수행자", "Performer")} · `));
+      if (workerModel(owner) && runId) {
+        const chat = el("button", modelAlias(workerModel(owner)), "domain-chat-open"); chat.type = "button"; chat.dataset.openChat = owner.agentId;
+        chat.title = `${[owner.provider, workerModel(owner)].filter(Boolean).join(" · ")} · ${label("수행자 채팅 열기", "Open performer chat")}`;
+        chat.setAttribute("aria-label", chat.title);
+        chat.addEventListener("click", () => vscode.postMessage({ type: "worker.chat.open", agentId: owner.agentId, runId }));
+        heading.append(chat);
+      } else heading.append(el("span", workerModel(owner) ? modelAlias(workerModel(owner)) : label("모델 미기록", "Model unrecorded")));
+      const state = workerState(owner);
+      // A running performer's heading dot and current-task lines move with the list's motion phase.
+      pane.dataset.status = state; if (state === "running") syncRunningMotion(pane);
+      const where = el("span", undefined, "domain-status");
+      const dot = el("span", "", "domain-performer-state"); dot.dataset.status = state; dot.setAttribute("aria-hidden", "true");
+      where.append(dot, el("span", `${statuses[state].text} · `), el("span", domain.name, "domain-tag"));
+      // Performer actions sit in the heading row; only an open form or a notice takes a line of its own.
+      const actions = performerActions(domain, owner);
+      head.append(heading, where, actions.bar, close);
       pane.append(head);
-      const capacity = capacityControl(domain); if (capacity) pane.append(capacity);
-      const filter = historyFilters.get(domain.id);
-      const owner = filter?.agentId ? domain.historyMembers.find(w => w.agentId === filter.agentId) : null;
-      const activeWorkers = owner ? [owner].filter(active) : domain.acting;
-      if (activeWorkers.length) {
+      if (active(owner)) {
         const now = el("ul", undefined, "domain-acting"); now.setAttribute("aria-label", label("현재 작업", "Current tasks"));
         now.tabIndex = 0; now.dataset.domainId = domain.id; actingNode = now;
-        for (const w of activeWorkers) now.append(el("li", `${label("수행자", "Performer")} ${workerNumber(domain, w)} · ${workerSummary(w)} — ${workerTask(w)}`));
+        now.append(el("li", `${label("현재 작업", "Current task")} — ${workerTask(owner)}`));
         pane.append(now);
       }
-      const sessions = sessionGroups(domain);
-      const controls = el("div", undefined, "domain-history-controls");
-      const all = el("button", label("전체 세션", "All sessions"), "maestro-button"); all.type = "button";
-      all.setAttribute("aria-pressed", String(!filter)); all.dataset.historyFocus = "all-sessions";
-      all.addEventListener("click", () => { historyFilters.delete(domain.id); render(); if (historyNode) historyNode.scrollTop = 0; });
-      const select = el("select"); select.setAttribute("aria-label", label("세션 이력 필터", "Session history filter")); select.dataset.historyFocus = "session-filter";
-      const option = (value, text) => { const node = el("option", text); node.value = value; select.append(node); };
-      option("", label("전체 세션", "All sessions"));
-      for (const worker of domain.historyMembers) option("worker:" + worker.agentId, `${label("수행자", "Performer")} ${workerNumber(domain, worker)} · ${shortWorker(worker)}`);
-      for (const group of sessions) {
-        const item = group.items[0];
-        option(group.key, `${item.run?.sessionId || label("세션 미확인", "Session unrecorded")} · ${shortWorker({ ...item.worker, model: item.run?.model || item.worker.model })}`);
-      }
-      select.value = filter?.sessionKey || (owner ? "worker:" + owner.agentId : "");
-      select.addEventListener("change", () => {
-        if (!select.value) historyFilters.delete(domain.id);
-        else if (select.value.startsWith("worker:")) {
-          const agentId = select.value.slice(7); selectedWorkers.set(domain.id, agentId); historyFilters.set(domain.id, { agentId });
-        } else historyFilters.set(domain.id, { sessionKey: select.value });
-        render(); if (historyNode) historyNode.scrollTop = 0;
-      });
-      controls.append(all, select);
+      // One performer is one model session, so its executions form a single newest-first list without session headings.
+      const executions = historyItems(domain).filter(item => item.worker.agentId === owner.agentId).sort((a, b) => b.at.localeCompare(a.at));
       const body = el("div", undefined, "domain-detail-body"); body.dataset.domainId = domain.id;
-      body.tabIndex = 0; body.setAttribute("role", "region"); body.setAttribute("aria-label", label("작업 이력", "Task history"));
+      body.tabIndex = 0; body.setAttribute("role", "region"); body.setAttribute("aria-label", label("수행 이력", "Execution history"));
+      if (actions.children.length) pane.append(actions);
       pane.append(body); historyNode = body;
-      const overview = el("div", undefined, "domain-overview");
-      overview.append(el("p", `${assignedLines(domain)} · ${summaryText(domain)}`, "domain-detail-summary"));
-      const recent = recentActivity(domain);
-      if (recent) {
-        const activity = el("p", `${label("최근 활동", "Latest activity")} · `, "domain-recent-activity");
-        const time = el("time", when(recent)); time.setAttribute("datetime", recent); time.title = recent;
-        activity.append(time); overview.append(activity);
-      }
-      body.append(overview);
-      body.append(controls);
-      const visible = sessions.filter(group => !filter || filter.sessionKey === group.key || filter.agentId === group.items[0].worker.agentId);
-      body.append(el("h4", `${label("세션", "Sessions")} ${visible.length}/${sessions.length} · ${label("작업 이력", "Task history")} ${visible.reduce((n, g) => n + g.items.length, 0)}`));
-      if (!visible.length) body.append(el("p", label("기록된 작업이 없습니다.", "No recorded tasks.")));
-      for (const group of visible) {
-        const first = group.items[0], worker = first.worker, agentId = worker.agentId;
-        const identity = { ...worker, provider: first.run?.provider || worker.provider, model: first.run?.model || worker.model };
-        const sessionId = first.run?.sessionId;
-        const title = `${sessionId ? label("세션", "Session") + " " + sessionId : label("세션 미확인", "Session unrecorded")} · ${label("수행자", "Performer")} ${workerNumber(domain, worker)} · ${shortWorker(identity)} · ${group.items.length}${label("건", " executions")}`;
-        const session = disclosure(domain.id + ":session:" + group.key, title, block => {
-          if (agentId && openWorker) {
-            const manage = el("button", label("수행자 관리", "Manage performer"), "maestro-button"); manage.type = "button";
-            manage.addEventListener("click", () => openWorker(agentId)); block.append(manage);
-          }
-          const list = el("ol", undefined, "domain-timeline");
-          for (const item of group.items) list.append(historyEntry(item));
-          block.append(list);
-        }, true);
-        session.className += " domain-session-history"; session.dataset.sessionId = sessionId || ""; session.dataset.agentId = agentId;
-        body.append(session);
+      if (!executions.length) body.append(el("p", label("기록된 수행이 없습니다.", "No recorded executions.")));
+      else {
+        const list = el("ol", undefined, "domain-timeline domain-execution-history"); list.dataset.agentId = owner.agentId;
+        executions.forEach(item => list.append(historyEntry(item)));
+        body.append(list);
       }
       return pane;
     }
-    function workDescription(text, key) {
-      const markdown = globalThis.AgentFactoryChat.requestMarkdown(text, label("작업 내용", "Work description"));
+    /** The loops this performer runs now: each can be stopped or moved to another model. */
+    function performerLoops(owner) {
+      const loops = new Map();
+      for (const entry of entries) {
+        if (!entry.loopId || ["completed", "cancelled"].includes(entry.status)) continue;
+        for (const task of entry.tasks || []) if ((task.workAgentId || entry.workAgentId) === owner.agentId) loops.set(entry.loopId, { entry, task });
+      }
+      for (const current of owner.currentTasks || []) {
+        const entry = entries.find(value => value.id === current.workflowId);
+        if (entry?.loopId && !loops.has(entry.loopId)) loops.set(entry.loopId, { entry, task: { id: current.taskId, title: current.title } });
+      }
+      return [...loops.values()];
+    }
+    /** Marks the performer's action as pending before its literal message is posted; render follows the post. */
+    function pend(owner, type) { actionPending.set(owner.agentId, type); actionNotice.delete(owner.agentId); }
+    /** Visibility belongs to the screen; model changes and stops go through the host. */
+    function performerActions(domain, owner) {
+      const box = el("div", undefined, "domain-performer-actions");
+      const bar = el("div", undefined, "domain-action-bar");
+      const pending = actionPending.get(owner.agentId);
+      const loops = performerLoops(owner), running = active(owner);
+      const action = (text, onClick, extra = "") => {
+        const button = el("button", text, "maestro-button " + extra); button.type = "button";
+        button.disabled = Boolean(pending); button.addEventListener("click", onClick); bar.append(button); return button;
+      };
+      const toggle = (kind, text) => {
+        const open = actionForm?.agentId === owner.agentId && actionForm.kind === kind;
+        const button = action(text, () => {
+          actionForm = open ? undefined : { agentId: owner.agentId, kind };
+          if (!open && kind === "handoff" && !handoffModels) vscode.postMessage({ type: "handoff.models.request" });
+          render(); container.querySelector(".domain-action-form textarea, .domain-action-form select")?.focus();
+        });
+        button.setAttribute("aria-expanded", String(open)); button.dataset.actionToggle = kind;
+        return button;
+      };
+      // Instructions go through the conductor; a running task can move to another model or stop.
+      if (running && loops.length) toggle("handoff", label("모델 변경", "Change model"));
+      for (const { entry, task } of running ? loops : []) {
+        const stop = action(pending === "worker.stop" ? label("중지 중", "Stopping") : label("강제 중지", "Force stop"),
+          () => { pend(owner, "worker.stop"); vscode.postMessage({ type: "worker.stop", agentId: owner.agentId, loopId: entry.loopId, workflowId: entry.id, taskId: task.id }); render(); }, "maestro-danger");
+        stop.title = task.title || task.id; stop.setAttribute("aria-label", `${stop.textContent} · ${stop.title}`); stop.dataset.stopLoop = entry.loopId;
+      }
+      const hidden = hiddenWorkerIds.has(owner.agentId);
+      const visibility = action(hidden ? label("숨김 해제", "Unhide performer") : label("수행자 숨김", "Hide performer"), () => {
+        pendingVisibility = owner.agentId; actionNotice.delete(owner.agentId);
+        vscode.postMessage({ type: "worker.visibility", agentId: owner.agentId, hidden: !hidden }); render();
+      });
+      visibility.dataset.hideWorker = owner.agentId;
+      visibility.disabled = Boolean(pendingVisibility);
+      // The bar goes in the detail heading; the box keeps only an open form or a notice.
+      box.bar = bar;
+      if (actionForm?.agentId === owner.agentId && actionForm.kind === "handoff" && running && loops.length) box.append(handoffForm(owner, loops, Boolean(pending)));
+      if (actionNotice.get(owner.agentId)) { const notice = el("p", actionNotice.get(owner.agentId), "domain-capacity-error"); notice.setAttribute("role", "alert"); box.append(notice); }
+      return box;
+    }
+    function handoffForm(owner, loops, busy) {
+      const form = el("form", undefined, "domain-action-form");
+      const key = owner.agentId + ":handoff", draft = actionDrafts.get(key) || {};
+      const select = (name, options, value) => {
+        const field = el("label", name, "domain-action-label"), input = el("select");
+        for (const [optionValue, text] of options) { const option = el("option", text); option.value = optionValue; input.append(option); }
+        if (value !== undefined) input.value = value; field.append(input); form.append(field); return input;
+      };
+      const loop = loops.length > 1 ? select(label("작업", "Task"), loops.map(({ entry, task }) => [entry.loopId, task.title || task.id]), draft.loopId) : undefined;
+      const models = (handoffModels || []).filter(model => model.id !== workerModel(owner));
+      const model = select(label("새 모델", "New model"), models.length ? models.map(item => [item.id, `${modelAlias(item.id)} · ${item.provider}`])
+        : [["", handoffModels ? label("바꿀 수 있는 모델이 없습니다.", "No other model is available.") : label("모델 목록을 불러오는 중입니다.", "Loading models.")]], draft.model);
+      const reason = el("textarea"); reason.rows = 2; reason.maxLength = 2000; reason.value = draft.reason || "";
+      reason.placeholder = label("변경 사유", "Reason"); reason.setAttribute("aria-label", reason.placeholder);
+      const keep = () => actionDrafts.set(key, { loopId: loop?.value, model: model.value, reason: reason.value });
+      for (const input of [loop, model, reason].filter(Boolean)) input.addEventListener("input", keep);
+      const submit = el("button", label("변경", "Change"), "maestro-button is-primary"); submit.type = "submit";
+      submit.disabled = model.disabled = reason.disabled = busy || !models.length;
+      form.append(reason);
+      if (handoffModelsError) { const problem = el("p", handoffModelsError, "domain-capacity-error"); problem.setAttribute("role", "alert"); form.append(problem); }
+      form.append(el("p", label("진행 중인 실행을 먼저 멈추고 새 세션에서 이어 갑니다. 이전 세션 기록은 그대로 남습니다.", "The running work stops first and continues in a new session; earlier records stay."), "domain-detail-summary"), submit);
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        const target = loops.find(({ entry }) => entry.loopId === (loop?.value || loops[0]?.entry.loopId));
+        if (!target || !model.value || !reason.value.trim() || submit.disabled) { if (!reason.value.trim()) reason.focus(); return; }
+        keep(); { pend(owner, "worker.handoff"); vscode.postMessage({ type: "worker.handoff", agentId: target.entry.workAgentId || owner.agentId, loopId: target.entry.loopId, toModel: model.value, reason: reason.value.trim() }); render(); };
+      });
+      return form;
+    }
+    function workDescription(text) {
+      // The brief's Title line is the task title already shown above it.
+      const markdown = globalThis.AgentFactoryChat.requestMarkdown(text.replace(/^\s*Title:[^\n]*(?:\n|$)/, ""), label("수행요청서", "Work request"));
       const blocks = Array.from(markdown.children);
       // Use only an explicit recorded goal; never summarize prose, code fences or quoted headings by guessing.
       const goals = blocks.filter(block => /^H[1-6]$/.test(block.tagName)
@@ -501,51 +599,158 @@
       const summary = el("div", undefined, "domain-work-goal maestro-request-markdown");
       summary.append(...content); goal.remove();
       if (!markdown.children.length) return summary;
+      // An opened execution never folds again inside it: the goal leads and the rest of the request follows.
       const body = el("div", undefined, "domain-work-description");
-      const details = disclosure(key + ":instruction", label("작업 상세", "Work details"), block => block.append(markdown));
-      details.classList.add("domain-work-details");
-      body.append(summary, details); return body;
+      body.append(summary, markdown); return body;
     }
+    /** The run's full result once read; the first request asks the host, later renders reuse the reply. */
+    function fullResult(agentId, runId) {
+      const key = agentId + "/" + runId;
+      if (!results.has(key) && !resultRequests.has(key) && agentId) {
+        resultRequests.add(key); vscode.postMessage({ type: "team.run.result", agentId, runId });
+      }
+      return results.get(key);
+    }
+    function resultMessage(text, options) {
+      const transcript = el("div", undefined, "timeline domain-result-transcript");
+      const message = el("article", undefined, "message message-assistant message-final");
+      const content = el("div", undefined, "message-content");
+      chatMarkdown.renderAssistantText(content, chatMarkdown.assistantDisplayText(text), "final", options);
+      message.append(content); transcript.append(message); return transcript;
+    }
+    /** The open report modal, filled when its result arrives: { key, body }. */
+    let reportDialog;
+    function reportBody(key) {
+      const full = results.get(key);
+      if (full?.text) {
+        const documents = globalThis.AgentFactoryWorkDocuments;
+        const report = chatMarkdown && documents.report(chatMarkdown.assistantDisplayText(full.text), chatMarkdown.markdown);
+        const content = chatMarkdown ? resultMessage(full.text, { reportCard: false }) : el("pre", full.text, "maestro-request-text");
+        return documents.card({ kind: "report", title: report?.title, body: [content] });
+      }
+      return el("p", full ? label("보고서를 읽지 못했습니다.", "Could not read the report.") : label("보고서를 불러오는 중입니다.", "Loading the report."), "maestro-text");
+    }
+    /** The work report in the same fixed-size modal as the work request. */
+    function reportView(worker, run, task) {
+      document.querySelector(".maestro-request-view")?.remove();
+      const priorFocus = document.activeElement, key = worker.agentId + "/" + run.runId;
+      const dialog = el("dialog", undefined, "maestro-request-view domain-report-view");
+      dialog.setAttribute("aria-labelledby", "report-view-title");
+      const header = el("header", undefined, "maestro-detail-title");
+      const title = el("h2", task.title); title.id = "report-view-title";
+      const close = el("button", undefined, "maestro-icon-button"); close.type = "button";
+      close.setAttribute("aria-label", label("닫기", "Close")); close.append(icon("M4 4l8 8M12 4l-8 8"));
+      close.addEventListener("click", () => dialog.close());
+      header.append(title, close);
+      const section = el("section", undefined, "maestro-block");
+      const body = el("div", undefined, "domain-report-body"); body.append(reportBody(key)); section.append(body);
+      dialog.append(header, section);
+      reportDialog = { key, body };
+      dialog.addEventListener("close", () => { dialog.remove(); if (reportDialog?.body === body) reportDialog = undefined; if (priorFocus?.isConnected) priorFocus.focus(); });
+      document.body.append(dialog); dialog.showModal(); close.focus();
+      fullResult(worker.agentId, run.runId);
+    }
+    /** First execution or the Nth round of the same task; a different task is a separate execution, never a re-run. */
+    function executionRound(task, run) {
+      if (!run?.runId || run.role === "verification") return "";
+      const runs = (task.runs || []).filter(r => r.role !== "verification")
+        .sort((a, b) => (a.acceptedAt || a.startedAt || "").localeCompare(b.acceptedAt || b.startedAt || ""));
+      const index = runs.findIndex(r => r.runId === run.runId);
+      if (index < 0) return "";
+      return index === 0 ? label("첫 수행", "First execution") : label(`재수행 · ${index + 1}회차`, `Re-run · round ${index + 1}`);
+    }
+    /** One execution in the performer's history: what it was asked (work request) and what it reported (work report). */
     function historyEntry({ entry, task, worker, run, current, at }) {
       const item = el("li", undefined, "domain-timeline-item" + (current ? " domain-timeline-current" : ""));
       item.dataset.workflowId = entry.id; item.dataset.taskId = task.id; item.dataset.runId = run?.runId || "";
       item.dataset.historyFocus = encodeURIComponent(JSON.stringify([entry.id, task.id, worker.agentId, run?.runId]));
       item.dataset.at = at; item.tabIndex = -1;
+      if (run?.status) item.dataset.status = run.status;
       if (selectedExecution === item.dataset.historyFocus) item.setAttribute("aria-current", "true");
       const state = run ? runStates[run.status] || run.status : holds[worker.availability] || runStates[task.workStatus] || label("대기", "Waiting");
-      item.append(el("strong", task.title), el("span", [when(at), state, run?.attempt ? `${label("실행", "Attempt")} ${run.attempt}` : ""].filter(Boolean).join(" · "), "domain-timeline-when"));
+      const round = executionRound(task, run);
+      const head = el("div", undefined, "domain-timeline-head");
+      head.append(el("strong", task.title));
+      // Each execution's work request and work report open from its folded heading, beside the title (message 5bb73e27).
+      if (run?.runId && worker.agentId) {
+        const documents = el("span", undefined, "domain-entry-documents");
+        for (const [kind, name, exists] of [["request", label("요청서", "Request"), run.request?.availability === "recorded"], ["result", label("보고서", "Report"), run.result?.availability === "recorded" || run.report === "present"]]) {
+          if (!exists) continue;
+          const open = el("button", name, "domain-document-open"); open.type = "button"; open.dataset.document = kind;
+          open.setAttribute("aria-label", `${name} ${label("열기", "open")}: ${task.title}`);
+          // The click opens the document as a fixed-size modal (message ba128904): the request through the host's request view,
+          // the report rendered here; the heading it sits in does not fold or unfold.
+          open.addEventListener("click", event => { event.preventDefault(); event.stopPropagation();
+            if (kind === "result") reportView(worker, run, task);
+            else vscode.postMessage({ type: "team.run.open", agentId: worker.agentId, runId: run.runId, document: kind }); });
+          documents.append(open);
+        }
+        if (documents.children.length) head.append(documents);
+      }
+      head.append(el("span", [when(at), state, round].filter(Boolean).join(" · "), "domain-timeline-when"));
+      if (round) head.lastChild.dataset.round = round;
       const fields = el("dl", undefined, "domain-history-fields");
-      const field = (name, text, cls) => { const value = el("dd", text, cls); fields.append(el("dt", name), value); return value; };
+      const resultText = run?.result?.highlight || run?.result?.summary;
+      const field = (name, cls) => {
+        const term = el("dt");
+        term.append(el("span", name));
+        const value = el("dd", undefined, cls); fields.append(term, value); return value;
+      };
+      // The run in progress says what it is doing now, read again with each roster refresh.
+      const live = run?.runId && worker.latestRun?.runId === run.runId ? activityLine(worker) : "";
+      if (live) field(label("지금 하는 일", "Doing now"), "domain-history-now").textContent = live;
       const humanCommands = (task.commands || []).filter(c => c.sender === "human" && (run ? c.runId === run.runId : !c.runId));
       const userText = [run?.humanRequest?.text, ...humanCommands.map(c => c.text)].filter(Boolean).join("\n\n");
-      const user = field(label("사용자 요청", "User request"), userText || label("연결된 사용자 요청이 없습니다.", "No linked user request."), "domain-history-request");
-      if (run?.humanRequest) {
-        const source = el("button", label("요청 원문", "Original request"), "maestro-button"); source.type = "button";
-        source.addEventListener("click", () => vscode.postMessage({ type: "team.run.open", agentId: run.humanRequest.agentId, runId: run.humanRequest.runId, document: "request" }));
-        user.append(source);
-      }
-      const instruction = run?.instruction || (!run && task.description);
-      const work = field(label("작업 내용", "Work description"), instruction ? undefined : label("기록된 작업 내용이 없습니다.", "No recorded work description."), "domain-history-work");
-      if (instruction) work.append(workDescription(instruction, item.dataset.historyFocus));
+      const user = field(label("사용자 요청", "User request"), "domain-history-request");
+      user.textContent = userText || label("연결된 사용자 요청이 없습니다.", "No linked user request.");
+      // The whole user message is shown here; the conductor's run record is not a work request and opens nowhere.
       const pending = !run || ["running", "starting", "accepted", "queued"].includes(run.status);
-      const resultText = run?.result?.highlight || run?.result?.summary;
-      field(label("작업 결과", "Result"), resultText || (run?.result?.availability === "error" ? label("보고서를 읽지 못했습니다.", "Could not read the report.") : pending ? label("보고서 작성 전", "Report pending") : label("기록된 결과 요약이 없습니다.", "No recorded result summary.")), "domain-timeline-result");
-      item.append(fields);
-      const actions = el("div", undefined, "domain-timeline-actions");
-      const document = (kind, text, exists, missing) => {
-        if (!exists || !run?.runId || !worker.agentId) { actions.append(el("span", missing, "domain-document-missing")); return; }
-        const button = el("button", text, "maestro-button"); button.type = "button"; button.dataset.document = kind;
-        button.setAttribute("aria-label", `${text}: ${task.title}`);
-        button.addEventListener("click", () => vscode.postMessage({ type: "team.run.open", agentId: worker.agentId, runId: run.runId, document: kind })); actions.append(button);
-      };
-      document("request", label("작업요청서", "Work request"), run?.request?.availability === "recorded", !run ? label("작업요청서 작성 전", "Request pending") : run.request?.availability === "missing" ? label("작업요청서 없음", "Request unavailable") : label("작업요청서 미확인", "Request unconfirmed"));
-      document("result", label("작업보고서", "Work report"), run?.result?.availability === "recorded" || run?.report === "present", pending ? label("보고서 작성 전", "Report pending") : run?.result?.availability === "missing" || run?.report === "missing" ? label("작업보고서 없음", "Report unavailable") : label("작업보고서 미확인", "Report unconfirmed"));
-      if (openTask) {
-        const manage = el("button", label("작업 관리", "Manage task"), "maestro-button"); manage.type = "button";
-        manage.setAttribute("aria-label", `${label("작업 관리", "Manage task")}: ${task.title}`);
-        manage.addEventListener("click", () => openTask({ workflowId: entry.id, taskId: task.id, agentId: worker.agentId })); actions.append(manage);
+      // The work report and the work request are the documents of the conductor–performer exchange; each is a card of its
+      // own (Human request 2026-10-18, message 6c7de5cf). The outcome comes right after the user request; the conductor's
+      // request mostly restates the user request, so it comes last.
+      const cards = el("div", undefined, "work-doc-cards");
+      // "Original" opens the recorded file itself; the card already shows its rendered form.
+      const openRecorded = kind => run?.runId && worker.agentId ? () => vscode.postMessage({ type: "team.run.open", agentId: worker.agentId, runId: run.runId, document: kind, raw: true }) : undefined;
+      const reported = run?.result?.availability === "recorded" || run?.report === "present";
+      const report = el("div", undefined, "domain-timeline-result");
+      const full = run?.result?.availability === "recorded" ? fullResult(worker.agentId, run.runId) : undefined;
+      // The folded heading already carries the stated result, so an opened execution shows the whole report.
+      const structuredReport = full?.text && chatMarkdown && globalThis.AgentFactoryWorkDocuments.report(chatMarkdown.assistantDisplayText(full.text), chatMarkdown.markdown);
+      if (full?.text && chatMarkdown) report.append(resultMessage(full.text, { reportCard: false }));
+      else report.textContent = resultText || (run?.result?.availability === "error" || full?.error ? label("보고서를 읽지 못했습니다.", "Could not read the report.") : pending ? label("보고서 작성 전", "Report pending") : run?.result?.availability === "missing" || run?.report === "missing" ? label("수행보고서 없음", "Report unavailable") : label("기록된 결과 요약이 없습니다.", "No recorded result summary."));
+      const instruction = run?.instruction || (!run && task.description);
+      const request = el("div", undefined, "domain-history-work");
+      if (instruction) request.append(workDescription(instruction));
+      else request.textContent = !run ? label("수행요청서 작성 전", "Request pending") : run.request?.availability === "missing" ? label("수행요청서 없음", "Request unavailable") : label("기록된 수행요청서가 없습니다.", "No recorded work request.");
+      const card = globalThis.AgentFactoryWorkDocuments.card;
+      cards.append(card({ kind: "report", title: structuredReport?.title, status: run ? runStates[run.status] || run.status : "", onOpen: reported ? openRecorded("result") : undefined, body: [report] }),
+        card({ kind: "request", onOpen: run?.request?.availability === "recorded" ? openRecorded("request") : undefined, body: [request] }));
+      // Each execution folds to its title, time and stated result (message 444166ea: all start folded); only the running
+      // execution and one opened from another screen start open.
+      const fold = el("details", undefined, "domain-entry"); const entryKey = item.dataset.historyFocus + ":entry"; fold.dataset.id = entryKey;
+      fold.open = open.has(entryKey) || (current || selectedExecution === item.dataset.historyFocus) && !closed.has(entryKey);
+      fold.addEventListener("toggle", () => { if (fold.open) { open.add(entryKey); closed.delete(entryKey); } else { open.delete(entryKey); closed.add(entryKey); } });
+      const summary = el("summary", undefined, "domain-entry-summary"); summary.dataset.historyFocus = encodeURIComponent(entryKey);
+      const chevron = icon("M6 4l4 4-4 4"); chevron.classList?.add("domain-entry-chevron");
+      head.prepend(chevron);
+      summary.append(head);
+      if (resultText) summary.append(el("span", resultText, "domain-entry-outcome"));
+      fold.append(summary, fields, cards);
+      item.append(fold);
+      // Recorded identities and times stay available for diagnosis.
+      if (run?.runId) {
+        const facts = [
+          [label("세션", "Session"), run.sessionId], [label("실행", "Run"), run.runId], [label("수행자", "Performer"), worker.agentId],
+          [label("공급자 · 모델", "Provider · model"), [run.provider || worker.provider, run.model || workerModel(worker)].filter(Boolean).join(" · ")],
+          [label("작업", "Task"), [entry.id, task.id].filter(Boolean).join(" / ")],
+          [label("접수", "Accepted"), run.acceptedAt && when(run.acceptedAt)], [label("시작", "Started"), run.startedAt && when(run.startedAt)],
+          [label("종료", "Finished"), run.finishedAt && when(run.finishedAt)]
+        ].filter(([, value]) => value);
+        // IDs stay out of the reading content and need no fold of their own: the time line's tooltip carries them.
+        const time = head.querySelector(".domain-timeline-when");
+        if (time && facts.length) time.title = facts.map(([name, value]) => `${name}: ${value}`).join("\n");
       }
-      item.append(actions); return item;
+      return item;
     }
     function render() {
       if (pressedPointer !== undefined) { deferredRender = true; return; }
@@ -554,7 +759,7 @@
       if (durationTimer !== undefined) { clearInterval(durationTimer); durationTimer = undefined; }
       durationUpdates = [];
       const focused = document.activeElement, focusRow = focused?.dataset?.domainFocus;
-      const focusHistory = focused?.dataset?.historyFocus, focusModel = focused?.dataset?.modelFocus;
+      const focusHistory = focused?.dataset?.historyFocus, focusModel = focused?.dataset?.modelFocus, focusToggle = focused?.dataset?.domainToggle;
       layoutObserver?.disconnect(); lineButtons = [];
       const historyScroll = historyNode && historyNode.dataset.domainId === selectedId ? historyNode.scrollTop : 0;
       const historyFocused = focused === historyNode;
@@ -562,12 +767,20 @@
       const actingFocused = focused === actingNode;
       if (listNode) listScroll = listNode.scrollTop;
       // Native details toggles are queued; snapshot the current DOM before a live update can replace it.
-      for (const d of container.querySelectorAll?.(".domain-disclosure") || []) {
+      for (const d of container.querySelectorAll?.(".domain-entry") || []) {
         if (d.open) { open.add(d.dataset.id); closed.delete(d.dataset.id); }
         else { open.delete(d.dataset.id); closed.add(d.dataset.id); }
       }
       container.replaceChildren(); rowButtons = new Map(); historyNode = undefined; actingNode = undefined;
       const all = domains();
+      const hiddenCount = new Set(all.flatMap(domain => domain.members.filter(worker => hiddenWorkerIds.has(worker.agentId)).map(worker => worker.agentId))).size;
+      if (!hiddenCount) showHiddenWorkers = false;
+      if (hiddenToggle) {
+        hiddenToggle.hidden = hiddenCount === 0;
+        hiddenToggle.title = `${label("숨긴 수행자", "Hidden performers")} ${hiddenCount}`;
+        hiddenToggle.setAttribute("aria-label", hiddenToggle.title);
+        hiddenToggle.setAttribute("aria-pressed", String(showHiddenWorkers));
+      }
       if (!loaded) { container.append(el("p", error ? `${label("상태를 불러오지 못했습니다.", "Could not load state.")} ${error}` : label("도메인 상태를 불러오는 중입니다.", "Loading domain state."), "domain-state")); return restore(focusRow); }
       if (error) container.append(el("p", `${label("최근 갱신 실패 — 마지막 상태를 표시합니다.", "Last refresh failed — showing the last state.")} ${error}`, "domain-state"));
       if (team?.status === "unsupported") container.append(el("p", label("설치된 런타임이 수행자 기록을 제공하지 않아 도메인만 표시합니다.", "The installed runtime has no performer records; only domains are shown."), "domain-state"));
@@ -580,11 +793,14 @@
       listNode = el("div", undefined, "domain-list"); listNode.setAttribute("aria-label", label("도메인 목록", "Domain list"));
       const markNarrow = () => { listNode.dataset.narrow = String(listNode.clientWidth > 0 && listNode.clientWidth < 700); };
       const list = el("ul", undefined, "domain-group domain-table"); list.setAttribute("aria-label", label("도메인", "Domains"));
-      for (const d of visible) list.append(row(d));
+      const shown = filtering() ? visible.filter(d => d.members.some(worker => lineMatches(d, worker))) : visible;
+      for (const d of shown) list.append(row(d));
+      if (!shown.length) listNode.append(el("p", label("검색·필터에 맞는 수행자가 없습니다.", "No performers match the search and filter."), "domain-state"));
       listNode.append(list);
       workspace.append(listNode);
       let resizeDetail;
-      if (selected) { const pane = detail(selected); workspace.append(pane); resizeDetail = detailResizer(pane); }
+      const pane = selected && detail(selected);
+      if (pane) { workspace.append(pane); resizeDetail = detailResizer(pane); } else if (selected) { view = "list"; workspace.dataset.view = view; }
       container.append(workspace);
       // Set the wrapping layout before restoring scroll; a later row-height change would move the scroll anchor.
       const layout = () => { markNarrow(); resizeDetail?.(); };
@@ -601,25 +817,25 @@
       else if (historyFocused && historyNode) historyNode.focus({ preventScroll: true });
       else if (actingFocused && actingNode) actingNode.focus({ preventScroll: true });
       else if (focusHistory) container.querySelector(`[data-history-focus="${focusHistory}"]`)?.focus({ preventScroll: true });
+      else if (focusToggle) container.querySelector(`[data-domain-toggle="${focusToggle}"]`)?.focus({ preventScroll: true });
       else restore(focusRow);
     }
     function restore(rowId) {
       rowButtons.get(rowId)?.focus({ preventScroll: true });
     }
     return {
-      domainResult(message) {
-        if (message.edit !== "domain.capacity") return;
-        if (!message.error && capacityPending) capacityDrafts.delete(capacityPending);
-        capacityPending = undefined; capacityError = message.error || ""; render();
-      },
       restoreFocus() { (historyNode || rowButtons.get(selectedId))?.focus({ preventScroll: true }); },
       selectTask(workflowId, taskId) {
         pendingTask = { workflowId, taskId };
         const domain = domains().find(d => historyItems(d).some(item => item.entry.id === workflowId && item.task.id === taskId));
         if (domain) {
           const target = historyItems(domain).filter(item => item.entry.id === workflowId && item.task.id === taskId).at(-1);
-          if (target?.worker.agentId) selectedWorkers.set(domain.id, target.worker.agentId);
-          historyFilters.delete(domain.id);
+          if (target?.worker.agentId) {
+            selectedWorkers.set(domain.id, target.worker.agentId); historyFilters.set(domain.id, { agentId: target.worker.agentId });
+            showHiddenWorkers = hiddenWorkerIds.has(target.worker.agentId);
+          }
+          // The selected performer's line must be visible, so its folded domain opens.
+          collapsedDomains.delete(domain.id);
           selectedId = domain.id; selectedExecution = undefined; view = "detail"; pendingTask = undefined; render();
           const item = [...container.querySelectorAll(".domain-timeline-item")].filter(n => n.dataset.workflowId === workflowId && n.dataset.taskId === taskId).sort((a, b) => a.dataset.at.localeCompare(b.dataset.at)).at(-1);
           if (item) {
@@ -629,17 +845,55 @@
           }
         }
       },
+      runResult(message) {
+        const key = message.agentId + "/" + message.runId;
+        if (!resultRequests.delete(key)) return;
+        results.set(key, typeof message.text === "string" ? { text: message.text } : { error: String(message.error || "") });
+        if (reportDialog?.key === key) reportDialog.body.replaceChildren(reportBody(key));
+        if (view === "detail") render();
+      },
       receive(message) {
         if (message.type !== "project.tasks") return;
         if (message.error) { error = String(message.error); render(); return; }
         error = ""; loaded = true;
         entries = Array.isArray(message.entries) ? message.entries : entries;
+        if (Array.isArray(message.hiddenWorkers)) hiddenWorkerIds = new Set(message.hiddenWorkers.filter(id => typeof id === "string" && id));
         if (message.domains && typeof message.domains === "object") registry = message.domains;
+        if (message.modelAliases && typeof message.modelAliases === "object") modelAliases = message.modelAliases;
         team = message.team && typeof message.team === "object" ? { ...message.team, workers: (message.team.workers || []).map(w => ({ ...w, currentTasks: w.currentTasks || w.current || [], queuedTasks: w.queuedTasks || w.queued || [] })) } : team;
         if (pendingTask) this.selectTask(pendingTask.workflowId, pendingTask.taskId);
         render();
       },
-      count() { return domains().length; },
+      workerVisibilityResult(message) {
+        const pending = pendingVisibility; pendingVisibility = undefined;
+        if (pending && message.error) actionNotice.set(pending, `${label("실패", "Failed")}: ${message.error}`);
+        if (Array.isArray(message.hiddenWorkers)) hiddenWorkerIds = new Set(message.hiddenWorkers.filter(id => typeof id === "string" && id));
+        const close = !message.error && pending && selectedWorkers.get(selectedId) === pending;
+        if (close) {
+          if (actionForm?.agentId === pending) actionForm = undefined;
+          view = "list";
+        }
+        render();
+        if (close) (rowButtons.get(selectedId) || hiddenToggle)?.focus({ preventScroll: true });
+      },
+      /** The host's answer to a performer action: clear its pending state, keep an error, close a finished form. */
+      workerResult(message) {
+        if (actionPending.get(message.agentId) === message.action) actionPending.delete(message.agentId);
+        if (message.error) actionNotice.set(message.agentId, `${label("실패", "Failed")}: ${message.error}`);
+        else if (!message.cancelled) {
+          actionNotice.delete(message.agentId);
+          if (actionForm?.agentId === message.agentId) { actionDrafts.delete(message.agentId + ":" + actionForm.kind); actionForm = undefined; }
+        }
+        render();
+      },
+      handoffModels(message) {
+        handoffModels = Array.isArray(message.models) ? message.models.filter(item => item && typeof item.id === "string") : [];
+        handoffModelsError = message.error; render();
+      },
+      setFilter(next) {
+        filter = { query: String(next?.query || ""), statuses: Array.isArray(next?.statuses) ? [...new Set(next.statuses.filter(status => Object.hasOwn(filterGroups, status)))] : [] };
+        render();
+      },
       render
     };
   };

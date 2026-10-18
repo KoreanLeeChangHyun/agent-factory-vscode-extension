@@ -15,9 +15,13 @@ async function writeLoop(agentsRoot, agent, loop, state) {
 test("request fields do not repeat structured sections as a missing goal or change", async () => {
   const { requestFields, changeRequestFields } = await importTypeScript("src/infrastructure/agent-factory/runtime/request-presentation.ts");
   assert.deepEqual(requestFields("## Scope\n- 설정 저장\n## Done\n재열기 통과"),
-    { goal: "", scope: "- 설정 저장", completion: "재열기 통과", constraints: "" });
+    { goal: "", scope: "- 설정 저장", completion: "재열기 통과", references: "", other: "" });
+  // Legacy constraint sections fold into Scope.
   assert.deepEqual(requestFields("설정을 복원합니다.\n\n## Scope\n저장 경로\n## Constraints\n삭제 금지"),
-    { goal: "설정을 복원합니다.", scope: "저장 경로", completion: "", constraints: "삭제 금지" });
+    { goal: "설정을 복원합니다.", scope: "저장 경로\n\n삭제 금지", completion: "", references: "", other: "" });
+  // Five-section brief: the Title line is the task title, not goal text; an old Report section stays visible.
+  assert.deepEqual(requestFields("Title: 설정 복원\n\n## Goal\n복원\n## Scope\n저장 경로\n## Done\n재열기 통과\n## References\n메시지 m-1\n## Report\n바뀐 경로"),
+    { goal: "복원", scope: "저장 경로", completion: "재열기 통과", references: "메시지 m-1", other: "## Report\n바뀐 경로" });
   assert.deepEqual(changeRequestFields("## 요청 사유\n복원 누락\n## 완료 기준\n재열기 통과"),
     { content: "", reason: "복원 누락", impact: "", completion: "재열기 통과" });
   assert.deepEqual(changeRequestFields("재열기를 추가합니다.\n## 영향 범위\n설정 검사"),
@@ -26,7 +30,7 @@ test("request fields do not repeat structured sections as a missing goal or chan
   const unknown = "## 참고\n반드시 보존할 경로: `src/config.ts`";
   assert.equal(requestFields(unknown).goal, unknown, "Unrecognized content is preserved without summarizing");
   assert.deepEqual(requestFields("   ## Goal\n복원\n   ## Done\n통과"),
-    { goal: "복원", scope: "", completion: "통과", constraints: "" });
+    { goal: "복원", scope: "", completion: "통과", references: "", other: "" });
 });
 
 test("Main request views separate internal notifications and captured guidance without changing the original", async t => {
@@ -76,7 +80,7 @@ test("request views and restored task history preserve A/A-1/A-2 and separate an
   const root = await mkdtemp(join(tmpdir(), "af-request-view-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents");
   const original = "# Goal\n설정 복원\n# Scope\n원래 범위 유지\n# Done\n재시작 검사 통과\n# Constraints\n권한 확대 금지\n";
-  assert.deepEqual(requestFields(original), { goal: "설정 복원", scope: "원래 범위 유지", completion: "재시작 검사 통과", constraints: "권한 확대 금지" });
+  assert.deepEqual(requestFields(original), { goal: "설정 복원", scope: "원래 범위 유지\n\n권한 확대 금지", completion: "재시작 검사 통과", references: "", other: "" });
   assert.equal(requestFields("Free text\n```md\n# Goal\nQuoted heading\n```").goal, "Free text\n```md\n# Goal\nQuoted heading\n```", "Code fences are never interpreted as fields");
   assert.equal(requestFields("## 1. 범위\n### 포함\n저장\n### 제외\n삭제\n## 2. 완료 기준\n복원 확인").scope,
     "### 포함\n저장\n### 제외\n삭제", "Nested sections remain inside their explicit scope");
@@ -534,6 +538,10 @@ test("provider handoff runs loop.py handoff as the Human for an unfinished loop;
     "--authorization-reference", "control-center:worker-a:loop-a:handoff:1", "--decision-evidence", "Human selected Provider handoff in the control center",
     "--to-agent", toAgent, "--to-model", "claude-opus-5-5", "--reason", "limit\nreached"]);
   assert.deepEqual(result, { id: "handoff-1", toAgentId: toAgent, toModel: "claude-opus-5-5" });
+  // A quota stop moves the task on the conductor's own authority (Human decision 2026-10-18, message 73404444).
+  await client.handoffWorker("worker-a", "loop-a", "gpt-6.1-sol", "claude usage limit ran out", "decision-73404444", "quota");
+  const quota = (await calls()).at(-1).argv;
+  assert.deepEqual(quota.slice(quota.indexOf("--actor"), quota.indexOf("--actor") + 4), ["--actor", "main", "--trigger", "quota"]);
   const count = (await calls()).length;
   await assert.rejects(client.handoffWorker("worker-a", "loop-done", "m", "r", "ref"), error => error.code === "worker_handoff_scope");
   await assert.rejects(client.handoffWorker("worker-b", "loop-a", "m", "r", "ref"), error => error.code === "worker_handoff_scope");

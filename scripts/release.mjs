@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync, mkdirSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -138,9 +138,13 @@ try {
       const next = versionParts(version);
       const firstDifference = next.findIndex((part, i) => part !== current[i]);
       if (firstDifference < 0 || next[firstDifference] < current[firstDifference]) fail("Release version must increase.");
-      state = { root, stage: "planned", publishVia: opts["publish-via"] || "playwright", publisher: manifest.publisher, extension: manifest.name, version, files, message: opts.message, install: !!opts.install, base: git("rev-parse", "HEAD"), vsix: path.join(root, "releases", `${manifest.name}-${version}.vsix`) };
+      state = { root, stage: "planned", publishVia: opts["publish-via"] || "playwright", publisher: manifest.publisher, extension: manifest.name, version, files, message: opts.message, install: !!opts.install, base: git("rev-parse", "HEAD"), vsix: path.resolve(root, "../docs/artifact/release", `${manifest.name}-${version}.vsix`) };
       if (!/^[a-z0-9][a-z0-9-]*$/.test(manifest.publisher)) fail("Unsafe publisher name.");
       if (!/^[a-z0-9][a-z0-9-]*$/.test(manifest.name)) fail("Unsafe extension name.");
+      if (!existsSync(path.dirname(state.vsix)) || !lstatSync(path.dirname(state.vsix)).isDirectory()) fail("Release artifact directory must already exist.");
+      for (let directory = path.dirname(state.vsix); directory !== path.dirname(directory); directory = path.dirname(directory)) {
+        if (lstatSync(directory).isSymbolicLink()) fail("Release artifact paths cannot use symlinks.");
+      }
       if (existsSync(state.vsix)) fail("Target VSIX already exists; resolve the earlier release first.");
       if (git("rev-parse", "origin/main") !== state.base) fail("HEAD must equal origin/main before a new release.");
     }
@@ -173,7 +177,7 @@ try {
           console.log(`Running ${changedTests.length} changed test files...`);
           run(process.execPath, ["--test", ...changedTests]);
         }
-        mkdirSync(path.dirname(state.vsix), { recursive: true });
+        if (!existsSync(path.dirname(state.vsix))) fail("Release artifact directory must already exist.");
         vsce("package", "--allow-missing-repository", "--baseContentUrl", "https://github.com/KoreanLeeChangHyun/agent-factory-vscode-extension/blob/main/", "--baseImagesUrl", "https://raw.githubusercontent.com/KoreanLeeChangHyun/agent-factory-vscode-extension/main/", "--out", state.vsix);
         state.sha256 = hash(state.vsix);
         if (json("package.json").version !== state.version || json("package-lock.json").version !== state.version) fail("Build changed the release version.");

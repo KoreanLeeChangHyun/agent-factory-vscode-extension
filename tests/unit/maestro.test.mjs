@@ -27,6 +27,8 @@ test('Maestro persists only the chat choice, and protocol rejects unbound naviga
   const handoff={type:'worker.handoff',agentId:'worker-a',loopId:'loop-a',toModel:'antigravity/gemini-3-pro',reason:' limit '};
   assert.deepEqual(parseClientMessage(handoff),{...handoff,reason:'limit'});
   for (const bad of [{toModel:'model; rm -rf'},{toModel:''},{reason:'  '},{reason:'x'.repeat(2001)},{loopId:'../x'}]) assert.equal(parseClientMessage({...handoff,...bad}),undefined);
+  assert.deepEqual(parseClientMessage({type:'control.view.open',view:'dashboard'}),{type:'control.view.open',view:'dashboard'});
+  assert.equal(parseClientMessage({type:'control.view.open',view:'usage'}),undefined);
   assert.deepEqual(parseClientMessage({type:'supervision.request',extra:1}),{type:'supervision.request'});
   assert.deepEqual(parseClientMessage({type:'handoff.models.request'}),{type:'handoff.models.request'});
 });
@@ -118,7 +120,7 @@ test('control center receives live message paths, preserves project boundaries a
   assert.equal(panel.messages.filter(message => message.type === 'control.flow.selection').length, 1);
   f.windows.dispose(); await settle();
   const restored = editorFixture({ orderStore });
-  await restored.windows.open('/projects/A'); restored.panels[0].send({ type: 'client.ready' }); await settle();
+  await restored.windows.open('/projects/A', undefined, 'flow'); restored.panels[0].send({ type: 'client.ready' }); await settle();
   const cached = restored.panels[0].messages.find(message => message.type === 'control.flow.snapshot');
   assert.equal(cached.chats[0].routes[0].restored, true);
   assert.equal(restored.actions.length, 0);
@@ -143,14 +145,14 @@ test('editor tab is singleton per project under concurrent opening; close/reopen
   // One restorable view type; each tab carries its own project binding.
   assert.ok(f.panels.every(panel=>panel.type==='agentFactory.controlCenter'));
   f.panels[2].send({type:'client.ready'});await settle();
-  assert.equal(JSON.stringify(f.panels[2].messages.find(value=>value.type==='control.center.project')),JSON.stringify({type:'control.center.project',projectRoot:'/projects/B'}));
+  assert.equal(JSON.stringify(f.panels[2].messages.find(value=>value.type==='control.center.project')),JSON.stringify({type:'control.center.project',projectRoot:'/projects/B',view:'performers',tabOrder:[]}));
   assert.equal(f.reads.at(-1),'/projects/B');
   f.windows.dispose();assert.ok(f.panels.every(panel=>panel.disposed));
 });
 
 test('request views wait for webview readiness and preserve the exact read-only payload',async()=>{
   const f=editorFixture();
-  const view={title:'작업 A',agentId:'worker-A',runId:'run-A2',fields:{goal:'목표',scope:'범위',completion:'완료 기준',constraints:'권한 유지'},
+  const view={title:'작업 A',agentId:'worker-A',runId:'run-A2',fields:{goal:'목표',scope:'범위',completion:'완료 기준',references:'메시지 m-1'},
     changes:[{number:2,text:'이번 수정'}],original:'원문😀\n'.repeat(5000),metadata:'{"taskId":"task-A"}'};
   await f.windows.showRequest('/projects/A',view);
   assert.equal(f.panels.length,1);
@@ -299,12 +301,13 @@ test('restored tabs rebind their project; duplicates and races with manual openi
   const f=editorFixture();
   const restored=(column=1)=>{const panel={...f.panels.length?{}:{},viewType:'agentFactory.controlCenter',title:'',viewColumn:column,disposed:false,reveals:0,messages:[],
     webview:{options:undefined,html:'',onDidReceiveMessage(listener){panel.receive=listener;return {dispose(){}};},postMessage(message){panel.messages.push(message);return Promise.resolve(true);}},
+    onDidChangeViewState(){return {dispose(){}};},
     onDidDispose(listener){panel.onDispose=listener;return {dispose(){}};},reveal(){panel.reveals++;},dispose(){if(panel.disposed)return;panel.disposed=true;panel.onDispose?.();},send(message){panel.receive?.(message);}};return panel;};
   const a=restored(2);await f.windows.revive('/projects/A',a);
   assert.equal(a.disposed,false);assert.equal(a.webview.html,'<html>Center</html>');assert.equal(a.webview.options.enableScripts,true);
   assert.match(a.title,/A$/);assert.equal(a.viewColumn,2,'Restored tab keeps the position VS Code restored');
   a.send({type:'client.ready'});await settle();
-  assert.equal(JSON.stringify(a.messages.find(value=>value.type==='control.center.project')),JSON.stringify({type:'control.center.project',projectRoot:'/projects/A'}));
+  assert.equal(JSON.stringify(a.messages.find(value=>value.type==='control.center.project')),JSON.stringify({type:'control.center.project',projectRoot:'/projects/A',view:'performers',tabOrder:[]}));
   assert.ok(a.messages.some(value=>value.type==='project.tasks'));
   assert.equal(f.timers.length,1,'One poller for the restored tab');
   // A manual open focuses the restored tab instead of creating another.
@@ -331,6 +334,51 @@ test('hiding a tab is not closing it; only dispose ends polling', async()=>{
   const f=editorFixture();await f.windows.open('/projects/A');const panel=f.panels[0];panel.send({type:'client.ready'});await settle();
   panel.active=false;assert.equal(panel.disposed,false);f.timers[0].callback();await settle();assert.equal(f.reads.length,2);
   await f.windows.open('/projects/A');assert.equal(f.panels.length,1);f.windows.dispose();
+});
+
+test('each screen opens as its own editor tab and a restored tab keeps its screen', async()=>{
+  const module={exports:{}};runInNewContext(centerBundle.outputFiles[0].text,{module,exports:module.exports,Buffer,require:name=>name==='vscode'?{}:nodeRequire(name)});
+  const view=module.exports.restoredControlCenterView;
+  assert.equal(view({controlView:'logs'}),'logs');
+  assert.equal(view({controlView:'usage'}),'dashboard','legacy usage editors restore to the dashboard');
+  assert.equal(view({controlView:'dashboard'}),'dashboard');
+  assert.equal(view({controlView:'flow',usageVisible:true}),'flow');
+  assert.equal(view({usageVisible:true}),'dashboard','tabs saved before separate editors keep their visible screen');
+  assert.equal(view({flowsVisible:true}),'flow');
+  assert.equal(view({logsVisible:true}),'logs');
+  assert.equal(view({controlView:'bogus'}),'performers');
+  assert.equal(view(undefined),'performers');
+  const f=editorFixture();
+  await f.windows.open('/projects/A');await f.windows.open('/projects/A',undefined,'logs');await f.windows.open('/projects/A',undefined,'logs');
+  assert.equal(f.panels.length,2,'the logs screen gets one editor of its own, reused on the next open');
+  f.panels[0].send({type:'client.ready'});await settle();
+  f.panels[0].send({type:'control.view.open',view:'dashboard'});await settle();
+  assert.equal(f.panels.length,3,'a tab button opens that screen as another editor');
+  f.windows.dispose();
+});
+
+test('the chat test bridge captures a screen without taking focus and closes only a screen it opened', async()=>{
+  // 2026-10-18: the AI captures control center screens itself; the Human's layout and focus stay as they were.
+  const f=editorFixture();const reports=[];
+  f.windows.debugTap={report:(target,message)=>reports.push({target,message})};
+  const opening=f.windows.debugTarget('/projects/A','logs');await settle();
+  assert.equal(f.panels.length,1);
+  assert.deepEqual({...f.panels[0].column},{viewColumn:-2,preserveFocus:true},'a screen opened for a capture does not take focus');
+  f.panels[0].send({type:'client.ready'});
+  const target=await opening;
+  assert.deepEqual({id:target.id,opened:target.opened},{id:'control-center:logs:/projects/A',opened:true});
+  assert.equal(await f.windows.debugPost(target.id,{type:'debug.capture.request',requestId:'r1'}),true);
+  assert.equal(f.panels[0].messages.at(-1).type,'debug.capture.request');
+  f.panels[0].send({type:'debug.report',requestId:'r1',kind:'capture',payload:{html:'<html></html>'}});
+  assert.deepEqual(reports.map(report=>[report.target,report.message.requestId]),[['control-center:logs:/projects/A','r1']]);
+  target.close();
+  assert.equal(f.panels[0].disposed,true,'the screen opened for the capture is closed again');
+  await f.windows.open('/projects/A',undefined,'logs');f.panels[1].send({type:'client.ready'});await settle();
+  const existing=await f.windows.debugTarget('/projects/A','logs');
+  assert.equal(existing.opened,false);assert.equal(f.panels[1].reveals,0,'an open screen is not revealed');
+  existing.close();assert.equal(f.panels[1].disposed,false,'a screen the Human opened stays open');
+  assert.equal(await f.windows.debugTarget('/projects/A','bogus'),undefined);
+  f.windows.dispose();
 });
 
 test('restored project roots are validated against the workspace and never guessed', async()=>{
@@ -564,6 +612,33 @@ test('worker order message carries unique agent IDs only', async()=>{
   }
 });
 
+test('control tab order validates all tabs and persists across screens and reopening', async()=>{
+  const json=value=>JSON.parse(JSON.stringify(value));
+  const {parseClientMessage}=await importTypeScript('src/protocol/validator.ts');
+  const defaults=['performers','dashboard','flow','logs','docs','notes'];
+  const order=['notes',...defaults.slice(0,-1)];
+  assert.deepEqual(parseClientMessage({type:'control.tabs.order',order}),{type:'control.tabs.order',order});
+  for(const bad of [[],order.slice(1),[...order,'unknown'],[...order.slice(0,-1),'notes'],'notes',undefined]) {
+    assert.equal(parseClientMessage({type:'control.tabs.order',order:bad}),undefined);
+  }
+  const values=new Map();let fail=false;
+  const orderStore={get:key=>values.get(key),async update(key,value){await settle();if(fail)throw new Error('Fixture tab storage failure');values.set(key,value);}};
+  const f=editorFixture({orderStore});
+  await f.windows.open('/projects/A');const first=f.panels.at(-1);first.send({type:'client.ready'});
+  await f.windows.open('/projects/A',undefined,'dashboard');const dashboard=f.panels.at(-1);dashboard.send({type:'client.ready'});
+  await f.windows.open('/projects/B');const other=f.panels.at(-1);other.send({type:'client.ready'});
+  await settle();await settle();
+  first.send({type:'control.tabs.order',order});for(let i=0;i<5;i++)await settle();
+  assert.deepEqual(json(values.get('agentFactory.controlCenter.tabOrder')),{'/projects/A':order});
+  for(const panel of [first,dashboard]) assert.deepEqual(json(panel.messages.find(message=>message.type==='control.tabs.order.result')),{type:'control.tabs.order.result',order});
+  assert.equal(other.messages.some(message=>message.type==='control.tabs.order.result'),false);
+  fail=true;dashboard.send({type:'control.tabs.order',order:defaults});for(let i=0;i<5;i++)await settle();
+  assert.deepEqual(json(first.messages.at(-1)),{type:'control.tabs.order.result',order,error:'Fixture tab storage failure'});
+  first.dispose();await f.windows.open('/projects/A');const reopened=f.panels.at(-1);reopened.send({type:'client.ready'});await settle();await settle();
+  assert.deepEqual(json(reopened.messages.find(message=>message.type==='control.center.project').tabOrder),order);
+  assert.deepEqual(f.actions,[]);f.windows.dispose();
+});
+
 test('domain order validates stable domain IDs and persists independently of worker order', async()=>{
   const {parseClientMessage}=await importTypeScript('src/protocol/validator.ts');
   const a='domain-aaaaaaaaaaaa', b='domain-bbbbbbbbbbbb', c='domain-cccccccccccc';
@@ -715,6 +790,20 @@ test('control logs open the exact selected run and bind reads to the panel proje
   await windows.showLogs('/projects/logs', { agentId: 'work-one', runId: 'run-next' });
   assert.equal(panel.messages.filter(value => value.type === 'control.logs.selection').at(-1).selection.runId, 'run-next', 'A new card navigation still takes effect');
   windows.dispose(); f.windows.dispose();
+});
+
+test('dashboard account reads use host-owned authentication and preserve request identity', async () => {
+  const f=editorFixture(),calls=[];
+  const observation={provider:'codex',status:'ok',windows:[{id:'codex/10080',label:'codex',durationMinutes:10080,usedPercent:2}],checkedAt:'2026-10-18T09:05:00Z'};
+  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(9).fill(undefined),async force=>{calls.push(force);return [observation];});
+  await windows.open('/projects/account',undefined,'dashboard');
+  const panel=f.panels.at(-1);panel.send({type:'client.ready'});
+  panel.send({type:'usage.account.request',requestId:71,force:true,token:'ignored',credentialPath:'/evil'});
+  for(let i=0;i<4;i++)await settle();
+  assert.deepEqual(calls,[true]);
+  const report=panel.messages.find(value=>value.type==='usage.account.report');
+  assert.equal(report.requestId,71);assert.deepEqual(report.accounts,[observation]);
+  windows.dispose();
 });
 
 test('notes center reuses stored notes, preserves revisions and binds insertion and draft handoff to the source chat', async () => {

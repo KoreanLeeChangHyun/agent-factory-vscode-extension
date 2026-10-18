@@ -1,3 +1,5 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { openControlView } = require('./control-view.cjs');
 const assert = require('node:assert/strict');
 
 async function checkOutputPresenter(page) {
@@ -77,6 +79,8 @@ async function checkOutputPresenter(page) {
   assert.match(await page.locator('[data-id="output-a"]').innerText(), /Conflicting results/);
   assert.match(await page.locator('[data-id="output-s1"] .output-synthesis').innerText(), /storage wait explains/);
   await checkOutputPlacement(page);
+  await checkTurnSeparators(page);
+  await checkDirectSessionOutput(page);
 }
 
 module.exports = { checkOutputPresenter };
@@ -97,6 +101,8 @@ async function checkMessageFlow(page) {
   assert.equal(await page.locator('.message-flow').count(), 0, 'chat shows no flow stages or navigation');
   assert.equal(await page.getByRole('button', { name: '컨트롤 센터에서 보기' }).count(), 0);
   await page.goto(new URL('/center?lang=ko', page.url()).href);
+  // The host opens the message-flow editor for a flow selection; this page plays that editor.
+  await emit({ type: 'control.center.project', view: 'flow' });
   const board = page.locator('#control-flow');
   const second = { ...run, agentId: 'main-storage', runId: 'second', request: '저장소 점검', messageIds: ['second-message'], text: '저장소 결과', final: true, status: 'failed' };
   const waiting = ['wait-1', 'wait-2', 'wait-3'].map(messageId => ({ ...route, messageId, request: messageId }));
@@ -106,12 +112,11 @@ async function checkMessageFlow(page) {
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ type: 'control.flow.selection', chatId: 'chat', messageId: 'flow-message' });
   assert.equal(await board.isVisible(), true);
-  assert.equal(await board.locator('.flow-message').count(), 5);
-  const main = board.locator('[data-message-id="flow-message"]');
-  assert.match(await main.locator('dl').innerText(), /main-input-queue/);
-  assert.equal(await main.locator('script').count(), 0);
-  assert.match(await board.locator('[data-message-id="wait-1"] summary').innerText(), /세션 · 대기/);
-  assert.match(await board.locator('[data-message-id="second-message"] summary').innerText(), /세션 · 실패/);
+  assert.equal(await board.locator('.flow-message, .flow-records').count(), 0, 'The conductor tab has no appended processing records');
+  assert.equal(await board.locator('.flow-node[data-kind="request"]').count(), 1, 'External selection isolates the recorded request path');
+  assert.match(await board.locator('.flow-node-detail dl').innerText(), /main-input-queue/);
+  assert.equal(await board.locator('script').count(), 0);
+  await page.keyboard.press('Escape');
   const finished = { ...run, status: 'completed', final: true, text: '큐 결과 원문' };
   const runs = [second, finished]; // Opposite to the cached group order: citations must remain valid.
   const sourceKey = JSON.stringify(runs.map(run => [run.agentId, run.runId, run.request, run.status, run.final, run.text, run.conflicts]));
@@ -119,33 +124,34 @@ async function checkMessageFlow(page) {
     editor: { status: 'completed', model: 'gpt-editor' },
     synthesis: { status: 'ready', sourceKey, text: '저장소 점검은 실패했고 [1], 입력 큐 결과는 확인됐습니다 [2].' } }] }];
   await emit({ type: 'control.flow.snapshot', chats });
-  assert.match(await main.locator('summary').innerText(), /편집 · 완료/);
-  assert.match(await main.locator('summary').innerText(), /출력 · 통합 답변 표시/);
-  await main.getByRole('button', { name: '원본 결과 보기' }).click();
-  assert.match(await board.locator('.flow-sources').innerText(), /저장소 점검은 실패/);
-  await board.locator('.flow-sources button').first().click();
+  const answer = board.locator('.flow-node[data-kind="output"]');
+  await answer.focus(); await page.keyboard.press('Enter');
+  assert.equal(await board.locator('.flow-node-detail').isVisible(), true);
+  assert.equal(await board.locator('.flow-sources').count(), 0, 'Full source records belong to logs, not beneath the graph');
+  await board.locator('.flow-node-detail').getByRole('button', { name: '로그', exact: true }).click();
   assert.equal(await page.evaluate(() => window.sentMessages.filter(item => item.type === 'control.logs.open').at(-1).runId), 'second');
+  await page.keyboard.press('Escape');
   const fs = require('node:fs'), path = require('node:path');
-  const evidence = path.resolve(__dirname, '../../../docs/artifact/evidence/message-flow');
+  const evidence = artifactDirectory('message-flow');
   fs.mkdirSync(evidence, { recursive: true });
   for (const width of [721, 465, 360]) {
     await page.setViewportSize({ width, height: 556 });
     assert.equal(await board.evaluate(element => element.scrollWidth > element.clientWidth + 1), false, 'board fits ' + width);
     await page.screenshot({ path: path.join(evidence, 'control-flow-' + width + '.png') });
   }
-  await page.locator('#control-logs-view').click();
+  await openControlView(page, 'logs');
   assert.equal(await board.isVisible(), false);
-  await page.locator('#control-flow-view').click();
+  await openControlView(page, 'flow');
   assert.equal(await board.isVisible(), true);
   await page.reload();
   await emit({ type: 'control.flow.snapshot', chats: [{ chatId: 'chat', title: '복원', routes: [{ ...route, status: 'running', restored: true }],
     outputs: [{ ...output, restored: true }] }] });
-  await page.locator('#control-flow-view').click();
-  assert.match(await board.innerText(), /분배 · 미확인/);
-  assert.match(await board.innerText(), /세션 · 미확인/);
+  await openControlView(page, 'flow');
+  assert.equal(await board.locator('.flow-node[data-kind="conductor"]').getAttribute('data-status'), 'unknown');
+  assert.equal(await board.locator('.flow-node[data-kind="request"]').getAttribute('data-status'), 'unknown');
   await emit({ type: 'control.flow.snapshot', chats: [{ chatId: 'chat', title: '복원', routes: [route], outputs: [output] }] });
-  assert.match(await board.innerText(), /분배 · 완료/);
-  assert.match(await board.innerText(), /세션 · 진행 중/);
+  assert.equal(await board.locator('.flow-node[data-kind="conductor"]').getAttribute('data-status'), 'running');
+  assert.equal(await board.locator('.flow-node[data-kind="request"]').getAttribute('data-status'), 'running');
 }
 module.exports.checkMessageFlow = checkMessageFlow;
 
@@ -165,7 +171,7 @@ async function checkOutputPlacement(page) {
   const run = (runId, messageId, status = 'running', text = '') => ({ agentId: 'main-' + runId, runId, request: 'question ' + messageId, messageIds: [messageId], status, text, final: status !== 'running', conflicts: [] });
   let revision = 0;
   const output = (id, runs) => ({ type: 'chat.output', output: { id, producer: 'host-one', revision: ++revision, runs } });
-  const started = id => ({ type: 'chat.started', id, text: 'question ' + id, attachments: [], submission: { taskMode: 'direct', businessMode: 'normal', goal: false, runId: 'r' + id.slice(1) } });
+  const started = id => ({ type: 'chat.started', id, text: 'question ' + id, attachments: [], submission: { taskMode: 'orchestrate', businessMode: 'normal', goal: false, runId: 'r' + id.slice(1) } });
   await emit({ type: 'host.initialize', panelId: 'placement', role: 'main', runtimeAvailable: true });
   await emit(output('output-r1', [run('r1', 'm1')]));
   await emit(started('m1'));
@@ -191,6 +197,23 @@ async function checkOutputPlacement(page) {
   await page.reload();
   await page.locator('[data-id="output-r1"]').waitFor();
   assert.deepEqual(await domOrder(), ['m1', 'm2', 'output-r2', 'm3', 'output-r1'], 'the order survives reload');
+  // Observed 2026-10-18: the acceptance of delegated work was rewritten by the Editor after the work report had arrived,
+  // and the rewrite moved the acceptance under the report, so the chat ended on "still running". An answer keeps its
+  // place before a later answer to the same message and moves only past its own turn's rows.
+  const activity = (runId, step) => ({ type: 'run.activity', id: runId + ':exec-' + step, category: 'command', phase: 'completed', text: 'step ' + step });
+  await emit(started('m4'));
+  await emit(output('output-r4', [run('r4', 'm4')]));
+  await emit(activity('r4', 1));
+  await emit(output('output-r4', [run('r4', 'm4', 'completed', 'accepted, the work runs in the background')]));
+  await emit(activity('r5', 1));
+  await emit(output('output-r5', [{ ...run('r5', 'm4', 'completed', 'the work report'), messageIds: [] }]));
+  const rows = () => page.evaluate(() => [...document.querySelectorAll('#timeline [data-id]')].map(element => element.dataset.id)
+    .filter(id => /^(m4|output-r[45]|r[45]:exec-\d)$/.test(id)));
+  const placed = ['m4', 'r4:exec-1', 'output-r4', 'r5:exec-1', 'output-r5'];
+  assert.deepEqual(await rows(), placed);
+  await emit({ type: 'chat.output', output: { id: 'output-r4', producer: 'host-one', revision: ++revision, runs: [run('r4', 'm4', 'completed', 'accepted, the work runs in the background')],
+    editor: { status: 'ready' }, synthesis: { status: 'ready', text: 'The work was handed over.', sourceKey: undefined } } });
+  assert.deepEqual(await rows(), placed, 'a rewritten acceptance stays above the later report');
 
   // The routed session is marked on the user's message, not announced in the reply.
   const primary = 'main-d8e4d06a-deb7-4adb-84b3-b10280342c72';
@@ -217,3 +240,138 @@ async function checkOutputPlacement(page) {
   assert.equal(await page.locator('[data-id="m4"] .message-assignment').innerText(), '배정 완료 · main-d8e4d06a-c1', 'the mark survives reload');
 }
 module.exports.checkOutputPlacement = checkOutputPlacement;
+
+// Two sessions answer at the same time: each run's rows stay in its own message's turn, and the only line in the
+// chat opens each turn, never between a message and its own answer.
+async function checkTurnSeparators(page) {
+  // Start from an empty conversation rather than the fixture page's sample history.
+  await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ timeline: [] })));
+  await page.goto(new URL('/?lang=ko', page.url()).href);
+  const emit = data => page.evaluate(data => {
+    window.dispatchEvent(new MessageEvent('message', { data }));
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, data);
+  await emit({ type: 'host.initialize', panelId: 'turns', role: 'main', runtimeAvailable: true });
+  const started = (id, runId, text) => ({ type: 'chat.started', id, text, attachments: [], submission: { taskMode: 'orchestrate', businessMode: 'normal', goal: false, runId } });
+  const activity = (runId, item, title, phase = 'completed') => ({ type: 'run.activity', id: `${runId}:${item}`, category: 'tool', phase, text: title, title, kind: 'think' });
+  const output = (runId, messageId, agentId, text) => ({ type: 'chat.output', output: { id: `output-${runId}`, producer: 'host', revision: text ? 2 : 1,
+    runs: [{ agentId, runId, request: messageId, messageIds: [messageId], status: text ? 'completed' : 'running', text: text || '', final: Boolean(text), conflicts: [] }] } });
+  await emit({ type: 'chat.route', route: { messageId: 'turn-a', producer: 'host', revision: 1, observedAt: '2026-10-17T12:00:00Z', status: 'completed', agentId: 'main-d8e4d06a-deb7-4adb-84b3-b10280342c72' } });
+  await emit({ type: 'chat.route', route: { messageId: 'turn-b', producer: 'host', revision: 1, observedAt: '2026-10-17T12:00:00Z', status: 'completed', agentId: 'main-d8e4d06a-deb7-4adb-84b3-b10280342c72-c1' } });
+  await emit(started('turn-a', 'run-a', '1부터 40까지 표로 정리해 주세요.'));
+  await emit(output('run-a', 'turn-a', 'main-a'));
+  await emit(started('turn-b', 'run-b', '물이 끓는 온도를 알려 주세요.'));
+  await emit(output('run-b', 'turn-b', 'main-b'));
+  // Rows of both sessions arrive interleaved.
+  await emit(activity('run-a', 'think-1', '생각함'));
+  await emit(activity('run-b', 'think-1', '생각함'));
+  await emit({ type: 'chat.assistant', runId: 'run-a', phase: 'commentary', text: '표를 만드는 중입니다.' });
+  await emit(output('run-b', 'turn-b', 'main-b', '물은 1기압에서 섭씨 100도에서 끓습니다.'));
+  await emit(activity('run-a', 'think-2', '생각함'));
+  await emit(output('run-a', 'turn-a', 'main-a', '| 숫자 | 짝수 | 3의 배수 |\n|---|---|---|\n| 1 | 아니오 | 아니오 |'));
+  const order = await page.evaluate(() => [...document.querySelectorAll('#timeline article[data-id]')].map(element =>
+    element.classList.contains('message-user') ? 'user:' + element.dataset.id
+      : element.dataset.id.startsWith('output-') ? 'answer:' + element.dataset.id.slice(7)
+      : element.classList.contains('message-commentary') ? 'commentary' : 'row:' + element.dataset.id));
+  assert.deepEqual(order, ['user:turn-a', 'row:run-a:think-1', 'commentary', 'row:run-a:think-2', 'answer:run-a',
+    'user:turn-b', 'row:run-b:think-1', 'answer:run-b'], 'each session writes only inside its own turn');
+  const lines = await page.evaluate(() => [...document.querySelectorAll('#timeline article[data-id]')].map(element => ({
+    id: element.dataset.id, before: getComputedStyle(element, '::before').borderTopStyle, top: getComputedStyle(element).borderTopStyle })));
+  assert.deepEqual(lines.filter(line => line.before === 'solid' || line.top === 'solid').map(line => line.id), ['turn-b'], 'one line, opening the second turn');
+  // Messages paint with containment, which clips anything drawn outside the box unless a clip margin covers it.
+  const clip = await page.evaluate(() => getComputedStyle(document.querySelector('#timeline article[data-id="turn-b"]')).overflowClipMargin);
+  assert.notEqual(clip, '0px', 'the separator above the box stays painted');
+  const evidence = artifactDirectory('message-flow');
+  require('node:fs').mkdirSync(evidence, { recursive: true });
+  for (const width of [465, 721]) {
+    await page.setViewportSize({ width, height: 640 });
+    await page.screenshot({ path: require('node:path').join(evidence, `turn-separators-${width}.png`) });
+  }
+}
+module.exports.checkTurnSeparators = checkTurnSeparators;
+
+async function checkDirectSessionOutput(page) {
+  const fs = require('node:fs'), path = require('node:path');
+  const directory = artifactDirectory('performer-session-output', process.env.AF_DIRECT_OUTPUT_ARTIFACT_DIR);
+  fs.mkdirSync(directory, { recursive: true });
+  await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ ...window.saved,
+    timeline: [], pendingRequests: [], messageRoutes: {}, pendingDecisionRunId: null, orchestrateMode: true })));
+  await page.goto(new URL('/?lang=ko', page.url()).href);
+  const emit = data => page.evaluate(data => {
+    window.dispatchEvent(new MessageEvent('message', { data }));
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, data);
+  await emit({ type: 'host.initialize', panelId: 'direct-tools', role: 'main', runtimeAvailable: true });
+  const request = '도구 테스트 해보셈';
+  const run = { agentId: 'main-direct', runId: 'direct-tool-run', request, messageIds: ['direct-message'], taskMode: 'direct',
+    status: 'running', text: '', final: false, conflicts: [] };
+  let revision = 0;
+  const output = value => emit({ type: 'chat.output', output: { id: 'direct-output', producer: 'direct-host', revision: ++revision, runs: [value] } });
+  await emit({ type: 'chat.started', id: 'direct-message', text: request, attachments: [], submission: { taskMode: 'direct', runId: run.runId } });
+  await output(run);
+  const reply = page.locator('[data-id="direct-output"]');
+  assert.equal(await reply.isVisible(), false, 'an empty direct response has no visible request placeholder');
+  assert.equal(await reply.locator('.output-request, .output-request-title').count(), 0);
+  const activity = { type: 'run.activity', id: run.runId + ':tool', category: 'command', phase: 'started', text: 'pwd' };
+  await emit(activity);
+  assert.equal(await page.locator(`[data-id="${activity.id}"]`).isVisible(), true, 'tool activity remains visible while the answer is empty');
+  const shot = async (name, width = 780) => {
+    await page.setViewportSize({ width, height: 556 });
+    await page.evaluate(async () => { await document.fonts.ready; const timeline = document.getElementById('timeline'); timeline.scrollTop = timeline.scrollHeight; });
+    await page.screenshot({ path: path.join(directory, name) });
+  };
+  await shot('waiting.png');
+  await output({ ...run, commentary: '파일 목록을 확인하고 있습니다.' });
+  assert.equal(await reply.isVisible(), true);
+  assert.equal(await reply.locator('.output-progress').innerText(), '파일 목록을 확인하고 있습니다.');
+  assert.doesNotMatch(await reply.innerText(), /요청 1|도구 테스트 해보셈/);
+  await output({ ...run, text: '도구 실행 결과를 확인' });
+  assert.equal(await reply.innerText(), '도구 실행 결과를 확인');
+  await shot('streaming.png');
+  await emit({ ...activity, phase: 'completed', output: '/sandbox' });
+  await output({ ...run, status: 'completed', final: true, text: '도구 실행 결과를 확인했습니다.' });
+  assert.equal(await reply.innerText(), '도구 실행 결과를 확인했습니다.');
+  await shot('completed-small.png', 360);
+
+  // Older saved outputs have no mode field; use their own message, not the current composer selection.
+  await emit({ type: 'chat.started', id: 'legacy-direct', text: '이전 직접 대화', attachments: [], submission: { taskMode: 'direct', runId: 'legacy-run' } });
+  const legacy = { ...run, runId: 'legacy-run', taskMode: undefined, request: '이전 직접 대화', messageIds: ['legacy-direct'], text: '이전 답변을 이어갑니다.' };
+  await emit({ type: 'chat.output', output: { id: 'legacy-output', producer: 'direct-host', revision: 1, runs: [legacy] } });
+  assert.equal(await page.locator('[data-id="legacy-output"] .output-request').count(), 0);
+
+  for (const status of ['failed', 'cancelled', 'unknown']) {
+    await emit({ type: 'chat.output', output: { id: 'direct-' + status, producer: 'direct-host', revision: 1,
+      runs: [{ ...run, runId: 'run-' + status, status, final: status !== 'unknown' }] } });
+    const notice = page.locator(`[data-id="direct-${status}"] .output-session-status`);
+    assert.equal(await notice.isVisible(), true, status + ' remains visible without a request heading');
+    assert.ok((await notice.innerText()).trim());
+  }
+  const question = { ...run, runId: 'direct-question', status: 'needs-human-decision', final: true, text: '진행할까요?' };
+  await emit({ type: 'chat.output', output: { id: 'question-output', producer: 'direct-host', revision: 1, runs: [question] } });
+  await emit({ type: 'decision.pending', runId: question.runId, canApprove: true, approval: { request: question.text, irreversible: [] } });
+  const decision = page.locator('[data-id="question-output"]');
+  assert.match(await decision.innerText(), /진행할까요/);
+  assert.equal(await decision.locator('.output-request').count(), 0);
+  await decision.locator('.decision-actions button').click();
+  assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'decision.approve').at(-1).runId), question.runId);
+  await emit({ type: 'decision.pending', runId: null });
+  await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
+  await page.reload();
+  assert.equal(await page.locator('[data-id="legacy-output"] .output-request').count(), 0, 'restoring direct output adds no task heading');
+  assert.equal(await page.locator('[data-id="direct-output"]').innerText(), '도구 실행 결과를 확인했습니다.');
+
+  // Conductor mode: a single answer under its message repeats neither "요청 1 · 실행 중" nor the request text.
+  const hire = '도메인별로 수행자 고용 해보셈';
+  const conducted = { ...run, runId: 'conductor-run', taskMode: 'orchestrate', request: hire, messageIds: ['conductor-message'] };
+  await emit({ type: 'chat.started', id: 'conductor-message', text: hire, attachments: [], submission: { taskMode: 'orchestrate', runId: conducted.runId } });
+  const conductor = value => emit({ type: 'chat.output', output: { id: 'conductor-output', producer: 'conductor-host', revision: ++revision, runs: [value] } });
+  await conductor(conducted);
+  const answer = page.locator('[data-id="conductor-output"]');
+  assert.equal(await answer.isVisible(), false, 'an empty conductor answer has no visible request placeholder');
+  await conductor({ ...conducted, commentary: '기존 도메인마다 수행자 한 명씩 준비하는 범위로 진행하겠습니다.' });
+  assert.equal(await answer.locator('.output-request, .output-request-title, .output-session-status').count(), 0);
+  assert.equal(await answer.innerText(), '기존 도메인마다 수행자 한 명씩 준비하는 범위로 진행하겠습니다.');
+  await shot('conductor-running.png');
+  await conductor({ ...conducted, status: 'failed', final: true, text: '' });
+  assert.equal(await answer.locator('.output-session-status').isVisible(), true, 'a failed conductor answer keeps its status');
+}

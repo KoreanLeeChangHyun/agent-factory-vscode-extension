@@ -35,16 +35,23 @@ test("Claude status JSON distinguishes subscription, API key and signed-out with
   assert.deepEqual(parse(result(0, JSON.stringify({ authMethod: "claude.ai" }))), { state: "unknown", reason: "error" });
 });
 
-test("status checks report missing CLIs, unsupported checks, timeouts and errors as distinct states", async () => {
+test("status checks report missing CLIs, Antigravity quota answers, timeouts and errors as distinct states", async () => {
   const calls = [];
   const probe = async (executable, args) => { calls.push([executable, args]); return result(0, "", "Logged in using ChatGPT"); };
   assert.deepEqual(await adapter.probeProviderAuth("codex", undefined, probe), { state: "missing" });
-  assert.deepEqual(await adapter.probeProviderAuth("antigravity", "/opt/agy", probe), { state: "unknown", reason: "unsupported", path: "/opt/agy" });
   assert.equal(calls.length, 0);
   assert.deepEqual(await adapter.probeProviderAuth("codex", "/opt/codex", probe), { state: "signed-in", method: "account", path: "/opt/codex" });
   assert.deepEqual(calls, [["/opt/codex", ["login", "status"]]]);
   await adapter.probeProviderAuth("claude", "/opt/claude", async (executable, args) => { calls.push([executable, args]); return result(1, '{"loggedIn":false}'); });
   assert.deepEqual(calls.at(-1), ["/opt/claude", ["auth", "status", "--json"]]);
+  // agy has no status command; its local quota answer proves sign-in, and anything else stays unknown.
+  const usage = JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets: [] }] } } });
+  assert.deepEqual(await adapter.probeProviderAuth("antigravity", "/opt/agy", async (executable, args) => { calls.push([executable, args]); return result(0, usage); }),
+    { state: "signed-in", method: "account", path: "/opt/agy" });
+  assert.deepEqual(calls.at(-1), ["/opt/agy", ["--output-format", "json", "-p=/usage"]]);
+  assert.deepEqual(adapter.parseAntigravityAuthStatus(result(0, JSON.stringify({ status: "ERROR", command: { name: "usage", data: { groups: [{}] } } }))), { state: "unknown", reason: "error" });
+  assert.deepEqual(adapter.parseAntigravityAuthStatus(result(0, JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [] } } }))), { state: "unknown", reason: "error" });
+  assert.deepEqual(adapter.parseAntigravityAuthStatus(result(1, "Please sign in")), { state: "unknown", reason: "error" });
   assert.deepEqual(await adapter.probeProviderAuth("codex", "/opt/codex", async () => ({ exitCode: null, stdout: "", stderr: "", timedOut: true })),
     { state: "unknown", reason: "timeout", path: "/opt/codex" });
   assert.deepEqual(await adapter.probeProviderAuth("codex", "/opt/codex", async () => ({ exitCode: null, stdout: "", stderr: "", error: true })),

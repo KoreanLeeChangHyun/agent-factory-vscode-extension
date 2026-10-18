@@ -1,9 +1,10 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
 async function checkSettingsTabOrder(page) {
-  const artifactDir = path.resolve(__dirname, '../../../docs/artifact/evidence/settings-tab-order');
+  const artifactDir = artifactDirectory('settings-tab-order');
   fs.mkdirSync(artifactDir, { recursive: true });
   const tab = id => page.locator('#settings-tab-' + id);
   const order = () => page.locator('.settings-tabs [data-settings-tab]').evaluateAll(nodes => nodes.map(node => node.dataset.settingsTab));

@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 async function chooseModel(row, value) {
   const control = row.locator('button[data-field="model"]');
@@ -23,16 +24,18 @@ async function checkFastSetting(page) {
   await page.locator('#agent-default-scope').selectOption('chat');
   const fast = page.locator('#model-menu button[data-role="main"][data-field="fast"]');
   assert.equal(await page.locator('#model-menu > #agent-fast-setting').count(), 0);
-  assert.equal(await page.locator('#model-menu .agent-settings-columns > span').last().textContent(), '빠른 모드');
+  // No column headings (message 73112043): each Fast switch names itself.
+  assert.equal(await page.locator('#model-menu .agent-settings-columns').count(), 0);
+  assert.equal(await page.locator('#model-menu .agent-fast-toggle > span').first().textContent(), '빠른 모드');
   assert.equal(await fast.getAttribute('aria-pressed'), 'true');
   assert.equal(await fast.getAttribute('aria-label'), '지휘자 빠른 모드 켜짐');
-  assert.equal(await fast.locator('span').textContent(), '켜짐');
+  assert.equal(await fast.locator('span').textContent(), '빠른 모드', 'the switch names itself; its state is in aria-pressed and the label');
   const scopeBefore = await page.locator('#agent-default-scope').inputValue();
   const defaultsBefore = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'agent.defaults.save' || message.type === 'agent.preset.field').length);
   await fast.click();
   assert.equal(await fast.getAttribute('aria-pressed'), 'false');
   assert.equal(await fast.getAttribute('aria-label'), '지휘자 빠른 모드 꺼짐');
-  assert.equal(await fast.locator('span').textContent(), '꺼짐');
+  assert.equal(await fast.locator('span').textContent(), '빠른 모드');
   assert.equal(await page.locator('#agent-default-scope').inputValue(), scopeBefore, 'Fast is independent of the selected defaults scope');
   assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'agent.defaults.save' || message.type === 'agent.preset.field').length), defaultsBefore);
   assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'composer.settings').at(-1).fastMode), false);
@@ -42,7 +45,7 @@ async function checkFastSetting(page) {
   assert.equal(await reopenedFast.getAttribute('aria-pressed'), 'false', 'Closing and reopening settings preserves Fast');
   const fs = require('node:fs');
   const path = require('node:path');
-  const artifactDir = process.env.AF_MODEL_SETTINGS_ARTIFACT_DIR || path.resolve(__dirname, '../../../docs/artifact/evidence/model-settings-copy-20261004');
+  const artifactDir = artifactDirectory('model-settings-copy-20261004', process.env.AF_MODEL_SETTINGS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   for (const size of [{ width: 465, height: 556 }, { width: 721, height: 402 }]) {
     await page.setViewportSize(size);
@@ -160,7 +163,7 @@ async function checkAgentModels(page) {
 
   const fs = require('node:fs');
   const path = require('node:path');
-  const artifactDir = process.env.AF_MODEL_SETTINGS_ARTIFACT_DIR || path.resolve(__dirname, '../../../docs/artifact/evidence/model-settings-copy-20261004');
+  const artifactDir = artifactDirectory('model-settings-copy-20261004', process.env.AF_MODEL_SETTINGS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   for (const width of [795, 320]) {
     await page.setViewportSize({ width, height: 740 });
@@ -385,7 +388,7 @@ async function checkModelVendorTabs(page, emit) {
   await page.locator('#model-button').click();
   const fs = require('node:fs');
   const path = require('node:path');
-  const artifactDir = process.env.AF_MODEL_SETTINGS_ARTIFACT_DIR || path.resolve(__dirname, '../../../docs/artifact/evidence/model-settings-copy-20261004');
+  const artifactDir = artifactDirectory('model-settings-copy-20261004', process.env.AF_MODEL_SETTINGS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   for (const width of [795, 320]) {
     await page.setViewportSize({ width, height: 740 });
@@ -448,7 +451,7 @@ async function checkSemanticSettings(page) {
   const row = role => page.locator('#model-menu > .agent-model-row[data-agent-role="'+role+'"]');
   const roles = ['main','router','editor','resolver','work','workLight','explore','scribe','verification'];
   assert.deepEqual(await page.locator('#model-menu > .agent-model-row').evaluateAll(rows => rows.map(r => r.dataset.agentRole)), roles);
-  assert.match(await row('router').textContent(), /분배자/); assert.match(await row('editor').textContent(), /편집자/);
+  assert.match(await row('router').textContent(), /분배자/); assert.match(await row('editor').textContent(), /출력자/);
   await chooseModel(row('router'), 'gpt-router');
   await row('router').locator('input').fill('1');
   await row('router').locator('button[data-field="fast"]').click();

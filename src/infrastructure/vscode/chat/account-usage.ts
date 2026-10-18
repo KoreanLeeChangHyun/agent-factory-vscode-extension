@@ -20,7 +20,8 @@ export class AccountUsageStore {
   ) {}
 
   public accountUsage(): Readonly<Record<string, AccountUsage>> {
-    return this.context.globalState.get<Record<string, AccountUsage>>(ACCOUNT_USAGE_KEY, {});
+    // Hosts without global storage (test fixtures) have no reported windows.
+    return this.context.globalState?.get<Record<string, AccountUsage>>(ACCOUNT_USAGE_KEY, {}) ?? {};
   }
 
   /** Keeps each provider's latest reported windows so every chat shows account limits, not just the active run. */

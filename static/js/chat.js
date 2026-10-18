@@ -32,21 +32,7 @@
   function uiLocale() { return globalThis.AgentFactoryI18n.locale(displayLanguage, document.documentElement.dataset.hostLanguage || navigator.language); }
   function t(key, ...values) { return globalThis.AgentFactoryI18n.format(key, uiLocale(), ...values); }
   function localizedText(value, descriptor) { return globalThis.AgentFactoryI18n.resolve(descriptor, uiLocale(), value); }
-  function assistantDisplayText(value) {
-    if (typeof value !== "string") return value;
-    let candidate = value.trim();
-    const listItem = candidate.match(/^(?:[-+*]|\u2022)[ \t]+(\{[\s\S]*\})$/);
-    if (listItem) candidate = listItem[1];
-    if (!candidate.startsWith("{")) return value;
-    let envelope;
-    try { envelope = JSON.parse(candidate); } catch { return value; }
-    if (!envelope || Array.isArray(envelope) || typeof envelope !== "object") return value;
-    const keys = Object.keys(envelope);
-    const allowed = new Set(["decisionKind", "resultPath", "resultText", "status"]);
-    return keys.every(key => allowed.has(key)) && typeof envelope.status === "string" &&
-      typeof envelope.resultPath === "string" && typeof envelope.resultText === "string"
-      ? envelope.resultText : value;
-  }
+  function assistantDisplayText(value) { return chatMarkdown.assistantDisplayText(value); }
   // Host-derived approval target; only verbatim response text is shown.
   function decisionApproval(value) {
     if (!value || typeof value !== "object") return undefined;
@@ -90,6 +76,7 @@
   const chatSudo = globalThis.AgentFactoryChat.sudo({
     t, inputFeedback, vscode
   });
+  const _hostDialog = globalThis.AgentFactoryChat.hostDialog({ vscode });
 
   const modelMenu = document.getElementById("model-menu");
   const fastModeSetting = document.getElementById("agent-fast-setting");
@@ -128,7 +115,14 @@
     reasoning: ["", "none", "low", "medium", "high", "xhigh", "max"],
     execution: ["cli-default", "workspace-write", "danger-full-access", "bypass"]
   };
-  const defaultStatusItems = ["status", "agents", "project", "branch", "context", "queue"];
+  // Account windows replace context remaining by default: several sessions answer one chat, so a context figure
+  // belongs only to whichever session answered last (Human decision 2026-10-17, message a5c4ac86). Performer
+  // counts live in the control center (message 5fa1925a).
+  const defaultStatusItems = ["status", "project", "branch", "fiveHourRemaining", "weeklyRemaining", "queue"];
+  // A performer works one session: where it works, how long and how much of its context is left
+  // (Human request 2026-10-18, message 80459e29).
+  const defaultPerformerStatusItems = ["status", "project", "branch", "elapsed", "context", "fiveHourRemaining", "weeklyRemaining"];
+  let accountUsage = {};
   const statusCatalog = () => ({
     status: [t("ui.run.status"), t("ui.current.running.queued.or.decision.status")],
     agents: [t("ui.active.agents"), t("ui.number.of.main.agent.work.and.verification.agents")],
@@ -223,6 +217,7 @@
     },
     timeline: collapseAdjacentReads(collapseCancellationNotices(Array.isArray(saved?.timeline) ? saved.timeline : [])),
     statusItems: normalizeStatusItems(saved?.statusItems),
+    performerStatusItems: Array.isArray(saved?.performerStatusItems) ? normalizeStatusItems(saved.performerStatusItems) : undefined,
     projectName: typeof saved?.projectName === "string" ? saved.projectName : "",
     pendingDecisionRunId: undefined,
     pendingDecisionCanApprove: false,
@@ -309,8 +304,8 @@
     set timelineEndId(value) { timelineEndId = value; }
   });
   const chatStatusBar = globalThis.AgentFactoryChat.statusBar({
-    chatBot, statusBar, statusCatalog, state, uiLocale, agentsMenu, t, renderContextStatus,
-    normalizeStatusItems, persist, statusAnnouncement, vscode, statusSettings, statusCatalogList,
+    chatBot, statusBar, statusCatalog, state, uiLocale, agentsMenu, t, renderContextStatus, renderRemainingMeter, accountLimits,
+    normalizeStatusItems, persist, statusAnnouncement, vscode, statusSettings, statusCatalogList, defaultStatusItems, defaultPerformerStatusItems,
     statusSettingsButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
@@ -439,7 +434,11 @@
   prompt.value = state.draft;
   renderAll();
   resizePrompt();
-  vscode.postMessage({ type: "client.ready", pendingMessageIds: state.pendingRequests.map(item => item.id), pendingRequests: chatPendingQueue.requestSnapshots() });
+  // Answers still shown unfinished may have ended while the host was away; the host checks and presents them.
+  const unfinishedRuns = state.timeline.flatMap(item => item.presentation?.runs || []).filter(run => !run.final && run.agentId && run.runId)
+    .slice(-50).map(run => ({ agentId: run.agentId, runId: run.runId }));
+  vscode.postMessage({ type: "client.ready", pendingMessageIds: state.pendingRequests.map(item => item.id), pendingRequests: chatPendingQueue.requestSnapshots(),
+    ...(unfinishedRuns.length ? { unfinishedRuns } : {}) });
   const restoreImages = state.attachments.filter(function (item) { return item.kind === "image"; })
     .map(function (item) { return { id: item.id, name: item.name, target: "composer" }; });
   for (const event of [...state.timeline, ...state.pendingRequests]) {
@@ -1001,6 +1000,7 @@
       case "usage.accounts":
         accountUsage = message.accounts && typeof message.accounts === "object" ? message.accounts : {};
         renderAccountUsage();
+        chatStatusBar.renderStatusBar();
         break;
       case "agent.defaults":
         state.agentDefaults = message.settings;
@@ -1091,6 +1091,7 @@
         if (typeof message.botModel === "string") chatBot.botModelSaved = message.botModel;
         chatBot.renderBotModels();
         state.statusItems = normalizeStatusItems(message.statusItems);
+        state.performerStatusItems = Array.isArray(message.performerStatusItems) ? normalizeStatusItems(message.performerStatusItems) : undefined;
         updateModeControls();
         vscode.postMessage({ type: "providers.request" });
         if (state.agentId && state.role === "main") vscode.postMessage({ type: "goal.control", action: "get" });
@@ -1155,6 +1156,9 @@
         break;
       case "providers.auth":
         chatProviders.receiveAuth(message);
+        break;
+      case "providers.setup.state":
+        chatProviders.receiveSetup(message);
         break;
       case "providers.catalog":
         chatProviders.providerCatalog = message.catalog;
@@ -1244,6 +1248,7 @@
       case "status.updated":
         if (Array.isArray(message.items)) {
           state.statusItems = normalizeStatusItems(message.items);
+          if (Array.isArray(message.performerItems)) state.performerStatusItems = normalizeStatusItems(message.performerItems);
           chatStatusBar.renderStatusBar();
           chatStatusBar.renderStatusCatalog();
           persist();
@@ -1326,6 +1331,9 @@
         prompt.value = [prompt.value, message.text].filter(Boolean).join("\n\n");
         state.draft = prompt.value;
         resizePrompt(); updateSendButton(); persist(false); prompt.focus();
+        break;
+      case "project.domains":
+        domainSettings.receive(message);
         break;
       case "project.tasks":
         if (!message.error) state.projectTasks = Array.isArray(message.entries) ? message.entries : [];
@@ -1521,6 +1529,10 @@
         break;
       case "chat.output":
         if (chatOutputPresenter.receive(message.output)) {
+          // A finished answer ends its run: rows whose completion event was lost (a restart) stop spinning.
+          const ended = new Set(message.output.runs.filter(run => run.final).map(run => run.runId));
+          const stale = item => item.type === "activity" && item.phase === "started" && ended.has(/^run-[^:]+(?=:)/.exec(item.id || "")?.[0]);
+          if (ended.size && state.timeline.some(stale)) state.timeline = state.timeline.map(item => stale(item) ? { ...item, phase: "completed" } : item);
           if (state.running && message.output.runs.some(run => run.text)) {
             state.chatFeedback = message.output.runs.some(run => !run.final && run.text) ? "streaming" : "response";
           }
@@ -1555,7 +1567,7 @@
           if (state.running && !["completed", "failed", "cancelled"].includes(state.runExecutionStatus)) state.chatFeedback = complete.phase === "final" ? "response" : "streaming";
           const preview = liveAssistantPreview(complete);
           if (preview >= 0) state.timeline.splice(preview, 1, complete);
-          else state.timeline.push(complete);
+          else insertForRun(complete, complete.runId);
           if (complete.phase === "final") dropLivePreviews(complete.runId);
           scheduleTimelineRender();
           renderRunStatus();
@@ -1579,7 +1591,7 @@
             entry.text += message.text;
             schedulePreviewRender(entry);
           } else {
-            state.timeline.push({ type: "assistant", id: createId(), text: message.text, runId: message.runId, phase: message.stream, streaming: true, streamKey: key });
+            insertForRun({ type: "assistant", id: createId(), text: message.text, runId: message.runId, phase: message.stream, streaming: true, streamKey: key }, message.runId);
             scheduleTimelineRender();
           }
         }
@@ -1708,6 +1720,43 @@
         persist(false);
         break;
       }
+      case "debug.input": {
+        // Development test bridge: submit through this composer exactly as if typed, keeping any draft.
+        const before = (state.pendingRequests || []).length;
+        const draft = prompt.value;
+        let reason;
+        if ((state.attachments || []).length) reason = "The composer has attachments; remove them before a bridge test";
+        else {
+          prompt.value = message.text;
+          if (submit() !== true) { reason = "The composer did not submit the message"; prompt.value = draft; }
+          else if (draft) { prompt.value = draft; state.draft = draft; resizePrompt(); persist(); }
+        }
+        const sent = !reason && (state.pendingRequests || []).length > before ? state.pendingRequests.at(-1) : undefined;
+        vscode.postMessage({ type: "debug.report", requestId: message.requestId, kind: "input",
+          payload: sent ? { messageId: sent.id, text: sent.text, execution: sent.execution } : { reason: reason || "No message was queued" } });
+        break;
+      }
+      case "debug.capture.request":
+        // Development test bridge: the document exactly as rendered, re-rendered outside VS Code into a screenshot.
+        void globalThis.AgentFactoryDebugCapture(message, state.title).then(payload => vscode.postMessage({ type: "debug.report", requestId: message.requestId, kind: "capture", payload }),
+          error => vscode.postMessage({ type: "debug.report", requestId: message.requestId, kind: "capture", payload: { error: String(error) } }));
+        break;
+      case "debug.snapshot.request":
+        vscode.postMessage({ type: "debug.report", requestId: message.requestId, kind: "snapshot", payload: {
+          hidden: document.hidden, running: state.running, queueCount: state.queueCount, agentId: state.agentId,
+          composer: { model: state.model, reasoning: state.reasoning, orchestrateMode: state.orchestrateMode, draft: prompt.value,
+            // The chat's real role settings and model list, so a settings screen can be re-rendered from them.
+            fastMode: state.fastMode, agentModels: state.agentModels, agentFastModes: state.agentFastModes, models: settingOptions.model.filter(Boolean),
+            capabilities: state.capabilities, sessionProvider: currentCapabilities().sessionProvider, locale: uiLocale() },
+          timeline: state.timeline.map(item => ({ type: item.type, id: item.id, runId: item.runId, phase: item.phase, text: item.text,
+            ...(item.presentation ? { presentation: { id: item.presentation.id, synthesis: item.presentation.synthesis?.status,
+              runs: item.presentation.runs.map(run => ({ runId: run.runId, agentId: run.agentId, messageIds: run.messageIds, status: run.status, final: run.final })) } } : {}) })),
+          pending: (state.pendingRequests || []).map(item => ({ id: item.id, text: item.text, rejected: item.rejected, retryable: item.retryable, hostAcknowledged: item.hostAcknowledged })),
+          routes: state.messageRoutes,
+          // The rendered order; a hidden tab may not have rendered its latest state yet.
+          articles: Array.from(document.querySelectorAll("#timeline article[data-id]")).map(element => ({ id: element.dataset.id, className: element.className, text: element.innerText }))
+        } });
+        break;
       case "chat.status.failed":
         chatPendingQueue.confirmationFailed();
         break;
@@ -1835,6 +1884,8 @@
   });
 
   function submit(action = "direct", workflow = "normal", asGoal = false, choiceAnswer = null) {
+    // Performer chats are for viewing: instructions go through the conductor. Answers to a performer's own question still pass.
+    if (state.role !== "main" && choiceAnswer === null) return;
     if (conversationClearing || (chatWorkUnits.conversationWorktree?.worktree?.workUnit && chatWorkUnits.conversationWorktree.worktree.phase === "merged")) return;
     if (!Object.hasOwn(taskModeNames(), action)) action = "direct";
     if (action === "direct") action = enterAction();
@@ -1889,15 +1940,16 @@
         agentPermissions: state.role === "main" ? Object.fromEntries(["main", "work", "verification"].map(role => [role, state.executionMode || "cli-default"])) : undefined,
         ...(state.role === "main" ? { workIsolation: workIsolationActive() } : {}),
         // Preserve an explicit selection so the host can reject an unavailable
-        // provider instead of silently falling back to another model.
-        model: chatAgentSettings.effectiveAgentValue("main", "model") || undefined,
-        reasoningEffort: currentCapabilities().reasoning ? chatAgentSettings.effectiveAgentValue("main", "reasoningEffort") || undefined : undefined,
-        fast: currentCapabilities().fast === true && state.fastMode,
+        // provider instead of silently falling back to another model. A direct message in performer mode works with
+        // the Expert's settings; delegating actions keep the Conductor's.
+        model: chatAgentSettings.sessionAgentValue("model", action === "direct") || undefined,
+        reasoningEffort: currentCapabilities().reasoning ? chatAgentSettings.sessionAgentValue("reasoningEffort", action === "direct") || undefined : undefined,
+        fast: currentCapabilities().fast === true && chatAgentSettings.sessionAgentValue("fast", action === "direct") === true,
         goal,
         ...(goal ? { goalObjective: text } : {}),
         // While a request runs, the message is independent (another session answers now) unless the Human chose to
         // continue the running request. The choice applies to this one message.
-        ...(state.role === "main" && state.running && choiceAnswer === null ? { conversationTarget: state.continueCurrent ? "current" : "new" } : {})
+        ...(state.role === "main" && state.running && choiceAnswer === null ? { conversationTarget: action === "direct" || state.continueCurrent ? "current" : "new" } : {})
       }
     };
     state.continueCurrent = false;
@@ -2017,6 +2069,32 @@
 
   // A complete message supersedes the latest matching preview. Goal turns share
   // a run: never move a later result into an older turn's final position.
+  /**
+   * Several sessions write into one chat. A run's rows (activity, commentary, previews) belong to the turn of the
+   * message that started the run: when that turn is not the latest, they go inside it, before its answer block,
+   * instead of after another message. -1 means the end of the timeline.
+   */
+  function turnInsertPosition(runId) {
+    if (!runId) return -1;
+    const timeline = state.timeline;
+    let anchor = -1;
+    for (let index = timeline.length - 1; index >= 0 && anchor < 0; index--) {
+      if (timeline[index].type === "user" && timeline[index].submission?.runId === runId) anchor = index;
+    }
+    // A background report has no message of its own: its rows go above its own answer block.
+    if (anchor < 0) return timeline.findIndex(item => item.presentation?.runs?.some(run => run.runId === runId));
+    let end = anchor + 1;
+    while (end < timeline.length && timeline[end].type !== "user") end++;
+    while (end > anchor + 1 && timeline[end - 1].presentation) end--;
+    return end === timeline.length ? -1 : end;
+  }
+
+  function insertForRun(entry, runId) {
+    const position = turnInsertPosition(runId);
+    if (position < 0) state.timeline.push(entry);
+    else state.timeline = [...state.timeline.slice(0, position), entry, ...state.timeline.slice(position)];
+  }
+
   function liveAssistantPreview(complete) {
     const normalize = function (text) { return String(text || "").replace(/\s+/g, " ").trim(); };
     const full = normalize(complete.text);
@@ -2065,17 +2143,7 @@
   // list/fence continuations can change blocks that appeared complete earlier.
   function renderAssistantContent(content, event) {
     const taskContent = chatTaskFlow.extractTaskFlows(assistantDisplayText(localizedText(event.text, event.localization)));
-    const environment = {};
-    const extracted = event.phase !== "commentary" && globalThis.agentFactoryExecutionReferences
-      ? globalThis.agentFactoryExecutionReferences.extract(taskContent.text, chatMarkdown.markdown, environment)
-      : { text: taskContent.text, references: [] };
-    if (extracted.references.length) {
-      chatMarkdown.renderAssistantMarkdown(content, extracted.before, environment);
-      chatMarkdown.renderExecutionReferences(content, extracted.references);
-      chatMarkdown.appendAssistantMarkdown(content, extracted.after, environment);
-    } else {
-      chatMarkdown.renderAssistantMarkdown(content, extracted.text);
-    }
+    chatMarkdown.renderAssistantText(content, taskContent.text, event.phase);
     for (const flow of taskContent.flows) content.append(chatTaskFlow.createTaskFlow(flow));
     chatInterview.renderInterviewChoices(content, event);
     if (!event.streaming && event.runId && event.runId === state.pendingDecisionRunId && event.phase !== "commentary") {
@@ -2109,8 +2177,11 @@
 
   function upsertActivity(id, category, phase, text, diff, title, output, details = {}) {
     let existing = indexedTimeline().activities.get(id);
+    // Activity IDs are "<runId>:<item>"; the run decides which message's turn the row belongs to.
+    const runId = /^run-[^:]+(?=:)/.exec(id)?.[0];
+    const position = existing ? -1 : turnInsertPosition(runId);
     if (!existing) {
-      const previous = state.timeline[state.timeline.length - 1];
+      const previous = state.timeline[(position < 0 ? state.timeline.length : position) - 1];
       const incoming = { type: "activity", category, title };
       if (sameReadActivity(previous, incoming)) {
         existing = previous;
@@ -2131,8 +2202,10 @@
       // Receipt times give providers without durations an approximate elapsed time.
       if (phase !== "started" && existing.completedAt === undefined) existing.completedAt = now;
     } else {
-      state.timeline.push({ type: "activity", id, category, phase, text, diff, title, output, ...details,
-        ...(phase === "started" ? { startedAt: now } : { completedAt: now }) });
+      const entry = { type: "activity", id, category, phase, text, diff, title, output, ...details,
+        ...(phase === "started" ? { startedAt: now } : { completedAt: now }) };
+      if (position < 0) state.timeline.push(entry);
+      else state.timeline = [...state.timeline.slice(0, position), entry, ...state.timeline.slice(position)];
     }
     scheduleTimelineRender();
   }
@@ -2497,6 +2570,7 @@
         content.append(mark, text);
       } else if (event.presentation) {
         chatOutputPresenter.render(content, event);
+        message.hidden = !content.hasChildNodes();
       } else if (event.type === "assistant" && event.streaming) {
         renderPreviewMarkdown(content, event.text, event);
       } else if (event.type === "interview") {
@@ -2516,8 +2590,10 @@
       }
       if (event.type === "user") {
         renderSubmission(content, event.submission, event.id);
-        chatOutputPresenter.renderFlow(content, event.id, event.submission?.runId);
-        chatOutputPresenter.renderAssignment(content, event.id);
+        if (event.submission?.taskMode !== "direct") {
+          chatOutputPresenter.renderFlow(content, event.id, event.submission?.runId);
+          chatOutputPresenter.renderAssignment(content, event.id);
+        }
       }
       if (event.type === "user" && Array.isArray(event.attachments)) chatAttachments.renderHistoryAttachments(content, event.attachments);
       message.append(content);
@@ -2745,10 +2821,9 @@
     vscode.postMessage({ type: "usage.refresh" });
     statusSettings.querySelector('[role="tab"][aria-selected="true"]')?.focus();
   });
-  let accountUsage = {};
-  // Antigravity keeps separate quota pools for Gemini and for its Claude/GPT models.
+  // Antigravity keeps separate quota pools for Gemini, Claude/GPT and Argon.
   const usageProviders = [["codex", "Codex"], ["claude", "Claude"], ["antigravity-gemini", "Antigravity · Gemini"],
-    ["antigravity-claude-gpt", "Antigravity · Claude/GPT"]];
+    ["antigravity-claude-gpt", "Antigravity · Claude/GPT"], ["antigravity-gemini-argon", "Antigravity · Argon"]];
   function renderAccountUsage() {
     const root = document.getElementById("account-usage");
     if (!root || statusSettings.hidden) return;
@@ -2811,6 +2886,51 @@
     });
     root.replaceChildren(...groups);
   }
+  /** Settings → Domains: each domain's maximum operating sessions, saved through the project's domain records. */
+  const domainSettings = (() => {
+    const root = document.getElementById("domain-settings");
+    let domains, revision, error = "", pending, failed = {};
+    const drafts = {};
+    function render() {
+      const children = [Object.assign(document.createElement("p"), { className: "status-settings-hint", textContent: t("ui.domains.note") })];
+      if (error && !domains) children.push(Object.assign(document.createElement("p"), { className: "provider-error", textContent: t("ui.domains.failed", error) }));
+      else if (!domains) children.push(Object.assign(document.createElement("p"), { className: "status-settings-hint", textContent: t("ui.domains.loading") }));
+      else if (!domains.length) children.push(Object.assign(document.createElement("p"), { className: "status-settings-hint", textContent: t("ui.domains.empty") }));
+      for (const domain of domains || []) {
+        const form = document.createElement("form"); form.className = "domain-setting"; form.dataset.domainId = domain.id;
+        const name = Object.assign(document.createElement("span"), { className: "domain-setting-name", textContent: domain.name });
+        const input = document.createElement("input"); input.type = "number"; input.min = "1"; input.step = "1"; input.required = true;
+        input.value = drafts[domain.id] ?? String(domain.maxSessions ?? ""); input.setAttribute("aria-label", `${domain.name} · ${t("ui.domains.maxSessions")}`);
+        input.addEventListener("input", () => { drafts[domain.id] = input.value; });
+        const save = Object.assign(document.createElement("button"), { type: "submit", className: "secondary", textContent: t(pending === domain.id ? "ui.domains.saving" : "ui.domains.save") });
+        save.disabled = pending !== undefined;
+        form.append(name, input, save);
+        if (failed[domain.id]) { const problem = Object.assign(document.createElement("span"), { className: "provider-error", textContent: t("ui.domains.failed", failed[domain.id]) }); problem.setAttribute("role", "alert"); form.append(problem); }
+        form.addEventListener("submit", event => {
+          event.preventDefault(); const maximum = Number(input.value);
+          if (!form.reportValidity() || !Number.isSafeInteger(maximum) || maximum < 1 || pending !== undefined) return;
+          pending = domain.id; delete failed[domain.id]; render();
+          vscode.postMessage({ type: "domain.capacity", domainId: domain.id, maxSessions: maximum, revision: revision ?? 0 });
+        });
+        children.push(form);
+      }
+      root.replaceChildren(...children);
+    }
+    return {
+      open() { vscode.postMessage({ type: "domains.request" }); render(); },
+      receive(message) {
+        if (message.domainId && message.domainId === pending) pending = undefined;
+        if (message.error && message.domainId) failed[message.domainId] = message.error;
+        else if (message.error) error = message.error;
+        if (message.domains && typeof message.domains === "object") {
+          error = ""; revision = message.domains.revision;
+          domains = (message.domains.domains || []).filter(domain => !domain.provisional);
+          if (message.domainId && !message.error) delete drafts[message.domainId];
+        }
+        render();
+      }
+    };
+  })();
   const settingsTabs = [...statusSettings.querySelectorAll("[data-settings-tab]")];
   const settingsTabOrder = globalThis.AgentFactoryChat.settingsTabOrder({ tabs: settingsTabs, state, persist, t });
   function selectSettingsTab(tab) {
@@ -2823,6 +2943,7 @@
     }
     chatStatusBar.renderStatusCatalog();
     renderAccountUsage();
+    if (tab.dataset.settingsTab === "domains") domainSettings.open();
     if (tab.dataset.settingsTab === "providers" && !chatProviders.providerVersionsRequested) {
       chatProviders.providerVersionsRequested = true;
       chatProviders.providerCatalog = null;
@@ -2863,7 +2984,8 @@
   }
   document.getElementById("status-settings-close").addEventListener("click", chatStatusBar.closeStatusSettings);
   document.getElementById("status-reset").addEventListener("click", function () {
-    chatStatusBar.setStatusItems(defaultStatusItems, t("ui.default.status.items.and.order.restored"));
+    // Restores the defaults of the status bar being edited: the conductor's or the performer's.
+    chatStatusBar.setStatusItems(chatStatusBar.statusScope() === "performer" ? defaultPerformerStatusItems : defaultStatusItems, t("ui.default.status.items.and.order.restored"));
   });
   statusSettings.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
@@ -2906,7 +3028,7 @@
     goalSendIcon.toggleAttribute("hidden", stopsRun || !goalActive);
     stopIcon.toggleAttribute("hidden", !state.running || queuesMessage);
     const continueCurrent = document.getElementById("continue-current-button");
-    continueCurrent.hidden = !(state.running && state.role === "main");
+    continueCurrent.hidden = !(state.running && state.role === "main" && enterAction() !== "direct");
     continueCurrent.setAttribute("aria-pressed", String(state.continueCurrent === true));
     continueCurrent.title = t(state.continueCurrent ? "ui.continue.current.on" : "ui.continue.current.off");
     // What this input will be captured with, read from the same state the submission uses.
@@ -2957,12 +3079,18 @@
     fastModeButton.hidden = supported.fast !== true;
     orchestrateModeButton.hidden = state.role !== "main";
     orchestrateModeButton.disabled = !orchestrateAvailable();
+    // The button names the current mode, Conductor or Performer; a click switches to the other (Human request 2026-10-18).
     const orchestrating = enterAction() === "orchestrate";
-    const orchestrateLabel = !orchestrateAvailable() ? t("ui.orchestrate.mode.unavailable") : orchestrating ? t("ui.orchestrate.mode.on") : t("ui.orchestrate.mode.off");
-    orchestrateModeButton.setAttribute("aria-pressed", String(orchestrating));
+    const orchestrateLabel = !orchestrateAvailable() ? t("ui.orchestrate.mode.unavailable") : orchestrating ? t("ui.orchestrate.mode.on")
+      : chatAgentSettings.performerSettingsUsable() ? t("ui.orchestrate.mode.off") : t("ui.performer.mode.provider");
+    orchestrateModeButton.dataset.mode = orchestrating ? "conductor" : "performer";
+    for (const segment of orchestrateModeButton.querySelectorAll("[data-segment]")) segment.textContent = t("ui.mode." + segment.dataset.segment);
     orchestrateModeButton.setAttribute("aria-label", orchestrateLabel);
     orchestrateModeButton.title = orchestrateLabel;
     workIsolationButton.hidden = state.role !== "main";
+    const viewOnly = state.role !== "main";
+    prompt.readOnly = viewOnly;
+    prompt.placeholder = t(viewOnly ? "ui.performer.view.only" : "ui.ask.agent.factory");
     workIsolationButton.disabled = currentCapabilities().workIsolation !== true;
     const isolationLabel = workIsolationButton.disabled ? t("ui.work.isolation.unavailable") : state.workIsolation ? t("ui.work.isolation.on") : t("ui.work.isolation.off");
     workIsolationButton.setAttribute("aria-pressed", String(state.workIsolation === true && !workIsolationButton.disabled));
@@ -2973,15 +3101,20 @@
     fastModeButton.title = state.fastMode ? t("ui.fast.mode.on") : t("ui.fast.mode.off");
     fastModeValue.textContent = state.fastMode ? t("ui.on") : t("ui.off");
     // The Astra starfield (restored from dea8805): shown only while the Main model is an Astra model.
-    promptSurface.classList.toggle("is-astra", /(?:^|[-/])astra(?:$|-)/i.test(chatAgentSettings.effectiveAgentValue("main", "model")));
+    // The chip shows the model the next ordinary message runs with: the Conductor's or, in performer mode, the Expert's.
+    const performing = enterAction() === "direct";
+    const sessionModel = chatAgentSettings.sessionAgentValue("model", performing);
+    promptSurface.classList.toggle("is-astra", /(?:^|[-/])astra(?:$|-)/i.test(sessionModel));
     const selectedRun = state.role !== "main" ? state.capturedRun || {} : undefined;
-    const modelText = selectedRun ? (selectedRun.model || t("flow.model.unavailable")) : (chatAgentSettings.effectiveAgentValue("main", "model") ? chatAgentSettings.modelOptionLabel(chatAgentSettings.effectiveAgentValue("main", "model")) : t("ui.default")) + " · " + reasoningDisplayLabel(chatAgentSettings.effectiveAgentValue("main", "reasoningEffort"));
+    const modelText = selectedRun ? (selectedRun.model || t("flow.model.unavailable")) : (sessionModel ? chatAgentSettings.modelOptionLabel(sessionModel) : t("ui.default")) + " · " + reasoningDisplayLabel(chatAgentSettings.sessionAgentValue("reasoningEffort", performing));
     if (modelLabel.textContent !== modelText) modelLabel.textContent = modelText;
     modelButton.title = selectedRun ? t("ui.captured.run.model") + " · " + (selectedRun.runId || "—") + " · " + (selectedRun.model || t("flow.model.unavailable")) : t("ui.models.and.reasoning");
     modelButton.setAttribute("aria-label", modelButton.title);
     if (openSettingId === "submission") renderSubmissionMenu(submissionMenu);
     updateComposerControls();
     chatStatusBar.renderStatusBar();
+    // Switching between conductor and performer mode switches which status bar the settings edit.
+    chatStatusBar.renderStatusCatalog();
   }
 
   function openSetting(setting) {
@@ -3006,7 +3139,17 @@
   }
 
   const chatProviders = globalThis.AgentFactoryChat.providers({
-    appendNotice, t, vscode
+    appendNotice, t, vscode,
+    canRepair: () => state.role === "main" && state.runtimeAvailable === true && Boolean(state.capabilities),
+    requestRepair(text) {
+      chatStatusBar.closeStatusSettings();
+      return submit("direct", "normal", false, text) === true;
+    },
+    openProviderSettings() {
+      if (statusSettings.hidden) statusSettingsButton.click();
+      const tab = document.getElementById("settings-tab-providers");
+      if (tab && !statusSettings.hidden) selectSettingsTab(tab);
+    }
   });
 
   function setConversationClearing(busy) {
@@ -3311,6 +3454,7 @@
         };
       }),
       statusItems: state.statusItems,
+      performerStatusItems: state.performerStatusItems,
       projectName: state.projectName,
       runtimeAvailable: state.runtimeAvailable,
       running: state.running,
@@ -3417,17 +3561,36 @@
       : date.toLocaleString(uiLocale(), { month: "numeric", day: "numeric", weekday: "short", ...time });
   }
 
+  /**
+   * The account windows of the provider this chat runs on. Every chat's runs report them to one shared record, so
+   * it is the freshest source; the chat's own last report is the fallback before any record exists.
+   */
+  function accountLimits() {
+    const model = state.model || "";
+    const id = model.replace(/^antigravity\//, "");
+    const pool = id.startsWith("gemini-") && /(?:^|-)argon(?:-|$)/.test(id) ? "antigravity-gemini-argon"
+      : id.startsWith("gemini-") ? "antigravity-gemini" : model.startsWith("antigravity/") ? "antigravity-claude-gpt"
+      : model.startsWith("claude-") ? "claude" : "codex";
+    const account = accountUsage[pool] && typeof accountUsage[pool] === "object" ? accountUsage[pool] : {};
+    const fallback = pool === "antigravity-gemini-argon" ? {} : state;
+    return Object.fromEntries(["fiveHourUsedPercent", "weeklyUsedPercent", "fiveHourResetsAt", "weeklyResetsAt"]
+      .map(key => [key, account[key] ?? fallback[key]]));
+  }
+
   function renderContextStatus(item) {
     const compactAt = state.contextWindowTokens;
     const remaining = Math.max(0, compactAt - state.contextUsedTokens);
-    const remainingRatio = compactAt > 0 ? remaining / compactAt : 0;
+    renderRemainingMeter(item, contextStatusLabel(), compactAt > 0 ? remaining / compactAt : 0, t("ui.content.remaining.percentage"));
+  }
+
+  function renderRemainingMeter(item, text, remainingRatio, name) {
     const label = document.createElement("span");
     label.className = "context-token-label";
-    label.textContent = contextStatusLabel();
+    label.textContent = text;
     const meter = document.createElement("span");
     meter.className = "context-token-meter";
     meter.setAttribute("role", "progressbar");
-    meter.setAttribute("aria-label", t("ui.content.remaining.percentage"));
+    meter.setAttribute("aria-label", name);
     meter.setAttribute("aria-valuemin", "0");
     meter.setAttribute("aria-valuemax", "100");
     meter.setAttribute("aria-valuenow", String(remainingRatio * 100));

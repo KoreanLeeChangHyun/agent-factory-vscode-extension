@@ -1,0 +1,208 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Documents, interviews and lessons",
+    "output": "readme-knowledge.html",
+    "locale": "en",
+    "animation": "none",
+    "legend": {
+      "entries": {
+        "database": {
+          "label": "Project documents (docs/)"
+        },
+        "backend": {
+          "label": "Agents"
+        },
+        "frontend": {
+          "label": "With you"
+        },
+        "cloud": {
+          "label": "Generated for agents"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "grid",
+    "cols": 4,
+    "cellW": 200,
+    "cellH": 66,
+    "gapX": 104,
+    "gapY": 84
+  },
+  "components": [
+    {
+      "id": "original",
+      "type": "database",
+      "label": "Original",
+      "sublabel": "source links · metadata",
+      "row": 0,
+      "col": 0,
+      "size": [
+        200,
+        66
+      ]
+    },
+    {
+      "id": "refined",
+      "type": "database",
+      "label": "Refined",
+      "sublabel": "research · analysis · history",
+      "row": 0,
+      "col": 1,
+      "size": [
+        200,
+        66
+      ]
+    },
+    {
+      "id": "spec",
+      "type": "database",
+      "label": "Specification",
+      "sublabel": "accepted rules · designs",
+      "row": 0,
+      "col": 2,
+      "size": [
+        200,
+        66
+      ]
+    },
+    {
+      "id": "skills",
+      "type": "cloud",
+      "label": "Project Skills",
+      "sublabel": ".codex · .claude · .agents",
+      "row": 0,
+      "col": 3,
+      "size": [
+        200,
+        66
+      ]
+    },
+    {
+      "id": "interview",
+      "type": "frontend",
+      "label": "Interview",
+      "sublabel": "one decision at a time",
+      "row": 1,
+      "col": 1,
+      "size": [
+        200,
+        66
+      ],
+      "icon": "person"
+    },
+    {
+      "id": "lessons",
+      "type": "database",
+      "label": "Lessons learned",
+      "sublabel": "errors · judgment differences",
+      "row": 1,
+      "col": 2,
+      "size": [
+        200,
+        66
+      ]
+    },
+    {
+      "id": "agents",
+      "type": "backend",
+      "label": "Agents",
+      "sublabel": "conductor · performers",
+      "row": 1,
+      "col": 3,
+      "size": [
+        200,
+        66
+      ]
+    },
+    {
+      "id": "progress",
+      "type": "database",
+      "label": "Progress",
+      "sublabel": "contracts · execution evidence",
+      "row": 2,
+      "col": 3,
+      "size": [
+        200,
+        66
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "investigate",
+      "from": "original",
+      "to": "refined",
+      "label": "investigate"
+    },
+    {
+      "id": "accept",
+      "from": "refined",
+      "to": "spec",
+      "label": "accept"
+    },
+    {
+      "id": "sync",
+      "from": "spec",
+      "to": "skills",
+      "label": "sync"
+    },
+    {
+      "id": "load",
+      "from": "skills",
+      "to": "agents",
+      "label": "loaded",
+      "labelAt": [
+        1092,
+        188
+      ]
+    },
+    {
+      "id": "decide",
+      "from": "interview",
+      "to": "refined",
+      "label": "decisions",
+      "labelAt": [
+        486,
+        188
+      ]
+    },
+    {
+      "id": "record",
+      "from": "agents",
+      "to": "lessons",
+      "label": "record"
+    },
+    {
+      "id": "consolidate",
+      "from": "lessons",
+      "to": "spec",
+      "label": "consolidate",
+      "variant": "emphasis",
+      "labelAt": [
+        800,
+        188
+      ]
+    },
+    {
+      "id": "retrieve",
+      "from": "lessons",
+      "to": "agents",
+      "label": "retrieve",
+      "variant": "dashed",
+      "labelDy": 26
+    },
+    {
+      "id": "evidence",
+      "from": "agents",
+      "to": "progress",
+      "label": "contract · evidence",
+      "labelAt": [
+        1118,
+        338
+      ]
+    }
+  ]
+}

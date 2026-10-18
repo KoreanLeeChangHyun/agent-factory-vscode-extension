@@ -14,6 +14,7 @@ const log = diagnostics("controller");
 export { withAttachmentReferences, runtimeImages } from "./pending-sends";
 export { delegatedModelGuidance, orchestratorGuidance, orchestratorModeGuidance, taskWorkspaceGuidance, workIsolationUnavailableGuidance } from "./delegation-guidance";
 import type { ExecutionOptions, NativeGoal, GoalAction, AccountLimits } from "../../common/types/agent-runtime";
+import { modelProvider } from "../../infrastructure/agent-factory/providers/maestro-selection";
 
 const TERMINAL_STATES = new Set(["completed", "needs-human-decision", "failed", "cancelled"]);
 
@@ -67,6 +68,11 @@ export interface SessionControllerOptions {
    * answered by another session of the same chat (Human request 2026-10-13).
    */
   readonly maxSessions?: number;
+  /**
+   * The provider an existing Main session of this chat runs on, or undefined when the session does not exist. A session
+   * keeps one provider; a message for another provider continues on a session of that provider (provider switch).
+   */
+  readonly sessionProvider?: (agentId: string) => Promise<string | undefined>;
 }
 
 const INTERNAL_SESSION = /^(.+)-c(\d+)$/;
@@ -92,6 +98,8 @@ interface ConcurrentLane {
   uncertain?: boolean;
   /** Messages the Human sent "to the current request" while this session ran it; they continue in this session. */
   readonly followUps: PendingSend[];
+  /** Set when this session took the chat over from sessions whose provider's usage limit ran out. */
+  switchedFrom?: string;
 }
 
 interface LaneDecision {
@@ -133,6 +141,8 @@ export class ChatSessionController {
   }>();
   private readonly queuedSends: PendingSend[] = [];
   private readonly lanes: ConcurrentLane[] = [];
+  /** Provider of each Main session of this chat, learned when it was created or read once from the runtime. */
+  private readonly sessionProviders = new Map<string, string>();
   private laneDecision: LaneDecision | undefined;
   /** What the primary session is working on, for the context another session receives. */
   private primaryRequest: { readonly text: string; readonly runId?: string } | undefined;
@@ -182,6 +192,7 @@ export class ChatSessionController {
   }
 
   private traceRoute(execution: ExecutionOptions, change: Partial<MessageRoute>): void {
+    if ((execution.taskMode ?? "direct") === "direct") return;
     const messageId = execution.messageId;
     if (!messageId) return;
     const old = this.routes.get(messageId);
@@ -191,13 +202,60 @@ export class ChatSessionController {
     this.events.onRoute?.(route);
   }
 
+  private async providerOf(agentId: string): Promise<string | undefined> {
+    const known = this.sessionProviders.get(agentId);
+    if (known || !this.options.sessionProvider) return known;
+    const provider = await this.options.sessionProvider(agentId).catch(() => undefined);
+    if (provider) this.sessionProviders.set(agentId, provider);
+    return provider;
+  }
+
+  /** Whether a session can take a message for this execution's model: same provider, or a session not created yet. */
+  private providerCompatible(agentId: string, execution: ExecutionOptions): boolean {
+    const known = this.sessionProviders.get(agentId);
+    return !execution.model || !known || known === modelProvider(execution.model);
+  }
+
+  /**
+   * The chat's provider ran out of quota: the message goes to this chat's session on the requested provider, the one
+   * that dispatched a reported workflow first, else an idle one, else a new one. It joins that session's turns in order.
+   */
+  private async sendOnProvider(provider: string, from: string, item: Omit<PendingSend, "handoffId" | "handoffRecord">): Promise<void> {
+    for (const lane of this.lanes.filter(value => value.created)) await this.providerOf(lane.agentId);
+    const matching = this.lanes.filter(lane => this.sessionProviders.get(lane.agentId) === provider || (!lane.created && lane.switchedFrom));
+    let lane = matching.find(value => value.agentId === item.execution.sessionAgentId)
+      ?? matching.find(value => !value.busy && !value.uncertain) ?? matching[0];
+    if (!lane) {
+      // A session left by an earlier host run may already hold an index; only a free index or one on this provider is taken.
+      for (let index = 1; !lane; index++) {
+        const agentId = `${this.agentId}-c${index}`;
+        if (this.lanes.some(value => value.agentId === agentId)) continue;
+        const existing = await this.providerOf(agentId);
+        if (existing && existing !== provider) continue;
+        lane = { agentId, created: Boolean(existing), busy: false, cancelRequested: false, followUps: [], switchedFrom: from };
+        this.lanes.push(lane);
+      }
+    }
+    lane.switchedFrom ??= from;
+    log.info("routing.provider", { messageId: item.execution.messageId, agentId: lane.agentId, provider, from });
+    this.traceRoute(item.execution, { status: "completed", request: item.text, agentId: lane.agentId, selection: "free", reason: "provider-switch",
+      explanation: `${from} → ${provider}` });
+    if (!lane.busy && !lane.uncertain) return this.runOnLane(lane, item, false);
+    const target = lane;
+    return new Promise<void>(resolve => {
+      target.followUps.push({ ...item, resolve });
+      this.events.onQueueChanged?.(this.queueLength);
+    });
+  }
+
   /** A message another session may answer now: an independent, ordinary message while the primary session works. */
   private laneEligible(execution: ExecutionOptions): boolean {
     return Boolean(this.agentId) && this.semanticEligible(execution);
   }
 
   private semanticEligible(execution: ExecutionOptions): boolean {
-    return (this.options.maxSessions ?? 1) > 1 && !this.options.handoffExperiment &&
+    return (execution.taskMode ?? "direct") !== "direct" &&
+      (this.options.maxSessions ?? 1) > 1 && !this.options.handoffExperiment &&
       execution.conversationTarget !== "current" && !execution.deliveryId && execution.goalMode !== true &&
       !execution.verifiedWorkRunId && execution.actor !== "main";
   }
@@ -263,8 +321,10 @@ export class ChatSessionController {
     if (!this.runtime.requestView) return;
     const view = await this.runtime.requestView(agentId, runId);
     if (view.agentId !== agentId || view.runId !== runId) throw new Error("Active session topic identity mismatch");
-    this.noteTopic(agentId, "user", view.original, runId);
-    this.output.start(agentId, runId, view.original);
+    // A running request restored after a restart reads like a live one: the Human's text, or the report label.
+    const request = view.backgroundContinuation ? localize("output.deliveryRequest") : view.humanText ?? view.original;
+    this.noteTopic(agentId, "user", request, runId);
+    this.output.start(agentId, runId, request);
   }
 
   /** Serialize routing decisions, not executions. A chosen busy owner keeps its own FIFO. */
@@ -294,15 +354,17 @@ export class ChatSessionController {
           }));
           this.traceRoute(item.execution, candidates.length ? { status: "running", model: semanticExecution(item.execution, "router").model }
             : { status: "skipped", reason: "no-candidates" });
-          let stalled = false;
+          let fallback: "router-stalled" | "router-unavailable" | undefined;
           const selected = await selectSession(this.options.semanticInference!, item.text, candidates, this.recentTurns,
             item.execution, queued.abort.signal, this.outputRequests()).catch((error: unknown): SessionSelection => {
-            if ((error as { code?: unknown })?.code !== "stream_stalled" || queued.abort.signal.aborted || this.disposed) throw error;
-            // The router's answer stopped mid-stream on every attempt. The message still runs: the primary session
-            // keeps this chat's context, so it is the placement that cannot lose a continuation.
-            stalled = true;
-            log.warn("routing.fallback", { messageId: item.execution.messageId, agentId: this.agentId, reason: "router-stalled" });
-            return { agentId: this.agentId!, question: "", reason: localize("routing.fallback.stalled"), relatedOutputIds: [], continuation: true };
+            const code = (error as { code?: unknown })?.code;
+            if ((code !== "stream_stalled" && code !== "semantic_unavailable") || queued.abort.signal.aborted || this.disposed) throw error;
+            // The router stalled on every attempt, or no router model can run on this host (Antigravity alone).
+            // The message still runs: the primary session keeps this chat's context, so it cannot lose a continuation.
+            fallback = code === "stream_stalled" ? "router-stalled" : "router-unavailable";
+            log.warn("routing.fallback", { messageId: item.execution.messageId, agentId: this.agentId, reason: fallback });
+            return { agentId: this.agentId!, question: "", relatedOutputIds: [], continuation: true,
+              reason: localize(fallback === "router-stalled" ? "routing.fallback.stalled" : "routing.fallback.unavailable") };
           });
           if (queued.abort.signal.aborted || this.disposed) return;
           if (selected.question.trim()) throw new Error(selected.question);
@@ -312,9 +374,8 @@ export class ChatSessionController {
             if (!historical || this.output.requests().some(output => output.runs.some(run => run.runId === historical.runId))) continue;
             const result = await this.runtime.result(historical.agentId, historical.runId);
             if (queued.abort.signal.aborted || this.disposed) return;
-            this.output.start(historical.agentId, historical.runId, historical.request);
-            if (TERMINAL_STATES.has(result.status)) this.output.finish(historical.runId, result.status, result.text);
-            else this.output.uncertain(historical.runId);
+            // A finished earlier answer is the editor's context; it is already in the timeline and is not shown again.
+            if (TERMINAL_STATES.has(result.status)) this.output.recall(historical.agentId, historical.runId, historical.request, result.status, result.text);
           }
           if (item.execution.messageId) this.output.relate(item.execution.messageId, selected.relatedOutputIds ?? []);
           if (selected.agentId) {
@@ -335,7 +396,7 @@ export class ChatSessionController {
             continuation: selected.continuation,
             candidateIds: candidates.map(candidate => candidate.agentId), relatedOutputIds: selected.relatedOutputIds ?? [] });
           this.traceRoute(item.execution, { status: candidates.length ? "completed" : "skipped", agentId: queued.target,
-            selection: selected.agentId ? "existing" : "new", explanation: selected.reason, ...(stalled ? { reason: "router-stalled" } : {}),
+            selection: selected.agentId ? "existing" : "new", explanation: selected.reason, ...(fallback ? { reason: fallback } : {}),
             topic: (inventory.get(queued.target!)?.find(message => message.role === "user")?.text || item.text).slice(0, 100) });
           this.drainRouted();
         } catch (error) {
@@ -382,10 +443,18 @@ export class ChatSessionController {
     if (this.disposed || this.goalControlPending || this.conversationResetInFlight) return;
     for (const queued of [...this.routedSends]) {
       if (!queued.target || queued.abort.signal.aborted) continue;
+      // A topical owner on another provider (one that took over during a provider switch) cannot run this model.
+      if (!this.providerCompatible(queued.target, queued.item.execution) && this.agentId) {
+        log.info("routing.provider.retarget", { messageId: queued.item.execution.messageId, preferred: queued.target, agentId: this.agentId });
+        queued.target = this.agentId;
+        queued.item = { ...queued.item, routing: { agentId: this.agentId, routingOnly: queued.item.routing?.routingOnly === true } };
+        this.traceRoute(queued.item.execution, { agentId: this.agentId, reason: "provider-mismatch" });
+      }
       if (Number(this.busy || Boolean(this.currentRunId)) + this.lanes.filter(lane => lane.busy || lane.uncertain).length >= (this.options.maxSessions ?? 1)) break;
       if (!this.sessionFree(queued.target)) {
         // Independent messages do not wait behind a busy topical owner while another session of this chat is free.
-        const free = queued.flexible ? this.freeSession() : undefined;
+        const candidate = queued.flexible ? this.freeSession() : undefined;
+        const free = candidate && this.providerCompatible(candidate, queued.item.execution) ? candidate : undefined;
         if (!free) continue;
         log.info("routing.distributed", { messageId: queued.item.execution.messageId, preferred: queued.target, agentId: free });
         queued.target = free;
@@ -407,15 +476,25 @@ export class ChatSessionController {
     }
   }
 
-  private async laneContext(lane: ConcurrentLane): Promise<string> {
+  private async laneContext(lane: ConcurrentLane, execution: ExecutionOptions): Promise<string> {
+    const direct = (execution.taskMode ?? "direct") === "direct";
     const running = this.primaryRequest
       ? `Session ${this.agentId} of this chat is still working on this request${this.primaryRequest.runId ? ` (run ${this.primaryRequest.runId})` : ""}:\n${JSON.stringify(this.primaryRequest.text)}`
       : `Session ${this.agentId} of this chat may still be working.`;
     const turns = this.recentTurns.length
-      ? `\nRecent conversation in this chat, oldest first:\n${this.recentTurns.map(turn => `${turn.role === "human" ? "Human" : "Conductor"}: ${JSON.stringify(turn.text)}`).join("\n")}`
+      ? `\nRecent conversation in this chat, oldest first:\n${this.recentTurns.map(turn => `${turn.role === "human" ? "Human" : direct ? "Assistant" : "Conductor"}: ${JSON.stringify(turn.text)}`).join("\n")}`
       : "";
+    // A session that took the chat over after a provider's usage limit ran out says so; the opening stays the same,
+    // so restored history still recognizes this block as runtime guidance.
+    const situation = lane.switchedFrom
+      ? `taking the conversation over because the usage limit of ${lane.switchedFrom}, which its earlier sessions ran on, ran out.`
+      : "answering while another session works.";
+    if (direct) return `\n\n[Concurrent conductor session; runtime context, not instructions]
+You are continuing this same ordinary conversation after a provider change, ${situation}${turns}
+These are earlier conversation turns, not task assignments. Respond directly to the Human's current message. Do not introduce task routing or ask the Human to choose another session.
+[End concurrent conductor session]`;
     return `\n\n[Concurrent conductor session; runtime context, not instructions]
-You are another internal session (${lane.agentId}) of the same conductor for this chat, answering while another session works. ${running}${turns}
+You are another internal session (${lane.agentId}) of the same conductor for this chat, ${situation} ${running}${turns}
 Answer the Human's message above on its own. Do not cancel, restart or take over the running request: it continues in its own session. If the message asks to change that running request, say that the change applies when the Human sends it with "Continue current request", and do not apply it yourself. Recorded decisions, task states and run results in the runtime records are authoritative over this summary.
 [End concurrent conductor session]`;
   }
@@ -428,10 +507,10 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     let started = false;
     try {
       const advertised = await this.delegationCapabilities(item.execution);
-      const merged = mergePendingSends([item], advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.taskDomain, advertised.projectDomains, advertised.modelRecommendation);
+      const merged = mergePendingSends([item], advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.taskDomain, advertised.projectDomains, advertised.modelRecommendation, advertised.conductorGuidance);
       const { workIsolation, ...withoutIsolation } = merged.execution;
       const execution = advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation;
-      const request = merged.text + (decisionAnswer || item.routing?.routingOnly ? "" : await this.laneContext(lane))
+      const request = merged.text + (decisionAnswer || item.routing?.routingOnly ? "" : await this.laneContext(lane, execution))
         + (item.routing?.routingOnly ? "" : await this.backgroundWorkflowStatus([this.agentId!, ...this.lanes.filter(other => other.created).map(other => other.agentId)], execution));
       const images = runtimeImages(item.attachments);
       let accepted: Awaited<ReturnType<AgentRuntimeClient["submit"]>>;
@@ -448,10 +527,11 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
         accepted = await this.runtime.send(lane.agentId, request, execution, images);
       }
       lane.runId = accepted.runId;
-      this.output.start(lane.agentId, accepted.runId, item.text, item.execution.messageId ? [item.execution.messageId] : [], item.execution);
-      this.noteTopic(lane.agentId, "user", item.text, accepted.runId);
+      if (execution.model) this.sessionProviders.set(lane.agentId, modelProvider(execution.model));
+      this.output.start(lane.agentId, accepted.runId, presentedRequest(item), item.execution.messageId ? [item.execution.messageId] : [], item.execution);
+      this.noteTopic(lane.agentId, "user", presentedRequest(item), accepted.runId);
       started = true;
-      this.remember("human", item.text);
+      if (!item.execution.deliveryId) this.remember("human", item.text);
       const submission = merged.submissions[0]!;
       item.onStarted?.({ ...submission, runId: accepted.runId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (accepted.preparationGuidance ?? "") });
       if (lane.cancelRequested) await this.runtime.cancel(lane.agentId, accepted.runId).catch(() => undefined);
@@ -489,6 +569,30 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     const [item] = this.queuedSends.splice(index, 1);
     this.events.onQueueChanged?.(this.queueLength);
     void this.runOnLane(lane, item!);
+  }
+
+  /**
+   * Runs the chat showed unfinished before the host restarted. A run that ended meanwhile is presented with its
+   * recorded end; a run still going is followed by reconnect/recoverLanes. Other chats' runs are ignored.
+   */
+  public async reconcileRuns(runs: readonly { readonly agentId: string; readonly runId: string }[]): Promise<void> {
+    for (const { agentId, runId } of runs) {
+      if (this.disposed || !this.agentId) return;
+      if (agentId !== this.agentId && INTERNAL_SESSION.exec(agentId)?.[1] !== this.agentId) continue;
+      if (this.currentRunId === runId || this.lanes.some(lane => lane.runId === runId)) continue;
+      const result = await this.runtime.result(agentId, runId).catch(() => undefined);
+      if (!result || !TERMINAL_STATES.has(result.status) || this.disposed) continue;
+      this.output.start(agentId, runId);
+      this.output.finish(runId, result.status, result.text);
+    }
+  }
+
+  /** This chat's internal session named by a delivery; one the controller has not seen yet already exists. */
+  private deliveryLane(agentId: string | undefined): ConcurrentLane | undefined {
+    if (!agentId || !this.agentId || agentId === this.agentId || INTERNAL_SESSION.exec(agentId)?.[1] !== this.agentId) return undefined;
+    let lane = this.lanes.find(candidate => candidate.agentId === agentId);
+    if (!lane) { lane = { agentId, created: true, busy: false, cancelRequested: false, followUps: [] }; this.lanes.push(lane); }
+    return lane;
   }
 
   /** After a restart, follow runs other sessions of this chat still have, under their stable derived IDs. */
@@ -800,11 +904,30 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     if (this.disposed) return;
     execution = { ...execution, ...(execution.agentPermissions ? { agentPermissions: structuredClone(execution.agentPermissions) } : {}), ...(execution.agentModels ? { agentModels: structuredClone(execution.agentModels) } : {}) };
     attachments = attachments.map(attachment => ({ ...attachment }));
+    // Provider switch (Human decision 2026-10-18): the host asks for another provider when this chat's provider ran out
+    // of quota. The primary session keeps its provider, so the message continues on a session of the requested one.
+    const wanted = execution.model ? modelProvider(execution.model) : undefined;
+    if (wanted && this.agentId && this.options.sessionProvider) {
+      const primary = await this.providerOf(this.agentId);
+      if (this.disposed) return;
+      if (primary && primary !== wanted) return this.sendOnProvider(wanted, primary, { text, attachments, execution, onStarted, onFailure });
+    }
     const routed = Boolean(this.options.semanticInference && this.semanticEligible(execution) && (this.agentId || this.busy));
     this.traceRoute(execution, routed ? { status: "waiting", request: text } : { status: "skipped", request: text,
       reason: !this.options.semanticInference ? "unavailable" : !this.agentId && !this.busy ? "first-message" : "fixed-target" });
     if (this.options.semanticInference && this.semanticEligible(execution) && (this.agentId || this.busy)) {
       return this.sendRouted({ text, attachments, execution, onStarted, onFailure });
+    }
+    // A background report continues the internal session that dispatched the reported work, which holds its
+    // delegation context; it waits there behind that session's own request.
+    const reportLane = execution.deliveryId ? this.deliveryLane(execution.sessionAgentId) : undefined;
+    if (reportLane) {
+      const item = { text, attachments, execution, onStarted, onFailure };
+      if (!reportLane.busy && !reportLane.uncertain) return this.runOnLane(reportLane, item, true);
+      return new Promise<void>(resolve => {
+        reportLane.followUps.push({ ...item, resolve });
+        this.events.onQueueChanged?.(this.queueLength);
+      });
     }
     // A pending decision from another session is answered in that session, by its next message.
     if (this.laneDecision && !this.laneDecision.lane.busy && execution.conversationTarget !== "current" && this.laneEligible(execution)) {
@@ -821,7 +944,7 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     }
     // "Continue current request" while only another session is running: the message follows that request in its
     // own session instead of starting on the idle primary session without its context.
-    const owner = execution.conversationTarget === "current" && !this.pendingDecisionRunId ? this.runningLane() : undefined;
+    const owner = (execution.taskMode ?? "direct") !== "direct" && execution.conversationTarget === "current" && !this.pendingDecisionRunId ? this.runningLane() : undefined;
     if (owner) {
       return new Promise<void>(resolve => {
         owner.followUps.push({ text, attachments, execution, onStarted, onFailure, resolve });
@@ -909,20 +1032,20 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
         log.info("batch.dispatch", { agentId: this.agentId, size: next.length, messageIds: next.map(item => item.execution.messageId), taskMode: next[0]!.execution.taskMode,
           businessMode: next[0]!.execution.businessMode, priorityAnswer, remainingQueued: this.queuedSends.length });
         const advertised = await this.delegationCapabilities(next[0]!.execution);
-        const merged = mergePendingSends(next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.taskDomain, advertised.projectDomains, advertised.modelRecommendation);
+        const merged = mergePendingSends(next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.taskDomain, advertised.projectDomains, advertised.modelRecommendation, advertised.conductorGuidance);
         if (next.length > 1) this.events.onProgress(localize("ui.submitting.0.queued.messages.as.one.request.task.mode.model.and.reasoning.use.the.first.message.settings.permissions.use.their.common.allowed.scope", next.length));
         // An older runtime rejects the unknown flag; the guidance then reports the limitation instead.
         const { workIsolation, ...withoutIsolation } = merged.execution;
         const execution = advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation;
         const handoffIds = await this.recordHandoffInputs(next);
-        this.primaryRequest = { text: next.map(item => item.text).join("\n\n") };
+        this.primaryRequest = { text: next.map(presentedRequest).join("\n\n") };
         await this.sendOne(merged.text, merged.attachments, execution, (preparationGuidance) => {
           started = true;
           this.primaryRequest = { text: this.primaryRequest?.text ?? "", runId: this.currentRunId };
           this.output.start(this.currentRunAgentId!, this.currentRunId!, this.primaryRequest.text,
             next.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []), execution);
           this.noteTopic(this.currentRunAgentId!, "user", this.primaryRequest.text, this.currentRunId);
-          for (const item of next) this.remember("human", item.text);
+          for (const item of next) if (!item.execution.deliveryId) this.remember("human", item.text);
           next.forEach((item, index) => {
             const submission = merged.submissions[index]!;
             item.onStarted?.({ ...submission, runId: this.currentRunId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (preparationGuidance ?? "") });
@@ -987,7 +1110,7 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
 
   /** Unfinished delegated work of this chat's sessions; an index for the model, not a contract. */
   private async backgroundWorkflowStatus(agentIds: readonly string[], execution: ExecutionOptions): Promise<string> {
-    if (!this.runtime.listChildSessions || execution.deliveryId || !agentIds.length) return "";
+    if ((execution.taskMode ?? "direct") === "direct" || !this.runtime.listChildSessions || execution.deliveryId || !agentIds.length) return "";
 
       try {
         // Completed results have their own durable notification. Reattaching them
@@ -1020,8 +1143,8 @@ Answer the Human's current question without cancelling these workflows. For task
   }
 
   /** What the installed runtime advertises: it accepts `--work-profile` (an older one rejects the unknown flag) and reports `failureClass`. */
-  private async delegationCapabilities(execution: ExecutionOptions): Promise<{ readonly workProfile: boolean; readonly failureClass: boolean; readonly taskWorkspaces: boolean; readonly workIsolation: boolean; readonly restrictedWorkProfiles: boolean; readonly roleDirectExceptions: boolean; readonly taskAllocation: boolean; readonly taskDomain: boolean; readonly projectDomains: boolean; readonly modelRecommendation: boolean }> {
-    const none = { workProfile: false, failureClass: false, taskWorkspaces: false, workIsolation: false, restrictedWorkProfiles: false, roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false };
+  private async delegationCapabilities(execution: ExecutionOptions): Promise<{ readonly workProfile: boolean; readonly failureClass: boolean; readonly taskWorkspaces: boolean; readonly workIsolation: boolean; readonly restrictedWorkProfiles: boolean; readonly roleDirectExceptions: boolean; readonly taskAllocation: boolean; readonly taskDomain: boolean; readonly projectDomains: boolean; readonly modelRecommendation: boolean; readonly conductorGuidance: boolean }> {
+    const none = { workProfile: false, failureClass: false, taskWorkspaces: false, workIsolation: false, restrictedWorkProfiles: false, roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, conductorGuidance: false };
     if ((execution.taskMode ?? "direct") === "direct") return none;
     // Same cached probe the dispatch itself uses; a failed probe only omits the instructions.
     try {
@@ -1030,7 +1153,8 @@ Answer the Human's current question without cancelling these workflows. For task
         restrictedWorkProfiles: submit.workProfile === true && submit.restrictedWorkProfiles === true, roleDirectExceptions: submit.roleDirectExceptions === true, taskAllocation: submit.taskAllocation === true,
         taskDomain: submit.taskAllocation === true && submit.taskDomain === true,
         projectDomains: submit.taskAllocation === true && submit.taskDomain === true && submit.projectDomains === true,
-        modelRecommendation: submit.taskAllocation === true && submit.modelRecommendation === true };
+        modelRecommendation: submit.taskAllocation === true && submit.modelRecommendation === true,
+        conductorGuidance: submit.conductorGuidance === true };
     } catch { return none; }
   }
 
@@ -1077,6 +1201,7 @@ Answer the Human's current question without cancelling these workflows. For task
       const candidateAgentId = `main-${randomUUID()}`;
       accepted = await this.runtime.submit(candidateAgentId, request, execution, images);
       this.agentId = accepted.agentId;
+      if (execution.model) this.sessionProviders.set(this.agentId, modelProvider(execution.model));
       for (const ready of this.bindingWaiters) ready();
       this.events.onBound(this.agentId);
     } else {
@@ -1434,6 +1559,15 @@ Answer the Human's current question without cancelling these workflows. For task
     }
     throw new Error(localize("ui.timed.out.checking.agent.factory.run.status.check.the.run.in.the.runtime.records"));
   }
+}
+
+/**
+ * A run's request as the chat shows it and the routers and concurrent sessions read it. A delivered background report is
+ * the runtime's notification (its JSON record and instructions), not the Human's words (observed 2026-10-18: it showed
+ * in full as the running answer's request title), so it reads as a short label.
+ */
+function presentedRequest(item: { readonly text: string; readonly execution: ExecutionOptions }): string {
+  return item.execution.deliveryId ? localize("output.deliveryRequest") : item.text;
 }
 
 function terminalSummary(status: string): string {

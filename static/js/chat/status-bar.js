@@ -3,13 +3,57 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   "use strict";
 
   const {
-    chatBot, statusBar, statusCatalog, state, uiLocale, agentsMenu, t, renderContextStatus,
-    normalizeStatusItems, persist, statusAnnouncement, vscode, statusSettings, statusCatalogList,
+    chatBot, statusBar, statusCatalog, state, uiLocale, agentsMenu, t, renderContextStatus, renderRemainingMeter, accountLimits,
+    normalizeStatusItems, persist, statusAnnouncement, vscode, statusSettings, statusCatalogList, defaultPerformerStatusItems,
     statusSettingsButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
     formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction
   } = host;
+
+  // One 16px outline icon per item, drawn in the item's own colour (Human request 2026-10-17, message 068cbc4a).
+  // Shapes are ["path", d] or ["circle", cx, cy, r]; items that share a meaning share an icon.
+  const clock = [["circle", 8, 8, 6], ["path", "M8 4.75V8l2.25 1.5"]];
+  const calendar = [["path", "M2.5 3.75h11v9.5h-11z"], ["path", "M2.5 6.75h11M5.5 2.25v3M10.5 2.25v3"]];
+  const page = [["path", "M3.5 1.75h6l3 3v9.5h-9z"], ["path", "M9.5 1.75v3h3M5.75 8h4.5M5.75 10.75h3"]];
+  const target = [["circle", 8, 8, 6], ["circle", 8, 8, 3], ["circle", 8, 8, 0.6]];
+  const people = [["circle", 6, 5, 2.25], ["path", "M1.75 13.5c.4-2.4 2.1-3.75 4.25-3.75s3.85 1.35 4.25 3.75"],
+    ["path", "M10.5 7.15a2.1 2.1 0 1 0-.35-4.15M11.75 9.9c1.35.45 2.2 1.6 2.5 3.6"]];
+  const STATUS_ICONS = {
+    agent: [["path", "M2.25 3.25h11.5v7.5H6.5l-3 2.5v-2.5H2.25z"]],
+    status: [["path", "M1.5 8h3l1.5-4 3 8 1.5-4h4"]],
+    agents: people, agentsTotal: people,
+    project: [["path", "M1.75 4.25v8.5h12.5v-7.5H7.75l-1.5-2h-4.5z"]],
+    branch: [["circle", 4.5, 3.5, 1.5], ["circle", 4.5, 12.5, 1.5], ["circle", 11.5, 4.5, 1.5], ["path", "M4.5 5v6M11.5 6c0 3.25-7 2.25-7 5"]],
+    context: page, contextUsed: page, contextRemainingTokens: page, contextUsedPercent: page, contextWindow: page,
+    elapsed: [["circle", 8, 9, 5.25], ["path", "M8 6.5V9l1.75 1.25M6.25 2h3.5M8 2v1.75"]],
+    queue: [["path", "M3 4.5h10M3 8h10M3 11.5h6"]],
+    runtime: [["path", "M5.5 1.75v3M10.5 1.75v3M3.75 4.75h8.5v2.5a4.25 4.25 0 0 1-8.5 0zM8 11.5v2.75"]],
+    role: [["circle", 8, 5.25, 2.5], ["path", "M3.25 13.75c.5-2.75 2.4-4.25 4.75-4.25s4.25 1.5 4.75 4.25"]],
+    model: [["path", "M4.5 4.5h7v7h-7z"], ["path", "M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14"]],
+    reasoning: [["path", "M8 1.75a4.25 4.25 0 0 0-2.5 7.7c.4.3.6.7.6 1.2v.6h3.8v-.6c0-.5.2-.9.6-1.2A4.25 4.25 0 0 0 8 1.75zM6.25 13.5h3.5"]],
+    fast: [["path", "M9 1.75 3.75 9h4l-1 5.25L12.25 7h-4z"]],
+    goal: target, goalTokens: target, goalTime: target, goalBudget: target,
+    task: [["path", "M2.75 4.5 4 5.75l2-2.25M8 4.75h5.25M2.75 10 4 11.25l2-2.25M8 10.25h5.25"]],
+    execution: [["path", "M8 1.75 2.75 3.75v4c0 3.1 2.2 5.5 5.25 6.5 3.05-1 5.25-3.4 5.25-6.5v-4z"]],
+    fiveHour: clock, fiveHourRemaining: clock, fiveHourReset: clock,
+    weekly: calendar, weeklyRemaining: calendar, weeklyReset: calendar
+  };
+  function statusIcon(itemId) {
+    const ns = "http://www.w3.org/2000/svg";
+    const icon = document.createElementNS(ns, "svg");
+    icon.setAttribute("viewBox", "0 0 16 16");
+    icon.setAttribute("aria-hidden", "true");
+    icon.setAttribute("focusable", "false");
+    icon.classList.add("status-icon");
+    for (const [kind, ...values] of STATUS_ICONS[itemId] || []) {
+      const shape = document.createElementNS(ns, kind);
+      if (kind === "path") shape.setAttribute("d", values[0]);
+      else { shape.setAttribute("cx", String(values[0])); shape.setAttribute("cy", String(values[1])); shape.setAttribute("r", String(values[2])); }
+      icon.append(shape);
+    }
+    return icon;
+  }
 
   function renderStatusBar() {
     if (chatBot.botRenderKey !== chatBot.factoryBotKey()) chatBot.renderFactoryBot();
@@ -18,7 +62,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     const catalog = statusCatalog();
     const retained = new Set();
     let previous;
-    for (const itemId of state.statusItems.filter(statusItemAvailable)) {
+    for (const itemId of activeStatusItems().filter(statusItemAvailable)) {
       retained.add(itemId);
       let item = host.statusElements.get(itemId);
       if (!item) {
@@ -52,7 +96,8 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       const renderKey = JSON.stringify([label, catalog[itemId], uiLocale(),
         itemId === "runtime" ? state.runtimeAvailable : null,
         itemId === "agents" ? [state.role, state.workUnitsKnown, state.workUnits.activeUnits, state.workUnits.totalCalled, agentsMenu.hidden] : null,
-        itemId === "context" ? [state.contextUsedTokens, state.contextWindowTokens] : null]);
+        itemId === "context" ? [state.contextUsedTokens, state.contextWindowTokens] : null,
+        ["fiveHourRemaining", "weeklyRemaining"].includes(itemId) ? accountLimits() : null]);
       const sibling = previous ? previous.nextElementSibling : statusBar.firstElementChild;
       if (sibling !== item) statusBar.insertBefore(item, sibling);
       previous = item;
@@ -76,22 +121,24 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
         item.setAttribute("aria-expanded", String(!agentsMenu.hidden));
       } else if (itemId === "context" && state.contextUsedTokens !== undefined && state.contextWindowTokens > 0) {
         if (!host.conductorUI?.enabled) renderContextStatus(item);
+      } else if (itemId === "fiveHourRemaining" || itemId === "weeklyRemaining") {
+        const window = itemId === "fiveHourRemaining" ? "fiveHour" : "weekly";
+        const limits = accountLimits();
+        renderRemainingMeter(item, label, Math.max(0, 100 - limits[window + "UsedPercent"]) / 100, catalog[itemId][0]);
+        if (safeResetsAtOrUndefined(limits[window + "ResetsAt"]) !== undefined) {
+          item.title = catalog[itemId][1] + " · " + t(window === "fiveHour" ? "ui.5h.reset" : "ui.wk.reset") + formatResetsAt(limits[window + "ResetsAt"]);
+          item.setAttribute("aria-description", item.title);
+        }
       }
       if (host.conductorUI?.enabled && ["agents", "context", "status"].includes(itemId)) {
         item.setAttribute("role", "button"); item.setAttribute("aria-haspopup", "dialog");
         item.title = label; item.setAttribute("aria-description", label); item.removeAttribute("aria-expanded");
       }
-      if ((itemId === "agents" && state.role === "main") || (itemId === "runtime" && !state.runtimeAvailable)) {
-        const indicator = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        indicator.setAttribute("viewBox", "0 0 8 8");
-        indicator.setAttribute("aria-hidden", "true");
-        indicator.setAttribute("focusable", "false");
-        indicator.classList.add("status-indicator");
-        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-        circle.setAttribute("cx", "4"); circle.setAttribute("cy", "4"); circle.setAttribute("r", "3");
-        circle.setAttribute("fill", "currentColor");
-        indicator.append(circle);
-        item.prepend(indicator);
+      if (STATUS_ICONS[itemId]) {
+        const icon = statusIcon(itemId);
+        // The Work-unit and offline runtime icons carry the activity colour the former dot did.
+        if ((itemId === "agents" && state.role === "main") || (itemId === "runtime" && !state.runtimeAvailable)) icon.classList.add("status-indicator");
+        item.prepend(icon);
       }
     }
     for (const [id, item] of host.statusElements) {
@@ -103,16 +150,20 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
 
 
   function setStatusItems(items, announcement) {
-    state.statusItems = normalizeStatusItems(items);
+    const performer = statusScope() === "performer";
+    const normalized = normalizeStatusItems(items);
+    if (performer) state.performerStatusItems = normalized.filter(offered);
+    else state.statusItems = normalized;
     renderStatusBar();
     renderStatusCatalog();
     persist();
     statusAnnouncement.textContent = announcement || t("ui.displayed.information.updated");
-    vscode.postMessage({ type: "status.reorder", items: state.statusItems });
+    if (performer) vscode.postMessage({ type: "status.reorder", items: state.performerStatusItems, scope: "performer" });
+    else vscode.postMessage({ type: "status.reorder", items: state.statusItems });
   }
 
   function reorderStatus(sourceId, targetId, after = false) {
-    const items = state.statusItems.slice();
+    const items = activeStatusItems().slice();
     if (sourceId === targetId || !items.includes(sourceId) || !items.includes(targetId)) return;
     items.splice(items.indexOf(sourceId), 1);
     items.splice(items.indexOf(targetId) + (after ? 1 : 0), 0, sourceId);
@@ -120,7 +171,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   }
 
   function moveStatus(itemId, offset, order) {
-    const visible = order || state.statusItems.filter(statusItemAvailable);
+    const visible = order || activeStatusItems().filter(statusItemAvailable);
     const index = visible.indexOf(itemId);
     const target = visible[index + offset];
     if (index >= 0 && target) reorderStatus(itemId, target, offset > 0);
@@ -135,7 +186,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   function bindStatusDrag(element, itemId, vertical) {
     element.draggable = true;
     element.addEventListener("dragstart", function (event) {
-      if (!state.statusItems.includes(itemId)) { event.preventDefault(); return; }
+      if (!activeStatusItems().includes(itemId)) { event.preventDefault(); return; }
       host.statusDragId = itemId;
       event.stopPropagation();
       event.dataTransfer?.setData("text/status-item", itemId);
@@ -153,7 +204,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       return vertical ? event.clientY > rect.top + rect.height / 2 : event.clientX > rect.left + rect.width / 2;
     }
     element.addEventListener("dragover", function (event) {
-      if (!host.statusDragId || host.statusDragId === itemId || !state.statusItems.includes(itemId)) return;
+      if (!host.statusDragId || host.statusDragId === itemId || !activeStatusItems().includes(itemId)) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
@@ -182,16 +233,19 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     statusCatalogList.replaceChildren();
     // The catalog is fixed: every item stays listed so settings do not shift with model or run state.
     // Availability only decides whether a selected item currently appears in the status bar.
-    const visible = state.statusItems.slice();
-    const ids = [...visible, ...Object.keys(statusCatalog()).filter(id => !state.statusItems.includes(id))];
-    statusCatalogList.dataset.available = Object.keys(statusCatalog()).filter(statusItemAvailable).join(",");
+    const visible = activeStatusItems().slice();
+    const scope = statusScope();
+    const ids = [...visible, ...Object.keys(statusCatalog()).filter(id => offered(id) && !visible.includes(id))];
+    statusCatalogList.dataset.available = Object.keys(statusCatalog()).filter(id => offered(id) && statusItemAvailable(id)).join(",");
+    statusCatalogList.dataset.scope = scope;
     let previousGroup;
     for (const id of ids) {
-      const selected = state.statusItems.includes(id);
+      const selected = visible.includes(id);
       if (previousGroup !== selected) {
         const heading = document.createElement("h3");
         heading.className = "status-catalog-heading";
-        heading.textContent = selected ? t("ui.visible") + visible.length : t("ui.available");
+        // The first heading names whose status bar is being edited.
+        heading.textContent = (previousGroup === undefined ? t("ui.status.scope." + scope) + " · " : "") + (selected ? t("ui.visible") + visible.length : t("ui.available"));
         statusCatalogList.append(heading);
         previousGroup = selected;
       }
@@ -207,7 +261,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       checkbox.checked = selected;
       checkbox.dataset.focusKey = id + "-select";
       checkbox.addEventListener("change", function () {
-        setStatusItems(checkbox.checked ? [...state.statusItems, id] : state.statusItems.filter(item => item !== id));
+        setStatusItems(checkbox.checked ? [...activeStatusItems(), id] : activeStatusItems().filter(item => item !== id));
       });
       const name = document.createElement("span");
       name.textContent = statusCatalog()[id][0];
@@ -272,10 +326,26 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   }
 
   function closeStatusSettings() {
+    // Other menus close this one before opening; focus returns to the status button only when this menu was open.
+    if (statusSettings.hidden) return;
     statusSettings.hidden = true;
     statusSettingsButton.setAttribute("aria-expanded", "false");
     statusSettingsButton.focus();
   }
+  // The conductor and performer status bars are kept apart (Human request 2026-10-18, message 97810a9c). A performer
+  // chat, or a Main chat in performer mode, shows and edits the performer list; it never offers conductor-only items.
+  const conductorOnly = ["agents", "agentsTotal"];
+  const mainChatOnly = ["task", "goal", "goalTokens", "goalTime", "goalBudget", "queue"];
+  function statusScope() {
+    return state.role !== "main" || enterAction() !== "orchestrate" ? "performer" : "conductor";
+  }
+  function offered(id) {
+    return statusScope() === "conductor" || (!conductorOnly.includes(id) && (state.role === "main" || !mainChatOnly.includes(id)));
+  }
+  function activeStatusItems() {
+    return statusScope() === "conductor" ? state.statusItems : (state.performerStatusItems ?? defaultPerformerStatusItems).filter(offered);
+  }
+
   function statusItemAvailable(id) {
     if (host.conductorUI?.enabled) {
       if (["status", "agents", "queue", "context"].includes(id)) return true;
@@ -285,14 +355,15 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     const hasUsage = safeCountOrUndefined(state.contextUsedTokens) !== undefined;
     const hasWindow = state.contextWindowTokens > 0;
     const supported = currentCapabilities();
+    const limits = accountLimits();
     switch (id) {
       case "context": case "contextRemainingTokens": case "contextUsedPercent": return hasUsage && hasWindow;
       case "contextUsed": return hasUsage;
       case "contextWindow": return hasWindow;
-      case "fiveHour": case "fiveHourRemaining": return safePercentOrUndefined(state.fiveHourUsedPercent) !== undefined;
-      case "weekly": case "weeklyRemaining": return safePercentOrUndefined(state.weeklyUsedPercent) !== undefined;
-      case "fiveHourReset": return safeResetsAtOrUndefined(state.fiveHourResetsAt) !== undefined;
-      case "weeklyReset": return safeResetsAtOrUndefined(state.weeklyResetsAt) !== undefined;
+      case "fiveHour": case "fiveHourRemaining": return safePercentOrUndefined(limits.fiveHourUsedPercent) !== undefined;
+      case "weekly": case "weeklyRemaining": return safePercentOrUndefined(limits.weeklyUsedPercent) !== undefined;
+      case "fiveHourReset": return safeResetsAtOrUndefined(limits.fiveHourResetsAt) !== undefined;
+      case "weeklyReset": return safeResetsAtOrUndefined(limits.weeklyResetsAt) !== undefined;
       case "agents": case "agentsTotal": return main && state.workUnitsKnown;
       case "goalTokens": return main && !host.goalError && safeCountOrUndefined(host.nativeGoal?.tokensUsed) !== undefined;
       case "goalTime": return main && !host.goalError && safeCountOrUndefined(host.nativeGoal?.timeUsedSeconds) !== undefined;
@@ -316,6 +387,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     const goalLabels = { active: t("ui.active.a733b8"), paused: t("ui.paused"), blocked: t("ui.awaiting.input"), usageLimited: t("ui.usage.limit"), budgetLimited: t("ui.budget.limit"), complete: t("ui.done") };
     const executionLabels = { "cli-default": t("ui.cli.default"), "workspace-write": t("ui.workspace"), "danger-full-access": t("ui.full.access"), bypass: t("ui.full.bypass"), "read-only": t("ui.read.only") };
     const supported = currentCapabilities();
+    const limits = accountLimits();
     const labels = {
       agent: state.title,
       status: state.cancellationRequested ? t("ui.cancellation.requested") : state.pendingDecisionRunId ? t("ui.awaiting.input") : state.running ? t("ui.running.73989d") : state.runtimeAvailable ? t("ui.idle") : t("ui.offline"),
@@ -329,17 +401,17 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       contextRemainingTokens: contextRemainingTokensLabel(),
       contextUsedPercent: contextUsedPercentLabel(),
       contextWindow: t("ui.ctx.window") + (state.contextWindowTokens > 0 ? count(state.contextWindowTokens) : "—") + t("ui.tokens"),
-      fiveHour: t("ui.5h.used") + (state.fiveHourUsedPercent === undefined ? "—" : formatPercent(state.fiveHourUsedPercent)),
-      fiveHourRemaining: t("ui.5h.left") + (state.fiveHourUsedPercent === undefined ? "—" : formatPercent(100 - state.fiveHourUsedPercent)),
-      weekly: t("ui.wk.used") + (state.weeklyUsedPercent === undefined ? "—" : formatPercent(state.weeklyUsedPercent)),
-      weeklyRemaining: t("ui.wk.left") + (state.weeklyUsedPercent === undefined ? "—" : formatPercent(100 - state.weeklyUsedPercent)),
-      fiveHourReset: t("ui.5h.reset") + formatResetsAt(state.fiveHourResetsAt),
-      weeklyReset: t("ui.wk.reset") + formatResetsAt(state.weeklyResetsAt),
+      fiveHour: t("ui.5h.used") + (limits.fiveHourUsedPercent === undefined ? "—" : formatPercent(limits.fiveHourUsedPercent)),
+      fiveHourRemaining: t("ui.5h.left") + (limits.fiveHourUsedPercent === undefined ? "—" : formatPercent(100 - limits.fiveHourUsedPercent)),
+      weekly: t("ui.wk.used") + (limits.weeklyUsedPercent === undefined ? "—" : formatPercent(limits.weeklyUsedPercent)),
+      weeklyRemaining: t("ui.wk.left") + (limits.weeklyUsedPercent === undefined ? "—" : formatPercent(100 - limits.weeklyUsedPercent)),
+      fiveHourReset: t("ui.5h.reset") + formatResetsAt(limits.fiveHourResetsAt),
+      weeklyReset: t("ui.wk.reset") + formatResetsAt(limits.weeklyResetsAt),
       elapsed: state.running && state.runStartedAt ? t("ui.elapsed") + formatElapsed(Math.max(0, Date.now() - state.runStartedAt)) : t("ui.elapsed.54e60c"),
       queue: t("ui.queue") + Math.max(state.queueCount, (state.pendingRequests || []).length),
       runtime: state.runtimeAvailable ? t("ui.runtime.online") : t("ui.runtime.offline"),
-      model: t("ui.model.b32422") + (state.role !== "main" ? state.capturedRun?.model || t("flow.model.unavailable") : supported.model ? host.chatAgentSettings.effectiveAgentValue("main", "model") || t("ui.default") : t("ui.unknown")),
-      reasoning: t("ui.reasoning.529e9c") + (supported.reasoning ? reasoningDisplayLabel(host.chatAgentSettings.effectiveAgentValue("main", "reasoningEffort")) : t("ui.unknown")),
+      model: t("ui.model.b32422") + (state.role !== "main" ? state.capturedRun?.model || t("flow.model.unavailable") : supported.model ? host.chatAgentSettings.sessionAgentValue("model", enterAction() === "direct") || t("ui.default") : t("ui.unknown")),
+      reasoning: t("ui.reasoning.529e9c") + (supported.reasoning ? reasoningDisplayLabel(host.chatAgentSettings.sessionAgentValue("reasoningEffort", enterAction() === "direct")) : t("ui.unknown")),
       fast: t("ui.fast.314aef") + (supported.fast ? state.fastMode ? t("ui.on") : t("ui.off") : t("ui.unknown")),
       task: main ? t("ui.task") + taskModeNames()[enterAction()]?.replaceAll(t("ui.verification"), t("ui.verify")) : t("ui.task.main.only"),
       execution: t("ui.perms") + (executionLabels[state.executionMode] || "—"),
@@ -353,6 +425,6 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
 
   return {
     renderStatusBar, closeStatusSettings, renderStatusCatalog, statusLabel, refreshStatusPreview,
-    setStatusItems
+    setStatusItems, statusScope
   };
 };

@@ -241,7 +241,8 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
     const merge = document.getElementById("worktree-merge");
     create.hidden = true;
     merge.hidden = (!isolated && !(tree?.workUnit && !tree.cleaned)) || tree?.phase === "creating";
-    prompt.readOnly = Boolean(tree?.workUnit && tree.phase === "merged");
+    // A merged work unit and a view-only performer chat both keep the composer read-only.
+    prompt.readOnly = Boolean(tree?.workUnit && tree.phase === "merged") || host.state.role !== "main";
     updateSendButton();
     create.disabled = merge.disabled = busy;
     document.getElementById("worktree-refresh").disabled = worktreeBusy;

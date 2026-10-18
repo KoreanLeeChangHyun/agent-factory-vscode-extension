@@ -1,7 +1,8 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 async function checkAgentPresets(page) {
   const fs=require('node:fs'),path=require('node:path');
-  const artifactDir=process.env.AF_PRESETS_ARTIFACT_DIR || path.resolve(__dirname,'../../../docs/artifact/evidence/agent-settings-sets');
+  const artifactDir=artifactDirectory('agent-settings-sets', process.env.AF_PRESETS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir,{recursive:true});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   const emit=async data=>{await page.evaluate(data=>window.postMessage(data,'*'),data);await page.evaluate(()=>new Promise(requestAnimationFrame));};
@@ -150,6 +151,12 @@ async function checkAgentPresets(page) {
   await page.locator('#model-button').click();
   assert.equal(await page.locator('#agent-preset-select option[value="Codex"]').evaluate(option=>option.disabled),true,'Existing provider-bound session protection remains');
   assert.equal(await page.locator('#agent-preset-select option[value=""]').evaluate(option=>option.disabled),false,'Chat mode remains accessible');
+  // A bound chat still takes a set on its own provider (Human report 2026-10-17).
+  assert.equal(await page.locator('#agent-preset-select option[value="Claude"]').evaluate(option=>option.disabled),false,'A set on the bound provider remains selectable');
+  await page.locator('#agent-preset-select').selectOption('Claude');
+  assert.deepEqual((await messages('agent.preset')).at(-1),{type:'agent.preset',action:'copy',scope:'global',name:'Claude'});
+  await emit({type:'agent.preset.result',scope:'global',name:'Claude',settings:globalSet});
+  assert.equal(await page.locator('#agent-preset-select').inputValue(),'Claude');
   await page.keyboard.press('Escape');
   await initialize('unconfigured',undefined,{model:undefined,reasoning:undefined,agentModels:{}});
   await emit({type:'agent.defaults',settings:{global:{},project:{},projectAvailable:true,presets:[{scope:'global',name:'Default',isDefault:true,settings:{}}]}});
@@ -163,18 +170,34 @@ async function checkAgentPresets(page) {
   await emit({type:'models.list',models:[...new Set(supplied.flatMap(set=>Object.values(set.settings).map(value=>value.model).filter(Boolean)))]});
   await emit({type:'agent.defaults',settings:{global:{},project:supplied[0].settings,projectAvailable:true,defaultSetId:supplied[0].id,presets:supplied.map((set,index)=>({...set,scope:'global',builtIn:true,isDefault:index===0,inUse:index===0}))}});
   await page.locator('#status-settings-button').evaluate(el=>el.click());await page.locator('#settings-tab-agents').click();
-  assert.deepEqual(await page.locator('#agent-preset-select option').evaluateAll(options=>options.map(o=>o.value)),['','Codex','Claude','Antigravity','Agent Factory','Super Factory']);
-  await page.locator('#agent-preset-select').selectOption('Super Factory');
+  assert.deepEqual(await page.locator('#agent-preset-select option').evaluateAll(options=>options.map(o=>o.value)),['','Codex','Claude','Antigravity','Maestro']);
+  await page.locator('#agent-preset-select').selectOption('Maestro');
   await page.setViewportSize({width:465,height:556});
-  await page.screenshot({path:path.join(artifactDir,'super-factory-settings.png')});
-  assert.equal(await page.locator('#agent-default-fields [data-agent-role="work"] [data-field="model"]').textContent(),'claude-fable-5-1');
-  assert.equal(await page.locator('#agent-default-fields [data-agent-role="workLight"] [data-field="model"]').textContent(),'gpt-6.1-sol');
+  await page.screenshot({path:path.join(artifactDir,'maestro-settings.png')});
+  assert.equal(await page.locator('#agent-default-fields [data-agent-role="work"] [data-field="model"]').textContent(),'claude-opus-5-5');
+  assert.equal(await page.locator('#agent-default-fields [data-agent-role="workLight"] [data-field="model"]').textContent(),'claude-sonnet-5-5');
   await page.locator('#status-settings-close').click();await page.locator('#model-button').click();
-  await page.locator('#agent-preset-select').selectOption('Super Factory');
-  await emit({type:'agent.preset.result',scope:'global',name:'Super Factory',settings:supplied[4].settings});
-  await page.screenshot({path:path.join(artifactDir,'super-factory-chat.png')});
-  assert.equal(await page.locator('#model-menu [data-agent-role="main"] [data-field="reasoningEffort"]').getAttribute('aria-valuetext'),'높음');
+  await page.locator('#agent-preset-select').selectOption('Maestro');
+  await emit({type:'agent.preset.result',scope:'global',name:'Maestro',settings:supplied[3].settings});
+  await page.screenshot({path:path.join(artifactDir,'maestro-chat.png')});
+  assert.equal(await page.locator('#model-menu [data-agent-role="main"] [data-field="reasoningEffort"]').getAttribute('aria-valuetext'),'보통');
   assert.equal(await page.locator('#model-menu [data-field="model"]').first().isDisabled(),true);
+  await page.keyboard.press('Escape');
+  // Maestro stays selectable in a Codex-bound chat; the host adapts its Conductor model to Codex.
+  await initialize('bound-maestro','gpt-6-astra');
+  await emit({type:'agent.defaults',settings:{global:{},project:supplied[0].settings,projectAvailable:true,defaultSetId:supplied[0].id,presets:supplied.map((set,index)=>({...set,scope:'global',builtIn:true,isDefault:index===0,inUse:index===0}))}});
+  await emit({type:'session.bound',agentId:'bound-maestro'});
+  await emit({type:'capabilities.updated',capabilities:{...capabilities,send:{model:true,reasoning:true,sessionProvider:'codex'}}});
+  await page.locator('#model-button').click();
+  assert.equal(await page.locator('#agent-preset-select option[value="Maestro"]').evaluate(option=>option.disabled),false,'Maestro adapts to the bound provider');
+  assert.equal(await page.locator('#agent-preset-select option[value="Codex"]').evaluate(option=>option.disabled),false);
+  assert.equal(await page.locator('#agent-preset-select option[value="Claude"]').evaluate(option=>option.disabled),true,'A set on another provider stays unavailable');
+  await page.locator('#agent-preset-select').selectOption('Maestro');
+  assert.deepEqual((await messages('agent.preset')).at(-1),{type:'agent.preset',action:'copy',scope:'global',name:'Maestro'});
+  await emit({type:'agent.preset.result',scope:'global',name:'Maestro',settings:{...supplied[3].settings,main:{model:'gpt-6.1-sol',reasoningEffort:'high',fast:false}}});
+  assert.equal(await page.locator('#agent-preset-select').inputValue(),'Maestro');
+  assert.equal(await page.evaluate(()=>window.saved.model),'gpt-6.1-sol','The adapted Conductor model is applied');
+  await page.keyboard.press('Escape');
   await page.evaluate(()=>sessionStorage.removeItem('submission-restoration-fixture'));
   assert.deepEqual(errors,[],'No page errors');
   console.log('Settings-only set management, independent chat copies, empty defaults, restoration, request capture and responsive/theme/keyboard checks passed');
@@ -184,7 +207,7 @@ module.exports={checkAgentPresets};
 // Compare the real global editor and chat popover with identical values and content width.
 async function checkAgentSettingsConsistency(page) {
   const fs = require('node:fs'), path = require('node:path');
-  const artifactDir = process.env.AF_PRESETS_ARTIFACT_DIR || path.resolve(__dirname, '../../../docs/artifact/evidence/agent-settings-consistency');
+  const artifactDir = artifactDirectory('agent-settings-consistency', process.env.AF_PRESETS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, {recursive: true});
   const emit = async data => { await page.evaluate(data => window.postMessage(data, '*'), data); await page.evaluate(() => new Promise(requestAnimationFrame)); };
   const settings = {main:{model:'gpt-6-astra',reasoningEffort:'medium'}, work:{model:'claude-opus-5-5',reasoningEffort:'low'}, workLight:{model:'claude-opus-5-5',reasoningEffort:'none'}, verification:{model:'gpt-6-sol',reasoningEffort:'high'}, fastByRoleModel:{main:{'gpt-6-astra':true}, verification:{'gpt-6-sol':false}}};

@@ -123,8 +123,9 @@ async function checkAutoScroll(page) {
     const region = await page.locator('.timeline-region').boundingBox();
     assert.ok(jump && region);
     // The bot now retains a draggable viewport position. The jump control belongs to the transcript.
-    assert.ok(Math.abs(region.x + region.width - jump.x - jump.width - (width <= 560 ? 17 : 21)) <= 1, 'Jump button stays at the transcript right inset');
-    assert.ok(Math.abs(region.y + region.height - jump.y - jump.height - 32) <= 1, 'Jump button stays above the transcript bottom');
+    const send = await page.locator('#send-button').boundingBox();
+    assert.ok(Math.abs(send.x + send.width / 2 - (jump.x + jump.width / 2)) <= 1, 'Jump button is centered on the send-button column');
+    assert.ok(Math.abs(region.y + region.height - jump.y - jump.height - 12) <= 1, 'Jump button sits just above the composer');
     assert.ok(jump.x >= 0 && jump.x + jump.width <= width && jump.y >= 0 && jump.y + jump.height <= 740, 'Jump control stays in the viewport');
   }
   await page.setViewportSize(originalViewport);

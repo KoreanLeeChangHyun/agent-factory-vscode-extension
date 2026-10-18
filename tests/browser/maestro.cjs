@@ -525,8 +525,8 @@ async function checkRequestView(page, post) {
   const original = '# 목표\n' + '긴 한국어 요청과😀원문 보존\n'.repeat(1800) + '마지막 완료 조건을 보존합니다.';
   const view = { title: '작업 A · 설정 복원과 재작업 이력', agentId: 'worker-A', runId: 'run-A2',
     workflowId: 'flow-A', taskId: 'task-A',
-    fields: { goal: '다시 열어도 선택한 설정이 복원됩니다.', scope: '설정 저장과 복원만 수정합니다.\n다른 동작을 보존합니다.',
-      completion: '재시작과 창 재열기 검사를 통과합니다.', constraints: '원래 권한을 유지합니다.' },
+    fields: { goal: '- 창 재열기 후 선택한 설정 복원', scope: '### Do\n- 설정 저장·복원 수정\n### Do not\n- 다른 동작 변경\n- 커밋',
+      completion: '- 재시작·창 재열기 검사 통과', references: '- 사용자님 메시지 m-1' },
     changes: [{ id: 'change-1', kind: 'revision', number: 1, baseRevision: 1, requestRevision: 2, runId: 'run-A1',
       text: '# 변경 내용\nA-1: 창 재열기 검사 추가\n# 요청 사유\n복원 누락\n# 영향 범위\n설정 검사', status: 'delivered',
       fields: { content: 'A-1: 창 재열기 검사 추가', reason: '복원 누락', impact: '설정 검사', completion: '' } },
@@ -541,16 +541,18 @@ async function checkRequestView(page, post) {
       const dialog = page.getByRole('dialog'); await dialog.waitFor({ state: 'visible' });
       assert.equal(await dialog.getAttribute('aria-labelledby'), 'request-view-title');
       assert.match(await dialog.locator('h3').first().textContent(), /목표/);
-      assert.equal(await dialog.getByRole('tab', { name: '작업요청서', exact: true }).getAttribute('aria-selected'), 'true');
+      // Scope's English Do / Do not subheadings show in the UI language (message 3e21c9f0).
+      assert.deepEqual(await dialog.locator('#request-panel-0 .maestro-request-markdown h3').allInnerTexts(), ['해야 할 것', '하지 말아야 할 것']);
+      assert.equal(await dialog.getByRole('tab', { name: '수행요청서', exact: true }).getAttribute('aria-selected'), 'true');
       assert.doesNotMatch(await dialog.innerText(), /A-1: 창 재열기 검사 추가/, 'Baseline and delta forms are separate');
-      await dialog.getByRole('tab', { name: '작업요청서', exact: true }).focus();
+      await dialog.getByRole('tab', { name: '수행요청서', exact: true }).focus();
       await page.keyboard.press('ArrowRight');
-      assert.equal(await dialog.getByRole('tab', { name: '추가 작업 요청 (2)', exact: true }).getAttribute('aria-selected'), 'true');
+      assert.equal(await dialog.getByRole('tab', { name: '추가 수행 요청 (2)', exact: true }).getAttribute('aria-selected'), 'true');
       assert.match(await dialog.innerText(), /A-1: 창 재열기 검사 추가/);
       assert.match(await dialog.innerText(), /A-2: 한국어 긴 요청을 보존/);
       assert.match(await dialog.innerText(), /flow-A \/ task-A/);
       assert.match(await dialog.innerText(), /요청 사유[\s\S]*복원 누락/);
-      assert.match(await dialog.innerText(), /전달 상태[\s\S]*전달됨[\s\S]*반영 결과[\s\S]*확인 기록 없음/);
+      assert.match(await dialog.innerText(), /전달 상태[\s\S]*전달됨/);
       assert.doesNotMatch(await dialog.innerText(), /반영 완료/);
       assert.equal(await dialog.locator('.maestro-request-change').count(), 2);
       assert.equal(await dialog.locator('details[data-request-record]').count(), 2);
@@ -566,7 +568,7 @@ async function checkRequestView(page, post) {
         await originalFold.locator('summary').click(); await metadataFold.locator('summary').click();
         await dialog.evaluate(el => { el.scrollTop = 0; });
         await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'request-format-additions-' + width + '.png') });
-        await dialog.getByRole('tab', { name: '작업요청서', exact: true }).click();
+        await dialog.getByRole('tab', { name: '수행요청서', exact: true }).click();
         await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'request-format-baseline-' + width + '.png') });
       }
       await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' });
@@ -574,10 +576,10 @@ async function checkRequestView(page, post) {
     }
   }
   await post({ type: 'request.view', view: { ...view, changes: [] } });
-  await page.getByRole('tab', { name: '추가 작업 요청 (0)', exact: true }).click();
-  assert.match(await page.getByRole('dialog').innerText(), /이 실행에 연결된 추가 작업 요청이 없습니다/);
-  await page.getByRole('tab', { name: '작업요청서', exact: true }).click();
-  assert.match(await page.getByRole('dialog').innerText(), /다시 열어도 선택한 설정이 복원됩니다/);
+  await page.getByRole('tab', { name: '추가 수행 요청 (0)', exact: true }).click();
+  assert.match(await page.getByRole('dialog').innerText(), /이 실행에 연결된 추가 수행 요청이 없습니다/);
+  await page.getByRole('tab', { name: '수행요청서', exact: true }).click();
+  assert.match(await page.getByRole('dialog').innerText(), /창 재열기 후 선택한 설정 복원/);
   await page.keyboard.press('Escape');
   const code = '## Scope\n' + 'unchanged_path_'.repeat(30) + '\n';
   const markdown = '선택한 **설정**을 복원합니다.\n\n- 저장\n- 복원\n\n| 파일 | 조건 |\n| --- | --- |\n| `src/config.ts` | ' + '긴식별자'.repeat(70)
@@ -606,7 +608,7 @@ async function checkRequestView(page, post) {
     await baseline.locator('.maestro-request-table').focus();
     assert.equal(await baseline.locator('.maestro-request-table').evaluate(el => document.activeElement === el), true);
     if (process.env.REQUEST_VIEW_EVIDENCE) await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'request-markdown-' + width + '.png') });
-    await dialog.getByRole('tab', { name: '추가 작업 요청 (1)', exact: true }).click();
+    await dialog.getByRole('tab', { name: '추가 수행 요청 (1)', exact: true }).click();
     assert.equal(await dialog.locator('#request-panel-1 .maestro-block').count(), 1, 'A reason-only change does not duplicate the source as content');
     assert.equal(await dialog.locator('#request-panel-1 strong').textContent(), '복원');
     assert.equal(await dialog.locator('#request-panel-1 details pre').textContent(), '# 요청 사유\n복원 누락');

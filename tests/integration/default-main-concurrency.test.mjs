@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-// Default Main chat (no conductor-queue setting): while a slow request A runs, an independent message B is answered
+// Conductor mode (no conductor-queue setting): while a slow request A runs, an independent message B is answered
 // by another internal session of the same chat, and a message sent "to the current request" stays with A's owner.
 // The real ChatSessionController runs against a runtime fake that mimics exec.py's submit/send/status/result
 // contract; runs whose text contains SLOW stay running until the test releases them. No provider is involved.
@@ -55,7 +55,7 @@ function harness(runtime, options) {
     onDecision: (runId, canApprove) => decisions.push({ runId, canApprove })
   }, options.initiallyUnbound ? undefined : "main-chat", { pollIntervalMs: 0, ...options });
   controllers.push(controller);
-  const send = (text, execution = {}) => controller.send(text, [], { messageId: text, taskMode: "direct", businessMode: "normal", model: "fixed-model", reasoningEffort: "high", fast: false,
+  const send = (text, execution = {}) => controller.send(text, [], { messageId: text, taskMode: "orchestrate", businessMode: "normal", model: "fixed-model", reasoningEffort: "high", fast: false,
     agentPermissions: { main: "bypass", work: "workspace-write", verification: "read-only" }, ...execution }, submission => started.push({ text, runId: submission.runId }));
   return { controller, finals, running, queue, progress, decisions, started, outputs, routes, send };
 }
@@ -68,6 +68,48 @@ function semantic(select, calls = []) {
     return { reply: 'Combined evidence [1] [2]', sources: schema.properties.sources.items.enum };
   };
 }
+
+for (const initiallyUnbound of [false, true]) {
+  test(`performer messages stay on one session without routing or assignment (${initiallyUnbound ? 'new' : 'existing'} chat)`, async () => {
+    const runtime = gatedRuntime({ existingAgents: initiallyUnbound ? [] : ['main-chat'] });
+    let inferenceCalls = 0;
+    runtime.listChildSessions = async () => { throw new Error('a session turn must not look up delegated work'); };
+    const chat = harness(runtime, { initiallyUnbound, maxSessions: 4, presentOutput: true,
+      semanticInference: async () => { inferenceCalls++; throw new Error('performer messages must not call a router/editor'); } });
+    const first = chat.send('SLOW session turn', { taskMode: 'direct' });
+    await until(() => runOf(runtime, 'SLOW session turn'), 'performer turn active');
+    const second = chat.send('Unrelated arithmetic question', { taskMode: 'direct', conversationTarget: 'new' });
+    await until(() => chat.controller.queueLength === 1, 'performer follow-up queued');
+    assert.equal(runtime.log.length, 1, 'the next message waits for the same session');
+    runtime.release(runOf(runtime, 'SLOW session turn').runId, 'first answer');
+    await Promise.all([first, second]);
+    await chat.controller.send('Follow-up with omitted mode', [], { messageId: 'omitted' });
+    assert.equal(new Set(runtime.log.map(entry => entry.agentId)).size, 1);
+    assert.equal(inferenceCalls, 0);
+    assert.deepEqual(chat.routes, []);
+    assert.ok(runtime.log.every(entry => !/Main conversation routing observation|Concurrent conductor session|Background workflow status/.test(entry.text)));
+    assert.equal(chat.controller.running, false);
+    assert.equal(chat.controller.queueLength, 0);
+  });
+}
+
+test('switching from conductor to performer uses the primary session while an old internal session runs', async () => {
+  const runtime = gatedRuntime(), calls = [];
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({ agentId: null, question: '' }), calls) });
+  const primary = chat.send('SLOW conductor primary');
+  await until(() => runOf(runtime, 'SLOW conductor primary'), 'primary active');
+  const internal = chat.send('SLOW conductor internal');
+  await until(() => runOf(runtime, 'SLOW conductor internal'), 'internal session active');
+  runtime.release(runOf(runtime, 'SLOW conductor primary').runId);
+  await primary;
+  const before = calls.length;
+  await chat.send('Performer turn after switching', { taskMode: 'direct', conversationTarget: 'current' });
+  assert.equal(runOf(runtime, 'Performer turn after switching').agentId, 'main-chat');
+  assert.equal(calls.length, before);
+  assert.ok(!chat.routes.some(route => route.messageId === 'Performer turn after switching'));
+  runtime.release(runOf(runtime, 'SLOW conductor internal').runId);
+  await internal;
+});
 
 test('a second topic waits for initial identity acceptance without merging into the first request', async () => {
   const runtime = gatedRuntime({ existingAgents: [] });
@@ -183,7 +225,7 @@ test('an unknown or ambiguous semantic owner never runs the message on a guessed
   const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({ agentId: 'other-chat', question: '' })) });
   await chat.send('First topic');
   let failure;
-  await chat.controller.send('Ambiguous follow-up', [], { messageId: 'ambiguous' }, undefined, error => { failure = error; });
+  await chat.controller.send('Ambiguous follow-up', [], { messageId: 'ambiguous', taskMode: 'orchestrate' }, undefined, error => { failure = error; });
   assert.match(failure.message, /identity/);
   assert.equal(runOf(runtime, 'Ambiguous follow-up'), undefined);
   assert.equal(chat.controller.queueLength, 0);
@@ -272,7 +314,7 @@ test("the single-session default keeps B behind slow A; two sessions answer B fi
   assert.equal(b.execution.model, "fixed-model");
   assert.equal(b.execution.reasoningEffort, "high");
   assert.equal(b.execution.fast, false);
-  assert.equal(b.execution.taskMode, "direct");
+  assert.equal(b.execution.taskMode, "orchestrate");
   assert.equal(b.execution.businessMode, "normal");
   assert.deepEqual(b.execution.agentPermissions, { main: "bypass", work: "workspace-write", verification: "read-only" });
   assert.equal(b.execution.messageId, "B question");
@@ -442,7 +484,7 @@ test('router failure and withdrawing pending routing produce truthful terminal r
   const first = chat.send('SLOW first');
   await until(() => runOf(runtime, 'SLOW first'), 'first run');
   const errors = [];
-  await chat.controller.send('Rejected route', [], { messageId: 'rejected' }, undefined, error => errors.push(error.message));
+  await chat.controller.send('Rejected route', [], { messageId: 'rejected', taskMode: 'orchestrate' }, undefined, error => errors.push(error.message));
   assert.deepEqual(errors, ['router offline']);
   assert.equal(chat.routes.filter(route => route.messageId === 'rejected').at(-1).status, 'failed');
   assert.equal(runOf(runtime, 'Rejected route'), undefined);
@@ -485,9 +527,16 @@ test('maestro routes a burst before execution: related messages keep their owner
   assert.deepEqual(dispatched.map(entry => entry.execution.messageId), Array.from({ length: 16 }, (_, i) => `maestro-${i}`));
   assert.ok(dispatched.every(entry => entry.agentId === 'main-chat' && entry.execution.businessMode === 'maestro' && entry.execution.taskMode === 'orchestrate' && entry.execution.fast));
   assert.ok(dispatched.every(entry => !entry.text.includes('[Queued Human messages]')));
-  await until(() => chat.outputs.at(-1).synthesis?.status === 'ready', 'related final output');
-  assert.equal(chat.outputs.at(-1).runs.length, 17);
-  assert.ok(chat.outputs.at(-1).runs.every(run => run.agentId === 'main-chat'));
+  // One queue (Human decision 2026-10-18): each correction keeps its own block under its message; the editor takes
+  // the finished corrections one at a time with the original answer as context, and the original never moves.
+  const latest = () => new Map(chat.outputs.map(output => [output.id, output]));
+  const corrections = () => [...latest().values()].filter(output => output.runs[0].request.startsWith('A correction'));
+  await until(() => corrections().length === 16 && corrections().every(output => output.synthesis?.status === 'ready'), 'every correction edited in turn');
+  assert.ok(corrections().every(output => output.runs.length === 1 && output.runs[0].agentId === 'main-chat'));
+  assert.deepEqual(latest().get('output-' + runOf(runtime, 'SLOW A task').runId).runs.map(run => run.text), ['A original result']);
+  const edits = calls.filter(call => call.schema.properties.reply);
+  assert.equal(edits.length, 16);
+  assert.ok(edits.every(call => call.prompt.includes('A original result')), 'each edit reads the original answer as context');
   assert.ok(calls.filter(call => call.schema.properties.agentId).length >= 17);
 });
 
@@ -502,14 +551,19 @@ test('explicit consolidation restores only selected historical results across se
     fetched.push(runId);
     return { status: agentId === 'main-chat' ? 'completed' : 'failed', text: `Recorded ${agentId}` };
   };
+  const calls = [];
   const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(() => ({
     agentId: 'main-chat', question: '', relatedOutputIds: ['output-past-main-chat', 'output-past-main-chat-c1']
-  })) });
+  }), calls) });
   await chat.send('두 조사 결과를 함께 정리해주세요.', { businessMode: 'maestro' });
   await until(() => chat.outputs.at(-1).synthesis?.status === 'ready', 'history synthesis');
   assert.deepEqual(fetched, ['past-main-chat', 'past-main-chat-c1']);
-  assert.equal(chat.outputs.at(-1).runs.length, 3);
-  assert.equal(chat.outputs.at(-1).runs[1].status, 'failed');
+  // The earlier results are context for the new answer; they are already in the timeline and are not shown again.
+  assert.equal(chat.outputs.at(-1).runs.length, 1);
+  assert.ok(!chat.outputs.some(output => output.runs.some(run => run.runId.startsWith('past-'))));
+  const edit = calls.find(call => call.schema.properties.reply);
+  assert.match(edit.prompt, /Recorded main-chat".*Recorded main-chat-c1|Recorded main-chat-c1".*Recorded main-chat"/s);
+  assert.match(edit.prompt, /"status":"failed"/);
 });
 
 test('an independent message on a busy topic goes to a free session while a continuation still waits for its owner', async () => {
@@ -571,11 +625,67 @@ test('a router stream that stalls runs the message on the primary session instea
   }) });
   await chat.send('first topic');
   const failures = [];
-  await chat.controller.send('stalled route', [], { messageId: 'stalled route', taskMode: 'direct' }, undefined, error => failures.push(error));
+  await chat.controller.send('stalled route', [], { messageId: 'stalled route', taskMode: 'orchestrate' }, undefined, error => failures.push(error));
   assert.deepEqual(failures, [], 'a stalled router never fails the message');
   assert.equal(runOf(runtime, 'stalled route').agentId, 'main-chat');
   const route = chat.routes.filter(item => item.messageId === 'stalled route').at(-1);
   assert.deepEqual([route.status, route.agentId, route.reason], ['completed', 'main-chat', 'router-stalled']);
   await chat.send('next message');
   assert.ok(runOf(runtime, 'next message'), 'later messages keep routing after the fallback');
+});
+
+test('with no router model on this host (Antigravity alone) messages run on the primary session instead of failing', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => {
+    throw Object.assign(new Error('Semantic routing/presentation requires a selected Codex or Claude model'), { code: 'semantic_unavailable' });
+  }) });
+  await chat.send('first topic');
+  const failures = [];
+  await chat.controller.send('second topic', [], { messageId: 'second topic', taskMode: 'orchestrate' }, undefined, error => failures.push(error));
+  assert.deepEqual(failures, []);
+  assert.equal(runOf(runtime, 'second topic').agentId, 'main-chat');
+  const route = chat.routes.filter(item => item.messageId === 'second topic').at(-1);
+  assert.deepEqual([route.status, route.agentId, route.reason], ['completed', 'main-chat', 'router-unavailable']);
+});
+
+test("a background report continues the internal session that dispatched the work, after that session's own request", async () => {
+  // Observed 2026-10-18: a Scribe dispatched by main-chat-c6 finished, but its report never reached the chat.
+  const runtime = gatedRuntime({ existingAgents: ["main-chat", "main-chat-c6"] });
+  const chat = harness(runtime, { maxSessions: 2 });
+  const report = (id, sessionAgentId) => chat.controller.send(`report ${id}`, [], { taskMode: "direct", deliveryId: `dispatch-child-${id}`, sessionAgentId });
+  await report("one", "main-chat-c6");
+  await until(() => runtime.runs.get(runOf(runtime, "report one").runId).status === "completed", "first report");
+  assert.equal(runOf(runtime, "report one").agentId, "main-chat-c6", "the report runs in the dispatching session, not the primary");
+  assert.equal(runOf(runtime, "report one").op, "send", "an existing internal session is continued, never re-created");
+  assert.equal(runOf(runtime, "report one").execution.deliveryId, "dispatch-child-one");
+
+  // While that session works on its own request, the report waits behind it instead of moving to another session.
+  const c6 = chat.controller.lanes.find(lane => lane.agentId === "main-chat-c6");
+  c6.busy = true;
+  void report("two", "main-chat-c6");
+  await settle();
+  assert.equal(runOf(runtime, "report two"), undefined);
+  assert.equal(c6.followUps.length, 1);
+  c6.busy = false;
+  void chat.controller.runOnLane(c6, c6.followUps.shift(), true);
+  await until(() => runOf(runtime, "report two"), "second report");
+  assert.equal(runOf(runtime, "report two").agentId, "main-chat-c6");
+
+  // Another chat's session, or none, keeps the primary route.
+  await report("three", "main-other-c1");
+  await until(() => runOf(runtime, "report three"), "third report");
+  assert.equal(runOf(runtime, "report three").agentId, "main-chat");
+});
+
+test("after a restart an answer the chat still showed unfinished is presented with its recorded end; other chats' runs are ignored", async () => {
+  // Observed 2026-10-18: a run finished during the restart stayed "unknown" with a spinning row.
+  const runtime = gatedRuntime({ existingAgents: ["main-chat", "main-chat-c1"] });
+  runtime.runs.set("run-done", { agentId: "main-chat-c1", runId: "run-done", status: "completed", resultText: "finished while away", execution: {} });
+  runtime.runs.set("run-going", { agentId: "main-chat-c1", runId: "run-going", status: "running", resultText: "", execution: {} });
+  runtime.runs.set("run-other", { agentId: "main-other", runId: "run-other", status: "completed", resultText: "another chat", execution: {} });
+  const chat = harness(runtime, { maxSessions: 2, presentOutput: true });
+  await chat.controller.reconcileRuns([{ agentId: "main-chat-c1", runId: "run-done" }, { agentId: "main-chat-c1", runId: "run-going" },
+    { agentId: "main-other", runId: "run-other" }]);
+  assert.deepEqual(chat.outputs.map(output => output.id), ["output-run-done", "output-run-done"]);
+  assert.deepEqual(chat.outputs.at(-1).runs.map(run => [run.agentId, run.status, run.final, run.text]), [["main-chat-c1", "completed", true, "finished while away"]]);
 });

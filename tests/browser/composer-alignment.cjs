@@ -90,7 +90,8 @@ async function checkComposerAlignment(page) {
     }
     if (gaps.length > 1) assert.ok(Math.max(...gaps) - Math.min(...gaps) <= 1.5, width + 'px: chip gaps ' + gaps.map(g => g.toFixed(1)));
     const inner = [];
-    for (const chip of chips) for (let i = 1; i < chip.parts.length; i++) if (chip.id !== 'model-button') inner.push(chip.parts[i].l - chip.parts[i - 1].r);
+    // The mode pill is one drawn track with no label-to-switch gap.
+    for (const chip of chips) for (let i = 1; i < chip.parts.length; i++) if (!['model-button', 'orchestrate-mode-button'].includes(chip.id)) inner.push(chip.parts[i].l - chip.parts[i - 1].r);
     assert.ok(Math.max(...inner) - Math.min(...inner) <= 1.5, width + 'px: gaps inside chips ' + inner.map(g => g.toFixed(1)));
     // Margins: the send circle ends as far inside the right border as the text starts inside the left border.
     const leftInset = m.promptTextLeft - m.composer.left, rightInset = m.composer.right - m.send.right;
@@ -120,12 +121,12 @@ async function checkComposerTheme(page, artifact) {
   await initialize('gpt-5.6-terra', 'medium');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 741, height: 700 });
-  if (await page.locator('#orchestrate-mode-button').getAttribute('aria-pressed') === 'true') await page.locator('#orchestrate-mode-button').click();
+  if (await page.locator('#orchestrate-mode-button').getAttribute('data-mode') === 'conductor') await page.locator('#orchestrate-mode-button').click();
   await page.mouse.move(0, 0);
   await page.locator('#prompt').focus();
   if (artifact) await page.locator('.composer').screenshot({ path: path.join(artifact, 'reference-layout.png') });
   await initialize('gpt-6-astra', 'high');
-  if (await page.locator('#orchestrate-mode-button').getAttribute('aria-pressed') !== 'true') await page.locator('#orchestrate-mode-button').click();
+  if (await page.locator('#orchestrate-mode-button').getAttribute('data-mode') !== 'conductor') await page.locator('#orchestrate-mode-button').click();
   if (await page.locator('#auto-scroll-button').getAttribute('aria-pressed') !== 'true') await page.locator('#auto-scroll-button').click();
   for (const theme of ['dark', 'light']) {
     await page.evaluate(theme => {
@@ -177,7 +178,8 @@ async function checkComposerTheme(page, artifact) {
           const probe = document.createElement('i'); probe.style.color = `var(${token})`; parent.append(probe);
           const value = getComputedStyle(probe).color; probe.remove(); return value;
         };
-        const selected = document.querySelector('#orchestrate-mode-button');
+        // A pressed switch: the mode button names its mode instead of switching on and off.
+        const selected = document.querySelector('#auto-scroll-button');
         const scrollIndicator = document.getElementById('auto-scroll-state');
         const progress = document.getElementById('agent-progress');
         const previousFeedback = progress.getAttribute('data-feedback');
@@ -232,9 +234,9 @@ async function checkComposerTheme(page, artifact) {
   const toggle = page.locator('#orchestrate-mode-button');
   await toggle.focus();
   assert.notEqual(await page.locator('.composer').evaluate(node => getComputedStyle(node).borderTopColor), focusedBorder, 'Forced colours also move focus from the frame to the button');
-  const pressed = await toggle.getAttribute('aria-pressed');
+  const pressed = await toggle.getAttribute('data-mode');
   await page.keyboard.press('Space');
-  assert.notEqual(await toggle.getAttribute('aria-pressed'), pressed, 'Keyboard toggling still works in forced colours');
+  assert.notEqual(await toggle.getAttribute('data-mode'), pressed, 'Keyboard switching still works in forced colours');
   assert.equal(await toggle.evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
   if (artifact) await page.locator('.composer').screenshot({ path: path.join(artifact, 'theme-forced-colors.png') });
   await page.emulateMedia({ forcedColors: 'none' });

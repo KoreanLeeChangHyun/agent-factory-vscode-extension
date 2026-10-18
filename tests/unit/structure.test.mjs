@@ -187,12 +187,14 @@ test("long pasted text becomes a real text-file attachment", function () {
   assert.match(template, /id="input-feedback"[^>]*role="alert"/);
 });
 
-test("status bar includes active Work and Verification counts", function () {
+test("status bar keeps the Work and Verification count selectable but off by default", function () {
   const defaults = packageJson.contributes.configuration.properties[
     "agentFactory.mainChat.statusItems"
   ].default;
-  assert.ok(defaults.includes("agents"));
-  assert.ok(defaults.includes("context"));
+  // Performer counts live in the control center (Human decision 2026-10-17, message 5fa1925a); account windows
+  // replace context remaining by default (message a5c4ac86). Both stay selectable.
+  assert.ok(!defaults.includes("agents"));
+  assert.ok(defaults.includes("fiveHourRemaining") && defaults.includes("weeklyRemaining") && !defaults.includes("context"));
   for (const duplicate of ["model", "reasoning", "fast", "goal"]) {
     assert.ok(!defaults.includes(duplicate));
   }
@@ -212,8 +214,9 @@ test("status bar includes active Work and Verification counts", function () {
   assert.match(chatScript, /type: "agents\.request"/);
   assert.match(chatScript, /type: "agent\.open", agentId: agent\.agentId/);
   assert.match(panelManager, /sharedAgentRefresh\(connection\.client, agentId\)/);
-  assert.match(panelManager, /listChildSessions\(agentId\)/);
-  assert.match(panelManager, /advanceWorkflows\?\.\(agentId, agents, false\)/);
+  assert.match(panelManager, /listChildSessions\(sessionId\)/);
+  // Every Main session of the chat is observed, never driven (Human report 2026-10-18).
+  assert.match(panelManager, /advanceWorkflows\?\.\(sessionId, agents, false\)/);
   assert.match(panelManager, /onStatusObserved:[\s\S]*scheduleAgentList\(managed\)/);
   assert.match(panelManager, /AGENT_REFRESH_INTERVAL_MS = 2_000/);
   assert.match(panelManager, /AGENT_IDLE_VISIBLE_REFRESH_INTERVAL_MS = 5_000/);
@@ -395,7 +398,11 @@ test("Git changes render a bounded unified diff preview with file statistics", f
 });
 
 test("every chat feature module is loaded before chat.js and installed once", async function () {
-  const modules = (await readdir(new URL("../../static/js/chat/", import.meta.url))).filter(name => name.endsWith(".js") && name !== "maestro.js");
+  // Maestro and Notes are control center modules (Notes moved there with its button); that template loads them.
+  const controlCenter = await readFile(new URL("../../templates/control-center.html", import.meta.url), "utf8");
+  const centerModules = ["maestro.js", "notes.js"];
+  for (const name of centerModules) assert.ok(controlCenter.includes(`src="{{chatModuleBaseUri}}/chat/${name}"`), name + " is loaded by the control center");
+  const modules = (await readdir(new URL("../../static/js/chat/", import.meta.url))).filter(name => name.endsWith(".js") && !centerModules.includes(name));
   assert.ok(modules.length > 0);
   const chatIndex = template.indexOf('src="{{scriptUri}}"');
   for (const name of modules) {
@@ -425,7 +432,8 @@ test("assistant responses render safe local Markdown", function () {
   assert.ok(markdownIndex > 0);
   assert.ok(markdownIndex < chatIndex);
   assert.match(chatScript, /markdownit\(\{ html: false, linkify: true/);
-  assert.match(chatScript, /renderAssistantMarkdown\(content, extracted\.text\)/);
+  assert.match(chatScript, /chatMarkdown\.renderAssistantText\(content, /);
+  assert.match(chatScript, /renderAssistantMarkdown\(container, extracted\.text\)/);
   assert.match(chatStyles, /\.markdown-body h1/);
   assert.match(chatStyles, /\.markdown-body pre code/);
   assert.doesNotMatch(chatScript, /innerHTML = event\.text/);

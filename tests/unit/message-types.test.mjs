@@ -39,11 +39,16 @@ const handledButNotDeclared = [];
 const intentionallyUnhandled = [
   {type:"control.flow.snapshot", source:"static/js/control-flow.js", reason:"Message flow observations belong to the control center."},
   {type:"control.flow.selection", source:"static/js/control-flow.js", reason:"Message navigation belongs to the control center."},
-  {type:"usage.report", source:"static/js/control-usage.js", reason:"Project usage is rendered in the control center."},
+  {type:"usage.report", source:"static/js/control-dashboard.js", reason:"Project usage is rendered in the control center."},
+  {type:"usage.account.report", source:"static/js/control-dashboard.js", reason:"Account usage is rendered in the dashboard."},
   {type:"control.notes.open", source:centerSource, reason:"Notes navigation and draft recovery belong to the control center."},
   {type:"control.logs.selection", source:centerSource, reason:"Exact log selection belongs to the project control center."},
   {type:"logs.runs", source:"static/js/control-logs.js", reason:"The log catalogue is only rendered in the project control center."},
   {type:"logs.page", source:"static/js/control-logs.js", reason:"Log pages are only rendered in the project control center."},
+  {type:"docs.list", source:"static/js/control-docs.js", reason:"The Document list is only rendered in the project control center."},
+  {type:"docs.read", source:"static/js/control-docs.js", reason:"Documents are only rendered in the project control center."},
+  {type:"docs.changed", source:"static/js/control-docs.js", reason:"Document folder changes only reload the project control center's Document viewer."},
+  {type:"docs.diagram", source:"static/js/control-docs.js", reason:"Linked diagrams are only rendered in the project control center's Document viewer."},
   {type:"request.view", source:centerSource, reason:"Readonly requests are displayed in the control center."},
   {type:"worker.visibility.result", source:centerSource, reason:"Project visibility preferences belong to the control center."},
 ];
@@ -223,8 +228,8 @@ test("every chat request type is sent, validated, handled and declared under the
   // A new script that posts messages must be assigned to a channel before its types can be checked.
   // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
   // domain-center.js posts control-center messages, checked with the center's own types.
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, contractSource, centerSource, "static/js/control-logs.js", "static/js/control-usage.js", "static/js/control-flow.js", "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", archifySource]), []);
-  const sent = unique([...chatScripts, centerSource, "static/js/control-logs.js", "static/js/control-usage.js", "static/js/control-flow.js", "static/js/domain-center.js"].flatMap(sentTypes));
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, contractSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", archifySource]), []);
+  const sent = unique([...chatScripts, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");
 

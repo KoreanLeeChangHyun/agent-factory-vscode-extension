@@ -2,6 +2,7 @@ import { localize } from "../../../common/localization";
 import * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
 import type { ChatPanelManager, SidebarAgent } from "../chat/chat-panel-manager";
+import { hostDialogs } from "./host-dialog";
 
 type ArchivedAgent = Pick<SidebarAgent["state"], "panelId" | "agentId" | "title">;
 interface Group { id: string; name: string }
@@ -119,10 +120,10 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
       try { tasks = await this.panels.previewSidebarAgentDeletion(current.state); }
       catch (error) { return this.showDeleteFailure(current.state.title, error); }
     }
-    const confirmed = await vscode.window.showWarningMessage(tasks
-      ? localize("ui.sidebar.delete.confirm.tasks", current.state.title, tasks)
-      : localize("ui.sidebar.delete.confirm", current.state.title), { modal: true }, localize("ui.delete"));
-    if (confirmed !== localize("ui.delete")) return;
+    const confirmed = await hostDialogs.show({ kind: "confirm", title: localize("ui.sidebar.delete.title"),
+      message: tasks ? localize("ui.sidebar.delete.confirm.tasks", current.state.title, tasks) : localize("ui.sidebar.delete.confirm", current.state.title),
+      confirmLabel: localize("ui.delete"), cancelLabel: localize("ui.cancel") });
+    if (!confirmed) return;
     if (!("deleteSidebarAgent" in this.panels) || typeof this.panels.deleteSidebarAgent !== "function") {
       throw new Error(localize("ui.sidebar.delete.unavailable"));
     }
@@ -140,7 +141,8 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
 
   /** A refusal answers a modal confirmation, so it uses the same kind of dialog. */
   private async showDeleteFailure(title: string, error: unknown): Promise<void> {
-    await vscode.window.showErrorMessage(localize("ui.sidebar.delete.failed", title), { modal: true, detail: deleteRefusal(error) });
+    await hostDialogs.show({ kind: "alert", title: localize("ui.sidebar.delete.title"), message: localize("ui.sidebar.delete.failed", title),
+      detail: deleteRefusal(error), confirmLabel: localize("ui.close") });
   }
 
   private async restoreArchived(): Promise<void> {

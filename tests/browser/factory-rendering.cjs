@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 
 async function checkFactoryRendering(page) {
@@ -144,7 +145,7 @@ async function checkFactoryRendering(page) {
   assert.deepEqual(overflowing, [], 'Card headings must fit narrow panels');
   const fs = require('node:fs');
   const path = require('node:path');
-  const artifactDir = process.env.AF_RENDERING_ARTIFACT_DIR || path.resolve(__dirname, '../../../docs/artifact/evidence/agent-factory-command-rendering');
+  const artifactDir = artifactDirectory('agent-factory-command-rendering', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   await page.locator('[data-id="long-loop-heading"]').screenshot({ path: path.join(artifactDir, 'narrow-card.png') });
   await lessonCard.screenshot({ path: path.join(artifactDir, 'lesson-narrow.png') });

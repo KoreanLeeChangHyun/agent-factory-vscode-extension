@@ -28,6 +28,48 @@ async function checkRichMarkdown(page) {
   assert.match(await image.getAttribute('src'), /^data:image\/svg\+xml;base64,/);
   await page.waitForFunction(() => document.querySelector('.mermaid-diagram img').naturalWidth > 0);
   assert.equal(await body.locator('pre code.language-mermaid').count(), 1, 'Invalid diagrams keep their source');
+  await checkReportCard(page);
+}
+
+async function checkReportCard(page) {
+  const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+  const title = '6d63 expert 한 줄 파일 생성';
+  const report = 'Title: ' + title + '\n\n## Summary\n\n요청 조건을 모두 충족했습니다.\n\n## Results\n\n| 완료 기준 | 상태 | 결과·근거 | 다음 조치 |\n|---|---|---|---|\n| 지정 파일 생성 | 완료 | `docs/artifact/evidence/scenario-example-expert.md` 신규 생성 | 없음 |\n\n## Evidence\n\n[생성 파일](/workspace/result.md), 자체 점검 통과.\n\n## Follow-up\n\n없음';
+  const split = report.indexOf('## Follow-up');
+  await emit({ type: 'chat.delta', runId: 'report-card', stream: 'final', id: 'report-card', text: report.slice(0, split) });
+  await page.locator('#timeline .message-assistant').last().locator('h2').first().waitFor();
+  await emit({ type: 'chat.delta', runId: 'report-card', stream: 'final', id: 'report-card', text: report.slice(split) });
+  const card = page.locator('#timeline .message-assistant .work-doc-card[data-kind="report"]').last();
+  await card.locator('table').waitFor();
+  assert.equal(await card.locator('.work-doc-title').innerText(), title);
+  assert.deepEqual(await card.locator('.work-doc-body h2').allTextContents(), ['Summary', 'Results', 'Evidence', 'Follow-up']);
+  assert.equal(await card.locator('.work-doc-card, details').count(), 0, 'one report is one unfolded card');
+  assert.ok(!(await card.locator('.work-doc-body').innerText()).includes('Title:'));
+  assert.equal(await card.locator('a').getAttribute('href'), '/workspace/result.md');
+  await card.locator('table').evaluate(node => { window.reportTable = node; });
+  await emit({ type: 'chat.delta', runId: 'report-card', stream: 'final', id: 'report-card', text: '\n\n추가 근거' });
+  await page.waitForFunction(() => document.querySelector('.work-doc-card[data-kind="report"] .work-doc-body')?.textContent.includes('추가 근거'));
+  assert.ok(await card.locator('table').evaluate(node => node === window.reportTable), 'streaming retains unchanged report blocks');
+  const fs = require('node:fs'), path = require('node:path');
+  const directory = require('../support/artifact-output.cjs').artifactDirectory('report-card');
+  fs.mkdirSync(directory, { recursive: true });
+  for (const width of [795, 465]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await card.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, 'the card stays within the viewport');
+    assert.equal(await card.evaluate(node => getComputedStyle(node).borderTopWidth), '1px');
+    await card.screenshot({ path: path.join(directory, 'report-card-' + width + '.png') });
+  }
+  await page.setViewportSize({ width: 795, height: 900 });
+  await emit({ type: 'chat.assistant', runId: 'report-card', phase: 'final', text: report + '\n\n추가 근거' });
+  for (const text of ['Title: A normal answer\n\n## Summary\n\nSome text.', '```markdown\n' + report + '\n```', 'Title: Example\n\n```markdown\n' + report.slice(report.indexOf('## Summary')) + '\n```']) {
+    await emit({ type: 'chat.assistant', phase: 'final', text });
+    const firstLine = text.replace(/^```markdown\n/, '').split('\n')[0];
+    await page.waitForFunction(expected => Array.from(document.querySelectorAll('#timeline .message-assistant')).at(-1)?.textContent.includes(expected), firstLine);
+    const message = page.locator('#timeline .message-assistant').last();
+    await message.locator('.markdown-body').waitFor();
+    assert.equal(await message.locator('.work-doc-card').count(), 0, 'ordinary answers and report examples keep their Markdown');
+  }
 }
 
 // Attribute-free formatting tags render; anything else stays escaped text. Table alignment survives the CSP as classes.

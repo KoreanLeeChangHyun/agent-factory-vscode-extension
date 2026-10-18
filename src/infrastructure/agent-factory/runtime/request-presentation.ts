@@ -1,16 +1,23 @@
 import type { RequestView } from "../../../protocol/messages";
 
-/** Extract explicit brief sections; preserve unknown text in the original, never invent a summary. */
+/**
+ * Extract the brief's sections (Title line, Goal, Scope, Done, References); never invent a summary.
+ * Legacy constraint sections belong to Scope. Any other text (such as an old Report section) stays visible in
+ * `other` once an explicit Goal exists, so nothing the performer received disappears from the form.
+ */
 export function requestFields(text: string, completion?: string): RequestView["fields"] {
-  const aliases: Record<string, "goal" | "scope" | "completion" | "constraints"> = {
-    goal: "goal", objective: "goal", "목표": "goal", "목적": "goal",
-    scope: "scope", "범위": "scope", "작업 범위": "scope",
+  const aliases: Record<string, "goal" | "scope" | "completion" | "references"> = {
+    goal: "goal", objective: "goal", "목표": "goal", "목적": "goal", "작업 목표": "goal", "수행 목표": "goal",
+    scope: "scope", "범위": "scope", "작업 범위": "scope", "수행 범위": "scope",
+    constraints: "scope", "제약": "scope", "제약 조건": "scope", "권한": "scope",
     done: "completion", "completion criteria": "completion", "완료 기준": "completion", "완료 조건": "completion",
-    constraints: "constraints", "제약": "constraints", "제약 조건": "constraints", "권한": "constraints"
+    references: "references", reference: "references", sources: "references", "참고 자료": "references", "참고자료": "references"
   };
-  const { fields, remainder } = sectionFields(text, aliases);
-  return { goal: fields.goal?.trim() || remainder, scope: fields.scope?.trim() || "",
-    completion: fields.completion?.trim() || completion || "", constraints: fields.constraints?.trim() || "" };
+  const { fields, remainder } = sectionFields(text.replace(/^\s*Title:[^\n]*(?:\n|$)/, ""), aliases);
+  const goal = fields.goal?.trim();
+  return { goal: goal || remainder, scope: fields.scope?.trim() || "",
+    completion: fields.completion?.trim() || completion || "", references: fields.references?.trim() || "",
+    other: goal ? remainder : "" };
 }
 
 /** Delta forms only extract explicit sections; the full message remains available as source. */

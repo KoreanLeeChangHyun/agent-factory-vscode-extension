@@ -7,8 +7,10 @@
       content="default-src 'none'; img-src {{cspSource}} data: blob:; font-src {{cspSource}}; style-src {{cspSource}}; script-src 'nonce-{{nonce}}' 'wasm-unsafe-eval';"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat-boot-gate.js"></script>
     <link rel="stylesheet" href="{{styleUri}}" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/appearance.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/work-documents.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/controls.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/markdown.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/panels.css" />
@@ -23,6 +25,7 @@
     <title>Conductor</title>
   </head>
   <body>
+    <svg id="boot-loader" class="boot-loader" width="100%" height="2" visibility="visible" role="progressbar" aria-label="Loading" focusable="false"><rect width="30%" height="2" fill="currentColor" opacity="0.7"><animate attributeName="x" values="-30%;100%" dur="1.2s" repeatCount="indefinite"></animate></rect></svg>
     <main class="chat-shell" aria-label="Conductor chat" data-i18n-aria-label="ui.main.agent.chat">
       <div class="timeline-region">
         <nav id="conductor-filters" class="conductor-filters" aria-label="Task filters" hidden></nav>
@@ -156,8 +159,8 @@
                   </div>
                 </div>
               </div>
-              <button id="orchestrate-mode-button" class="mode-button toggle-control" type="button" title="Orchestrator mode on · Click for worker mode" aria-label="Orchestrator mode on · Click for worker mode" aria-pressed="true" data-i18n-title="ui.orchestrate.mode.on" data-i18n-aria-label="ui.orchestrate.mode.on">
-                <span data-i18n="ui.orchestrate">Orchestrate</span><svg class="toggle-icon" viewBox="0 0 28 18" aria-hidden="true" focusable="false"><rect x="1" y="1" width="26" height="16" rx="8"></rect><circle class="toggle-thumb" cx="9" cy="9" r="4"></circle></svg>
+              <button id="orchestrate-mode-button" class="mode-button mode-switch-button" type="button" data-mode="conductor" title="Conductor mode · Click for performer mode" aria-label="Conductor mode · Click for performer mode" data-i18n-title="ui.orchestrate.mode.on" data-i18n-aria-label="ui.orchestrate.mode.on">
+                <span class="mode-switch-track" aria-hidden="true"><span class="mode-switch-segment" data-segment="conductor" data-i18n="ui.mode.conductor">Conductor</span><span class="mode-switch-segment" data-segment="performer" data-i18n="ui.mode.performer">Performer</span></span>
               </button>
               <button id="work-isolation-button" class="mode-button toggle-control" type="button" title="Work isolation off · Click to turn on" aria-label="Work isolation off · Click to turn on" aria-pressed="false" data-i18n-title="ui.work.isolation.off" data-i18n-aria-label="ui.work.isolation.off">
                 <span data-i18n="ui.work.isolation">Isolation</span><svg class="toggle-icon" viewBox="0 0 28 18" aria-hidden="true" focusable="false"><rect x="1" y="1" width="26" height="16" rx="8"></rect><circle class="toggle-thumb" cx="9" cy="9" r="4"></circle></svg>
@@ -256,24 +259,26 @@
           <button id="settings-tab-providers" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-providers" data-settings-tab="providers" data-i18n="ui.providers.tab">Providers</button>
           <button id="settings-tab-status" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-status" data-settings-tab="status" data-i18n="ui.status.bar">Status bar</button>
           <button id="settings-tab-usage" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-usage" data-settings-tab="usage" data-i18n="ui.usage">Usage</button>
+          <button id="settings-tab-domains" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-domains" data-settings-tab="domains" data-i18n="ui.domains.tab">Domains</button>
           <button id="settings-tab-bot" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-bot" data-settings-tab="bot" tabindex="-1" data-i18n="ui.bot">Bot</button>
           <button id="settings-tab-keyboard" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-keyboard" data-settings-tab="keyboard" tabindex="-1" data-i18n="ui.keyboard.shortcuts">Keyboard shortcuts</button>
         </div>
         <div id="settings-panel-general" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-general">
+          <strong class="general-section-title" data-i18n="general.display">Display</strong>
           <label class="general-language" for="ui-language"><span data-i18n="ui.display.language">Display language</span><select id="ui-language"><option value="auto" data-i18n="ui.automatic.vs.code">Automatic (VS Code)</option><option value="ko">한국어</option><option value="en">English</option></select></label>
           <label class="general-language" for="general-color-theme"><span data-i18n="general.colorTheme">Color theme</span><select id="general-color-theme" data-general-setting="colorTheme" disabled><option value="auto" data-i18n="general.colorTheme.auto">Follow VS Code theme</option><option value="agent-factory-blue">Agent Factory Blue</option><option value="dark-modern">Dark Modern</option><option value="carbon-gray-100">Carbon Gray 100</option><option value="radix-gray-blue">Radix Gray / Blue</option></select></label>
           <label class="general-language" for="general-startup"><span data-i18n="general.startup">On startup</span><select id="general-startup" data-general-setting="startup" disabled><option value="restore" data-i18n="general.startup.restore">Restore last chat</option><option value="new" data-i18n="general.startup.new">New chat</option></select></label>
           <div id="general-permissions" class="general-section"></div>
-          <fieldset class="general-notifications general-section">
-            <legend data-i18n="general.notifications">Notifications</legend>
-            <div class="general-notification-events">
-              <label class="settings-option"><input type="checkbox" data-general-setting="notifyCompleted" checked disabled><span data-i18n="general.completed">Completed</span></label>
-              <label class="settings-option"><input type="checkbox" data-general-setting="notifyFailed" checked disabled><span data-i18n="general.failed">Failed</span></label>
-              <label class="settings-option"><input type="checkbox" data-general-setting="notifyDecision" checked disabled><span data-i18n="general.decision">Response needed</span></label>
+          <div class="general-notifications general-section" role="group" aria-labelledby="general-notifications-title">
+            <strong id="general-notifications-title" class="general-section-title" data-i18n="general.notifications">Notifications</strong>
+            <div class="general-notify-columns">
+              <label class="general-notify-row"><input class="general-switch" type="checkbox" role="switch" data-general-setting="notifyCompleted" checked disabled><span class="general-notify-label" data-i18n="general.completed">Completed</span></label>
+              <label class="general-notify-row"><input class="general-switch" type="checkbox" role="switch" data-general-setting="notifyFailed" checked disabled><span class="general-notify-label" data-i18n="general.failed">Failed</span></label>
+              <label class="general-notify-row"><input class="general-switch" type="checkbox" role="switch" data-general-setting="notifyDecision" checked disabled><span class="general-notify-label" data-i18n="general.decision">Response needed</span></label>
+              <label class="general-notify-row"><input class="general-switch" type="checkbox" role="switch" data-general-setting="notifyBackgroundOnly" checked disabled><span class="general-notify-label" data-i18n="general.background">Only when viewing another screen</span></label>
+              <label class="general-notify-row"><input class="general-switch" type="checkbox" role="switch" data-general-setting="notifySound" disabled><span class="general-notify-label" data-i18n="general.sound">Notification sound</span></label>
             </div>
-            <label class="settings-option"><input type="checkbox" data-general-setting="notifyBackgroundOnly" checked disabled><span data-i18n="general.background">Only when viewing another screen</span></label>
-            <label class="settings-option"><input type="checkbox" data-general-setting="notifySound" disabled><span data-i18n="general.sound">Notification sound</span></label>
-          </fieldset>
+          </div>
           <p id="general-settings-status" class="status-settings-hint" role="status" hidden></p>
         </div>
         <div id="settings-panel-agents" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-agents" hidden>
@@ -293,6 +298,9 @@
         </div>
         <div id="settings-panel-usage" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-usage" tabindex="0" hidden>
           <div id="account-usage"></div>
+        </div>
+        <div id="settings-panel-domains" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-domains" hidden>
+          <section id="domain-settings" class="aligned-settings" aria-label="Domains" data-i18n-aria-label="ui.domains.tab"></section>
         </div>
         <div id="settings-panel-bot" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-bot" hidden>
           <div class="bot-settings-selectors">
@@ -457,6 +465,7 @@
     <script nonce="{{nonce}}" src="{{ansiScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{executionReferencesScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{localizationScriptUri}}"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-documents.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activities.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activity-rows.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/agent-settings.js"></script>
@@ -482,10 +491,12 @@
       <h3 id="conductor-sessions-title">Conductor instances and handoff slots</h3><ul></ul><button type="button">Close</button>
     </dialog>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/sudo.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/host-dialog.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/syntax.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/task-flow.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/terminal.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/work-units.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/debug-capture.js"></script>
     <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
   </body>
 </html>

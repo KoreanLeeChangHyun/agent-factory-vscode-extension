@@ -17,12 +17,27 @@ export interface AgentDefaults extends Partial<Record<typeof AGENT_ROLES[number]
   fastByModel?: ModelFastModes;
 }
 /** Materialize old sets' Main settings once when copying into a chat, retaining independent role overrides. */
+/**
+ * The Router and Editor run for every routed message and every consolidated answer, so an unset role uses the
+ * fast, affordable model of the main model's provider instead of copying the main model (Human decision
+ * 2026-10-17, message 9764a5f7: token cost and speed come first). GPT-6 Luna takes its Fast tier by default:
+ * it stays far cheaper than any other tier and every routed message waits on it (Human decision 2026-10-17,
+ * messages 101115f5 and 1f2fcf58). A model or Fast choice the Human selects always wins.
+ */
+export function semanticDefaultModel(main: AgentModelSetting | undefined): AgentModelSetting {
+  const model = main?.model ?? "";
+  if (/^(gpt-|codex-)/.test(model)) return { model: "gpt-6-luna", reasoningEffort: "low", fast: true };
+  if (model.startsWith("claude-")) return { model: "claude-haiku-5-5", fast: false };
+  return { ...main };
+}
+
 export function semanticProfileModels(settings: AgentDefaults): Pick<AgentDefaults, "router" | "editor"> {
   return Object.fromEntries(SEMANTIC_MODEL_ROLES.map(role => {
     const own = settings[role] ?? {};
-    const copied = own.model ? { ...own } : { ...settings.main, ...own };
+    const copied = own.model ? { ...own } : { ...semanticDefaultModel(settings.main), ...own };
     const model = copied.model;
-    const mainFast = !own.model && model ? settings.fastByRoleModel?.main?.[model] : undefined;
+    // The main model's Fast choice applies only when the default is still the main model itself.
+    const mainFast = !own.model && model && model === settings.main?.model ? settings.fastByRoleModel?.main?.[model] : undefined;
     return [role, { ...copied, fast: (model ? settings.fastByRoleModel?.[role]?.[model] : undefined) ?? own.fast ?? mainFast ?? copied.fast ?? false }];
   }));
 }

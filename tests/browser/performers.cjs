@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -87,7 +88,7 @@ print(json.dumps({'domainId':d,'subdomainId':s,'otherId':o}))`, project], { env,
     assert.match(await page.locator('#performers').innerText(), /현재 검색·필터에 일치하는 도메인이 없습니다/);
     await page.getByRole('button', { name: '필터 지우기', exact: true }).click();
     assert.equal(await page.locator('#performers .performer-row').count(), 2);
-    const artifact = path.resolve(__dirname, '../../../docs/artifact/evidence/integrated-architecture-20261013');
+    const artifact = artifactDirectory('integrated-architecture-20261013');
     fs.mkdirSync(artifact, { recursive: true });
     await row(configured.domainId).click();
     await detail().locator('details.performer-sessions > summary').click();

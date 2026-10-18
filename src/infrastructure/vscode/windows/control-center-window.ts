@@ -1,26 +1,42 @@
 import type { LogCatalog, LogPage, LogQuery } from "../../agent-factory/runtime/run-logs";
 import * as vscode from "vscode";
+import { hostDialogs } from "./host-dialog";
 import { randomUUID } from "node:crypto";
-import { basename, isAbsolute, normalize, relative } from "node:path";
+import { basename, isAbsolute, normalize, relative, join } from "node:path";
 import type { ChatTemplateRenderer } from "../chat/chat-template-renderer";
 import { parseRolePoolMessage, type RolePoolMessage } from "../../../protocol/role-pools";
 import { readAgentDefaults } from "../settings/agent-settings-store";
 import { effectiveResolver } from "../../../core/config/agent-settings";
 import { modelSelectionCatalog } from "../../agent-factory/providers/model-catalog";
+import { readProviderAccountUsage } from "../../agent-factory/providers/provider-account-usage";
+import type { ModelAliases } from "../../agent-factory/providers/model-aliases";
 import { parseClientMessage } from "../../../protocol/validator";
 import type { ClientMessage, ProjectDomainEdit, ProjectDomains, ProjectTaskEntry, TeamHistory, TeamRoster } from "../../../protocol/messages";
 import type { RequestView } from "../../../protocol/messages";
-import { localize } from "../../../common/localization";
+import { localize, localizeIn } from "../../../common/localization";
+import { describeError, diagnostics } from "../../../common/diagnostics";
+
+const log = diagnostics("host.control");
 import type { NoteDraft, NoteStore } from "../settings/note-store";
+import type { NoteAttachmentStore } from "../attachments/note-attachment-store";
 import { MessageFlowStore, type ConversationFlow } from "../../../modules/chat/message-flow";
+import type { DocumentLibrary } from "./document-library";
+import type { ArchifyPreview } from "../../agent-factory/projects/archify-client";
 import type { ChatOutput, MessageRoute } from "../../../modules/chat/output-presenter";
 
 interface NotesAccess {
   readonly store: NoteStore;
+  readonly attachments: NoteAttachmentStore;
   insert(root: string, text: string, sourceChatId?: string): Promise<void>;
   draftAccepted(sourceChatId: string, draft: NoteDraft): Promise<void>;
 }
 type NotesSelection = { sourceChatId: string; chatTitle: string; draft?: NoteDraft };
+/** Read-only Documents and the shared Archify renderer for diagrams they link. */
+export interface DocumentAccess {
+  readonly library: DocumentLibrary;
+  diagram(text: string): Promise<ArchifyPreview>;
+  open(path: string): Promise<void>;
+}
 
 /** One fixed type so VS Code can restore the tab through a registered serializer; the project is bound in webview state. */
 export const CONTROL_CENTER_VIEW_TYPE = "agentFactory.controlCenter";
@@ -40,12 +56,28 @@ export function restoredControlCenterRoot(state: unknown, folders: readonly stri
     return path === "" || (!path.startsWith("..") && !isAbsolute(path));
   }) ? root : undefined;
 }
+/** Each control-center screen opens as its own editor tab per project. */
+export const CONTROL_CENTER_VIEWS = ["performers", "dashboard", "flow", "logs", "docs"] as const;
+export type ControlCenterView = typeof CONTROL_CENTER_VIEWS[number];
+const VIEW_TITLES: Readonly<Record<ControlCenterView, string>> = { performers: "domainCenter.tab", dashboard: "dashboard.tab", flow: "messageFlow.tab", logs: "logs.tab", docs: "docs.tab" };
+/** The screen a restored tab showed; tabs saved before separate editors map from their visible section. */
+export function restoredControlCenterView(state: unknown): ControlCenterView {
+  const saved = state && typeof state === "object" ? state as Record<string, unknown> : {};
+  if (saved.controlView === "usage") return "dashboard";
+  if (CONTROL_CENTER_VIEWS.includes(saved.controlView as ControlCenterView)) return saved.controlView as ControlCenterView;
+  return saved.flowsVisible === true ? "flow" : saved.usageVisible === true ? "dashboard" : saved.logsVisible === true ? "logs" : "performers";
+}
+const normalizedRoot = (root: string) => normalize(root).replace(/(?<=.)[\\/]+$/, "");
+const centerKey = (root: string, view: ControlCenterView) => normalizedRoot(root) + "\0" + view;
+const debugTargetId = (root: string, view: ControlCenterView) => `control-center:${view}:${root}`;
 type Selection = { readonly workflowId: string; readonly taskId: string };
 type TaskAction = Extract<ClientMessage, { type: "project.task.open" }>;
 type WorkerAction = Extract<ClientMessage, { type: "worker.command" | "worker.stop" | "worker.remove" | "worker.handoff" }>;
 /** Host operations behind the worker actions; each re-checks the exact project, worker, loop and run. */
 export interface WorkerControl {
   command(root: string, action: Extract<WorkerAction, { type: "worker.command" }>): Promise<unknown>;
+  /** Navigation only: reveal or open the performer's chat for viewing. */
+  openChat?(root: string, agentId: string, runId: string): Promise<void>;
   stop(root: string, action: Extract<WorkerAction, { type: "worker.stop" }>): Promise<unknown>;
   remove(root: string, action: Extract<WorkerAction, { type: "worker.remove" }>): Promise<unknown>;
   handoff?(root: string, action: Extract<WorkerAction, { type: "worker.handoff" }>, reference: string): Promise<unknown>;
@@ -58,6 +90,7 @@ export interface WorkerControl {
 export const HIDDEN_WORKERS_KEY = "agentFactory.controlCenter.hiddenWorkers";
 export const DOMAIN_ORDER_KEY = "agentFactory.controlCenter.domainOrder";
 export const WORKER_ORDER_KEY = "agentFactory.controlCenter.workerOrder";
+export const TAB_ORDER_KEY = "agentFactory.controlCenter.tabOrder";
 type OrderStore = Pick<vscode.Memento, "get" | "update">;
 /** The plugin's team records (loop.py team-*), read-only. An installed plugin without them answers "unsupported". */
 export interface TeamRecords {
@@ -68,6 +101,8 @@ export interface TeamRecords {
   /** The exact run file path, or undefined when the run never wrote it. */
   runDocument(root: string, agentId: string, runId: string, document: "request" | "result" | "receipt"): Promise<string | undefined>;
   requestView?(root: string, agentId: string, runId: string): Promise<RequestView>;
+  /** A run's full result text (empty when the run wrote none). */
+  runResult?(root: string, agentId: string, runId: string): Promise<string>;
   /** The same roster with its running runs' state, phase and latest activity read again (cheap; every refresh). */
   live?(root: string, roster: TeamRoster): Promise<TeamRoster>;
 }
@@ -75,6 +110,8 @@ export interface TeamRecords {
 const TEAM_ROSTER_MAX_AGE_MS = 30_000;
 interface Center {
   readonly panel: vscode.WebviewPanel;
+  readonly view: ControlCenterView;
+  readonly root: string;
   readonly subscriptions: vscode.Disposable[];
   closed: boolean;
   ready: boolean;
@@ -126,7 +163,7 @@ export class ControlCenterWindows implements vscode.Disposable {
 
   public recordFlow(root: string, chatId: string, title: string, event: { route: MessageRoute } | { output: ChatOutput }): void {
     this.flowStore(root).record(chatId, title, event);
-    const center = this.centers.get(root);
+    const center = this.centers.get(centerKey(root, "flow"));
     if (center?.ready && !center.closed) void this.deliverFlows(root, center);
     // Coalesce streaming UI snapshots. This storage is never execution state.
     if (!this.flowSave) this.flowSave = setTimeout(() => { this.flowSave = undefined; this.saveFlows(); }, 250);
@@ -151,14 +188,16 @@ export class ControlCenterWindows implements vscode.Disposable {
   }
 
   public async showFlow(root: string, chatId: string, messageId?: string): Promise<void> {
-    await this.open(root);
-    const center = this.centers.get(root);
+    await this.open(root, undefined, "flow");
+    const center = this.centers.get(centerKey(root, "flow"));
     if (!center || center.closed) return;
     center.flowSelection = { chatId, messageId };
     if (center.ready) await this.deliverFlows(root, center);
   }
   private readonly centers = new Map<string, Center>();
   private readonly opening = new Map<string, Promise<void>>();
+  /** The chat test bridge: a screen's debug reports go here under that screen's debug target ID. */
+  public debugTap: { report(target: string, message: Extract<ClientMessage, { type: "debug.report" }>): void } | undefined;
   private disposed = false;
   public constructor(
     private readonly templates: ChatTemplateRenderer,
@@ -170,7 +209,10 @@ export class ControlCenterWindows implements vscode.Disposable {
     private readonly orderStore?: OrderStore,
     private readonly team?: TeamRecords,
     private readonly conductor?: ConductorBoardAccess,
-    private readonly notes?: NotesAccess
+    private readonly notes?: NotesAccess,
+    private readonly readModelAliases?: () => Promise<ModelAliases>,
+    private readonly documents?: DocumentAccess,
+    private readonly readAccounts: typeof readProviderAccountUsage = readProviderAccountUsage
   ) {
     this.conductorSubscription = conductor?.subscribe((root, line) => this.forwardConductor(root, line));
   }
@@ -182,7 +224,7 @@ export class ControlCenterWindows implements vscode.Disposable {
 
   public async showNotes(root: string, selection: NotesSelection): Promise<void> {
     await this.open(root);
-    const center = this.centers.get(root);
+    const center = this.centers.get(centerKey(root, "performers"));
     if (!center || center.closed) return;
     center.selection = undefined;
     center.logSelection = undefined;
@@ -231,17 +273,63 @@ export class ControlCenterWindows implements vscode.Disposable {
     }
   }
 
+  private async noteAttachmentMessage(root: string, center: Center, message: Extract<ClientMessage, { type: `notes.attachment.${string}` }>): Promise<void> {
+    const result = { type: "notes.attachment.result", requestId: message.requestId, scope: message.scope, id: message.id };
+    try {
+      if (!this.notes) throw new Error("Notes are unavailable");
+      const { store, attachments } = this.notes;
+      const note = (await store.list(message.scope)).find(item => item.id === message.id);
+      if (!note) throw new Error("Note is unavailable");
+      if (message.type === "notes.attachment.add") {
+        if (note.revision !== message.revision) throw new Error("This note changed in another chat. Reopen it before attaching files.");
+        const files = await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFolders: false, canSelectFiles: true });
+        if (!files?.length) { await center.panel.webview.postMessage(result); return; }
+        const imported: import("../settings/note-store").NoteAttachment[] = [];
+        let updated: import("../settings/note-store").Note;
+        try {
+          for (const file of files) imported.push(await attachments.importFile(file.fsPath));
+          updated = await store.attach(message.scope, note.id, message.revision, imported);
+        } catch (error) {
+          // A rejected persistence write may already have updated the Memento cache.
+          // Keep any file that a note can now reference, even when persistence failed.
+          const saved = await store.list(message.scope).catch(() => undefined);
+          if (saved) {
+            const retained = new Set(saved.flatMap(item => item.attachments ?? []).map(item => item.id));
+            for (const item of imported) if (!retained.has(item.id)) await attachments.discard(item).catch(() => undefined);
+          }
+          throw error;
+        }
+        await center.panel.webview.postMessage({ ...result, note: updated });
+      } else {
+        const attachment = note.attachments?.find(item => item.id === message.attachmentId);
+        if (!attachment) throw new Error("Attachment is unavailable");
+        if (message.type === "notes.attachment.preview") {
+          await center.panel.webview.postMessage({ ...result, preview: await attachments.preview(attachment) });
+          return;
+        }
+        if (message.type === "notes.attachment.open") await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(await attachments.file(attachment)), { preview: true });
+        else {
+          const destination = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(join(root, attachment.name)) });
+          if (destination) await attachments.export(attachment, destination.fsPath);
+        }
+        await center.panel.webview.postMessage(result);
+      }
+    } catch (error) {
+      await center.panel.webview.postMessage({ ...result, error: describeError(error) });
+    }
+  }
+
   public async showRequest(root: string, view: RequestView): Promise<void> {
     await this.open(root);
-    const center = this.centers.get(root);
+    const center = this.centers.get(centerKey(root, "performers"));
     if (!center || center.closed) return;
     center.requestView = view;
     if (center.ready) await center.panel.webview.postMessage({ type: "request.view", view });
   }
 
   public async showLogs(root: string, selection: LogQuery): Promise<void> {
-    await this.open(root);
-    const center = this.centers.get(root);
+    await this.open(root, undefined, "logs");
+    const center = this.centers.get(centerKey(root, "logs"));
     if (!center || center.closed) return;
     center.notesSelection = undefined;
     center.logSelection = selection;
@@ -267,80 +355,203 @@ export class ControlCenterWindows implements vscode.Disposable {
     }
   }
 
-  /** Bind a tab VS Code restored after reload/restart. A duplicate of an already open project tab is closed. */
-  public async revive(root: string, panel: vscode.WebviewPanel): Promise<void> {
-    if (this.disposed) { panel.dispose(); return; }
-    const pending = this.opening.get(root);
-    if (pending) await pending.catch(() => undefined);
-    const existing = this.centers.get(root);
-    if (this.disposed || (existing && !existing.closed)) { panel.dispose(); return; }
-    const operation = this.attach(root, panel);
-    this.opening.set(root, operation);
-    try { await operation; } finally { if (this.opening.get(root) === operation) this.opening.delete(root); }
+  /** Document list, one document's text, or one linked diagram; each reply carries its request ID. */
+  private async document(root: string, center: Center, message: Extract<ClientMessage, { type: "docs.list.request" | "docs.read.request" | "docs.diagram.request" }>): Promise<void> {
+    const type = message.type === "docs.list.request" ? "docs.list" : message.type === "docs.read.request" ? "docs.read" : "docs.diagram";
+    const identity = message.type === "docs.list.request" ? {} : { source: message.source, path: message.path };
+    try {
+      if (!this.documents) throw new Error("Document viewer unavailable");
+      const library = this.documents.library;
+      const reply = message.type === "docs.list.request" ? { groups: await library.list(root) }
+        : message.type === "docs.read.request" ? await library.read(root, message.source, message.path)
+        : { diagram: await this.documents.diagram(await library.diagram(root, message.source, message.path)) };
+      if (!center.closed) await center.panel.webview.postMessage({ type, requestId: message.requestId, ...identity, ...reply });
+    } catch (error) {
+      if (!center.closed) await center.panel.webview.postMessage({ type, requestId: message.requestId, ...identity, error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
-  public async open(root: string, selection?: Selection): Promise<void> {
+  /** Document edits reach the open viewer without a refresh button; a burst of saves becomes one reload. */
+  private async watchDocuments(root: string, center: Center): Promise<void> {
+    if (!this.documents) return;
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const changed = () => {
+      if (pending) clearTimeout(pending);
+      pending = setTimeout(() => { pending = undefined; if (!center.closed) void center.panel.webview.postMessage({ type: "docs.changed" }); }, 300);
+    };
+    center.subscriptions.push({ dispose: () => { if (pending) clearTimeout(pending); } });
+    for (const { base, pattern } of await this.documents.library.watched(root).catch(() => [])) {
+      if (center.closed) return;
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(base), pattern));
+      center.subscriptions.push(watcher, watcher.onDidChange(changed), watcher.onDidCreate(changed), watcher.onDidDelete(changed));
+    }
+  }
+
+  /** Bind a tab VS Code restored after reload/restart. A duplicate of an already open project tab is closed. */
+  public async revive(root: string, panel: vscode.WebviewPanel, view: ControlCenterView = "performers"): Promise<void> {
+    if (this.disposed) { panel.dispose(); return; }
+    const key = centerKey(root, view);
+    const existing = this.centers.get(key);
+    if (existing && !existing.closed) { if (existing.panel !== panel) panel.dispose(); return; }
+    // attach registers its owner synchronously. Do not await open: it may itself be waiting for this restoration.
+    const operation = this.attach(root, panel, view);
+    if (!this.opening.has(key)) this.opening.set(key, operation);
+    try { await operation; } finally { if (this.opening.get(key) === operation) this.opening.delete(key); }
+  }
+
+  /** Opens or reveals the project's editor tab for one screen; the performers screen is the default. */
+  public async open(root: string, selection?: Selection, view: ControlCenterView = "performers", background = false): Promise<void> {
     if (this.disposed) return;
-    const pending = this.opening.get(root);
-    if (pending) { await pending; if (!this.disposed) await this.open(root, selection); return; }
-    const existing = this.centers.get(root);
+    const key = centerKey(root, view);
+    const pending = this.opening.get(key);
+    if (pending) { await pending; if (!this.disposed) await this.open(root, selection, view, background); return; }
+    const existing = this.centers.get(key);
     if (existing && !existing.closed) {
-      existing.panel.reveal(undefined, false);
-      if (selection) { existing.selection = selection; existing.logSelection = undefined; existing.notesSelection = undefined; }
-      if (existing.ready && selection) await existing.panel.webview.postMessage({ type: "control.center.selection", ...selection });
-      await this.refresh(root, existing);
+      await this.reuse(existing, selection, background);
       return;
     }
-    const operation = this.create(root, selection);
-    this.opening.set(root, operation);
-    try { await operation; } finally { if (this.opening.get(root) === operation) this.opening.delete(root); }
+    const operation = this.create(root, view, selection, background);
+    this.opening.set(key, operation);
+    try { await operation; } finally { if (this.opening.get(key) === operation) this.opening.delete(key); }
   }
 
-  private async create(root: string, selection?: Selection): Promise<void> {
+  private async reuse(center: Center, selection?: Selection, background = false): Promise<void> {
+    if (!background) center.panel.reveal(undefined, false);
+    if (selection) { center.selection = selection; center.logSelection = undefined; center.notesSelection = undefined; }
+    if (center.ready && selection) await center.panel.webview.postMessage({ type: "control.center.selection", ...selection });
+    await this.closeRestoredDuplicates(center.root, center.view);
+    await this.refresh(center.root, center);
+  }
+
+  /** Projects this window shows screens for; with only one, a tab title needs no project name. */
+  private otherProjects(root: string): string[] {
+    const roots = [...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath), ...[...this.centers.values()].filter(center => !center.closed).map(center => center.root)];
+    return roots.filter(other => normalizedRoot(other) !== normalizedRoot(root));
+  }
+
+  /** The screen name alone; the project name is added only while several projects share the window (Human request 2026-10-18, message 327aff7a). */
+  private title(root: string, view: ControlCenterView): string {
+    return this.otherProjects(root).length ? `${localize(VIEW_TITLES[view])} · ${basename(root)}` : localize(VIEW_TITLES[view]);
+  }
+
+  /** Layout tabs exist before VS Code invokes their serializer. Titles identify only an unambiguous project. */
+  private restoredTabs(root: string, view: ControlCenterView): vscode.Tab[] {
+    const name = basename(root);
+    const others = this.otherProjects(root);
+    if (others.some(other => basename(other) === name)) return [];
+    // Tabs saved with the project name still match; a bare screen name matches only while no other project is open.
+    const titles = new Set(["en", "ko"].flatMap(language => [`${localizeIn(language, VIEW_TITLES[view])} · ${name}`,
+      ...(others.length ? [] : [localizeIn(language, VIEW_TITLES[view])])]));
+    const tabs = (vscode.window.tabGroups?.all ?? []).flatMap(group => group.tabs).filter(tab => {
+      const type = (tab.input as { viewType?: unknown } | undefined)?.viewType;
+      return (type === CONTROL_CENTER_VIEW_TYPE || type === `mainThreadWebview-${CONTROL_CENTER_VIEW_TYPE}`) && titles.has(tab.label);
+    });
+    const owner = this.centers.get(centerKey(root, view));
+    if (!owner || owner.closed) return tabs;
+    const ownTabs = tabs.filter(tab => tab.group.viewColumn === owner.panel.viewColumn && tab.isActive === owner.panel.active);
+    // An inactive panel may share its group with multiple inactive copies. Wait until its own tab is identifiable.
+    return ownTabs.length === 1 ? tabs.filter(tab => tab !== ownTabs[0]) : [];
+  }
+
+  private async closeRestoredDuplicates(root: string, view: ControlCenterView): Promise<void> {
+    const stale = this.restoredTabs(root, view).filter(tab => !tab.isActive);
+    if (stale.length) await vscode.window.tabGroups.close(stale, true);
+  }
+
+  /** A screen opens next to the control-center tab it was opened from, otherwise beside the active editor. */
+  private async create(root: string, view: ControlCenterView, selection?: Selection, background = false): Promise<void> {
     if (this.disposed) return;
+    const key = centerKey(root, view);
+    let restored = this.restoredTabs(root, view);
+    if (restored.some(tab => tab.isActive)) {
+      for (let waited = 0; waited < 10_000 && !this.disposed && !this.centers.has(key); waited += 200) {
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      restored = this.restoredTabs(root, view);
+    }
+    if (this.disposed) return;
+    let existing = this.centers.get(key);
+    if (existing && !existing.closed) { await this.reuse(existing, selection, background); return; }
+    const restoredColumn = restored[0]?.group.viewColumn;
+    if (restored.length && !await vscode.window.tabGroups.close(restored, true)) throw new Error("Unable to close the restored control-center tab");
+    // A serializer may have attached an owner while tab closure was in flight.
+    if (this.disposed) return;
+    existing = this.centers.get(key);
+    if (existing && !existing.closed) { await this.reuse(existing, selection, background); return; }
+    const sibling = [...this.centers.values()].find(center => center.root === root && !center.closed)?.panel.viewColumn;
+    const viewColumn = restoredColumn ?? sibling ?? vscode.ViewColumn.Beside;
     const panel = vscode.window.createWebviewPanel(CONTROL_CENTER_VIEW_TYPE,
-      `${localize("maestro.center")} · ${basename(root)}`, vscode.ViewColumn.Beside,
+      this.title(root, view), background ? { viewColumn, preserveFocus: true } : viewColumn,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [...this.templates.localResourceRoots] });
-    await this.attach(root, panel, selection);
+    await this.attach(root, panel, view, selection);
   }
 
-  private async attach(root: string, panel: vscode.WebviewPanel, selection?: Selection): Promise<void> {
-    panel.title = `${localize("maestro.center")} · ${basename(root)}`;
+  private async attach(root: string, panel: vscode.WebviewPanel, view: ControlCenterView, selection?: Selection): Promise<void> {
+    // Each screen has its own tab icon, drawn in the editor's light and dark tab colours.
+    const images = this.templates.localResourceRoots[0];
+    if (images) panel.iconPath = { light: vscode.Uri.joinPath(images, "images", `control-${view}-light.svg`), dark: vscode.Uri.joinPath(images, "images", `control-${view}-dark.svg`) };
     panel.webview.options = { enableScripts: true, localResourceRoots: [...this.templates.localResourceRoots] };
-    const center: Center = { panel, subscriptions: [], closed: false, ready: false, refreshing: false, selection };
-    this.centers.set(root, center);
+    const key = centerKey(root, view);
+    const center: Center = { panel, view, root, subscriptions: [], closed: false, ready: false, refreshing: false, selection };
+    this.centers.set(key, center);
+    // A second project changes whether every title needs its project name.
+    for (const open of this.centers.values()) if (!open.closed) open.panel.title = this.title(open.root, open.view);
     center.subscriptions.push(panel.onDidDispose(() => {
       center.closed = true;
       if (center.timer) clearInterval(center.timer);
       for (const subscription of center.subscriptions) subscription.dispose();
-      if (this.centers.get(root) === center) this.centers.delete(root);
+      if (this.centers.get(key) === center) this.centers.delete(key);
+      for (const open of this.centers.values()) if (!open.closed) open.panel.title = this.title(open.root, open.view);
+    }));
+    center.subscriptions.push(panel.onDidChangeViewState(() => {
+      if (!center.closed && panel.active) void this.closeRestoredDuplicates(root, view).catch(error => log.warn("tabs.duplicate.close.failed", { error }));
     }));
     center.subscriptions.push(panel.webview.onDidReceiveMessage(raw => {
       const roleMessage = parseRolePoolMessage(raw);
       if (roleMessage && !center.closed) { void this.rolePoolControl(root, center, roleMessage); return; }
       const message = parseClientMessage(raw);
       if (!message || center.closed) return;
+      if (message.type === "debug.report") { this.debugTap?.report(debugTargetId(root, view), message); return; }
       // The center accepts only read/navigation messages, even if other valid chat messages arrive.
       if (message.type === "client.ready") {
         center.ready = true;
+        hostDialogs.register(panel);
         void (async () => {
           // The tab keeps its project in webview state so a restored tab reopens the same project.
-          await panel.webview.postMessage({ type: "control.center.project", projectRoot: root });
-          await this.deliverFlows(root, center);
+          await panel.webview.postMessage({ type: "control.center.project", projectRoot: root, view, tabOrder: this.displayOrder(root, TAB_ORDER_KEY) });
+          if (view === "flow") await this.deliverFlows(root, center);
           if (center.selection) await panel.webview.postMessage({ type: "control.center.selection", ...center.selection });
           await this.deliverLogSelection(center);
           await this.deliverNotesSelection(center);
           if (center.requestView) await panel.webview.postMessage({ type: "request.view", view: center.requestView });
-          void this.conductorSync(root, center);
+          if (view === "performers" || view === "flow") void this.conductorSync(root, center);
           await this.refresh(root, center);
         })().catch(error => this.notice(center, error));
-      } else if (message.type === "notes.list" || message.type === "notes.save" || message.type === "notes.folder.create" || message.type === "notes.folder.rename" || message.type === "notes.folder.move" || message.type === "notes.insert" || message.type === "notes.draft.accepted") void this.noteMessage(root, center, message);
+      } else if (message.type === "notes.attachment.add" || message.type === "notes.attachment.preview" || message.type === "notes.attachment.open" || message.type === "notes.attachment.download") void this.noteAttachmentMessage(root, center, message);
+      else if (message.type === "notes.list" || message.type === "notes.save" || message.type === "notes.folder.create" || message.type === "notes.folder.rename" || message.type === "notes.folder.move" || message.type === "notes.insert" || message.type === "notes.draft.accepted") void this.noteMessage(root, center, message);
+      else if (message.type === "host.dialog.result") hostDialogs.respond(message.id, message.confirmed);
       else if (message.type === "message.copy") void Promise.resolve(vscode.env.clipboard.writeText(message.text)).catch(error => this.notice(center, error));
-      else if (message.type === "project.tasks.request") { center.forcePost = true; void this.refresh(root, center, true); void this.deliverFlows(root, center); }
+      else if (message.type === "project.tasks.request") {
+        center.forcePost = true; void this.refresh(root, center, true);
+        if (view === "flow") { void this.deliverFlows(root, center); void this.conductorSync(root, center); }
+      }
+      else if (message.type === "control.view.open") void this.open(root, undefined, message.view).catch(error => this.notice(center, error));
+      else if (message.type === "usage.account.request") {
+        void this.readAccounts(message.force).then(accounts => { if (!center.closed) void center.panel.webview.postMessage({ type: "usage.account.report", requestId: message.requestId, accounts }); });
+      }
       else if (message.type === "logs.runs.request" || message.type === "logs.read.request" || message.type === "usage.request") void this.logs(root, center, message);
-      else if (message.type === "control.logs.open") void this.showLogs(root, { agentId: message.agentId, runId: message.runId, workflowId: message.workflowId, taskId: message.taskId });
+      else if (message.type === "docs.list.request" || message.type === "docs.read.request" || message.type === "docs.diagram.request") void this.document(root, center, message);
+      else if (message.type === "docs.open") void (async () => {
+        if (!this.documents) throw new Error("Document viewer unavailable");
+        const path = await this.documents.library.resolve(root, message.source, message.path);
+        await this.documents.open(path);
+        log.info("document.opened", { source: message.source, path });
+      })().catch(error => { log.warn("document.open.failed", { source: message.source, path: message.path, error: describeError(error) }); return this.notice(center, error); });
+      else if (message.type === "control.logs.open") { const { type: _type, ...selection } = message; void this.showLogs(root, selection); }
       else if (message.type === "team.history.request") void this.teamHistory(root, center, message.agentId, message.requestId);
-      else if (message.type === "team.run.open") void this.openTeamRun(root, message.agentId, message.runId, message.document).catch(error => this.notice(center, error));
+      else if (message.type === "worker.chat.open") void Promise.resolve(this.workers?.openChat?.(root, message.agentId, message.runId)).catch(error => this.notice(center, error));
+      else if (message.type === "team.run.result") void this.runResult(root, center, message.agentId, message.runId);
+      else if (message.type === "team.run.open") void this.openTeamRun(root, message.agentId, message.runId, message.document, message.raw).catch(error => this.notice(center, error));
       else if (message.type === "project.task.open") void this.openTask(root, message).catch(error => this.notice(center, error));
       else if (message.type === "domain.capacity" || message.type === "domain.create" || message.type === "domain.rename" || message.type === "domain.assign") void this.editDomain(root, center, message);
       else if (message.type === "worker.command" || message.type === "worker.stop" || message.type === "worker.remove" || message.type === "worker.handoff") void this.workerAction(root, center, message);
@@ -349,6 +560,7 @@ export class ControlCenterWindows implements vscode.Disposable {
       else if (message.type === "worker.visibility") void this.saveWorkerVisibility(root, center, message.agentId, message.hidden);
       else if (message.type === "domain.order") void this.saveDisplayOrder(root, center, message.order, "domain");
       else if (message.type === "worker.order") void this.saveDisplayOrder(root, center, message.order, "worker");
+      else if (message.type === "control.tabs.order") void this.saveDisplayOrder(root, center, message.order, "tab");
       else if (message.type === "conductor.resync") void this.conductorSync(root, center);
       else if (message.type === "conductor.control") {
         const { type: _type, chatId, ...control } = message;
@@ -358,10 +570,13 @@ export class ControlCenterWindows implements vscode.Disposable {
     try {
       panel.webview.html = await this.templates.render(panel.webview, "control-center.html");
       if (center.closed) return;
-      if (!center.closed) {
+      await this.closeRestoredDuplicates(root, view);
+      // The performer list and conductor topology follow task/roster changes; other screens request their own data.
+      if (!center.closed && (view === "performers" || view === "flow")) {
         center.timer = setInterval(() => { void this.refresh(root, center); }, 5_000);
         center.timer.unref?.();
       }
+      if (!center.closed && view === "docs") await this.watchDocuments(root, center);
     } catch (error) {
       panel.dispose();
       throw error;
@@ -427,14 +642,16 @@ export class ControlCenterWindows implements vscode.Disposable {
   }
 
   private forwardConductor(root: string, line: import("../../agent-factory/projects/conductor-queue-client").ConductorQueueLine): void {
-    const center = this.centers.get(root);
-    if (!center || center.closed || !center.conductorReady) return;
-    if (line.type === "feed") {
-      // Every chat's state rows; chat transcript rows stay in their chats.
-      const entries = line.entries.filter(entry => entry.kind === "state");
-      if (entries.length) void Promise.resolve(center.panel.webview.postMessage({ type: "conductor.feed", cursor: line.cursor, entries, emittedAt: line.emittedAt })).catch(() => false);
-    } else if (line.type === "role") {
-      void Promise.resolve(center.panel.webview.postMessage({ type: "conductor.state", enabled: true, role: line.role, ...(line.diagnostic ? { error: line.diagnostic } : {}) })).catch(() => false);
+    for (const view of ["performers", "flow"] as const) {
+      const center = this.centers.get(centerKey(root, view));
+      if (!center || center.closed || !center.conductorReady) continue;
+      if (line.type === "feed") {
+        // Every chat's state rows; chat transcript rows stay in their chats.
+        const entries = line.entries.filter(entry => entry.kind === "state");
+        if (entries.length) void Promise.resolve(center.panel.webview.postMessage({ type: "conductor.feed", cursor: line.cursor, entries, emittedAt: line.emittedAt })).catch(() => false);
+      } else if (line.type === "role") {
+        void Promise.resolve(center.panel.webview.postMessage({ type: "conductor.state", enabled: true, role: line.role, ...(line.diagnostic ? { error: line.diagnostic } : {}) })).catch(() => false);
+      }
     }
   }
 
@@ -451,7 +668,7 @@ export class ControlCenterWindows implements vscode.Disposable {
       result = { type: "domain.result", edit: edit.type, error: message, code };
     }
     if (!center.closed) await Promise.resolve(center.panel.webview.postMessage(result)).catch(() => false);
-    const same = this.centers.get(root);
+    const same = this.centers.get(centerKey(root, "performers"));
     if (same && !same.closed) await this.refresh(root, same, true);
   }
 
@@ -486,7 +703,7 @@ export class ControlCenterWindows implements vscode.Disposable {
       await reply({ error: error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string" ? (error as { message: string }).message : String(error), code });
     } finally {
       this.workerActions.delete(key);
-      const same = this.centers.get(root);
+      const same = this.centers.get(centerKey(root, "performers"));
       if (same && !same.closed) await this.refresh(root, same, true);
     }
   }
@@ -542,13 +759,13 @@ export class ControlCenterWindows implements vscode.Disposable {
   }
 
   /** Stores the order the tab sent (already validated) and returns what is now saved, or the kept order with the error. */
-  private saveDisplayOrder(root: string, center: Center, order: readonly string[], kind: "worker" | "domain"): Promise<void> {
-    const key = kind === "worker" ? WORKER_ORDER_KEY : DOMAIN_ORDER_KEY;
-    const type = kind === "worker" ? "worker.order.result" : "domain.order.result";
+  private saveDisplayOrder(root: string, center: Center, order: readonly string[], kind: "worker" | "domain" | "tab"): Promise<void> {
+    const key = kind === "tab" ? TAB_ORDER_KEY : kind === "worker" ? WORKER_ORDER_KEY : DOMAIN_ORDER_KEY;
+    const type = kind === "tab" ? "control.tabs.order.result" : kind === "worker" ? "worker.order.result" : "domain.order.result";
     const write = this.orderWrite.then(async () => {
       let reply: Record<string, unknown>;
       try {
-        if (!this.orderStore) throw new Error(kind === "worker" ? "Worker order storage is unavailable in this runtime" : "Domain order storage is unavailable in this runtime");
+        if (!this.orderStore) throw new Error(`${kind === "tab" ? "Tab" : kind === "worker" ? "Worker" : "Domain"} order storage is unavailable in this runtime`);
         const all = this.orderStore.get<Record<string, unknown>>(key);
         await this.orderStore.update(key, { ...(all && typeof all === "object" && !Array.isArray(all) ? all : {}), [root]: [...order] });
         reply = { type, order: this.displayOrder(root, key) };
@@ -556,7 +773,8 @@ export class ControlCenterWindows implements vscode.Disposable {
         reply = { type, order: this.displayOrder(root, key),
           error: error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string" ? (error as { message: string }).message : String(error) };
       }
-      if (!center.closed) await Promise.resolve(center.panel.webview.postMessage(reply)).catch(() => false);
+      const targets = kind === "tab" ? [...this.centers.values()].filter(target => target.root === root && target.ready && !target.closed) : center.closed ? [] : [center];
+      await Promise.all(targets.map(target => Promise.resolve(target.panel.webview.postMessage(reply)).catch(() => false)));
     });
     this.orderWrite = write.catch(() => undefined);
     return write;
@@ -571,7 +789,8 @@ export class ControlCenterWindows implements vscode.Disposable {
       // Domains are optional display data: a failed read keeps the task list and reports the domain error separately.
       const domains = await this.readDomains(root).then(value => ({ domains: value }), (error: unknown) => ({ domainsError: String(error) }));
       const team = await this.readTeam(root, center, JSON.stringify([entries, domains]));
-      const payload = { type: "project.tasks", entries, ...domains, ...(team ? { team } : {}), ...(this.orderStore ? { workerOrder: this.workerOrder(root), domainOrder: this.domainOrder(root), hiddenWorkers: this.hiddenWorkers(root) } : {}) };
+      const modelAliases = await this.readModelAliases?.().catch(() => undefined);
+      const payload = { type: "project.tasks", entries, ...domains, ...(team ? { team } : {}), ...(modelAliases ? { modelAliases } : {}), ...(this.orderStore ? { workerOrder: this.workerOrder(root), domainOrder: this.domainOrder(root), hiddenWorkers: this.hiddenWorkers(root) } : {}) };
       const serialized = JSON.stringify(payload);
       const force = center.forcePost; center.forcePost = false;
       if (center.closed) return;
@@ -596,7 +815,7 @@ export class ControlCenterWindows implements vscode.Disposable {
     const known = center.team;
     if (known && !center.forcePost && known.basis === basis && Date.now() - known.readAt < TEAM_ROSTER_MAX_AGE_MS) {
       if (!this.team.live) return known.roster;
-      const roster = await this.team.live(root, known.roster).catch(() => known.roster);
+      const roster = await this.team.live(root, known.roster).catch((error: unknown): TeamRoster => center.view === "flow" ? { status: "error", error: String(error) } : known.roster);
       center.team = { ...known, roster };
       return roster;
     }
@@ -613,14 +832,23 @@ export class ControlCenterWindows implements vscode.Disposable {
     if (!center.closed) await Promise.resolve(center.panel.webview.postMessage({ type: "team.history", requestId, history })).catch(() => false);
   }
 
-  private async openTeamRun(root: string, agentId: string, runId: string, document: "request" | "result" | "receipt"): Promise<void> {
+  private async runResult(root: string, center: Center, agentId: string, runId: string): Promise<void> {
+    const reply = this.team?.runResult ? await this.team.runResult(root, agentId, runId).then(text => ({ text }), (error: unknown) => ({ error: String(error) }))
+      : { error: "Result reader unavailable" };
+    if (!center.closed) await Promise.resolve(center.panel.webview.postMessage({ type: "team.run.result", agentId, runId, ...reply })).catch(() => false);
+  }
+
+  private async openTeamRun(root: string, agentId: string, runId: string, document: "request" | "result" | "receipt", raw = false): Promise<void> {
     const path = this.team ? await this.team.runDocument(root, agentId, runId, document) : undefined;
-    if (!path) throw new Error(localize("maestro.teamDocumentMissing", document, runId));
-    if (document === "request" && this.team?.requestView) {
+    // Each open is logged with what it showed, so an agent can confirm the action from the diagnostics file.
+    if (!path) { log.warn("run.document.missing", { agentId, runId, document }); throw new Error(localize("maestro.teamDocumentMissing", document, runId)); }
+    if (document === "request" && !raw && this.team?.requestView) {
       await this.showRequest(root, await this.team.requestView(root, agentId, runId));
+      log.info("run.document.opened", { agentId, runId, document, as: "request-view" });
       return;
     }
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(path)), { preview: true });
+    log.info("run.document.opened", { agentId, runId, document, as: "editor", path });
   }
 
   private async notice(center: Center, error: unknown): Promise<void> {
@@ -629,7 +857,31 @@ export class ControlCenterWindows implements vscode.Disposable {
 
   /** The conductor queue setting changed: every open tab shows or hides its section accordingly. */
   public conductorChanged(): void {
-    for (const [root, center] of this.centers) void this.conductorSync(root, center);
+    for (const center of this.centers.values()) if (center.view === "performers" || center.view === "flow") void this.conductorSync(center.root, center);
+  }
+
+  /**
+   * The chat test bridge's capture target for one screen of a project. A screen that is not open opens without taking
+   * focus and is closed by `close` afterwards, so the Human's layout stays as it was. Resolves once the screen is ready
+   * and, for the performers and conductor screens, has shown its records.
+   */
+  public async debugTarget(root: string, view: string): Promise<{ readonly id: string; readonly opened: boolean; close(): void } | undefined> {
+    if (!(CONTROL_CENTER_VIEWS as readonly string[]).includes(view)) return undefined;
+    const screen = view as ControlCenterView, key = centerKey(root, screen);
+    const before = this.centers.get(key);
+    const opened = (!before || before.closed) && this.restoredTabs(root, screen).length === 0;
+    await this.open(root, undefined, screen, true);
+    const center = this.centers.get(key);
+    if (!center || center.closed) return undefined;
+    for (let waited = 0; waited < 20_000 && !(center.ready && (!["performers", "flow"].includes(screen) || center.lastPosted !== undefined)); waited += 200) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    return { id: debugTargetId(root, screen), opened, close: () => { if (opened && !center.closed) center.panel.dispose(); } };
+  }
+
+  public async debugPost(id: string, message: unknown): Promise<boolean> {
+    const center = [...this.centers.values()].find(candidate => !candidate.closed && debugTargetId(candidate.root, candidate.view) === id);
+    return center ? Promise.resolve(center.panel.webview.postMessage(message)).catch(() => false) : false;
   }
 
   public dispose(): void {

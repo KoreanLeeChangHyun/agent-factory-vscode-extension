@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,8 +24,9 @@ async function checkGeneralPreferences(page) {
   assert.equal(await page.locator('#general-settings-status').textContent(), 'Save failed');
   await emit({ type: 'general.updated', settings });
   assert.equal(await page.locator('#general-settings-status').isVisible(), false);
-  assert.match(await page.locator('#docs-audit-description').textContent(), /읽기 전용/);
-  const artifact = process.env.AF_RENDERING_ARTIFACT_DIR || path.resolve(__dirname, '../../../docs/artifact/evidence/general-settings');
+  assert.equal(await page.locator('#docs-audit-description').count(), 0, 'The documents check has no description line');
+  assert.deepEqual(await page.locator('#settings-panel-general .general-section-title').allTextContents(), ['화면', '실행', '알림']);
+  const artifact = artifactDirectory('general-settings', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(artifact, { recursive: true });
   for (const size of [{ width: 595, height: 637 }, { width: 360, height: 640 }, { width: 721, height: 402 }]) {
     await page.setViewportSize(size);
@@ -42,7 +44,25 @@ async function checkGeneralPreferences(page) {
     await page.locator('#status-settings').screenshot({ path: path.join(artifact, `general-${size.width}x${size.height}.png`) });
   }
   await page.locator('#ui-language').selectOption('en');
-  assert.equal(await page.locator('.general-notifications legend').textContent(), 'Notifications');
+  assert.equal(await page.locator('#general-notifications-title').textContent(), 'Notifications');
+  const boxes = await page.locator('.general-notify-row').evaluateAll(nodes => nodes.map(node => { const box = node.getBoundingClientRect(), input = node.querySelector('.general-switch').getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, switch: input.left }; }));
+  const select = await page.locator('#ui-language').boundingBox();
+  const language = await page.locator('label[for="ui-language"] > span').boundingBox();
+  assert.equal(boxes.length, 5);
+  assert.ok(boxes.slice(0, 3).every(box => Math.abs(box.top - boxes[0].top) < 1) && boxes.slice(3).every(box => Math.abs(box.top - boxes[3].top) < 1), 'Notifications fill three columns: events, then delivery options');
+  assert.ok([0, 3].every(index => Math.abs(boxes[index].switch - language.x) < 1) && [1, 4].every(index => Math.abs(boxes[index].switch - select.x) < 1), 'Columns 1 and 2 start at the label edge and the select edge');
+  assert.ok(Math.abs(boxes[2].right - (select.x + select.width)) < 1, 'Column 3 ends at the select edge');
+  const titles = await page.locator('#settings-panel-general .general-section-title').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().left));
+  assert.ok(titles.every(left => Math.abs(left - language.x) < 1), 'Group headers share the left edge');
+  // Every group keeps one vertical rhythm: header → first row and row → row use the same spacing as the selects.
+  const pitch = await page.locator('#ui-language, #general-color-theme').evaluateAll(nodes => nodes[1].getBoundingClientRect().top - nodes[0].getBoundingClientRect().top);
+  const rows = await page.locator('.general-notify-row').evaluateAll(nodes => [nodes[0], nodes[3]].map(node => node.getBoundingClientRect().top));
+  assert.ok(rows.slice(1).every((top, index) => Math.abs(top - rows[index] - pitch) < 1), 'Notification rows use the select row pitch');
+  const gaps = await page.locator('#settings-panel-general .general-section-title').evaluateAll(nodes => nodes.map(node => {
+    const next = node.nextElementSibling; const first = next.matches('.general-notify-columns') ? next.querySelector('.general-notify-row') : next;
+    return Math.round(first.getBoundingClientRect().top - node.getBoundingClientRect().bottom);
+  }));
+  assert.equal(new Set(gaps).size, 1, 'Every header sits the same distance above its first row');
   await page.reload();
   await emit({ type: 'host.initialize', panelId: 'general-restored', role: 'main', runtimeAvailable: false, generalSettings: { ...settings, startup: 'new', notifyFailed: false } });
   await page.locator('#status-settings-button').click();

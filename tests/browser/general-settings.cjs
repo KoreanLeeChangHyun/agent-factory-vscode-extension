@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 
 async function checkGeneralSettings(page) {
@@ -67,27 +68,56 @@ async function checkGeneralSettings(page) {
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.deepEqual(await page.locator('#provider-settings .provider-name').allTextContents(), ['Codex', 'Claude Code', 'Antigravity']);
   assert.deepEqual(await page.locator('#provider-settings .provider-row:visible .provider-name').allTextContents(), ['Codex', 'Claude Code']);
-  assert.deepEqual(await page.locator('#provider-settings .provider-state').allTextContents(), ['Detected · Auto', 'Detected · Manual']);
+  assert.deepEqual(await page.locator('#provider-settings .provider-state').allTextContents(), ['Manual path'], 'Only a manual override is marked');
   assert.equal(await page.locator('[data-provider-control="codex:input"]').inputValue(), '/home/user/.local/bin/codex');
-  assert.equal(await page.locator('[data-provider-control="codex:clear"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('[data-provider-control="codex:clear"]').count(), 0, 'Auto is offered only to leave a manual path');
+  assert.equal(await page.locator('[data-provider-control="claude:clear"]').count(), 1);
   assert.equal(await page.locator('#provider-settings .provider-row:visible .provider-error').count(), 1);
   assert.doesNotMatch(await page.locator('#provider-settings .provider-row:visible').allTextContents().then(texts => texts.join('\n')), /saved path cannot be executed|stale\/codex/);
   assert.equal(await page.locator('[data-provider-control="claude:input"]').inputValue(), '/opt/claude/bin/claude');
-  assert.deepEqual(await page.locator('#provider-settings .provider-version').allTextContents(), ['CLI 0.159.2 · Plugin 1.0.21', 'CLI 2.1.285 · Plugin 1.0.20']);
-  assert.deepEqual(await page.locator('#provider-settings .provider-update-state').allTextContents(), ['Up to date', 'Update required']);
+  assert.equal(await page.locator('#provider-settings .provider-version').count(), 0, 'Installed versions sit in the version selects');
+  assert.deepEqual(await page.locator('#provider-settings .provider-update-state').allTextContents(), ['Update required'], 'Only an outdated plugin is mentioned');
+  assert.equal(await page.locator('#provider-settings .provider-update-state').getAttribute('title'), 'Plugin 1.0.20');
+  // Missing pieces: with a CLI detected only the Python the plugin runs on is required; a missing CLI installs from its own row.
+  assert.equal(await page.locator('#provider-settings .provider-setup').count(), 0, 'Nothing is offered before the host checks');
+  await page.evaluate(() => { window.postMessage({ type: 'providers.setup.state', python: false, running: false, installable: ['codex', 'claude', 'antigravity', 'python'] }, '*'); return new Promise(requestAnimationFrame); });
+  assert.equal(await page.locator('#provider-settings .provider-setup-text').textContent(), 'Not installed: Python');
+  await page.locator('[data-provider-control="setup-all"]').click();
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'providers.setup', targets: ['python'] });
+  assert.equal(await page.locator('[data-provider-control="antigravity:setup"]').count(), 1);
+  assert.equal(await page.locator('[data-provider-control="codex:setup"]').count(), 0);
+  // A setup error can go to the AI once a runtime can answer; the request names the provider, path and error.
+  assert.equal(await page.locator('[data-provider-control="claude:repair"]').count(), 0, 'Without a runtime no AI can fix it');
+  await page.evaluate(() => { window.postMessage({ type: 'runtime.updated', runtimeAvailable: true, capabilities: { submit: { model: true }, send: { model: true } } }, '*'); window.postMessage({ type: 'providers.setup.state', python: false, running: false, installable: ['codex', 'claude', 'antigravity', 'python'] }, '*'); return new Promise(requestAnimationFrame); });
+  await page.locator('#provider-settings .provider-row:visible [data-provider-control="claude:repair"]').click();
+  const repair = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
+  assert.match(repair.text, /Claude Code[\s\S]*\/opt\/claude\/bin\/claude[\s\S]*marketplace offline/);
+  assert.equal(await page.locator('#status-settings').isHidden(), true, 'The chat shows the repair request');
+  await page.evaluate(() => { window.postMessage({ type: 'runtime.updated', runtimeAvailable: false }, '*'); });
+  await page.locator('#status-settings-button').click();
+  await page.locator('#settings-tab-providers').click();
+  await page.evaluate(() => { window.postMessage({ type: 'providers.catalog', catalog: {
+    factory: ['1.0.21', '1.0.20'], cli: { codex: ['0.159.2', '0.159.1'], claude: ['2.1.285', '2.1.284'] }, errors: {}
+  } }, '*'); return new Promise(requestAnimationFrame); });
+  await page.evaluate(() => { window.postMessage({ type: 'providers.setup.state', python: true, running: true, installable: ['codex', 'claude', 'antigravity', 'python'] }, '*'); return new Promise(requestAnimationFrame); });
+  assert.equal(await page.locator('#provider-settings .provider-setup').count(), 0);
+  assert.equal(await page.locator('[data-provider-control="antigravity:setup"]').isDisabled(), true, 'One installer terminal at a time');
+  await page.evaluate(() => { window.postMessage({ type: 'providers.setup.state', python: true, running: false, installable: ['codex', 'claude', 'antigravity', 'python'] }, '*'); return new Promise(requestAnimationFrame); });
   assert.match(await page.locator('#provider-settings .provider-error').allTextContents().then(texts => texts.join('\n')), /marketplace offline[\s\S]*saved path cannot be executed|saved path cannot be executed[\s\S]*marketplace offline/);
   assert.equal(await page.locator('[data-provider-control="antigravity:input"]').inputValue(), '/missing/agy');
   assert.equal(await page.locator('#provider-settings .provider-error').allTextContents().then(texts => texts.join('\n')).then(text => text.includes('/missing/agy')), false);
   assert.equal(await page.locator('#provider-settings [data-provider-control="update-mode"]').count(), 0);
   assert.equal(await page.locator('#provider-settings [data-provider-control="detect"]').count(), 0);
-  assert.equal(await page.locator('#provider-settings [data-provider-control="update-now"]').count(), 1);
-  await page.locator('[data-provider-control="update-now"]').click();
+  assert.equal(await page.locator('#provider-settings [data-provider-control="update-now"]').count(), 0, 'Every card reports its state, so the update sits in the card');
+  assert.equal(await page.locator('[data-provider-control="codex:update"]').count(), 0);
+  await page.locator('[data-provider-control="claude:update"]').click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'providers.update' });
   assert.equal(await page.locator('.provider-version-install').count(), 0);
   const factoryInput = page.locator('[data-provider-control="factory-install-version-select"]');
   const factoryInstall = page.locator('[data-provider-control="factory-install-version"]');
   assert.equal(await factoryInput.getAttribute('aria-label'), 'Agent Factory plugin version for all detected providers');
   assert.deepEqual(await factoryInput.locator('option').evaluateAll(options => options.map(option => option.value)), ['', '1.0.21', '1.0.20']);
+  assert.equal(await factoryInput.inputValue(), '', 'Providers on different plugin versions have no single installed version');
   await factoryInput.selectOption('1.0.20');
   await factoryInstall.click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'providers.update', version: '1.0.20' });
@@ -96,6 +126,10 @@ async function checkGeneralSettings(page) {
   const versionInstall = page.locator('[data-provider-control="codex:install-version"]');
   const claudeVersionInput = page.locator('[data-provider-control="claude:install-version-select"]');
   assert.equal(await versionInput.getAttribute('aria-label'), 'Codex CLI version');
+  assert.equal(await versionInput.inputValue(), '0.159.2', 'The installed CLI version is the selected value');
+  assert.deepEqual(await versionInput.locator('option').allTextContents(), ['0.159.2 (installed)', '0.159.1']);
+  assert.equal(await versionInstall.isHidden(), true, 'Install appears once another version is chosen');
+  await versionInput.selectOption('0.159.1');
   const controlStyles = await page.evaluate(() => {
     const style = selector => {
       const element = document.querySelector(selector);
@@ -118,10 +152,8 @@ async function checkGeneralSettings(page) {
     assert.equal(controlStyles[key].height, controlStyles.language.height);
     assert.equal(controlStyles[key].radius, controlStyles.language.radius);
   }
-  assert.equal(await versionInstall.isDisabled(), true);
-  await versionInput.selectOption('0.159.1');
   assert.equal(await versionInstall.isDisabled(), false);
-  assert.equal(await claudeVersionInput.inputValue(), '');
+  assert.equal(await claudeVersionInput.inputValue(), '2.1.285');
   await versionInstall.click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'providers.cli.install', provider: 'codex', version: '0.159.1' });
   await claudeVersionInput.selectOption('2.1.284');
@@ -141,7 +173,8 @@ async function checkGeneralSettings(page) {
   } });
   assert.deepEqual(await authTexts(), ['Signed in · API key', 'Sign-in required']);
   assert.deepEqual(await page.locator('#provider-settings .provider-row:visible .provider-auth-state').evaluateAll(items => items.map(item => item.dataset.authState)), ['signed-in', 'signed-out']);
-  assert.equal(await page.locator('[data-provider-control="codex:login"]').getAttribute('aria-label'), 'Sign in to Codex in the terminal');
+  assert.equal(await page.locator('[data-provider-control="codex:login"]').count(), 1, 'Sign-in stays available for a signed-in CLI');
+  assert.equal(await page.locator('[data-provider-control="claude:login"]').getAttribute('aria-label'), 'Sign in to Claude Code in the terminal');
   // A result for another executable (path changed after the check) is never shown as this CLI's state.
   await postAuth({ checking: false, signingIn: [], auth: {
     codex: { state: 'signed-in', method: 'account', path: '/old/codex' },
@@ -200,19 +233,22 @@ async function checkGeneralSettings(page) {
     await page.locator('#settings-tab-providers').click();
     assert.equal(await page.locator('#settings-panel-providers').evaluate(e => e.scrollWidth > e.clientWidth), false);
     const factoryBox = await factoryInput.boundingBox();
-    const factoryInstallBox = await factoryInstall.boundingBox();
-    const updateBox = await page.locator('[data-provider-control="update-now"]').boundingBox();
-    assert.ok(factoryBox && factoryInstallBox && updateBox);
-    assert.ok(Math.abs(factoryBox.y - factoryInstallBox.y) < 2 && Math.abs(factoryBox.y - updateBox.y) < 2);
-    assert.ok(factoryBox.x + factoryBox.width <= factoryInstallBox.x && factoryInstallBox.x + factoryInstallBox.width <= updateBox.x);
-    const pathBox = await page.locator('[data-provider-control="codex:input"]').boundingBox();
-    const pickBox = await page.locator('[data-provider-control="codex:pick"]').boundingBox();
-    const autoBox = await page.locator('[data-provider-control="codex:clear"]').boundingBox();
+    const titleBox = await page.locator('#provider-settings .provider-factory-title').boundingBox();
+    // The plugin row names what it changes; without a chosen version it offers no install.
+    assert.ok(titleBox && factoryBox && titleBox.x + titleBox.width <= factoryBox.x);
+    assert.ok(Math.abs((titleBox.y + titleBox.height / 2) - (factoryBox.y + factoryBox.height / 2)) < 3);
+    assert.equal(await factoryInstall.isHidden(), true);
+    // A card that needs an update carries the action on its version line.
+    assert.equal(await page.locator('[data-provider-control="claude:update"]').evaluate(e => e.parentElement.querySelector('.provider-update-state[data-current="false"]') !== null), true);
+    const pathBox = await page.locator('[data-provider-control="claude:input"]').boundingBox();
+    const pickBox = await page.locator('[data-provider-control="claude:pick"]').boundingBox();
+    const autoBox = await page.locator('[data-provider-control="claude:clear"]').boundingBox();
     assert.ok(pathBox && pickBox && autoBox);
-    assert.ok(Math.abs(pathBox.y - pickBox.y) < 2 && Math.abs(pathBox.y - autoBox.y) < 2);
-    // Sign-in runs the executable in this row; its state stays on the name line, apart from detection.
-    const loginBox = await page.locator('[data-provider-control="codex:login"]').boundingBox();
-    assert.ok(loginBox && Math.abs(loginBox.y - pathBox.y) < 2 && autoBox.x + autoBox.width <= loginBox.x);
+    assert.ok(Math.abs(pathBox.y - pickBox.y) < 2 && Math.abs(pathBox.y - autoBox.y) < 2 && pickBox.x + pickBox.width <= autoBox.x);
+    // Sign-in stays on every detected row, beside its executable, even when signed in.
+    assert.equal(await page.locator('#provider-settings [data-provider-control$=":login"]:visible').count(), 2);
+    const loginBox = await page.locator('[data-provider-control="claude:login"]').boundingBox();
+    assert.ok(loginBox && Math.abs(pathBox.y - loginBox.y) < 2 && autoBox.x + autoBox.width <= loginBox.x);
     const nameBox = await page.locator('#provider-settings .provider-row:visible .provider-name').first().boundingBox();
     const refreshBox = await page.locator('[data-provider-control="codex:auth-refresh"]').boundingBox();
     assert.ok(refreshBox && Math.abs((refreshBox.y + refreshBox.height / 2) - (nameBox.y + nameBox.height / 2)) < 3);
@@ -222,9 +258,9 @@ async function checkGeneralSettings(page) {
   await page.evaluate(global => window.postMessage({type:'agent.defaults',settings:{global,project:{},projectAvailable:true}},'*'),global);
   await page.locator('#settings-tab-agents').click();
   assert.deepEqual(await page.locator('#global-agent-settings .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)),
-    ['main', 'work', 'workLight', 'explore', 'scribe', 'verification']);
+    ['main', 'router', 'editor', 'resolver', 'work', 'workLight', 'explore', 'scribe', 'verification']);
   const fs=require('node:fs'),path=require('node:path');
-  const artifactDir=process.env.AF_RENDERING_ARTIFACT_DIR||path.resolve(__dirname,'../../../docs/artifact/evidence/model-settings-copy-20261004');
+  const artifactDir=artifactDirectory('model-settings-copy-20261004', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir,{recursive:true});
   for(const size of [{width:465,height:556},{width:721,height:402}]) {
     await page.setViewportSize(size);

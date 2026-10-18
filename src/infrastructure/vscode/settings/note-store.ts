@@ -1,7 +1,21 @@
+export interface NoteAttachment {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly mediaType: string;
+}
+export function validNoteAttachment(value: unknown): value is NoteAttachment {
+  if (!value || typeof value !== "object") return false;
+  const item = value as NoteAttachment;
+  return typeof item.id === "string" && /^[a-f0-9-]{36}$/.test(item.id)
+    && typeof item.name === "string" && Boolean(item.name) && !/[\/\\\x00-\x1f]/.test(item.name) && item.name !== "." && item.name !== ".."
+    && Number.isSafeInteger(item.size) && item.size >= 0 && typeof item.mediaType === "string";
+}
 export interface Note {
   readonly id: string;
   readonly title: string;
   readonly body: string;
+  readonly attachments?: readonly NoteAttachment[];
   readonly folder?: string;
   readonly revision: number;
   readonly updatedAt: string;
@@ -19,6 +33,7 @@ export function validNoteFolder(folder: unknown): folder is string {
 const PREFIX = "agentFactory.notes.v1.";
 const FOLDERS = "agentFactory.noteFolders.v1";
 const FOLDER_MOVE = "agentFactory.noteFolderMove.v1";
+const ATTACHMENT_HISTORY = "agentFactory.noteAttachmentHistory.v1";
 interface FolderMoveBackup { readonly notes: Note[]; readonly folders: string[] }
 /** Notes are user UI data, independent of Agent sessions and conversation resets. */
 export class NoteStore {
@@ -101,15 +116,42 @@ export class NoteStore {
     });
   }
   public save(scope: NoteScope, input: Omit<Note, "updatedAt">): Promise<Note> {
+    return this.enqueue(scope, storage => this.saveInStorage(storage, input));
+  }
+  /** Only the host's file picker can introduce new attachment identities. */
+  public attach(scope: NoteScope, id: string, revision: number, attachments: readonly NoteAttachment[]): Promise<Note> {
     return this.enqueue(scope, async storage => {
-      if (!validNoteFolder(input.folder ?? "")) throw new Error("Invalid folder name");
-      if (input.folder && !(storage.get<string[]>(FOLDERS) ?? []).includes(input.folder)) throw new Error("Folder does not exist");
-      const previous = storage.get<Note>(PREFIX + input.id);
-      if ((previous?.revision ?? 0) !== input.revision) throw new Error("This note changed in another chat. Save a copy to keep your edits.");
-      const note = { ...input, revision: input.revision + 1, updatedAt: new Date().toISOString() };
-      await storage.update(PREFIX + note.id, note);
-      return note;
+      const previous = storage.get<Note>(PREFIX + id);
+      if (!previous || previous.revision !== revision) throw new Error("This note changed in another chat. Reopen it before attaching files.");
+      if (!attachments.every(validNoteAttachment)) throw new Error("Invalid note attachment");
+      return this.saveInStorage(storage, { ...previous, attachments: [...(previous.attachments ?? []), ...attachments] }, true);
     });
+  }
+  private async saveInStorage(storage: Storage, input: Omit<Note, "updatedAt">, trustedAttachments = false): Promise<Note> {
+    if (!validNoteFolder(input.folder ?? "")) throw new Error("Invalid folder name");
+    if (input.folder && !(storage.get<string[]>(FOLDERS) ?? []).includes(input.folder)) throw new Error("Folder does not exist");
+    const previous = storage.get<Note>(PREFIX + input.id);
+    if ((previous?.revision ?? 0) !== input.revision) throw new Error("This note changed in another chat. Save a copy to keep your edits.");
+    let attachments = input.attachments ?? previous?.attachments;
+    const history = storage.get<NoteAttachment[]>(ATTACHMENT_HISTORY) ?? [];
+    if (attachments && !trustedAttachments) {
+      // Save-copy may share immutable files from another note in the same scope.
+      // Never accept a client-supplied path, filename or identity as file authority.
+      const known = new Map([...history, ...storage.keys().filter(key => key.startsWith(PREFIX))
+        .flatMap(key => storage.get<Note>(key)?.attachments ?? [])].map(item => [item.id, item]));
+      attachments = attachments.map(item => {
+        const stored = known.get(item.id);
+        if (!stored) throw new Error("Unknown note attachment");
+        return stored;
+      });
+    }
+    // Another editor may still need Save a copy after an attachment was detached.
+    // Retain its trusted identity before removing the note's reference.
+    const removed = previous?.attachments?.filter(item => !attachments?.some(current => current.id === item.id)) ?? [];
+    if (removed.length) await storage.update(ATTACHMENT_HISTORY, [...new Map([...history, ...removed].map(item => [item.id, item])).values()]);
+    const note: Note = { ...input, ...(attachments ? { attachments } : {}), revision: input.revision + 1, updatedAt: new Date().toISOString() };
+    await storage.update(PREFIX + note.id, note);
+    return note;
   }
   private async recoverFolderMove(storage: Storage): Promise<void> {
     const backup = storage.get<FolderMoveBackup>(FOLDER_MOVE);

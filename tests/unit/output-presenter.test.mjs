@@ -9,45 +9,60 @@ const source = await readFile(new URL('../../static/js/chat/output-presenter.js'
 const plain = value => JSON.parse(JSON.stringify(value));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-test('semantic output integrates source meanings and rejects stale asynchronous summaries', async () => {
+test('output snapshots keep the captured session mode through streaming, completion and replay', () => {
+  const snapshots = [];
+  const output = new ChatOutputPresenter(value => snapshots.push(value));
+  output.start('main', 'direct', 'Tool test', ['m-direct'], { taskMode: 'direct' });
+  output.delta('direct', 'answer', 'Result');
+  output.finish('direct', 'completed', 'Result');
+  output.replay();
+  assert.ok(snapshots.every(item => item.runs[0].taskMode === 'direct'));
+  output.start('main', 'conductor', 'Delegated work', ['m-conductor'], { taskMode: 'orchestrate' });
+  assert.equal(snapshots.at(-1).runs[0].taskMode, 'orchestrate');
+});
+
+test('the editor reads a related earlier answer only once it has finished, cites only its own output and drops stale edits', async () => {
+  // Human decision 2026-10-18 (message 08676610): one queue; the editor takes finished answers one at a time.
   const snapshots = [], pending = [];
   const output = new ChatOutputPresenter(value => snapshots.push(value), (prompt, schema, execution, signal) =>
     new Promise(resolve => pending.push({ prompt, schema, execution, signal, resolve })));
-  output.start('main', 'a', 'Storage findings', [], { model: 'chosen-model', fast: false });
+  const latest = id => snapshots.filter(item => item.id === id).at(-1);
+  output.start('main', 'a', 'Storage findings', ['ma'], { model: 'chosen-model', fast: false });
   output.relate('mb', ['output-a']);
-  output.start('main-c1', 'b', 'Related latency findings', ['mb']);
+  output.start('main-c1', 'b', 'Related latency findings', ['mb'], { model: 'chosen-model', fast: false });
+  output.finish('b', 'completed', 'Latency follows storage.');
+  assert.equal(pending.length, 0, 'the editor never reads an answer that is still running');
+  assert.deepEqual(plain(latest('output-b').editor), { status: 'waiting' });
   output.finish('a', 'completed', 'The queue waits on storage.');
   assert.equal(pending.length, 1);
   assert.equal(pending[0].execution.model, 'chosen-model');
-  assert.match(pending[0].prompt, /The queue waits on storage/);
-  assert.match(pending[0].prompt, /"status":"running"/);
-  output.finish('b', 'failed', 'Storage timing could not be measured.');
-  assert.equal(pending.length, 2);
+  assert.match(pending[0].prompt, /Earlier answers \(context only\).*The queue waits on storage/s);
+  assert.deepEqual(plain(pending[0].schema.properties.sources.items.enum), ['b'], 'only this output is numbered and cited');
+  assert.equal(latest('output-a').synthesis, undefined, 'the earlier answer is never edited or moved');
+  assert.deepEqual(plain(latest('output-a').runs.map(run => run.runId)), ['a']);
+  output.finish('b', 'completed', 'Contradictory source replay');
+  assert.equal(pending.length, 2, 'a changed answer is edited again');
   assert.equal(pending[0].signal.aborted, true);
-  pending[0].resolve({ reply: 'Stale answer', sources: ['a', 'b'] });
+  pending[0].resolve({ reply: 'Stale answer', sources: ['b'] });
   await tick();
-  assert.notEqual(snapshots.at(-1).synthesis?.status, 'ready');
-  pending[1].resolve({ reply: 'The queue depends on storage [1]; timing is still unconfirmed because measurement failed [2].', sources: ['a', 'b'] });
+  assert.notEqual(latest('output-b').synthesis?.status, 'ready');
+  pending[1].resolve({ reply: 'Latency follows storage [1].', sources: ['b'] });
   await tick();
-  assert.equal(snapshots.at(-1).synthesis.status, 'ready');
-  assert.match(snapshots.at(-1).synthesis.text, /timing is still unconfirmed/);
-  assert.deepEqual(snapshots.at(-1).runs.map(run => run.status), ['completed', 'failed']);
-  output.finish('a', 'completed', 'Contradictory source replay');
-  assert.equal(snapshots.at(-1).synthesis.status, 'pending');
-  assert.match(pending.at(-1).prompt, /Contradictory source replay/);
+  assert.equal(latest('output-b').synthesis.status, 'ready');
+  assert.match(latest('output-b').synthesis.text, /Latency follows storage/);
   output.clear();
-  assert.equal(pending.at(-1).signal.aborted, true);
 });
 
 test('summary inference failure or omitted evidence preserves originals and never changes decision state', async () => {
   const snapshots = [];
-  const output = new ChatOutputPresenter(value => snapshots.push(value), async () => ({ reply: 'Everything done', sources: ['a'] }));
-  output.start('main', 'a', 'A'); output.relate('mb', ['output-a']); output.start('lane', 'b', 'B', ['mb']);
+  const output = new ChatOutputPresenter(value => snapshots.push(value), async () => ({ reply: 'Everything done', sources: [] }));
+  output.start('main', 'a', 'A', ['ma']); output.relate('mb', ['output-a']); output.start('lane', 'b', 'B', ['mb']);
   output.finish('a', 'completed', 'Actual A'); output.finish('b', 'needs-human-decision', 'Choose B');
   await tick();
-  const latest = snapshots.at(-1);
-  assert.equal(latest.synthesis.status, 'failed');
-  assert.deepEqual(latest.runs.map(run => [run.status, run.text]), [['completed', 'Actual A'], ['needs-human-decision', 'Choose B']]);
+  const latest = id => snapshots.filter(item => item.id === id).at(-1);
+  assert.equal(latest('output-b').synthesis.status, 'failed');
+  assert.deepEqual(plain(latest('output-b').runs.map(run => [run.status, run.text])), [['needs-human-decision', 'Choose B']]);
+  assert.deepEqual(plain(latest('output-a').runs.map(run => [run.status, run.text])), [['completed', 'Actual A']]);
 });
 
 function fixture(timeline = []) {
@@ -78,20 +93,20 @@ test('merged cached outputs keep host citation order and refreshed request metad
   assert.deepEqual(plain(state.timeline[0].presentation.runs.map(item => item.runId)), ['b', 'a']);
 });
 
-test('out of order sessions share one output with request identities, unfinished work and original responses', () => {
+test('related answers keep their own blocks in any finishing order, with request identities and unfinished work', () => {
   const { state, output } = fixture();
   output.start('main', 'a', 'Fix A', ['message-a']);
   output.relate('message-b', ['output-a']);
   output.start('main-c1', 'b', 'Explain B', ['message-b']);
   output.finish('b', 'completed', 'B answer');
-  assert.equal(state.timeline.length, 1);
-  assert.deepEqual(plain(state.timeline[0].presentation.runs.map(run => [run.runId, run.status, run.text])), [['a', 'running', ''], ['b', 'completed', 'B answer']]);
+  assert.deepEqual(plain(state.timeline.map(item => [item.id, item.presentation.runs.map(run => [run.runId, run.status, run.text])])),
+    [['output-a', [['a', 'running', '']]], ['output-b', [['b', 'completed', 'B answer']]]]);
   output.finish('a', 'failed', 'A could not finish');
-  assert.equal(state.timeline.length, 1);
-  assert.deepEqual(plain(state.timeline[0].presentation.runs.map(run => run.status)), ['failed', 'completed']);
+  assert.equal(state.timeline.length, 2);
+  assert.equal(state.timeline[0].presentation.runs[0].status, 'failed');
   assert.equal(state.timeline[0].presentation.runs[0].messageIds[0], 'message-a');
   output.start('main', 'c', 'Independent next request');
-  assert.equal(state.timeline.length, 2, 'finished batches are not conflated with later conversations');
+  assert.equal(state.timeline.length, 3);
 });
 
 test('duplicate replay is idempotent, conflicting terminal evidence is retained, and drafts cannot overwrite final', () => {
@@ -116,18 +131,17 @@ test('duplicate replay is idempotent, conflicting terminal evidence is retained,
   assert.equal(state.timeline[0].presentation.runs[0].text, 'original');
 });
 
-test('restore merges reattached sessions without losing finished peers or granting a pending decision', () => {
+test('restore keeps each reattached output without losing a finished peer or granting a pending decision', () => {
   const first = fixture();
-  first.output.start('main', 'a', 'A');
+  first.output.start('main', 'a', 'A', ['ma']);
   first.output.relate('mb', ['output-a']); first.output.start('lane', 'b', 'B', ['mb']);
   first.output.finish('b', 'needs-human-decision', 'Choose a target');
   const resumed = fixture(JSON.parse(JSON.stringify(first.state.timeline)));
-  resumed.output.start('main', 'a');
+  resumed.output.start('main', 'a', 'A', ['ma']);
   resumed.output.finish('a', 'completed', 'A answer');
-  assert.equal(resumed.state.timeline.length, 1);
-  assert.deepEqual(plain(resumed.state.timeline[0].presentation.runs.map(run => run.status)), ['completed', 'needs-human-decision']);
-  assert.equal(resumed.state.timeline[0].presentation.runs[0].request, 'A');
-  assert.equal(resumed.state.timeline[0].presentation.runs[1].text, 'Choose a target');
+  assert.deepEqual(plain(resumed.state.timeline.map(item => item.id)), ['output-a', 'output-b']);
+  assert.deepEqual(plain(resumed.state.timeline[0].presentation.runs.map(run => [run.request, run.status])), [['A', 'completed']]);
+  assert.deepEqual(plain(resumed.state.timeline[1].presentation.runs.map(run => [run.status, run.text])), [['needs-human-decision', 'Choose a target']]);
 });
 
 test('observation errors are unknown, cancellation is terminal, and clearing starts a new presentation', () => {
@@ -159,21 +173,45 @@ test('editor observation distinguishes no call, waiting, invoked model, completi
   const snapshots = [], pending = [];
   const output = new ChatOutputPresenter(value => snapshots.push(value), (prompt, schema) =>
     new Promise((resolve, reject) => pending.push({ resolve, reject, sources: schema.properties.sources.items.enum })));
-  output.start('main', 'a', 'A', ['ma'], { model: 'gpt-main', agentModels: { editor: { model: 'gpt-editor' } } });
-  assert.deepEqual(snapshots.at(-1).editor, { status: 'skipped', reason: 'single-source' });
-  output.relate('mb', ['output-a']); output.start('lane', 'b', 'B', ['mb']);
-  assert.deepEqual(snapshots.at(-1).editor, { status: 'waiting' });
+  const latest = id => snapshots.filter(item => item.id === id).at(-1);
+  const execution = { model: 'gpt-main', agentModels: { editor: { model: 'gpt-editor' } } };
+  output.start('main', 'a', 'A', ['ma'], execution);
+  assert.deepEqual(plain(latest('output-a').editor), { status: 'skipped', reason: 'single-source' });
+  output.relate('mb', ['output-a']); output.start('lane', 'b', 'B', ['mb'], execution);
+  assert.deepEqual(plain(latest('output-b').editor), { status: 'waiting' });
   output.finish('a', 'completed', 'A result');
-  assert.deepEqual(snapshots.at(-1).editor, { status: 'running', model: 'gpt-editor' });
-  pending[0].resolve({ reply: 'A done, B pending', sources: pending[0].sources });
+  assert.deepEqual(plain(latest('output-b').editor), { status: 'waiting' }, 'B is still running');
+  output.finish('b', 'completed', 'B result');
+  assert.deepEqual(plain(latest('output-b').editor), { status: 'running', model: 'gpt-editor' });
+  pending[0].resolve({ reply: 'B builds on A', sources: pending[0].sources });
   await tick();
-  assert.equal(snapshots.at(-1).editor.status, 'completed');
-  assert.equal(snapshots.at(-1).runs[1].final, false);
-  output.finish('b', 'failed', 'B failed');
+  assert.equal(latest('output-b').editor.status, 'completed');
+  output.relate('mc', ['output-a']); output.start('lane', 'c', 'C', ['mc'], execution);
+  output.finish('c', 'failed', 'C failed');
   pending[1].reject(new Error('provider error'));
   await tick();
-  assert.equal(snapshots.at(-1).editor.status, 'failed');
-  assert.equal(snapshots.at(-1).runs[0].text, 'A result');
+  assert.equal(latest('output-c').editor.status, 'failed');
+  assert.equal(latest('output-c').runs[0].text, 'C failed');
+});
+
+test('the editor takes one finished output at a time, in the order they finished', async () => {
+  const snapshots = [], pending = [];
+  const output = new ChatOutputPresenter(value => snapshots.push(value), (prompt, schema) =>
+    new Promise(resolve => pending.push({ resolve, sources: schema.properties.sources.items.enum })));
+  const latest = id => snapshots.filter(item => item.id === id).at(-1);
+  output.start('main', 'a', 'A', ['ma']); output.finish('a', 'completed', 'A');
+  for (const id of ['b', 'c']) { output.relate('m' + id, ['output-a']); output.start('lane-' + id, id, id.toUpperCase(), ['m' + id]); }
+  output.finish('c', 'completed', 'C'); output.finish('b', 'completed', 'B');
+  assert.equal(pending.length, 1, 'one edit at a time');
+  assert.deepEqual(plain(pending[0].sources), ['c'], 'the first to finish is edited first');
+  assert.equal(latest('output-b').editor.status, 'waiting');
+  pending[0].resolve({ reply: 'C edited', sources: ['c'] });
+  await tick();
+  assert.equal(pending.length, 2);
+  assert.deepEqual(plain(pending[1].sources), ['b']);
+  pending[1].resolve({ reply: 'B edited', sources: ['b'] });
+  await tick();
+  assert.deepEqual([latest('output-c').synthesis.text, latest('output-b').synthesis.text], ['C edited', 'B edited']);
 });
 
 test('routing snapshot rejects older events and restores unknown activity without inventing completion', () => {
@@ -190,20 +228,40 @@ test('routing snapshot rejects older events and restores unknown activity withou
   assert.equal(restoredState.messageRoutes.m.agentId, 'actual-owner');
 });
 
-test('overlap never joins independent requests; explicit relations join sequential results and preserve live updates', () => {
+test('relations never move or merge earlier answers; every output keeps its own block and live updates', () => {
   const { state, output } = fixture();
   output.start('main', 'a', 'A'); output.start('lane', 'b', 'Unrelated B');
   assert.equal(state.timeline.length, 2);
   output.finish('a', 'completed', 'A done');
   output.relate('mc', ['output-a']); output.start('main', 'c', 'A correction', ['mc']);
-  assert.equal(state.timeline.length, 2);
   output.finish('c', 'completed', 'A corrected');
   output.relate('md', ['output-b', 'output-a']); output.start('main', 'd', 'Combine A and B', ['md']);
-  assert.equal(state.timeline.length, 1);
-  assert.equal(state.timeline[0].id, 'output-b', 'the rendered identity matches the chosen group after merging');
   output.finish('b', 'failed', 'B failed');
-  assert.equal(state.timeline[0].presentation.runs.find(run => run.runId === 'b').status, 'failed');
   output.relate('me', ['output-a']); output.start('lane', 'e', 'A additional detail', ['me']);
-  assert.equal(state.timeline.length, 1, 'a relation selected before a group merge resolves to the same owner');
-  assert.equal(state.timeline[0].presentation.runs.length, 5);
+  assert.deepEqual(plain(state.timeline.map(item => item.id)), ['output-a', 'output-b', 'output-c', 'output-d', 'output-e']);
+  assert.ok(state.timeline.every(item => item.presentation.runs.length === 1));
+  assert.equal(state.timeline[0].presentation.runs[0].text, 'A done', 'the earlier answer is unchanged');
+  assert.equal(state.timeline[1].presentation.runs[0].status, 'failed');
+});
+
+test('with no editor model on this host the original answers are shown without a failure notice or retries', async () => {
+  const snapshots = [];
+  let calls = 0;
+  const output = new ChatOutputPresenter(value => snapshots.push(value), async () => {
+    calls++;
+    throw Object.assign(new Error('Semantic routing/presentation requires a selected Codex or Claude model'), { code: 'semantic_unavailable' });
+  });
+  output.start('main', 'a', 'A', ['ma']);
+  output.relate('mb', ['output-a']);
+  output.start('main-c1', 'b', 'B', ['mb']);
+  output.finish('a', 'completed', 'first answer');
+  output.finish('b', 'completed', 'second answer');
+  await tick();
+  output.finish('b', 'completed', 'a conflicting replay');
+  await tick();
+  const last = plain(snapshots.filter(item => item.id === 'output-b').at(-1));
+  assert.equal(last.synthesis, undefined, 'no failed synthesis is recorded');
+  assert.deepEqual(last.editor, { status: 'skipped', reason: 'unavailable' });
+  assert.deepEqual(last.runs.map(run => run.text), ['second answer']);
+  assert.equal(calls, 1, 'an unavailable editor is not asked again for the same output');
 });

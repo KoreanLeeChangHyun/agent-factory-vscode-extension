@@ -21,15 +21,20 @@ export interface PendingSend {
   readonly onFailure?: (error: unknown) => void;
 }
 
-export function mergePendingSends(items: readonly PendingSend[], workProfileRecorded = false, failureClassReported = false, taskWorkspaces = false, workIsolation = false, restrictedProfiles = false, roleDirectExceptions = false, taskAllocation = false, taskDomain = false, projectDomains = false, modelRecommendation = false): Pick<PendingSend, "text" | "attachments" | "execution"> & { submissions: MessageSubmission[] } {
+export function mergePendingSends(items: readonly PendingSend[], workProfileRecorded = false, failureClassReported = false, taskWorkspaces = false, workIsolation = false, restrictedProfiles = false, roleDirectExceptions = false, taskAllocation = false, taskDomain = false, projectDomains = false, modelRecommendation = false, conductorGuidance = false): Pick<PendingSend, "text" | "attachments" | "execution"> & { submissions: MessageSubmission[] } {
   const first = items[0]!;
   const mode = first.execution.taskMode ?? "direct";
   // Off (the default) keeps the shared checkout; only the Human's toggle selects isolated Work Units.
   const isolationGuidance = first.execution.workIsolation !== true ? ""
     : taskWorkspaces && workIsolation ? taskWorkspaceGuidance : workIsolationUnavailableGuidance;
+  // A runtime advertising conductorGuidance states every conductor-mode rule in its route instruction; the host then adds
+  // only the Human-selected settings, so each rule reaches Main once.
+  const routeOwnsConductor = mode === "orchestrate" && conductorGuidance;
+  const routeGuidance = mode !== "orchestrate" ? backgroundWorkflowGuidance
+    : routeOwnsConductor ? "" : orchestratorModeGuidance(workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions, taskAllocation, taskDomain, projectDomains, modelRecommendation);
   const modelGuidance = mode === "direct" || items.every(item => item.routing?.routingOnly)
     ? ""
-    : (mode === "orchestrate" ? orchestratorModeGuidance(workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions, taskAllocation, taskDomain, projectDomains, modelRecommendation) : backgroundWorkflowGuidance) + delegatedModelGuidance(first.execution.agentModels, workProfileRecorded) + delegatedPermissionGuidance(first.execution.agentPermissions) + isolationGuidance;
+    : routeGuidance + delegatedModelGuidance(first.execution.agentModels, workProfileRecorded, routeOwnsConductor) + delegatedPermissionGuidance(first.execution.agentPermissions) + isolationGuidance;
   const inspectionGuidance = first.execution.inspectionOnly ? withInspectionGuidance("") : "";
   const workflowGuidanceParts: string[] = [];
   const submissions = items.map(item => {

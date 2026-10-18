@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Agent Factory architecture",
+    "output": "readme-architecture.html",
+    "locale": "en",
+    "animation": "none",
+    "legend": {
+      "entries": {
+        "frontend": {
+          "label": "In VS Code"
+        },
+        "backend": {
+          "label": "Runtime"
+        },
+        "external": {
+          "label": "Agent CLIs"
+        },
+        "database": {
+          "label": "Records and files"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "grid",
+    "cols": 4,
+    "cellW": 196,
+    "cellH": 66,
+    "gapX": 128,
+    "gapY": 86
+  },
+  "components": [
+    {
+      "id": "you",
+      "type": "frontend",
+      "label": "You",
+      "sublabel": "ask · decide · review",
+      "row": 0,
+      "col": 0,
+      "size": [
+        196,
+        66
+      ],
+      "icon": "person"
+    },
+    {
+      "id": "chat",
+      "type": "frontend",
+      "label": "Conductor chat",
+      "sublabel": "plans · routes · reports",
+      "row": 0,
+      "col": 1,
+      "size": [
+        196,
+        66
+      ]
+    },
+    {
+      "id": "plugin",
+      "type": "backend",
+      "label": "Agent Factory plugin",
+      "sublabel": "Skills · runtime · scripts",
+      "row": 0,
+      "col": 2,
+      "size": [
+        196,
+        66
+      ]
+    },
+    {
+      "id": "clis",
+      "type": "external",
+      "label": "Agent CLIs",
+      "sublabel": "Codex · Claude Code · Antigravity",
+      "row": 0,
+      "col": 3,
+      "size": [
+        196,
+        66
+      ]
+    },
+    {
+      "id": "center",
+      "type": "frontend",
+      "label": "Control Center",
+      "sublabel": "performers · logs · docs",
+      "row": 1,
+      "col": 1,
+      "size": [
+        196,
+        66
+      ]
+    },
+    {
+      "id": "records",
+      "type": "database",
+      "label": "Run records",
+      "sublabel": "runs · loops · receipts",
+      "row": 1,
+      "col": 2,
+      "size": [
+        196,
+        66
+      ]
+    },
+    {
+      "id": "project",
+      "type": "database",
+      "label": "Your project",
+      "sublabel": "code · docs/ · lessons",
+      "row": 1,
+      "col": 3,
+      "size": [
+        196,
+        66
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "VS Code extension",
+      "wraps": [
+        "chat",
+        "center"
+      ],
+      "pad": 20
+    },
+    {
+      "kind": "region",
+      "label": "Companion plugin",
+      "wraps": [
+        "plugin",
+        "records"
+      ],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    {
+      "id": "ask",
+      "from": "you",
+      "to": "chat",
+      "label": "request"
+    },
+    {
+      "id": "dispatch",
+      "from": "chat",
+      "to": "plugin",
+      "label": "work requests"
+    },
+    {
+      "id": "launch",
+      "from": "plugin",
+      "to": "clis",
+      "label": "sessions"
+    },
+    {
+      "id": "work",
+      "from": "clis",
+      "to": "project",
+      "label": "read · edit · check",
+      "labelAt": [
+        1174,
+        189
+      ]
+    },
+    {
+      "id": "record",
+      "from": "plugin",
+      "to": "records",
+      "label": "record",
+      "labelAt": [
+        828,
+        189
+      ]
+    },
+    {
+      "id": "watch",
+      "from": "records",
+      "to": "center",
+      "label": "live status",
+      "variant": "dashed"
+    }
+  ]
+}

@@ -7,17 +7,60 @@
 .logs-status, .logs-identity, .logs-issues { color: var(--af-muted); font-size: 12px; overflow-wrap: anywhere; }
 .logs-issues { margin-bottom: 12px; }
 .logs-list { min-width: 0; }
-.logs-row { border-top: 1px solid var(--vscode-panel-border); padding: 8px 0; }
-.logs-row > summary { display: flex; flex-wrap: wrap; gap: 6px 12px; cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }
+.logs-row { border-top: 1px solid var(--vscode-panel-border); padding: 5px 0; }
+/* One step per line: time, kind, event, summary (truncated), then duration/tokens; the full record opens below. */
+/* Fixed columns: arrow · time · kind · role · what happened · duration/severity. Every row lines up. */
+.logs-row > summary { display: grid; grid-template-columns: 10px 6.5em 5.5em 4em minmax(0, 1fr) auto 4.5em auto; align-items: baseline; column-gap: 8px; cursor: pointer; font-size: 12px; min-width: 0; white-space: nowrap; }
+.logs-row > summary > * { min-width: 0; }
+.logs-time { color: var(--af-muted); font-variant-numeric: tabular-nums; }
+.logs-kind { box-sizing: border-box; width: 100%; padding: 0 6px; border-radius: 3px; background: var(--vscode-badge-background, #ffffff14); color: var(--vscode-badge-foreground, inherit); font-size: 11px; text-align: center; }
+.logs-row[data-kind="error"] .logs-kind { color: var(--vscode-errorForeground); }
+.logs-role, .logs-event { color: var(--af-muted); }
+.logs-role { min-width: 3.5em; }
+.logs-summary { flex: 1 1 10em !important; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.logs-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--af-muted); font-variant-numeric: tabular-nums; }
+.logs-row > summary > .logs-meta { flex-shrink: 1; }
+.logs-severity { color: var(--vscode-errorForeground); font-weight: 600; }
+.logs-row[data-raw="true"] > summary { opacity: 0.7; }
+@media (max-width: 600px) { .logs-row > summary { grid-template-columns: 10px 6.5em 5.5em minmax(0, 1fr) auto 4.5em auto; } .logs-event, .logs-role { display: none; } }
 .logs-row > summary::before { content: "▸"; }
 .logs-row[open] > summary::before { content: "▾"; }
-.logs-row[data-severity="ERROR"] > summary { color: var(--vscode-errorForeground); }
+.logs-row[data-severity="ERROR"] .logs-summary { color: var(--vscode-errorForeground); }
 .logs-row pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
 .logs-pager { display: flex; gap: 8px; margin-top: 12px; }
 
-.usage-body { min-width: 0; }
-.usage-table-wrap { max-width: 100%; overflow: auto; margin: 12px 0; }
-.usage-table { border-collapse: collapse; font-size: 12px; width: 100%; }
-.usage-table th, .usage-table td { padding: 7px 10px; text-align: start; border-bottom: 1px solid var(--vscode-panel-border); white-space: nowrap; }
-.usage-table th { color: var(--af-muted); font-weight: normal; }
-.usage-table td:first-child { max-width: 280px; white-space: normal; overflow-wrap: anywhere; }
+/* Header filters: one line per control; long identities truncate and show in full on hover. */
+.control-tools > .control-tab-tools.logs-toolbar select { text-overflow: ellipsis; white-space: nowrap; }
+.control-tools > .control-tab-tools.logs-toolbar label { white-space: nowrap; }
+.control-tools > .control-tab-tools.logs-toolbar input[type="datetime-local"] { width: 180px; }
+/* JSON records: one key per line, nested groups folded and indented; long values scroll instead of breaking mid-value. */
+.logs-row pre.logs-json { white-space: pre; overflow-x: auto; overflow-wrap: normal; margin: 6px 0; line-height: 1.55; }
+.logs-json-group { padding-inline-start: 0; }
+.logs-json-group > :not(summary) { padding-inline-start: 2ch; }
+.logs-json-group > summary { cursor: pointer; list-style-position: inside; }
+.logs-json-key { color: var(--vscode-symbolIcon-propertyForeground, var(--vscode-textLink-foreground, #9cdcfe)); }
+.logs-json-preview { color: var(--af-muted); }
+.logs-json-value { color: var(--af-foreground); }
+/* Header log tools: frequent filters inline, the rest in a "Filters" popover. */
+.control-tools .logs-more { position: relative; }
+.control-tools .logs-more > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; }
+.control-tools .logs-more > summary::-webkit-details-marker { display: none; }
+.logs-more-count { min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--vscode-badge-background, #ffffff24); color: var(--vscode-badge-foreground, inherit); font-size: 11px; text-align: center; }
+.logs-more-count[hidden] { display: none; }
+.control-tools .logs-more-panel { position: absolute; z-index: 20; inset-block-start: calc(100% + 4px); inset-inline-start: 0; display: grid; grid-template-columns: max-content; width: max-content; max-width: calc(100vw - 24px); gap: 8px; padding: 10px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, #454545)); border-radius: var(--af-control-radius, 4px);
+  background: var(--vscode-editorWidget-background, var(--af-chat-background)); box-shadow: 0 6px 20px var(--vscode-widget-shadow, #0004); }
+.control-tools .logs-more-panel label { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; }
+/* Header selects: the selected value is clipped with an ellipsis before the arrow instead of running under it. */
+.control-tools select { padding-inline-end: 24px; }
+.control-tools select > button { all: unset; display: flex; align-items: center; min-width: 0; width: 100%; }
+.control-tools select .logs-select-value { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.control-tools > .control-tab-tools.logs-toolbar input[data-log-field="request"] { width: 220px; font-family: var(--vscode-editor-font-family, monospace); }
+.logs-run-head { margin-top: 14px; padding: 4px 0 2px; border-top: 2px solid var(--vscode-panel-border, #454545); color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.logs-run-head:first-child { margin-top: 0; }
+.logs-duration { text-align: end; }
+.logs-duration.is-gap { opacity: .6; }
+
+
+.logs-selection-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 12px; color: var(--af-muted); overflow-wrap: anywhere; }
+.logs-selection-scope[hidden] { display: none; }

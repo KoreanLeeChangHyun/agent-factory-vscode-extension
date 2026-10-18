@@ -1,7 +1,8 @@
-/** A saved prompt the Human inserts into the composer by typing "/" and its name. Only a name and a body. */
+/** A personal saved prompt inserted into the composer by typing "/" and its name. */
 export interface PromptShortcut {
   readonly id: string;
   readonly name: string;
+  readonly description?: string;
   readonly body: string;
   readonly revision: number;
   readonly updatedAt: string;
@@ -41,7 +42,7 @@ export class PromptShortcutStore {
       const previous = all.find(item => item.id === input.id);
       if ((previous?.revision ?? 0) !== input.revision) throw new PromptShortcutError("changed", "This shortcut changed in another chat; reopen it before saving");
       if (all.some(item => item.id !== input.id && sameName(item.name, input.name))) throw new PromptShortcutError("name_taken", "A shortcut with this name already exists");
-      const saved = { id: input.id, name: input.name, body: input.body, revision: input.revision + 1, updatedAt: new Date().toISOString() };
+      const saved = { id: input.id, name: input.name, ...(input.description !== undefined ? { description: input.description } : {}), body: input.body, revision: input.revision + 1, updatedAt: new Date().toISOString() };
       await this.storage.update(KEY, [...all.filter(item => item.id !== input.id), saved]);
       return saved;
     });
@@ -59,7 +60,7 @@ export class PromptShortcutStore {
 
   private read(): PromptShortcut[] {
     const value = this.storage.get<unknown>(KEY);
-    return Array.isArray(value) ? value.filter((item): item is PromptShortcut => typeof item?.id === "string" && typeof item.name === "string" && typeof item.body === "string" && Number.isSafeInteger(item.revision)) : [];
+    return Array.isArray(value) ? value.filter((item): item is PromptShortcut => typeof item?.id === "string" && typeof item.name === "string" && (item.description === undefined || typeof item.description === "string") && typeof item.body === "string" && Number.isSafeInteger(item.revision)) : [];
   }
 
   private serialize<T>(work: () => Promise<T>): Promise<T> {

@@ -83,7 +83,7 @@
 .bot-care-stats small { color: var(--af-muted); font-size: 11px; }
 #bot-prompt { box-sizing: border-box; width: 100%; min-height: 90px; resize: vertical; padding: 8px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; font: inherit; }
 .bot-prompt-actions { display: flex; gap: 8px; }
-.bot-prompt-actions button { padding: 5px 10px; border: 1px solid var(--af-button-border); border-radius: 4px; background: var(--af-primary-background); color: var(--af-primary-foreground); cursor: pointer; }
+.bot-prompt-actions button { padding: 5px 10px; border: 1px solid var(--af-button-border); border-radius: var(--af-control-radius); background: var(--af-primary-background); color: var(--af-primary-foreground); cursor: pointer; }
 .bot-prompt-actions button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
 
 .bot-speech { position: fixed; z-index: 26; box-sizing: border-box; width: 300px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 12px; border: 1px solid var(--vscode-panel-border, #454545); border-radius: 12px 12px 4px 12px; background: var(--vscode-editorWidget-background, #252526); color: var(--af-foreground); box-shadow: 0 4px 16px #0004; }

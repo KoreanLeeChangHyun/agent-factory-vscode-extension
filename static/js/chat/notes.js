@@ -21,9 +21,18 @@ globalThis.AgentFactoryChat.notes = function (host) {
   const notesFolderAdd = document.getElementById("notes-folder-add");
   const notesListView = document.getElementById("notes-list-view");
   const notesList = document.getElementById("notes-list");
+  const notesContent = document.getElementById("notes-content");
+  const explorerToggle = document.getElementById("notes-explorer-toggle");
+  const explorerResize = document.getElementById("notes-explorer-resize");
+  const attachmentsList = document.getElementById("notes-attachments");
+  const attachButton = document.getElementById("notes-attach");
+  let explorerHidden = Boolean(saved?.notesExplorerHidden);
+  let explorerWidth = Number.isFinite(saved?.notesExplorerWidth) ? saved.notesExplorerWidth : 230;
+  const attachmentRequests = new Map();
+  let attachmentPending = null;
   let folderOperation = null, folderEdit = null;
   let notesLoaded = false;
-  notesSearch.addEventListener("input", () => { if (!noteDraft) renderNoteFolders(); });
+  notesSearch.addEventListener("input", () => renderNoteFolders());
   notesListView.addEventListener("click", event => {
     if (!isNotesBackground(event) || folderOperation || folderEdit || noteMoving) return;
     selectedNoteFolder = "";
@@ -47,6 +56,52 @@ globalThis.AgentFactoryChat.notes = function (host) {
   let noteFailed = false;
   if (noteDraft) selectedNotesScope = noteDraft.scope;
   renderNotesScope();
+  function explorerLimits() {
+    const max = Math.max(60, Math.min(notesContent.clientWidth * 0.65, notesContent.clientWidth - 230));
+    return { min: Math.min(120, max), max };
+  }
+  function renderExplorer() {
+    const { min, max } = explorerLimits();
+    const width = Math.round(Math.max(min, Math.min(max, explorerWidth)));
+    notesContent.style.setProperty("--notes-explorer-width", width + "px");
+    notesContent.classList.toggle("notes-explorer-hidden", explorerHidden);
+    notesListView.hidden = explorerHidden;
+    explorerResize.hidden = explorerHidden;
+    explorerToggle.setAttribute("aria-expanded", String(!explorerHidden));
+    explorerResize.setAttribute("aria-valuemin", String(Math.round(min)));
+    explorerResize.setAttribute("aria-valuemax", String(Math.round(max)));
+    explorerResize.setAttribute("aria-valuenow", String(width));
+  }
+  explorerToggle.addEventListener("click", () => {
+    explorerHidden = !explorerHidden;
+    renderExplorer(); persist();
+  });
+  function resizeExplorer(value) {
+    const { min, max } = explorerLimits();
+    explorerWidth = Math.max(min, Math.min(max, value));
+    renderExplorer(); persist();
+  }
+  let resizePointer;
+  explorerResize.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    resizePointer = event.pointerId;
+    explorerResize.setPointerCapture(event.pointerId);
+    explorerResize.focus();
+  });
+  explorerResize.addEventListener("pointermove", event => {
+    if (resizePointer === event.pointerId) resizeExplorer(event.clientX - notesContent.getBoundingClientRect().left);
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) explorerResize.addEventListener(type, () => { resizePointer = undefined; });
+  explorerResize.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const { min, max } = explorerLimits();
+    const current = Number(explorerResize.getAttribute("aria-valuenow"));
+    resizeExplorer(event.key === "Home" ? min : event.key === "End" ? max : current + (event.key === "ArrowRight" ? 16 : -16));
+  });
+  new ResizeObserver(renderExplorer).observe(notesContent);
+  renderExplorer();
   function renderNotesScope() {
     for (const tab of notesScopeTabs) {
       const selected = tab.dataset.notesScope === selectedNotesScope;
@@ -56,7 +111,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     document.getElementById("notes-content").setAttribute("aria-labelledby", "notes-tab-" + selectedNotesScope);
   }
   function selectNotesScope(tab) {
-    if (noteSending || noteMoving || noteDirty || folderOperation || folderEdit || tab.disabled || tab.dataset.notesScope === selectedNotesScope) return;
+    if (noteSending || noteMoving || noteDirty || attachmentPending || folderOperation || folderEdit || tab.disabled || tab.dataset.notesScope === selectedNotesScope) return;
     selectedNotesScope = tab.dataset.notesScope;
     selectedNoteFolder = "";
     try { localStorage.setItem("agentFactory.notes.scope", selectedNotesScope); } catch { /* Webview state is also saved. */ }
@@ -77,7 +132,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     });
   }
   document.getElementById("notes-new").addEventListener("click", function () {
-    if (noteMoving || folderOperation || folderEdit) return;
+    if (noteMoving || attachmentPending || folderOperation || folderEdit) return;
     if (noteSending || noteDirty) return;
     noteDraft = { folder: selectedNoteFolder, scope: selectedNotesScope, id: crypto.randomUUID(), title: "", body: "", revision: 0 };
     noteDirty = true;
@@ -87,6 +142,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     notesTitle.focus();
   });
   document.getElementById("notes-back").addEventListener("click", function () {
+    if (noteSending || noteDirty || attachmentPending) return;
     noteDraft = null;
     persist();
     loadNotes();
@@ -119,16 +175,70 @@ globalThis.AgentFactoryChat.notes = function (host) {
     noteFailed = false;
     saveNote();
   });
+  function rememberNote(note) {
+    const index = noteRecords.findIndex(item => item.id === note.id);
+    if (index < 0) noteRecords.unshift(note);
+    else noteRecords[index] = note;
+  }
+  function requestAttachment(action, attachment, element) {
+    if (!noteDraft || (action === "add" && (noteDirty || noteSending || attachmentPending || noteMoving || folderOperation || folderEdit || noteFailed))) return;
+    const requestId = crypto.randomUUID();
+    attachmentRequests.set(requestId, { action, scope: noteDraft.scope, id: noteDraft.id, element });
+    if (action === "add") attachmentPending = requestId;
+    const reference = { scope: noteDraft.scope, id: noteDraft.id, requestId };
+    if (action === "add") vscode.postMessage({ ...reference, type: "notes.attachment.add", revision: noteDraft.revision });
+    else if (action === "preview") vscode.postMessage({ ...reference, type: "notes.attachment.preview", attachmentId: attachment.id });
+    else if (action === "open") vscode.postMessage({ ...reference, type: "notes.attachment.open", attachmentId: attachment.id });
+    else if (action === "download") vscode.postMessage({ ...reference, type: "notes.attachment.download", attachmentId: attachment.id });
+    refreshNoteControls(false);
+  }
+  attachButton.addEventListener("click", () => requestAttachment("add"));
+  function renderAttachments() {
+    attachmentsList.replaceChildren();
+    for (const attachment of noteDraft?.attachments || []) {
+      const row = document.createElement("div"); row.className = "notes-attachment";
+      row.dataset.attachmentId = attachment.id;
+      const info = document.createElement("div"); info.className = "notes-attachment-info";
+      const name = document.createElement("span"); name.className = "notes-attachment-name";
+      name.textContent = attachment.name + " (" + attachment.size.toLocaleString() + " B)";
+      info.append(name);
+      const error = document.createElement("span"); error.className = "notes-attachment-error";
+      error.setAttribute("role", "status");
+      for (const action of ["open", "download", "remove"]) {
+        const button = document.createElement("button"); button.type = "button";
+        button.textContent = t("notes.attachment." + action); button.dataset.attachmentAction = action;
+        button.setAttribute("aria-label", button.textContent + ": " + attachment.name);
+        button.addEventListener("click", () => {
+          if (action !== "remove") { requestAttachment(action, attachment, error); return; }
+          if (!noteDraft || noteDirty || noteSending || attachmentPending) return;
+          noteDraft.attachments = noteDraft.attachments.filter(item => item.id !== attachment.id);
+          noteDirty = true; persist(); renderAttachments(); saveNote();
+        });
+        info.append(button);
+      }
+      if (/^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(attachment.mediaType)) {
+        const image = document.createElement("img"); image.alt = attachment.name; image.hidden = true;
+        image.addEventListener("error", () => { image.hidden = true; error.textContent = t("notes.attachment.unavailable"); });
+        row.append(image);
+        requestAttachment("preview", attachment, { image, error });
+      }
+      row.append(info, error); attachmentsList.append(row);
+    }
+  }
   function setNotesOpen(open) {
     notesPanel.hidden = !open;
     if (open) {
       if (folderOperation || folderEdit) { renderNoteFolders(); focusFolderEditor(); }
-      else if (noteDraft) { renderNoteEditor(); if (noteDirty && !noteFailed) saveNote(); }
+      else if (noteDraft) {
+        renderNoteEditor(); if (noteDirty && !noteFailed) saveNote();
+        if (!notesLoaded) vscode.postMessage({ type: "notes.list", scope: selectedNotesScope });
+      }
       else loadNotes();
     } else { finishNotesDrag(); saveNote(); }
+    renderExplorer();
   }
   function refreshNoteControls(updateStatus = true) {
-    const pending = Boolean(noteSending || noteDirty || noteMoving || folderOperation || folderEdit);
+    const pending = Boolean(noteSending || noteDirty || noteMoving || attachmentPending || folderOperation || folderEdit);
     document.getElementById("notes-new").disabled = pending;
     notesFolderAdd.disabled = !notesLoaded || pending || Boolean(noteMoving);
     notesSearch.disabled = Boolean(folderOperation || folderEdit);
@@ -136,21 +246,27 @@ globalThis.AgentFactoryChat.notes = function (host) {
     if (folderInput) folderInput.disabled = Boolean(folderOperation);
     for (const tab of notesScopeTabs) tab.disabled = pending;
     document.getElementById("notes-back").disabled = pending;
+    notesTitle.disabled = Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
+    notesBody.disabled = Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
+    attachButton.disabled = pending || !noteDraft || noteFailed;
+    for (const button of notesList.querySelectorAll("[data-note-id]")) button.disabled = pending;
+    for (const button of attachmentsList.querySelectorAll('[data-attachment-action="remove"]')) button.disabled = pending;
     document.getElementById("notes-save-copy").hidden = !noteFailed;
     if (updateStatus && !noteFailed && !folderOperation && !folderEdit) notesStatus.textContent = t(pending ? "notes.saving" : "notes.saved");
   }
   function renderNoteEditor() {
-    notesSearch.hidden = Boolean(noteDraft);
-    notesFolderAdd.hidden = Boolean(noteDraft);
-    document.getElementById("notes-list-view").hidden = false;
+    notesSearch.hidden = false;
+    notesFolderAdd.hidden = false;
     document.getElementById("notes-editor").hidden = !noteDraft;
+    document.getElementById("notes-placeholder").hidden = Boolean(noteDraft);
     if (noteDraft) {
-      document.getElementById("notes-list-view").hidden = true;
       selectedNotesScope = noteDraft.scope;
       renderNotesScope();
       notesTitle.value = noteDraft.title;
       notesBody.value = noteDraft.body;
     }
+    for (const button of notesList.querySelectorAll("[data-note-id]")) button.setAttribute("aria-current", String(button.dataset.noteId === noteDraft?.id));
+    renderAttachments(); renderExplorer();
     refreshNoteControls();
   }
   function loadNotes() {
@@ -174,7 +290,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     refreshNoteControls();
   }
   notesFolderAdd.addEventListener("click", () => {
-    if (!notesLoaded || noteDraft || noteMoving || folderOperation || folderEdit) return;
+    if (!notesLoaded || noteDirty || noteSending || attachmentPending || noteMoving || folderOperation || folderEdit) return;
     folderOperation = { kind: "create", requestId: crypto.randomUUID(), scope: selectedNotesScope };
     notesSearch.value = "";
     renderNoteFolders();
@@ -214,7 +330,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
   }
   function moveNote(id, folder) {
     const note = noteRecords.find(n => n.id === id);
-    if (!note || noteMoving || noteDraft || folderOperation || folderEdit || (note.folder || "") === folder) return;
+    if (!note || noteMoving || noteDirty || noteSending || attachmentPending || folderOperation || folderEdit || (note.folder || "") === folder) return;
     noteMoving = {id, scope: selectedNotesScope};
     refreshNoteControls(false);
     notesStatus.textContent = t("notes.saving");
@@ -235,7 +351,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     dragElement = null; draggedItem = null;
   }
   function beginNotesDrag(event, item) {
-    if (!notesLoaded || noteMoving || noteDraft || folderOperation || folderEdit) { event.preventDefault(); return; }
+    if (!notesLoaded || noteMoving || noteDirty || noteSending || attachmentPending || folderOperation || folderEdit) { event.preventDefault(); return; }
     finishNotesDrag();
     draggedItem = { ...item, scope: selectedNotesScope };
     notesListView.classList.add("notes-dragging");
@@ -245,7 +361,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     dragElement.classList.add("notes-drag-source");
   }
   function canDropItem(folder) {
-    if (!draggedItem || draggedItem.scope !== selectedNotesScope || !notesLoaded || noteMoving || noteDraft || folderOperation || folderEdit) return false;
+    if (!draggedItem || draggedItem.scope !== selectedNotesScope || !notesLoaded || noteMoving || noteDirty || noteSending || attachmentPending || folderOperation || folderEdit) return false;
     if (draggedItem.kind === "note") return noteRecords.some(note => note.id === draggedItem.id && (note.folder || "") !== folder);
     const source = draggedItem.folder;
     const destination = [folder, source.split("/").at(-1)].filter(Boolean).join("/");
@@ -384,9 +500,14 @@ globalThis.AgentFactoryChat.notes = function (host) {
     for (const note of visibleNotes) {
       const row = document.createElement("div"); row.className = "notes-entry";
       const button = document.createElement("button"); button.type = "button"; button.textContent = note.title || t("notes.untitled"); button.draggable = true; button.dataset.noteId = note.id;
-      button.disabled = Boolean(folderOperation || folderEdit); button.draggable = !button.disabled;
+      button.disabled = Boolean(folderOperation || folderEdit || noteDirty || noteSending || attachmentPending); button.draggable = !button.disabled;
+      button.setAttribute("aria-current", String(noteDraft?.id === note.id));
       button.addEventListener("dragstart", event => beginNotesDrag(event, { kind: "note", id: note.id }));
-      button.addEventListener("click", () => {if(noteMoving) return; noteDraft = {...note, scope:selectedNotesScope}; noteDirty = false; renderNoteEditor(); notesBody.focus();});
+      button.addEventListener("click", () => {
+        if (noteMoving || noteSending || noteDirty || attachmentPending) return;
+        noteDraft = {...note, scope:selectedNotesScope}; selectedNoteFolder = note.folder || "";
+        noteDirty = false; noteFailed = false; renderNoteEditor(); persist(); notesBody.focus();
+      });
       row.append(button);
       containers.get(note.folder || "").append(row);
     }
@@ -394,7 +515,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     notesListView.scrollTop = scrollTop;
   }
   function acceptDraft(draft) {
-    if (folderOperation || folderEdit || noteMoving) {
+    if (folderOperation || folderEdit || noteMoving || attachmentPending) {
       notesStatus.textContent = t("notes.draft.busy");
       return false;
     }
@@ -408,6 +529,28 @@ globalThis.AgentFactoryChat.notes = function (host) {
     return true;
   }
   function receiveNotes(message) {
+    if (message.type === "notes.attachment.result") {
+      const request = attachmentRequests.get(message.requestId);
+      if (!request || request.scope !== message.scope || request.id !== message.id) return;
+      attachmentRequests.delete(message.requestId);
+      if (attachmentPending === message.requestId) attachmentPending = null;
+      if (noteDraft?.id !== message.id || noteDraft?.scope !== message.scope) return;
+      if (request.action === "preview") {
+        const { image, error } = request.element;
+        if (image.isConnected) {
+          if (message.error || !message.preview) error.textContent = t("notes.attachment.unavailable");
+          else { image.src = message.preview; image.hidden = false; }
+        }
+        return;
+      }
+      if (message.note) {
+        noteDraft = { ...message.note, scope: message.scope }; rememberNote(message.note);
+        renderAttachments(); renderNoteFolders(); persist();
+      }
+      refreshNoteControls(!message.error);
+      if (message.error) notesStatus.textContent = t("notes.failed", message.error);
+      return;
+    }
     if (message.type === "notes.insert.result") {
       if (message.requestId !== insertRequest) return;
       insertRequest = undefined;
@@ -427,6 +570,10 @@ globalThis.AgentFactoryChat.notes = function (host) {
           return;
         }
         noteRecords = message.notes; noteFolders = message.folders || []; notesLoaded = true;
+        if (noteDraft && !noteDirty && !noteSending) {
+          const updated = noteRecords.find(item => item.id === noteDraft.id);
+          if (updated) noteDraft = { ...updated, scope: message.scope };
+        }
         if (operation.kind === "move") {
           const expanded = expandedNoteFolders[message.scope];
           for (const path of [...expanded]) if (path === operation.folder || path.startsWith(operation.folder + "/")) {
@@ -442,7 +589,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
         return;
       }
       if (folderOperation || folderEdit) return;
-      if (message.scope !== selectedNotesScope || noteDraft) return;
+      if (message.scope !== selectedNotesScope) return;
       const list = document.getElementById("notes-list");
       list.replaceChildren();
       notesStatus.textContent = message.error ? t("notes.failed", message.error) : "";
@@ -457,6 +604,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     if (noteMoving && message.scope === noteMoving.scope && message.id === noteMoving.id) {
       noteMoving = null;
       if (!message.error) noteRecords = noteRecords.map(note => note.id === message.id ? message.note : note);
+      if (!message.error && noteDraft?.id === message.id) noteDraft = { ...message.note, scope: message.scope };
       renderNoteFolders(); refreshNoteControls(false);
       notesStatus.textContent = message.error ? t("notes.failed", message.error) : "";
       return;
@@ -469,6 +617,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
       notesStatus.textContent = t("notes.failed", message.error);
     } else {
       noteDraft.revision = message.note.revision;
+      rememberNote(message.note); renderNoteFolders();
       if (noteDirty) saveNote();
     }
     persist();
@@ -480,6 +629,8 @@ globalThis.AgentFactoryChat.notes = function (host) {
     get selectedNotesScope() { return selectedNotesScope; },
     get noteDraft() { return noteDraft; },
     get noteDirty() { return noteDirty; },
-    get noteSending() { return noteSending; }
+    get noteSending() { return noteSending; },
+    get explorerHidden() { return explorerHidden; },
+    get explorerWidth() { return explorerWidth; }
   };
 };

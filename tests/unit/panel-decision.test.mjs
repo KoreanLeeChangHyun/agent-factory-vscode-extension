@@ -54,6 +54,29 @@ runInNewContext(output.outputFiles[0].text, {
   require: name => name === "vscode" ? vscode : require(name)
 });
 
+test("shortcut save and delete failures identify the pending edit and permit a corrected retry", async () => {
+  const values = new Map(), posted = [];
+  const manager = new module.exports.ChatPanelManager({ globalState: {
+    get(key) { return values.get(key); }, async update(key, value) { values.set(key, value); }
+  } }, {}, () => [], async () => ({ available: false }));
+  const managed = { state: { role: "main" }, panel: { webview: { async postMessage(message) { posted.push(message); return true; } } } };
+  manager.panels.set("shortcuts", managed);
+  const first = { id: "first", name: "summary", description: "Meeting notes", body: "Summarize the meeting", revision: 0 };
+  await manager.handleMessage(managed, { type: "promptShortcuts.save", shortcut: first });
+  const duplicate = { ...first, id: "second" };
+  await manager.handleMessage(managed, { type: "promptShortcuts.save", shortcut: duplicate });
+  assert.deepEqual([posted.at(-1).action, posted.at(-1).id, posted.at(-1).code], ["save", "second", "name_taken"]);
+  await manager.handleMessage(managed, { type: "promptShortcuts.save", shortcut: { ...duplicate, name: "review" } });
+  assert.equal(posted.at(-1).error, undefined);
+  assert.equal(posted.at(-1).shortcuts.length, 2);
+  assert.equal(posted.at(-1).shortcuts.find(item => item.id === "second").description, first.description);
+  await manager.handleMessage(managed, { type: "promptShortcuts.delete", id: "first", revision: 0 });
+  assert.deepEqual([posted.at(-1).action, posted.at(-1).id, posted.at(-1).code], ["delete", "first", "changed"]);
+  await manager.handleMessage(managed, { type: "promptShortcuts.delete", id: "first", revision: 1 });
+  assert.equal(posted.at(-1).error, undefined);
+  assert.equal(posted.at(-1).shortcuts.length, 1);
+});
+
 test("default branch notice does not hold chat submissions until dismissal", async () => {
   const root = await mkdtemp(join(tmpdir(), "af-notice-"));
   const originalNotice = vscode.window.showInformationMessage;
@@ -622,23 +645,30 @@ test("Host rejects a provider-changing composer payload for a bound conversation
   assert.match(posted.at(-1).text, /current model provider|현재 모델 공급자/);
 });
 
-test("Host rejects a provider-changing saved set before applying it", async () => {
-  const posted = [], writes = [];
-  const stored = new Map([["agentFactory.agentPresets.chat.v2", {"preset-provider-bound": [{ name: "Other provider", settings: { main: { model: "gpt-6-astra", reasoningEffort: "high" } } }]}]]);
-  const memory = { get(key, fallback) { return stored.has(key) ? stored.get(key) : fallback; }, async update(...args) { writes.push(args); stored.set(args[0], args[1]); } };
+test("Host keeps a bound conversation on its provider when a set is selected", async () => {
+  const posted = [], stored = new Map();
+  const memory = { get(key, fallback) { return stored.has(key) ? stored.get(key) : fallback; }, async update(key, value) { stored.set(key, value); } };
   const manager = new module.exports.ChatPanelManager({ globalState: memory, workspaceState: memory }, {}, () => [], async () => ({
     available: true,
     client: { async capabilities() { return { submit: { model: true, reasoning: true }, send: { model: true, reasoning: true, sessionProvider: "claude" } }; } }
   }));
   const managed = {
-    state: { panelId: "preset-provider-bound", role: "main", agentId: "main-bound", model: "claude-opus-5-5", reasoning: "medium" },
+    state: { panelId: "preset-provider-bound", role: "main", agentId: "main-bound", model: "claude-sonnet-5-5", reasoning: "low" },
     panel: { webview: { async postMessage(message) { posted.push(message); return true; } } }
   };
-  await manager.handleMessage(managed, { type: "agent.preset", action: "apply", scope: "chat", name: "Other provider" });
-  assert.equal(managed.state.model, "claude-opus-5-5");
-  assert.equal(writes.length, 0, "An incompatible set is rejected before any preset/configuration write");
+  await manager.handleMessage(managed, { type: "agent.preset", action: "copy", scope: "global", name: "Codex" });
+  assert.equal(managed.state.model, "claude-sonnet-5-5", "A set on another provider is rejected before it is applied");
   assert.equal(posted.at(-1).type, "agent.preset.result");
-  assert.match(posted.at(-1).error, /bound to a model provider|모델 공급자에 바인딩/);
+  assert.match(posted.at(-1).error, /current model provider|현재 모델 공급자/);
+  // Selecting a set is not blocked merely because the conversation is bound (Human report 2026-10-17).
+  for (const name of ["Claude", "Maestro"]) {
+    await manager.handleMessage(managed, { type: "agent.preset", action: "copy", scope: "global", name });
+    const result = posted.filter(message => message.type === "agent.preset.result").at(-1);
+    assert.equal(result.error, undefined, name);
+    assert.equal(result.settings.main.model, "claude-opus-5-5", name);
+    assert.equal(managed.state.model, "claude-opus-5-5", name);
+    assert.equal(managed.state.agentSettingsSet, name);
+  }
 });
 
 test("status customization serializes rapid edits, broadcasts saved empty selection and restores on failure", async () => {
@@ -2103,4 +2133,113 @@ test("session catalogs list only chats with their own window, never internal con
   assert.equal(isInternalMainSession(primary), false);
   assert.equal(isInternalMainSession("main-named-c3", new Set(["main-named"])), true, "a known non-standard primary also owns its internal sessions");
   assert.equal(isInternalMainSession("main-named-c3"), false, "an unrelated name ending in -c<N> is a normal chat");
+});
+
+test("a performer dispatched by an internal session is listed and its completion is reported to that session", async () => {
+  // Observed 2026-10-18: main-…-c6 dispatched a Scribe whose completion never reached the chat.
+  const storage = new Map([["agentFactory.background.main-one", {}]]);
+  const context = { workspaceState: { get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); } } };
+  const children = {
+    "main-one": [{ agentId: "work-primary", runId: "run-p", parentAgentId: "main-one", role: "work", status: "running", taskMode: "orchestrate" }],
+    "main-one-c6": [{ agentId: "scribe-lane", runId: "run-l", parentAgentId: "main-one-c6", parentConversationId: "conversation-of-c6",
+      currentConversation: true, role: "work", status: "running", taskMode: "orchestrate" }]
+  };
+  const client = {
+    async chatSessionIds(primary) { return [primary, primary + "-c6"]; },
+    async listChildSessions(agentId) { return children[agentId] ?? []; },
+    async advanceWorkflows() { return []; }
+  };
+  const manager = new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: true, client }));
+  const calls = [], posted = [];
+  manager.scheduleAgentList = () => {};
+  manager.reportWorkflowResults = async () => {};
+  const managed = { state: { agentId: "main-one", role: "main", conversationId: "conversation-of-primary" },
+    panel: { visible: true, webview: { async postMessage(message) { posted.push(message); return true; } } },
+    controller: { running: false, async send(text, attachments, execution, accepted) { calls.push({ text, execution }); accepted({ runId: "run-report" }); } } };
+  await manager.sendAgentList(managed);
+  assert.deepEqual([...posted.at(-1).agents].map(agent => agent.agentId), ["work-primary", "scribe-lane"], "the chat lists every session's performers");
+  assert.equal(calls.length, 0, "running work is not reported");
+  children["main-one-c6"][0].status = "completed";
+  await manager.sendAgentList(managed);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1, "the internal session's conversation is its own, not the primary's");
+  assert.equal(calls[0].execution.sessionAgentId, "main-one-c6", "the report continues the dispatching session");
+  assert.match(calls[0].text, /run-l/);
+  assert.equal(storage.get("agentFactory.background.main-one")["scribe-lane/run-l"].runId, "run-report");
+});
+
+test("a reopened chat restores the turns of every Main session of the chat, in run order and paged together", async () => {
+  // Observed 2026-10-18: after a restart only the primary session's turns came back.
+  const turn = (agentId, runId, text) => [{ type: "user", id: `history-user-${runId}`, runId, text }, { type: "assistant", id: `history-assistant-${runId}`, runId, text: `answer ${text}`, phase: "final" }];
+  const histories = {
+    "main-one": { conversationId: "conversation-one", messages: [...turn("main-one", "run-20261018T010000000000Z-aaaa0001", "first"), ...turn("main-one", "run-20261018T010300000000Z-aaaa0003", "third")] },
+    "main-one-c1": { conversationId: "lane-conversation", messages: turn("main-one-c1", "run-20261018T010100000000Z-bbbb0002", "second"), nextBefore: "run-20261018T005900000000Z-bbbb0000" }
+  };
+  const client = { async chatSessionIds(primary) { return [primary, primary + "-c1"]; }, async history(agentId) { return histories[agentId]; } };
+  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: false }));
+  const merged = await manager.chatHistory(client, "main-one");
+  assert.equal(merged.conversationId, "conversation-one", "the chat keeps its primary conversation");
+  assert.deepEqual([...merged.messages].map(message => message.text), ["first", "answer first", "second", "answer second", "third", "answer third"]);
+  assert.equal(merged.nextBefore, "run-20261018T010000000000Z-aaaa0001", "older turns of any session load on the next page");
+  delete histories["main-one-c1"].nextBefore;
+  assert.equal((await manager.chatHistory(client, "main-one")).nextBefore, undefined);
+  assert.equal(await manager.chatHistory({ history: client.history }, "main-one"), histories["main-one"], "a runtime without internal sessions is unchanged");
+});
+
+test("chats with messages still waiting resume in the background after a restart, once and only when not open", async () => {
+  // Observed 2026-10-18: queued messages waited until the Human showed the chat tab.
+  const stored = new Map([
+    ["agentFactory.sidebarAgents.v1", [{ panelId: "panel-waiting", projectRoot: "/project", title: "Waiting", agentId: "main-wait" },
+      { panelId: "panel-idle", projectRoot: "/project", title: "Idle", agentId: "main-idle" }]],
+    ['agentFactory.composerOutbox.["/project","panel-waiting"]', { m1: { phase: "queued" }, m0: { phase: "accepted" } }],
+    ['agentFactory.composerOutbox.["/project","panel-idle"]', { m2: { phase: "accepted" }, m3: { phase: "removed" } }]
+  ]);
+  const memory = { get: (key, fallback) => stored.has(key) ? stored.get(key) : fallback, async update(key, value) { stored.set(key, value); } };
+  const manager = new module.exports.ChatPanelManager({ workspaceState: memory, globalState: memory }, {}, () => [], async () => ({ available: false }));
+  const opened = [];
+  manager.restoreProjectBinding = state => state;
+  manager.openSidebarAgent = async (state, background) => { opened.push([state.panelId, background]); };
+  manager.savedAgents = () => stored.get("agentFactory.sidebarAgents.v1");
+  manager.pendingDelegation = async () => false;
+  await manager.resumePendingQueues();
+  assert.deepEqual(opened, [["panel-waiting", true]], "only the chat with waiting messages opens, without taking focus");
+  manager.liveDuplicate = state => state.panelId === "panel-waiting";
+  opened.length = 0;
+  await manager.resumePendingQueues();
+  assert.deepEqual(opened, [], "an open chat resumes on its own");
+});
+
+test("delegated work of the current conversation that is running or unreported resumes its chat after a restart", async () => {
+  // Observed 2026-10-18: an Explorer finished after a restart and its result waited until the chat was opened.
+  const stored = new Map();
+  const memory = { get: (key, fallback) => stored.has(key) ? stored.get(key) : fallback, async update(key, value) { stored.set(key, value); } };
+  let flows = [], agents = [];
+  const client = {
+    async chatSessionIds(primary) { return [primary, primary + "-c1"]; },
+    async sessionConversationId() { return "lane-conversation"; },
+    async listChildSessions(sessionId) { return agents.filter(agent => agent.parentAgentId === sessionId); },
+    async advanceWorkflows(sessionId) { return flows.filter(flow => flow.parentAgentId === sessionId); }
+  };
+  const manager = new module.exports.ChatPanelManager({ workspaceState: memory, globalState: memory }, {}, () => [], async () => ({ available: true, client }));
+  const state = { panelId: "panel", projectRoot: "/project", agentId: "main-one", role: "main", conversationId: "primary-conversation" };
+  const results = () => manager.deliveryStorageKey("agentFactory.workflowResults.", state);
+  assert.equal(await manager.pendingDelegation(state), false, "nothing delegated");
+  flows = [{ loopId: "loop-1", parentAgentId: "main-one-c1", parentConversationId: "lane-conversation", status: "active", workAgentId: "explore-1" }];
+  agents = [{ agentId: "explore-1", runId: "run-x", parentAgentId: "main-one-c1", status: "running" }];
+  assert.equal(await manager.pendingDelegation(state), true, "an internal session's running workflow");
+  flows[0].status = "completed";
+  assert.equal(await manager.pendingDelegation(state), true, "finished but not reported");
+  const identity = flow => JSON.stringify([flow.loopId, flow.status, flow.latestWorkRunId, flow.latestVerificationRunId, flow.terminalReason, flow.controlPlaneError, flow.pendingDecision]);
+  flows[0].latestWorkRunId = "run-x";
+  stored.set(results(), { "loop-1": { identity: identity(flows[0]), state: "completed" } });
+  assert.equal(await manager.pendingDelegation(state), false, "reported");
+  // 2026-10-18: Main sent the result back (result alignment); the loop ended again with a new Work run.
+  flows[0].latestWorkRunId = "run-x2";
+  assert.equal(await manager.pendingDelegation(state), true, "the revised run's report is still due");
+  stored.set(results(), { "loop-1": { identity: identity(flows[0]), state: "completed" } });
+  assert.equal(await manager.pendingDelegation(state), false, "and is reported");
+  flows.push({ loopId: "loop-old", parentAgentId: "main-one", parentConversationId: "earlier-conversation", status: "active" });
+  assert.equal(await manager.pendingDelegation(state), false, "an earlier conversation's work does not reopen the chat");
+  agents.push({ agentId: "work-legacy", runId: "run-l", parentAgentId: "main-one", status: "running" });
+  assert.equal(await manager.pendingDelegation(state), true, "a running legacy child");
 });

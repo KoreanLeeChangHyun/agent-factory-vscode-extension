@@ -8,6 +8,16 @@ globalThis.AgentFactoryChat.requestMarkdown = function (text, tableLabel) {
   md.renderer.rules.link_close = () => "</span>";
   md.renderer.rules.image = (tokens, index) => md.utils.escapeHtml(tokens[index].content || tokens[index].attrGet("src") || "");
   body.innerHTML = md.render(text);
+  // A brief's Scope splits into English-headed "Do" and "Do not" lists (message 3e21c9f0); show them in the UI language.
+  const i18n = globalThis.AgentFactoryI18n;
+  if (i18n) {
+    const language = i18n.locale("auto", document.documentElement.dataset.hostLanguage);
+    const keys = { "do": "request.scopeDo", "do not": "request.scopeDont", "don't": "request.scopeDont" };
+    for (const heading of body.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+      const key = keys[heading.textContent.trim().replace(/^\d+(?:\.\d+)*\.\s*/, "").toLowerCase()];
+      if (key) heading.textContent = i18n.format(key, language);
+    }
+  }
   for (const table of body.querySelectorAll("table")) {
     const scroll = document.createElement("div"); scroll.className = "maestro-request-table";
     scroll.tabIndex = 0; scroll.setAttribute("role", "region"); scroll.setAttribute("aria-label", tableLabel);
@@ -2227,7 +2237,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
         tabs.append(tab);
       });
       dialog.append(tabs, baseline, additions); select(0);
-      for (const key of ["goal", "scope", "completion", "constraints"]) {
+      for (const key of ["goal", "scope", "completion", "references", "other"]) {
         const text = view.fields?.[key]?.trim();
         if (!text) continue;
         const section = node("section", undefined, "maestro-block");
@@ -2248,7 +2258,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
         if (change.runId) fact("linkedRun", change.runId);
         fact("receivedAt", change.at);
         fact("delivery", commandStatusLabel(change.status));
-        fact("application", t("request.applicationUnknown"));
         form.append(facts);
         for (const key of ["content", "reason", "impact", "completion"]) {
           const value = key === "content" ? (change.fields ? change.fields.content : change.text) : change.fields?.[key];

@@ -62,9 +62,19 @@ test('router and editor preserve independent settings from protocol to actual in
     editor: { model: 'gpt-editor', reasoningEffort: 'high', fast: true },
     fastByRoleModel: { editor: { 'gpt-editor': false } } };
   const copied = semanticProfileModels(defaults);
-  assert.deepEqual(copied.router, defaults.main);
-  assert.deepEqual(copied.editor, { model: 'gpt-editor', reasoningEffort: 'high', fast: false });
+  // An unset Router uses the provider's fast, affordable model, not the main model, with Luna's Fast tier
+  // (cost and speed decisions 2026-10-17).
+  assert.deepEqual(copied.router, { model: 'gpt-6-luna', reasoningEffort: 'low', fast: true });
+  assert.deepEqual(copied.editor, { model: 'gpt-editor', reasoningEffort: 'high', fast: false }, 'a selected model always wins');
   defaults.main.model = 'changed';
-  assert.equal(copied.router.model, 'gpt-main');
+  assert.equal(copied.router.model, 'gpt-6-luna');
+  assert.deepEqual(semanticProfileModels({ main: { model: 'claude-opus-5-5', reasoningEffort: 'high' } }).router, { model: 'claude-haiku-5-5', fast: false });
+  assert.deepEqual(semanticProfileModels({ main: { model: 'gemini-3.8-flash', reasoningEffort: 'low' } }).editor, { model: 'gemini-3.8-flash', reasoningEffort: 'low', fast: false },
+    'providers without a semantic transport keep the main model');
+  assert.deepEqual(semanticProfileModels({ main: { model: 'gpt-main' }, router: { reasoningEffort: 'medium' } }).router, { model: 'gpt-6-luna', reasoningEffort: 'medium', fast: true },
+    'an own effort applies to the default model');
+  assert.equal(semanticProfileModels({ main: { model: 'gpt-main' }, fastByRoleModel: { main: { 'gpt-main': true }, router: { 'gpt-6-luna': true } } }).router.fast, true);
+  assert.equal(semanticProfileModels({ main: { model: 'gpt-main', fast: false }, fastByRoleModel: { main: { 'gpt-main': false } } }).router.fast, true, "the main model's Fast choice does not carry to another model");
+  assert.equal(semanticProfileModels({ main: { model: 'gpt-main' }, fastByRoleModel: { router: { 'gpt-6-luna': false } } }).router.fast, false, 'the Human can turn the default Fast tier off');
   output.clear();
 });

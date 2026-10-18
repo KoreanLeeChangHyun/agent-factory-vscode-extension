@@ -1,0 +1,392 @@
+(function () {
+  "use strict";
+  const ARCHIFY = /\.(?:archify|architecture|sequence)\.json$/i;
+  const ANCHOR = "#__af_anchor__:";
+  /** Global holds the skills installed for every project; Project holds every Markdown file under docs/. */
+  const SCOPES = ["global", "project"];
+  /** How many recently changed current documents the empty viewer offers. */
+  const RECENT = 12;
+
+  /** "a/b/c.md" + "../d.md#x" → { path: "a/d.md", anchor: "x" }; undefined when it climbs above the source root. */
+  function resolveLink(base, href) {
+    const [target, anchor] = href.split("#");
+    if (!target) return { path: base, anchor: anchor ? decodeURIComponent(anchor) : "" };
+    const parts = base.split("/").slice(0, -1);
+    for (const part of decodeURIComponent(target).split("/")) {
+      if (!part || part === ".") continue;
+      if (part === "..") { if (!parts.length) return undefined; parts.pop(); } else parts.push(part);
+    }
+    return { path: parts.join("/"), anchor: anchor ? decodeURIComponent(anchor) : "" };
+  }
+  /** Heading anchors as GitHub writes them: lower case, punctuation dropped, spaces to hyphens; Hangul is kept. */
+  const slug = text => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+
+  /**
+   * Read-only Document viewer: a grouped list on the left, the rendered document on the right. Relative links move
+   * inside the viewer, linked Archify JSON renders as a diagram, and front matter and metadata.yaml stay folded.
+   */
+  globalThis.AgentFactoryControlDocs = function ({ container, vscode, t, language, saved, persist }) {
+    const node = (tag, text, className) => { const element = document.createElement(tag); if (text !== undefined) element.textContent = text; if (className) element.className = className; return element; };
+    const chevron = () => {
+      if (typeof document.createElementNS !== "function") return node("span", undefined, "docs-chevron");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "docs-chevron");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", "M6 4l4 4-4 4"); svg.append(path); return svg;
+    };
+    // Tree rows keep the date short so file names keep their width; the row tooltip carries the full time.
+    const brief = modified => new Date(modified).toLocaleString(language || undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const when = modified => modified ? new Date(modified).toLocaleString(language || undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+    let groups, listError = "", visible = false, requested = false, sequence = 0, listRequest = 0, readRequest = 0;
+    /** A reload after a file change keeps the reader's place instead of jumping to the anchor. */
+    let keepScroll;
+    let current = saved?.current && typeof saved.current.path === "string" ? saved.current : undefined;
+    let query = typeof saved?.query === "string" ? saved.query : "";
+    let scope = SCOPES.includes(saved?.scope) ? saved.scope : "project";
+    // Folders the reader unfolded or folded; others follow the default (roots open unless they hold only records).
+    const expanded = new Set(Array.isArray(saved?.expanded) ? saved.expanded : []);
+    const collapsed = new Set(Array.isArray(saved?.collapsed) ? saved.collapsed : []);
+    const LIST_WIDTH = { min: 160, view: 240, step: 16 };
+    let width = Number.isFinite(saved?.width) ? saved.width : undefined;
+    const trail = [];
+    const diagrams = new Map();
+
+    const toolbar = node("div", undefined, "logs-toolbar docs-toolbar");
+    const search = node("input"); search.type = "search"; search.placeholder = t("docs.search");
+    search.setAttribute("aria-label", t("docs.search")); search.value = query; search.spellcheck = false;
+    toolbar.append(search);
+    // The explorer pane: the Global | Project tabs above the folder tree.
+    const pane = node("div", undefined, "docs-pane");
+    const tabs = node("div", undefined, "docs-scopes"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", t("docs.tab"));
+    const scopeTabs = SCOPES.map(id => {
+      const tab = node("button", t("docs.scope." + id), "docs-scope"); tab.type = "button"; tab.dataset.scope = id;
+      tab.setAttribute("role", "tab"); tab.title = t("docs.scope." + id + ".about");
+      tab.addEventListener("click", () => selectScope(id));
+      tab.addEventListener("keydown", event => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault(); const next = SCOPES[(SCOPES.indexOf(id) + 1) % SCOPES.length]; selectScope(next); scopeTabs[SCOPES.indexOf(next)].focus();
+      });
+      tabs.append(tab); return tab;
+    });
+    const list = node("nav", undefined, "docs-list"); list.setAttribute("aria-label", t("docs.tab")); list.setAttribute("role", "tabpanel");
+    pane.append(tabs, list);
+    // The sash between the explorer and the document sets the explorer width; a double click restores the default.
+    const sash = node("div", undefined, "docs-sash"); sash.tabIndex = 0;
+    sash.setAttribute("role", "separator"); sash.setAttribute("aria-orientation", "vertical"); sash.setAttribute("aria-label", t("docs.resize"));
+    const view = node("article", undefined, "docs-view"); view.tabIndex = -1;
+    container.append(toolbar, pane, sash, view);
+    function markScope() {
+      for (const tab of scopeTabs) { const on = tab.dataset.scope === scope; tab.setAttribute("aria-selected", String(on)); tab.tabIndex = on ? 0 : -1; }
+    }
+    markScope();
+    /** Tabs switch the explorer and the recent list; an open document stays open. */
+    function selectScope(next) {
+      if (next === scope) return;
+      scope = next; markScope(); save(); list.scrollTop = 0; renderList(); renderHome();
+    }
+    const label = group => group.scope === "global" ? t("docs.source." + group.id) : group.base.split("/").pop();
+    // Files directly under docs/ sit at the top of the project tree, beside its folders, as in the explorer.
+    const flat = group => group.scope === "project" && group.id === "docs";
+    const allRecords = group => group.entries.length > 0 && group.entries.every(entry => entry.record);
+
+    const save = () => persist({ current, query, scope, expanded: [...expanded], collapsed: [...collapsed], ...(width ? { width } : {}) });
+    function applyWidth(next, store) {
+      const limit = Math.max(LIST_WIDTH.min, container.clientWidth - LIST_WIDTH.view);
+      width = next === undefined ? undefined : Math.round(Math.min(Math.max(next, LIST_WIDTH.min), limit));
+      if (width) container.style.setProperty("--docs-list-width", width + "px"); else container.style.removeProperty("--docs-list-width");
+      sash.setAttribute("aria-valuenow", String(Math.round(list.getBoundingClientRect().width)));
+      if (store) save();
+    }
+    if (width) container.style.setProperty("--docs-list-width", width + "px");
+    sash.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      event.preventDefault(); sash.setPointerCapture(event.pointerId); sash.classList.add("docs-sash-active");
+      const left = list.getBoundingClientRect().left;
+      const drag = moved => applyWidth(moved.clientX - left, false);
+      const stop = () => { sash.classList.remove("docs-sash-active"); sash.removeEventListener("pointermove", drag); sash.removeEventListener("pointerup", stop); sash.removeEventListener("pointercancel", stop); save(); };
+      sash.addEventListener("pointermove", drag); sash.addEventListener("pointerup", stop); sash.addEventListener("pointercancel", stop);
+    });
+    sash.addEventListener("dblclick", () => applyWidth(undefined, true));
+    sash.addEventListener("keydown", event => {
+      const step = event.key === "ArrowLeft" ? -LIST_WIDTH.step : event.key === "ArrowRight" ? LIST_WIDTH.step : 0;
+      if (!step) return;
+      event.preventDefault(); applyWidth(list.getBoundingClientRect().width + step, true);
+    });
+    function requestList() { listRequest = ++sequence; requested = true; vscode.postMessage({ type: "docs.list.request", requestId: listRequest }); }
+    function open(target, anchor = "", remember = true) {
+      if (remember && current && (current.source !== target.source || current.path !== target.path)) trail.push(current);
+      current = { source: target.source, path: target.path, anchor };
+      readRequest = ++sequence; save(); renderList();
+      view.replaceChildren(node("p", t("docs.reading"), "docs-status"));
+      vscode.postMessage({ type: "docs.read.request", requestId: readRequest, source: target.source, path: target.path });
+    }
+    search.addEventListener("input", () => { query = search.value; save(); renderList(); });
+    function close() { current = undefined; trail.length = 0; readRequest = ++sequence; save(); renderList(); renderHome(); }
+
+    const same = item => current && current.source === item.source && current.path === item.path;
+    /** With no document open, the viewer lists the current documents changed most recently. */
+    function renderHome() {
+      if (current) return;
+      if (listError || !groups) { view.replaceChildren(node("p", t(listError ? "docs.select" : "docs.loading"), "docs-status")); return; }
+      const recent = groups.filter(group => group.scope === scope)
+        .flatMap(group => group.entries.filter(entry => entry.modified && !entry.record).map(entry => ({ group, entry })))
+        .sort((a, b) => b.entry.modified - a.entry.modified).slice(0, RECENT);
+      if (!recent.length) { view.replaceChildren(node("p", t("docs.select"), "docs-status")); return; }
+      const home = node("section", undefined, "docs-home");
+      home.append(node("h2", t("docs.recent." + scope), "docs-home-title"));
+      const rows = node("ul", undefined, "docs-recent");
+      for (const { group, entry } of recent) {
+        const button = node("button", undefined, "docs-recent-entry"); button.type = "button";
+        button.dataset.source = entry.source; button.dataset.path = entry.path; button.title = entry.path;
+        const head = node("span", undefined, "docs-recent-head");
+        head.append(node("span", entry.title, "docs-entry-title"), node("span", label(group) + " · " + when(entry.modified), "docs-recent-meta"));
+        button.append(head);
+        if (entry.description) button.append(node("span", entry.description, "docs-entry-description"));
+        button.addEventListener("click", () => open(entry));
+        const row = node("li"); row.append(button); rows.append(row);
+      }
+      home.append(rows);
+      view.replaceChildren(home);
+    }
+    /**
+     * The explorer tree: each group is a root folder, entry paths below the group's base become folders and files.
+     * Records (history, lessons) list their files newest first; everything else is sorted by name, folders first.
+     */
+    function tree() {
+      const roots = [];
+      const needle = query.trim().toLowerCase();
+      for (const group of groups.filter(item => item.scope === scope)) {
+        const root = { key: "g:" + group.source + ":" + group.id, dir: group.base, label: label(group), group: group.id, count: 0, folders: new Map(), files: [], start: !allRecords(group), flat: flat(group) };
+        const prefix = group.base ? group.base + "/" : "";
+        for (const entry of group.entries) {
+          const hit = !needle || [entry.title, entry.description, entry.path, ...entry.files].some(value => value && value.toLowerCase().includes(needle));
+          if (!hit) continue;
+          root.count++;
+          const packageDir = entry.path.slice(0, entry.path.lastIndexOf("/"));
+          for (const path of [entry.path, ...entry.files]) {
+            if (needle && path !== entry.path && !path.toLowerCase().includes(needle) && ![entry.title, entry.description].some(value => value && value.toLowerCase().includes(needle))) continue;
+            const parts = (path.startsWith(prefix) ? path.slice(prefix.length) : path).split("/");
+            let folder = root, dir = prefix.slice(0, -1);
+            for (const part of parts.slice(0, -1)) {
+              dir = dir ? dir + "/" + part : part;
+              let next = folder.folders.get(part);
+              if (!next) { next = { key: entry.source + ":" + dir, dir, label: part, folders: new Map(), files: [] }; folder.folders.set(part, next); }
+              // The package folder carries the package's name and description for its tooltip.
+              if (dir === packageDir && /(?:^|\/)SKILL\.md$/.test(entry.path)) next.entry = entry;
+              folder = next;
+            }
+            folder.files.push({ key: entry.source + ":" + path, label: parts.at(-1), source: entry.source, path, entry,
+              modified: entry.record && path === entry.path ? entry.modified : undefined });
+            if (entry.record) folder.records = true;
+          }
+        }
+        if (!root.count) continue;
+        const order = folder => {
+          folder.children = [...folder.folders.values()].sort((a, b) => a.label.localeCompare(b.label)).map(order);
+          folder.files.sort(folder.records ? (a, b) => (b.modified ?? 0) - (a.modified ?? 0) || a.label.localeCompare(b.label) : (a, b) => a.label.localeCompare(b.label));
+          folder.children.push(...folder.files);
+          return folder;
+        };
+        roots.push(order(root));
+      }
+      return roots;
+    }
+    const holdsCurrent = folder => folder.children.some(child => child.children ? holdsCurrent(child) : same(child));
+    function renderList() {
+      const scroll = list.scrollTop;
+      const focused = list.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
+      list.replaceChildren();
+      if (listError) { list.append(node("p", t("docs.listError", listError), "docs-status")); return; }
+      if (!groups) { list.append(node("p", t("docs.loading"), "docs-status")); return; }
+      const roots = tree();
+      if (!roots.length) { list.append(node("p", t(query.trim() ? "docs.noMatch" : "docs.empty"), "docs-status")); return; }
+      const rows = node("div", undefined, "docs-tree"); rows.setAttribute("role", "tree"); rows.setAttribute("aria-label", t("docs.tab"));
+      let first;
+      const add = (item, level, parent) => {
+        const folder = Boolean(item.children);
+        // A search shows every match; the open document's folders are revealed, as in an editor's explorer.
+        const open = folder && (Boolean(query.trim()) || expanded.has(item.key) || (!collapsed.has(item.key) && (item.start || holdsCurrent(item))));
+        const row = node("div", undefined, "docs-row" + (level === 1 && folder ? " docs-root" : ""));
+        row.setAttribute("role", "treeitem"); row.setAttribute("aria-level", String(level)); row.tabIndex = -1;
+        row.dataset.key = item.key; if (parent) row.dataset.parent = parent;
+        if (item.group) row.dataset.group = item.group;
+        row.style.setProperty("--docs-level", String(level - 1));
+        if (folder) { row.setAttribute("aria-expanded", String(open)); row.append(chevron()); }
+        else { row.append(node("span", undefined, "docs-twistie")); row.dataset.source = item.source; row.dataset.path = item.path; row.setAttribute("aria-selected", String(Boolean(same(item)))); }
+        row.append(node("span", item.label, "docs-row-label"));
+        if (item.count !== undefined) row.append(node("span", String(item.count), "docs-count"));
+        else if (item.modified) row.append(node("span", brief(item.modified), "docs-row-date"));
+        const about = item.entry && (folder || item.path === item.entry.path) && (item.entry.title !== item.label || item.entry.description)
+          ? [item.entry.title, item.entry.description].filter(Boolean).join("\n") + "\n" : "";
+        row.title = about + (folder ? item.dir || "" : item.path) + (item.modified ? "\n" + when(item.modified) : "");
+        row.addEventListener("click", () => { row.focus(); activate(row); });
+        rows.append(row);
+        if (!first) first = row;
+        if (open) for (const child of item.children) add(child, level + 1, item.key);
+      };
+      for (const root of roots) if (root.flat) for (const child of root.children) add(child, 1); else add(root, 1);
+      list.append(rows);
+      const target = (focused && rows.querySelector(`[data-key="${CSS.escape(focused)}"]`)) || rows.querySelector('[aria-selected="true"]') || first;
+      target.tabIndex = 0;
+      if (focused) target.focus({ preventScroll: true });
+      list.scrollTop = scroll;
+    }
+    /** A folder row folds or unfolds; a file row opens its document. */
+    function activate(row, unfold) {
+      const key = row.dataset.key;
+      if (row.hasAttribute("aria-expanded")) {
+        const next = unfold ?? row.getAttribute("aria-expanded") !== "true";
+        if (query.trim()) return;
+        if (next) { expanded.add(key); collapsed.delete(key); } else { expanded.delete(key); collapsed.add(key); }
+        save(); renderList();
+      } else open({ source: row.dataset.source, path: row.dataset.path });
+    }
+    // Explorer keys: Up/Down move, Right unfolds then enters, Left folds then goes to the parent, Enter/Space activate.
+    list.addEventListener("keydown", event => {
+      const row = event.target.closest?.(".docs-row");
+      if (!row) return;
+      const rows = [...list.querySelectorAll(".docs-row")];
+      const index = rows.indexOf(row);
+      const move = next => { if (!next) return; row.tabIndex = -1; next.tabIndex = 0; next.focus(); next.scrollIntoView({ block: "nearest" }); };
+      const folder = row.hasAttribute("aria-expanded"), open = row.getAttribute("aria-expanded") === "true";
+      if (event.key === "ArrowDown") move(rows[index + 1]);
+      else if (event.key === "ArrowUp") move(rows[index - 1]);
+      else if (event.key === "Home") move(rows[0]);
+      else if (event.key === "End") move(rows.at(-1));
+      else if (event.key === "ArrowRight") { if (folder && !open) activate(row, true); else if (folder) move(rows[index + 1]); }
+      else if (event.key === "ArrowLeft") { if (folder && open) activate(row, false); else move(list.querySelector(`[data-key="${CSS.escape(row.dataset.parent || "")}"]`)); }
+      else if (event.key === "Enter" || event.key === " ") activate(row);
+      else return;
+      event.preventDefault();
+    });
+
+    function markdown(source, base, text) {
+      const body = node("div", undefined, "docs-body markdown-body");
+      if (!globalThis.markdownit) { body.textContent = text; return body; }
+      const md = globalThis.markdownit({ html: false, linkify: false });
+      const escape = md.utils.escapeHtml;
+      // Inline <a id="..."></a> anchors become empty marker links before parsing, so they keep their place.
+      // Whole-line HTML comments are authoring notes, not content.
+      const prepared = text.replace(/^[ \t]*<!--[\s\S]*?-->[ \t]*$/gm, "").replace(/<a id="([^"<>]+)"><\/a>/g, (_, id) => `[](${ANCHOR}${id})`);
+      md.renderer.rules.link_open = (tokens, index) => {
+        const href = tokens[index].attrGet("href") || "";
+        if (href.startsWith(ANCHOR)) return `<span class="docs-anchor" id="${escape(decodeURIComponent(href.slice(ANCHOR.length)))}">`;
+        return `<a href="#" class="docs-link" data-href="${escape(href)}" title="${escape(href)}">`;
+      };
+      md.renderer.rules.link_close = (tokens, index) => {
+        for (let open = index - 1; open >= 0; open--) if (tokens[open].type === "link_open") return (tokens[open].attrGet("href") || "").startsWith(ANCHOR) ? "</span>" : "</a>";
+        return "</a>";
+      };
+      // Images are shown as links to their file; the viewer loads no project images.
+      md.renderer.rules.image = (tokens, index) => `<a href="#" class="docs-link" data-href="${escape(tokens[index].attrGet("src") || "")}">${escape(tokens[index].content || tokens[index].attrGet("src") || "")}</a>`;
+      body.innerHTML = md.render(prepared);
+      for (const heading of body.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+        if (!heading.id) heading.id = slug(heading.textContent);
+        // Links often name a numbered heading without its number ("5. 제품 요구사항" → #제품-요구사항).
+        heading.dataset.anchor = slug(heading.textContent.replace(/^\s*\d+(?:\.\d+)*\.?\s+/, ""));
+      }
+      for (const table of body.querySelectorAll("table")) {
+        const scroll = node("div", undefined, "docs-table"); scroll.tabIndex = 0;
+        table.before(scroll); scroll.append(table);
+      }
+      for (const link of body.querySelectorAll("a.docs-link")) {
+        const href = link.dataset.href;
+        if (/^[a-z][a-z0-9+.-]*:/i.test(href)) { link.classList.add("docs-external"); link.title = `${t("docs.external")}: ${href}`; link.addEventListener("click", event => event.preventDefault()); continue; }
+        const target = resolveLink(base, href);
+        if (!target) { link.classList.add("docs-outside"); link.title = t("docs.outside"); link.addEventListener("click", event => event.preventDefault()); continue; }
+        link.addEventListener("click", event => {
+          event.preventDefault();
+          if (target.path === base) { scrollTo(target.anchor); return; }
+          if (/\.(?:md|markdown)$/i.test(target.path)) open({ source, path: target.path }, target.anchor);
+          else vscode.postMessage({ type: "docs.open", source, path: target.path });
+        });
+        // A linked Archify diagram is drawn right after the paragraph or list item that links it.
+        if (ARCHIFY.test(target.path)) {
+          const block = link.closest("p, li, td") || link;
+          const figure = node("figure", undefined, "docs-diagram"); figure.dataset.path = target.path;
+          figure.append(node("p", t("docs.diagram.loading"), "docs-status"));
+          if (block.tagName === "TD") block.append(figure); else block.after(figure);
+          const key = source + "\0" + target.path;
+          diagrams.set(key, [...(diagrams.get(key) || []), figure]);
+          vscode.postMessage({ type: "docs.diagram.request", requestId: ++sequence, source, path: target.path });
+        }
+      }
+      return body;
+    }
+    function scrollTo(anchor) {
+      if (!anchor) { view.scrollTop = 0; return; }
+      const target = view.querySelector(`[id="${CSS.escape(anchor)}"]`) || view.querySelector(`[id="${CSS.escape(slug(anchor))}"]`)
+        || view.querySelector(`[data-anchor="${CSS.escape(slug(anchor))}"]`);
+      if (target) target.scrollIntoView({ block: "start" });
+    }
+    function renderDocument(message) {
+      diagrams.clear();
+      const header = node("header", undefined, "docs-head");
+      // Only the file name is shown; the explorer already shows where it lives and the tooltip holds the full path.
+      const path = node("span", message.path.split("/").pop(), "docs-path");
+      path.title = (message.source !== "project" ? t("docs.source." + message.source) + " · " : "") + message.path;
+      const actions = node("div", undefined, "docs-actions");
+      if (trail.length) {
+        const back = node("button", t("docs.back"), "maestro-button"); back.type = "button";
+        back.addEventListener("click", () => { const previous = trail.pop(); if (previous) open(previous, previous.anchor, false); });
+        actions.append(back);
+      }
+      const original = node("button", t("docs.openSource"), "maestro-button"); original.type = "button";
+      original.addEventListener("click", () => vscode.postMessage({ type: "docs.open", source: message.source, path: message.path }));
+      const shut = node("button", t("docs.close"), "maestro-button"); shut.type = "button";
+      shut.addEventListener("click", close);
+      actions.append(original, shut);
+      header.append(path, actions);
+      view.replaceChildren(header);
+      const head = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(message.text);
+      // Front matter and metadata.yaml are records about the document; they stay folded below its title line.
+      const meta = [head?.[1], message.metadata].filter(Boolean).join("\n---\n");
+      if (meta) {
+        const fold = node("details", undefined, "docs-metadata");
+        fold.append(node("summary", t("docs.metadata")), node("pre", meta));
+        view.append(fold);
+      }
+      view.append(markdown(message.source, message.path, head ? message.text.slice(head[0].length) : message.text));
+      if (keepScroll !== undefined) { view.scrollTop = keepScroll; keepScroll = undefined; } else scrollTo(current?.anchor);
+    }
+
+    return {
+      setVisible(next) {
+        visible = next;
+        if (!visible) return;
+        if (!requested) requestList();
+        if (current && !view.querySelector(".docs-body")) open(current, current.anchor, false);
+        else if (!current) renderHome();
+      },
+      receive(message) {
+        if (message.type === "docs.changed") {
+          // The open document is read again in place; its rendered text stays until the new text arrives.
+          if (requested) requestList();
+          if (current && view.querySelector(".docs-body")) {
+            keepScroll = view.scrollTop; readRequest = ++sequence;
+            vscode.postMessage({ type: "docs.read.request", requestId: readRequest, source: current.source, path: current.path });
+          }
+        } else if (message.type === "docs.list") {
+          if (message.requestId !== listRequest) return;
+          listError = message.error || ""; if (!message.error) groups = message.groups || [];
+          renderList(); renderHome();
+        } else if (message.type === "docs.read") {
+          if (message.requestId !== readRequest) return;
+          if (message.error) { keepScroll = undefined; view.replaceChildren(node("p", t("docs.readError", message.error), "docs-status docs-error")); }
+          else renderDocument(message);
+        } else if (message.type === "docs.diagram") {
+          for (const figure of diagrams.get(message.source + "\0" + message.path) || []) {
+            figure.replaceChildren();
+            try {
+              if (message.error) throw new Error(message.error);
+              const image = node("img"); const rendered = globalThis.AgentFactoryArchifySvg(message.diagram);
+              image.src = rendered.src; image.alt = message.diagram.title;
+              if (rendered.size) image.style.maxWidth = rendered.size.width + "px";
+              figure.append(image, node("figcaption", message.diagram.title));
+            } catch (error) {
+              figure.append(node("p", t("docs.diagram.error", error instanceof Error ? error.message : String(error)), "docs-status docs-error"));
+            }
+          }
+        }
+      }
+    };
+  };
+})();

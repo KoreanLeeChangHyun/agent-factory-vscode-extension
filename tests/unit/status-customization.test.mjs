@@ -4,6 +4,7 @@ import { runUiInNewContext as runInNewContext } from "../support/ui-localization
 import test from "node:test";
 import { build } from "esbuild";
 import { readChatSource } from "../support/chat-source.mjs";
+import { importTypeScript } from "../support/import-typescript.mjs";
 
 const script = await readChatSource();
 const section = (from, to) => script.slice(script.indexOf(from), script.indexOf(to, script.indexOf(from)));
@@ -64,10 +65,62 @@ test("selection preserves empty arrays, order and legacy IDs without injecting h
   const { run, sent, persisted } = harness();
   assert.deepEqual(clean(run('normalizeStatusItems(["runtime", "agent", "runtime", "invalid"])')), ["runtime", "agent"]);
   assert.deepEqual(clean(run('normalizeStatusItems([])')), []);
-  assert.deepEqual(clean(run('normalizeStatusItems(undefined)')), ["status", "agents", "project", "branch", "context", "queue"]);
+  assert.deepEqual(clean(run('normalizeStatusItems(undefined)')), ["status", "project", "branch", "fiveHourRemaining", "weeklyRemaining", "queue"]);
   run('setStatusItems(["weekly", "model"]); setStatusItems([])');
   assert.deepEqual(sent.at(-1), { type: "status.reorder", items: [] });
   assert.deepEqual(persisted, [["weekly", "model"], []]);
+});
+
+test("the performer status bar is kept apart from the conductor's and never offers conductor-only items", () => {
+  const { run, sent, context, nodes } = harness();
+  context.state.statusItems = ["status", "agents", "queue"];
+  assert.equal(run('statusScope()'), "conductor");
+  // Performer mode in a Main chat: until it is changed the performer bar shows its own defaults.
+  context.enterAction = () => "direct";
+  assert.equal(run('statusScope()'), "performer");
+  assert.deepEqual(clean(run('activeStatusItems()')), ["status", "project", "branch", "elapsed", "context", "fiveHourRemaining", "weeklyRemaining"]);
+  run('setStatusItems(["model", "elapsed"])');
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["model", "elapsed"], scope: "performer" });
+  assert.deepEqual(clean(context.state.statusItems), ["status", "agents", "queue"], "the conductor list is untouched");
+  run('renderStatusCatalog()');
+  const catalog = nodes.get('status-catalog');
+  assert.equal(catalog.dataset.scope, "performer");
+  assert.equal(catalog.children.some(node => node.dataset.itemId === "agents"), false);
+  assert.match(catalog.children[0].textContent, /^Performer status bar · /);
+  // Back in conductor mode the conductor list returns and edits go to it.
+  context.enterAction = () => "orchestrate";
+  assert.deepEqual(clean(run('activeStatusItems()')), ["status", "agents", "queue"]);
+  run('setStatusItems(["queue"])');
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["queue"] });
+  assert.deepEqual(clean(context.state.performerStatusItems), ["model", "elapsed"]);
+  // A performer chat also drops the items only a Main chat can show.
+  context.state.role = "work";
+  run('setStatusItems(["queue", "task", "model"])');
+  assert.deepEqual(sent.at(-1).items, ["model"]);
+});
+
+test("the 5-hour and weekly items show the chat provider's account windows ahead of the chat's last report", () => {
+  const { run, context } = harness();
+  context.state.model = "claude-opus-5-5";
+  context.state.fiveHourUsedPercent = 10;
+  context.state.weeklyUsedPercent = 20;
+  assert.equal(run('statusLabel("fiveHourRemaining")'), "5h left 90%", "the chat's own report before any account record");
+  run('accountUsage = { codex: { fiveHourUsedPercent: 70, weeklyUsedPercent: 30 }, claude: { fiveHourUsedPercent: 40 } }');
+  assert.equal(run('statusLabel("fiveHourRemaining")'), "5h left 60%", "the shared record of the chat's provider wins");
+  assert.equal(run('statusLabel("weeklyRemaining")'), "Wk left 80%", "a window the record lacks keeps the chat's report");
+  context.state.model = "gpt-6.1-sol";
+  assert.equal(run('statusLabel("weeklyRemaining")'), "Wk left 70%");
+  context.state.model = "antigravity/claude-opus-5-5-high";
+  context.state.fiveHourUsedPercent = undefined;
+  assert.equal(run('statusItemAvailable("fiveHourRemaining")'), false, "another pool's record is never shown");
+  run('accountUsage = { "antigravity-claude-gpt": { fiveHourUsedPercent: 25 } }');
+  assert.equal(run('statusLabel("fiveHourRemaining")'), "5h left 75%");
+  run('accountUsage = { "antigravity-gemini": { weeklyUsedPercent: 11 }, "antigravity-gemini-argon": { weeklyUsedPercent: 80 } }');
+  for (const model of ['gemini-4-argon','antigravity/gemini-4-argon']) {
+    context.state.model=model;context.state.fiveHourUsedPercent=10;
+    assert.equal(run('statusLabel("weeklyRemaining")'), 'Wk left 20%');
+    assert.equal(run('statusItemAvailable("fiveHourRemaining")'),false,'Argon does not inherit another pool’s 5-hour window');
+  }
 });
 
 test("catalog checkboxes toggle fields and keyboard buttons persist ordered choices", () => {
@@ -290,6 +343,9 @@ test("host config and protocol accept the complete catalog and reject malformed 
   assert.equal(parseClientMessage({ type: 'status.reorder', items: ['queue', 'queue'] }), undefined);
   assert.equal(parseClientMessage({ type: 'status.reorder', items: ['bad'] }), undefined);
   assert.deepEqual(parseClientMessage({ type: 'status.reorder', items: [] }).items, []);
+  assert.deepEqual(parseClientMessage({ type: 'status.reorder', items: ['queue'], scope: 'performer' }), { type: 'status.reorder', items: ['queue'], scope: 'performer' });
+  assert.deepEqual(parseClientMessage({ type: 'status.reorder', items: ['queue'], scope: 'conductor' }), { type: 'status.reorder', items: ['queue'] });
+  assert.equal(parseClientMessage({ type: 'status.reorder', items: ['queue'], scope: 'other' }), undefined);
   assert.deepEqual(parseClientMessage({ type: 'status.reorder', items: catalog }).items, catalog);
   const manifest = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.deepEqual([...manifest.contributes.configuration.properties['agentFactory.mainChat.statusItems'].items.enum].sort(), catalog.sort());
@@ -340,14 +396,15 @@ test("Usage settings list each provider's remaining share and refill time", () =
     document: { createElement: make, getElementById: id => id === "account-usage" ? root : undefined },
     statusSettings: { hidden: false }, Date, Number
   };
-  runInNewContext([
-    section('  let accountUsage = {};', '  const settingsTabs ='),
+  runInNewContext(['let accountUsage = {};',
+    section('  // Antigravity keeps separate quota pools', '  const settingsTabs ='),
     section('  function formatPercent(', '  function renderContextStatus('),
     section('  function safePercentOrUndefined(', '  function normalizeSettingValue(')
   ].join('\n') + '\nglobalThis.setUsage = value => { accountUsage = value; };', context);
   const later = Date.now() + 2 * 60 * 60 * 1000;
   context.setUsage({ claude: { fiveHourUsedPercent: 80, fiveHourResetsAt: later / 1000, weeklyUsedPercent: 41, reportedAt: Date.now() },
-    "antigravity-gemini": { fiveHourUsedPercent: 11.4, weeklyUsedPercent: 11.6, weeklyResetsAt: later / 1000, reportedAt: Date.now() } });
+    "antigravity-gemini": { fiveHourUsedPercent: 11.4, weeklyUsedPercent: 11.6, weeklyResetsAt: later / 1000, reportedAt: Date.now() },
+    "antigravity-gemini-argon": { weeklyUsedPercent: 80, reportedAt: Date.now() } });
   runInNewContext('renderAccountUsage()', context);
   const text = node => [node.textContent, ...node.children.map(text)].join(' ');
   const find = (node, predicate) => [node, ...node.children.flatMap(child => find(child, predicate))].filter(predicate);
@@ -366,4 +423,18 @@ test("Usage settings list each provider's remaining share and refill time", () =
   assert.deepEqual(find(gemini, node => node.tagName === 'progress').map(node => node.value), [88.6, 88.4]);
   assert.match(text(thirdParty.children[0]), /Antigravity · Claude\/GPT/);
   assert.match(text(thirdParty), /No usage has been reported yet/);
+  const argon=root.children[4];
+  assert.match(text(argon.children[0]), /Antigravity · Argon/);
+  assert.deepEqual(find(argon,node=>node.tagName==='progress').map(node=>node.value),[20]);
+});
+
+test("the host's performer list has its own defaults until it is saved once", async () => {
+  const { resolvePerformerStatusItems } = await importTypeScript("src/core/config/resolver.ts");
+  const defaults = ["status", "project", "branch", "elapsed", "context", "fiveHourRemaining", "weeklyRemaining"];
+  assert.deepEqual(resolvePerformerStatusItems(undefined), defaults);
+  assert.deepEqual(resolvePerformerStatusItems(["model", "agents", "bad"]), ["model"]);
+  assert.deepEqual(resolvePerformerStatusItems(["agents"]), defaults, "a list of only conductor items falls back to the defaults");
+  assert.deepEqual(resolvePerformerStatusItems([]), []);
+  const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
+  assert.deepEqual(manifest.contributes.configuration.properties["agentFactory.mainChat.performerStatusItems"].default, defaults);
 });

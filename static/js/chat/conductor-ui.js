@@ -328,14 +328,7 @@ globalThis.AgentFactoryChat.conductorUi = function (host) {
     const targetRow = document.getElementById("conductor-target-row");
     filters.hidden = targetRow.hidden = !enabled;
     document.body.classList.toggle("conductor-ui-enabled", enabled);
-    const mode = document.querySelector("#orchestrate-mode-button span");
-    if (mode) {
-      mode.textContent = enabled ? uiLocale().startsWith("ko") ? "지휘자" : "Conductor" : host.t("ui.orchestrate");
-      if (enabled) {
-        const label = mode.textContent + " · " + host.t(mode.parentElement.getAttribute("aria-pressed") === "true" ? "ui.on" : "ui.off");
-        mode.parentElement.title = label; mode.parentElement.setAttribute("aria-label", label);
-      }
-    }
+    // The mode button names its own mode (chat.js updateModeControls).
     if (!enabled) return;
     for (const [index, filter] of ["all", "tasks", "decisions"].entries()) {
       const control = filters.children[index]; control.textContent = text(filter) + (filter === "decisions" ? " " + decisionCount() : "");

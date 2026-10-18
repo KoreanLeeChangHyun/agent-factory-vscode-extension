@@ -52,7 +52,7 @@ test('supplied sets are available once; detection selects the project default wi
   ]) {
     const f=await fixture();let choices=0;
     await Promise.all([1,2,3].map(()=>f.store.initializeAgentDefaults(f.global,detected,f.workspace,()=>{choices++;return choice;})));
-    assert.equal(snapshot(f).presets.length,5);
+    assert.equal(snapshot(f).presets.length,4);
     assert.equal(selected(f).id,'factory-'+id);
     assert.equal(choices,1);assert.deepEqual(f.writes,[]);
     for(const set of snapshot(f).presets) for(const role of ['main','work','workLight','verification']) {
@@ -93,7 +93,7 @@ test('deleting an in-use custom set clears every project reference and preserves
   await f.global.update('unrelated',{setting:'preserve'});
   f.vscode.workspace.workspaceFolders=[{uri:{fsPath:'/second'}}];
   await f.store.initializeAgentDefaults(f.global,providers,memory(),()=>0.99);
-  assert.equal(selected(f).id,'factory-antigravity');assert.equal(snapshot(f).presets.length,6);
+  assert.equal(selected(f).id,'factory-antigravity');assert.equal(snapshot(f).presets.length,5);
   await act(f,'save','Second custom',selected(f).settings);await act(f,'default','Second custom');
   const second=selected(f);
   await act(f,'rename',second.name,undefined,'Shared name');
@@ -126,7 +126,7 @@ test('deleting an in-use custom set clears every project reference and preserves
 test('no provider leaves an explicit unconfigured set and reconnecting never overwrites the choice',async()=>{
   const f=await fixture();await f.store.initializeAgentDefaults(f.global,{codex:false,claude:false},f.workspace);
   assert.equal(selected(f).name,'Unconfigured');assert.equal(selected(f).settings.main.model,undefined);
-  assert.equal(snapshot(f).presets.length,6,'Supplied sets remain available for later selection');
+  assert.equal(snapshot(f).presets.length,5,'Supplied sets remain available for later selection');
   await f.store.initializeAgentDefaults(f.global,providers,f.workspace);
   assert.equal(selected(f).name,'Unconfigured');
   await assert.rejects(act(f,'copy','Unconfigured'),/complete|valid/i);
@@ -170,7 +170,7 @@ test('failed atomic initialization retries the original provider choice without 
   await assert.rejects(f.store.initializeAgentDefaults(f.global,providers,f.workspace,choose),/storage unavailable/);
   assert.equal(snapshot(f).presets.length,0);
   fail=false;await f.store.initializeAgentDefaults(f.global,providers,f.workspace,choose);
-  assert.equal(choices,1);assert.equal(selected(f).id,'factory-antigravity');assert.equal(snapshot(f).presets.length,5);
+  assert.equal(choices,1);assert.equal(selected(f).id,'factory-antigravity');assert.equal(snapshot(f).presets.length,4);
 });
 
 test('failed designation retains the prior default and serial edits retain each changed field',async()=>{
@@ -201,7 +201,7 @@ test('a window without a project has the set library but no global default',asyn
   const f=await fixture();f.vscode.workspace.workspaceFolders=[];
   await f.store.initializeAgentDefaults(f.global,providers,f.workspace);
   assert.equal(snapshot(f).projectAvailable,false);assert.equal(snapshot(f).defaultSetId,undefined);
-  assert.equal(snapshot(f).presets.length,5);assert.deepEqual(snapshot(f).global,{});
+  assert.equal(snapshot(f).presets.length,4);assert.deepEqual(snapshot(f).global,{});
   await assert.rejects(act(f,'default','Codex'),/Open a project/);
 });
 
@@ -217,22 +217,23 @@ test('legacy globals are retained as sets but never become a settings layer for 
 });
 
 
-test('all five supplied sets are immutable, with independent editable clones', async()=>{
+test('all four supplied sets are immutable, with independent editable clones', async()=>{
   const f=await fixture();await f.store.initializeAgentDefaults(f.global,providers,f.workspace,()=>0);
-  assert.deepEqual(snapshot(f).presets.map(set=>set.name),['Codex','Claude','Antigravity','Agent Factory','Super Factory']);
+  assert.deepEqual(snapshot(f).presets.map(set=>set.name),['Codex','Claude','Antigravity','Maestro']);
   for(const set of snapshot(f).presets){
     assert.equal(set.builtIn,true);
     for(const action of ['rename','delete','update'])await assert.rejects(act(f,action,set.name,{},'New name'),/Built-in/);
     await assert.rejects(field(f,set.name,'main','model','gpt-other'),/Built-in/);
     await assert.rejects(f.store.updateAgentPresetFastMode(f.global,f.workspace,'chat','global',set.name,'main','gpt-6-astra',true),/Built-in/);
   }
-  const source=snapshot(f).presets.find(set=>set.name==='Super Factory');
+  // Before the host's providers are observed, Maestro reads as if every researched candidate were available.
+  const source=snapshot(f).presets.find(set=>set.name==='Maestro');
   assert.deepEqual(['main','work','workLight','verification'].map(role=>[source.settings[role].model,source.settings[role].reasoningEffort]),[
-    ['gpt-6-astra','high'],['claude-fable-5-1','high'],['gpt-6.1-sol','high'],['gpt-6-astra','high']]);
+    ['claude-opus-5-5','medium'],['claude-opus-5-5','high'],['claude-sonnet-5-5','medium'],['gpt-6-astra','high']]);
   await act(f,'save','My Super',source.settings);
   await field(f,'My Super','workLight','model','gpt-custom');
   assert.equal(snapshot(f).presets.find(set=>set.name==='My Super').builtIn,false);
-  assert.equal(snapshot(f).presets.find(set=>set.name==='Super Factory').settings.workLight.model,'gpt-6.1-sol');
+  assert.equal(snapshot(f).presets.find(set=>set.name==='Maestro').settings.workLight.model,'claude-sonnet-5-5');
   await act(f,'save','Second copy',snapshot(f).presets.find(set=>set.name==='My Super').settings);
   await act(f,'delete','My Super');
   assert.equal(snapshot(f).presets.find(set=>set.name==='Second copy').settings.workLight.model,'gpt-custom');
@@ -249,7 +250,7 @@ test('upgrade preserves customized supplied sets and defaults, restores missing 
   ],projectDefaults:{'/project':'factory-codex','/second':'default2'},migratedProjects:['/project']});
   await f.store.initializeAgentDefaults(f.global,providers,f.workspace,()=>{throw Error('must not reselect');});
   assert.equal(selected(f).settings.main.model,'gpt-preserved');assert.equal(selected(f).builtIn,false);
-  assert.equal(snapshot(f).presets.filter(set=>set.builtIn).length,5);
+  assert.equal(snapshot(f).presets.filter(set=>set.builtIn).length,4);
   assert.equal(snapshot(f).presets.some(set=>set.name==='Default (2)'),false);
   assert.equal(snapshot(f).presets.find(set=>set.name==='Default (3)').settings.main.model,'gpt-different');
   assert.equal(f.global.get('agentFactory.agentSets.v3').projectDefaults['/second'],'default1');
@@ -276,7 +277,7 @@ test('untouched old supplied sets upgrade in place while retaining the project d
   await f.global.update('agentFactory.agentSets.v3',{sets:[{id:'factory-codex',name:'Agent Factory · Codex',settings}],projectDefaults:{'/project':'factory-codex'},migratedProjects:['/project']});
   await f.store.initializeAgentDefaults(f.global,providers,f.workspace);
   assert.equal(selected(f).name,'Codex');assert.equal(selected(f).settings.workLight.model,'gpt-6-luna');
-  assert.equal(snapshot(f).presets.length,5);
+  assert.equal(snapshot(f).presets.length,4);
 });
 
 test('deleted imported sets stay deleted in new projects, after rename/edit and restart; explicit creation remains available',async t=>{
@@ -452,4 +453,70 @@ test('semantic role edits and Fast maps persist in sets independently across res
   assert.equal(restored.fastByRoleModel.router['gpt-router'], true);
   assert.equal(restored.fastByRoleModel.editor['gpt-editor'], false);
   assert.notEqual(copied.main.model, restored.main.model);
+});
+
+
+test('the retired Agent Factory and Super Factory sets leave existing libraries and their projects move to Maestro',async()=>{
+  const f=await fixture();
+  const custom={main:{model:'gpt-mine',reasoningEffort:'high'},work:{model:'gpt-mine',reasoningEffort:'high'},verification:{model:'gpt-mine',reasoningEffort:'high'}};
+  await f.global.update('agentFactory.agentSets.v3',{factoryVersion:1,sets:[
+    {id:'factory-codex',name:'Codex',settings:{}},{id:'factory-claude',name:'Claude',settings:{}},{id:'factory-antigravity',name:'Antigravity',settings:{}},
+    {id:'factory-mixed',name:'Agent Factory',settings:{}},{id:'factory-super',name:'Super Factory',settings:{}},
+    {id:'mine',name:'Maestro',settings:custom}
+  ],projectDefaults:{'/project':'factory-super','/other':'factory-mixed','/third':'mine'},migratedProjects:['/project']});
+  await f.store.ensureAgentPresets(f.global,f.workspace);
+  const library=f.global.get('agentFactory.agentSets.v3');
+  // The version stays 1: an older release sharing this library would rerun its whole upgrade on any other value.
+  assert.equal(library.factoryVersion,1);
+  assert.deepEqual(library.sets.map(set=>[set.id,set.name]),[['factory-codex','Codex'],['factory-claude','Claude'],['factory-antigravity','Antigravity'],
+    ['factory-maestro','Maestro'],['mine','Maestro (Custom)']],'Maestro follows the supplied sets and a custom set keeps its content under a new name');
+  assert.deepEqual(library.projectDefaults,{'/project':'factory-maestro','/other':'factory-maestro','/third':'mine'});
+  assert.equal(selected(f).id,'factory-maestro');
+  assert.deepEqual(library.sets.find(set=>set.id==='mine').settings.main,custom.main);
+  const before=JSON.stringify(f.global.get('agentFactory.agentSets.v3'));
+  await f.store.ensureAgentPresets(f.global,f.workspace);
+  assert.equal(JSON.stringify(f.global.get('agentFactory.agentSets.v3')),before,'the upgrade runs once');
+});
+
+test('the supplied Antigravity set uses Antigravity Claude and an existing library takes it in place',async()=>{
+  const f=await fixture();
+  const flash=effort=>({model:'gemini-3.8-flash',reasoningEffort:effort,fast:false});
+  const old={main:flash('medium'),work:flash('high'),workLight:flash('low'),verification:flash('high'),explore:flash('low'),scribe:flash('low')};
+  await f.global.update('agentFactory.agentSets.v3',{factoryVersion:1,sets:[
+    {id:'factory-codex',name:'Codex',settings:{}},{id:'factory-claude',name:'Claude',settings:{}},{id:'factory-antigravity',name:'Antigravity',settings:old},
+    {id:'factory-maestro',name:'Maestro',settings:{}}
+  ],projectDefaults:{'/project':'factory-antigravity'},migratedProjects:['/project']});
+  await f.store.ensureAgentPresets(f.global,f.workspace);
+  const library=f.global.get('agentFactory.agentSets.v3');
+  assert.equal(library.factoryVersion,1);
+  assert.deepEqual(library.sets.map(set=>set.id),['factory-codex','factory-claude','factory-antigravity','factory-maestro'],'a read-only supplied set is replaced, not kept as a custom copy');
+  const antigravity=library.sets.find(set=>set.id==='factory-antigravity').settings;
+  assert.deepEqual(['main','work','workLight','verification','explore','scribe'].map(role=>[antigravity[role].model,antigravity[role].reasoningEffort]),[
+    ['antigravity/claude-opus-5-5-medium','medium'],['antigravity/claude-opus-5-5-high','high'],['antigravity/claude-sonnet-5-5-medium','medium'],
+    ['gemini-4-argon','high'],['antigravity/claude-sonnet-5-5-medium','medium'],['antigravity/claude-sonnet-5-5-medium','medium']]);
+  assert.equal(selected(f).id,'factory-antigravity');
+  assert.equal(library.sets.find(set=>set.id==='factory-maestro').settings.main,undefined,'Maestro keeps the contents its own refresh chose');
+  const before=JSON.stringify(f.global.get('agentFactory.agentSets.v3'));
+  await f.store.ensureAgentPresets(f.global,f.workspace);
+  assert.equal(JSON.stringify(f.global.get('agentFactory.agentSets.v3')),before,'the alignment runs once');
+});
+
+test('Maestro follows the models the host can use, keeps its choice on an unknown catalog and stays read-only',async()=>{
+  const f=await fixture();await f.store.initializeAgentDefaults(f.global,providers,f.workspace,()=>0);
+  const maestro=()=>snapshot(f).presets.find(set=>set.name==='Maestro');
+  const codexOnly=['gpt-6.1-sol','gpt-6-astra','gpt-6-luna'];
+  assert.equal(await f.store.refreshMaestroSet(f.global,codexOnly,f.workspace),true);
+  assert.deepEqual(['main','router','work','workLight','explore','scribe','verification'].map(role=>maestro().settings[role].model),
+    ['gpt-6.1-sol','gpt-6-luna','gpt-6-astra','gpt-6.1-sol','gpt-6-luna','gpt-6.1-sol','gpt-6.1-sol']);
+  assert.deepEqual(maestro().settings.resolver,{model:'gpt-6-astra',reasoningEffort:'high',fast:false},'without Fable 5.1 the Resolver is GPT-6 Astra');
+  await f.store.refreshMaestroSet(f.global,[...codexOnly,'claude-fable-5-1'],f.workspace);
+  assert.deepEqual(maestro().settings.resolver,{model:'claude-fable-5-1',reasoningEffort:'high',fast:false});
+  await f.store.refreshMaestroSet(f.global,codexOnly,f.workspace);
+  assert.equal(await f.store.refreshMaestroSet(f.global,codexOnly,f.workspace),false,'an unchanged selection is not rewritten');
+  assert.equal(await f.store.refreshMaestroSet(f.global,[],f.workspace),false);
+  assert.equal(await f.store.refreshMaestroSet(f.global,undefined,f.workspace),false);
+  assert.equal(maestro().settings.main.model,'gpt-6.1-sol','an unknown catalog keeps the last choice');
+  assert.equal(maestro().builtIn,true);
+  await assert.rejects(field(f,'Maestro','main','model','gpt-other'),/Built-in/);
+  await assert.rejects(act(f,'delete','Maestro'),/Built-in/);
 });

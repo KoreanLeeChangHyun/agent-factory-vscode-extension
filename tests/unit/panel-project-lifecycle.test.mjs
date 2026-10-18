@@ -566,3 +566,14 @@ test("restored inputs cannot cross a changed conversation boundary", async () =>
   assert.equal(view.panel.notices.at(-1).type, "chat.rejected");
   assert.equal(f.manager.chatOutbox(view).get("old").phase, "queued");
 });
+
+
+test("dashboard chat navigation reopens a saved conductor in the bound project", async () => {
+  const f = fixture(), opened = [];
+  const state = { panelId: "saved-conductor", agentId: "main-decision", projectRoot: "/projects/A", role: "main" };
+  f.manager.sidebarAgents = async () => [{ state: { ...state, projectRoot: "/projects/B" } }, { state }];
+  f.manager.openSidebarAgent = async saved => { opened.push(saved); };
+  f.manager.controlCenterClient = async () => { throw new Error("A saved conductor must not be opened as a performer"); };
+  await f.manager.openPerformerChat("/projects/A", "main-decision", "run-decision");
+  assert.deepEqual(opened, [state]);
+});

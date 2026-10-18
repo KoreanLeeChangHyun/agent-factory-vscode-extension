@@ -1,0 +1,91 @@
+/* Document viewer: a grouped list beside the rendered document, in the control center's own type scale. */
+.control-docs { --docs-list-width: 280px; display: grid; grid-template-columns: var(--docs-list-width) 0 minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; background: var(--af-chat-background); }
+.control-docs[hidden] { display: none; }
+.control-tools > .docs-toolbar input[type="search"] { width: 220px; }
+
+.docs-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-end: 1px solid var(--maestro-separator); }
+.docs-list { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; padding: 4px 0 12px; }
+
+/* Global | Project: the explorer's two tabs, underlined like the control center's own tabs. */
+.docs-scopes { display: flex; flex: none; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--maestro-separator); }
+.docs-scope { min-height: 28px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--af-muted); font: inherit; cursor: pointer; }
+.docs-scope:hover { color: var(--af-foreground); }
+.docs-scope[aria-selected="true"] { border-bottom-color: var(--vscode-focusBorder, #007fd4); color: var(--af-foreground); }
+.docs-scope:focus-visible { outline: 1px solid var(--vscode-focusBorder, #007fd4); outline-offset: -1px; }
+
+/* Explorer tree: one line per folder or file, indented by level with a guide line per level, as in the editor's explorer. */
+.docs-tree { min-width: 0; }
+.docs-row { --docs-indent: 12px; position: relative; display: flex; align-items: center; gap: 2px; height: 22px; min-width: 0; padding-inline: calc(6px + var(--docs-level) * var(--docs-indent)) 8px; cursor: pointer; white-space: nowrap; outline: none; }
+.docs-row::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 25px; width: calc((var(--docs-level) - 1) * var(--docs-indent)); background: repeating-linear-gradient(to right, var(--maestro-separator) 0 1px, transparent 1px var(--docs-indent)); pointer-events: none; }
+.docs-row[aria-level="1"]::before, .docs-row[aria-level="2"]::before { display: none; }
+.docs-row:hover { background: var(--vscode-list-hoverBackground, #ffffff10); }
+.docs-row[aria-selected="true"] { background: var(--maestro-selection); }
+.docs-row:focus-visible { outline: 1px solid var(--vscode-focusBorder, #007fd4); outline-offset: -1px; }
+.docs-root { font-weight: 600; color: var(--af-foreground); }
+.docs-root:not(:first-child) { margin-top: 2px; }
+.docs-chevron, .docs-twistie { flex: none; width: 16px; height: 16px; }
+.docs-chevron { padding: 2px; fill: none; stroke: var(--af-muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform calc(120ms * var(--af-motion-scale, 1)) ease; }
+.docs-row[aria-expanded="true"] > .docs-chevron { transform: rotate(90deg); }
+.docs-row-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.docs-count, .docs-row-date { flex: none; margin-inline-start: 8px; font-weight: 400; color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.docs-entry-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docs-entry-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--af-muted); font-size: 11px; line-height: 1.4; }
+
+/* The sash sits on the explorer's edge; it shows a line while hovered or dragged. */
+.docs-sash { position: relative; z-index: 1; width: 6px; margin-inline-start: -3px; cursor: col-resize; touch-action: none; outline: none; }
+.docs-sash::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: 2px; width: 2px; background: transparent; transition: background calc(100ms * var(--af-motion-scale, 1)) ease; }
+.docs-sash:hover::after, .docs-sash:focus-visible::after, .docs-sash-active::after { background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder, #007fd4)); }
+
+/* Empty viewer: the current documents changed most recently. */
+.docs-home { max-width: 720px; }
+.maestro-center .docs-home-title { margin: 2px 0 8px; font-size: 13px; font-weight: 600; color: var(--af-foreground); }
+.docs-recent { list-style: none; margin: 0; padding: 0; }
+.docs-recent-entry { display: block; width: 100%; min-width: 0; padding: 6px 8px; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.docs-recent-entry:hover { background: var(--vscode-list-hoverBackground, #ffffff10); }
+.docs-recent-head { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.docs-recent-head .docs-entry-title { flex: 1 1 auto; min-width: 0; }
+.docs-recent-meta { flex: none; color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.docs-view { min-width: 0; min-height: 0; overflow: auto; padding: 10px 18px 24px; outline: none; }
+.docs-status { color: var(--af-muted); padding: 8px 2px; }
+.docs-error { color: var(--vscode-errorForeground, #f48771); }
+.docs-head { display: flex; align-items: center; gap: 4px 8px; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--maestro-separator); }
+.docs-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); font-size: 11px; }
+.docs-actions { display: flex; flex: none; gap: 4px; }
+.docs-actions .maestro-button { min-height: 22px; padding: 1px 8px; font-size: 11px; }
+.docs-metadata { margin: 2px 0 8px; color: var(--af-muted); font-size: 11px; }
+.docs-metadata > summary { cursor: pointer; padding: 2px 0; }
+.docs-metadata pre { margin: 4px 0 0; padding: 6px 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--vscode-textCodeBlock-background, #ffffff0a); font-family: var(--vscode-editor-font-family, monospace); user-select: text; }
+
+/* The document body reads at the control center's size; the panel's zero-margin reset is undone for prose. */
+.docs-body { max-width: 900px; font-size: 13px; line-height: 1.6; user-select: text; }
+.maestro-center .docs-body :is(h1, h2, h3, h4, h5, h6) { margin: 1.2em 0 0.4em; color: var(--af-foreground); }
+.maestro-center .docs-body h1 { font-size: 1.45em; }
+.maestro-center .docs-body h2 { font-size: 1.2em; padding-bottom: 2px; border-bottom: 1px solid var(--maestro-separator); }
+.maestro-center .docs-body h3 { font-size: 1.05em; }
+.maestro-center .docs-body p { margin: 0.5em 0; }
+.docs-body :is(ul, ol) { margin: 0.4em 0; padding-inline-start: 1.6em; }
+.docs-body li + li { margin-top: 2px; }
+.docs-body code { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.92em; padding: 0 3px; border-radius: 3px; background: var(--vscode-textCodeBlock-background, #ffffff12); }
+.docs-body pre { margin: 0.6em 0; padding: 8px 10px; overflow: auto; border-radius: 3px; background: var(--vscode-textCodeBlock-background, #ffffff0a); }
+.docs-body pre code { padding: 0; background: none; }
+.docs-body blockquote { margin: 0.6em 0; padding: 0 10px; border-inline-start: 2px solid var(--maestro-separator); color: var(--af-muted); }
+.docs-table { max-width: 100%; overflow: auto; margin: 0.6em 0; }
+.docs-body table { border-collapse: collapse; font-size: 12px; }
+.docs-body :is(th, td) { padding: 4px 8px; border: 1px solid var(--maestro-separator); text-align: start; vertical-align: top; }
+.docs-body th { font-weight: 600; background: var(--vscode-textCodeBlock-background, #ffffff08); }
+.docs-body a.docs-link, .docs-link { color: var(--vscode-textLink-foreground, #3794ff); text-decoration: none; }
+.docs-body a.docs-link:hover { text-decoration: underline; }
+.docs-body a.docs-link:is(.docs-external, .docs-outside) { color: inherit; text-decoration: underline dotted; cursor: default; }
+.docs-anchor { scroll-margin-top: 8px; }
+.docs-body :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: 8px; }
+.docs-diagram { margin: 0.6em 0 1em; }
+.docs-diagram img { display: block; width: 100%; height: auto; border: 1px solid var(--maestro-separator); border-radius: 3px; }
+.docs-diagram figcaption { margin-top: 4px; color: var(--af-muted); font-size: 11px; }
+
+/* Narrow panes stack the list above the document. */
+@media (max-width: 620px) {
+  .control-docs { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 38%) minmax(0, 1fr); }
+  .docs-sash { display: none; }
+  .docs-pane { border-inline-end: 0; border-bottom: 1px solid var(--maestro-separator); }
+}

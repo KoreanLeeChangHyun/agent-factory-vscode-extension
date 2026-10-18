@@ -1,280 +1,182 @@
 # Agent Factory Main Chat
 
-Turn conversations into defined tasks, delegate them to AI agents, and review
-results in VS Code.
+**One conductor for all your AI coding agents, inside VS Code.**
 
-## 1. Get started
+Tell the Conductor what you want. It turns your message into work requests, hands them
+to performers running on Codex, Claude Code or Antigravity, compares every report with
+what you asked for, and tells you what actually happened.
 
-- Requires Python 3.10+ and at least one of the Codex CLI, Claude Code or the Antigravity
-  CLI in the workspace environment.
-  Installed runtimes are detected automatically.
-- Official installation guides: [Codex CLI](https://developers.openai.com/codex/cli/) · [Claude Code](https://code.claude.com/docs/en/setup) · [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli).
+![The Conductor chat: a request, two delegated tasks with their performers and results, and the Conductor's checked report](static/images/readme-chat.png)
 
-1. Run **Agent Factory: Add Main Agent Chat** from the VS Code Command Palette.
-2. Work directly with Main, or submit a task for delegated execution.
+## How it works
 
-- The extension installs or updates the matching Agent Factory companion plugin for each
-  available runtime: Codex, Claude Code (`claude`) and Antigravity (`agy`).
-- `agentFactory.mainChat.pluginUpdateMode` chooses `auto` (the default: install or
-  update when a CLI is newly detected or its path changes) or `manual` (only when you
-  click **Update now** in **Settings → General**).
-- Set `agentFactory.mainChat.codexPath`, `claudePath` or `antigravityPath` when a CLI is
-  not found automatically, and `agentFactory.mainChat.pythonPath` to choose the Python
-  3.10+ interpreter.
+![You talk only to the Conductor. It writes a work request; performers in each domain carry it out and write a work report; the Conductor compares the report with the Done criteria before it answers you. A Verifier checks the work only when you ask, and its findings go back to the performers.](static/images/readme-conductor.png)
 
-## 2. Core features
+- **You talk to one Conductor.** It plans, asks when something material is missing,
+  assigns work and reports back. Conversation and questions stay with the Conductor.
+- **Performers do the work.** Each task goes to the role that fits it: **Expert** for
+  open-ended changes, **Worker** for bounded changes that are already decided,
+  **Explorer** for read-only research and **Scribe** for documents.
+- **Two documents connect them.** The **work request** (goal, scope, Done criteria) is
+  the only thing a performer receives; the **work report** (result, changed paths, own
+  checks) is what comes back. Both appear as cards in the chat and the Control Center.
+- **Nothing is reported unchecked.** Before answering, the Conductor compares each
+  report with its Done criteria and sends a mismatch back to the same performer.
+- **Verification on request.** Ask for it and a **Verifier**, preferably on another
+  vendor's model, checks the work independently; findings return until it passes.
+- **Domains keep work organized.** Performers belong to work areas such as *API* or
+  *Documentation*; follow-up work in a domain goes to its performers.
 
-### 2.1. Document system
+![The work request and the work report of one task, each shown as its own card](static/images/readme-work-documents.png)
 
-- Keep project knowledge in a structured, searchable collection that agents can
-  consult across tasks. Maintain one editable source for each document.
-- Separate source references (**Original**), investigations and working knowledge
-  (**Refined**), accepted facts and rules (**Specification**), execution records
-  (**Progress**), and experience from previous work (**Lessons Learned**).
-- Preserve the distinction between evidence, assumptions, and accepted decisions.
-  Writing or summarizing a document does not automatically make it a project rule.
-- When you request migration, organize existing documents into the project structure
-  while preserving their content and references. Accepted Specification documents
-  can be synchronized into project Skills for agents to use in later work.
-- Open a `*.archify.json`, `*.architecture.json` or `*.sequence.json` file to see its
-  Archify architecture/sequence diagram immediately. Ordinary `*.json` files keep
-  their normal text editor. The JSON content selects the official diagram type.
-- **원문 편집** opens the same JSON in the text editor beside the diagram; saving
-  refreshes the view. Invalid JSON and unsupported types show an error while keeping
-  that source button available. **새로고침** retries a failed preview.
-- This viewer requires a trusted workspace, Python 3.10+, Node.js 18+, and a matching
-  companion plugin containing `scripts/archify.py`. On first use it downloads and
-  verifies pinned official Archify v3.0.1 in system temporary storage. It runs on the
-  workspace host, including Remote/SSH, without writing source JSON or project HTML.
-- The editor displays the generated SVG as an isolated image with theme support.
-  Its scripts and styles remain extension-local; standalone HTML viewer scripts are
-  not executed inside it. Keep Document JSON in its package `assets/`; use the plugin
-  render CLI separately when you need a retained HTML artifact.
+## Architecture
 
-### 2.2. Contracts → Work–Verification loop
+![Architecture: you use the Conductor chat and the Control Center in VS Code; the extension sends work requests to the Agent Factory plugin, which starts sessions in the Codex, Claude Code and Antigravity CLIs and records every run; the CLIs read, edit and check your project; the Control Center shows the recorded runs live.](static/images/readme-architecture.png)
 
-- Turn a conversation into a work contract with six sections: contract information,
-  hired workers and their IDs, task goals with assigned worker IDs and completion criteria,
-  important constraints including task dependencies, a file tree showing each change
-  operation and file-specific goal beside its task ID, and a task-level order diagram.
-  The constraints table is the source for the diagram’s dependency arrows.
-- Each contract version at `docs/progress/<contract-id>/contract-v<N>.md` also holds
-  its execution record: runs, agents, Work and Verification status, and evidence per
-  task. Revisions create a new version and preserve earlier ones.
-- In a Work–Verification loop, the agents have distinct responsibilities:
+- The extension installs or updates the matching Agent Factory companion plugin for every
+  detected CLI. The plugin owns the Skills and the runtime that starts each session.
+- Agents run in the CLIs you already use, with your existing logins. No API key, MCP
+  server or cloud account is needed.
+- Every request, report, check and decision is kept as a run record, so the Control
+  Center and later work can read what actually happened.
 
-  | Agent | Responsibility |
-  | --- | --- |
-  | Main | Consolidate the request, coordinate execution, and report results. |
-  | Work | Carry out the contracted tasks and perform its own checks. |
-  | Verification | Independently check the completed work against its requirements. |
+## Core features
 
-- Verification findings return to Work for correction, and revised work returns
-  to Verification for another check. A passing result completes the verification
-  stage; unresolved findings remain visible.
-- Each new message defaults to **orchestrator mode**: Main converses, plans and routes,
-  and delegates every change and research task to a Work profile: **Expert** (`work`),
-  **Worker** (`workLight`) for bounded, already-decided changes, **Explorer** for
-  read-only research and **Scribe** for documents. In **direct mode** Main implements
-  directly.
-- Main can recommend a Work model by task type from the project's `model-affinity.json`
-  table, choosing only detected models and keeping any model you specified. Without a
-  table, no recommendation is made.
+### 1. Document system
 
-  ```mermaid
-  flowchart LR
-    accTitle: Orchestrator mode routing
-    accDescr: Main answers conversation and light lookups itself and delegates changes and research to Work. Work reports its own checks. Verification runs only when requested; its findings return to Work until it passes.
-    U["Your message"] --> M{"Main"}
-    M -->|"conversation, interview,<br/>light lookup"| A["Main answers"]
-    M -->|"change or research"| W["Work agent"]
-    W --> C["Own checks and receipt"]
-    C -->|"Verification not requested"| R["Main reports"]
-    C -->|"Verification requested"| V["Verification agent"]
-    V -->|"findings"| W
-    V -->|"pass"| R
-  ```
+![Documents, interviews and lessons: sources become research, accepted research becomes Specification, and Specification is synchronized into project Skills that agents load. Interviews record your decisions; agents record lessons and contracts; supported lessons are consolidated into rules.](static/images/readme-knowledge.png)
 
-- Choose another execution mode for a message when needed, such as Work-only
-  execution or a route with separate Verification. A separate Verification agent
-  runs only when the selected route calls for it.
+- Keep project knowledge in one searchable structure with **one editable source** per
+  document: source references (**Original**), research and history (**Refined**),
+  accepted rules and designs (**Specification**), contracts and execution evidence
+  (**Progress**) and **Lessons Learned**.
+- Accepted Specifications are synchronized into project Skills for Codex, Claude Code
+  and Antigravity, so every agent works from the same rules.
+- Evidence, assumptions and accepted decisions stay distinct: writing a document does
+  not make it a rule. Existing documents are migrated only when you ask.
+- Open any `*.architecture.json` or `*.sequence.json` file to see it as a diagram right
+  away with the built-in [Archify](https://github.com/tt-a1i/archify) viewer; every
+  diagram on this page is one of them.
 
-### 2.3. Interviews
+### 2. Contracts → Work–Verification loop
 
-- Resolve missing requirements and decisions through guided questions in the
-  conversation. The agent uses existing context first and asks about gaps that
-  could materially change the outcome.
-- Address one decision at a time, with meaningful options, their advantages and
-  disadvantages, and a recommendation. Your answers guide the next question.
-- Skip, defer, correct, or narrow a question as needed. Recommendations and
-  assumptions remain distinct from your decisions.
-- Finish with a summary of the decisions and any remaining gaps. Save the interview
-  as a document when requested or required by the workflow, and use it to inform
-  a work contract or further planning.
+![Contract and loop: you send a request, the Conductor returns a versioned contract with tasks, Done criteria and order; after you run it, the Expert works and reports; a Verifier checks against Done, findings go back to the Expert until the Verifier passes, and the Conductor reports with the contract record.](static/images/readme-loop.png)
 
-### 2.4. Lessons learned
+- Turn a conversation into a **work contract**: the performers and their IDs, task goals
+  with Done criteria, constraints and dependencies, a file tree of planned changes and a
+  task-order diagram.
+- Each version is saved in `docs/progress/<contract-id>/contract-v<N>.md` together with
+  its execution record: runs, performers, Work and Verification status and evidence per
+  task. Revisions create a new version and keep the earlier ones.
+- Choose the route per message: delegated Work, Work–Verification, or direct work by
+  the Conductor.
 
-- Preserve errors, including recovered failures, alongside differences between
-  your judgment and the agent's. Record the context, known causes, attempted
-  solutions, and actual outcomes.
-- Retrieve relevant lessons before related work so earlier findings can inform
-  the approach. Keep unknown causes and unresolved issues explicit.
-- Record how a lesson was applied and whether it helped, needed correction, or
-  failed again. Recurrences add evidence without erasing the earlier record.
-- When you request consolidation, turn supported lessons into reusable project
-  rules. Lesson records remain evidence; they do not automatically become accepted
-  Specifications or trigger background changes.
-- The runtime keeps observed facts for each run (tool failures, failed runs, rework,
-  failed Verification and your corrections) and queues the run for lesson writing.
+### 3. Interviews
 
-## 3. Chat workspace
+![An interview question in the chat: three options with their advantages and disadvantages, numbered buttons to answer, and a recommendation](static/images/readme-interview.png)
 
-### 3.1. Message actions
+- Resolve missing requirements through guided questions, **one decision at a time**,
+  each with options, their trade-offs and a recommendation. Answer by clicking an
+  option.
+- Existing context is used first; only gaps that would change the outcome are asked.
+  Skip, defer or correct any question.
+- The interview ends with a summary of your decisions and remaining gaps, which can be
+  saved as a document and carried into a contract.
 
-- An ordinary send goes to Main in the chat's current mode: **Orchestrate** is on by
-  default, and turning it off switches the chat to direct mode. Open the submit menu to
-  choose an action for that message only:
+### 4. Lessons learned
+
+- Errors, recovered failures and differences between your judgment and the agent's are
+  recorded with their context, causes, attempts and outcomes.
+- Relevant lessons are retrieved before related work; each use records whether the
+  lesson helped, needed correction or failed again.
+- The runtime notes what it observes in every run (failed tools and runs, rework,
+  failed Verification, your corrections) and queues it for lesson writing.
+- On request, supported lessons are consolidated into project rules. Lessons never
+  become rules on their own.
+
+## Control Center
+
+![Control Center, Performers tab: performers grouped by domain with their live activity, and the detail of one execution with the user request and the work report](static/images/readme-control-center.png)
+
+Open **Control Center** from the chat title bar or the **Agents** view. Each tab opens
+beside the chat:
+
+| Tab | What it shows |
+| --- | --- |
+| **Performers** | Performers by domain with role, model, live activity and elapsed time. Open one to read each execution's user request, work report and work request, open the originals, stop it, hide it or hand its task to another model. |
+| **Dashboard** | Token use by provider and model over time, and the remaining 5-hour and weekly quota of each signed-in account. |
+| **Conductor** | How each message was routed to a Conductor session and what it produced. |
+| **Logs** | Searchable run logs of every Conductor and performer session. |
+| **Documents** | The project's and your global documents, with recently changed ones first. |
+| **Notes** | Global and workspace notes. |
+
+## Agents, models and providers
+
+<p align="center"><img src="static/images/readme-models.png" width="460" alt="Agent settings of a chat: the Conductor group (Orchestrator, Router, Output) and the Performer group (Expert, Worker, Explorer, Scribe, Verifier, Resolver), each with a model, a reasoning level and Fast where supported"></p>
+
+- Each chat sets a model, reasoning level and, where supported, **Fast** for every role.
+  The **Router** chooses which Conductor session answers a message, **Output** combines
+  answers into one reply, and the **Resolver** takes over when the Expert could not
+  solve a task.
+- Keep settings in sets: the built-in **Codex**, **Claude**, **Antigravity** and
+  **Maestro** sets, or your own. **Maestro** picks each role's model from the providers
+  installed on this machine. **Use as project default** chooses the set new chats use.
+- **Automatic provider switch.** When a provider's 5-hour or weekly quota is nearly used
+  up (95%), every role on it, the Conductor included, moves to the same role's model on a
+  provider with quota left. A task stopped by the quota continues there, and the chat
+  tells you about every switch. Roles return when the quota refills.
+- The model picker groups models by vendor (**OpenAI**, **Anthropic**, **Google**) and
+  runtime. Claude models come from Claude Code's own account catalog
+  (`~/.claude/cache/model-catalog/`); Antigravity models appear once `agy` is signed in.
+
+## Chat workspace
+
+- **Message actions.** An ordinary send goes to the Conductor. The submit menu runs one
+  message as another action:
 
   | Group | Actions (default shortcut) |
   | --- | --- |
-  | Document · Main | Planning (`Alt+Shift+P`), Interview (`Alt+Shift+I`), Document migration (`Alt+Shift+M`), Lessons learned to rules (`Alt+Shift+L`) |
+  | Document · Conductor | Planning (`Alt+Shift+P`), Interview (`Alt+Shift+I`), Document migration (`Alt+Shift+M`), Lessons learned to rules (`Alt+Shift+L`) |
   | Task workflow | Contract (`Alt+Shift+C`), Work (`Alt+Shift+W`), Work–Verification (`Alt+Shift+V`) |
   | Deployment | Create deployment pipeline (`Alt+Shift+D`) |
   | Goal | Goal (`Alt+Shift+G`) |
 
-- **Isolation** runs delegated work in its own worktree and merges it automatically;
-  when off, delegated work uses the shared checkout. **Fast** is chosen in the model menu.
-  Both depend on runtime support.
-- Messages sent while Main is running wait in the chat's queue and are sent in order.
-- Attach files, folders, or images to a message.
+- **Keep talking while work runs.** A chat runs up to `agentFactory.chat.concurrentSessions`
+  Conductor sessions (default 2): an independent question is answered by another session
+  while a request is still running. Messages that continue the running request wait in
+  the chat's queue.
+- **Isolation** runs delegated work in its own worktree and merges it back; **Work
+  Units** move a whole task into its own Git worktree, branch and chat, then merge it.
+- Attach files, folders and images. Earlier history loads 50 runs at a time.
+- **Status bar** items below the chat (run status, project, branch, context, usage and
+  more) are chosen and ordered in `agentFactory.mainChat.statusItems`.
+- **Settings**: General (startup chat, notifications, periodic documents check), Agents,
+  Providers, Status bar, Usage, Domains, Bot and Keyboard shortcuts.
+- The **Agents** sidebar lists chats and their performers; group, rename, delete or
+  restore them. Companion bots **Lumi** and **Factory Bot** can sit above the message box.
 
-### 3.2. Chats, agents, and notes
+## Get started
 
-- Each Main chat opens in its own editor tab. Opening a chat that is already open
-  focuses its existing tab instead of creating a duplicate. When a window reopens with
-  a restored chat tab, startup does not open a second tab for the same chat.
-- The **Agents** sidebar lists chats and their Work and Verification agents. Group,
-  rename, or permanently delete them with their conversation and execution records, and
-  restore previously archived agents.
-- Earlier conversation history loads 50 runs at a time with **Load earlier messages**.
-  Long conversations render a window of 200 events with **Earlier** and **Later**
-  controls, and live assistant previews appear while a run streams.
-- Instruction blocks that Agent Factory adds to a submitted message (execution mode,
-  orchestrator, isolation, delegated model and permission guidance) are hidden from the
-  displayed message.
-- **Settings → General** chooses whether startup restores the last chat or opens a new
-  one, notifications for completed, failed and response-needed work (optionally only
-  while you view another screen, with sound), and a **Periodic documents check** (off,
-  daily or weekly) that reviews `docs/` read-only while idle and reports the result.
-- **Notes** keep global or workspace notes in folders beside the chat.
-- Customize keyboard shortcuts in **Settings → Keyboard shortcuts**.
+1. Have Python 3.10+ and at least one of the Codex CLI, Claude Code (`claude`) or the
+   Antigravity CLI (`agy`) available on the VS Code host. Installed CLIs are detected
+   automatically.
+2. Run **Agent Factory: Add Conductor Chat** from the Command Palette.
+3. Ask for something. Conversation stays with the Conductor; work is delegated.
 
-### 3.3. Status bar
+| Setting | Purpose |
+| --- | --- |
+| `agentFactory.mainChat.pluginUpdateMode` | `auto` (default) installs or updates the companion plugin when a CLI is detected or its path changes; `manual` updates only from **Settings → General**. |
+| `agentFactory.mainChat.codexPath`, `claudePath`, `antigravityPath` | A CLI path when it is not found automatically. |
+| `agentFactory.mainChat.pythonPath` | The Python 3.10+ interpreter. |
+| `agentFactory.mainChat.executionMode` | Permissions for the next Conductor run. |
 
-- Choose and reorder the items shown below the chat with
-  `agentFactory.mainChat.statusItems`. The default set is run status, active agents,
-  project, Git branch, context remaining, and queued messages.
-- Other items cover the agent, role, runtime, model, reasoning, Fast, Goal and its token,
-  time and budget use, task, execution mode, elapsed time, context use, 5-hour and weekly
-  usage with remaining amounts and reset times, and the total number of agents.
-- An item appears only when its data is available for the current run.
-- The run status line above the message box keeps running, queued, failed and
-  response-needed states visible. Completed, ended and cancelled states disappear
-  after a few seconds.
+The diagram viewer also needs Node.js 18+ and a trusted workspace; on first use it
+downloads and verifies the pinned official Archify renderer in temporary storage.
 
-### 3.4. Work Units
+### Execution permissions
 
-- Create a Work Unit to isolate a task in its own Git worktree and branch, managed
-  under `~/.agent-factory`. The new chat receives an editable summary of the
-  requirements and decisions from the current conversation; uncommitted changes
-  stay in the original folder.
-- Review the changed files and merge the work branch into a target branch. After a
-  normal merge, the worktree and branch are cleaned up when safe.
-- When you work directly on `main` or `master`, a notice suggests creating a Work
-  Unit. Turn it off with `agentFactory.workUnits.warnDefaultBranch`.
-
-### 3.5. Control Center
-
-- Run **Control Center** from the chat title bar or the **Agents** view to open one
-  control tab per project beside the chat. Opening it again focuses the existing tab.
-- **Workers** lists each worker with its title, status and task history, grouped by
-  domain and by attention, in progress, the last 24 hours and earlier. Create, rename
-  and assign domains, and drag workers to reorder them.
-- **Tasks** shows a board with Waiting, Running, Verifying, Decision needed · Blocked,
-  Completed and Failed · Cancelled columns; Unconfirmed appears when it has records.
-  Search tasks, workers and results, and filter by status, conversation and domain.
-- A task's detail shows its request and interpretation, success criteria, write
-  boundary, dependencies, sources, result, artifacts, own checks and recorded
-  Verification, and opens its request, result, records or session. **Add feedback
-  reference** inserts a reference to the task into the Main chat's message box.
-- Talk to a worker directly with **Instruction to this worker**: it adds an instruction
-  to the running task, or starts a new task in the same session when the worker is idle.
-  **Rework instruction** starts a linked task in the worker's session when it is not busy.
-  **Force stop** and **Remove worker** ask for confirmation.
-- **Provider handoff** moves the current task to a new session on another detected model,
-  with a reason, after confirmation. **Supervision report** classifies unfinished tasks as
-  on track, delayed, stuck or decision-needed and lists alerts and records that could not
-  be read.
-
-### 3.6. Companion bots
-
-- Choose **Lumi** or **Factory Bot** as the companion shown above the message box in
-  all chats, and talk to it from the input box.
-- `agentFactory.mainChat.botModel` sets the shared conversation model. When empty,
-  Codex Luna is used, with Claude Haiku as a fallback when Codex is not installed.
-- Customize each bot's prompt, or turn off all bots with
-  `agentFactory.mainChat.botsEnabled`. Your system's reduced-motion preference is respected.
-
-## 4. Agent settings
-
-### 4.1. Roles and sets
-
-- Each chat's **Agent settings** panel has model, reasoning and supported Fast controls
-  for the Orchestrator (`main`), Expert (`work`), Worker (`workLight`), Explorer
-  (`explore`), Scribe (`scribe`) and Validator (`verification`). Explorer and Scribe start
-  from the Worker setting.
-- A chat keeps its own settings or applies a saved set. Set selection is unavailable once
-  the conversation is bound to a model provider.
-- Manage sets in **Settings → Agents**. Built-in sets (Codex, Claude, Antigravity,
-  Agent Factory and Super Factory) cannot be changed or deleted; duplicate one to
-  customize it. Custom sets can be renamed, updated or deleted, and **Use as project
-  default** chooses the set that supplies the project's default settings.
-
-### 4.2. Storage and submitted messages
-
-- All sets live in one library in the extension's global storage (`agent-sets-v3.json`).
-  Earlier `agentFactory.agents.<role>.model` and `agentFactory.agents.<role>.reasoningEffort`
-  values and project or global presets are read once for migration and are no longer
-  written.
-- The extension uses the first workspace folder as its runtime project.
-- Each submitted message, including queued messages, captures that chat's saved
-  model, reasoning and Fast settings. Provider and session compatibility checks
-  still apply to changes in the current chat.
-
-### 4.3. Model selection and sessions
-
-- The model picker groups models by vendor tabs (**OpenAI**, **Anthropic**, **Google**)
-  and by runtime (Codex, Claude Code, Antigravity) within each vendor. In a started
-  conversation, models from other runtimes are locked.
-
-- When `claude` is available, the model picker lists the Claude models from Claude
-  Code's own account-specific model catalog (`~/.claude/cache/model-catalog/`, or
-  `$CLAUDE_CONFIG_DIR`). The list is read again each time the picker opens, so it
-  follows your account without an extension update. If Claude Code has not written
-  a catalog yet, no Claude models are listed.
-- Start a new chat or clear the current conversation before switching between
-  Codex and Claude.
-- Every execution route works with Claude. Plan steps run in Claude's plan mode and
-  continue in the same session.
-- Context usage is shown after each Claude turn.
-- When the Antigravity CLI (`agy`) is signed in, its subscription models are also listed.
-  `gemini-*` models appear by base ID and take the reasoning level as effort; other
-  families appear as `antigravity/<id>`. Antigravity runs are text-only.
-
-### 4.4. Execution permissions
-
-- Extension permissions map to Claude tool permissions as follows. These modes
-  do not provide an OS sandbox.
+Permissions map to Claude permission modes as follows. These modes do not provide an OS
+sandbox.
 
 | Extension setting | Claude permission mode |
 | --- | --- |

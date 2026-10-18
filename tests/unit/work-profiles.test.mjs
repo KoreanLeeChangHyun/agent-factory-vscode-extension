@@ -24,8 +24,11 @@ test("the light Work profile is accepted and explained to Main only when configu
 
 test("orchestrator mode sends the brief guidance, not the contract workflow", async () => {
   const { orchestratorGuidance } = await importTypeScript("src/modules/chat/session-controller.ts");
-  assert.match(orchestratorGuidance, /Goal .*Scope .*Done .*Report/s);
+  assert.match(orchestratorGuidance, /`## Goal`.*`## Scope`.*`## Done`.*`## References`/s);
+  // Message 7e4798ee: the brief has Title, Goal, Scope, Done and References only; results belong to the result form.
+  assert.match(orchestratorGuidance, /Write no Report section/);
   assert.match(orchestratorGuidance, /Do not write a task-list JSON, run announce-tasks/);
+  assert.match(orchestratorGuidance, /Begin every brief with a `Title:` line/, "a hired performer's task gets a short title");
   assert.doesNotMatch(orchestratorGuidance, /taskFlow|requestHash|contract object/);
 });
 
@@ -144,6 +147,40 @@ test("the dispatch asks the runtime before telling Main to pass --work-profile",
   const direct = await dispatch(supported, { taskMode: "direct", agentModels: models });
   assert.doesNotMatch(direct.text, /--work-profile/);
   assert.deepEqual(direct.probes, []);
+});
+
+test("a runtime that owns the conductor guidance receives only the Human-selected settings", async () => {
+  // Each conductor-mode rule reaches Main once: from the runtime's orchestrate route instruction.
+  const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
+  const events = { onBound() {}, onRunningChanged() {}, onAssistantText() {}, onProgress() {}, onActivity() {}, onUsage() {}, onError() {} };
+  const models = { work: { model: "gpt-5.6-sol" }, workLight: { model: "gpt-5.6-luna" } };
+  const dispatch = async (submit, execution) => {
+    const sent = [];
+    const controller = new ChatSessionController({
+      async activeRun() {},
+      async send(agentId, text) { sent.push(text); return { agentId, runId: "run-one" }; },
+      async updates() { return { cursor: 0, updates: [] }; },
+      async status() { return { status: "completed" }; },
+      async result() { return { status: "completed", text: "done" }; },
+      async capabilities() { return { submit, send: submit }; }
+    }, events, "main-existing", { pollIntervalMs: 0 });
+    await controller.send("request", [], execution);
+    return sent[0];
+  };
+  const current = { workProfile: true, failureClass: true, restrictedWorkProfiles: true, roleDirectExceptions: true, taskAllocation: true, taskWorkspaces: true, workIsolation: true, conductorGuidance: true };
+  const orchestrate = { taskMode: "orchestrate", model: "main-model", agentModels: models, agentPermissions: { work: "workspace-write", verification: "workspace-write" } };
+  const owned = await dispatch(current, orchestrate);
+  assert.doesNotMatch(owned, /\[Orchestrator mode\]|Begin every brief|failureClass|Work profiles:/);
+  assert.match(owned, /\[Delegated agent model settings for this request\]\n\{"work":\{"model":"gpt-5\.6-sol"\},"workLight":\{"model":"gpt-5\.6-luna"\}\}/);
+  assert.match(owned, /--work-model\/--work-reasoning-effort\/--work-fast/);
+  assert.match(owned, /\[Delegated agent permissions for this request\]/);
+  assert.match(await dispatch(current, { ...orchestrate, workIsolation: true }), /\[Work isolation: task Work Units\]/);
+  // An older runtime without the capability still receives the host's conductor-mode block.
+  const { conductorGuidance: _, ...older } = current;
+  assert.match(await dispatch(older, orchestrate), /\[Orchestrator mode\][\s\S]*Begin every brief with a `Title:` line[\s\S]*Work profiles:/);
+  // Human-selected workflows are not conductor mode and keep their own guidance and profile explanation.
+  const workflow = await dispatch(current, { taskMode: "work", agentModels: models });
+  assert.match(workflow, /\[Conversation-based background workflow\][\s\S]*Work profiles:/);
 });
 
 test("the client reports the advertised capability and each run's recorded profile", async t => {
@@ -367,7 +404,8 @@ test("Explorer and Scribe have their own model settings, falling back to the Wor
   assert.equal(parseAgentModels({ explorer: {} }), undefined);
   assert.ok(AGENT_ROLES.includes("explore") && AGENT_ROLES.includes("scribe"));
   assert.deepEqual([AGENT_ROLE_FALLBACK.explore, AGENT_ROLE_FALLBACK.scribe], ["workLight", "workLight"]);
-  for (const preset of factoryAgentPresets()) {
+  // Provider sets start Explorer and Scribe from the Worker; Maestro chooses each role's model itself.
+  for (const preset of factoryAgentPresets().filter(preset => preset.id !== "factory-maestro")) {
     assert.deepEqual([preset.settings.explore.model, preset.settings.scribe.model], [preset.settings.workLight.model, preset.settings.workLight.model], preset.id);
   }
   const script = await readChatSource();
@@ -483,4 +521,17 @@ test("automatic model allocation is explained only with allocation and a runtime
   assert.equal(guided.replace(added, ""), orchestratorModeGuidance(true, true, true, true, true, true, true));
   assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, false, false, false, true), /--model-catalog-file/, "No allocation, no taskType");
   assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, true, true, true, false), /--model-catalog-file/);
+});
+
+test("a single-fact web lookup stays with Main in both runtime variants; broader research is delegated", async () => {
+  // Human decision 2026-10-18 (message 08676610): Main answered "current Node.js LTS" itself; the rule is now explicit.
+  const { orchestratorModeGuidance } = await importTypeScript("src/modules/chat/session-controller.ts");
+  for (const roleDirectExceptions of [true, false]) {
+    const guided = orchestratorModeGuidance(true, false, true, roleDirectExceptions);
+    assert.match(guided, /single-fact web lookup yourself with its source/);
+    assert.match(guided, /one search or one read of a known page answers it; when it needs further searching, or is a comparison, several facts or an investigation, it is research/);
+    // Message 89b6fe48: the boundary is the one-look test, not a search count.
+    assert.doesNotMatch(guided, /three searches/);
+    assert.doesNotMatch(guided, /however small/);
+  }
 });

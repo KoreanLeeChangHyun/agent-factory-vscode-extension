@@ -48,12 +48,16 @@ test("the Resolver is its own role-set row with no fallback and no supplied pres
   assert.ok(AGENT_ROLES.includes("resolver"));
   assert.equal(AGENT_ROLE_FALLBACK.resolver, undefined);
   assert.ok(!DELEGATED_MODEL_ROLES.includes("resolver"), "Main's delegated agentModels never include the Resolver");
-  for (const preset of factoryAgentPresets()) assert.deepEqual(preset.settings.resolver, {}, preset.id);
+  // Provider sets never choose a Resolver; Maestro uses Fable 5.1 as the Human chose (2026-10-17).
+  for (const preset of factoryAgentPresets().filter(preset => preset.id !== "factory-maestro")) assert.deepEqual(preset.settings.resolver, {}, preset.id);
+  assert.deepEqual(factoryAgentPresets().find(preset => preset.id === "factory-maestro").settings.resolver, { model: "claude-fable-5-1", reasoningEffort: "high", fast: false });
   assert.deepEqual(mergeAgentSettings({ resolver: { model: "claude-fable-5-1", reasoningEffort: "high" } }).resolver,
     { model: "claude-fable-5-1", reasoningEffort: "high" });
   assert.deepEqual(parseAgentFastModes({ resolver: { "gpt-6-astra": true } }), { resolver: { "gpt-6-astra": true } });
   const settings = readFileSync(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
-  assert.match(settings, /"main", "router", "editor", "resolver", "work", "workLight", "explore", "scribe", "verification"\]\) \{/);
+  // The set editor lists every role, Conductor-side first, then performers including the Resolver (Human request 2026-10-18).
+  assert.match(settings, /\["conductor", "\w+", \["main", "router", "editor"\]\]/);
+  assert.match(settings, /for \(const role of ROLE_GROUPS\.flatMap/);
   const host = readFileSync(new URL("../../src/infrastructure/vscode/windows/control-center-window.ts", import.meta.url), "utf8");
   assert.match(host, /message\.action === "configure-resolver" \? "resolver"/);
   assert.match(host, /Select the Resolver model in the agent settings first/);
@@ -188,7 +192,8 @@ test("Resolver defaults follow the set's provider and never override an explicit
   const host = readFileSync(new URL("../../src/infrastructure/vscode/chat/conductor-queue-bridge.ts", import.meta.url), "utf8");
   assert.match(host, /action: "configure-chat-resolver"/);
   const settings = readFileSync(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
-  assert.match(settings, /\["resolver", t\("ui\.role\.resolver"\)\]/, "the chat menu lists the Resolver row");
+  // Roles are listed under Conductor and Performer headings (Human request 2026-10-18); the Resolver is a performer row.
+  assert.match(settings, /\["performer", "\w+", \["work", "workLight", "explore", "scribe", "verification", "resolver"\]\]/, "the chat menu lists the Resolver row");
 });
 
 test("the Domains view groups parallel performers and preserves each task and decision state", async () => {
@@ -197,8 +202,7 @@ test("the Domains view groups parallel performers and preserves each task and de
   context.globalThis = context;
   runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
-  const opened = [];
-  const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko", openTask: s => opened.push(s) });
+  const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
   view.render();
   assert.match(container.text(), /도메인 상태를 불러오는 중입니다/);
   const run = (agentId, status, at, taskId = "t1") => ({ agentId, runId: "run-" + agentId, status, updatedAt: at, workflowId: "wf", taskId, sessionId: "s-" + agentId, attempt: 1 });
@@ -227,18 +231,16 @@ test("the Domains view groups parallel performers and preserves each task and de
   assert.match(rows[2].text(), /미고용 — 고용 합의 필요/);
   assert.doesNotMatch(rows[1].text(), /old-1|old-2/, "earlier performers stay out of the summary");
   assert.equal(view.count(), 3);
-  rows[1].find(n => n.className === "domain-row-title").listeners.click();
+  assert.equal(rows[1].find(n => n.className === "domain-row-title").listeners.click, undefined, "the domain name opens no domain detail");
+  rows[1].find(n => n.className === "domain-task-preview" && n.dataset.agentId === "now-1").listeners.click();
   const detail = container.find(n => n.className === "domain-detail");
-  assert.equal(detail.all(n => (n.className || "").includes("domain-worker-history")).length, 0);
-  assert.equal(detail.all(n => (n.className || "").includes("domain-session-history")).length, 3);
-  detail.find(n => n.dataset?.taskId === "t2").find(n => n.tagName === "button" && n.textContent === "작업 관리").listeners.click();
-  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [{ workflowId: "wf", taskId: "t2", agentId: "now-1" }]);
-  // The detail opens only from a row click and closes from its button or a second click on the same row.
+  const histories = detail.all(n => (n.className || "").includes("domain-execution-history"));
+  assert.deepEqual(histories.map(n => n.dataset.agentId), ["now-1"], "the detail shows only the chosen performer's executions");
+  assert.equal(detail.find(n => n.tagName === "select"), null, "no domain-wide session filter remains");
+  // Message eab1e1b3: the history shows each request and report itself, so no task-management button remains.
+  assert.equal(detail.find(n => n.tagName === "button" && /작업 관리/.test(n.textContent)), null);
   detail.find(n => n.className === "maestro-icon-button domain-close").listeners.click();
   assert.ok(!container.find(n => n.className === "domain-detail"), "the close button removes the detail");
-  const docsRow = () => container.all(n => (n.className || "").startsWith("domain-row") && n.tagName === "li")[1].find(n => n.className === "domain-row-title");
-  docsRow().listeners.click(); assert.ok(container.find(n => n.className === "domain-detail"), "a row click opens the detail");
-  docsRow().listeners.click(); assert.ok(container.find(n => n.className === "domain-detail"), "a domain click restores all sessions");
   container.find(n => n.className === "domain-task-preview" && n.dataset.agentId === "b").listeners.click();
   assert.match(container.find(n => n.className === "domain-acting").text(), /B/);
   team.workers.find(w => w.agentId === "a").latestRun = run("a", "running", "2026-10-14T11:00:00Z");
@@ -271,7 +273,7 @@ test("domain session lines use concise titles and the selected run's observed ac
   assert.deepEqual(row().children.map(n => n.className), ["domain-row-top", "domain-model-lines"]);
   assert.equal(row().find(n => n.className === "domain-model-lines").children.length, 2);
   assert.deepEqual(line().children.map(n => n.className),
-    ["domain-performer-info", "domain-performer-task", "domain-performer-activity", "domain-performer-duration", "domain-performer-state"]);
+    ["domain-performer-info", "domain-performer-task", "domain-performer-activity", "domain-performer-duration"]);
   assert.equal(field("domain-performer-task").textContent, "세션 재사용 검사");
   assert.equal(field("domain-performer-task").title, original, "original requests remain available");
   assert.equal(field("domain-performer-state").textContent, "진행");
@@ -281,14 +283,26 @@ test("domain session lines use concise titles and the selected run's observed ac
   assert.equal(field("domain-performer-role").textContent, "작업자");
   assert.match(field("domain-performer-info").title, /gpt-6-luna/, "the model remains available in the identity tooltip");
 
-  for (const [kind, expected] of [["read", "읽기"], ["think", "생각"], ["test", "테스트"], ["run", "실행"]]) {
+  // Main chat in-progress verbs, one per kind: search and web search, list and read stay distinct (message 617d70ab).
+  for (const [kind, expected] of [["read", "읽는 중"], ["list", "확인 중"], ["skill", "스킬 읽는 중"], ["search", "검색 중"], ["web", "웹 검색 중"],
+    ["page", "페이지 여는 중"], ["think", "생각 중"], ["test", "테스트 중"], ["edit", "수정 중"], ["run", "실행 중"], ["git", "Git 실행 중"], ["tool", "도구 호출 중"]]) {
     worker.latestRun.liveActivity = { kind, phase: "started" }; post();
     assert.equal(field("domain-performer-activity").textContent, expected);
   }
-  worker.latestRun.liveActivity = { kind: "test", phase: "completed" }; post();
+  // Human report 2026-10-18: the line said only "실행"; the command itself is what the performer is doing.
+  worker.latestRun.liveActivity = { kind: "run", phase: "started", text: "npm   test\n  -- --grep queue" }; post();
+  assert.equal(field("domain-performer-activity").textContent, "실행 중 · npm test -- --grep queue");
+  assert.equal(field("domain-performer-activity").title, "실행 중 · npm test -- --grep queue");
+  worker.latestRun.liveActivity = { kind: "think", phase: "started", text: "추론" }; post();
+  assert.equal(field("domain-performer-activity").textContent, "생각 중", "thinking does not repeat its verb as a target");
+  worker.latestRun.liveActivity = { kind: "read", phase: "started", text: "sed -n 1,40p src/app.ts", target: "src/app.ts" }; post();
+  assert.equal(field("domain-performer-activity").textContent, "읽는 중 · src/app.ts", "the target names the action as the Main chat row does");
+  worker.latestRun.liveActivity = { kind: "test", phase: "completed", text: "npm test" }; post();
   assert.equal(field("domain-performer-activity").textContent, "", "completed tools do not remain active");
-  worker.latestRun.progressKey = "flow.activity.reasoning"; post();
-  assert.equal(field("domain-performer-activity").textContent, "생각");
+  for (const [phase, expected] of [["flow.activity.reasoning", "생각 중"], ["ui.analyzing.results", "생각 중"], ["ui.finalizing.response", "답변 작성 중"], ["ui.searching.the.web", "웹 검색 중"], ["ui.working", "작업 중"]]) {
+    worker.latestRun.progressKey = phase; post();
+    assert.equal(field("domain-performer-activity").textContent, expected, phase);
+  }
   delete worker.latestRun.progressKey;
   worker.latestRun.liveActivity = { kind: "test", phase: "started" };
   for (const [availability, status, expected] of [["waiting-human", "needs-human-decision", "대기"], ["idle", "failed", "실패"], ["idle", "completed", "완료"], ["idle", "", "대기"]]) {
@@ -299,10 +313,9 @@ test("domain session lines use concise titles and the selected run's observed ac
   agentId = "two"; line().listeners.click();
   assert.equal(field("domain-performer-task").textContent, "UI 테스트");
   assert.equal(field("domain-performer-role").textContent, "전문가", "session switching updates the performer column");
-  assert.equal(field("domain-performer-activity").textContent, "테스트");
+  assert.equal(field("domain-performer-activity").textContent, "테스트 중");
   assert.equal(field("domain-performer-state").textContent, "진행");
   other.currentTasks[0].title = "긴 작업 요청을 모든 세부 조건과 함께 전달합니다. " + "세부 조건 ".repeat(40); post();
-  assert.ok(Array.from(field("domain-performer-task").textContent).length <= 36);
   assert.doesNotMatch(field("domain-performer-task").textContent, /세부 조건 세부 조건/);
   other.currentTasks[0].title = "테스트를 실행한다는 요청만으로 현재 활동을 추정하지 않습니다";
   delete other.latestRun.liveActivity; post();
@@ -310,7 +323,7 @@ test("domain session lines use concise titles and the selected run's observed ac
 });
 
 
-test("domain headings have no disclosure arrows; summaries refresh and navigation reaches every line", async () => {
+test("domain headings fold their lines with a tree chevron; summaries refresh and navigation reaches every line", async () => {
   const { runInNewContext } = await import("node:vm");
   const context = { document: { createElement: tag => new Node(tag), activeElement: null }, Date, queueMicrotask };
   context.globalThis = context;
@@ -323,18 +336,26 @@ test("domain headings have no disclosure arrows; summaries refresh and navigatio
   const post = () => view.receive({ type: "project.tasks", domains, entries: [], team: { status: "ok", workers: [worker] } });
   const row = domainId => container.find(n => n.dataset?.domainId === domainId);
   const lines = domainId => row(domainId).find(n => n.className === "domain-model-lines");
+  const toggle = domainId => row(domainId).find(n => n.className === "domain-row-toggle");
+  const heading = domainId => row(domainId).find(n => n.className === "domain-row-top");
   post();
-  assert.equal(container.find(n => /domain-collapse/.test(n.className || "")), null, "domain headings have no disclosure arrows");
-  assert.equal(lines(id).hidden, undefined); assert.equal(lines("docs").hidden, undefined, "every domain shows its performer lines");
+  assert.equal(lines(id).hidden, false); assert.equal(lines("docs").hidden, false, "every domain starts expanded");
+  assert.equal(toggle(id).attributes["aria-expanded"], "true");
+  assert.equal(toggle(id).attributes["aria-controls"], lines(id).id);
+  // The heading click (the chevron's click bubbles to it) folds the domain and keeps the fold across live updates.
+  heading(id).listeners.click();
+  assert.equal(lines(id).hidden, true); assert.equal(toggle(id).attributes["aria-expanded"], "false");
+  assert.equal(row(id).find(n => n.className === "domain-task-preview"), null, "a folded domain renders no lines");
+  assert.equal(lines("docs").hidden, false, "folding one domain leaves the others open");
+  post(); assert.equal(lines(id).hidden, true, "a live update keeps the fold");
+  heading(id).listeners.click(); assert.equal(lines(id).hidden, false);
   assert.match(row(id).find(n => n.className === "domain-summary").text(), /실패 1/);
   worker.availability = "waiting-human"; post();
   assert.match(row(id).find(n => n.className === "domain-summary").text(), /결정 필요 1/);
   assert.equal(row(id).find(n => n.className === "domain-assigned").textContent, "배정 1");
-  const name = row(id).find(n => n.className === "domain-row-title");
-  row(id).listeners.keydown({ target: name, key: "ArrowDown", preventDefault() {} });
-  assert.equal(row(id).find(n => n.className === "domain-task-preview").focused, true, "vertical navigation moves from the heading to its performer line");
-  name.listeners.click();
-  assert.ok(container.find(n => n.className === "domain-detail"), "name activation opens the detail");
+  const line = row(id).find(n => n.className === "domain-task-preview");
+  line.listeners.click();
+  assert.ok(container.find(n => n.className === "domain-detail"), "a performer line opens its detail");
   container.find(n => n.className === "maestro-icon-button domain-close").listeners.click();
   assert.equal(container.find(n => n.className === "domain-detail"), null);
 });
@@ -364,17 +385,14 @@ test("domain headings count operating lines, prioritize attention and show only 
   assert.equal(heading().find(n => n.className === "domain-assigned").textContent, "배정 7", "same-model lines count separately; removed, unassigned and historical lines do not count");
   assert.equal(container.find(n => n.dataset?.domainId === "ui").all(n => n.className === "domain-task-preview").length, 7);
   assert.doesNotMatch(heading().text(), /상태 확인|미고용|[!✓✔]/);
-  container.find(n => n.dataset?.domainFocus === "ui").listeners.click();
-  const recent = () => container.find(n => n.className === "domain-recent-activity");
-  assert.equal(recent().find(n => n.tagName === "time").attributes.datetime, "2026-10-16T11:20:00.000Z", "the newest valid recorded timestamp wins, including archived executions");
-  assert.match(container.find(n => n.className === "domain-detail-summary").text(), /배정 7.*실행 중 2/);
+  const recent = domainId => container.find(n => n.dataset?.domainFocus === domainId).dataset.recent;
+  assert.equal(recent("ui"), "2026-10-16T11:20:00.000Z", "the newest valid recorded timestamp wins, including archived executions");
   workers.find(w => w.agentId === "failure").availability = "idle";
   workers.find(w => w.agentId === "failure").latestRun = { status: "completed" };
   workers.find(w => w.agentId === "decision").availability = "busy";
   post();
   assert.deepEqual(counts(), [["running", "실행 중 3"], ["waiting", "대기 1"], ["done", "완료 2"], ["idle", "유휴 1"]], "live snapshots clear stale attention counts without counting previous attempts");
-  container.find(n => n.dataset?.domainFocus === "empty").listeners.click();
-  assert.equal(recent(), null, "no timestamp or placeholder is invented for an unrecorded domain");
+  assert.equal(recent("empty"), undefined, "no timestamp or placeholder is invented for an unrecorded domain");
 });
 
 test("domain elapsed time follows exact run timestamps and stops ticking when inactive", async () => {

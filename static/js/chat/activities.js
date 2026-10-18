@@ -266,11 +266,37 @@ globalThis.AgentFactoryChat.activities = function (host) {
     if (!tasks.length && evidence?.result) markdownRow(metadata, "card.result", evidence.result.summary || t("card.result." + evidence.result.availability));
     if (!tasks.length && evidence?.receipt?.changedPaths?.length) row(metadata, "card.files", evidence.receipt.changedPaths.join("\n"));
     detail.append(metadata);
+    // The work request and work report are documents of the conductor–performer exchange: an opened task shows each as a
+    // card of its own (Human request 2026-10-18, message 6c7de5cf); the card never folds inside this one fold.
+    const documents = globalThis.AgentFactoryWorkDocuments;
+    const render = markdown => { const body = element("div", undefined, "work-doc-markdown"); host.chatMarkdown.renderAssistantMarkdown(body, markdown); return body; };
+    const documentCards = task => {
+      const work = task.work;
+      const open = target => info.workflowId && task.id ? () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id,
+        target, ...(work?.agentId ? { agentId: work.agentId, runId: work.runId } : {}) }) : undefined;
+      const cards = element("div", undefined, "work-doc-cards");
+      cards.append(documents.card({ kind: "request", meta: [work ? performer(work) : ""], onOpen: work ? open("request") : undefined,
+        body: documents.requestBody(task.description, render) }));
+      const result = work?.card?.result, receipt = work?.card?.receipt;
+      if (result || receipt || ["completed", "failed", "cancelled", "needs-human-decision"].includes(work?.status)) {
+        const body = [];
+        if (result?.summary) body.push(render(result.summary));
+        else if (result) body.push(element("p", t("card.result." + result.availability)));
+        const checks = receipt ? [receipt.checksRun === true ? t("maestro.checksPerformed") : receipt.checksRun === false ? t("maestro.checksNotRun") : "", receipt.checks].filter(Boolean).join(" · ") : "";
+        body.push(documents.facts([[t("card.checks"), checks], [t("card.files"), receipt?.changedPaths?.length ? receipt.changedPaths.join("\n") : receipt ? t("card.noFiles") : ""]]));
+        cards.append(documents.card({ kind: "report", status: statusLabel(work?.status), meta: [performer(work)],
+          onOpen: result?.availability === "recorded" ? open("result") : undefined, body }));
+      }
+      return cards;
+    };
     for (const task of tasks) {
       const section = element("section", undefined, "managed-agent-task");
       section.append(element("h4", managedPlainText(task.title)));
+      // The task's request and report read as cards; its status, verification and links follow them.
+      const shown = Boolean(documents && task.description);
+      if (shown) section.append(documentCards(task));
       const facts = element("dl", undefined, "managed-agent-facts");
-      markdownRow(facts, "card.goal", task.description);
+      if (!shown) markdownRow(facts, "card.goal", task.description);
       markdownRow(facts, "card.criteria", task.criteria);
       row(facts, "card.work", statusLabel(task.work?.status));
       const verification = task.verification?.card?.verification;
@@ -278,12 +304,12 @@ globalThis.AgentFactoryChat.activities = function (host) {
       row(facts, "card.verification", verificationLabel(task));
       if (task.verification) row(facts, "card.verifier", performer(task.verification) + " · " + statusLabel(task.verification.status));
       for (const run of [task.work, task.verification].filter(Boolean)) {
-        if (run.card?.result) markdownRow(facts, run.role === "work" ? "card.result" : "card.verifierResult",
+        if (run.card?.result && !(shown && run === task.work)) markdownRow(facts, run.role === "work" ? "card.result" : "card.verifierResult",
           run.card.result.summary || t("card.result." + run.card.result.availability));
       }
       const receipt = task.work?.card?.receipt;
-      if (receipt) row(facts, "card.checks", [receipt.checksRun === true ? t("maestro.checksPerformed") : receipt.checksRun === false ? t("maestro.checksNotRun") : "", receipt.checks].filter(Boolean).join(" · "));
-      if (receipt?.changedPaths?.length) row(facts, "card.files", receipt.changedPaths.join("\n"));
+      if (receipt && !shown) row(facts, "card.checks", [receipt.checksRun === true ? t("maestro.checksPerformed") : receipt.checksRun === false ? t("maestro.checksNotRun") : "", receipt.checks].filter(Boolean).join(" · "));
+      if (receipt?.changedPaths?.length && !shown) row(facts, "card.files", receipt.changedPaths.join("\n"));
       if (verified) for (const finding of verification.findings || []) row(facts, "maestro.finding", [finding.path, finding.problem, finding.evidence, finding.correction].filter(Boolean).join("\n"));
       section.append(facts);
       const actions = element("div", undefined, "managed-agent-links");
@@ -294,7 +320,8 @@ globalThis.AgentFactoryChat.activities = function (host) {
       for (const run of [task.work, task.verification].filter(Boolean)) {
         const role = t("ui.role." + run.role);
         action(role + " · " + t("ui.open.chat"), () => vscode.postMessage({ type: "agent.open", agentId: run.agentId, runId: run.runId }));
-        if (info.workflowId && task.id) {
+        // The work run's documents open from their cards.
+        if (info.workflowId && task.id && !(shown && run === task.work)) {
           for (const target of ["request", "result"]) {
             if (target === "result" && run.card?.result?.availability !== "recorded") continue;
             action(role + " · " + t("card." + target), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target, agentId: run.agentId, runId: run.runId }));

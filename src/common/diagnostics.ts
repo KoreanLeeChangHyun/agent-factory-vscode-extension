@@ -69,10 +69,20 @@ export function describeError(error: unknown): Readonly<Record<string, unknown>>
   return { message: sanitizeDiagnosticValue(typeof error === "string" ? error : JSON.stringify(error) ?? String(error)) };
 }
 
+const listeners = new Set<DiagnosticSink>();
+
+/** Also delivers every recorded event to a development listener (the chat test bridge); returns the removal. */
+export function addDiagnosticsListener(listener: DiagnosticSink): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 export function createDiagnostics(sink: DiagnosticSink, scope = "extension", now: () => Date = () => new Date()): Diagnostics {
   const log = (level: DiagnosticLevel, event: string, data?: Readonly<Record<string, unknown>>): void => {
     try {
-      sink({ at: now().toISOString(), level, scope, event, ...(data ? { data: sanitizeDiagnosticValue(data) as Record<string, unknown> } : {}) });
+      const value: DiagnosticEvent = { at: now().toISOString(), level, scope, event, ...(data ? { data: sanitizeDiagnosticValue(data) as Record<string, unknown> } : {}) };
+      sink(value);
+      for (const listener of listeners) listener(value);
     } catch {
       // Diagnostics must never break the feature that reports them.
     }

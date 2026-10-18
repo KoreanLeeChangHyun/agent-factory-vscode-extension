@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Contract → Work–Verification loop",
+    "output": "readme-loop.html",
+    "locale": "en",
+    "animation": "none",
+    "viewBox": [
+      960,
+      820
+    ],
+    "column_fit": "spread"
+  },
+  "participants": [
+    {
+      "id": "you",
+      "type": "frontend",
+      "label": "You",
+      "icon": "person"
+    },
+    {
+      "id": "conductor",
+      "type": "backend",
+      "label": "Conductor"
+    },
+    {
+      "id": "expert",
+      "type": "backend",
+      "label": "Expert",
+      "sublabel": "Work"
+    },
+    {
+      "id": "verifier",
+      "type": "security",
+      "label": "Verifier",
+      "sublabel": "Verification"
+    }
+  ],
+  "segments": [
+    {
+      "from": 170,
+      "to": 300,
+      "label": "Contract"
+    },
+    {
+      "from": 320,
+      "to": 420,
+      "label": "Work"
+    },
+    {
+      "from": 440,
+      "to": 620,
+      "label": "Verification loop"
+    },
+    {
+      "from": 640,
+      "to": 720,
+      "label": "Report"
+    }
+  ],
+  "messages": [
+    {
+      "from": "you",
+      "to": "conductor",
+      "y": 190,
+      "label": "request",
+      "variant": "emphasis"
+    },
+    {
+      "from": "conductor",
+      "to": "you",
+      "y": 230,
+      "label": "contract v1: tasks · Done · order",
+      "variant": "return"
+    },
+    {
+      "from": "you",
+      "to": "conductor",
+      "y": 270,
+      "label": "run it"
+    },
+    {
+      "from": "conductor",
+      "to": "expert",
+      "y": 345,
+      "label": "work request"
+    },
+    {
+      "from": "expert",
+      "to": "conductor",
+      "y": 390,
+      "label": "work report · own checks",
+      "variant": "return"
+    },
+    {
+      "from": "conductor",
+      "to": "verifier",
+      "y": 465,
+      "label": "verify against Done"
+    },
+    {
+      "from": "verifier",
+      "to": "expert",
+      "y": 510,
+      "label": "findings"
+    },
+    {
+      "from": "expert",
+      "to": "verifier",
+      "y": 555,
+      "label": "revised work"
+    },
+    {
+      "from": "verifier",
+      "to": "conductor",
+      "y": 600,
+      "label": "pass",
+      "variant": "return"
+    },
+    {
+      "from": "conductor",
+      "to": "you",
+      "y": 690,
+      "label": "report · contract record",
+      "variant": "return"
+    }
+  ]
+}

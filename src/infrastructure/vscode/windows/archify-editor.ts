@@ -19,22 +19,32 @@ export function isArchifyFile(path: string): boolean {
   return /\.(?:archify|architecture|sequence)\.json$/i.test(path);
 }
 
+/** The bound plugin's scripts directory (where exec.py, archify.py live), located like the chat runtime. */
+export async function pluginScriptsDirectory(context: vscode.ExtensionContext): Promise<string> {
+  const development = context.extensionMode === vscode.ExtensionMode.Development;
+  const settings = vscode.workspace.getConfiguration("agentFactory.mainChat");
+  const root = developmentPluginRoot(development, process.env, configuredDevelopmentPluginRoot());
+  const location = await locateAgentFactoryExec({
+    configuredPath: runtimeExecOverride(development, root, settings.get<string>("runtimeExecPath")),
+    requiredVersion: context.extension.packageJSON.version as string
+  });
+  if (!location.available) throw new Error(location.diagnostic);
+  return dirname(location.execPath);
+}
+
 export class ArchifyEditor implements vscode.CustomTextEditorProvider {
+  /** One pinned renderer per host, shared by the diagram editor and the control center's document viewer. */
+  static renderer?: ArchifyRenderer;
+
   constructor(private readonly extensionUri: vscode.Uri, private readonly renderer: ArchifyRenderer) {}
 
   static register(context: vscode.ExtensionContext): void {
     const renderer = new ArchifyClient(async () => {
-      const development = context.extensionMode === vscode.ExtensionMode.Development;
       const settings = vscode.workspace.getConfiguration("agentFactory.mainChat");
-      const root = developmentPluginRoot(development, process.env, configuredDevelopmentPluginRoot());
-      const location = await locateAgentFactoryExec({
-        configuredPath: runtimeExecOverride(development, root, settings.get<string>("runtimeExecPath")),
-        requiredVersion: context.extension.packageJSON.version as string
-      });
-      if (!location.available) throw new Error(location.diagnostic);
-      return { script: join(dirname(location.execPath), "archify.py"),
+      return { script: join(await pluginScriptsDirectory(context), "archify.py"),
         python: settings.get<string>("pythonPath")?.trim() || defaultPythonCommand(), environment: runtimeEnvironment() };
     });
+    ArchifyEditor.renderer = renderer;
     context.subscriptions.push(renderer, vscode.window.registerCustomEditorProvider(
       ARCHIFY_VIEW_TYPE, new ArchifyEditor(context.extensionUri, renderer),
       { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: true }
@@ -50,7 +60,7 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
     const resource = (path: string) => panel.webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "static", ...path.split("/"))).toString();
     let html = await readFile(vscode.Uri.joinPath(this.extensionUri, "templates", "archify.html").fsPath, "utf8");
     for (const [key, value] of Object.entries({ nonce, cspSource: panel.webview.cspSource,
-      styleUri: resource("css/archify.css"), scriptUri: resource("js/archify.js") })) html = html.replaceAll(`{{${key}}}`, value);
+      styleUri: resource("css/archify.css"), svgScriptUri: resource("js/archify-svg.js"), scriptUri: resource("js/archify.js") })) html = html.replaceAll(`{{${key}}}`, value);
     let version = 0, closed = false;
     // Serializing one panel coalesces saves and prevents older renders from replacing newer content.
     let running = false, requested = false;

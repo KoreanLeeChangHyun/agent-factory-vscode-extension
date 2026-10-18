@@ -5,7 +5,8 @@ import { AgentSetStorage } from "./agent-set-storage";
 import { isDeepStrictEqual } from "node:util";
 import { localize } from "../../../common/localization";
 import { parseAgentFastModes, parseModelFastModes } from "../../../common/types/agent-models";
-import { factoryAgentPresets } from "../../agent-factory/providers/provider-defaults";
+import { factoryAgentPresets, RETIRED_FACTORY_SET_IDS } from "../../agent-factory/providers/provider-defaults";
+import { MAESTRO_SET_ID, selectMaestroModels } from "../../agent-factory/providers/maestro-selection";
 import { AGENT_ROLES, AGENT_FIELDS, REQUIRED_AGENT_ROLES, mergeAgentSettings, semanticProfileModels, type AgentDefaultsSnapshot, type AgentDefaults, type AgentPresetScope, validAgentValue } from "../../../core/config/agent-settings";
 const section = "agentFactory.agents";
 type PresetState = Pick<vscode.Memento, "get" | "update">;
@@ -13,6 +14,11 @@ type DetectedProviders = { codex: boolean; claude: boolean; antigravity?: boolea
 interface StoredSet { id: string; name: string; settings: AgentDefaults }
 interface Library { sets: StoredSet[]; projectDefaults: Record<string, string>; migratedProjects: string[]; factoryVersion?: number; legacySources?: Record<string, string[]>; deletedLegacySources?: string[]; legacyTrackedProjects?: string[]; legacyGlobalTracked?: boolean }
 const libraryKey = "agentFactory.agentSets.v3";
+/**
+ * Supplied sets reconciled. Releases sharing this library rerun their whole upgrade on any other version,
+ * so later changes to the supplied sets are idempotent alignments (alignSuppliedSets), not a new version.
+ */
+const FACTORY_VERSION = 1;
 const operations = new WeakMap<object, Promise<unknown>>();
 const pendingInitialization = new WeakMap<object, {base: string; library: Library}>();
 const sharedStorage = new WeakMap<object, AgentSetStorage>();
@@ -164,7 +170,46 @@ function assertCustom(set: StoredSet): void {
   if (factoryIds.has(set.id)) throw new Error(localize("preset.builtin.readonly"));
 }
 function upgradeFactorySets(library: Library): void {
-  if (library.factoryVersion === 1) return;
+  if (library.factoryVersion === FACTORY_VERSION) return;
+  reconcileFactorySets(library);
+  library.factoryVersion = FACTORY_VERSION;
+}
+/**
+ * Retires Agent Factory and Super Factory, adds Maestro and brings the other supplied sets to their current
+ * contents, once per library state; returns whether it changed. Supplied sets are read-only, so replacing their
+ * contents loses nothing of the Human's; Maestro's contents follow the host's providers (refreshMaestroSet).
+ */
+function alignSuppliedSets(library: Library): boolean {
+  let changed = false;
+  for (const supplied of factoryAgentPresets()) {
+    const stored = library.sets.find(set => set.id === supplied.id);
+    if (!stored || supplied.id === MAESTRO_SET_ID || settingsEqual(stored.settings, supplied.settings)) continue;
+    stored.settings = supplied.settings;
+    changed = true;
+  }
+  const retired = new Set<string>(RETIRED_FACTORY_SET_IDS);
+  const stale = library.sets.some(set => retired.has(set.id)) || Object.values(library.projectDefaults).some(id => retired.has(id));
+  if (!stale && library.sets.some(set => set.id === MAESTRO_SET_ID)) return changed;
+  // Retired supplied sets were read-only, so nothing of the Human's is lost; their projects move to Maestro.
+  library.sets = library.sets.filter(set => !retired.has(set.id));
+  for (const key of Object.keys(library.projectDefaults)) if (retired.has(library.projectDefaults[key]!)) library.projectDefaults[key] = MAESTRO_SET_ID;
+  if (!library.sets.some(set => set.id === MAESTRO_SET_ID)) {
+    const maestro = factoryAgentPresets().find(set => set.id === MAESTRO_SET_ID)!;
+    const conflict = library.sets.find(set => set.name === maestro.name);
+    if (conflict) {
+      let suffix = 2;
+      let name = `${conflict.name} (Custom)`;
+      while (library.sets.some(set => set.name === name)) name = `${conflict.name} (Custom ${suffix++})`;
+      conflict.name = name;
+    }
+    // Keep supplied sets together: Maestro follows the last one.
+    let index = -1;
+    library.sets.forEach((set, position) => { if (factoryIds.has(set.id)) index = position; });
+    library.sets.splice(index + 1, 0, maestro);
+  }
+  return true;
+}
+function reconcileFactorySets(library: Library): void {
   for (const factory of factoryAgentPresets()) {
     const old = library.sets.find(set => set.id === factory.id);
     const provider = factory.id.slice("factory-".length);
@@ -197,15 +242,15 @@ function upgradeFactorySets(library: Library): void {
     for (const key of Object.keys(library.projectDefaults)) if (library.projectDefaults[key] === set.id) library.projectDefaults[key] = previous.id;
     return false;
   });
-  library.factoryVersion = 1;
 }
 
 async function initializeLibrary(globalState: PresetState, workspaceState?: PresetState, providers: DetectedProviders = {codex: false, claude: false}, random: () => number = Math.random): Promise<void> {
   const saved = readLibrary(globalState);
   const key = projectKey();
-  if (saved?.factoryVersion === 1 && (!key || saved.migratedProjects.includes(key))) {
+  if (saved?.factoryVersion === FACTORY_VERSION && (!key || saved.migratedProjects.includes(key))) {
+    const aligned = alignSuppliedSets(saved);
     const tracked = trackLegacySources(saved, globalState, workspaceState);
-    if (tracked || (sharedStorage.has(globalState) && globalState.get(libraryKey) !== undefined)) await writeLibrary(globalState, saved);
+    if (aligned || tracked || (sharedStorage.has(globalState) && globalState.get(libraryKey) !== undefined)) await writeLibrary(globalState, saved);
     return;
   }
   const base = JSON.stringify(saved);
@@ -214,6 +259,7 @@ async function initializeLibrary(globalState: PresetState, workspaceState?: Pres
   if (!library) {
     library = saved ?? {sets: factoryAgentPresets(), projectDefaults: {}, migratedProjects: []};
     upgradeFactorySets(library);
+    alignSuppliedSets(library);
     const legacy = readLegacyDefaults();
     type OldSet = {name: string; settings: AgentDefaults; isDefault?: boolean};
     if (!saved) {
@@ -257,6 +303,25 @@ export function initializeAgentDefaults(globalState: PresetState, providers: Det
 }
 export function ensureAgentPresets(globalState: PresetState, workspaceState?: PresetState, _chatId?: string, _chatSettings?: AgentDefaults): Promise<void> {
   return serialized(globalState, () => initializeLibrary(globalState, workspaceState));
+}
+
+/**
+ * Recomputes Maestro from the models the host's detected providers offer now. An unknown or empty catalog
+ * keeps the stored choice; only a changed selection is written. Returns whether the set changed.
+ */
+export function refreshMaestroSet(globalState: PresetState, available: readonly string[] | undefined, workspaceState?: PresetState): Promise<boolean> {
+  return serialized(globalState, async () => {
+    if (!available?.length) return false;
+    await initializeLibrary(globalState, workspaceState);
+    const library = readLibrary(globalState);
+    const set = library?.sets.find(item => item.id === MAESTRO_SET_ID);
+    if (!library || !set) return false;
+    const selected = mergeAgentSettings(selectMaestroModels(available));
+    if (settingsEqual(set.settings, selected)) return false;
+    set.settings = selected;
+    await writeLibrary(globalState, library);
+    return true;
+  });
 }
 
 export function readAgentDefaults(globalState?: Pick<vscode.Memento, "get">, _workspaceState?: Pick<vscode.Memento, "get">, _chatId?: string): AgentDefaultsSnapshot {

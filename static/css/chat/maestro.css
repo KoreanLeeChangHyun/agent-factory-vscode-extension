@@ -3,6 +3,21 @@
   --maestro-separator: var(--vscode-menu-separatorBackground, var(--vscode-panel-border, #454545));
   --maestro-selection: color-mix(in srgb, var(--af-color-accent) 16%, transparent);
   --settings-control-height: 28px;
+  /* Every toolbar of every view (header, flow, logs, docs) shares one control height, surface and neutral edge. */
+  --af-control-height: var(--settings-control-height);
+  --maestro-control-background: color-mix(in srgb, var(--af-foreground) 4%, var(--af-chat-background));
+  --af-control-border: var(--af-border);
+  --vscode-input-background: var(--maestro-control-background);
+  --vscode-input-foreground: var(--af-foreground);
+  --vscode-dropdown-background: var(--maestro-control-background);
+  --vscode-dropdown-foreground: var(--af-foreground);
+  --vscode-dropdown-border: var(--af-control-border);
+  --af-button-border: var(--af-control-border);
+  --af-button-background: var(--maestro-control-background);
+  --af-button-foreground: var(--af-foreground);
+  --af-button-hover: var(--af-hover-background);
+  --af-selected-background: color-mix(in srgb, var(--af-foreground) 12%, var(--af-chat-background));
+  --af-selected-foreground: var(--af-foreground);
   position: absolute;
   inset: 0;
   display: grid;
@@ -15,40 +30,32 @@
   line-height: 16px; }
 .maestro-center h1, .maestro-center h2, .maestro-center h3, .maestro-center h4, .maestro-center p { margin: 0; }
 .maestro-center [hidden] { display: none !important; }
+/* VS Code's injected :focus rule uses a platform-native colour. All Control Center
+   fields and actions share the theme ring for pointer focus as well as keyboard focus. */
+.maestro-center :is(button, input, select, textarea):focus {
+  --af-focus-offset: -1px;
+  outline: var(--af-focus-ring);
+  outline-offset: var(--af-focus-offset); }
 /* Notes float above the current view without reserving a footer or replacing its content. */
-.maestro-center > .notes-panel { position: absolute; z-index: 4; grid-area: 2 / 1; inset: 12px 12px 56px; border: 1px solid var(--vscode-panel-border, #454545); border-radius: 8px; background: var(--vscode-editorWidget-background, var(--af-chat-background)); box-shadow: 0 4px 18px #0005; }
-#control-notes-view { position: absolute; z-index: 5; right: 12px; bottom: 8px; width: 36px; height: 36px; border-color: var(--vscode-panel-border, #454545); border-radius: 50%; color: var(--af-foreground); background: var(--vscode-editorWidget-background, var(--af-chat-background)); box-shadow: 0 2px 8px #0004; }
-#control-notes-view svg { width: 18px; height: 18px; }
-#control-notes-view:hover { background: var(--af-list-hover); }
-#control-notes-view[aria-expanded="true"] { border-color: var(--vscode-focusBorder, var(--af-color-accent)); }
+.maestro-center > .notes-panel { position: absolute; z-index: 4; grid-area: 2 / 1; inset: 12px; border: 1px solid var(--vscode-panel-border, #454545); border-radius: 8px; background: var(--vscode-editorWidget-background, var(--af-chat-background)); box-shadow: 0 4px 18px #0005; }
+/* The notes tab shows the selected-tab indicator while its panel is open. */
+.maestro-views #control-notes-view[aria-expanded="true"] { color: var(--af-tab-selected-foreground, var(--af-foreground)); border-bottom-color: var(--af-tab-indicator, var(--af-foreground)); box-shadow: none; }
 
 /* Header: title, tabs, search and actions share one line when the editor has room; controls wrap at narrow widths. */
 .maestro-header {
-  /* Native search, selects and buttons share the control-center surface and neutral edges. */
-  --maestro-control-background: color-mix(in srgb, var(--af-foreground) 4%, var(--af-chat-background));
-  --af-control-border: var(--af-border);
-  --vscode-input-background: var(--maestro-control-background);
-  --vscode-input-foreground: var(--af-foreground);
-  --vscode-dropdown-background: var(--maestro-control-background);
-  --vscode-dropdown-foreground: var(--af-foreground);
-  --vscode-dropdown-border: var(--af-control-border);
-  --af-button-border: var(--af-control-border);
-  --af-button-background: transparent;
-  --af-button-foreground: var(--af-foreground);
-  --af-button-hover: var(--af-hover-background);
-  --af-tab-selected-background: transparent;
-  --af-tab-selected-foreground: var(--af-foreground);
-  --af-tab-indicator: var(--af-foreground);
-  --af-selected-background: color-mix(in srgb, var(--af-foreground) 12%, var(--af-chat-background));
-  --af-selected-foreground: var(--af-foreground);
   position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; padding: 0 8px 0 12px; border-bottom: 1px solid var(--maestro-separator); background: var(--af-chat-background); }
-.maestro-header > .maestro-button { min-height: var(--settings-control-height); }
 .maestro-header > .maestro-icon-button { border-radius: var(--af-control-radius); }
 .maestro-title { flex: 0 0 auto; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.maestro-views { display: flex; flex: 0 0 auto; min-width: 0; }
+.maestro-views { display: flex; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .maestro-views button { flex: 0 0 auto; padding: 9px 10px; font: inherit; font-size: 12px; white-space: nowrap; }
+/* Narrow panes tighten the tabs first; anything still wider scrolls inside the tab strip, never the header. */
+@media (max-width: 480px) { .maestro-views button { padding-inline: 6px; } }
 .maestro-views button:focus-visible {--af-focus-offset: -2px; }
-.maestro-tab-count { margin-inline-start: 4px; color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.maestro-views button[draggable="true"] { position: relative; user-select: none; }
+.maestro-views .control-tab-dragging { opacity: 0.45; }
+.maestro-views button[data-tab-drop]::after { content: ""; position: absolute; top: 5px; bottom: 5px; width: 3px; background: var(--vscode-list-dropBetweenBackground, var(--af-focus-color)); pointer-events: none; z-index: 1; }
+.maestro-views button[data-tab-drop="before"]::after { left: 0; }
+.maestro-views button[data-tab-drop="after"]::after { right: 0; }
 .maestro-icon-button { display: grid; flex: 0 0 auto; width: 28px; height: 28px; padding: 0; place-items: center; }
 .maestro-icon-button svg {width: var(--af-icon-size);height: var(--af-icon-size); }
 .maestro-icon-button:focus-visible {--af-focus-offset: -1px; }
@@ -251,7 +258,8 @@
 .maestro-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .maestro-detail .maestro-close { margin-top: -4px; }
 .maestro-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.maestro-button { min-height: 26px; padding: 3px 10px; font: inherit; font-size: 12px; }
+.maestro-button { min-height: var(--af-control-height); padding: 3px 10px; font: inherit; font-size: 12px; }
+.maestro-center :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="hidden"])) { height: var(--af-control-height); padding-block: 0; font-size: 12px; }
 /* Main's send button blue (--af-color-accent), not the theme's button colour. */
 .maestro-button:focus-visible {--af-focus-offset: 1px; }
 /* A kept place for a command not connected yet (supervision report, provider handoff): readable, focusable, inert. */
@@ -547,14 +555,18 @@ state shows its short form, so every cell of the line shares one centre line. */
 .maestro-team-only .maestro-worker-line > .maestro-worker-docs { justify-self: stretch; contain: inline-size; flex-wrap: wrap; row-gap: 0; }
 .maestro-request-view {
   box-sizing: border-box;
-  width: min(48rem, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  /* One fixed size whatever the content (message ba128904), filling the screen so documents scroll as little as possible
+     (message 03cb68ef); only what still does not fit scrolls inside. */
+  width: min(72rem, calc(100vw - 48px));
+  height: calc(100vh - 48px);
   overflow: auto;
   color: var(--vscode-editor-foreground);
   background: var(--vscode-editor-background);
   border: 1px solid var(--vscode-panel-border);
   padding: 16px; }
 .maestro-request-view::backdrop { background: var(--vscode-widget-shadow, transparent); }
+/* The title and close button stay in view while a long document scrolls inside the fixed box. */
+.maestro-request-view > header { position: sticky; top: -16px; z-index: 1; margin: -16px -16px 0; padding: 16px 16px 8px; background: var(--vscode-editor-background); }
 .maestro-request-view .maestro-detail-title h2 { white-space: normal; overflow-wrap: anywhere; }
 .maestro-request-view :is(h2, h3, h4, p) { margin: 0; }
 .maestro-request-view .maestro-block { display: grid; min-width: 0; gap: 6px; padding: 10px 0; }
@@ -566,6 +578,8 @@ state shows its short form, so every cell of the line shares one centre line. */
 .maestro-request-markdown :is(p, ul, ol, blockquote, pre, .maestro-request-table) { margin: 8px 0; }
 .maestro-request-markdown :is(ul, ol) { padding-inline-start: 24px; }
 .maestro-request-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 12px 0 6px; font-size: inherit; font-weight: 600; }
+/* Headings inside a section (Scope's Do / Do not) sit below the section title. */
+.maestro-request-view .maestro-block > .maestro-request-markdown :is(h1, h2, h3, h4, h5, h6) { color: var(--vscode-descriptionForeground); }
 .maestro-request-markdown blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--vscode-textBlockQuote-border, var(--vscode-panel-border)); }
 .maestro-request-markdown code { font-family: var(--vscode-editor-font-family, monospace); background: var(--vscode-textCodeBlock-background); }
 .maestro-request-markdown pre { max-width: 100%; overflow-x: auto; padding: 8px; white-space: pre; background: var(--vscode-textCodeBlock-background); }

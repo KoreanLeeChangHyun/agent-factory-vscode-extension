@@ -242,10 +242,10 @@
           "scope": "window",
           "default": [
             "status",
-            "agents",
             "project",
             "branch",
-            "context",
+            "fiveHourRemaining",
+            "weeklyRemaining",
             "queue"
           ],
           "items": {
@@ -284,6 +284,56 @@
             ]
           },
           "description": "%agentFactory.mainChat.statusItems.description%",
+          "uniqueItems": true
+        },
+        "agentFactory.mainChat.performerStatusItems": {
+          "type": "array",
+          "scope": "window",
+          "default": [
+            "status",
+            "project",
+            "branch",
+            "elapsed",
+            "context",
+            "fiveHourRemaining",
+            "weeklyRemaining"
+          ],
+          "items": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "status",
+              "agents",
+              "project",
+              "branch",
+              "context",
+              "elapsed",
+              "queue",
+              "runtime",
+              "role",
+              "model",
+              "reasoning",
+              "fast",
+              "goal",
+              "task",
+              "execution",
+              "contextUsed",
+              "contextRemainingTokens",
+              "contextUsedPercent",
+              "contextWindow",
+              "fiveHour",
+              "fiveHourRemaining",
+              "fiveHourReset",
+              "weekly",
+              "weeklyRemaining",
+              "weeklyReset",
+              "agentsTotal",
+              "goalTokens",
+              "goalTime",
+              "goalBudget"
+            ]
+          },
+          "description": "%agentFactory.mainChat.performerStatusItems.description%",
           "uniqueItems": true
         },
         "agentFactory.mainChat.pythonPath": {
@@ -562,14 +612,15 @@
     "build": "node scripts/build.mjs",
     "release": "node scripts/release.mjs",
     "watch": "node scripts/build.mjs --watch",
-    "check": "npm run typecheck && npm run lint && npm run check:static && npm run test && npm run build",
+    "check": "npm run typecheck && npm run lint && npm run check:static && npm run test:all && npm run build",
     "lint": "eslint src static/js scripts tests",
     "check:static": "node scripts/check-static.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test.mjs",
     "test:serial": "node scripts/test.mjs --serial",
-    "package": "npm run check && node -e \"require('node:fs').mkdirSync('releases', { recursive: true })\" && node --require ./scripts/node-file-polyfill.cjs ./node_modules/@vscode/vsce/vsce package --allow-missing-repository --out releases",
-    "vscode:prepublish": "node scripts/build.mjs --release"
+    "package": "npm run check && node -e \"require('node:fs').statSync('../docs/artifact/release')\" && node --require ./scripts/node-file-polyfill.cjs ./node_modules/@vscode/vsce/vsce package --allow-missing-repository --out ../docs/artifact/release",
+    "vscode:prepublish": "node scripts/build.mjs --release",
+    "test:all": "node scripts/test.mjs --all"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

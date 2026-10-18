@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,14 +10,16 @@ import { testArguments } from '../../scripts/test.mjs';
 const runner = fileURLToPath(new URL('../../scripts/test.mjs', import.meta.url));
 
 test('worker options preserve discovery, Node filters and the serial path', () => {
-  const defaults = testArguments([], {});
-  const serial = testArguments(['--serial'], {});
-  const parallel = testArguments(['--jobs', '2'], {});
+  const defaults = testArguments(['--all'], {});
+  const serial = testArguments(['--all', '--serial'], {});
+  const parallel = testArguments(['--all', '--jobs', '2'], {});
   assert.deepEqual(serial.slice(2), defaults.slice(2));
   assert.deepEqual(parallel.slice(2), defaults.slice(2));
   assert.equal(serial[1], '--test-concurrency=1');
   assert.equal(parallel[1], '--test-concurrency=2');
-  assert.equal(testArguments([], { TEST_WORKERS: '3' })[1], '--test-concurrency=3');
+  assert.equal(testArguments(['--all'], { TEST_WORKERS: '3' })[1], '--test-concurrency=3');
+  assert.throws(() => testArguments([], {}), /Select test files/);
+  assert.throws(() => testArguments(['--all', '--', 'one.test.mjs'], {}), /not both/);
   assert.deepEqual(testArguments(['--jobs=2', '--test-name-pattern=boundary', '--', 'one.test.mjs'], {}),
     ['--test', '--test-concurrency=2', '--test-name-pattern=boundary', 'one.test.mjs']);
   for (const value of ['0', '-1', '1.5', 'auto', '', '9007199254740992']) {
@@ -43,13 +45,19 @@ test('serial and parallel workers execute the same files and propagate test fail
       // A fresh runner must not inherit the parent worker's internal IPC mode.
       delete environment.NODE_TEST_CONTEXT;
       const result = spawnSync(process.execPath, [runner, '--jobs', String(jobs), '--test-reporter=tap', '--', ...files], {
-        encoding: 'utf8', env: environment
+        encoding: 'utf8', env: { ...environment, AF_CHECK_LOG: join(root, `check-${jobs}-${fail}.jsonl`) }
       });
       assert.equal(result.status, fail ? 1 : 0, result.stdout + result.stderr);
       assert.match(result.stdout, /# tests 2\b/);
       assert.match(result.stdout, fail ? /# fail 1\b/ : /# pass 2\b/);
       assert.match(result.stdout, /first sentinel/);
       assert.match(result.stdout, /second sentinel/);
+      const events = (await readFile(join(root, `check-${jobs}-${fail}.jsonl`), 'utf8')).trim().split('\n').map(JSON.parse);
+      assert.equal(events[0].event, 'check.started');
+      assert.ok(events.some(event => event.event === 'check.output' && event.data.text.includes('sentinel')));
+      assert.equal(events.at(-1).data.outcome, fail ? 'code-check-failed' : 'code-check-passed');
+      assert.equal(events.at(-1).data.functionalStatus, 'unverified');
+      assert.equal(events.at(-1).data.visualReview, 'not-performed');
     }
   }
 });

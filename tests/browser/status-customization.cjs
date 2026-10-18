@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 
 // Uses the real chat template/CSS and the existing fixture's VS Code state bridge.
@@ -29,6 +30,11 @@ async function checkStatusCustomizationLayout(page) {
     await page.evaluate(items => window.postMessage({ type: 'status.updated', items }, '*'), items);
     await page.waitForFunction(items => JSON.stringify(window.saved.statusItems) === JSON.stringify(items), items);
   };
+  // This check edits the conductor status bar, which a Main chat shows in conductor mode.
+  await page.evaluate(() => {
+    const capabilities = { model: true, reasoning: true, goal: true, taskModes: ['direct', 'orchestrate'] };
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'runtime.updated', runtimeAvailable: true, capabilities: { submit: capabilities, send: capabilities } } }));
+  });
   await page.evaluate(() => {
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'workUnits.summary', activeUnits: 0, totalCalled: 0 } }));
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'goal.updated', goal: { status: 'active', tokensUsed: 0, timeUsedSeconds: 0, tokenBudget: 1000 } } }));
@@ -62,7 +68,8 @@ async function checkStatusCustomizationLayout(page) {
       assert.ok(appearance.scrollable, 'All catalog rows must be reachable by scrolling');
       assert.notEqual(appearance.background, 'rgba(0, 0, 0, 0)', 'Overlay must have an opaque themed surface');
       // Hit testing detects a panel painted behind the composer even when its box is correct.
-      const firstCheckbox = settings.locator('input[type="checkbox"]').first();
+      // The status bar tab's own first row; other tabs (e.g. General notifications) also hold checkboxes.
+      const firstCheckbox = settings.locator('#settings-panel-status input[type="checkbox"]').first();
       assert.equal(await firstCheckbox.evaluate(element => {
         const rect = element.getBoundingClientRect();
         return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === element;
@@ -92,7 +99,8 @@ async function checkStatusCustomizationLayout(page) {
       await settings.locator('[data-item-id="goalBudget"] input').check();
       assert.ok(await page.evaluate(() => window.saved.statusItems.includes('goalBudget')));
       await settings.locator('#settings-tab-usage').click();
-      assert.equal(await settings.locator('.usage-group').count(), 4);
+      assert.equal(await settings.locator('.usage-group').count(), 5);
+      assert.equal(await settings.locator('.usage-group[data-provider="antigravity-gemini-argon"]').getAttribute('data-state'), 'empty');
       assert.ok(await page.evaluate(() => window.sentMessages.some(message => message.type === 'usage.refresh')),
         'Opening settings asks the host for fresh Antigravity quota');
       assert.deepEqual(await settings.locator('.usage-meter').evaluateAll(elements => elements.map(element => element.value)), [40, 28, 75]);
@@ -101,7 +109,8 @@ async function checkStatusCustomizationLayout(page) {
       assert.equal(await settings.locator('#account-usage').evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length), 1,
         'Providers stay in one scan-friendly column');
       const limitColumns = await settings.locator('.usage-group[data-provider="claude"] .usage-limits').evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
-      assert.equal(limitColumns, width <= 480 ? 1 : 2, 'Limits adapt inside each provider card');
+      // Two limit columns at every width keep the fixed-height settings window free of scrolling (settings-fit).
+      assert.equal(limitColumns, 2, 'Limits stay side by side inside each provider card');
       assert.equal(await settings.locator('.usage-group[data-provider="claude"] .usage-group-heading > .usage-reported').count(), 1,
         'Last report time stays with the provider heading');
       await page.keyboard.press('Escape');
@@ -141,5 +150,32 @@ async function checkStatusAvailability(page) {
   assert.equal(await bar.locator('[data-item-id="goalBudget"]').count(), 0);
   assert.deepEqual(await page.evaluate(() => window.saved.statusItems), items, 'Hidden selections retain their saved order');
   await page.locator('#status-settings-close').click();
+  await checkStatusAccountWindows(page);
 }
 module.exports.checkStatusAvailability = checkStatusAvailability;
+
+// By default the bar shows the chat provider's 5-hour and weekly windows, each with a meter, instead of context
+// remaining (Human decision 2026-10-17, message a5c4ac86).
+async function checkStatusAccountWindows(page) {
+  const fs = require('node:fs'), path = require('node:path');
+  const artifactDir = artifactDirectory('status-account-windows', process.env.AF_STATUS_ARTIFACT_DIR);
+  fs.mkdirSync(artifactDir, { recursive: true });
+  const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+  await emit({ type: 'host.initialize', runtimeAvailable: true, model: 'gpt-6.1-sol', locale: 'ko', projectName: 'factory', branch: 'main',
+    contextUsedTokens: 10000, contextWindowTokens: 200000, capabilities: { submit: {}, send: {} } });
+  const bar = page.locator('#status-bar');
+  assert.deepEqual(await page.evaluate(() => window.saved.statusItems), ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue']);
+  assert.equal(await bar.locator('[data-item-id="agents"]').count(), 0, 'Performer counts are not a default item');
+  assert.equal(await bar.locator('[data-item-id="context"]').count(), 0, 'Context remaining is no longer a default item');
+  assert.equal(await bar.locator('[data-item-id="fiveHourRemaining"]').count(), 0, 'No window is shown before any report');
+  const resetsAt = Math.floor(Date.now() / 1000) + 2 * 3600;
+  await emit({ type: 'usage.accounts', accounts: { codex: { fiveHourUsedPercent: 28, fiveHourResetsAt: resetsAt, weeklyUsedPercent: 76, reportedAt: Date.now() },
+    claude: { fiveHourUsedPercent: 90, weeklyUsedPercent: 90, reportedAt: Date.now() } } });
+  const item = id => bar.locator(`[data-item-id="${id}"]`);
+  assert.match(await item('fiveHourRemaining').locator('.context-token-label').textContent(), /72%/);
+  assert.match(await item('weeklyRemaining').locator('.context-token-label').textContent(), /24%/);
+  assert.equal(await item('fiveHourRemaining').locator('[role="progressbar"]').getAttribute('aria-valuenow'), '72');
+  assert.equal(await item('weeklyRemaining').locator('.context-token-meter-fill').getAttribute('data-level'), 'warning');
+  assert.match(await item('fiveHourRemaining').getAttribute('title'), /\d{1,2}:\d{2}/, 'The tooltip names the next reset');
+  await bar.screenshot({ path: path.join(artifactDir, 'status-bar-account-windows.png') });
+}

@@ -365,8 +365,8 @@ raise SystemExit(2)
 `);
   const client = new AgentFactoryClient(script, root);
   assert.deepEqual(await client.capabilities(), {
-    submit: { model: true, reasoning: false, fast: false, goal: false, roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, providerHandoff: false, images: undefined, taskModes: [] },
-    send: { model: false, reasoning: false, fast: false, goal: false, sessionProvider: "claude", roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, providerHandoff: false, images: undefined, taskModes: [] }
+    submit: { model: true, reasoning: false, fast: false, goal: false, roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, providerHandoff: false, conductorGuidance: false, images: undefined, taskModes: [] },
+    send: { model: false, reasoning: false, fast: false, goal: false, sessionProvider: "claude", roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, providerHandoff: false, conductorGuidance: false, images: undefined, taskModes: [] }
   });
   const compatible = new AgentFactoryClient("/unused/exec.py", root);
   compatible.command = async () => ({
@@ -418,7 +418,13 @@ test("composer shows only supported controls across draft and bound sessions", a
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; }
   });
-  const button = () => Object.assign(element('http://www.w3.org/1999/xhtml', 'button'), { parentElement: {} });
+  const button = () => {
+    const node = Object.assign(element('http://www.w3.org/1999/xhtml', 'button'), { parentElement: {} });
+    // The mode button's two labelled segments are its own children.
+    const segments = ['conductor', 'performer'].map(segment => Object.assign(element('http://www.w3.org/1999/xhtml', 'span'), { textContent: '', dataset: { segment } }));
+    node.querySelectorAll = () => segments;
+    return node;
+  };
   let statusRenders = 0;
   const clearButton = button();
   const clearControl = script.slice(script.indexOf('  function updateConversationClearControl()'), script.indexOf('  function resetConversationState()'));
@@ -426,9 +432,10 @@ test("composer shows only supported controls across draft and bound sessions", a
     document: { createElementNS: element, querySelector() { return null; }, getElementById() { return clearButton; } },
     conversationClearing: false, conversationWorktree: undefined,
     renderStatusBar() { statusRenders++; },
+    renderStatusCatalog() {},
     updateComposerControls() {},
     modelMenu: { querySelector() { return null; } }, submissionButton: button(),
-    promptSurface: { classList: { toggle() {} } },
+    promptSurface: { classList: { toggle() {} } }, prompt: {},
     state: { role: 'main', businessMode: 'normal', taskMode: 'work', capabilities: { submit: { model: true }, send: {} }, model: 'gpt-6-astra', reasoning: 'medium', fastMode: true, goalMode: true },
     modelButton: button(), reasoningButton: button(), fastModeSetting: button(), fastModeButton: button(), fastModeValue: {}, orchestrateModeButton: button(), workIsolationButton: button(), goalModeButton: button(), workLoopButton: button(),
     orchestrateAvailable: () => true, enterAction: () => context.state.orchestrateMode === false ? "direct" : "orchestrate",
@@ -926,6 +933,7 @@ test("runtime client invokes official commands and reads the bounded managed res
   await mkdir(dirname(childState), { recursive: true });
   await writeFile(childState, JSON.stringify({ status: "completed", executionOptions: { model: "gpt-expert", reasoningEffort: "high" } }));
   assert.deepEqual(await client.listChildSessions("main-parent"), [{
+    parentAgentId: "main-parent",
     agentId: "work-hidden",
     parentRunId: "run-parent",
     runId: "run-child",
@@ -1807,8 +1815,8 @@ test("direct managed commands discover children through shell wrappers and retai
   const shell = command => `/usr/bin/zsh -lc '${command.replaceAll("'", "'\\''")}'`;
   await writeFile(events, [event(shell(work)), event(shell(verification), JSON.stringify({ kind: "ack", agentId: "verification-hidden", runId: "run-verification" }))].join("\n"));
   assert.deepEqual(await client.listChildSessions("main-parent", "run-current"), [
-    { parentRunId: "run-current", agentId: "verification-hidden", role: "verification", runId: "run-verification", status: "running", progressKey: "ui.working", verifiedWorkRunId: "run-old", updatedAt: "2026-09-01T11:00:00Z" },
-    { parentRunId: "run-current", agentId: "work-hidden", role: "work", runId: "run-old", status: "completed", updatedAt: "2026-09-01T10:00:00Z" }
+    { parentAgentId: "main-parent", parentRunId: "run-current", agentId: "verification-hidden", role: "verification", runId: "run-verification", status: "running", progressKey: "ui.working", verifiedWorkRunId: "run-old", updatedAt: "2026-09-01T11:00:00Z" },
+    { parentAgentId: "main-parent", parentRunId: "run-current", agentId: "work-hidden", role: "work", runId: "run-old", status: "completed", updatedAt: "2026-09-01T10:00:00Z" }
   ]);
   const polling = `for i in {1..15}; do state_json=$(python3 skills/agent/scripts/exec.py status --agent verification-hidden --run-id run-verification); done`;
   await writeFile(events, event(shell(polling)));

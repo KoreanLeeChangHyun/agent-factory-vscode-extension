@@ -1,20 +1,48 @@
-.control-flow { min-width: 0; overflow: auto; padding: 12px; }
+.control-flow { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 12px; }
 .control-flow[hidden] { display: none; }
-.flow-conversation h2 { font-size: 14px; }
-.flow-message { border-top: 1px solid var(--vscode-panel-border); padding: 10px 0; min-width: 0; }
-.flow-message h4 { font-size: 13px; font-weight: normal; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 6px; }
-.flow-session > h3 { font-size: 13px; margin: 14px 0 4px; }
-.flow-owner { font-size: 11px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; margin: 0 0 8px; }
-.flow-selected { border-left: 2px solid var(--vscode-focusBorder); padding-left: 8px; }
-.control-flow .message-flow { color: var(--af-muted); font-size: 12px; }
-.control-flow summary { cursor: pointer; line-height: 1.8; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; }
-.control-flow summary::before { content: "▸"; }
-.control-flow details[open] > summary::before { content: "▾"; }
-.control-flow .message-flow-step { display: inline-flex; flex-wrap: wrap; gap: 2px; }
-.control-flow .message-flow-topic { margin-left: 4px; overflow-wrap: anywhere; }
-.control-flow dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; }
-.control-flow dd { margin: 0; color: var(--af-foreground); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.control-flow [data-status="failed"], .control-flow [data-status="conflict"] { color: var(--vscode-errorForeground); }
-.control-flow :focus-visible {--af-focus-offset: 2px; }
-.flow-sources { border-top: 1px solid var(--vscode-panel-border); margin-top: 12px; }
-.flow-sources p, .flow-sources pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* Background queue projections must not append performer screens to the conductor diagram. */
+body[data-control-view="flow"] :is(#conductor-queue-workers, #role-pools, #performers) { display: none; }
+body[data-control-view="flow"] #maestro-center { grid-template-rows: auto minmax(0, 1fr); }
+.control-flow :focus-visible { --af-focus-offset: 2px; }
+.conductor-flow { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.flow-toolbar { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; margin-bottom: 6px; padding: 4px; overflow-x: auto; }
+.flow-toolbar label { flex: none; display: flex; min-width: 0; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.flow-toolbar label select { width: 112px; min-width: 0; contain: paint; }
+.flow-toolbar .flow-search { flex: 1 0 110px; }
+.flow-toolbar input[type="search"] { flex: 1; width: 180px; min-width: 80px; }
+.flow-toolbar input[type="date"] { width: 140px; min-width: 0; }
+.flow-dates, .flow-navigation { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; white-space: nowrap; }
+.flow-toolbar [hidden] { display: none; }
+.flow-observed { color: var(--vscode-descriptionForeground); font-size: 12px; }
+.flow-observed:empty { display: none; }
+.flow-stage { position: relative; flex: 1; min-width: 0; min-height: 0; }
+.flow-viewport { position: absolute; inset: 0; overflow: auto; border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
+.flow-graph { display: block; max-width: none; font-family: inherit; }
+.flow-graph text { fill: var(--vscode-foreground); font-size: 13px; }
+.flow-graph marker path { fill: var(--vscode-descriptionForeground); }
+.flow-edge > path { fill: none; stroke: var(--vscode-descriptionForeground); stroke-width: 1.5; stroke-linejoin: round; }
+.flow-edge > text { fill: var(--vscode-descriptionForeground); font-size: 11px; paint-order: stroke; stroke: var(--vscode-editor-background); stroke-width: 4px; stroke-linejoin: round; }
+.flow-return > path { stroke-dasharray: 4 3; }
+.flow-node { cursor: pointer; outline: none; }
+.flow-node > rect { fill: var(--vscode-editor-background); stroke: var(--vscode-panel-border); stroke-width: 1; }
+.flow-node:hover > rect { fill: var(--vscode-list-hoverBackground); }
+.flow-node:focus-visible > rect, .flow-node-selected > rect { stroke: var(--vscode-focusBorder); stroke-width: 2; }
+.flow-node .flow-node-kind, .flow-node .flow-node-activity { fill: var(--vscode-descriptionForeground); font-size: 11px; }
+.flow-node .flow-node-title { font-weight: 600; }
+.flow-node[data-status="running"] .flow-node-state { fill: var(--vscode-progressBar-background, var(--vscode-foreground)); }
+.flow-node[data-status="failed"] .flow-node-state { fill: var(--vscode-errorForeground); }
+.flow-node[data-status="needs-human-decision"] .flow-node-state, .flow-node .flow-attention { fill: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
+.flow-node .flow-attention { font-size: 11px; }
+.flow-node[data-status="completed"] .flow-node-state, .flow-node[data-status="idle"] .flow-node-state { fill: var(--vscode-descriptionForeground); }
+.flow-node-detail { position: absolute; z-index: 2; inset: 0 0 0 auto; display: flex; flex-direction: column; width: min(420px, 100%); min-width: 0; box-sizing: border-box; border: 1px solid var(--vscode-panel-border); border-radius: 4px; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); box-shadow: -4px 0 12px var(--vscode-widget-shadow, #0005); }
+.flow-detail-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--vscode-panel-border); }
+.flow-detail-header button { flex: none; }
+.flow-detail-body { flex: 1; min-height: 0; padding: 12px; overflow: auto; }
+.flow-node-detail .flow-detail-title { margin-bottom: 12px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.flow-node-detail h3 { font-size: 13px; overflow-wrap: anywhere; }
+.flow-node-detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; font-size: 12px; }
+.flow-node-detail dt { color: var(--vscode-descriptionForeground); }
+.flow-node-detail dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.flow-node-detail dd.flow-identity { overflow: auto; white-space: nowrap; overflow-wrap: normal; }
+.flow-detail-actions { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--vscode-panel-border); }
+body.vscode-high-contrast .flow-node > rect, body.vscode-high-contrast-light .flow-node > rect { stroke: var(--vscode-contrastBorder, var(--vscode-foreground)); }

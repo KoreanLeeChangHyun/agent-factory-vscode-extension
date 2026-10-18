@@ -1,10 +1,11 @@
+const { openControlView } = require('./control-view.cjs');
 const assert = require('node:assert/strict');
 exports.checkControlLogs = async function (page) {
   const view = page.locator('#control-logs');
   const emit = message => page.evaluate(message => new Promise(resolve => { window.postMessage(message, '*'); requestAnimationFrame(() => requestAnimationFrame(resolve)); }), message);
   const latest = type => page.evaluate(type => window.sentMessages.filter(item => item.type === type).at(-1), type);
   await page.goto(new URL('/center?lang=ko', page.url()).href);
-  await page.locator('#control-logs-view').click();
+  await openControlView(page, 'logs');
   assert.equal(await page.locator('#control-logs').isVisible(), true);
   assert.equal(await page.locator('#domain-center').isVisible(), false);
   let request = await latest('logs.runs.request');
@@ -13,13 +14,19 @@ exports.checkControlLogs = async function (page) {
     { agentId: 'main-a', runId: 'run-main', role: 'main', at: '2026-10-15T09:00:00Z' }
   ], issues: [] });
   request = await latest('logs.read.request');
-  assert.equal(request.query.runId, 'run-a');
+  // An empty request field reads every run's logs; the header has one request ID field.
+  assert.equal(request.query.request, undefined); assert.equal(request.query.runId, undefined);
+  assert.equal(await page.locator('[data-log-field="request"]').inputValue(), '');
+  assert.equal(await page.getByRole('button', { name: 'AI에게 설명 요청' }).count(), 0, 'asking the conductor needs no button');
+  assert.equal(await page.locator('select[data-log-field], [data-log-field="raw"], .logs-more').count(), 0, 'no run selects or filter popover');
   const row = (id, body = '{"tool":"read","output":"<img src=x onerror=alert(1)>"}') => ({ id, agentId: 'worker-a', runId: 'run-a', source: 'trace.jsonl', line: 1, at: '2026-10-15T10:01:00Z', event: 'tool.completed', severity: 'INFO', body });
   const response = { type: 'logs.page', requestId: request.requestId, total: 101, next: 100, rows: [row('row-1')], issues: [{ agentId: 'worker-a', runId: 'run-a', source: 'provider.jsonl', status: 'missing' }, { source: 'receipt.json', status: 'error', error: 'invalid record' }] };
   await emit(response);
   assert.equal(await page.locator('.logs-row').count(), 1);
   await page.locator('.logs-row summary').focus(); await page.keyboard.press('Enter');
   assert.match(await page.locator('.logs-row pre').innerText(), /<img/);
+  // A JSON record reads as one key per line; nested groups fold.
+  assert.deepEqual(await page.locator('.logs-row .logs-json > .logs-json-line .logs-json-key').allInnerTexts(), ['tool', 'output']);
   assert.equal(await page.locator('.logs-row img').count(), 0);
   await page.locator('.logs-issues summary').click();
   assert.match(await view.locator('.logs-issues').innerText(), /미기록/);
@@ -28,8 +35,9 @@ exports.checkControlLogs = async function (page) {
   request = await latest('logs.read.request'); assert.equal(request.query.offset, 100);
   await emit({ ...response, requestId: request.requestId, rows: [row('row-101')], next: undefined });
   assert.equal(await page.getByRole('button', { name: '다음', exact: true }).isDisabled(), true);
-  await page.locator('[data-log-field="search"]').fill('exact input');
-  await page.waitForFunction(() => window.sentMessages.filter(item => item.type === 'logs.read.request').at(-1)?.query.search === 'exact input');
+  // Typing a request ID (message reference or run ID) reads that request and the runs it started.
+  await page.locator('[data-log-field="request"]').fill('9bfb2b5f-284a-4400-ae9f-b6f03429fb86');
+  await page.waitForFunction(() => window.sentMessages.filter(item => item.type === 'logs.read.request').at(-1)?.query.request === '9bfb2b5f-284a-4400-ae9f-b6f03429fb86');
   const searchRequest = await latest('logs.read.request'); assert.equal(searchRequest.query.offset, 0);
   await emit({ ...response, requestId: request.requestId, rows: [row('stale')] });
   assert.equal(await page.locator('.logs-row').count(), 0, 'Stale page must not render under a newer filter');
@@ -37,10 +45,10 @@ exports.checkControlLogs = async function (page) {
   assert.match(await view.locator('.logs-status').innerText(), /조건에 맞는 기록이 없습니다/);
   await emit({ type: 'control.logs.selection', selection: { agentId: 'main-a', runId: 'run-exact-old' } });
   request = await latest('logs.read.request');
-  assert.equal(request.query.runId, 'run-exact-old'); assert.equal(request.query.search, undefined);
+  assert.equal(request.query.runId, 'run-exact-old'); assert.equal(request.query.request, undefined);
   await emit({ type: 'logs.page', requestId: request.requestId, error: 'permission denied' });
   assert.match(await view.locator('.logs-status').innerText(), /조회 실패.*permission denied/);
-  assert.equal(await page.locator('[data-log-field="run"]').inputValue(), 'main-a/run-exact-old');
+  assert.equal(await page.locator('[data-log-field="request"]').inputValue(), 'run-exact-old', 'navigation shows the run it opened');
   await page.getByRole('button', { name: '로그 새로고침', exact: true }).click();
   request = await latest('logs.read.request');
   await emit({ ...response, requestId: request.requestId, rows: [{ ...row('row-current', '전달 명령서와 도구 실행 결과 원문입니다.\n' + '기록 내용 '.repeat(100)), agentId: 'main-a', runId: 'run-exact-old' }], issues: [] });
@@ -49,6 +57,31 @@ exports.checkControlLogs = async function (page) {
   request = await latest('logs.read.request');
   await emit({ ...response, requestId: request.requestId, rows: [{ ...row('row-current', '전달 명령서와 도구 실행 결과 원문입니다.\n' + '기록 내용 '.repeat(100)), agentId: 'main-a', runId: 'run-exact-old' }], issues: [] });
   await page.locator('.logs-row summary').click();
+  const step = (id, line, fields) => ({ id, agentId: 'main-a', runId: 'run-exact-old', role: 'main', source: 'events.jsonl', line, at: `2026-10-15T10:01:0${line}Z`, timeKind: 'recorded', event: 'item.completed', severity: 'INFO', body: JSON.stringify({ type: 'item.completed', line }), ...fields });
+  const steps = [
+    step('s-1', 1, { source: 'request.md', event: 'request.md', kind: 'request', summary: '로그 화면 구성을 적용해 주세요.' }),
+    step('s-2', 2, { kind: 'tool', summary: 'git status --short', durationMs: 1250 }),
+    step('s-3', 3, { kind: 'error', severity: 'ERROR', summary: 'npm test · exit 1' }),
+    step('s-4', 4, { event: 'token.usage', kind: 'usage', tokens: { input: 29275, output: 133, context: 29408, window: 475000 } }),
+    step('s-5', 5, { kind: 'message', summary: '물은 표준 대기압에서 섭씨 약 100도에 끓습니다.' })
+  ];
+  request = await latest('logs.read.request');
+  await emit({ type: 'logs.page', requestId: request.requestId, rows: steps, total: steps.length, issues: [] });
+  assert.deepEqual(await page.locator('.logs-kind').allInnerTexts(), ['요청', '도구', '오류', '사용량', '응답']);
+  assert.match(await page.locator('.logs-row').nth(1).locator('.logs-meta').innerText(), /1\.3 s/);
+  assert.match(await page.locator('.logs-row').nth(3).locator('.logs-meta').innerText(), /입력 29,275 · 출력 133 · 컨텍스트 29,408 \/ 475,000/);
+  assert.equal(await page.locator('.logs-row').nth(2).locator('.logs-severity').innerText(), 'ERROR');
+  assert.equal(await page.locator('.logs-row').nth(0).locator('.logs-severity').count(), 0, 'Ordinary severities are not repeated on every row');
+  request = await latest('logs.read.request');
+  await emit({ type: 'logs.page', requestId: request.requestId, rows: steps, total: steps.length, issues: [] });
+  await page.getByRole('button', { name: 'AI용 JSONL 복사', exact: true }).click();
+  const exportRequest = await latest('logs.read.request');
+  assert.equal(exportRequest.query.all, true); assert.equal(exportRequest.query.offset, 0);
+  await emit({ type: 'logs.page', requestId: exportRequest.requestId, rows: steps, total: steps.length, issues: [] });
+  const copied = (await latest('message.copy')).text.trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(copied.length, 5); assert.equal(copied[1].kind, 'tool'); assert.equal(copied[1].source, 'events.jsonl:2'); assert.deepEqual(copied[1].body, { type: 'item.completed', line: 2 });
+  assert.match(await view.locator('.logs-status').innerText(), /5건을 JSONL로 복사했습니다/);
+  assert.equal(await page.locator('.logs-row').count(), 5, 'Export never replaces the visible page');
   for (const width of [360, 1000]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await page.locator('#control-logs').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'Log controls and source body fit narrow windows');
@@ -61,7 +94,7 @@ exports.checkControlLogs = async function (page) {
   await emit({ type: 'logs.runs', requestId: request.requestId, runs: [{ agentId: 'worker-new', runId: 'run-new', at: '2026-10-16T10:00:00Z' }], issues: [] });
   request = await latest('logs.read.request');
   assert.equal(request.query.agentId, 'main-a'); assert.equal(request.query.runId, 'run-exact-old', 'Reload never replaces the chosen historical run with a newer run');
-  await page.locator('#domain-center-view').click();
+  await openControlView(page, 'performers');
   assert.equal(await page.locator('#control-logs').isVisible(), false);
   assert.equal(await page.locator('#domain-center').isVisible(), true);
   console.log('Control logs: run binding, filters, pagination, raw text, stale responses, live refresh, navigation and narrow layout passed');

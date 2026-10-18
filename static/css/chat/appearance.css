@@ -24,10 +24,6 @@
     --af-color-accent: var(--vscode-focusBorder);
     --af-color-accent-hover: var(--vscode-button-hoverBackground);
   }
-  :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .maestro-header {
-    --af-tab-indicator: var(--vscode-focusBorder);
-    --af-tab-selected-foreground: var(--vscode-textLink-foreground);
-  }
   :root[data-af-theme="agent-factory-blue"]:not(:has(body.vscode-high-contrast, body.vscode-high-contrast-light)) .maestro-center :is(.maestro-views button[aria-selected="true"], .maestro-views button[aria-current="page"]) {
     color: var(--vscode-textLink-foreground);
     border-bottom-color: var(--vscode-focusBorder);

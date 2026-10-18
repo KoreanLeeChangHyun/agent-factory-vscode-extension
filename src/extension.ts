@@ -10,7 +10,9 @@ import { locateAgentFactoryExec } from "./infrastructure/agent-factory/plugin/pl
 import { detectProviders } from "./infrastructure/agent-factory/providers/provider-detection";
 import { configuredDevelopmentPluginRoot, configuredProviderPaths } from "./infrastructure/vscode/settings/provider-settings";
 import { openWslWorkspace } from "./infrastructure/vscode/work-units/wsl-workspace";
-import { bindAgentSetStorage, initializeAgentDefaults } from "./infrastructure/vscode/settings/agent-settings-store";
+import { bindAgentSetStorage, initializeAgentDefaults, refreshMaestroSet } from "./infrastructure/vscode/settings/agent-settings-store";
+import { readProviderModels } from "./infrastructure/agent-factory/providers/model-catalog";
+import { describeError, diagnostics } from "./common/diagnostics";
 
 export interface ProviderAvailability {
   readonly codex: boolean;
@@ -200,6 +202,11 @@ function defaultActivationServices(): ActivationServices {
     initializeDefaults: async (context, providers) => {
       bindAgentSetStorage(context);
       await initializeAgentDefaults(context.globalState, providers, context.workspaceState);
+      // Probing every provider's catalog can take seconds; Maestro is reselected without delaying activation.
+      void readProviderModels(undefined, undefined, undefined, undefined, providers)
+        .then(models => refreshMaestroSet(context.globalState, models, context.workspaceState))
+        .then(changed => diagnostics("settings").info("maestro.refreshed", { changed }))
+        .catch(error => diagnostics("settings").warn("maestro.refresh.failed", { error: describeError(error) }));
     },
     detectProviders: async () => {
       const statuses = await detectProviders(configuredProviderPaths());

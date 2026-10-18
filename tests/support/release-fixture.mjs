@@ -10,6 +10,7 @@ export function fixture(t, { trackedSettings = false } = {}) {
   const root = path.join(base, 'repo');
   const bin = path.join(base, 'bin');
   mkdirSync(root); mkdirSync(bin);
+  mkdirSync(path.join(base, "docs/artifact/release"), { recursive: true });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
   delete env.VSCE_PAT;
   const command = (exe, args, cwd = root) => {

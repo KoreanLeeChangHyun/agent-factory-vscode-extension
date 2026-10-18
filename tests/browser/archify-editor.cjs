@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const http = require('node:http');
@@ -12,7 +13,7 @@ async function main() {
   const root = path.resolve('.');
   const client = new ArchifyClient(async () => ({ script: path.resolve('../plugin/scripts/archify.py'), python: 'python3', environment: process.env }));
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'archify-editor-browser-'));
-  const evidence = path.resolve('../docs/artifact/evidence/archify-editor');
+  const evidence = artifactDirectory('archify-editor');
   await fs.mkdir(evidence, { recursive: true });
   let browser, host;
   const server = http.createServer(async (request, response) => {

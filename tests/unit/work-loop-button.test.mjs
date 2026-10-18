@@ -66,6 +66,7 @@ test("running sessions retain active UI identity and keep submitted drafts outsi
   assert.equal(context.state.runStartedAt, 17);
   assert.equal(context.state.runProgress, "기존 작업");
   assert.equal(context.state.childAgents[0].agentId, "work-active");
+  assert.equal(sent[0].execution.conversationTarget, "current", "performer input continues the same session while running");
 });
 
 test("sessions without a runtime do not send", () => {
@@ -80,11 +81,14 @@ test("sessions without capabilities do not send", () => {
   assert.equal(sent.length, 0);
 });
 
-test("disabled mode and child sessions preserve the original request", () => {
-  for (const state of [{ workLoopMode: false }, { role: "work" }, { role: "verification" }]) {
-    const { sent, run } = harness(state);
-    run("submit()");
-    assert.equal(sent[0].text, "오류 수정");
+test("disabled mode preserves the original request; performer chats send no typed instruction", () => {
+  const { sent, run } = harness({ workLoopMode: false });
+  run("submit()");
+  assert.equal(sent[0].text, "오류 수정");
+  for (const state of [{ role: "work" }, { role: "verification" }]) {
+    const child = harness(state);
+    child.run("submit()");
+    assert.equal(child.sent.length, 0, "performer chats are view-only");
   }
 });
 
@@ -211,7 +215,12 @@ test("blank Goal drafts are preserved with an actionable error even with an exis
 });
 
 test("Goal is excluded for child roles, Verification and unsupported runtimes", () => {
-  for (const state of [{ role: "work" }, { role: "verification" }, { taskMode: "verification" }, { unsupported: true }]) {
+  for (const state of [{ role: "work" }, { role: "verification" }]) {
+    const { sent, run } = harness({ goalMode: true, ...state });
+    run("submit()");
+    assert.equal(sent.length, 0, "performer chats send nothing, so no Goal either");
+  }
+  for (const state of [{ taskMode: "verification" }, { unsupported: true }]) {
     const { context, sent, run } = harness({ goalMode: true, ...state });
     if (state.unsupported) context.currentCapabilities = () => ({ goal: false });
     run(state.taskMode === "verification" ? 'submit("verification")' : "submit()");
@@ -241,7 +250,8 @@ test("host derives the objective from chat text and rejects blank goals before d
   const sendChat = runInNewContext(code + "\nsendChat;", { taskExecution: () => ({}) });
   const calls = [];
   let isolation = false;
-  const host = { context: {}, chatOutbox: () => undefined, async ensureController() {}, async post() {}, workIsolation: () => isolation };
+  // No provider has run out here, so the automatic provider switch changes nothing.
+  const host = { context: {}, chatOutbox: () => undefined, async ensureController() {}, async post() {}, workIsolation: () => isolation, async providerSwitch() {} };
   const managed = {
     state: { role: "main", panelId: "panel" },
     controller: { async send(text, attachments, execution, onStarted) { calls.push(execution); onStarted(); } }

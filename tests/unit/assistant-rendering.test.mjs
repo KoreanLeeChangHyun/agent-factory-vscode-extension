@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import test from "node:test";
-import { readChatSource } from "../support/chat-source.mjs";
+import { readFileSync } from "node:fs";
 
-const script = await readChatSource();
-const helper = script.slice(script.indexOf("  function assistantDisplayText("), script.indexOf("  function reasoningDisplayLabel("));
+// The chat and the control center's performer results share this helper from the Markdown module.
+const script = readFileSync(new URL("../../static/js/chat/markdown.js", import.meta.url), "utf8");
+const helper = script.slice(script.indexOf("  function assistantDisplayText("), script.indexOf("  /** An answer's body"));
 const context = {};
 vm.runInNewContext(helper, context);
 

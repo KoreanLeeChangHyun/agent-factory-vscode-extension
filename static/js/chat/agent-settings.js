@@ -16,11 +16,19 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   const ROLE_FALLBACK = { workLight: "work", explore: "workLight", scribe: "workLight" };
   const DELEGATED_ROLES = ["work", "workLight", "verification", "explore", "scribe"];
   const SEMANTIC_ROLES = ["router", "editor"];
+  // Same rule as semanticDefaultModel in src/core/config/agent-settings.ts: an unset Router/Editor uses the
+  // provider's fast, affordable model, not the main model; GPT-6 Luna takes its Fast tier by default.
+  function semanticDefaultModel(main) {
+    const model = main?.model || "";
+    if (/^(gpt-|codex-)/.test(model)) return {model: "gpt-6-luna", reasoningEffort: "low", fast: true};
+    if (model.startsWith("claude-")) return {model: "claude-haiku-5-5", fast: false};
+    return {...main};
+  }
   function semanticModelSettings(values) {
     return Object.fromEntries(SEMANTIC_ROLES.map(role => {
       const own = values?.[role] || {};
-      const copied = own.model ? {...own} : {...values?.main, ...own};
-      const mainFast = !own.model ? values?.fastByRoleModel?.main?.[copied.model] : undefined;
+      const copied = own.model ? {...own} : {...semanticDefaultModel(values?.main), ...own};
+      const mainFast = !own.model && copied.model === values?.main?.model ? values?.fastByRoleModel?.main?.[copied.model] : undefined;
       return [role, {...copied, fast: values?.fastByRoleModel?.[role]?.[copied.model] ?? own.fast ?? mainFast ?? copied.fast ?? false}];
     }));
   }
@@ -61,6 +69,21 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     const model = role === "main" ? state.model : state.agentModels?.[role]?.model || inheritedAgentValue(role, "model");
     return agentFastMode(role, model, own);
   }
+  /**
+   * Conductor and performer settings are separate (Human request 2026-10-18, message 50aa05d8): in performer mode
+   * this chat works directly with the Expert's settings. The chat keeps one provider, so the Expert's settings
+   * apply only on the provider the chat already uses (or its Conductor model's); otherwise the Conductor's apply
+   * and the mode button says so.
+   */
+  function performerSettingsUsable() {
+    const model = effectiveAgentValue("work", "model");
+    const provider = currentCapabilities().sessionProvider || (state.model ? modelRoute(state.model) : "");
+    return Boolean(model) && (!provider || modelRoute(model) === provider);
+  }
+  function sessionAgentValue(field, performer) {
+    if (performer && state.role === "main" && performerSettingsUsable()) return effectiveAgentValue("work", field);
+    return field === "fast" ? state.fastMode : effectiveAgentValue("main", field);
+  }
   function effectiveDelegatedModels() {
     return Object.fromEntries(DELEGATED_ROLES.map(role => {
       // Explorer and Scribe send the Worker's settings until they have their own.
@@ -93,7 +116,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
         control.setAttribute("aria-pressed", String(current === true));
         control.setAttribute("aria-label", label + " " + (current === true ? t("ui.fast.mode.on") : t("ui.fast.mode.off")));
         control.title = t("ui.fast") + " · " + t(current === true ? "ui.on" : "ui.off");
-        if (value) value.textContent = t(current === true ? "ui.on" : "ui.off");
+        // With no column headings the switch names itself; its position and the tooltip carry on/off (2026-10-18).
+        if (value) value.textContent = t("ui.fast");
       };
       control.disabled = lockRoute && role === "main" && currentCapabilities().fast !== true;
       control.addEventListener("click", function (event) {
@@ -343,6 +367,15 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     return "";
   }
 
+  // A provider-bound chat takes any set that keeps its model's provider; Maestro is adapted to that provider
+  // by the host (maestroForProvider), so only its other limits can reject it here.
+  function presetApplyError(preset) {
+    const values = preset.settings || {};
+    if (preset.id !== "factory-maestro" || !currentCapabilities().sessionProvider) return agentSettingsApplyError(values);
+    const {[state.role === "main" ? "main" : state.role]: _own, ...others} = values;
+    return agentSettingsApplyError(others);
+  }
+
   function applyAgentSettingsToChat(values, scope, name) {
     const error = agentSettingsApplyError(values);
     const status = document.getElementById("agent-preset-status");
@@ -394,14 +427,10 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     renderAgentPresets();
     const selected = (settings.presets || []).find(preset => preset.scope === scope && preset.name === document.getElementById("agent-preset-select").value);
     const values = selected?.settings || {};
-    const columns = document.createElement("div");
-    columns.className = "agent-settings-columns";
-    columns.setAttribute("aria-hidden", "true");
-    for (const key of ["ui.agent", "ui.model", "ui.reasoning", "ui.fast"]) {
-      const column = document.createElement("span"); column.textContent = t(key); columns.append(column);
-    }
-    container.append(columns);
-    for (const role of ["main", "router", "editor", "resolver", "work", "workLight", "explore", "scribe", "verification"]) {
+    let section = container;
+    for (const role of ROLE_GROUPS.flatMap(([, , members]) => members)) {
+      const group = ROLE_GROUPS.find(([, , members]) => members[0] === role);
+      if (group) container.append(section = createRoleSection(group[0], group[1]));
       const row = document.createElement("div"); row.className = "agent-model-row";
       row.dataset.agentRole = role;
       row.setAttribute("role", "group");
@@ -431,7 +460,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
           renderAgentDefaults();
         }, false));
       }
-      container.append(row);
+      section.append(row);
     }
     if (agentPresetBusy || !selected || selected.builtIn) for (const control of container.querySelectorAll("input, select, button")) control.disabled = true;
   }
@@ -471,7 +500,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = t(settingsEditor ? "preset.choose" : "preset.chat"); select.append(placeholder);
     for (const preset of presets) {
       const option = document.createElement("option"); option.value = preset.name; option.textContent = preset.name + (preset.isDefault ? " · " + t("preset.project.default") : "");
-      const error = !settingsEditor ? (currentCapabilities().sessionProvider ? t("preset.selection.bound") : agentSettingsApplyError(preset.settings || {})) : "";
+      const error = !settingsEditor ? presetApplyError(preset) : "";
       option.disabled = Boolean(error);
       if (error) option.title = error;
       select.append(option);
@@ -512,7 +541,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     if (action === "apply") {
       const preset = state.agentDefaults?.presets?.find(item => item.scope === scope && item.name === name);
       if (!preset) return;
-      const error = !settingsEditor ? (currentCapabilities().sessionProvider ? t("preset.selection.bound") : agentSettingsApplyError(preset.settings || {})) : "";
+      const error = !settingsEditor ? presetApplyError(preset) : "";
       if (error) {
         const status = document.getElementById("agent-preset-status"); status.hidden = false; status.textContent = error;
         return;
@@ -552,9 +581,12 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
 
   function createAgentRoleIcon(role) {
     const paths = {
-      main: "M4 5h16v11H9l-5 4V5Zm4 4h8m-8 3h5",
-      router: "M12 3v7M5 21v-7h14v7M12 10v4M2 18l3 3 3-3m8 0 3 3 3-3",
-      editor: "m4 16 12-12 4 4L8 20H4v-4Zm10-10 4 4M12 20h8",
+      // Group headings: the conductor (figure raising a baton) and the performers (people).
+      conductorGroup: "M7 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M4 21v-5a5.5 5.5 0 0 1 9-4.2M13 11.8 20 4M2.5 21h12",
+      performerGroup: "M6 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 20v-1a6 6 0 0 1 12 0v1M15.5 5.2a3 3 0 0 1 0 5.6M18 14.2a6 6 0 0 1 3 5.2v.6",
+      main: "M4 20 13.5 10.5M3.5 17.5l3 3M19 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm0 0V4l3 1.5",
+      router: "M4 12h5l6-6h5m-5 12h5M9 12l6 6M17.5 3.5 20 6l-2.5 2.5m0 7L20 18l-2.5 2.5",
+      editor: "M14 4H4v16h10M9 12h12m-4-4 4 4-4 4",
       work: "M9 7V4h6v3M3 7h18v13H3V7Zm0 5h18m-11 0v3h4v-3",
       workLight: "M9 7V4h6v3M3 7h18v13H3V7Zm5 7h8",
       explore: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13Zm4.7 11.2L20 20",
@@ -564,6 +596,32 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     };
     return createModeIcon(paths[role] || paths.main, "agent-role-icon");
   }
+
+  // Conductor-side roles and performer roles are listed apart, each in its own titled section (Human requests
+  // 2026-10-18, messages 50aa05d8 and 73112043).
+  const ROLE_GROUPS = [["conductor", "conductorGroup", ["main", "router", "editor"]],
+    ["performer", "performerGroup", ["work", "workLight", "explore", "scribe", "verification", "resolver"]]];
+  function createRoleSection(group, icon) {
+    const section = document.createElement("section");
+    section.className = "agent-role-section";
+    section.dataset.group = group;
+    const heading = document.createElement("div");
+    heading.className = "agent-role-group";
+    heading.dataset.group = group;
+    heading.id = "agent-role-group-" + group + "-" + (++roleSectionCount);
+    heading.setAttribute("role", "heading");
+    heading.setAttribute("aria-level", "3");
+    const name = document.createElement("span");
+    name.textContent = t("ui.mode." + group);
+    const note = document.createElement("span");
+    note.className = "agent-role-group-note";
+    note.textContent = t("ui.mode." + group + ".note");
+    heading.append(createAgentRoleIcon(icon), name, note);
+    section.setAttribute("aria-labelledby", heading.id);
+    section.append(heading);
+    return section;
+  }
+  let roleSectionCount = 0;
 
   // eslint-disable-next-line no-unused-vars -- tests/unit/structure.test.mjs asserts this source text.
   function appendFastSetting(menu) {
@@ -614,17 +672,11 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       renderAgentDefaults();
       return;
     }
-    const columns = document.createElement("div");
-    columns.className = "agent-settings-columns";
-    columns.setAttribute("aria-hidden", "true");
-    for (const text of [t("ui.agent"), t("ui.model"), t("ui.reasoning"), t("ui.fast")]) {
-      const column = document.createElement("span");
-      column.textContent = text;
-      columns.append(column);
-    }
-    menu.append(columns);
-    const roles = state.role === "main" ? [["main", t("ui.role.main")], ["router", t("ui.role.router")], ["editor", t("ui.role.editor")], ["resolver", t("ui.role.resolver")], ["work", t("ui.role.work")], ["workLight", t("ui.role.workLight")], ["explore", t("ui.role.explore")], ["scribe", t("ui.role.scribe")], ["verification", t("ui.role.verification")]] : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
+    let section = menu;
+    const roles = state.role === "main" ? ROLE_GROUPS.flatMap(([, , members]) => members.map(role => [role, t("ui.role." + role)])) : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
     for (const [role, originalLabel] of roles) {
+      const group = state.role === "main" ? ROLE_GROUPS.find(([, , members]) => members[0] === role) : undefined;
+      if (group) menu.append(section = createRoleSection(group[0], group[1]));
       const label = host.conductorUI?.roleLabel?.(role) || originalLabel;
       const row = document.createElement("div");
       row.className = "agent-model-row";
@@ -662,7 +714,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       if (state.agentSettingsScope === "global" && state.agentSettingsSet) {
         for (const control of row.querySelectorAll("input, button, select")) control.disabled = true;
       }
-      menu.append(row);
+      section.append(row);
     }
     menu.append(document.getElementById("agent-preset-content"));
   }
@@ -686,15 +738,11 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       option.selected = value === (state.docsAuditInterval || "off");
       select.append(option);
     }
-    const help = document.createElement("p");
-    help.id = "docs-audit-description";
-    help.textContent = t("ui.docs.audit.description");
-    select.setAttribute("aria-describedby", help.id);
     select.addEventListener("change", function () {
       state.docsAuditInterval = select.value;
       vscode.postMessage({ type: "docsAudit.set", interval: select.value });
     });
-    row.append(legend, select, help);
+    row.append(legend, select);
     return row;
   }
 
@@ -702,6 +750,10 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     const menu = document.getElementById("general-permissions");
     menu.replaceChildren();
     if (state.role === "main") {
+      const title = document.createElement("strong");
+      title.className = "general-section-title";
+      title.textContent = t("general.execution");
+      menu.append(title);
       const row = document.createElement("div");
       row.className = "agent-permissions-row";
       const legend = document.createElement("div");
@@ -747,6 +799,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     get pendingPresetAction() { return pendingPresetAction; },
     set pendingPresetAction(value) { pendingPresetAction = value; },
     applyAgentSettingsToChat, renderAgentDefaults, renderAgentPresets, renderModelSettings,
-    effectiveDelegatedModels, effectiveChatModels, effectiveAgentValue, renderGeneralSettings, modelOptionLabel
+    effectiveDelegatedModels, effectiveChatModels, effectiveAgentValue, renderGeneralSettings, modelOptionLabel,
+    sessionAgentValue, performerSettingsUsable
   };
 };

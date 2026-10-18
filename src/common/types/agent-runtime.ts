@@ -40,6 +40,8 @@ export interface ExecutionCapabilities {
   readonly modelRecommendation?: boolean;
   /** loop.py handoff moves the current Work task to a new linked session on another provider or model. */
   readonly providerHandoff?: boolean;
+  /** The runtime's orchestrate route instruction carries the complete conductor-mode guidance, so the host sends none of its own. */
+  readonly conductorGuidance?: boolean;
   /** A stopped loop reports `failureClass`; Main is then told what to do for each class. */
   readonly failureClass?: boolean;
   /** A loop stopped on its revision limit carries a structured `pause`; the task panel then offers the Human's decision. */
@@ -62,6 +64,11 @@ export interface ExecutionOptions {
   readonly receivedAt?: string;
   /** Host-owned idempotency identity for a durable engine-result delivery. */
   readonly deliveryId?: string;
+  /**
+   * The chat session a delivery continues when it is one of the chat's internal sessions (`<primary>-cN`): the
+   * session that dispatched the reported work. Without it a delivery continues the primary session.
+   */
+  readonly sessionAgentId?: string;
   /** Host-owned composer outbox identity, independent of engine-result delivery. */
   readonly composerDispatchId?: string;
   readonly composerMessageIds?: readonly string[];

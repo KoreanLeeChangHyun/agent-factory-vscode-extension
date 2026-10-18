@@ -340,7 +340,7 @@ async function checkComposerStatusLine(page) {
   assert.equal(new Set(styles.toggles.map(toggle => toggle.background + '|' + toggle.height)).size, 1, 'On and off chips share one surface ' + JSON.stringify(styles.toggles));
   for (const toggle of styles.toggles) assert.notEqual(toggle.color, accent, 'Toggle chips do not use the accent');
   // On tracks use the theme's active input option palette; off tracks are outlined.
-  const tracks = await page.evaluate(() => ['#orchestrate-mode-button', '#work-isolation-button', '#auto-scroll-button'].map(selector => { const node = document.querySelector(selector); const rect = node.querySelector('.toggle-icon rect'), thumb = node.querySelector('.toggle-thumb');
+  const tracks = await page.evaluate(() => ['#work-isolation-button', '#auto-scroll-button'].map(selector => { const node = document.querySelector(selector); const rect = node.querySelector('.toggle-icon rect'), thumb = node.querySelector('.toggle-thumb');
     return { pressed: node.getAttribute('aria-pressed'), fill: getComputedStyle(rect).fill, thumbX: thumb.getBoundingClientRect().left - rect.getBoundingClientRect().left }; }));
   const optionColor = await page.evaluate(() => { const probe = document.createElement('i'); probe.style.color = 'var(--af-primary-background)'; document.body.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value; });
   for (const track of tracks.filter(track => track.pressed === 'true')) assert.equal(track.fill, optionColor, 'Selected settings share the theme primary action colour');

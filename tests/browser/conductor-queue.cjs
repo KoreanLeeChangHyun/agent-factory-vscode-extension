@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -85,7 +86,7 @@ async function checkConductorQueue(page) {
   }
   const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work'] };
   const initialize = () => post({ type: 'host.initialize', panelId: 'browser', role: 'main', runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, executionMode: 'workspace-write', capabilities: { submit: capability, send: capability } });
-  const artifact = process.env.CONDUCTOR_QUEUE_ARTIFACT_DIR || path.resolve(__dirname, '../../../docs/artifact/evidence/parallel-intents-20261012');
+  const artifact = artifactDirectory('parallel-intents-20261012', process.env.CONDUCTOR_QUEUE_ARTIFACT_DIR);
   fs.mkdirSync(artifact, { recursive: true });
   const loop = pump();
   try {

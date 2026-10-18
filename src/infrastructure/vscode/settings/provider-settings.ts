@@ -10,7 +10,8 @@ import {
   canInstallSpecificPluginVersion, detectProviders, pluginVersionIsCurrent, PROVIDER_IDS, PROVIDER_PATH_SETTINGS, providerStatuses,
   type ProviderId, type ProviderPaths, type ProviderStatus, type PluginUpdateMode
 } from "../../agent-factory/providers/provider-detection";
-import { initializeAgentDefaults } from "./agent-settings-store";
+import { initializeAgentDefaults, refreshMaestroSet } from "./agent-settings-store";
+import { readProviderModels } from "../../agent-factory/providers/model-catalog";
 
 const SECTION = "agentFactory.mainChat";
 
@@ -62,12 +63,14 @@ const PLUGIN_INSTALLERS: Readonly<Record<ProviderId, (version: string) => Promis
 async function installPlugins(
   context: vscode.ExtensionContext,
   ids: readonly ProviderId[],
-  requestedVersion?: string
+  requestedVersion?: string,
+  explicit = false
 ): Promise<Partial<Record<ProviderId, string>>> {
   const errors: Partial<Record<ProviderId, string>> = {};
   const requiredVersion: unknown = requestedVersion ?? context.extension?.packageJSON?.version;
+  // A development host runs the workspace plugin, so only an explicit update touches the installed one.
   const development = Boolean(developmentPluginRoot(context.extensionMode === vscode.ExtensionMode.Development, process.env, configuredDevelopmentPluginRoot()));
-  if (typeof requiredVersion !== "string" || development) return errors;
+  if (typeof requiredVersion !== "string" || (development && !explicit)) return errors;
   for (const id of ids) {
     try {
       if (requestedVersion && id === "antigravity") {
@@ -97,12 +100,14 @@ export async function redetectProviders(context: vscode.ExtensionContext): Promi
   const detected = (id: ProviderId) => providers.some(status => status.id === id && status.detected);
   const selection = {codex: detected("codex"), claude: detected("claude"), antigravity: detected("antigravity")};
   await initializeAgentDefaults(context.globalState, selection, context.workspaceState);
+  // A provider found or lost changes which models Maestro can choose.
+  await refreshMaestroSet(context.globalState, await readProviderModels(undefined, undefined, undefined, undefined, selection), context.workspaceState);
   return { providers, errors };
 }
 
 /** Update or install the requested Agent Factory plugin version for every detected provider. */
 export async function updateProviderPlugins(context: vscode.ExtensionContext, version?: string): Promise<Partial<Record<ProviderId, string>>> {
-  return installPlugins(context, providerStatuses().filter(status => status.detected).map(status => status.id), version);
+  return installPlugins(context, providerStatuses().filter(status => status.detected).map(status => status.id), version, true);
 }
 
 export interface ProviderVersions {

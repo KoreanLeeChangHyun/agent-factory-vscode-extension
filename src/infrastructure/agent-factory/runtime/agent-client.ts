@@ -96,7 +96,13 @@ export interface AgentRuntimeClient {
   resetConversation(agentId: string): Promise<{ readonly conversationId: string; readonly startedAt: string }>;
   listSessions(): Promise<readonly MainAgentSession[]>;
   childRun?(mainAgentId: string, agentId: string, runId: string): Promise<ChildAgentSession | undefined>;
+  /** The performer session of an exact run, found through the conductor that recorded it. */
+  performerRun?(agentId: string, runId: string): Promise<(ChildAgentSession & { readonly parentAgentId: string }) | undefined>;
   listChildSessions(mainAgentId: string, runId?: string): Promise<readonly ChildAgentSession[]>;
+  /** A chat's Main sessions: its primary and the internal sessions (`<primary>-cN`) that answer it concurrently. */
+  chatSessionIds?(primaryAgentId: string): Promise<readonly string[]>;
+  /** The conversation a Main session is in now; internal sessions reset with their primary but keep their own IDs. */
+  sessionConversationId?(agentId: string): Promise<string | undefined>;
   stopTask?(mainAgentId: string, target: TaskStopTarget): Promise<Record<string, unknown> | undefined>;
   deleteTask?(mainAgentId: string, workflowId: string, taskId: string): Promise<Record<string, unknown>>;
   deleteAgent?(agentId: string, options?: { readonly withTasks?: boolean }): Promise<Record<string, unknown>>;
@@ -107,13 +113,14 @@ export interface AgentRuntimeClient {
   advanceWorkflows?(mainAgentId: string, agents: readonly ChildAgentSession[], drive?: boolean): Promise<readonly Record<string, unknown>[]>;
   logRuns?(): Promise<LogCatalog>;
   runLogs?(query: LogQuery): Promise<LogPage>;
+  runRecordLines?(agentId: string, runId: string): Promise<{ readonly trace: readonly string[]; readonly events: readonly string[] }>;
   listProjectTasks?(): Promise<readonly ProjectTaskEntry[]>;
   listProjectDomains?(): Promise<ProjectDomains | undefined>;
   editProjectDomains?(edit: ProjectDomainEdit): Promise<ProjectDomains>;
   sendWorkerCommand?(agentId: string, text: string, commandId: string, expected?: WorkerCommandTarget): Promise<WorkerCommandResult>;
   stopWorkerTask?(agentId: string, loopId: string, workflowId: string, taskId: string): Promise<Record<string, unknown>>;
   removeWorker?(agentId: string, revision: number): Promise<ProjectDomains>;
-  handoffWorker?(agentId: string, loopId: string, toModel: string, reason: string, reference: string): Promise<Record<string, unknown>>;
+  handoffWorker?(agentId: string, loopId: string, toModel: string, reason: string, reference: string, trigger?: "human" | "quota"): Promise<Record<string, unknown>>;
   superviseProject?(): Promise<Record<string, unknown>>;
   projectTaskRecords?(workflowId: string, taskId: string): Promise<readonly { readonly name: string; readonly path: string }[]>;
   teamRoster?(): Promise<TeamRoster>;
@@ -212,6 +219,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
         projectDomains: record.projectDomains === true,
         modelRecommendation: record.modelRecommendation === true,
         providerHandoff: record.providerHandoff === true,
+        conductorGuidance: record.conductorGuidance === true,
         // Missing image metadata means an older runtime contract; an explicit
         // false is a provider limitation (or an unavailable provider CLI).
         images: typeof record.images === "boolean" ? record.images : undefined,
@@ -1372,6 +1380,15 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   /** The exact run file inside this project's managed records, or undefined when it was never written. */
   public async logRuns(): Promise<LogCatalog> { return listLogRuns((await this.location()).agentsRoot); }
   public async runLogs(query: LogQuery): Promise<LogPage> { return readRunLogs((await this.location()).agentsRoot, query); }
+  /** The raw lines of one run's timestamped runtime trace and its provider event contents (development test bridge). */
+  public async runRecordLines(agentId: string, runId: string): Promise<{ readonly trace: readonly string[]; readonly events: readonly string[] }> {
+    if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) throw new Error("Invalid run identity");
+    const read = async (name: string) => {
+      try { return (await readManagedBytes(await this.managedPath(agentId, "runs", runId, name), MAX_EVENTS_BYTES)).toString("utf8").split("\n").filter(line => line.trim()); }
+      catch (error) { if (isMissingFile(error)) return []; throw error; }
+    };
+    return { trace: await read("trace.jsonl"), events: await read("events.jsonl") };
+  }
 
   public async teamRunDocument(agentId: string, runId: string, document: "request" | "result" | "receipt"): Promise<string | undefined> {
     if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) return undefined;
@@ -1429,6 +1446,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       ...(textOf(binding.workflowId) ? { workflowId: String(binding.workflowId) } : {}),
       ...(textOf(binding.taskId) ? { taskId: String(binding.taskId) } : {}),
       fields: requestFields(description || (presented?.text ?? original), textOf(binding.completionCriteria)), changes, original,
+      ...(presented ? { humanText: presented.text } : {}),
       metadata: JSON.stringify({ taskBinding: binding, requestHash: state.requestHash, receiptRequestHash: state.receiptRequestHash,
         executionPolicy: state.executionPolicy, humanApprovalPolicy: state.humanApprovalPolicy, workProfile: state.workProfile,
         taskWorkspace: state.taskWorkspace,
@@ -1624,7 +1642,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
    * The Human moves the current Work task of one loop to a new session on another provider or model. The loop must
    * belong to this worker and not have ended; the plugin stops the current Work run first and records the handoff.
    */
-  public async handoffWorker(agentId: string, loopId: string, toModel: string, reason: string, reference: string): Promise<Record<string, unknown>> {
+  public async handoffWorker(agentId: string, loopId: string, toModel: string, reason: string, reference: string, trigger: "human" | "quota" = "human"): Promise<Record<string, unknown>> {
     if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(loopId)) throw new Error("Invalid worker identity");
     const loop = (await this.workerLoops(agentId)).find(value => value.id === loopId);
     if (!loop || ["completed", "cancelled"].includes(String(loop.state.status))) {
@@ -1633,8 +1651,11 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     // A new session ID for the receiving side; the earlier session and its records stay unchanged.
     const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
     const toAgent = `work-handoff-${stamp}-${randomUUID().slice(0, 8)}`;
-    const result = await this.controlLoopCommand(agentId, loopId, loop.state, "handoff", ["--actor", "human",
-      "--authorization-reference", reference, "--decision-evidence", "Human selected Provider handoff in the control center",
+    // A quota stop moves the task on the conductor's own authority (Human decision 2026-10-18, message 73404444).
+    const quota = trigger === "quota";
+    const result = await this.controlLoopCommand(agentId, loopId, loop.state, "handoff", [
+      ...(quota ? ["--actor", "main", "--trigger", "quota"] : ["--actor", "human"]), "--authorization-reference", reference,
+      "--decision-evidence", quota ? "The provider's usage limit ran out; automatic provider switch" : "Human selected Provider handoff in the control center",
       "--to-agent", toAgent, "--to-model", toModel, "--reason", reason]);
     this.projectTaskCache.deleteWhere(() => true);
     return readRecordOrUndefined(result.handoff) ?? { toAgentId: toAgent, toModel };
@@ -1686,6 +1707,14 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   }
 
   /** Resolve the clicked historical run, retaining Main ownership and its captured options. */
+  public async performerRun(agentId: string, runId: string): Promise<(ChildAgentSession & { readonly parentAgentId: string }) | undefined> {
+    if (![agentId, runId].every(id => MANAGED_ID.test(id))) return undefined;
+    const parentAgentId = (await this.latestRunInfo(agentId, runId)).parentAgentId;
+    if (typeof parentAgentId !== "string" || !MANAGED_ID.test(parentAgentId)) return undefined;
+    const session = await this.childRun(parentAgentId, agentId, runId);
+    return session ? { ...session, parentAgentId } : undefined;
+  }
+
   public async childRun(mainAgentId: string, agentId: string, runId: string): Promise<ChildAgentSession | undefined> {
     if (![mainAgentId, agentId, runId].every(id => MANAGED_ID.test(id))) return undefined;
     const captured = await this.latestRunInfo(agentId, runId);
@@ -1698,6 +1727,26 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     const agent = readRecordOrUndefined(session);
     if (!agent) return undefined;
     return { ...captured, agentId, role: agent.role as "work" | "verification" };
+  }
+
+  public async sessionConversationId(agentId: string): Promise<string | undefined> {
+    const session = await this.managedPath(agentId, "session.json").then(path => this.cachedRunState(path)).catch(error => {
+      if (isMissingFile(error)) return undefined;
+      throw error;
+    });
+    const conversationId = readRecordOrUndefined(session)?.conversationId;
+    return typeof conversationId === "string" ? conversationId : undefined;
+  }
+
+  public async chatSessionIds(primaryAgentId: string): Promise<readonly string[]> {
+    if (!MANAGED_ID.test(primaryAgentId)) throw new Error(localize("ui.invalid.main.agent.identifier"));
+    const location = await this.location();
+    const prefix = primaryAgentId + "-c";
+    const internal = (await this.managedDirectoryEntries(location.agentsRoot)).flatMap(entry => {
+      const index = entry.isDirectory() && entry.name.startsWith(prefix) ? entry.name.slice(prefix.length) : "";
+      return /^[1-9]\d{0,3}$/.test(index) && MANAGED_ID.test(entry.name) ? [[Number(index), entry.name] as const] : [];
+    });
+    return [primaryAgentId, ...internal.sort((left, right) => left[0] - right[0]).map(([, agentId]) => agentId)];
   }
 
   public async listChildSessions(mainAgentId: string, runId?: string): Promise<readonly ChildAgentSession[]> {
@@ -1754,6 +1803,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         }
       }
       agents.push({
+        parentAgentId: mainAgentId,
         parentRunId,
         ...(parentRunId && (parentConversations.get(parentRunId) !== undefined || mainSession?.conversationId !== undefined)
           ? { parentConversationId: parentConversations.get(parentRunId),

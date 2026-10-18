@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -26,7 +27,7 @@ async function checkConductorUI(page) {
   const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   async function sync() {
     const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work'] };
-    await post({ type: 'host.initialize', panelId: 'conductor-ui-browser', role: 'main', runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, model: 'fixture-conductor', agentModels: { work: { model: 'fixture-performer' } }, capabilities: { submit: capability, send: capability } });
+    await post({ type: 'host.initialize', panelId: 'conductor-ui-browser', role: 'main', statusItems: ['status', 'agents', 'project', 'branch', 'queue'], runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, model: 'fixture-conductor', agentModels: { work: { model: 'fixture-performer' } }, capabilities: { submit: capability, send: capability } });
     await post({ type: 'conductor.state', enabled: true, role: 'leader' });
     await post({ type: 'conductor.snapshot', snapshot });
   }
@@ -97,7 +98,7 @@ async function checkConductorUI(page) {
   assert.equal(await page.locator('.conductor-thread').count(), 2);
   await page.locator('#conductor-filters button').nth(0).click();
   await page.locator('.conductor-thread[data-task-id="r1"]').evaluate(element => { element.open = true; });
-  const artifacts = path.resolve(__dirname, '../../../docs/artifact/evidence/chat-ui-conductor-20261012');
+  const artifacts = artifactDirectory('chat-ui-conductor-20261012');
   fs.mkdirSync(artifacts, { recursive: true });
   for (const [name, width, height] of [['wide', 1100, 850], ['narrow', 465, 556]]) {
     await page.setViewportSize({ width, height });

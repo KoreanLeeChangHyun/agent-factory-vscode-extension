@@ -20,103 +20,107 @@
         if (valid(count)) { metric.value = (metric.value || 0) + count; metric.observed++; if (value.partial?.[key] === false) metric.complete++; }
       }
     }
+    for (const metric of Object.values(result.tokens)) if (metric.value !== null && !Number.isSafeInteger(metric.value)) metric.value = null;
     return result;
   }
   root.AgentFactoryUsageSummary = summary;
-  root.AgentFactoryControlUsage = function ({ container, vscode, t, language, saved, persist, openLogs }) {
-    let runs = [], requestId = 0, pending = false, visible = false, signature;
-    const filters = { group: "day", ...(saved || {}) }, controls = {};
-    const node = (tag, text, cls) => { const element = document.createElement(tag); if (text !== undefined) element.textContent = text; if (cls) element.className = cls; return element; };
-    const toolbar = node("div", undefined, "logs-toolbar");
-    for (const [key, type] of [["group", "select"], ["role", "select"], ["model", "select"], ["from", "date"], ["to", "date"]]) {
-      const label = node("label", t("meter." + key)), input = node(type === "select" ? "select" : "input");
-      if (type !== "select") input.type = type;
-      input.dataset.usageField = key; label.append(input); toolbar.append(label); controls[key] = input;
-      input.addEventListener("change", () => { filters[key] = input.value; persist(filters); render(); });
+  const DAY = 86400000, UNKNOWN = "__unknown__";
+  const time = run => Number.isFinite(Date.parse(run.at)) ? Date.parse(run.at) : null;
+  const match = (filter, value) => !filter || (filter === UNKNOWN ? !value : filter === value);
+  function bounds(filters, now = Date.now()) {
+    const today = Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00Z");
+    if (filters.period === "all") return {};
+    if (filters.period === "custom") {
+      const from = Date.parse(filters.from + "T00:00:00Z"), last = Date.parse(filters.to + "T00:00:00Z");
+      if (!Number.isFinite(from) || !Number.isFinite(last) || from > last) return { invalid: true };
+      const to = Math.min(last + DAY, now + 1), shift = last + DAY - from;
+      return { from, to, previousFrom: from - shift, previousTo: to - shift };
     }
-    function options(input, pairs, value) {
-      input.replaceChildren();
-      if (value && !pairs.some(([key]) => key === value)) pairs.push([value, value]);
-      for (const [key, label] of pairs) { const option = node("option", label); option.value = key; input.append(option); }
-      input.value = value || "";
+    const days = filters.period === "today" ? 1 : filters.period === "week" ? 7 : 30;
+    const from = today - (days - 1) * DAY, to = now + 1;
+    return { from, to, previousFrom: from - days * DAY, previousTo: to - days * DAY };
+  }
+  function select(runs, filters, now = Date.now()) {
+    const range = bounds(filters, now), all = unique(runs).filter(run => (Array.isArray(filters.providers)
+      ? matchesProviders(filters.providers, run.measurement?.provider) : match(filters.provider, run.measurement?.provider)) && match(filters.model, run.measurement?.model));
+    const within = (run, from, to) => { const at = time(run); return at !== null && at >= from && at < to; };
+    return { bounds: range, runs: range.invalid ? [] : range.from === undefined ? all : all.filter(run => within(run, range.from, range.to)),
+      previous: range.previousFrom === undefined ? [] : all.filter(run => within(run, range.previousFrom, range.previousTo)) };
+  }
+  function groups(runs) {
+    const groups = new Map();
+    for (const run of unique(runs)) {
+      const provider = run.measurement?.provider || "", model = run.measurement?.model || "", key = JSON.stringify([provider, model]);
+      if (!groups.has(key)) groups.set(key, { provider, model, runs: [] });
+      groups.get(key).runs.push(run);
     }
-    options(controls.group, ["day", "task", "role", "model", "prompt"].map(key => [key, t("meter." + key)]), filters.group);
-    for (const key of ["from", "to"]) controls[key].value = filters[key] || "";
-    const refresh = node("button", t("logs.refresh"), "maestro-button"); refresh.type = "button"; toolbar.append(refresh);
-    const liveLabel = node("label", t("logs.live")), live = node("input"); live.type = "checkbox"; live.checked = true; liveLabel.append(live); toolbar.append(liveLabel);
-    const status = node("p", "", "logs-status"); status.setAttribute("role", "status");
-    const note = node("p", t("meter.accounting"), "logs-status"), body = node("div", undefined, "usage-body"), issues = node("details", undefined, "logs-issues");
-    container.append(toolbar, status, note, issues, body);
-    const display = value => valid(value) ? value.toLocaleString(language) : t("meter.unknown");
-    const day = run => run.at && Number.isFinite(Date.parse(run.at)) ? new Date(run.at).toISOString().slice(0, 10) : "";
-    const role = run => run.role ? t("ui.role." + run.role) : t("meter.unknown");
-    const task = run => run.workflowId && run.taskId ? run.workflowId + "/" + run.taskId : "";
-    function token(value) {
-      if (value.value === null) return t("meter.unknown");
-      return display(value.value) + " · " + t("meter.coverage", value.complete, value.observed);
+    return [...groups.values()].map(group => ({ ...group, summary: summary(group.runs) }))
+      .sort((a, b) => (b.summary.tokens.inputTokens.value || 0) - (a.summary.tokens.inputTokens.value || 0) || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
+  }
+  function floor(at, unit) {
+    const date = new Date(at);
+    if (unit === "month") return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+    return Math.floor(at / (unit === "hour" ? 3600000 : DAY)) * (unit === "hour" ? 3600000 : DAY);
+  }
+  function next(at, unit) {
+    if (unit !== "month") return at + (unit === "hour" ? 3600000 : DAY);
+    const date = new Date(at); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  }
+  function series(runs, unit, range = {}) {
+    const dated = unique(runs).filter(run => time(run) !== null), groups = new Map();
+    if (!dated.length) return [];
+    for (const run of dated) { const start = floor(time(run), unit); if (!groups.has(start)) groups.set(start, []); groups.get(start).push(run); }
+    const starts = [...groups.keys()], result = [];
+    const from = floor(range.from ?? starts.reduce((a, b) => Math.min(a, b), Infinity), unit), last = floor(range.to === undefined ? starts.reduce((a, b) => Math.max(a, b), -Infinity) : range.to - 1, unit);
+    for (let at = from; at <= last; at = next(at, unit)) {
+      const values = groups.get(at) || [];
+      result.push({ from: Math.max(at, range.from ?? at), to: Math.min(next(at, unit), range.to ?? next(at, unit)), at,
+        runs: values, summary: summary(values) });
     }
-    function table(headers, rows) {
-      const wrapper = node("div", undefined, "usage-table-wrap"), table = node("table", undefined, "usage-table");
-      wrapper.tabIndex = 0; wrapper.setAttribute("aria-label", t("meter.table"));
-      const head = node("thead"), tr = node("tr"); for (const title of headers) { const th = node("th", title); th.scope = "col"; tr.append(th); } head.append(tr);
-      const tbody = node("tbody"); for (const values of rows) { const row = node("tr"); for (const value of values) row.append(node("td", value)); tbody.append(row); }
-      table.append(head, tbody); wrapper.append(table); return wrapper;
+    return result;
+  }
+  const providerKey = value => ({ openai: "codex", anthropic: "claude", google: "antigravity", gemini: "antigravity" }[value] || value || "unknown");
+  const matchesProviders = (selected, value) => selected.some(provider => provider === UNKNOWN ? !value : providerKey(provider) === providerKey(value));
+  const providerOrder = value => ({ codex: 0, claude: 1, antigravity: 2 }[providerKey(value)] ?? 3);
+  function providerGroups(runs) {
+    const groups = new Map();
+    for (const run of unique(runs)) {
+      const provider = run.measurement?.provider || "";
+      if (!groups.has(provider)) groups.set(provider, []);
+      groups.get(provider).push(run);
     }
-    function render() {
-      if (filters.from && filters.to && filters.from > filters.to) { body.replaceChildren(); status.textContent = t("logs.invalidTime"); return; }
-      const selected = unique(runs).filter(run => (!filters.role || run.role === filters.role) && (!filters.model || run.measurement?.model === filters.model)
-        && (!filters.from || day(run) && day(run) >= filters.from) && (!filters.to || day(run) && day(run) <= filters.to));
-      const open = new Set([...body.querySelectorAll("details[open]")].map(detail => detail.dataset.run));
-      body.replaceChildren(); status.textContent = t("meter.runs", selected.length, runs.length);
-      if (!selected.length) { body.append(node("p", t("meter.empty"))); return; }
-      const groups = new Map();
-      for (const run of selected) {
-        const key = filters.group === "day" ? day(run) : filters.group === "task" ? task(run) : filters.group === "role" ? role(run) : filters.group === "model" ? [run.measurement?.provider, run.measurement?.model].filter(Boolean).join(" / ") : run.measurement?.promptVersions?.join(" / ");
-        const label = key || t("meter.unknown"); if (!groups.has(label)) groups.set(label, []); groups.get(label).push(run);
+    return [...groups].map(([provider, runs]) => ({ provider, runs, summary: summary(runs) }))
+      .sort((a, b) => providerOrder(a.provider) - providerOrder(b.provider) || a.provider.localeCompare(b.provider));
+  }
+  function accountHistory(accounts, filters, now = Date.now()) {
+    const range = bounds({ period: filters.accountPeriod }, now), days = new Map(), providers = [];
+    for (const account of new Map(accounts.map(account => [account.provider, account])).values()) {
+      if (Array.isArray(filters.accountProviders) ? !matchesProviders(filters.accountProviders, account.provider)
+        : filters.accountProvider && filters.accountProvider !== account.provider) continue;
+      const points = new Map();
+      for (const item of account.history?.daily || []) {
+        const at = Date.parse(item.date + "T00:00:00Z");
+        if (!valid(item.tokens) || !Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== item.date
+          || range.from !== undefined && (at < range.from || at >= range.to)) continue;
+        points.set(at, item.tokens);
       }
-      const row = (name, values) => { const value = summary(values); return [name, display(value.runs), ...fields.map(key => token(value.tokens[key])),
-        display(value.completed), display(value.failed), display(value.cancelled), value.retriesKnown ? display(value.retries) + ` (${value.retriesKnown}/${value.runs})` : t("meter.unknown"),
-        `${value.checks}/${value.checksKnown}`, `${value.passed}/${value.verificationKnown}`]; };
-      body.append(table([t("meter." + filters.group), t("meter.runCount"), ...fields.map(key => t("meter." + key)), t("meter.completed"), t("meter.failed"), t("meter.cancelled"), t("meter.retries"), t("meter.checks"), t("meter.verification")],
-        [row(t("meter.total"), selected), ...[...groups].sort(([a], [b]) => b.localeCompare(a)).map(([key, values]) => row(key, values))]));
-      body.append(node("h3", t("meter.details")));
-      for (const run of selected) {
-        const measured = run.measurement || {}, detail = node("details", undefined, "logs-row"); detail.dataset.run = run.agentId + "/" + run.runId; detail.open = open.has(detail.dataset.run);
-        detail.append(node("summary", [day(run), role(run), measured.model, run.title || run.runId, run.status ? t("maestro.recordedState." + run.status) : t("meter.unknown")].filter(Boolean).join(" · ")));
-        detail.append(node("p", run.agentId + " · " + run.runId, "logs-identity"));
-        const button = node("button", t("logs.open"), "maestro-button"); button.type = "button"; button.addEventListener("click", () => openLogs({ agentId: run.agentId, runId: run.runId })); detail.append(button);
-        const attempts = measured.attempts || [];
-        if (!attempts.length) detail.append(node("p", t("meter.legacy"), "logs-status"));
-        for (const attempt of attempts) {
-          detail.append(node("h4", t("meter.attempt", attempt.attempt)), node("p", [attempt.provider, attempt.model, attempt.promptVersion].filter(Boolean).join(" · "), "logs-identity"));
-          detail.append(table([...fields.map(key => t("meter." + key)), ...["fixedUtf8Bytes", "dynamicUtf8Bytes", "providerTurns", "toolCalls", "toolOutputUtf8Bytes", "inferenceCalls"].map(key => t("meter." + key))],
-            [[...fields.map(key => display(attempt.tokens[key])), ...["fixedUtf8Bytes", "dynamicUtf8Bytes", "providerTurns", "toolCalls", "toolOutputUtf8Bytes", "inferenceCalls"].map(key => display(attempt.metrics[key]))]]));
-        }
-        body.append(detail);
+      let total = points.size ? 0 : null;
+      for (const [at, tokens] of points) {
+        if (!days.has(at)) days.set(at, new Map());
+        days.get(at).set(account.provider, tokens);
+        total += tokens;
       }
+      providers.push({ provider: account.provider, tokens: valid(total) ? total : null, scope: account.history?.scope || "account",
+        partial: account.history?.partial === true, issue: account.history?.issue });
     }
-    function request() {
-      if (!visible || pending) return;
-      pending = true; status.textContent = t("meter.loading"); vscode.postMessage({ type: "usage.request", requestId: ++requestId });
-    }
-    refresh.addEventListener("click", request);
-    const timer = setInterval(() => { if (!document.hidden && live.checked) request(); }, 5000);
-    window.addEventListener("pagehide", () => clearInterval(timer));
-    function receive(message) {
-      if (message.type !== "usage.report" || message.requestId !== requestId) return;
-      pending = false;
-      if (message.error) { status.textContent = t("logs.error") + " · " + message.error; return; }
-      const next = JSON.stringify(message.runs || []);
-      runs = message.runs || [];
-      if (signature !== next) {
-        signature = next;
-        options(controls.role, [["", t("logs.all")], ...[...new Set(runs.map(run => run.role).filter(Boolean))].map(key => [key, t("ui.role." + key)])], filters.role);
-        options(controls.model, [["", t("logs.all")], ...[...new Set(runs.map(run => run.measurement?.model).filter(Boolean))].map(key => [key, key])], filters.model);
-        render();
-      } else status.textContent = t("meter.updated");
-      issues.replaceChildren(); issues.hidden = !message.issues?.length;
-      if (message.issues?.length) { issues.append(node("summary", t("logs.sources", message.issues.length))); for (const issue of message.issues) issues.append(node("p", [issue.agentId, issue.runId, issue.source, t("logs." + issue.status), issue.error].filter(Boolean).join(" · "))); }
-    }
-    return { receive, setVisible(value) { visible = value; if (value) request(); } };
-  };
+    providers.sort((a, b) => providerOrder(a.provider) - providerOrder(b.provider));
+    const points = [...days].sort(([a], [b]) => a - b).map(([at, values]) => {
+      const tokens = [...values.values()].reduce((sum, value) => sum + value, 0);
+      return { at, tokens: valid(tokens) ? tokens : null, values: [...values].map(([provider, tokens]) => ({ provider, tokens }))
+        .sort((a, b) => providerOrder(a.provider) - providerOrder(b.provider)) };
+    });
+    const sum = points.filter(point => point.tokens !== null).reduce((sum, point) => sum + point.tokens, 0);
+    return { providers, points, total: points.length && points.every(point => point.tokens !== null) && valid(sum) ? sum : null };
+  }
+  root.AgentFactoryUsageData = { fields, valid, unique, summary, time, bounds, select, groups, series, providerKey, matchesProviders, providerGroups, accountHistory, UNKNOWN };
 })(globalThis);

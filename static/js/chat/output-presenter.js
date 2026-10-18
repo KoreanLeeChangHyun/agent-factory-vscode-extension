@@ -138,7 +138,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     const runs = new Map(previous.flatMap(item => item.presentation.runs).map(run => [run.runId, run]));
     for (const incoming of output.runs) {
       const old = runs.get(incoming.runId);
-      let value = { ...incoming, choiceAnswer: old?.choiceAnswer, request: incoming.request || old?.request || "", messageIds: incoming.messageIds?.length ? incoming.messageIds : old?.messageIds || [] };
+      let value = { ...incoming, taskMode: incoming.taskMode ?? old?.taskMode, choiceAnswer: old?.choiceAnswer, request: incoming.request || old?.request || "", messageIds: incoming.messageIds?.length ? incoming.messageIds : old?.messageIds || [] };
       if (old?.final) {
         if (incoming.final && (incoming.text !== old.text || incoming.status !== old.status)) {
           value = { ...old, conflicts: [...new Set([...(old.conflicts || []), JSON.stringify({ status: incoming.status, text: incoming.text })])] };
@@ -192,8 +192,19 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       if (rest.length === timeline.length) timeline.push(item);
       return timeline;
     }
-    let position = anchor + 1;
-    while (position < rest.length && rest[position].type !== "user") position++;
+    let end = anchor + 1;
+    while (end < rest.length && rest[end].type !== "user") end++;
+    let position = end;
+    // An answer already under its message moves down only past its own turn's rows (activity, commentary): a later
+    // answer to the same message, such as the work report after the acceptance, stays below it when this one changes
+    // (observed 2026-10-18: the Editor's rewrite of an acceptance moved it under the finished report).
+    const current = timeline.indexOf(item);
+    if (current > anchor && current <= end) {
+      const runs = new Set((item.presentation?.runs || []).map(run => run.runId).filter(Boolean));
+      const own = entry => runs.has(entry.type === "activity" ? String(entry.id || "").split(":")[0] : entry.phase === "commentary" ? entry.runId : undefined);
+      position = current;
+      for (let index = current; index < end; index++) if (own(rest[index])) position = index + 1;
+    }
     const next = [...rest.slice(0, position), item, ...rest.slice(position)];
     return next.length === timeline.length && next.every((entry, index) => entry === timeline[index]) ? timeline : next;
   }
@@ -257,7 +268,10 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       const section = document.createElement("section");
       section.className = "output-response";
       section.dataset.runId = run.runId;
-      if (multiple || run.status !== "completed" || run.conflicts?.length) {
+      // A single answer sits under its own message: repeating the request number, text and "running" there only
+      // duplicates the message and its activity rows (observed 2026-10-18 in conductor mode). Numbered headings
+      // separate several answers; a single one keeps only a status the answer does not already show.
+      if (multiple) {
         const heading = document.createElement("p");
         heading.className = "output-request";
         // Source text is rendered as text, never interpreted as markup or a status claim.
@@ -269,6 +283,13 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
           heading.append(title);
         }
         section.append(heading);
+      }
+      if (!multiple && run.status !== "running" && run.status !== "completed" && (run.status !== "needs-human-decision" || !run.text)) {
+        const notice = document.createElement("p");
+        notice.className = "output-session-status";
+        notice.setAttribute("role", "status");
+        notice.textContent = status(run);
+        section.append(notice);
       }
       const duplicate = run.final && run.status === "completed" && run.text && seen.get(run.text);
       if (!run.final && run.commentary) {
@@ -300,7 +321,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
         section.append(body);
       }
       // Pending questions always remain visible with their exact original wording and controls.
-      (run.status === "needs-human-decision" || run.conflicts?.length || !run.final ? content : originals).append(section);
+      if (multiple || section.childNodes.length) (run.status === "needs-human-decision" || run.conflicts?.length || !run.final ? content : originals).append(section);
     }
   }
 

@@ -17,3 +17,7 @@ export interface ProviderAuthStatus {
   /** The executable that was asked, so a result for a replaced path is not shown. */
   readonly path?: string;
 }
+
+/** What the providers tab can install: a provider CLI or the Python the plugin runtime runs on. */
+export type SetupTarget = ProviderId | "python";
+export const SETUP_TARGETS: readonly SetupTarget[] = ["codex", "claude", "antigravity", "python"];

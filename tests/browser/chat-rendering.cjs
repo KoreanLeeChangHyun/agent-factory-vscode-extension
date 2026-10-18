@@ -1,3 +1,5 @@
+const { artifactDirectory, prepareArtifactEnvironment } = require('../support/artifact-output.cjs');
+prepareArtifactEnvironment();
 const { checkQueueConfirmation } = require("./queue-confirmation.cjs");
 const { checkTaskFlow, checkTaskStop, checkTaskDismiss } = require('./task-flow.cjs');
 const { checkLocalization, checkGalleryLocalization } = require('./localization.cjs');
@@ -6,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { createCheckEvidence, observeBrowser } = require('../support/check-evidence.cjs');
 const { checkStatusCustomizationLayout, checkStatusAvailability } = require('./status-customization.cjs');
 const { checkAutoScroll } = require('./auto-scroll.cjs');
 const { checkFactoryBot } = require('./factory-bot.cjs');
@@ -18,6 +20,128 @@ const { checkOneShotComposer } = require('./one-shot-composer.cjs');
 const { checkMessageSubmission, checkMessageLayout } = require('./message-submission.cjs');
 const { checkActivityRows } = require('./activity-rows.cjs');
 const { checkTaskStripRemoval } = require('./task-strip-removal.cjs');
+
+// Domain checks own their assertions; this table owns selection and common execution.
+const scenarios = [
+  ['--output-presenter-only', page => require('./output-presenter.cjs').checkOutputPresenter(page), true],
+  ['--message-flow-only', page => require('./output-presenter.cjs').checkMessageFlow(page), true],
+  ['--conductor-flow-only', page => require('./conductor-flow.cjs').checkConductorFlow(page), true],
+  ['--managed-state-only', page => require('./managed-state.cjs').checkManagedState(page), true],
+  ['--status-placement-only', page => require('./status-placement.cjs').checkStatusPlacement(page), false],
+  ['--model-label-only', page => require('./model-label.cjs').checkModelLabel(page), false],
+  ['--chat-performance-only', page => require('./chat-performance.cjs').checkChatPerformance(page), false],
+  ['--conversation-scale-only', page => require('./conversation-scale.cjs').checkConversationScale(page), false],
+  ['--component-theme-only', page => require('./component-theme.cjs').checkComponentTheme(page), false],
+  ['--native-elements-only', page => require('./native-elements.cjs').checkNativeElements(page), false],
+  ['--control-logs-only', page => require('./control-logs.cjs').checkControlLogs(page), false],
+  ['--control-dashboard-only', page => require('./control-dashboard.cjs').checkControlDashboard(page), false],
+  ['--control-layout-only', page => require('./control-layout.cjs').checkControlLayout(page), false],
+  ['--control-dnd-only', page => require('./control-dnd.cjs').checkControlDnD(page), false],
+  ['--control-tabs-dnd-only', page => require('./control-tabs-dnd.cjs').checkControlTabsDnD(page), false],
+  ['--control-screens-only', page => require('./control-screens.cjs').checkControlScreens(page), false],
+  ['--maestro-only --request-view-only --request-format-only --worker-display-only', page => require('./maestro.cjs').checkMaestro(page), false],
+  ['--conductor-ui-only', page => require('./conductor-ui.cjs').checkConductorUI(page), false],
+  ['--domain-request-only', page => require('./domain-resolver.cjs').checkDomainRequestRendering(page), false],
+  ['--domain-palette-only', page => require('./domain-resolver.cjs').checkDomainPalette(page), true],
+  ['--prompt-shortcuts-only', page => require('./prompt-shortcuts.cjs').checkPromptShortcuts(page), false],
+  ['--composer-alignment-only', page => require('./composer-alignment.cjs').checkComposerAlignment(page), false],
+  ['--control-appearance-only', page => require('./appearance.cjs').checkControlCenterAppearance(page), true],
+  ['--appearance-only', page => require('./appearance.cjs').checkAppearance(page), true],
+  ['--queue-edit-only', page => require('./queue-edit.cjs').checkQueueEdit(page), false],
+  ['--performers-only', page => require('./performers.cjs').checkPerformers(page), false],
+  ['--role-pools-only', page => require('./role-pools.cjs').checkRolePools(page), false],
+  ['--conductor-queue-only', page => require('./conductor-queue.cjs').checkConductorQueue(page), false],
+  ['--debug-bridge-only', page => require('./debug-bridge.cjs').checkDebugBridge(page), false],
+  ['--queue-confirmation-only', page => checkQueueConfirmation(page), false],
+  ['--companion-position-only', page => require('./companion.cjs').checkCompanionOverlay(page), true],
+  ['--task-strip-removal-only', page => checkTaskStripRemoval(page), true],
+  ['--task-animation-only', page => require('./task-animation.cjs').checkTaskAnimation(page), true],
+  ['--companion-only --companion-care-only', page => require('./companion.cjs').checkCompanion(page, { careOnly: process.argv.includes('--companion-care-only') }), true],
+  ['--contracts-only', page => require('./contracts.cjs').checkContracts(page), true],
+  ['--image-conversion-only', page => require('./image-conversion.cjs').checkImageConversion(page), true],
+  ['--notes-only', page => require('./notes.cjs').checkNotes(page), true],
+  ['--conversation-history-only', page => require('./conversation-history.cjs').checkConversationHistory(page), true],
+  ['--streaming-parity-only', page => require('./rich-markdown.cjs').checkStreamingParity(page), true],
+  ['--pending-queue-header-only', page => require('./composer-rendering.cjs').checkPendingQueueHeader(page), true],
+  ['--composer-status-line-only', page => require('./composer-rendering.cjs').checkComposerStatusLine(page), true],
+  ['--composer-rendering-only', page => require('./composer-rendering.cjs').checkComposerRendering(page), true],
+  ['--question-navigation-only', page => require('./question-navigation.cjs').checkQuestionNavigation(page), true],
+  ['--history-index-only', page => require('./history-index.cjs').checkHistoryIndex(page), true],
+  ['--history-controls-only', page => require('./history-controls.cjs').checkHistoryControls(page), true],
+  ['--rendering-feedback-only', page => require('./rendering-feedback.cjs').checkRenderingFeedback(page), true],
+  ['--ui-efficiency-only', page => require('./ui-efficiency.cjs').checkUiEfficiency(page), true],
+  ['--auto-scroll-only', page => checkAutoScroll(page), true],
+  ['--rendering-throughput-only', page => require('./rendering-throughput.cjs').checkRenderingThroughput(page), true],
+  ['--rendering-performance-only', page => require('./rendering-performance.cjs').checkRenderingPerformance(page), true],
+  ['--local-file-picker-only', page => require('./local-file-picker.cjs').checkLocalFilePicker(page), true],
+  ['--long-history-only', page => require('./long-history.cjs').checkLongHistory(page), true],
+  ['--input-performance-only', page => require('./input-performance.cjs').checkInputPerformance(page), true],
+  ['--transcript-alignment-only', page => require('./transcript-alignment.cjs').checkTranscriptAlignment(page), true],
+  ['--message-layout-only', page => checkMessageLayout(page), true],
+  ['--status-layout-only', page => checkStatusCustomizationLayout(page), true],
+  ['--decision-approval-only', page => require('./decision-approval.cjs').checkDecisionApproval(page), true],
+  ['--cancellation-notice-only', page => require('./cancellation-notice.cjs').checkCancellationNotice(page), true],
+  ['--factory-bot-only', page => checkFactoryBot(page), true],
+  ['--bot-talk-only', page => require('./bot-talk.cjs').checkBotTalk(page), true],
+  ['--bot-prompt-only', page => require('./bot-talk.cjs').checkBotPrompt(page), true],
+  ['--message-submission-only', page => checkMessageSubmission(page), true],
+  ['--revision-limit-only', page => require('./revision-limit.cjs').checkRevisionLimit(page), true],
+  ['--task-status-only', page => require('./task-flow.cjs').checkTaskStatusBadges(page), true],
+  ['--task-activity-only --task-row-only --task-duration-only', page => require('./task-flow.cjs').checkTaskRows(page, { durationOnly: process.argv.includes('--task-duration-only'), activityOnly: process.argv.includes('--task-activity-only') }), true],
+  ['--task-dismiss-only', page => checkTaskDismiss(page), true],
+  ['--task-stop-only', page => checkTaskStop(page), true],
+  ['--work-decision-only', page => require('./task-flow.cjs').checkWorkDecisionPlacement(page), true],
+  ['--document-submissions-only', page => require('./one-shot-composer.cjs').checkDocumentSubmissions(page), true],
+  ['--one-shot-composer-only', page => checkOneShotComposer(page), true],
+  ['--astra-stars-only', page => checkAstraStars(page), true],
+  ['--work-units-only', page => require('./work-units.cjs').checkWorkUnits(page), true],
+  ['--interview-choices-only', page => require('./interview-choices.cjs').checkInterviewChoices(page), true],
+  ['--agent-settings-consistency-only', page => require('./agent-presets.cjs').checkAgentSettingsConsistency(page), true],
+  ['--mode-switch-only', page => require('./mode-switch.cjs').checkModeSwitch(page), true],
+  ['--real-settings-only', page => require('./real-settings.cjs').renderRealSettings(page), true],
+  ['--real-performers-only', page => require('./real-performers.cjs').renderRealPerformers(page), true],
+  ['--real-usage-only', page => require('./real-usage.cjs').renderRealUsage(page), true],
+  ['--real-docs-only', page => require('./real-docs.cjs').renderRealDocs(page), true],
+  ['--agent-presets-only', page => require('./agent-presets.cjs').checkAgentPresets(page), true],
+  ['--scrollbars-only', page => require('./scrollbars.cjs').checkScrollbars(page), true],
+  ['--settings-tab-order-only', page => require('./settings-tab-order.cjs').checkSettingsTabOrder(page), true],
+  ['--settings-fit-only', page => require('./settings-fit.cjs').checkSettingsFit(page), true],
+  ['--general-preferences-only', page => require('./general-preferences.cjs').checkGeneralPreferences(page), true],
+  ['--performer-chat-only', page => require('./performer-chat.cjs').checkPerformerChatViewOnly(page), true],
+  ['--domain-settings-only', page => require('./domain-settings.cjs').checkDomainSettings(page), true],
+  ['--general-settings-only', page => checkGeneralSettings(page), true],
+  ['--fast-settings-only', page => checkFastSetting(page), true],
+  ['--agent-models-only', page => checkAgentModels(page), true],
+  ['--semantic-settings-only', page => require('./agent-models.cjs').checkSemanticSettings(page), true],
+  ['--reasoning-slider-only', page => checkReasoningSlider(page), true],
+  ['--factory-rendering-only', page => checkFactoryRendering(page), true],
+  ['--image-composer-only', page => checkImageComposer(page), true],
+].flatMap(([flags, check, checkConsole]) => flags.split(' ').map(flag => [flag, { check, checkConsole }]));
+const scenarioChecks = new Map(scenarios);
+const inlineScenarios = {
+  activityRows: '--activity-rows-only',
+  compaction: '--compaction-only',
+  completionRight: '--completion-right-only',
+  documentAttachments: '--document-attachments-only',
+  domainResolver: '--domain-resolver-only',
+  historyGuidance: '--history-guidance-only',
+  localization: '--localization-only',
+  managedAgents: '--managed-agents-only',
+  markdownImage: '--markdown-image-only',
+  modelLock: '--model-lock-only',
+  overlayState: '--overlay-state-only',
+  questionCopy: '--question-copy-only',
+  resource: '--resource-only',
+  richMarkdown: '--rich-markdown-only',
+  shortcuts: '--shortcuts-only',
+  statusAvailability: '--status-availability-only',
+  taskFlow: '--task-flow-only',
+  taskPanel: '--task-panel-only',
+  taskState: '--task-state-only',
+  terminalCommands: '--terminal-commands-only',
+  worktree: '--worktree-only',
+};
+const scenarioFlags = [...scenarioChecks.keys(), ...Object.values(inlineScenarios)].sort();
 
 const root = process.env.CHAT_INSTALLED_FIXTURE_ROOT || path.resolve(__dirname, '../..');
 const longCommand = Array.from({ length: 8 }, (_, index) => 'echo ' + index).join('\n');
@@ -48,7 +172,18 @@ fixture.push(
 const theme = ':root{--vscode-font-family:monospace;--vscode-font-size:14px;--vscode-editor-font-family:monospace;--vscode-editor-font-size:14px;--vscode-editor-foreground:#d4d4d4;--vscode-textLink-foreground:#3794ff;--vscode-foreground:#d4d4d4;--vscode-descriptionForeground:#999;--vscode-editor-background:#1e1e1e;--vscode-editorWidget-background:#252526;--vscode-panel-border:#454545;--vscode-input-background:#313131}';
 
 async function main() {
-  let browser;
+  if (process.argv.includes('--list') || process.argv.includes('--help')) {
+    console.log('Select exactly one scenario. These are browser fixture checks; actual-host E2E and visual review remain unverified.\n' + scenarioFlags.join('\n'));
+    return;
+  }
+  const selected = process.argv.slice(2).filter(value => value.endsWith('-only'));
+  if (selected.length !== 1 || !scenarioFlags.includes(selected[0])) throw new Error('Select exactly one known --<scenario>-only flag; use --list');
+  const { chromium } = require('../../scripts/playwright-module.cjs').loadPlaywright().playwright;
+  const directory = artifactDirectory('browser-check', process.env.AF_BROWSER_EVIDENCE_DIR);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const evidence = createCheckEvidence(path.join(directory, 'check.jsonl'), 'extension.browser-fixture', { node: process.version, sourceRoot: root, scenario: selected[0], host: 'browser fixture; acquireVsCodeApi is simulated' });
+  let browser, capture, failure;
+  console.log('Browser fixture check; actual-host E2E and direct visual review remain unverified. Evidence: ' + directory);
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/' || url.pathname === '/gallery' || url.pathname === '/center' || url.pathname === '/archify') {
@@ -56,7 +191,7 @@ async function main() {
       for (const [key, value] of Object.entries({
         hostLanguage: ["ko", "en", "fr"].includes(url.searchParams.get("lang")) ? url.searchParams.get("lang") : "en", cspSource: "'self'", nonce: 'browser-regression', styleUri: url.pathname === '/archify' ? '/static/css/archify.css' : url.pathname === '/gallery' ? '/static/css/loading-animation-gallery.css' : '/static/css/chat.css',
         localizationScriptUri: '/static/js/localization.js', chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: url.pathname === '/archify' ? '/static/js/archify.js' : url.pathname === '/gallery' ? '/static/js/loading-animation-gallery.js' : '/static/js/chat.js', markdownScriptUri: '/static/vendor/markdown-it.min.js',
-        syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg'
+        svgScriptUri: '/static/js/archify-svg.js', syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg'
       })) html = html.replaceAll('{{' + key + '}}', value);
       response.setHeader('Content-Type', 'text/html');
       response.end(html.replace('</head>', '<link rel="stylesheet" href="/theme.css"></head>'));
@@ -86,6 +221,7 @@ async function main() {
       headless: true,
       ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {})
     });
+    capture = await observeBrowser(browser, evidence, directory);
     const page = await browser.newPage({ viewport: { width: 795, height: 900 } });
     const errors = [];
     const pageErrors = [];
@@ -105,108 +241,15 @@ async function main() {
     await page.goto('http://127.0.0.1:' + server.address().port);
     // A startup exception (e.g. a TDZ access) stops chat.js entirely; fail here instead of timing out in a later check.
     assert.deepEqual(pageErrors, [], 'chat.js threw during startup');
-    if (process.argv.includes('--output-presenter-only')) {
-      await require('./output-presenter.cjs').checkOutputPresenter(page);
-      assert.deepEqual(errors, []);
-      console.log('Common output presentation, decisions, replay, restore and narrow layout passed.');
+    evidence.record('scenario.started', { scenario: selected[0] });
+    const scenario = scenarioChecks.get(selected[0]);
+    if (scenario) {
+      await scenario.check(page);
+      assert.deepEqual(scenario.checkConsole ? errors : pageErrors, [], selected[0] + ': browser errors');
       return;
     }
-    if (process.argv.includes('--message-flow-only')) {
-      await require('./output-presenter.cjs').checkMessageFlow(page);
-      assert.deepEqual(pageErrors, [], 'Message flow caused a browser error');
-      assert.deepEqual(errors, []);
-      console.log('Message routing, execution, editor evidence, source navigation and restore passed.');
-      return;
-    }
-    if (process.argv.includes('--managed-state-only')) {
-      await require('./managed-state.cjs').checkManagedState(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--status-placement-only')) {
-      await require('./status-placement.cjs').checkStatusPlacement(page);
-      assert.deepEqual(pageErrors, []);
-      return;
-    }
-    if (process.argv.includes('--model-label-only')) {
-      await require('./model-label.cjs').checkModelLabel(page);
-      assert.deepEqual(pageErrors, []);
-      return;
-    }
-    if (process.argv.includes('--chat-performance-only')) {
-      await require('./chat-performance.cjs').checkChatPerformance(page);
-      assert.deepEqual(pageErrors, []);
-      return;
-    }
-    if (process.argv.includes('--conversation-scale-only')) {
-      await require('./conversation-scale.cjs').checkConversationScale(page);
-      assert.deepEqual(pageErrors, []);
-      return;
-    }
-    if (process.argv.includes('--component-theme-only')) {
-      await require('./component-theme.cjs').checkComponentTheme(page);
-      assert.deepEqual(pageErrors, []);
-      return;
-    }
-    if (process.argv.includes('--native-elements-only')) {
-      await require('./native-elements.cjs').checkNativeElements(page);
-      assert.deepEqual(pageErrors, []);
-      return;
-    }
-    if (process.argv.includes('--control-logs-only')) {
-      await require('./control-logs.cjs').checkControlLogs(page);
-      assert.deepEqual(pageErrors, []);
-      return;
-    }
-    if (process.argv.includes('--control-usage-only')) {
-      await require('./control-usage.cjs').checkControlUsage(page);
-      assert.deepEqual(pageErrors, []);
-      return;
-    }
-    if (process.argv.includes('--control-layout-only')) {
-      await require('./control-layout.cjs').checkControlLayout(page);
-      assert.deepEqual(pageErrors, []);
-      console.log('Control center density measurements and layout checks completed.');
-      return;
-    }
-    if (process.argv.includes('--control-dnd-only')) {
-      await require('./control-dnd.cjs').checkControlDnD(page);
-      assert.deepEqual(pageErrors, []);
-      console.log(process.argv.includes('--dnd-reproduce')?'Control center native DnD reproduction measurements collected.':'Control center native pointer DnD and persistence checks passed.');
-      return;
-    }
-    if (process.argv.includes('--control-screens-only')) {
-      await require('./control-screens.cjs').checkControlScreens(page);
-      assert.deepEqual(pageErrors, []);
-      console.log('Control center kanban, card summary, rework, performer session navigation and handoff checks passed.');
-      return;
-    }
-    if (process.argv.includes('--maestro-only') || process.argv.includes('--request-view-only') || process.argv.includes('--request-format-only') || process.argv.includes('--worker-display-only')) {
-      await require('./maestro.cjs').checkMaestro(page);
-      assert.deepEqual(pageErrors, [], 'Maestro view caused a browser error');
-      console.log('Maestro selection, runtime projection, navigation, restoration and responsive checks passed.');
-      return;
-    }
-    if (process.argv.includes('--conductor-ui-only')) {
-      await require('./conductor-ui.cjs').checkConductorUI(page);
-      assert.deepEqual(pageErrors, [], 'conductor UI caused a browser error');
-      console.log('Conductor task threads, two questions, filters, target guard, projection replay and responsive checks passed.');
-      return;
-    }
-    if (process.argv.includes('--domain-request-only')) {
-      await require('./domain-resolver.cjs').checkDomainRequestRendering(page);
-      assert.deepEqual(pageErrors, [], 'Domain work requests caused a browser error');
-      console.log('Domain work requests: compact recorded goals, Markdown details, exact source links and responsive refresh passed.');
-      return;
-    }
-    if (process.argv.includes('--domain-palette-only')) {
-      await require('./domain-resolver.cjs').checkDomainPalette(page);
-      assert.deepEqual(pageErrors, []);
-      assert.deepEqual(errors, []);
-      console.log('Populated domain labels: distinct accents, preserved backgrounds, contrast, narrow layout and high contrast passed.');
-      return;
-    }
-    if (process.argv.includes('--domain-resolver-only')) {
+
+    if (process.argv.includes(inlineScenarios.domainResolver)) {
       const check = require('./domain-resolver.cjs');
       await check.checkDomainCenter(page);
       await check.checkResolverMenu(page);
@@ -214,68 +257,8 @@ async function main() {
       console.log('Domains-first control center (multi-domain history, narrow detail) and Resolver default/explicit menu passed.');
       return;
     }
-    if (process.argv.includes('--prompt-shortcuts-only')) {
-      await require('./prompt-shortcuts.cjs').checkPromptShortcuts(page);
-      assert.deepEqual(pageErrors, [], 'prompt shortcuts caused a browser error');
-      console.log('Prompt shortcut add/edit/delete, "/" search, insertion without sending, IME, Escape and narrow layout passed.');
-      return;
-    }
-    if (process.argv.includes('--composer-alignment-only')) {
-      await require('./composer-alignment.cjs').checkComposerAlignment(page);
-      assert.deepEqual(pageErrors, [], 'composer alignment caused a browser error');
-      console.log('Composer toolbar centres, shared text edges, right inset and narrow wrapping passed.');
-      return;
-    }
-    if (process.argv.includes('--control-appearance-only')) {
-      await require('./appearance.cjs').checkControlCenterAppearance(page);
-      assert.deepEqual(pageErrors, []);
-      assert.deepEqual(errors, []);
-      console.log('Control Center blue accents, preserved surfaces, narrow layout and high contrast passed.');
-      return;
-    }
-    if (process.argv.includes('--appearance-only')) {
-      await require('./appearance.cjs').checkAppearance(page);
-      assert.deepEqual(pageErrors, [], 'Appearance settings caused a browser error');
-      assert.deepEqual(errors, []);
-      console.log('Theme selection, host persistence acknowledgement, restore, rollback, high contrast and narrow settings passed.');
-      return;
-    }
-    if (process.argv.includes('--queue-edit-only')) {
-      await require('./queue-edit.cjs').checkQueueEdit(page);
-      assert.deepEqual(pageErrors, [], 'queue editing caused a browser error');
-      console.log('Queued message removal/edit, late removal, IME composition Enter and unseen-message count passed.');
-      return;
-    }
-    if (process.argv.includes('--performers-only')) {
-      await require('./performers.cjs').checkPerformers(page);
-      assert.deepEqual(pageErrors, [], 'performer view caused a browser error');
-      return;
-    }
-    if (process.argv.includes('--role-pools-only')) {
-      await require('./role-pools.cjs').checkRolePools(page);
-      assert.deepEqual(pageErrors, [], 'role pools caused a browser error');
-      return;
-    }
-    if (process.argv.includes('--conductor-queue-only')) {
-      await require('./conductor-queue.cjs').checkConductorQueue(page);
-      assert.deepEqual(pageErrors, [], 'conductor queue caused a browser error');
-      console.log('Conductor queue ingress, ambiguity, parallel conductors, cancel, synthesis and reconnect checks passed.');
-      return;
-    }
-    if (process.argv.includes('--queue-confirmation-only')) {
-      await checkQueueConfirmation(page);
-      assert.deepEqual(pageErrors, [], 'queue confirmation caused a browser error');
-      console.log('Queue confirmation, recovery, reload and duplicate protection checks passed.');
-      return;
-    }
 
-    if (process.argv.includes('--companion-position-only')) {
-      await require('./companion.cjs').checkCompanionOverlay(page);
-      assert.deepEqual(errors, []);
-      console.log('Companion viewport position own checks passed');
-      return;
-    }
-    if (process.argv.includes('--task-state-only')) {
+    if (process.argv.includes(inlineScenarios.taskState)) {
       await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ botVisible: false })));
       await page.reload();
       await require('./task-flow.cjs').checkTaskFlowStates(page);
@@ -283,18 +266,8 @@ async function main() {
       console.log('Task flow state own checks passed');
       return;
     }
-    if (process.argv.includes('--task-strip-removal-only')) {
-      await checkTaskStripRemoval(page);
-      assert.deepEqual(errors, []);
-      console.log('Main chat task strip removal checks passed');
-      return;
-    }
-    if (process.argv.includes('--task-animation-only')) {
-      await require('./task-animation.cjs').checkTaskAnimation(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--overlay-state-only')) {
+
+    if (process.argv.includes(inlineScenarios.overlayState)) {
       await require('./companion.cjs').checkCompanionOverlay(page);
       // Isolate workflow checks from position fixtures and keep their controls unobstructed.
       await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ botVisible: false })));
@@ -304,44 +277,14 @@ async function main() {
       console.log('Companion overlay and task flow state own checks passed');
       return;
     }
-    if (process.argv.includes('--companion-only') || process.argv.includes('--companion-care-only')) {
-      await require('./companion.cjs').checkCompanion(page, { careOnly: process.argv.includes('--companion-care-only') });
-      assert.deepEqual(errors, []);
-      console.log('Companion browser checks passed');
-      return;
-    }
-    if (process.argv.includes('--contracts-only')) {
-      await require('./contracts.cjs').checkContracts(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--worktree-only')) {
+
+    if (process.argv.includes(inlineScenarios.worktree)) {
       await require('./worktrees.cjs').checkWorktrees(page);
       assert.deepEqual(errors, []);
       return;
     }
-    if (process.argv.includes('--image-conversion-only')) {
-      await require('./image-conversion.cjs').checkImageConversion(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--notes-only')) {
-      await require('./notes.cjs').checkNotes(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--conversation-history-only')) {
-      await require('./conversation-history.cjs').checkConversationHistory(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--streaming-parity-only')) {
-      await require('./rich-markdown.cjs').checkStreamingParity(page);
-      assert.deepEqual(errors, []);
-      console.log('Streaming/completion/reload/history parity checks passed');
-      return;
-    }
-    if (process.argv.includes('--rich-markdown-only')) {
+
+    if (process.argv.includes(inlineScenarios.richMarkdown)) {
       await require('./rich-markdown.cjs').checkRichMarkdown(page);
       await require('./rich-markdown.cjs').checkSafeMarkup(page);
       await require('./rich-markdown.cjs').checkManagedEnvelope(page);
@@ -351,78 +294,8 @@ async function main() {
       console.log('Rich Markdown browser checks passed');
       return;
     }
-    if (process.argv.includes('--pending-queue-header-only')) {
-      await require('./composer-rendering.cjs').checkPendingQueueHeader(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--composer-status-line-only')) {
-      await require('./composer-rendering.cjs').checkComposerStatusLine(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--composer-rendering-only')) {
-      await require('./composer-rendering.cjs').checkComposerRendering(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--question-navigation-only')) {
-      await require('./question-navigation.cjs').checkQuestionNavigation(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--history-index-only')) {
-      await require('./history-index.cjs').checkHistoryIndex(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--history-controls-only')) {
-      await require('./history-controls.cjs').checkHistoryControls(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--rendering-feedback-only')) {
-      await require('./rendering-feedback.cjs').checkRenderingFeedback(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--ui-efficiency-only')) {
-      await require('./ui-efficiency.cjs').checkUiEfficiency(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--auto-scroll-only')) {
-      await checkAutoScroll(page);
-      assert.deepEqual(errors, []);
-      console.log('Auto-scroll own checks passed');
-      return;
-    }
-    if (process.argv.includes('--rendering-throughput-only')) {
-      await require('./rendering-throughput.cjs').checkRenderingThroughput(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--rendering-performance-only')) {
-      await require('./rendering-performance.cjs').checkRenderingPerformance(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--local-file-picker-only')) {
-      await require('./local-file-picker.cjs').checkLocalFilePicker(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--long-history-only')) {
-      await require('./long-history.cjs').checkLongHistory(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--input-performance-only')) {
-      await require('./input-performance.cjs').checkInputPerformance(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--resource-only')) {
+
+    if (process.argv.includes(inlineScenarios.resource)) {
       await page.evaluate(() => {
         for (let i = 0; i < 120; i++) window.postMessage({ type: 'chat.assistant', phase: 'final', text: 'Resource message ' + i }, '*');
       });
@@ -482,7 +355,7 @@ async function main() {
       console.log('Resource rendering and hidden lifecycle checks passed');
       return;
     }
-    if (process.argv.includes('--history-guidance-only')) {
+    if (process.argv.includes(inlineScenarios.historyGuidance)) {
       const { build } = require('esbuild');
       const compiled = await build({ entryPoints: [path.join(root, 'src/infrastructure/agent-factory/runtime/history-presentation.ts')], bundle: true, write: false, platform: 'node', format: 'esm' });
       const { historyPresentation } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
@@ -530,19 +403,8 @@ async function main() {
       console.log('Live, cached, restored and queued messages hide internal guidance; Human quotes, attachments and captured metadata survive.');
       return;
     }
-    if (process.argv.includes('--transcript-alignment-only')) {
-      await require('./transcript-alignment.cjs').checkTranscriptAlignment(page);
-      assert.deepEqual(errors, []);
-      console.log('Transcript text alignment, state indicators and expanded details passed.');
-      return;
-    }
-    if (process.argv.includes('--message-layout-only')) {
-      await checkMessageLayout(page);
-      assert.deepEqual(errors, []);
-      console.log('Long messages retain their height across narrow viewports with hidden internal guidance.');
-      return;
-    }
-    if (process.argv.includes('--markdown-image-only')) {
+
+    if (process.argv.includes(inlineScenarios.markdownImage)) {
       const href = '/workspace/preview.png';
       await page.evaluate(href => window.postMessage({ type: 'run.event', event: { type: 'assistant', id: 'local-image', phase: 'final', text: `![Preview](${href})` } }, '*'), href);
       // Replay through persisted timeline to exercise normal transcript restoration.
@@ -556,50 +418,15 @@ async function main() {
       console.log('Local Markdown image host resolution and browser rendering passed.');
       return;
     }
-    if (process.argv.includes('--status-availability-only')) {
+    if (process.argv.includes(inlineScenarios.statusAvailability)) {
       await checkStatusAvailability(page);
       await checkStatusCustomizationLayout(page);
       assert.deepEqual(errors, []);
       console.log('Status availability, saved preferences and settings layout passed.');
       return;
     }
-    if (process.argv.includes('--status-layout-only')) {
-      await checkStatusCustomizationLayout(page);
-      assert.deepEqual(errors, []);
-      console.log('Status settings and responsive usage layout passed.');
-      return;
-    }
-    if (process.argv.includes('--decision-approval-only')) {
-      await require('./decision-approval.cjs').checkDecisionApproval(page);
-      assert.deepEqual(errors, []);
-      console.log('Decision approval target and irreversible-operation guard passed.');
-      return;
-    }
-    if (process.argv.includes('--cancellation-notice-only')) {
-      await require('./cancellation-notice.cjs').checkCancellationNotice(page);
-      assert.deepEqual(errors, []);
-      console.log('Cancellation notice warning color and failure distinction passed.');
-      return;
-    }
-    if (process.argv.includes('--factory-bot-only')) {
-      await checkFactoryBot(page);
-      assert.deepEqual(errors, []);
-      console.log('Factory Bot states, completion, failure, reduced motion and layout checks passed.');
-      return;
-    }
-    if (process.argv.includes('--bot-talk-only')) {
-      await require('./bot-talk.cjs').checkBotTalk(page);
-      assert.deepEqual(errors, []);
-      console.log('Bot talk routing, draft preservation, reply safety and responsive bubble passed.');
-      return;
-    }
-    if (process.argv.includes('--bot-prompt-only')) {
-      await require('./bot-talk.cjs').checkBotPrompt(page);
-      assert.deepEqual(errors, []);
-      console.log('Bot prompt editing, save failure, reset and settings synchronization passed.');
-      return;
-    }
-    if (process.argv.includes('--document-attachments-only')) {
+
+    if (process.argv.includes(inlineScenarios.documentAttachments)) {
       const attachments = [
         { id: 'doc', kind: 'file', name: 'communication.md', uri: 'vscode-remote://ssh-remote+host/home/docs/communication.md' },
         { id: 'folder', kind: 'folder', name: 'references', uri: 'file:///tmp/references' }
@@ -615,13 +442,8 @@ async function main() {
       console.log('Document composer and sent-message attachment checks passed.');
       return;
     }
-    if (process.argv.includes('--message-submission-only')) {
-      await checkMessageSubmission(page);
-      assert.deepEqual(errors, []);
-      console.log('Submission metadata and guidance rendering checks passed.');
-      return;
-    }
-    if (process.argv.includes('--question-copy-only')) {
+
+    if (process.argv.includes(inlineScenarios.questionCopy)) {
       const text = '  질문 원문\n두 번째 줄 <tag> & **내용**  ';
       await page.evaluate(text => window.postMessage({ type: 'chat.started', id: 'copy-question', text, attachments: [], submission: { taskMode: 'work', businessMode: 'normal', goal: false, guidance: 'INTERNAL GUIDANCE' } }, '*'), text);
       const button = page.locator('.message-user[data-id="copy-question"] .message-copy');
@@ -634,7 +456,7 @@ async function main() {
       assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text });
       assert.deepEqual(errors, []);
       await page.locator('#question-button').click();
-      const artifact = path.join(root, '../docs/artifact/evidence/question-menu'); fs.mkdirSync(artifact, { recursive: true });
+      const artifact = artifactDirectory('question-menu'); fs.mkdirSync(artifact, { recursive: true });
       for (const width of [795, 494, 320]) {
         await page.setViewportSize({ width, height: 600 });
         await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -661,100 +483,24 @@ async function main() {
       console.log('Question copy checks passed');
       return;
     }
-    if (process.argv.includes('--revision-limit-only')) {
-      await require('./revision-limit.cjs').checkRevisionLimit(page);
-      assert.deepEqual(errors, []);
-      console.log('Revision-limit decision view and task card order checks passed');
-      return;
-    }
-    if (process.argv.includes('--task-status-only')) {
-      await require('./task-flow.cjs').checkTaskStatusBadges(page);
-      assert.deepEqual(errors, []);
-      console.log('Task status badge own checks passed');
-      return;
-    }
-    if (process.argv.includes('--task-activity-only') || process.argv.includes('--task-row-only') || process.argv.includes('--task-duration-only')) {
-      await require('./task-flow.cjs').checkTaskRows(page, { durationOnly: process.argv.includes('--task-duration-only'), activityOnly: process.argv.includes('--task-activity-only') });
-      assert.deepEqual(errors, []);
-      console.log('Task row identity, full width and independent controls checks passed');
-      return;
-    }
-    if (process.argv.includes('--task-dismiss-only')) {
-      await checkTaskDismiss(page);
-      assert.deepEqual(errors, []);
-      console.log('Task dismissal browser checks passed');
-      return;
-    }
-    if (process.argv.includes('--task-stop-only')) {
-      await checkTaskStop(page);
-      assert.deepEqual(errors, []);
-      console.log('Per-task stop controls, exact bindings, failures and state checks passed');
-      return;
-    }
-    if (process.argv.includes('--work-decision-only')) {
-      await require('./task-flow.cjs').checkWorkDecisionPlacement(page);
-      assert.deepEqual(errors, []);
-      console.log('Worker questions remain outside task cards across updates and restoration');
-      return;
-    }
-    if (process.argv.includes('--task-flow-only') || process.argv.includes('--task-panel-only')) {
-      const panelOnly = process.argv.includes('--task-panel-only');
+
+    if (process.argv.includes(inlineScenarios.taskFlow) || process.argv.includes(inlineScenarios.taskPanel)) {
+      const panelOnly = process.argv.includes(inlineScenarios.taskPanel);
       await checkTaskFlow(page, { panelOnly });
       assert.deepEqual(errors, []);
       console.log(panelOnly ? 'Task panel rendering checks passed' : 'Task flow rendering checks passed');
       return;
     }
-    if (process.argv.includes('--document-submissions-only')) {
-      await require('./one-shot-composer.cjs').checkDocumentSubmissions(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--one-shot-composer-only')) {
-      await checkOneShotComposer(page);
-      assert.deepEqual(errors, []);
-      console.log('One-shot Goal and workflow composer checks passed.');
-      return;
-    }
-    if (process.argv.includes('--astra-stars-only')) {
-      await checkAstraStars(page);
-      assert.deepEqual(errors, []);
-      console.log('Astra starfield: visible for Astra, twinkle, typing dim, reduced motion, forced colours, other model and responsive layout passed.');
-      return;
-    }
-    if (process.argv.includes('--work-units-only')) {
-      await require('./work-units.cjs').checkWorkUnits(page);
-      assert.deepEqual(errors, []); console.log('Work Unit browser checks passed'); return;
-    }
-    if (process.argv.includes('--interview-choices-only')) {
-      await require('./interview-choices.cjs').checkInterviewChoices(page);
-      assert.deepEqual(errors, []);
-      console.log('Interview choices: designation, keyboard submission, draft preservation and duplicate prevention passed.');
-      return;
-    }
-    if (process.argv.includes('--localization-only')) {
+
+    if (process.argv.includes(inlineScenarios.localization)) {
       await checkLocalization(page);
       await checkGalleryLocalization(page);
       assert.deepEqual(errors, []);
       console.log('Localization, restoration and source preservation checks passed.');
       return;
     }
-    if (process.argv.includes('--agent-settings-consistency-only')) {
-      await require('./agent-presets.cjs').checkAgentSettingsConsistency(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--agent-presets-only')) {
-      await require('./agent-presets.cjs').checkAgentPresets(page);
-      assert.deepEqual(errors, []);
-      return;
-    }
-    if (process.argv.includes('--scrollbars-only')) {
-      await require('./scrollbars.cjs').checkScrollbars(page);
-      assert.deepEqual(errors, []);
-      console.log('Auxiliary scrollbar visibility, wheel, keyboard and timeline checks passed.');
-      return;
-    }
-    if (process.argv.includes('--completion-right-only')) {
+
+    if (process.argv.includes(inlineScenarios.completionRight)) {
       const emit = async data => {
         await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -765,7 +511,7 @@ async function main() {
       await emit({ type: 'agents.list', agents: [{ agentId: 'work-card', role: 'work', status: 'completed', runId: 'run-card' }] });
       const card = page.locator('[data-id="completion-right"] .managed-agent-card');
       await card.waitFor();
-      const artifactDir = process.env.AF_RENDERING_ARTIFACT_DIR || path.join(root, '../docs/artifact/evidence/completion-right');
+      const artifactDir = artifactDirectory('completion-right', process.env.AF_RENDERING_ARTIFACT_DIR);
       fs.mkdirSync(artifactDir, { recursive: true });
       for (const width of [820, 320]) {
         await page.setViewportSize({ width, height: 900 });
@@ -791,31 +537,8 @@ async function main() {
       console.log('Completion badge right alignment, narrow layout, open chat and details passed.');
       return;
     }
-    if (process.argv.includes('--settings-tab-order-only')) {
-      await require('./settings-tab-order.cjs').checkSettingsTabOrder(page);
-      assert.deepEqual(errors, []);
-      console.log('Settings tab drag, keyboard, cancellation and restoration checks passed.');
-      return;
-    }
-    if (process.argv.includes('--settings-fit-only')) {
-      await require('./settings-fit.cjs').checkSettingsFit(page);
-      assert.deepEqual(errors, []);
-      console.log('Settings panel layout checks passed.');
-      return;
-    }
-    if (process.argv.includes('--general-preferences-only')) {
-      await require('./general-preferences.cjs').checkGeneralPreferences(page);
-      assert.deepEqual(errors, []);
-      console.log('General preferences, notifications controls, restoration and responsive layout passed.');
-      return;
-    }
-    if (process.argv.includes('--general-settings-only')) {
-      await checkGeneralSettings(page);
-      assert.deepEqual(errors, []);
-      console.log('General settings permissions, language switching/restoration, source preservation and layout passed.');
-      return;
-    }
-    if (process.argv.includes('--shortcuts-only')) {
+
+    if (process.argv.includes(inlineScenarios.shortcuts)) {
       await page.evaluate(() => window.postMessage({ type: 'host.initialize', panelId: 'shortcuts', role: 'main', runtimeAvailable: true, capabilities: { submit: { model: true }, send: { model: true } } }, '*'));
       await page.evaluate(() => new Promise(requestAnimationFrame));
       await page.locator('#status-settings-button').click();
@@ -929,7 +652,7 @@ async function main() {
       assert.equal(await page.locator('#shortcut-newLine').getAttribute('data-binding'), 'Shift+Enter');
       assert.deepEqual(errors, []);
       const controlHeights = await page.evaluate(() => ['status-reset', 'shortcuts-reset', 'bot-prompt-save', 'bot-prompt-reset', 'ui-language', 'bot-character'].map(id => [id, getComputedStyle(document.getElementById(id)).height]));
-      assert.ok(controlHeights.every(([, height]) => height === '34px'), JSON.stringify(controlHeights));
+      assert.ok(controlHeights.every(([, height]) => height === '28px'), JSON.stringify(controlHeights));
       const rowHeights = await page.locator('.settings-shortcuts > div').evaluateAll(rows => rows.filter(row => !row.hidden).map(row => row.getBoundingClientRect().height));
       assert.ok(rowHeights.every(height => Math.abs(height - 54) < 1), JSON.stringify(rowHeights));
       const panelHeights = [];
@@ -953,7 +676,7 @@ async function main() {
       console.log('Shortcut behavior and themed layout at 560px/320px passed.');
       return;
     }
-    if (process.argv.includes('--model-lock-only')) {
+    if (process.argv.includes(inlineScenarios.modelLock)) {
       const emit = async message => { await page.evaluate(value => window.postMessage(value, '*'), message); await page.evaluate(() => new Promise(requestAnimationFrame)); };
       const caps = { model: true, reasoning: true };
       await emit({ type: 'host.initialize', panelId: 'lock', agentId: 'main-lock', role: 'main', resetConversation: true, conversationId: 'conversation-lock', runtimeAvailable: true, model: 'gpt-one', capabilities: { submit: caps, send: { ...caps, sessionProvider: 'codex' } } });
@@ -998,37 +721,8 @@ async function main() {
       console.log('Same-provider model changes, cross-provider lock, reset and dispatch passed.');
       return;
     }
-    if (process.argv.includes('--fast-settings-only')) {
-      await checkFastSetting(page);
-      assert.deepEqual(errors, []);
-      console.log('Fast agent settings browser checks passed.');
-      return;
-    }
-    if (process.argv.includes('--agent-models-only')) {
-      await checkAgentModels(page);
-      assert.deepEqual(errors, []);
-      console.log('Combined agent model settings checks passed.');
-      return;
-    }
-    if (process.argv.includes('--semantic-settings-only')) {
-      await require('./agent-models.cjs').checkSemanticSettings(page);
-      assert.deepEqual(errors, []);
-      console.log('Semantic role settings browser checks passed.');
-      return;
-    }
-    if (process.argv.includes('--reasoning-slider-only')) {
-      await checkReasoningSlider(page);
-      assert.deepEqual(errors, []);
-      console.log('Reasoning slider browser checks passed.');
-      return;
-    }
-    if (process.argv.includes('--factory-rendering-only')) {
-      await checkFactoryRendering(page);
-      assert.deepEqual(errors, []);
-      console.log('Factory script and Skill rendering checks passed.');
-      return;
-    }
-    if (process.argv.includes('--compaction-only')) {
+
+    if (process.argv.includes(inlineScenarios.compaction)) {
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       for (const [phase, title, text] of [
         ['started', 'Context compaction', 'Compacting context'],
@@ -1063,19 +757,14 @@ async function main() {
       console.log('Compact context status, animation, completion and reduced motion checks passed.');
       return;
     }
-    if (process.argv.includes('--activity-rows-only')) {
+    if (process.argv.includes(inlineScenarios.activityRows)) {
       await page.waitForSelector('[data-id="multi-diff"] .act-row');
       await checkActivityRows(page);
       assert.deepEqual(errors, []);
       console.log('Activity tracking rows, targets, failure, progress, thinking, tooltip and keyboard checks passed.');
       return;
     }
-    if (process.argv.includes('--image-composer-only')) {
-      await checkImageComposer(page);
-      assert.deepEqual(errors, []);
-      console.log('Image composer focus, caret, icons, and attachment lifecycle checks passed.');
-      return;
-    }
+
     // Raw commands, output and diffs fold behind tracking rows; these checks inspect them opened.
     const openRows = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => {
       document.querySelectorAll('#timeline .act-row[aria-expanded="false"]').forEach(row => row.click());
@@ -1113,12 +802,12 @@ async function main() {
     await checksumCard.locator('.bash-command-toggle').click();
     assert.equal(await checksumCard.locator('.bash-command-toggle').getAttribute('aria-expanded'), 'true');
     assert.match(await checksumCard.locator('.terminal-output-preview').textContent(), /path-errors\.md/);
-    if (process.argv.includes('--terminal-commands-only')) {
+    if (process.argv.includes(inlineScenarios.terminalCommands)) {
       await checkAutoScroll(page);
       assert.deepEqual(errors, []);
-      console.log('Terminal command cards, long paths, disclosures, and scroll checks passed.');
       return;
     }
+
     assert.equal(await shortCommand.locator('.bash-command-toggle').isHidden(), true);
     assert.equal(await command.locator('.bash-command-toggle').isVisible(), true);
     await command.locator('.bash-command-toggle').click();
@@ -1299,14 +988,14 @@ async function main() {
     await emit({ type: 'agents.list', agents: [{ agentId: 'work-card', role: 'work', status: 'completed', runId: 'run-card' }, { agentId: 'verification-card', role: 'verification', status: 'running', runId: 'verify-run' }] });
     assert.equal(await page.locator('[data-id="managed-verify"] strong').textContent(), 'Verification agent');
     await managedCard.scrollIntoViewIfNeeded();
-    const managedArtifactDir = process.env.AF_RENDERING_ARTIFACT_DIR || path.join(root, '../docs/artifact/evidence/managed-agents');
+    const managedArtifactDir = artifactDirectory('managed-agents', process.env.AF_RENDERING_ARTIFACT_DIR);
     fs.mkdirSync(managedArtifactDir, { recursive: true });
     const cardBox = await managedCard.boundingBox();
     const verifyBox = await page.locator('[data-id="managed-verify"] .managed-agent-card').boundingBox();
     await page.screenshot({ path: path.join(managedArtifactDir, 'cards.png'), clip: { x: cardBox.x, y: cardBox.y, width: cardBox.width, height: verifyBox.y + verifyBox.height - cardBox.y } });
     await emit({ type: 'run.activity', id: 'managed-pending', category: 'command', phase: 'started', text: managedSubmit });
     assert.equal(await page.locator('[data-id="managed-pending"] .managed-agent-status').textContent(), 'Status unknown');
-    if (process.argv.includes('--managed-agents-only')) {
+    if (process.argv.includes(inlineScenarios.managedAgents)) {
       await checkAutoScroll(page);
     await checkImageComposer(page);
     assert.deepEqual(errors, []);
@@ -1424,7 +1113,7 @@ async function main() {
     assert.ok(luminance(gradientColors[1]) > luminance(statusStyle.labelColor));
     assert.ok(gradientColors.every(color => contrast(color) >= 4.5));
     assert.ok(contrast(statusStyle.metaColor) >= 4.5);
-    const artifactDir = process.env.AF_RENDERING_ARTIFACT_DIR || path.join(root, '../docs/artifact/evidence/cli-comparison');
+    const artifactDir = artifactDirectory('cli-comparison', process.env.AF_RENDERING_ARTIFACT_DIR);
     fs.mkdirSync(artifactDir, { recursive: true });
     const positions = [];
     for (const time of [0, 600, 1200, 1800]) {
@@ -1543,9 +1232,33 @@ async function main() {
     await checkImageComposer(page);
     assert.deepEqual(errors, []);
     console.log('Strict CSP, aliases, ANSI, themes/contrast, streaming fences, fallback, live disclosures/focus, and multi-file diff rendering passed.');
+  } catch (error) {
+    failure = error;
+    evidence.record('scenario.error', { message: error.message, stack: error.stack });
+    throw error;
   } finally {
-    if (browser) await browser.close();
-    await new Promise(resolve => server.close(resolve));
+    try {
+      const captures = capture ? await capture() : [];
+      evidence.record('scenario.finished', { scenario: selected[0], assertionOutcome: failure ? 'failed' : 'passed', captures });
+    } catch (error) {
+      evidence.record('capture.failed', { message: error.message, stack: error.stack });
+      failure ||= error;
+      console.error('Capture evidence unavailable:', error.message);
+      process.exitCode = 1;
+    } finally {
+      const cleanup = await Promise.allSettled([
+        browser?.close(), new Promise(resolve => server.close(resolve))
+      ]);
+      for (const result of cleanup) {
+        if (result.status !== 'rejected') continue;
+        failure ||= result.reason;
+        evidence.record('cleanup.failed', { message: result.reason.message });
+        console.error('Browser cleanup failed:', result.reason.message);
+        process.exitCode = 1;
+      }
+      evidence.finish(failure ? 'fixture-check-failed' : 'fixture-check-passed');
+      console.log('Fixture check evidence saved; functional E2E unverified and visual review required.');
+    }
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

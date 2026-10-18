@@ -1,9 +1,10 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
 async function checkScrollbars(page) {
-  const artifactDir = path.resolve(__dirname, '../../../docs/artifact/evidence/hidden-scrollbars');
+  const artifactDir = artifactDirectory('hidden-scrollbars');
   fs.mkdirSync(artifactDir, { recursive: true });
   const hiddenScrollbar = async locator => {
     const style = await locator.evaluate(node => ({

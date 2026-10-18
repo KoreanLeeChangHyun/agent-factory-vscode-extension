@@ -1,3 +1,4 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,7 +25,7 @@ async function checkSettingsFit(page) {
     reportedAt: now, weeklyUsedPercent: 61 - index * 10, weeklyResetsAt: (now + 86400000) / 1000,
     ...(index ? { fiveHourUsedPercent: 10, fiveHourResetsAt: (now + 3600000) / 1000 } : {})
   }])) });
-  const artifactDir = process.env.AF_RENDERING_ARTIFACT_DIR || path.resolve(__dirname, '../../../docs/artifact/evidence/settings-fit');
+  const artifactDir = artifactDirectory('settings-fit', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   const measurements = [];
   for (const size of [{ width: 622, height: 680 }, { width: 572, height: 550 }, { width: 465, height: 556 }, { width: 721, height: 402 }, { width: 320, height: 640 }]) {
