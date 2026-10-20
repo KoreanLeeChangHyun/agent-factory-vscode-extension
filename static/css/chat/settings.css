@@ -34,12 +34,12 @@
 
 /* One shared popover keeps all delegated model overrides visible together. */
 .agent-settings-control { position: static; }
-.agent-model-menu { position: absolute; box-sizing: border-box; left: 0; top: auto; bottom: calc(100% + 6px); width: min(560px, calc(100vw - 24px)); min-width: 0; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 14px; border-radius: 12px; gap: 0; align-content: start; }
-.agent-settings-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.agent-model-menu { position: fixed; display: flex; flex-direction: column; box-sizing: border-box; left: 12px; top: auto; bottom: 22px; width: min(560px, calc(100vw - 24px)); min-width: 0; max-width: calc(100vw - 24px); overflow-y: auto; padding: 14px; border-radius: 12px; gap: 0; align-content: start; }
+.agent-settings-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .agent-settings-heading > strong { font-size: 14px; font-weight: 600; }
 .agent-settings-close { display: grid; place-items: center; width: 26px; height: 26px; padding: 4px; }
 .agent-settings-close-icon {width: var(--af-icon-size);height: var(--af-icon-size); }
-.agent-settings-columns, .agent-model-row { display: grid; grid-template-columns: 112px minmax(0, 1.35fr) minmax(84px, 1fr) 82px; align-items: center; gap: 8px; }
+.agent-settings-columns, .agent-model-row { display: grid; grid-template-columns: 124px minmax(0, 1.35fr) minmax(84px, 1fr) 82px; align-items: center; gap: 8px; }
 .agent-settings-columns { padding-bottom: 5px; font-size: 11px; color: var(--af-muted); }
 .agent-settings-columns > :last-child { justify-self: center; white-space: nowrap; }
 .agent-model-row { box-sizing: border-box; min-height: 64px; padding: 5px 0; min-width: 0; font-size: 12px; }
@@ -64,8 +64,22 @@
 
 .provider-row { display: grid; gap: 6px; padding: 9px 10px; margin-bottom: 6px; }
 .provider-version-controls { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; gap: 6px; margin-top: 6px; }
-.provider-factory-version-controls { grid-template-columns: auto minmax(0, 1fr); align-items: center; margin: 0 0 8px; }
-.provider-factory-title { font-size: 12px; color: var(--af-muted); white-space: nowrap; }
+.provider-factory-title { white-space: nowrap; }
+/* Agent Factory's own software and libraries sit under its plugin version in its card, one line per kind. */
+.provider-dependencies { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 2px 8px; margin-top: 2px; font-size: 11px; }
+.provider-dependencies-title { color: var(--af-muted); white-space: nowrap; }
+.provider-dependency-list { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
+.status-settings .provider-settings .provider-dependency,
+.status-settings .provider-settings .provider-dependency-action { min-height: 18px; height: auto; padding: 0; border: 0; background: transparent; color: inherit; font-size: 11px; line-height: 18px; white-space: nowrap; }
+.status-settings .provider-settings .provider-dependency-action { color: var(--vscode-textLink-foreground); }
+.status-settings .provider-settings .provider-dependency:hover { text-decoration: underline; }
+.provider-dependency-editor { grid-column: 1 / -1; }
+.provider-dependency-editor { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; padding-top: 2px; }
+.provider-dependency-editor > select { flex: 1 1 85px; min-width: 0; }
+.provider-dependency-editor > .provider-path-edit { flex: 4 1 240px; min-width: 0; }
+.provider-dependency-editor > .provider-error { flex: 1 0 100%; }
+.status-settings .provider-settings .provider-dependency[data-state="missing"] { color: var(--vscode-errorForeground); }
+.status-settings .provider-settings .provider-dependency[data-state="optional-missing"] { color: var(--af-muted); }
 .provider-version-controls select:focus-visible {--af-focus-offset: -1px; }
 .provider-missing { margin-top: 8px; }
 .provider-missing summary { width: fit-content; padding: 5px 2px; color: var(--vscode-textLink-foreground, var(--af-foreground)); cursor: pointer; }
@@ -100,8 +114,8 @@
 .agent-permissions-heading span { font-size: 11px; color: var(--af-muted); }
 .agent-permissions-row p { margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--af-muted); }
 @media (max-width: 560px) {
-  /* A full-screen menu scrolls instead of squeezing its six agent rows. */
-  .agent-model-menu { position: fixed; inset: 12px; width: auto; max-width: none; max-height: none; grid-auto-rows: max-content; }
+  /* Narrow menus retain the shared window height and scroll overflowing rows. */
+  .agent-model-menu { right: 12px; width: auto; max-width: none; grid-auto-rows: max-content; }
   .agent-settings-heading { margin-bottom: 4px; }
 }
 
@@ -160,31 +174,45 @@
 
 /* Chat settings categories share the existing status customization surface. */
 .settings-tabs { display: flex; flex-shrink: 0; gap: 4px; margin: 8px 0; border-bottom: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
-.settings-tabs [draggable="true"] { cursor: grab; }
+.settings-tabs [draggable="true"] { position: relative; cursor: grab; }
 .settings-tabs .settings-tab-dragging { opacity: .55; cursor: grabbing; }
-.settings-tabs .settings-tab-drop-before { box-shadow: inset 2px 0 var(--vscode-focusBorder, var(--af-color-accent)); }
-.settings-tabs .settings-tab-drop-after { box-shadow: inset -2px 0 var(--vscode-focusBorder, var(--af-color-accent)); }
+.settings-tabs :is(.settings-tab-drop-before, .settings-tab-drop-after)::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 2px;
+  background: var(--vscode-focusBorder, var(--af-color-accent)); pointer-events: none;
+}
+.settings-tabs .settings-tab-drop-before::after { left: -3px; }
+.settings-tabs .settings-tab-drop-after::after { right: -3px; }
+@media (forced-colors: active) {
+  .settings-tabs :is(.settings-tab-drop-before, .settings-tab-drop-after)::after { background: Highlight; }
+}
 .settings-panel { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 
-/* Keep the shared window height; distribute spare space inside each editor.
-   Content minimums still overflow into the panel's scroll area on short screens. */
-#global-agent-settings { display: flex; flex-direction: column; min-height: 100%; }
+/* The window is at least a shared height and grows with its tab; spare space is distributed inside each editor.
+   Content minimums overflow into the panel's scroll area only when the viewport itself is too short. */
+#settings-panel-agents:not([hidden]), #settings-panel-providers:not([hidden]), #settings-panel-usage:not([hidden]) { display: flex; flex-direction: column; }
+#global-agent-settings { display: flex; flex-direction: column; flex: 1 0 auto; }
 #global-agent-settings .agent-settings-heading,
 #global-agent-settings .agent-settings-columns { flex-shrink: 0; }
-#global-agent-settings .agent-model-row { flex: 1 0 auto; }
-#settings-panel-providers #provider-settings { min-height: 100%; display: flex; }
+:is(#global-agent-settings, #model-menu) .agent-model-row { flex: 1 0 auto; }
+#settings-panel-providers #provider-settings { flex: 1 0 auto; display: flex; }
 #settings-panel-providers .provider-settings { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #settings-panel-providers .provider-row { flex: 1 0 auto; align-content: center; }
-#settings-panel-usage #account-usage { box-sizing: border-box; min-height: 100%; align-items: stretch; }
+#settings-panel-providers .provider-factory-row { flex: 0 0 auto; }
+#settings-panel-usage #account-usage { box-sizing: border-box; flex: 1 0 auto; align-items: stretch; }
 #settings-panel-usage .usage-group { display: flex; flex-direction: column; justify-content: center; }
+/* A short viewport caps the window height, so the usage cards tighten instead of scrolling by a few pixels. */
+@media (max-height: 600px) {
+  #settings-panel-usage #account-usage { gap: 4px; }
+  #settings-panel-usage .usage-group { padding-block: 4px; }
+}
 
 /* Fit the compact settings tabs by arranging content, retaining scrolling as an
    accessibility fallback for unusually small windows or enlarged text. */
 #settings-panel-general :is(.agent-permissions-row, .general-language) { margin-block: 8px; }
 #settings-panel-providers .provider-row { padding: 6px 8px; gap: 3px; margin-bottom: 5px; }
 #settings-panel-providers .provider-version-controls { margin-top: 2px; gap: 4px; }
+#settings-panel-providers .provider-factory-row :is(.provider-version-controls, .provider-dependencies) { margin-top: 0; }
 /* The provider grid gap already separates the version bar from the cards. */
-#settings-panel-providers .provider-factory-version-controls { margin-top: 0; margin-bottom: 0; }
 #settings-panel-providers .provider-path-edit { gap: 4px; }
 #settings-panel-bot:not([hidden]) { gap: 6px; }
 
@@ -248,6 +276,10 @@
 #general-permissions .agent-permissions-heading { display: block; grid-column: 1; grid-row: 1; margin: 0; }
 #general-permissions .agent-permissions-row > select, .general-language > select { grid-column: 2 / -1; grid-row: 1; }
 #general-permissions .agent-permissions-row p { grid-column: 1 / -1; margin: 0; font-size: 11px; }
+#general-permissions .docs-audit-controls { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }
+.docs-audit-controls label { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 140px; }
+.docs-audit-controls input, .docs-audit-controls select { min-width: 0; flex: 1; width: 100%; }
+.docs-audit-controls span { white-space: nowrap; }
 #general-permissions .conversation-settings-row > div { min-width: 0; }
 #general-permissions .conversation-settings-row p { margin-top: 4px; }
 
@@ -299,7 +331,7 @@
 
 #settings-panel-bot .settings-option { margin: 0; gap: 6px; }
 #settings-panel-bot .status-settings-hint { margin: 0; line-height: 1.45; }
-#settings-panel-bot .status-settings-hint:empty { display: none; }
+#settings-panel-bot .status-settings-hint:empty, #shortcuts-status:empty { display: none; }
 #settings-panel-bot #bot-prompt { flex: 1 1 120px; min-height: 90px; resize: none; }
 
 @supports (appearance: base-select) {
@@ -343,9 +375,9 @@
 .agent-role-group { display: flex; align-items: baseline; gap: 6px; padding: 8px 0 2px; color: var(--af-foreground); font-size: 12px; font-weight: 600; }
 .agent-role-group > .agent-role-icon { align-self: center; }
 .agent-role-group-note { min-width: 0; overflow: hidden; color: var(--af-muted); font-size: 11px; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
-#global-agent-settings .agent-role-section { display: flex; flex-direction: column; flex: 3 0 auto; }
-#global-agent-settings .agent-role-section[data-group="performer"] { flex-grow: 6; }
-#global-agent-settings .agent-role-group { flex-shrink: 0; }
+:is(#global-agent-settings, #model-menu) .agent-role-section { display: flex; flex-direction: column; flex: 3 0 auto; }
+:is(#global-agent-settings, #model-menu) .agent-role-section[data-group="performer"] { flex-grow: 6; }
+:is(#global-agent-settings, #model-menu) .agent-role-group { flex-shrink: 0; }
 @media (forced-colors: active) { .agent-role-section { border: 1px solid CanvasText; } }
 .agent-preset-controls :is(input,button) { height: 34px; box-sizing: border-box; border-radius: 6px; }
 
@@ -354,7 +386,6 @@
 .agent-preset-controls { margin-top: 8px; gap: 6px 8px; }
 
 @media (max-height: 620px) {
-  .agent-model-menu { max-height: calc(100dvh - 100px); }
   .agent-model-menu .agent-settings-heading { margin-bottom: 8px; }
   #agent-preset-content > p { margin-top: 6px; }
 }
@@ -477,20 +508,22 @@
   .aligned-settings .agent-fast-control > .agent-model-caption { display: none; }
 }
 
-/* Only the full settings editor is compressed; chat's model popover is separate. */
-#global-agent-settings .agent-model-row { min-height: 24px; padding-block: 0; gap: 2px 6px; }
-#global-agent-settings .agent-model-row > :is(label, .agent-fast-control) { display: flex; align-items: center; gap: 3px; }
-#global-agent-settings .agent-model-caption { display: none; }
-#global-agent-settings .agent-reasoning-value { flex: 0 0 30px; font-size: 10px; }
-#global-agent-settings .agent-reasoning-slider { flex: 1; min-width: 0; }
-#global-agent-settings .model-picker-button { height: 24px; }
-#global-agent-settings .agent-reasoning-slider { height: 24px; }
-#global-agent-settings .agent-reasoning-slider progress { height: 18px; }
-#global-agent-settings .agent-reasoning-control input[type="range"] { height: 24px; }
-#global-agent-settings .agent-reasoning-control input::-webkit-slider-runnable-track { height: 18px; }
-#global-agent-settings .agent-reasoning-control input::-webkit-slider-thumb { width: 24px; height: 24px; }
-#global-agent-settings .agent-fast-toggle { min-height: 24px; }
-#global-agent-settings .agent-fast-placeholder { min-height: 24px; }
+/* The settings editor and chat's model popover share one compact row: reasoning value beside a short slider. */
+:is(#global-agent-settings, #model-menu) .agent-model-row { min-height: 24px; padding-block: 0; gap: 2px 6px; }
+:is(#global-agent-settings, #model-menu) .agent-model-row > :is(label, .agent-fast-control) { display: flex; align-items: center; gap: 3px; }
+:is(#global-agent-settings, #model-menu) .agent-model-caption { display: none; }
+/* One line for every effort label, "매우 높음" included, in one width on every row: the row height and the slider's
+   start stay the same whatever the effort (Human report 2026-10-21, message 964b3a83). */
+:is(#global-agent-settings, #model-menu) .agent-reasoning-value { flex: 0 0 4.6em; overflow: hidden; font-size: 10px; white-space: nowrap; text-overflow: ellipsis; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-slider { flex: 1; min-width: 0; }
+:is(#global-agent-settings, #model-menu) .model-picker-button { height: 24px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-slider { height: 24px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-slider progress { height: 18px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-control input[type="range"] { height: 24px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-control input::-webkit-slider-runnable-track { height: 18px; }
+:is(#global-agent-settings, #model-menu) .agent-reasoning-control input::-webkit-slider-thumb { width: 24px; height: 24px; }
+:is(#global-agent-settings, #model-menu) .agent-fast-toggle { min-height: 24px; }
+:is(#global-agent-settings, #model-menu) .agent-fast-placeholder { min-height: 24px; }
 @container (max-width: 410px) {
   /* The fixed-height set editor keeps the two panels but drops their titles in narrow windows. */
   #global-agent-settings .agent-role-section { position: relative; padding-top: 4px; }
@@ -511,10 +544,12 @@
   #global-agent-settings .model-picker-button { height: 24px; }
   #global-agent-settings .agent-reasoning-slider { height: 24px; }
   #global-agent-settings .agent-fast-placeholder { min-height: 24px; }
-  /* The plugin row keeps its height; provider cards share the rest of the short window. */
-  #settings-panel-providers .provider-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; grid-auto-rows: 1fr; gap: 4px; align-items: stretch; }
-  #settings-panel-providers .provider-factory-version-controls,
+  /* Provider cards and the Agent Factory card share the short window two by two. */
+  #settings-panel-providers .provider-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 4px; align-items: stretch; }
   #settings-panel-providers .provider-missing { grid-column: 1 / -1; }
+  /* The Agent Factory card follows the provider cards and takes the cell a third provider leaves free. */
+  #settings-panel-providers .provider-factory-row { order: 1; align-self: start; }
+  #settings-panel-providers .provider-missing { order: 2; }
   #settings-panel-providers .provider-row { min-width: 0; margin: 0; }
   #settings-panel-providers .provider-row-head { flex-wrap: wrap; gap: 0 6px; }
   #settings-panel-providers .provider-settings button { padding-inline: 5px; }
@@ -550,3 +585,44 @@
 .domain-setting-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .domain-setting input { width: 100%; box-sizing: border-box; }
 .domain-setting .provider-error { grid-column: 1 / -1; }
+
+/* Status bar and Keyboard tabs list many items. They take compact rows everywhere and, when the viewport is wide enough,
+   a wider window with two columns, so their content needs about half the height instead of scrolling. */
+#settings-panel-status .status-catalog-row { padding-block: 0; min-height: 24px; grid-template-columns: fit-content(70%) minmax(0, 1fr); }
+#settings-panel-status .status-catalog-row[data-selected="true"] { grid-template-columns: fit-content(60%) minmax(0, 1fr) auto; }
+#settings-panel-status .status-catalog-heading { margin-block: 6px 2px; }
+#settings-panel-status .status-settings-footer { margin-top: 4px; padding-top: 4px; }
+/* The fixed window holds the whole status catalog and its footer; the scope picker gives up its outer margin for it. */
+#settings-panel-status .status-scope-picker { margin-block: 2px; }
+#settings-panel-keyboard .status-settings-hint { margin-block: 4px; }
+#shortcut-bindings .settings-shortcuts > div { min-height: 36px; padding-block: 2px; }
+.shortcut-group { margin-block: 6px 2px; }
+@media (min-width: 440px) {
+  #status-catalog { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; align-content: start; }
+  #status-catalog > :not(.status-catalog-row) { grid-column: 1 / -1; }
+}
+@media (max-height: 700px) {
+  .settings-tabs { margin-block: 4px; }
+  .status-settings { padding-block: 4px; }
+  #settings-panel-status .status-scope-picker { margin-block: 2px; }
+}
+#shortcut-bindings .settings-shortcuts > div { min-height: 28px; padding-block: 0; }
+.shortcut-group > h3 { padding-bottom: 2px; }
+
+/* Registered model candidates of a delegated role (Human request 2026-10-19, message a21da853): under the role row in
+   the same columns, with add, remove and choice controls in the shared settings style. */
+.agent-candidate-name { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding-left: 20px; color: var(--af-muted); font-weight: 400; }
+.agent-candidate-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-model-candidate { min-height: 52px; }
+.agent-candidate-unavailable { flex: 1 0 100%; padding-left: 26px; color: var(--vscode-editorWarning-foreground, var(--af-muted)); font-size: 11px; }
+.agent-model-candidate[data-unavailable="true"] .model-picker-button { border-style: dashed; }
+:is(.agent-candidate-remove, .agent-candidate-add) { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px;
+  padding: 0; border: 0; border-radius: 4px; color: var(--af-muted); background: transparent; cursor: pointer; }
+.agent-candidate-add { margin-left: auto; }
+:is(.agent-candidate-remove, .agent-candidate-add):hover:not(:disabled) { color: var(--foreground); background: var(--af-list-hover); }
+:is(.agent-candidate-remove, .agent-candidate-add):focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+:is(.agent-candidate-remove, .agent-candidate-add):disabled { opacity: .5; cursor: default; }
+.agent-candidate-icon { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: var(--af-icon-stroke-width); stroke-linecap: round; stroke-linejoin: round; }
+.agent-candidate-footer { display: flex; min-width: 0; justify-content: flex-end; margin: 0 0 6px 20px; overflow: hidden; font-size: 12px; }
+/* The shared settings select fills its box; this one is capped and clipped so a long option never widens the menu. */
+#model-menu .agent-candidate-footer > select.agent-candidate-selection { width: min(100%, 280px); min-width: 0; overflow: hidden; }

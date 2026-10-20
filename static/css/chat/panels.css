@@ -153,6 +153,7 @@
 .notes-attachment-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
 .notes-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 #notes-status { margin: 0; font-size: 11px; overflow-wrap: anywhere; color: var(--af-muted); }
+#notes-status:empty { display: none; }
 
 .notes-scope-tabs { grid-area: scope; display: flex; min-width: 0; }
 .notes-panel .notes-scope-tabs button { flex: 1 0 auto; min-width: max-content; padding: 6px 8px; font: inherit; white-space: nowrap; }

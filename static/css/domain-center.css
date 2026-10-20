@@ -235,7 +235,7 @@
 .vscode-light :is(.domain-summary-status, .domain-performer-state):is([data-status="waiting"], [data-status="decision"], [data-status="uncertain"], [data-status="idle"]) { color: #765900; }
 
 /* Control-center header (this sheet loads before maestro.css, so tool rules are scoped under .control-tools): the selected tab's filters and actions on the left, the tabs on the right. */
-.maestro-header > .control-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; padding-block: 4px; }
+.maestro-header > .control-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; padding-block: 1px; }
 .maestro-header > .maestro-views { align-self: flex-start; margin-inline-start: auto; }
 /* With room for both, the tabs keep the top-right corner and long tool sets wrap inside the left area. */
 @media (min-width: 601px) {
@@ -279,3 +279,10 @@
 .domain-chat-open { padding: 0; border: 0; background: transparent; color: var(--vscode-textLink-foreground, #3794ff); font: inherit; cursor: pointer; }
 .domain-chat-open:hover { text-decoration: underline; }
 .domain-chat-open:focus-visible { --af-focus-offset: 1px; }
+
+/* First-view loading: domain names arrive before performer records, so counts and lines are skeletons. */
+.domain-line-skeleton { grid-column: 1 / -1; padding: 4px 8px 4px 20px; }
+.domain-line-skeleton .af-skeleton-bar.is-title { max-width: 58%; }
+.domain-summary-skeleton { display: block; padding: 0; }
+.domain-summary-skeleton .af-skeleton-bar:not(.is-title) { display: none; }
+.domain-summary-skeleton .af-skeleton-bar.is-title { max-width: 180px; height: 8px; }

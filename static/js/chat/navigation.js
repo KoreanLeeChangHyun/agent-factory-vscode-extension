@@ -4,7 +4,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
 
   const {
     closeSettingMenu, sessionMenu, state, vscode, prompt, questionMenu, questionButton,
-    promptSurface, questionTabs, historyEmpty, matchesShortcut, shortcuts, indexedTimeline, uiLocale,
+    promptSurface, questionTabs, matchesShortcut, shortcuts, indexedTimeline, uiLocale,
     eventVersion, t, questionList, createModeIcon, renderTimeline, updateAutoScrollControl,
     sessionList
   } = host;
@@ -51,7 +51,10 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     if (name === "questions") {
       renderQuestionList();
     } else if (requestHistory) {
-      host.chatHistory.conversationList.replaceChildren(historyEmpty("ui.conversation.loading"));
+      // Reopening keeps the listed conversations while they refresh; the first open shows the list's shape.
+      const list = host.chatHistory.conversationList;
+      if (list.querySelector(".conversation-history-entry")) globalThis.AgentFactoryLoading.refreshing(list, true);
+      else list.replaceChildren(globalThis.AgentFactoryLoading.skeleton(t("ui.conversation.loading"), 4, "history-empty"));
       vscode.postMessage({ type: "conversations.request" });
     }
   }
@@ -214,8 +217,10 @@ globalThis.AgentFactoryChat.navigation = function (host) {
 
   function renderSessionList() {
     sessionList.replaceChildren();
-    if (state.sessionsLoading) {
-      sessionList.append(sessionEmpty(t("ui.loading.sessions")));
+    globalThis.AgentFactoryLoading.refreshing(sessionList, false);
+    // Reopening keeps the last list while it refreshes; only the first open shows the list's shape.
+    if (state.sessionsLoading && state.sessions.length === 0) {
+      sessionList.append(globalThis.AgentFactoryLoading.skeleton(t("ui.loading.sessions"), 3, "session-empty"));
       return;
     }
     if (state.sessions.length === 0) {
@@ -241,6 +246,8 @@ globalThis.AgentFactoryChat.navigation = function (host) {
       item.addEventListener("keydown", handleSessionListKeydown);
       sessionList.append(item);
     }
+    // Marked after the rows are back, so measuring the scrolling box cannot reset the scroll.
+    globalThis.AgentFactoryLoading.refreshing(sessionList, state.sessionsLoading);
   }
 
   function sessionEmpty(text) {

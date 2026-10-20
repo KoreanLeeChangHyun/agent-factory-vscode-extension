@@ -281,7 +281,7 @@ async function checkNoMatch(page, post, entries) {
     const empty = page.locator('#maestro-tasks .maestro-empty');
     const loading = language === 'en' ? 'Reading runtime records…' : '런타임 기록 조회 중…';
     const noRecords = language === 'en' ? 'No task records in this project yet' : '이 프로젝트에 작업 기록이 아직 없습니다';
-    assert.equal(await empty.locator('p').textContent(), loading);
+    assert.equal(await empty.locator('.af-skeleton').getAttribute('aria-label'), loading);
     await post({type:'project.tasks', entries:[]});
     assert.equal(await empty.locator('p').textContent(), noRecords);
     await post({type:'project.tasks', entries});

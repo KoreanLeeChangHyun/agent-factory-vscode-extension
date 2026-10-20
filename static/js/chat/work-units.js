@@ -27,7 +27,6 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
   const unitName = document.getElementById("unit-name");
   const unitBase = document.getElementById("unit-base");
   const unitError = document.getElementById("unit-create-error");
-  const unitStatus = document.getElementById("unit-create-status");
   let unitRepositories = [], unitBusy = false;
   function unitSelectRepository() {
     const repo = unitRepositories.find(r => r.path === unitRepository.value);
@@ -48,7 +47,7 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
     for (const repo of unitRepositories) { const option = document.createElement("option"); option.value = repo.path; option.textContent = repo.path; unitRepository.append(option); }
     unitRepository.value = repository;
     unitSelectRepository();
-    unitSetBusy(false); unitStatus.textContent = "";
+    unitSetBusy(false);
     unitDialog.showModal(); unitName.focus();
   }
   unitRepository.addEventListener("change", unitSelectRepository);
@@ -66,7 +65,7 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
   unitForm.addEventListener("submit", event => {
     event.preventDefault();
     if (unitBusy || !unitForm.reportValidity()) return;
-    unitError.hidden = true; unitStatus.textContent = t("unit.creating");
+    unitError.hidden = true;
     unitSetBusy(true);
     vscode.postMessage({ type: "worktree.create", repository: unitRepository.value, name: unitName.value.trim(), base: unitBase.value });
   });
@@ -92,7 +91,6 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
   const deployForm = document.getElementById("deploy-form");
   const deployFields = document.getElementById("deploy-fields");
   const deployErrorNode = document.getElementById("deploy-error");
-  const deployStatusNode = document.getElementById("deploy-status");
   function deployAvailable() { return Boolean(deployTarget?.workflows?.length || deployRun); }
   function deployActive() { return Boolean(deployRun && deployRun.status !== "completed"); }
   function deployStateLabel(run) {
@@ -104,7 +102,14 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
     if (!controls) return;
     controls.hidden = host.state.role !== "main" || (!deployAvailable() && !deployError);
     const summary = document.getElementById("deploy-summary");
-    summary.textContent = deployLoading ? t("deploy.detecting") : deployError || (deployTarget ? deployTarget.repository + " · " + deployTarget.ref : "");
+    // A known target stays listed while it is detected again; the first detection animates the summary.
+    const loading = globalThis.AgentFactoryLoading;
+    loading.refreshing(controls, deployLoading && !!deployTarget);
+    if (deployLoading && !deployTarget) loading.mark(summary, t("deploy.detecting"));
+    else {
+      loading.unmark(summary);
+      summary.textContent = deployError || (deployTarget ? deployTarget.repository + " · " + deployTarget.ref : "");
+    }
     const list = document.getElementById("deploy-workflows");
     list.replaceChildren();
     for (const workflow of deployTarget?.workflows || []) {
@@ -177,7 +182,7 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
       if (input.description) { const hint = document.createElement("small"); hint.textContent = input.description; label.append(hint); }
       deployFields.append(label);
     }
-    deployErrorNode.hidden = true; deployStatusNode.textContent = "";
+    deployErrorNode.hidden = true;
     deploySetBusy(false);
     deployDialog.showModal();
     deployFields.querySelector("input, select")?.focus();
@@ -204,7 +209,6 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
       deployValues = collectDeployValues();
     }
     deploySetBusy(true);
-    deployStatusNode.textContent = t("deploy.dispatching");
     vscode.postMessage({ type: "deploy.run", workflowId: deployWorkflow.id, inputs: deployValues });
   });
   document.getElementById("deploy-cancel").addEventListener("click", () => deployDialog.close());
@@ -248,7 +252,7 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
     document.getElementById("worktree-refresh").disabled = worktreeBusy;
   }
   function receiveUnitCreated(message) {
-    unitSetBusy(false); unitStatus.textContent = "";
+    unitSetBusy(false);
     if (message.error) {
       unitError.textContent = message.error; unitError.hidden = false;
       if (message.created) document.getElementById("unit-create-submit").disabled = true;
@@ -264,7 +268,7 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
 
   function receiveDeployStatus(message) {
     if (message.error) {
-      if (deployDialog.open) { deploySetBusy(false); deployStatusNode.textContent = ""; deployErrorNode.textContent = message.error; deployErrorNode.hidden = false; }
+      if (deployDialog.open) { deploySetBusy(false); deployErrorNode.textContent = message.error; deployErrorNode.hidden = false; }
       else deployError = message.error;
     } else if (message.run) {
       deployRun = message.run; deployRepository = message.repository || deployRepository;

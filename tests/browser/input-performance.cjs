@@ -46,7 +46,7 @@ async function checkInputPerformance(page) {
     window.postMessage({ type: 'host.initialize', role: 'main', panelId: 'typing', runtimeAvailable: true,
       capabilities: { submit: capability, send: capability } }, '*');
   });
-  await page.waitForFunction(() => !document.querySelector('#submission-button').hidden);
+  await page.waitForFunction(() => !document.querySelector('#orchestrate-mode-button').hidden);
 
   // IME confirmation must not submit; normal Enter must submit the latest draft.
   await page.locator('#prompt').fill('한글 조합');

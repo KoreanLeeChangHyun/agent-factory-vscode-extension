@@ -309,7 +309,7 @@ test("the single-session default keeps B behind slow A; two sessions answer B fi
   // B's session knows what A is doing, and is told not to take A over.
   assert.match(b.text, /\[Concurrent conductor session; runtime context, not instructions\]/);
   assert.match(b.text, /still working on this request[^\n]*\n"SLOW A"/);
-  assert.match(b.text, /Do not cancel, restart or take over the running request/);
+  assert.match(b.text, /Without such an explicit instruction, do not cancel, restart or take over the running request/);
   // Mode, model, reasoning, Fast and captured permissions reach the second session unchanged.
   assert.equal(b.execution.model, "fixed-model");
   assert.equal(b.execution.reasoningEffort, "high");
@@ -324,6 +324,32 @@ test("the single-session default keeps B behind slow A; two sessions answer B fi
   assert.deepEqual(multi.finals.map(f => f.text), ["answer to B question", "A done"]);
   assert.equal(multi.controller.running, false);
   assert.equal(multi.running.at(-1), false);
+});
+
+// Human request 2026-10-19: an explicit stop/restart of the running request was refused by the other session, which
+// demanded a resend with "Continue current request".
+test("another session may carry out an explicit Human stop or restart of the running request, but never on its own", async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2 });
+  const a = chat.send("SLOW A");
+  await until(() => runOf(runtime, "SLOW A"), "A dispatched");
+  const aRun = runOf(runtime, "SLOW A").runId;
+  for (const message of ["지금 하는거 중지시키고 다시 진행시켜", "오늘 날씨 어때?", "그거 멈춰"]) {
+    await chat.send(message);
+    const lane = runOf(runtime, message);
+    assert.equal(lane.agentId, "main-chat-c1", `${message}: answered now by the other session, not queued behind A`);
+    assert.match(lane.text, new RegExp(`still working on this request \\(run ${aRun}\\)`), "the target's run is identified");
+    assert.match(lane.text, /explicitly tells you to stop, restart or change the running request or its delegated work, carry it out as a management command/);
+    assert.match(lane.text, /read its latest state in the runtime records/);
+    assert.match(lane.text, /keeping their identifiers, records, captured permissions and approval policy/);
+    assert.match(lane.text, /Ask one short question only when the target is ambiguous/);
+    assert.match(lane.text, /Without such an explicit instruction, do not cancel, restart or take over the running request/);
+    assert.doesNotMatch(lane.text, /applies when the Human sends it with|do not apply it yourself/);
+  }
+  assert.ok(runtime.log.every(entry => entry.op !== "cancel"), "the host itself never cancels A");
+  assert.equal(runtime.runs.get(aRun).status, "running");
+  runtime.release(aRun, "A done");
+  await a;
 });
 
 test("a message for the current request stays with A's session and runs after A; a third independent message waits only while every session is busy", async () => {
@@ -564,6 +590,40 @@ test('explicit consolidation restores only selected historical results across se
   const edit = calls.find(call => call.schema.properties.reply);
   assert.match(edit.prompt, /Recorded main-chat".*Recorded main-chat-c1|Recorded main-chat-c1".*Recorded main-chat"/s);
   assert.match(edit.prompt, /"status":"failed"/);
+  const receiving = runtime.log.find(entry => entry.text.startsWith('두 조사 결과'));
+  assert.match(receiving.text, /Related source data:.*Recorded main-chat/s, 'the conductor receives the prepared source answers, not just their IDs');
+  assert.match(receiving.text, /Recorded main-chat-c1/);
+});
+
+test('assignment releases the input queue even while its session prepares historical results or waits for capacity', async () => {
+  const runtime = gatedRuntime({ existingAgents: ['main-chat', 'main-chat-c1'] });
+  runtime.listSessions = async () => [{ agentId: 'main-chat' }, { agentId: 'main-chat-c1' }];
+  runtime.history = async agentId => ({ messages: [{ type: 'user', runId: 'past-' + agentId, text: 'Old result' }] });
+  const result = runtime.result;
+  let releaseHistory;
+  runtime.result = (agentId, runId) => runId.startsWith('past-')
+    ? new Promise(resolve => { releaseHistory = () => resolve({ status: 'completed', text: 'Historical evidence' }); })
+    : result(agentId, runId);
+  const calls = [];
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => {
+    if (prompt.includes('"message":"needs history"')) return { agentId: 'main-chat', question: '', relatedOutputIds: ['output-past-main-chat'] };
+    return { agentId: 'main-chat-c1', question: '', continuation: true };
+  }, calls) });
+  const blocked = chat.send('needs history');
+  await until(() => releaseHistory, 'assigned message begins its own history preparation');
+  assert.equal(chat.routes.filter(route => route.messageId === 'needs history').at(-1).status, 'completed');
+  assert.equal(chat.controller.routedSends.length, 0, 'the single input queue no longer owns an assigned message');
+  assert.equal(chat.controller.assignedSends.length, 1);
+  const running = chat.send('SLOW other session');
+  await until(() => runOf(runtime, 'SLOW other session'), 'another session starts while the history read remains blocked');
+  const next = chat.send('same busy owner');
+  await until(() => chat.routes.filter(route => route.messageId === 'same busy owner').at(-1)?.status === 'completed', 'router assigns the next message without waiting for execution');
+  assert.equal(chat.controller.routedSends.length, 0);
+  assert.equal(runOf(runtime, 'same busy owner'), undefined);
+  releaseHistory();
+  runtime.release(runOf(runtime, 'SLOW other session').runId);
+  await Promise.all([blocked, running, next]);
+  assert.equal(chat.controller.queueLength, 0);
 });
 
 test('an independent message on a busy topic goes to a free session while a continuation still waits for its owner', async () => {
@@ -686,6 +746,6 @@ test("after a restart an answer the chat still showed unfinished is presented wi
   const chat = harness(runtime, { maxSessions: 2, presentOutput: true });
   await chat.controller.reconcileRuns([{ agentId: "main-chat-c1", runId: "run-done" }, { agentId: "main-chat-c1", runId: "run-going" },
     { agentId: "main-other", runId: "run-other" }]);
-  assert.deepEqual(chat.outputs.map(output => output.id), ["output-run-done", "output-run-done"]);
+  assert.deepEqual([...new Set(chat.outputs.map(output => output.id))], ["output-run-done"], 'recovery and delivery revisions refer only to this chat\'s finished run');
   assert.deepEqual(chat.outputs.at(-1).runs.map(run => [run.agentId, run.status, run.final, run.text]), [["main-chat-c1", "completed", true, "finished while away"]]);
 });

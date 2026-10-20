@@ -1,0 +1,198 @@
+/* Shared loading states for chat, settings and control center views.
+   One recipe: a breathing dot with shimmering text for "loading now", grey skeleton rows that
+   keep a list's shape before its first data, and a thin top bar while existing content refreshes.
+   Colours reuse the run status tokens; reduced motion and hidden views stop every animation. */
+:root {
+  --af-loading-color: var(--vscode-progressBar-background, var(--af-accent, #0080e8));
+  --af-loading-text: var(--af-muted, #969696);
+  --af-skeleton-base: color-mix(in srgb, var(--af-foreground, #cccccc) 9%, transparent);
+  --af-skeleton-shine: color-mix(in srgb, var(--af-foreground, #cccccc) 18%, transparent);
+}
+
+.af-loading {
+  display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; padding: 6px 0;
+  color: var(--af-loading-text); font-size: inherit; line-height: 1.4;
+}
+.af-loading[hidden] { display: none; }
+.af-loading-dot {
+  flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--af-loading-color);
+}
+.af-loading-text {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: var(--af-loading-text);
+  background: linear-gradient(90deg, var(--af-loading-text) 40%, color-mix(in srgb, var(--af-foreground, #cccccc) 85%, transparent) 50%, var(--af-loading-text) 60%);
+  background-size: 260% 100%;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+
+.af-skeleton { display: grid; gap: 8px; padding: 6px 0; }
+.af-skeleton[hidden] { display: none; }
+.af-skeleton-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.af-skeleton-bar {
+  display: block; height: 10px; border-radius: 4px; min-width: 24px;
+  background: linear-gradient(90deg, var(--af-skeleton-base) 30%, var(--af-skeleton-shine) 50%, var(--af-skeleton-base) 70%);
+  background-size: 300% 100%;
+}
+.af-skeleton-bar.is-icon { flex: 0 0 14px; width: 14px; height: 14px; border-radius: 50%; }
+.af-skeleton-bar.is-title { flex: 1 1 auto; max-width: 46%; }
+.af-skeleton-bar.is-meta { flex: 0 1 auto; width: 22%; max-width: 120px; }
+
+/* Refresh keeps the current content and sweeps a thin bar along the top of the region's scrolling box.
+   A background stays at the visible top of a scroll container and never shifts grid or flex layouts. */
+[data-af-refresh-bar="true"] {
+  background-image: linear-gradient(90deg, transparent, var(--af-loading-color), transparent);
+  background-size: 40% 2px; background-repeat: no-repeat; background-position: -40% 0;
+}
+
+@keyframes af-loading-breathe { 0%, 100% { opacity: .45; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes af-loading-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes af-loading-sweep { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
+.af-loading-dot { animation: af-loading-breathe calc(1.6s * var(--af-motion-scale, 1)) ease-in-out infinite; }
+.af-loading-text { animation: af-loading-shimmer calc(2.4s * var(--af-motion-scale, 1)) linear infinite; }
+.af-skeleton-bar { animation: af-loading-shimmer calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
+[data-af-refresh-bar="true"] { animation: af-loading-sweep calc(1.2s * var(--af-motion-scale, 1)) linear infinite; }
+
+/* Hidden views keep no animation running; returning resumes where they were. */
+html[data-af-hidden="true"] :is(.af-loading-dot, .af-loading-text, .af-skeleton-bar),
+html[data-af-hidden="true"] [data-af-refresh-bar="true"] { animation-play-state: paused; }
+
+@media (prefers-reduced-motion: reduce) {
+  .af-loading-dot, .af-loading-text, .af-skeleton-bar, [data-af-refresh-bar="true"] { animation: none; }
+  .af-loading-text { background: none; -webkit-text-fill-color: currentColor; }
+  [data-af-refresh-bar="true"] { background-image: linear-gradient(var(--af-loading-color), var(--af-loading-color)); background-size: 100% 2px; background-position: 0 0; }
+}
+
+@media (forced-colors: active) {
+  .af-loading-dot { background: Highlight; }
+  .af-loading-text { background: none; -webkit-text-fill-color: CanvasText; }
+  .af-skeleton-bar { background: GrayText; }
+  [data-af-refresh-bar="true"] { background-image: linear-gradient(Highlight, Highlight); background-size: 100% 2px; }
+}
+
+/* Chat status line: the run glyph shows work leaving a hub for several targets. Packets reach their targets only while
+   the run is observed running ("dispatch"); before that ("hold") they gather at the hub over dashed lanes and hollow
+   targets, so waiting never reads as assigned. The 20×12 box keeps the hub on the composer border like the old dot. */
+.agent-progress .run-status-pulse.run-flow {
+  width: 20px; height: 12px; border-radius: 0; background: transparent; overflow: visible;
+  color: var(--run-status-text-color); }
+.agent-progress .run-status-pulse.run-flow::before, .agent-progress .run-status-pulse.run-flow::after { content: none; }
+.agent-progress .run-status-pulse.run-flow { animation: none; }
+.run-flow-glyph { display: block; width: 20px; height: 12px; overflow: visible; }
+.run-flow-glyph * { transform-box: view-box; }
+.run-flow-lane { fill: none; stroke: currentColor; stroke-width: .9; stroke-linecap: round; opacity: .35; stroke-dasharray: 1.4 1.6; }
+.run-flow-target { fill: none; stroke: currentColor; stroke-width: .9; opacity: .6; }
+.run-flow-hub { fill: currentColor; transform-origin: 3px 6px; }
+.run-flow-packet { fill: currentColor; opacity: 0; }
+.agent-progress[data-flow="dispatch"] .run-flow, .agent-progress[data-flow="decision"] .run-flow-hub { color: var(--run-status-active-color); }
+.agent-progress[data-flow="dispatch"] .run-flow-lane { stroke-dasharray: none; opacity: .45; }
+.agent-progress[data-flow="dispatch"] .run-flow-target { fill: currentColor; stroke: none; opacity: .4; transform-origin: 17.6px 6px; }
+.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(2) { transform-origin: 17.6px 1.8px; }
+.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(4) { transform-origin: 17.6px 10.2px; }
+
+@keyframes af-flow-hub { 0%, 100% { transform: scale(.82); } 50% { transform: scale(1.06); } }
+@keyframes af-flow-dispatch-a { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.6px, -4.2px); opacity: 1; } 62%, 100% { transform: translate(12.6px, -4.2px); opacity: 0; } }
+@keyframes af-flow-dispatch-b { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.6px, 0); opacity: 1; } 62%, 100% { transform: translate(12.6px, 0); opacity: 0; } }
+@keyframes af-flow-dispatch-c { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.6px, 4.2px); opacity: 1; } 62%, 100% { transform: translate(12.6px, 4.2px); opacity: 0; } }
+@keyframes af-flow-receive { 0%, 50%, 100% { opacity: .4; transform: scale(1); } 58% { opacity: 1; transform: scale(1.35); } 75% { opacity: .75; transform: scale(1); } }
+/* Waiting: a packet steps off the hub and returns; it never travels a lane. */
+@keyframes af-flow-hold { 0%, 100% { transform: translate(0, 0); opacity: 0; } 35% { transform: translate(2.6px, 0); opacity: .9; } 65% { transform: translate(2.6px, 0); opacity: .9; } }
+
+.agent-progress[data-flow="dispatch"] .run-flow-hub, .agent-progress[data-flow="hold"] .run-flow-hub { animation: af-flow-hub calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
+.agent-progress[data-flow="dispatch"] .run-flow-packet-a { animation: af-flow-dispatch-a calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
+.agent-progress[data-flow="dispatch"] .run-flow-packet-b { animation: af-flow-dispatch-b calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
+.agent-progress[data-flow="dispatch"] .run-flow-packet-c { animation: af-flow-dispatch-c calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
+.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(2) { animation: af-flow-receive calc(1.8s * var(--af-motion-scale, 1)) ease-out infinite; }
+.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(3) { animation: af-flow-receive calc(1.8s * var(--af-motion-scale, 1)) ease-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
+.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(4) { animation: af-flow-receive calc(1.8s * var(--af-motion-scale, 1)) ease-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
+.agent-progress[data-flow="hold"] .run-flow-packet { animation: af-flow-hold calc(2.4s * var(--af-motion-scale, 1)) ease-in-out infinite; }
+.agent-progress[data-flow="hold"] .run-flow-packet-b { animation-delay: calc(.8s * var(--af-motion-scale, 1)); }
+.agent-progress[data-flow="hold"] .run-flow-packet-c { animation-delay: calc(1.6s * var(--af-motion-scale, 1)); }
+
+/* Queued count: the waiting messages inch forward toward the running line and stop; failed ones stand still. */
+.queue-flow { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; }
+.queue-flow i { display: block; width: 4px; height: 4px; border-radius: 1px; background: currentColor; opacity: .55; }
+.queue-flow i:first-child { opacity: .9; }
+.pending-queue-toggle[data-flow="stopped"] .queue-flow i { opacity: .35; }
+@keyframes af-queue-wait { 0%, 55%, 100% { transform: translateX(0); } 20%, 35% { transform: translateX(-2px); } }
+.pending-queue-toggle[data-flow="waiting"] .queue-flow i { animation: af-queue-wait calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
+.pending-queue-toggle[data-flow="waiting"] .queue-flow i:nth-child(2) { animation-delay: calc(.15s * var(--af-motion-scale, 1)); }
+.pending-queue-toggle[data-flow="waiting"] .queue-flow i:nth-child(3) { animation-delay: calc(.3s * var(--af-motion-scale, 1)); }
+
+/* A readable activity cue beside the small routing glyph and live request state.
+   The fixed box keeps every frame the same size; only the three dots move. */
+.agent-progress.is-progressing .run-status-label::after,
+.flow-request-stage[data-stage="running"]::after {
+  content: "";
+  display: inline-block;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 10px;
+  margin-inline-start: 4px;
+  vertical-align: middle;
+  background-image: radial-gradient(circle, currentColor 1.4px, transparent 1.6px),
+    radial-gradient(circle, currentColor 1.4px, transparent 1.6px),
+    radial-gradient(circle, currentColor 1.4px, transparent 1.6px);
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  background-position: 0 5px, 5px 5px, 10px 5px;
+  animation: af-status-dots calc(1.2s * var(--af-motion-scale, 1)) ease-in-out infinite;
+}
+@keyframes af-status-dots {
+  0%, 60%, 100% { background-position: 0 5px, 5px 5px, 10px 5px; }
+  15% { background-position: 0 1px, 5px 5px, 10px 5px; }
+  30% { background-position: 0 5px, 5px 1px, 10px 5px; }
+  45% { background-position: 0 5px, 5px 5px, 10px 1px; }
+}
+.flow-node[data-status="running"] .flow-node-state {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: af-loading-breathe calc(1.6s * var(--af-motion-scale, 1)) ease-in-out infinite;
+}
+html[data-af-hidden="true"] :is(.agent-progress .run-status-label, .flow-request-stage)::after,
+html[data-af-hidden="true"] .flow-node-state { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .agent-progress.is-progressing .run-status-label::after,
+  .flow-request-stage[data-stage="running"]::after,
+  .flow-node[data-status="running"] .flow-node-state { animation: none; }
+}
+@media (forced-colors: active) {
+  .agent-progress.is-progressing .run-status-label::after,
+  .flow-request-stage[data-stage="running"]::after { forced-color-adjust: none; color: CanvasText; }
+}
+
+/* On the Router/Output surface only these two role indicators animate. The queue count is a static fact. */
+.pipeline-screen .queue-flow i,
+.pipeline-screen #run-status .run-status-pulse,
+.pipeline-screen #run-status .run-status-pulse::before,
+.pipeline-screen #run-status .run-status-pulse::after,
+.pipeline-screen #run-status .task-flow-model { animation: none !important; }
+.agent-progress[data-flow="collect"] .run-flow { color: var(--run-status-active-color); }
+.agent-progress[data-flow="collect"] .run-flow-hub { transform-origin: 17.3px 6px; }
+.agent-progress[data-flow="collect"] .run-flow-lane { stroke-dasharray: none; }
+@keyframes af-flow-collect-a { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.4px, 4.2px); opacity: 1; } 62%, 100% { transform: translate(12.4px, 4.2px); opacity: 0; } }
+@keyframes af-flow-collect-b { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.4px, 0); opacity: 1; } 62%, 100% { transform: translate(12.4px, 0); opacity: 0; } }
+@keyframes af-flow-collect-c { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.4px, -4.2px); opacity: 1; } 62%, 100% { transform: translate(12.4px, -4.2px); opacity: 0; } }
+.agent-progress[data-flow="collect"] .run-flow-hub { animation: af-flow-hub calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
+.agent-progress[data-flow="collect"] .run-flow-packet-a { animation: af-flow-collect-a calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
+.agent-progress[data-flow="collect"] .run-flow-packet-b { animation: af-flow-collect-b calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
+.agent-progress[data-flow="collect"] .run-flow-packet-c { animation: af-flow-collect-c calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
+
+html[data-af-hidden="true"] :is(.run-flow-glyph *, .queue-flow i) { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .run-flow-glyph *, .queue-flow i { animation: none !important; }
+  /* Still glyphs keep the meaning: dispatch shows a packet on each lane, hold keeps one beside the hub. */
+  .agent-progress[data-flow="dispatch"] .run-flow-packet-a { opacity: 1; transform: translate(8px, -2.7px); }
+  .agent-progress[data-flow="dispatch"] .run-flow-packet-b { opacity: 1; transform: translate(8px, 0); }
+  .agent-progress[data-flow="dispatch"] .run-flow-packet-c { opacity: 1; transform: translate(8px, 2.7px); }
+  .agent-progress[data-flow="hold"] .run-flow-packet-a { opacity: .9; transform: translate(2.6px, 0); }
+  .agent-progress[data-flow="collect"] .run-flow-packet-a { opacity: 1; transform: translate(8px, 2.7px); }
+  .agent-progress[data-flow="collect"] .run-flow-packet-b { opacity: 1; transform: translate(8px, 0); }
+  .agent-progress[data-flow="collect"] .run-flow-packet-c { opacity: 1; transform: translate(8px, -2.7px); }
+}
+@media (forced-colors: active) {
+  .run-flow-glyph { forced-color-adjust: none; color: CanvasText; }
+  .agent-progress:is([data-flow="dispatch"], [data-flow="collect"]) .run-flow-glyph { color: Highlight; }
+  .queue-flow i { forced-color-adjust: none; background: CanvasText; }
+}

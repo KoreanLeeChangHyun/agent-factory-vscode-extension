@@ -9,7 +9,8 @@ test('role settings survive protocol and restoration independently of Main', () 
   const message = { type: 'composer.settings', model: 'main-model', reasoning: 'low', agentModels: settings, modelFastModes, fastMode: false, goalMode: false };
   assert.deepEqual(parseClientMessage(message).agentModels, settings);
   assert.deepEqual(parseClientMessage(message).modelFastModes, modelFastModes);
-  assert.deepEqual(restoreChatState(message).agentModels, settings);
+  // A chat saved before the direct row existed starts it from a copy of its Conductor settings (Human request 2026-10-19).
+  assert.deepEqual(restoreChatState(message).agentModels, { ...settings, direct: { model: 'main-model', reasoningEffort: 'low', fast: false } });
   assert.deepEqual(restoreChatState(message).modelFastModes, modelFastModes);
   const send = { type: 'chat.send', id: 'one', text: 'task', attachments: [], execution: { model: 'main-model', agentModels: settings, fast: false, goal: false } };
   assert.deepEqual(parseClientMessage(send).execution.agentModels, settings);
@@ -77,4 +78,32 @@ test('router and editor preserve independent settings from protocol to actual in
   assert.equal(semanticProfileModels({ main: { model: 'gpt-main', fast: false }, fastByRoleModel: { main: { 'gpt-main': false } } }).router.fast, true, "the main model's Fast choice does not carry to another model");
   assert.equal(semanticProfileModels({ main: { model: 'gpt-main' }, fastByRoleModel: { router: { 'gpt-6-luna': false } } }).router.fast, false, 'the Human can turn the default Fast tier off');
   output.clear();
+});
+
+// Performer (direct) mode keeps its own settings, apart from the Conductor's and every delegated profile (Human
+// request 2026-10-19, message 82b9a0a9): copied once from the chat's Conductor settings, then saved independently.
+test('performer (direct) settings start from one Conductor copy and stay independent', async () => {
+  const { directProfileModel } = await importTypeScript('src/core/config/agent-settings.ts');
+  const { delegatedModelGuidance } = await importTypeScript('src/modules/chat/delegation-guidance.ts');
+  const { createDraftChatState } = await importTypeScript('src/modules/chat/chat-state.ts');
+  assert.deepEqual(restoreChatState({ model: 'gpt-6-astra', reasoning: 'low', fastMode: true }).agentModels,
+    { direct: { model: 'gpt-6-astra', reasoningEffort: 'low', fast: true } }, 'an older chat copies its Conductor settings once');
+  const own = { direct: { model: 'gpt-6.1-sol', reasoningEffort: 'high', fast: false } };
+  const restored = restoreChatState({ agentSettingsVersion: 1, model: 'gpt-6-luna', reasoning: 'medium', fastMode: true, agentModels: own });
+  assert.deepEqual(restored.agentModels, own, 'a saved direct row never follows later Conductor changes');
+  assert.deepEqual([restored.model, restored.reasoning, restored.fastMode], ['gpt-6-luna', 'medium', true], 'the Conductor keeps its own settings');
+  assert.equal(restoreChatState({ role: 'work', model: 'gpt-6-astra' }).agentModels, undefined, 'a performer chat has no direct row');
+  assert.equal(restoreChatState({}).agentModels, undefined, 'nothing to copy before a Conductor model exists');
+  assert.deepEqual(createDraftChatState({ model: 'claude-opus-5-5', reasoning: 'high', fastMode: false }).agentModels, { direct: { model: 'claude-opus-5-5', reasoningEffort: 'high', fast: false } });
+  const composer = { type: 'composer.settings', model: 'gpt-6-astra', agentModels: own, agentFastModes: { direct: { 'gpt-6.1-sol': true } }, fastMode: false, goalMode: false };
+  assert.deepEqual([parseClientMessage(composer).agentModels, parseClientMessage(composer).agentFastModes], [own, { direct: { 'gpt-6.1-sol': true } }]);
+  // A set without a direct row hands each new chat a copy of its Conductor, with the Conductor's Fast choice for that model.
+  assert.deepEqual(directProfileModel({ main: { model: 'gpt-6-astra', reasoningEffort: 'low' }, fastByRoleModel: { main: { 'gpt-6-astra': true } } }),
+    { model: 'gpt-6-astra', reasoningEffort: 'low', fast: true });
+  assert.deepEqual(directProfileModel({ main: { model: 'gpt-6-astra' }, direct: { model: 'gpt-6.1-sol', reasoningEffort: 'high' },
+    fastByRoleModel: { main: { 'gpt-6.1-sol': false }, direct: { 'gpt-6.1-sol': true } } }), { model: 'gpt-6.1-sol', reasoningEffort: 'high', fast: true });
+  // The direct row is the chat's own setting, never a delegated performer profile.
+  const guidance = delegatedModelGuidance({ direct: { model: 'direct-only-model' }, work: { model: 'expert-model' } });
+  assert.match(guidance, /expert-model/);
+  assert.doesNotMatch(guidance, /direct-only-model/);
 });

@@ -26,12 +26,21 @@ globalThis.AgentFactoryChat.notes = function (host) {
   const explorerResize = document.getElementById("notes-explorer-resize");
   const attachmentsList = document.getElementById("notes-attachments");
   const attachButton = document.getElementById("notes-attach");
+  const notesEditor = document.getElementById("notes-editor");
+  const insertButton = document.getElementById("notes-insert");
+  // The composer's clipboard, drop and image helpers; the note keeps its own list and storage.
+  const { attachments: composerAttachments } = globalThis.AgentFactoryChat;
+  const browserAttachments = composerAttachments({ vscode, t, state: { attachments: [] } });
   let explorerHidden = Boolean(saved?.notesExplorerHidden);
   let explorerWidth = Number.isFinite(saved?.notesExplorerWidth) ? saved.notesExplorerWidth : 230;
   const attachmentRequests = new Map();
   let attachmentPending = null;
+  // Pasted, dropped and picked files still being copied by the Host, or failed with a retry.
+  let uploads = [], uploadRunning = false;
+  const previews = new Map();
+  let previewOwner = "", previewDialog = null;
   let folderOperation = null, folderEdit = null;
-  let notesLoaded = false;
+  let notesLoaded = false, pendingStoredNote;
   notesSearch.addEventListener("input", () => renderNoteFolders());
   notesListView.addEventListener("click", event => {
     if (!isNotesBackground(event) || folderOperation || folderEdit || noteMoving) return;
@@ -52,8 +61,9 @@ globalThis.AgentFactoryChat.notes = function (host) {
   let noteDraft = saved?.noteDraft || null;
   let noteSending = null;
   let noteDirty = Boolean(noteDraft);
-  let noteSaveTimer;
+  let noteSaveTimer, noteAckTimer, noteSaveRequest, noteReconcileRequest;
   let noteFailed = false;
+  let renderingFailedFolder = false;
   if (noteDraft) selectedNotesScope = noteDraft.scope;
   renderNotesScope();
   function explorerLimits() {
@@ -111,7 +121,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     document.getElementById("notes-content").setAttribute("aria-labelledby", "notes-tab-" + selectedNotesScope);
   }
   function selectNotesScope(tab) {
-    if (noteSending || noteMoving || noteDirty || attachmentPending || folderOperation || folderEdit || tab.disabled || tab.dataset.notesScope === selectedNotesScope) return;
+    if (noteSending || noteMoving || noteDirty || attachmentBusy() || folderOperation || folderEdit || tab.disabled || tab.dataset.notesScope === selectedNotesScope) return;
     selectedNotesScope = tab.dataset.notesScope;
     selectedNoteFolder = "";
     try { localStorage.setItem("agentFactory.notes.scope", selectedNotesScope); } catch { /* Webview state is also saved. */ }
@@ -132,7 +142,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     });
   }
   document.getElementById("notes-new").addEventListener("click", function () {
-    if (noteMoving || attachmentPending || folderOperation || folderEdit) return;
+    if (noteMoving || attachmentBusy() || folderOperation || folderEdit) return;
     if (noteSending || noteDirty) return;
     noteDraft = { folder: selectedNoteFolder, scope: selectedNotesScope, id: crypto.randomUUID(), title: "", body: "", revision: 0 };
     noteDirty = true;
@@ -142,7 +152,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     notesTitle.focus();
   });
   document.getElementById("notes-back").addEventListener("click", function () {
-    if (noteSending || noteDirty || attachmentPending) return;
+    if (noteSending || noteDirty || attachmentBusy()) return;
     noteDraft = null;
     persist();
     loadNotes();
@@ -158,17 +168,23 @@ globalThis.AgentFactoryChat.notes = function (host) {
     noteSaveTimer = setTimeout(saveNote, 200);
   });
   document.getElementById("notes-copy").addEventListener("click", function () {
+    // Copies only the body text; attachments travel with "Insert into input".
     vscode.postMessage({ type: "message.copy", text: notesBody.value });
+    notesStatus.textContent = "";
   });
   let insertRequest;
-  document.getElementById("notes-insert").addEventListener("click", function () {
-    if (insertRequest) return;
+  insertButton.addEventListener("click", function () {
+    if (insertRequest || uploadsBusy()) return;
     insertRequest = crypto.randomUUID();
     this.disabled = true;
-    vscode.postMessage({ type: "notes.insert", text: notesBody.value, requestId: insertRequest });
+    const attachmentIds = (noteDraft?.attachments || []).map(item => item.id);
+    vscode.postMessage({ type: "notes.insert", text: notesBody.value, requestId: insertRequest,
+      ...(attachmentIds.length ? { scope: noteDraft.scope, attachmentIds } : {}) });
   });
   document.getElementById("notes-save-copy").addEventListener("click", function () {
     if (!noteDraft) return;
+    clearTimeout(noteAckTimer);
+    noteSending = null; noteSaveRequest = null; noteReconcileRequest = null;
     noteDraft.id = crypto.randomUUID();
     noteDraft.revision = 0;
     noteDirty = true;
@@ -180,8 +196,10 @@ globalThis.AgentFactoryChat.notes = function (host) {
     if (index < 0) noteRecords.unshift(note);
     else noteRecords[index] = note;
   }
+  function uploadsBusy() { return uploads.some(upload => upload.status !== "failed"); }
+  function attachmentBusy() { return Boolean(attachmentPending || uploadsBusy()); }
   function requestAttachment(action, attachment, element) {
-    if (!noteDraft || (action === "add" && (noteDirty || noteSending || attachmentPending || noteMoving || folderOperation || folderEdit || noteFailed))) return;
+    if (!noteDraft || (action === "add" && (attachmentPending || noteMoving || folderOperation || folderEdit))) return;
     const requestId = crypto.randomUUID();
     attachmentRequests.set(requestId, { action, scope: noteDraft.scope, id: noteDraft.id, element });
     if (action === "add") attachmentPending = requestId;
@@ -193,37 +211,291 @@ globalThis.AgentFactoryChat.notes = function (host) {
     refreshNoteControls(false);
   }
   attachButton.addEventListener("click", () => requestAttachment("add"));
-  function renderAttachments() {
-    attachmentsList.replaceChildren();
-    for (const attachment of noteDraft?.attachments || []) {
-      const row = document.createElement("div"); row.className = "notes-attachment";
-      row.dataset.attachmentId = attachment.id;
-      const info = document.createElement("div"); info.className = "notes-attachment-info";
-      const name = document.createElement("span"); name.className = "notes-attachment-name";
-      name.textContent = attachment.name + " (" + attachment.size.toLocaleString() + " B)";
-      info.append(name);
-      const error = document.createElement("span"); error.className = "notes-attachment-error";
-      error.setAttribute("role", "status");
-      for (const action of ["open", "download", "remove"]) {
-        const button = document.createElement("button"); button.type = "button";
-        button.textContent = t("notes.attachment." + action); button.dataset.attachmentAction = action;
-        button.setAttribute("aria-label", button.textContent + ": " + attachment.name);
-        button.addEventListener("click", () => {
-          if (action !== "remove") { requestAttachment(action, attachment, error); return; }
-          if (!noteDraft || noteDirty || noteSending || attachmentPending) return;
-          noteDraft.attachments = noteDraft.attachments.filter(item => item.id !== attachment.id);
-          noteDirty = true; persist(); renderAttachments(); saveNote();
-        });
-        info.append(button);
-      }
-      if (/^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(attachment.mediaType)) {
-        const image = document.createElement("img"); image.alt = attachment.name; image.hidden = true;
-        image.addEventListener("error", () => { image.hidden = true; error.textContent = t("notes.attachment.unavailable"); });
-        row.append(image);
-        requestAttachment("preview", attachment, { image, error });
-      }
-      row.append(info, error); attachmentsList.append(row);
+
+  function uriName(uri) {
+    const name = String(uri).split(/[?#]/)[0].split("/").filter(Boolean).at(-1) || uri;
+    try { return decodeURIComponent(name); } catch { return name; }
+  }
+  function queueUploads(sources) {
+    if (!noteDraft || !sources.length) return;
+    for (const source of sources) {
+      const upload = { key: crypto.randomUUID(), scope: noteDraft.scope, source, status: "queued",
+        name: source.file ? source.file.name || "image" : uriName(source.uri), size: source.file?.size };
+      if (source.file && (source.image || /^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(source.file.type))) upload.previewUrl = URL.createObjectURL(source.file);
+      uploads.push(upload);
     }
+    renderAttachments(); refreshNoteControls();
+    // The files just added are where the user looks next, even in a long list.
+    attachmentsList.lastElementChild?.scrollIntoView({ block: "nearest" });
+    pumpUploads();
+  }
+  async function pumpUploads() {
+    if (uploadRunning) return;
+    uploadRunning = true;
+    // One copy at a time keeps large pasted files out of memory together and preserves order.
+    try { for (let upload; (upload = uploads.find(item => item.status === "queued"));) await sendUpload(upload); }
+    finally { uploadRunning = false; }
+  }
+  function pastedName(name, mediaType, index) {
+    if (name && !/^image\.(png|jpe?g|gif|webp|bmp)$/i.test(name)) return name;
+    const stamp = new Date().toISOString().replace(/\..*$/, "").replace(/[-:]/g, "").replace("T", "-");
+    return "image-" + stamp + (index ? "-" + (index + 1) : "") + "." + ({ "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[mediaType] || "png");
+  }
+  async function sendUpload(upload) {
+    upload.status = "pending"; upload.error = "";
+    renderAttachments();
+    const requestId = crypto.randomUUID();
+    const reference = { scope: upload.scope, id: noteDraft?.id || "", requestId };
+    let message;
+    try {
+      const { file, uri } = upload.source;
+      if (uri) message = { ...reference, uri, ...(upload.source.clipboard ? { clipboard: true } : {}) };
+      else {
+        if (upload.source.folder) throw new Error(t("notes.attachment.folder"));
+        let blob = file, name = file.name;
+        // Screenshots and copied pictures are normalized like the composer's; named files keep their bytes.
+        if (upload.source.image) ({ blob, name } = await browserAttachments.prepareBrowserImage(file));
+        if (upload.source.paste) name = pastedName(file.name ? name : "", blob.type, upload.source.index);
+        if (!name || name.length > 255 || /[\\/\x00-\x1f]/.test(name) || name === "." || name === "..") throw new Error(t("ui.local.file.read.failed"));
+        const data = await browserAttachments.readDataUrl(blob);
+        upload.name = name; upload.size = blob.size;
+        message = { ...reference, name, size: blob.size, data: data.slice(data.indexOf(",") + 1) };
+      }
+    } catch (error) {
+      upload.status = "failed"; upload.error = error instanceof Error ? error.message : String(error);
+      renderAttachments(); refreshNoteControls();
+      return;
+    }
+    if (upload.status !== "pending") return;
+    await new Promise(resolve => {
+      attachmentRequests.set(requestId, { action: "import", scope: reference.scope, id: reference.id, upload, resolve });
+      upload.requestId = requestId;
+      vscode.postMessage({ ...message, type: "notes.attachment.import" });
+    });
+  }
+  function dropUpload(upload) {
+    uploads = uploads.filter(item => item !== upload);
+    if (upload.previewUrl) URL.revokeObjectURL(upload.previewUrl);
+    // A request already sent finishes in the Host; its late result is then ignored.
+    upload.status = "removed";
+  }
+  function resetUploads() {
+    for (const upload of [...uploads]) dropUpload(upload);
+    previews.clear(); closePreview(false);
+  }
+  function clipboardSources(transfer) {
+    const types = Array.from(transfer.types || [], type => type.toLowerCase());
+    // Office and web selections carry a rendered picture beside their text: keep the text paste.
+    if (transfer.getData("text/plain").trim() && types.includes("text/html")) return [];
+    const files = browserAttachments.clipboardFiles(transfer);
+    if (files.length) return files.map(({ file, image }, index) => ({ file, image: image && (!file.name || /^image\./i.test(file.name)), paste: true, index: files.length > 1 ? index : 0 }));
+    // Linux file managers copy files as file: URIs only. Their paths are on the UI machine,
+    // so the Host accepts them only when it runs there (checked by the Host).
+    return fileUris(transfer.getData("text/uri-list"), /^file:/i).map(uri => ({ uri, clipboard: true }));
+  }
+  function fileUris(value, scheme) {
+    return [...new Set(String(value || "").split(/\r?\n/).map(uri => uri.trim()).filter(uri => scheme.test(uri)))];
+  }
+  function dropSources(transfer) {
+    const folders = new Set(Array.from(transfer.items || []).filter(item => item.kind === "file")
+      .map(item => item.webkitGetAsEntry?.()).filter(entry => entry?.isDirectory).map(entry => entry.name));
+    // OS files carry their bytes, which also works when the Host runs on SSH, WSL or a container.
+    const files = Array.from(transfer.files || []);
+    if (files.length) return files.map(file => ({ file, folder: folders.has(file.name) && !file.type }));
+    return browserAttachments.droppedResourceUris(transfer).filter(uri => /^(file|vscode-remote):/i.test(uri)).map(uri => ({ uri }));
+  }
+  notesEditor.addEventListener("paste", event => {
+    if (!noteDraft || !event.clipboardData || (event.target !== notesBody && event.target !== notesTitle)) return;
+    const sources = clipboardSources(event.clipboardData);
+    if (!sources.length) return;
+    event.preventDefault();
+    queueUploads(sources);
+  });
+  const dropOverlay = document.createElement("div");
+  dropOverlay.className = "notes-drop-overlay"; dropOverlay.hidden = true;
+  dropOverlay.textContent = t("notes.attachment.drop");
+  notesEditor.append(dropOverlay);
+  function acceptsDrop(event) {
+    return Boolean(noteDraft) && !draggedItem && browserAttachments.hasAttachmentData(event.dataTransfer);
+  }
+  for (const type of ["dragenter", "dragover"]) notesEditor.addEventListener(type, event => {
+    if (!acceptsDrop(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    dropOverlay.hidden = false;
+  }, true);
+  notesEditor.addEventListener("dragleave", event => {
+    if (!notesEditor.contains(event.relatedTarget)) dropOverlay.hidden = true;
+  }, true);
+  notesEditor.addEventListener("drop", event => {
+    dropOverlay.hidden = true;
+    if (!acceptsDrop(event)) return;
+    const sources = dropSources(event.dataTransfer);
+    // A dropped web link has no file: the text field keeps its own drop.
+    if (!sources.length) return;
+    event.preventDefault(); event.stopPropagation();
+    queueUploads(sources);
+  }, true);
+
+  function formatSize(size) {
+    if (!Number.isFinite(size)) return "";
+    if (size < 1024) return size.toLocaleString() + " B";
+    const [value, unit] = size < 1024 * 1024 ? [size / 1024, "KB"] : size < 1024 ** 3 ? [size / 1024 / 1024, "MB"] : [size / 1024 ** 3, "GB"];
+    return value.toLocaleString(undefined, { maximumFractionDigits: value < 10 ? 1 : 0 }) + " " + unit;
+  }
+  function isImage(attachment) { return /^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(attachment.mediaType); }
+  function svgIcon(paths) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
+    for (const d of paths) {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", d); svg.append(path);
+    }
+    return svg;
+  }
+  const FILE_ICON = ["M4 1.5h5l3.5 3.5v9.5h-8.5z", "M9 1.5v3.5h3.5"];
+  const DOWNLOAD_ICON = ["M8 2v8", "M4.5 7 8 10.5 11.5 7", "M3 13.5h10"];
+  const REMOVE_ICON = ["M4 4l8 8", "M12 4l-8 8"];
+  function tileButton(action, label, name, icon) {
+    const button = document.createElement("button"); button.type = "button";
+    button.className = "notes-attachment-icon"; button.dataset.attachmentAction = action;
+    button.setAttribute("aria-label", label + ": " + name); button.title = label;
+    if (icon) button.append(svgIcon(icon)); else button.textContent = label;
+    return button;
+  }
+  function attachmentTile({ name, size, meta, thumb, main, status }) {
+    const row = document.createElement("div"); row.className = "notes-attachment"; row.setAttribute("role", "listitem");
+    const button = document.createElement("button"); button.type = "button"; button.className = "notes-attachment-main";
+    button.title = name;
+    const preview = document.createElement("span"); preview.className = "notes-attachment-thumb";
+    preview.append(thumb || svgIcon(FILE_ICON));
+    const text = document.createElement("span"); text.className = "notes-attachment-text";
+    const label = document.createElement("span"); label.className = "notes-attachment-name"; label.textContent = name;
+    const detail = document.createElement("span"); detail.className = "notes-attachment-meta"; detail.textContent = meta || formatSize(size);
+    text.append(label, detail); button.append(preview, text);
+    if (main) { button.dataset.attachmentAction = main.action; button.setAttribute("aria-label", main.label + ": " + name); button.addEventListener("click", main.run); }
+    else button.disabled = true;
+    const error = document.createElement("span"); error.className = "notes-attachment-error"; error.setAttribute("role", "status");
+    if (status) row.dataset.status = status;
+    row.append(button, error);
+    return { row, button, preview, detail, error };
+  }
+  function savedAttachmentTile(attachment) {
+    const image = isImage(attachment) ? document.createElement("img") : undefined;
+    const tile = attachmentTile({ name: attachment.name, size: attachment.size, thumb: image,
+      main: image ? { action: "preview", label: t("notes.attachment.zoom"), run: () => openPreview(attachment, tile.button) }
+        : { action: "open", label: t("notes.attachment.open"), run: () => requestAttachment("open", attachment, tile.error) } });
+    tile.row.dataset.attachmentId = attachment.id;
+    if (image) {
+      image.alt = ""; image.hidden = true;
+      const fallback = svgIcon(FILE_ICON); tile.preview.append(fallback);
+      image.addEventListener("load", () => { image.hidden = false; fallback.remove(); });
+      image.addEventListener("error", () => { image.hidden = true; previews.delete(attachment.id); tile.error.textContent = t("notes.attachment.unavailable"); });
+      if (previews.has(attachment.id)) image.src = previews.get(attachment.id);
+      else requestAttachment("preview", attachment, { image, error: tile.error, attachment });
+    }
+    const download = tileButton("download", t("notes.attachment.download"), attachment.name, DOWNLOAD_ICON);
+    download.addEventListener("click", () => requestAttachment("download", attachment, tile.error));
+    const remove = tileButton("remove", t("notes.attachment.remove"), attachment.name, REMOVE_ICON);
+    remove.addEventListener("click", () => removeAttachment(attachment.id));
+    tile.row.insertBefore(download, tile.error); tile.row.insertBefore(remove, tile.error);
+    return tile.row;
+  }
+  function uploadTile(upload) {
+    let thumb;
+    if (upload.previewUrl) { thumb = document.createElement("img"); thumb.alt = ""; thumb.src = upload.previewUrl; }
+    const failed = upload.status === "failed";
+    const tile = attachmentTile({ name: upload.name, status: failed ? "failed" : "pending", thumb,
+      meta: failed ? t("notes.attachment.failed") : [formatSize(upload.size), t("notes.attachment.processing")].filter(Boolean).join(" · ") });
+    tile.row.dataset.uploadKey = upload.key;
+    if (!failed) tile.row.setAttribute("aria-busy", "true");
+    tile.error.textContent = failed ? upload.error : "";
+    if (failed) {
+      const retry = tileButton("retry", t("notes.attachment.retry"), upload.name);
+      retry.classList.add("notes-attachment-retry");
+      retry.addEventListener("click", () => {
+        upload.status = "queued"; renderAttachments(); refreshNoteControls(); pumpUploads();
+        attachmentsList.querySelector('[data-upload-key="' + upload.key + '"] .notes-attachment-main')?.focus();
+      });
+      tile.row.insertBefore(retry, tile.error);
+    }
+    const remove = tileButton("remove", t(failed ? "notes.attachment.dismiss" : "notes.attachment.cancel"), upload.name, REMOVE_ICON);
+    remove.addEventListener("click", () => {
+      dropUpload(upload); renderAttachments(); refreshNoteControls();
+      (attachmentsList.querySelector(".notes-attachment-main:not(:disabled)") || attachButton).focus();
+    });
+    tile.row.insertBefore(remove, tile.error);
+    return tile.row;
+  }
+  function removeAttachment(attachmentId) {
+    if (!noteDraft) return;
+    const index = (noteDraft.attachments || []).findIndex(item => item.id === attachmentId);
+    if (index < 0) return;
+    noteDraft.attachments = noteDraft.attachments.filter(item => item.id !== attachmentId);
+    previews.delete(attachmentId);
+    noteDirty = true; persist(); renderAttachments(); refreshNoteControls();
+    const rows = attachmentsList.querySelectorAll(".notes-attachment-main:not(:disabled)");
+    (rows[Math.min(index, rows.length - 1)] || attachButton).focus();
+    saveNote();
+  }
+  function renderAttachments() {
+    const owner = noteDraft ? noteDraft.scope + ":" + noteDraft.id : "";
+    if (owner !== previewOwner) { previews.clear(); previewOwner = owner; }
+    const focused = attachmentsList.contains(document.activeElement) ? document.activeElement : null;
+    const focusKey = focused && [focused.closest("[data-attachment-id], [data-upload-key]")?.dataset, focused.dataset.attachmentAction];
+    attachmentsList.replaceChildren();
+    for (const attachment of noteDraft?.attachments || []) attachmentsList.append(savedAttachmentTile(attachment));
+    if (noteDraft) for (const upload of uploads) if (upload.scope === noteDraft.scope) attachmentsList.append(uploadTile(upload));
+    attachmentsList.hidden = !attachmentsList.childElementCount;
+    if (focusKey?.[0]) {
+      const row = [...attachmentsList.children].find(item => item.dataset.attachmentId ? item.dataset.attachmentId === focusKey[0].attachmentId : item.dataset.uploadKey === focusKey[0].uploadKey);
+      (row?.querySelector('[data-attachment-action="' + focusKey[1] + '"]') || row?.querySelector(".notes-attachment-main"))?.focus();
+    }
+  }
+  function closePreview(restoreFocus = true) {
+    if (!previewDialog) return;
+    const { element, trigger, attachmentId } = previewDialog;
+    previewDialog = null; element.remove();
+    if (!restoreFocus) return;
+    const target = trigger?.isConnected ? trigger : attachmentsList.querySelector('[data-attachment-id="' + attachmentId + '"] .notes-attachment-main');
+    (target || attachButton).focus();
+  }
+  function openPreview(attachment, trigger) {
+    closePreview(false);
+    const element = document.createElement("div"); element.className = "notes-preview";
+    element.setAttribute("role", "dialog"); element.setAttribute("aria-modal", "true"); element.setAttribute("aria-label", attachment.name);
+    const frame = document.createElement("div"); frame.className = "notes-preview-frame";
+    const image = document.createElement("img"); image.alt = attachment.name;
+    const error = document.createElement("p"); error.className = "notes-attachment-error"; error.setAttribute("role", "status");
+    image.addEventListener("error", () => { image.hidden = true; error.textContent = t("notes.attachment.unavailable"); });
+    if (previews.has(attachment.id)) image.src = previews.get(attachment.id);
+    else { image.hidden = true; requestAttachment("preview", attachment, { image, error, attachment }); }
+    const caption = document.createElement("div"); caption.className = "notes-preview-caption";
+    const name = document.createElement("strong"); name.textContent = attachment.name;
+    const size = document.createElement("span"); size.textContent = formatSize(attachment.size);
+    caption.append(name, size);
+    const actions = document.createElement("div"); actions.className = "notes-preview-actions";
+    for (const action of ["open", "download", "close"]) {
+      const button = document.createElement("button"); button.type = "button"; button.dataset.previewAction = action;
+      button.textContent = t(action === "close" ? "ui.close" : "notes.attachment." + action);
+      button.addEventListener("click", () => action === "close" ? closePreview() : requestAttachment(action, attachment, error));
+      actions.append(button);
+    }
+    frame.append(image, error, caption, actions);
+    element.append(frame);
+    element.addEventListener("click", event => { if (event.target === element) closePreview(); });
+    element.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); closePreview(); return; }
+      if (event.key !== "Tab") return;
+      const buttons = [...actions.querySelectorAll("button")];
+      const index = buttons.indexOf(document.activeElement);
+      if (event.shiftKey ? index <= 0 : index === buttons.length - 1) {
+        event.preventDefault(); buttons[event.shiftKey ? buttons.length - 1 : 0].focus();
+      }
+    });
+    notesPanel.append(element);
+    previewDialog = { element, trigger, attachmentId: attachment.id };
+    actions.querySelector('[data-preview-action="close"]').focus();
   }
   function setNotesOpen(open) {
     notesPanel.hidden = !open;
@@ -237,8 +509,8 @@ globalThis.AgentFactoryChat.notes = function (host) {
     } else { finishNotesDrag(); saveNote(); }
     renderExplorer();
   }
-  function refreshNoteControls(updateStatus = true) {
-    const pending = Boolean(noteSending || noteDirty || noteMoving || attachmentPending || folderOperation || folderEdit);
+  function refreshNoteControls() {
+    const pending = Boolean(noteSending || noteDirty || noteMoving || attachmentBusy() || folderOperation || folderEdit);
     document.getElementById("notes-new").disabled = pending;
     notesFolderAdd.disabled = !notesLoaded || pending || Boolean(noteMoving);
     notesSearch.disabled = Boolean(folderOperation || folderEdit);
@@ -246,15 +518,20 @@ globalThis.AgentFactoryChat.notes = function (host) {
     if (folderInput) folderInput.disabled = Boolean(folderOperation);
     for (const tab of notesScopeTabs) tab.disabled = pending;
     document.getElementById("notes-back").disabled = pending;
+    // Typing continues while files are copied: imports never change the note revision.
     notesTitle.disabled = Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
     notesBody.disabled = Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
-    attachButton.disabled = pending || !noteDraft || noteFailed;
+    attachButton.disabled = !noteDraft || Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
+    insertButton.disabled = Boolean(insertRequest || uploadsBusy());
     for (const button of notesList.querySelectorAll("[data-note-id]")) button.disabled = pending;
-    for (const button of attachmentsList.querySelectorAll('[data-attachment-action="remove"]')) button.disabled = pending;
     document.getElementById("notes-save-copy").hidden = !noteFailed;
-    if (updateStatus && !noteFailed && !folderOperation && !folderEdit) notesStatus.textContent = t(pending ? "notes.saving" : "notes.saved");
   }
+  let editorOwner = "";
   function renderNoteEditor() {
+    const owner = noteDraft ? noteDraft.scope + ":" + noteDraft.id : "";
+    // Failed copies belong to the note that received them. Pending copies block note changes.
+    if (owner !== editorOwner) resetUploads();
+    editorOwner = owner;
     notesSearch.hidden = false;
     notesFolderAdd.hidden = false;
     document.getElementById("notes-editor").hidden = !noteDraft;
@@ -276,8 +553,14 @@ globalThis.AgentFactoryChat.notes = function (host) {
     noteFailed = false;
     renderNoteEditor();
     persist();
-    document.getElementById("notes-list").replaceChildren();
-    notesStatus.textContent = t("notes.loading");
+    // Reloading the same scope keeps its rows and scroll; another scope's list starts as a skeleton.
+    const list = document.getElementById("notes-list");
+    if (list.dataset.scope === selectedNotesScope && list.childElementCount) globalThis.AgentFactoryLoading.refreshing(list, true);
+    else {
+      delete list.dataset.scope;
+      list.replaceChildren(globalThis.AgentFactoryLoading.skeleton(t("notes.loading"), 4));
+    }
+    notesStatus.textContent = "";
     vscode.postMessage({ type: "notes.list", scope: selectedNotesScope });
   }
   function saveNote() {
@@ -286,16 +569,32 @@ globalThis.AgentFactoryChat.notes = function (host) {
     noteSending = { ...noteDraft };
     noteDirty = false;
     const { scope, ...note } = noteSending;
-    vscode.postMessage({ type: "notes.save", scope, note });
+    noteSaveRequest = crypto.randomUUID();
+    noteReconcileRequest = null;
+    vscode.postMessage({ type: "notes.save", scope, note, requestId: noteSaveRequest });
+    clearTimeout(noteAckTimer);
+    noteAckTimer = setTimeout(reconcileNote, 30000);
     refreshNoteControls();
   }
+  // A late acknowledgement does not prove a failed write. Read the serialized store
+  // before choosing a revision; never retry an unknown write on a timer.
+  function reconcileNote() {
+    if (!noteSending) return;
+    noteFailed = true;
+    notesStatus.textContent = t("notes.save.unconfirmed");
+    refreshNoteControls();
+    noteReconcileRequest ||= crypto.randomUUID();
+    vscode.postMessage({ type: "notes.list", scope: noteSending.scope, requestId: noteReconcileRequest });
+    noteAckTimer = setTimeout(reconcileNote, 30000);
+  }
+  window.addEventListener("pagehide", () => clearTimeout(noteAckTimer));
   notesFolderAdd.addEventListener("click", () => {
-    if (!notesLoaded || noteDirty || noteSending || attachmentPending || noteMoving || folderOperation || folderEdit) return;
+    if (!notesLoaded || noteDirty || noteSending || attachmentBusy() || noteMoving || folderOperation || folderEdit) return;
     folderOperation = { kind: "create", requestId: crypto.randomUUID(), scope: selectedNotesScope };
     notesSearch.value = "";
     renderNoteFolders();
     refreshNoteControls(false);
-    notesStatus.textContent = t("notes.saving");
+    notesStatus.textContent = "";
     vscode.postMessage({ type: "notes.folder.create", requestId: folderOperation.requestId, scope: selectedNotesScope, parent: selectedNoteFolder, name: t("notes.folder.default") });
   });
   function focusFolderEditor(select = false) {
@@ -314,7 +613,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     focusFolder(folder);
   }
   function commitFolderName(input) {
-    if (!folderEdit || folderOperation || !input.isConnected) return;
+    if (!folderEdit || folderOperation || renderingFailedFolder || !input.isConnected) return;
     folderEdit.name = input.value;
     const name = input.value.trim();
     if (!name || name === "." || name === ".." || /[\/\\\x00-\x1f]/.test(name)) {
@@ -325,15 +624,15 @@ globalThis.AgentFactoryChat.notes = function (host) {
     if (name === folderEdit.folder.split("/").at(-1)) { cancelFolderEdit(); return; }
     folderOperation = { kind: "rename", requestId: crypto.randomUUID(), scope: selectedNotesScope, folder: folderEdit.folder };
     refreshNoteControls(false);
-    notesStatus.textContent = t("notes.saving");
+    notesStatus.textContent = "";
     vscode.postMessage({ type: "notes.folder.rename", requestId: folderOperation.requestId, scope: selectedNotesScope, folder: folderEdit.folder, name });
   }
   function moveNote(id, folder) {
     const note = noteRecords.find(n => n.id === id);
-    if (!note || noteMoving || noteDirty || noteSending || attachmentPending || folderOperation || folderEdit || (note.folder || "") === folder) return;
+    if (!note || noteMoving || noteDirty || noteSending || attachmentBusy() || folderOperation || folderEdit || (note.folder || "") === folder) return;
     noteMoving = {id, scope: selectedNotesScope};
     refreshNoteControls(false);
-    notesStatus.textContent = t("notes.saving");
+    notesStatus.textContent = "";
     vscode.postMessage({type: "notes.save", scope: selectedNotesScope, note: {...note, folder}});
   }
   function isNotesBackground(event) {
@@ -351,7 +650,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     dragElement = null; draggedItem = null;
   }
   function beginNotesDrag(event, item) {
-    if (!notesLoaded || noteMoving || noteDirty || noteSending || attachmentPending || folderOperation || folderEdit) { event.preventDefault(); return; }
+    if (!notesLoaded || noteMoving || noteDirty || noteSending || attachmentBusy() || folderOperation || folderEdit) { event.preventDefault(); return; }
     finishNotesDrag();
     draggedItem = { ...item, scope: selectedNotesScope };
     notesListView.classList.add("notes-dragging");
@@ -361,7 +660,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     dragElement.classList.add("notes-drag-source");
   }
   function canDropItem(folder) {
-    if (!draggedItem || draggedItem.scope !== selectedNotesScope || !notesLoaded || noteMoving || noteDirty || noteSending || attachmentPending || folderOperation || folderEdit) return false;
+    if (!draggedItem || draggedItem.scope !== selectedNotesScope || !notesLoaded || noteMoving || noteDirty || noteSending || attachmentBusy() || folderOperation || folderEdit) return false;
     if (draggedItem.kind === "note") return noteRecords.some(note => note.id === draggedItem.id && (note.folder || "") !== folder);
     const source = draggedItem.folder;
     const destination = [folder, source.split("/").at(-1)].filter(Boolean).join("/");
@@ -387,7 +686,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
   function moveFolder(folder, parent) {
     folderOperation = { kind: "move", requestId: crypto.randomUUID(), scope: selectedNotesScope, folder };
     refreshNoteControls(false);
-    notesStatus.textContent = t("notes.saving");
+    notesStatus.textContent = "";
     vscode.postMessage({ type: "notes.folder.move", scope: selectedNotesScope, requestId: folderOperation.requestId, folder, parent });
   }
   function folderDropTarget(element, folder, marker = element) {
@@ -500,13 +799,11 @@ globalThis.AgentFactoryChat.notes = function (host) {
     for (const note of visibleNotes) {
       const row = document.createElement("div"); row.className = "notes-entry";
       const button = document.createElement("button"); button.type = "button"; button.textContent = note.title || t("notes.untitled"); button.draggable = true; button.dataset.noteId = note.id;
-      button.disabled = Boolean(folderOperation || folderEdit || noteDirty || noteSending || attachmentPending); button.draggable = !button.disabled;
+      button.disabled = Boolean(folderOperation || folderEdit || noteDirty || noteSending || attachmentBusy()); button.draggable = !button.disabled;
       button.setAttribute("aria-current", String(noteDraft?.id === note.id));
       button.addEventListener("dragstart", event => beginNotesDrag(event, { kind: "note", id: note.id }));
       button.addEventListener("click", () => {
-        if (noteMoving || noteSending || noteDirty || attachmentPending) return;
-        noteDraft = {...note, scope:selectedNotesScope}; selectedNoteFolder = note.folder || "";
-        noteDirty = false; noteFailed = false; renderNoteEditor(); persist(); notesBody.focus();
+        openStoredNote(selectedNotesScope, note.id);
       });
       row.append(button);
       containers.get(note.folder || "").append(row);
@@ -514,8 +811,31 @@ globalThis.AgentFactoryChat.notes = function (host) {
     if (!list.childElementCount) list.textContent = t(query ? "notes.search.empty" : "notes.empty");
     notesListView.scrollTop = scrollTop;
   }
+  function openStoredNote(scope, id) {
+    pendingStoredNote = undefined;
+    if (noteDraft?.scope === scope && noteDraft?.id === id) {
+      notesBody.focus(); vscode.postMessage({ type: "control.home.visit", scope, id }); return true;
+    }
+    if (folderOperation || folderEdit || noteMoving || noteSending || noteDirty || attachmentBusy()) {
+      notesStatus.textContent = t("notes.draft.busy"); return false;
+    }
+    pendingStoredNote = { scope, id };
+    if (scope !== selectedNotesScope) {
+      selectNotesScope(notesScopeTabs.find(tab => tab.dataset.notesScope === scope));
+      return true;
+    }
+    if (!notesLoaded) return true;
+    pendingStoredNote = undefined;
+    const note = noteRecords.find(item => item.id === id);
+    if (!note) { notesStatus.textContent = t("control.home.missing"); return false; }
+    noteDraft = { ...note, scope }; selectedNoteFolder = note.folder || "";
+    noteDirty = false; noteFailed = false;
+    renderNoteEditor(); renderNoteFolders(); persist(); notesBody.focus();
+    vscode.postMessage({ type: "control.home.visit", scope, id });
+    return true;
+  }
   function acceptDraft(draft) {
-    if (folderOperation || folderEdit || noteMoving || attachmentPending) {
+    if (folderOperation || folderEdit || noteMoving || attachmentBusy()) {
       notesStatus.textContent = t("notes.draft.busy");
       return false;
     }
@@ -534,21 +854,47 @@ globalThis.AgentFactoryChat.notes = function (host) {
       if (!request || request.scope !== message.scope || request.id !== message.id) return;
       attachmentRequests.delete(message.requestId);
       if (attachmentPending === message.requestId) attachmentPending = null;
-      if (noteDraft?.id !== message.id || noteDraft?.scope !== message.scope) return;
+      if (request.action === "import") {
+        const { upload } = request;
+        request.resolve();
+        if (upload.status !== "pending") return;
+        if (message.error || !message.attachment) {
+          upload.status = "failed"; upload.error = message.error || t("notes.attachment.failed");
+        } else {
+          dropUpload(upload);
+          // The draft that started the copy is still open: navigation waits for pending files.
+          if (noteDraft?.scope === message.scope && !(noteDraft.attachments || []).some(item => item.id === message.attachment.id)) {
+            noteDraft.attachments = [...(noteDraft.attachments || []), message.attachment];
+            noteDirty = true; persist();
+            clearTimeout(noteSaveTimer); noteSaveTimer = setTimeout(saveNote, 200);
+          }
+        }
+        renderAttachments(); refreshNoteControls();
+        return;
+      }
+      if (noteDraft?.id !== message.id || noteDraft?.scope !== message.scope) {
+        if (request.action === "add") refreshNoteControls(false);
+        return;
+      }
       if (request.action === "preview") {
-        const { image, error } = request.element;
+        const { image, error, attachment } = request.element;
+        if (!message.error && message.preview) previews.set(attachment.id, message.preview);
         if (image.isConnected) {
           if (message.error || !message.preview) error.textContent = t("notes.attachment.unavailable");
-          else { image.src = message.preview; image.hidden = false; }
+          else image.src = message.preview;
+        }
+        if (previewDialog?.attachmentId === attachment.id && !message.error && message.preview) {
+          const large = previewDialog.element.querySelector(".notes-preview-frame img");
+          if (large) { large.src = message.preview; large.hidden = false; }
         }
         return;
       }
-      if (message.note) {
-        noteDraft = { ...message.note, scope: message.scope }; rememberNote(message.note);
-        renderAttachments(); renderNoteFolders(); persist();
-      }
       refreshNoteControls(!message.error);
-      if (message.error) notesStatus.textContent = t("notes.failed", message.error);
+      if (message.error) {
+        if (request.element instanceof HTMLElement && request.element.isConnected) request.element.textContent = message.error;
+        notesStatus.textContent = t("notes.failed", message.error);
+      }
+      if (request.action === "add" && message.uris?.length) queueUploads(message.uris.map(uri => ({ uri })));
       return;
     }
     if (message.type === "notes.insert.result") {
@@ -559,12 +905,30 @@ globalThis.AgentFactoryChat.notes = function (host) {
       return;
     }
     if (message.type === "notes.list.result") {
+      if (noteSending && message.requestId === noteReconcileRequest && message.scope === noteSending.scope) {
+        if (message.error) { notesStatus.textContent = t("notes.save.unconfirmed"); return; }
+        const stored = message.notes.find(note => note.id === noteSending.id);
+        const sameContent = stored && ["title", "body", "folder"].every(key => (stored[key] || "") === (noteSending[key] || "")) &&
+          JSON.stringify(stored.attachments || []) === JSON.stringify(noteSending.attachments || []);
+        if (sameContent && stored.revision === noteSending.revision + 1) {
+          receiveNotes({ type: "notes.save.result", scope: message.scope, id: stored.id, note: stored, requestId: noteSaveRequest });
+        } else {
+          // The store does not confirm this exact write. Keep the draft and offer a
+          // separate copy; an original late result can still reconcile this request.
+          notesStatus.textContent = t("notes.save.unconfirmed");
+          noteFailed = true; refreshNoteControls();
+        }
+        return;
+      }
       if (message.requestId) {
         const operation = folderOperation;
         if (!operation || message.requestId !== operation.requestId || message.scope !== operation.scope) return;
         folderOperation = null;
         if (message.error || !message.folder) {
-          renderNoteFolders(); refreshNoteControls(false);
+          // The replaced editor's blur during this re-render must not resubmit the rejected name.
+          renderingFailedFolder = true;
+          try { renderNoteFolders(); } finally { renderingFailedFolder = false; }
+          refreshNoteControls(false);
           notesStatus.textContent = t("notes.failed", message.error || "Folder update did not return a folder");
           focusFolderEditor();
           return;
@@ -591,13 +955,21 @@ globalThis.AgentFactoryChat.notes = function (host) {
       if (folderOperation || folderEdit) return;
       if (message.scope !== selectedNotesScope) return;
       const list = document.getElementById("notes-list");
-      list.replaceChildren();
+      const kept = list.dataset.scope === message.scope;
+      globalThis.AgentFactoryLoading.refreshing(list, false);
       notesStatus.textContent = message.error ? t("notes.failed", message.error) : "";
-      if (message.error) return;
+      // A failed reload keeps the rows already shown usable; a failed first load leaves only the error.
+      if (message.error) {
+        if (kept) { notesLoaded = true; refreshNoteControls(false); } else list.replaceChildren();
+        return;
+      }
       noteRecords = message.notes; noteFolders = message.folders || [];
       notesLoaded = true;
+      // renderNoteFolders replaces the rows itself, keeping folder expansion and the list scroll.
       renderNoteFolders();
+      list.dataset.scope = message.scope;
       refreshNoteControls(false);
+      if (pendingStoredNote) openStoredNote(pendingStoredNote.scope, pendingStoredNote.id);
       return;
     }
     if (message.type !== "notes.save.result") return;
@@ -610,12 +982,18 @@ globalThis.AgentFactoryChat.notes = function (host) {
       return;
     }
     if (!noteSending || message.scope !== noteSending.scope || message.id !== noteSending.id) return;
+    if (message.requestId && message.requestId !== noteSaveRequest) return;
+    if (!message.requestId && message.note && message.note.revision !== noteSending.revision + 1) return;
+    clearTimeout(noteAckTimer); noteReconcileRequest = null; noteSaveRequest = null;
     noteSending = null;
     if (message.error) {
       noteDirty = true;
       noteFailed = true;
       notesStatus.textContent = t("notes.failed", message.error);
     } else {
+      // A successful save leaves no notice and clears an earlier failure.
+      noteFailed = false;
+      notesStatus.textContent = "";
       noteDraft.revision = message.note.revision;
       rememberNote(message.note); renderNoteFolders();
       if (noteDirty) saveNote();
@@ -625,7 +1003,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
   }
 
   return {
-    notesPanel, setNotesOpen, receiveNotes, acceptDraft,
+    notesPanel, setNotesOpen, receiveNotes, acceptDraft, openStoredNote,
     get selectedNotesScope() { return selectedNotesScope; },
     get noteDraft() { return noteDraft; },
     get noteDirty() { return noteDirty; },

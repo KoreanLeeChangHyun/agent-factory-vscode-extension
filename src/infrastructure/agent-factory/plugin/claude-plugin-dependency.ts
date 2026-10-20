@@ -10,6 +10,9 @@ const OFFICIAL_REPOSITORY = "KoreanLeeChangHyun/agent-factory-claude-plugin";
 const LIST_TIMEOUT_MS = 15_000;
 const CHANGE_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
+// `--available` lists every plugin of every registered marketplace (about 2.3 MB for 3,900 plugins
+// on Claude Code 2.1.296), so it needs its own room to grow; the output is parsed whole, never cut.
+const MAX_CATALOG_OUTPUT_BYTES = 64 * 1024 * 1024;
 const pending = new WeakMap<ProcessRunner, Promise<void>>();
 
 interface InstalledRecord {
@@ -50,10 +53,15 @@ async function ensure(requiredBase: string, runner: ProcessRunner): Promise<void
 /** Read-only: the installed Agent Factory Claude Code plugin's version, without installing or updating anything. */
 export async function installedClaudePluginVersion(runner: ProcessRunner = runProcess): Promise<string | undefined> {
   try {
-    return (await installed(runner))?.version;
+    return await readInstalledClaudePluginVersion(runner);
   } catch {
     return undefined;
   }
+}
+
+/** Like `installedClaudePluginVersion`, but a failed plugin list is thrown so it is not mistaken for an outdated install. */
+export async function readInstalledClaudePluginVersion(runner: ProcessRunner = runProcess): Promise<string | undefined> {
+  return (await installed(runner))?.version;
 }
 
 async function installed(runner: ProcessRunner): Promise<InstalledRecord | undefined> {
@@ -65,7 +73,8 @@ async function installed(runner: ProcessRunner): Promise<InstalledRecord | undef
 }
 
 async function availableVersion(runner: ProcessRunner): Promise<string | undefined> {
-  const value = parseJson(await run(runner, ["plugin", "list", "--available", "--json"], LIST_TIMEOUT_MS, localize("claude.plugin.list")));
+  const value = parseJson(await run(runner, ["plugin", "list", "--available", "--json"], LIST_TIMEOUT_MS, localize("claude.plugin.list"),
+    MAX_CATALOG_OUTPUT_BYTES));
   const available = isRecord(value) && Array.isArray(value.available) ? value.available : undefined;
   if (!available) throw new PluginDependencyError(localize("claude.plugin.invalid.output", localize("claude.plugin.list")));
   const match = available.find(record => isRecord(record) && record.pluginId === PLUGIN_ID && typeof record.version === "string");
@@ -104,9 +113,11 @@ async function ensureMarketplace(runner: ProcessRunner): Promise<void> {
   await run(runner, ["plugin", "marketplace", "add", OFFICIAL_REPOSITORY], CHANGE_TIMEOUT_MS, localize("claude.plugin.marketplace.add"));
 }
 
-async function run(runner: ProcessRunner, arguments_: readonly string[], timeout: number, operation: string): Promise<string> {
+async function run(
+  runner: ProcessRunner, arguments_: readonly string[], timeout: number, operation: string, maxBuffer = MAX_OUTPUT_BYTES
+): Promise<string> {
   try {
-    const result = await runner(claudeExecutable(), arguments_, { timeout, maxBuffer: MAX_OUTPUT_BYTES });
+    const result = await runner(claudeExecutable(), arguments_, { timeout, maxBuffer });
     return result.stdout;
   } catch (error) {
     const detail = isRecord(error) && typeof error.stderr === "string" && error.stderr.trim() ? error.stderr.trim().slice(0, 500) : String(error);

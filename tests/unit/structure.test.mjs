@@ -65,12 +65,18 @@ test("an active main chat exposes an add button in the editor title", function (
   assert.equal(command.icon, "$(add)");
 });
 
-test("an active main chat can be renamed from the tab context menu", function () {
+test("an active main chat other than the conductor can be renamed from the tab context menu", function () {
   const items = packageJson.contributes.menus["editor/title/context"];
   const rename = items.find(function (item) {
     return item.command === "agentFactory.mainChat.rename";
   });
-  assert.equal(rename.when, "activeWebviewPanelId == agentFactory.mainChat");
+  // The conductor chat's name is fixed (Human request 2026-10-20); the host sets this context for its tab.
+  assert.equal(rename.when, "activeWebviewPanelId == agentFactory.mainChat && !agentFactory.conductorChatActive");
+  const sidebar = packageJson.contributes.menus["view/item/context"];
+  assert.equal(sidebar.find(item => item.command === "agentFactory.sidebar.rename").when, "view == agentFactory.agents && viewItem == agentFactoryAgent");
+  for (const item of sidebar.filter(entry => ["agentFactory.sidebar.delete", "agentFactory.sidebar.move"].includes(entry.command))) {
+    assert.equal(item.when, "view == agentFactory.agents && viewItem =~ /^agentFactory(Agent|Conductor)$/", "the conductor can still be moved or deleted");
+  }
 });
 
 test("chat template uses external static assets and a nonce CSP with WebAssembly compilation", function () {
@@ -80,7 +86,8 @@ test("chat template uses external static assets and a nonce CSP with WebAssembly
   assert.match(template, /src="\{\{scriptUri\}\}"/);
   assert.match(template, /src="\{\{markdownScriptUri\}\}"/);
   assert.match(template, /src="\{\{syntaxScriptUri\}\}"/);
-  assert.match(template, /src="\{\{iconUri\}\}"/);
+  assert.match(template, /src="\{\{conductorArtUri\}\}"/);
+  assert.match(template, /src="\{\{performerArtUri\}\}"/);
   assert.match(template, /href="\{\{styleUri\}\}"/);
   assert.doesNotMatch(template, /<style[ >]/);
 });
@@ -131,11 +138,11 @@ test("history and user question lists share one popup width", function () {
   assert.match(chatStyles, /\.utility-list-menu \{[\s\S]*width: min\(440px, calc\(100vw - 36px\)\);/);
 });
 
-test("composer keeps Fast inside agent settings while preserving submission actions", function () {
+test("composer keeps Fast inside agent settings and requests through prompt shortcuts", function () {
   assert.match(template, /id="model-button"/);
   assert.match(template, /id="model-menu"[^>]*role="dialog"/);
-  assert.match(template, /id="submission-menu"[^>]*role="menu"/);
-  assert.match(template, /id="submission-button"/);
+  assert.doesNotMatch(template, /id="submission-(?:menu|button)"/, "the former action menu is the built-in prompt shortcuts");
+  assert.match(template, /id="prompt-shortcut-menu"/);
   assert.doesNotMatch(template, /id="(?:reasoning|execution-mode)-button"/);
   assert.match(chatScript, /select.dataset.setting = "permissions"/);
   assert.match(chatScript, /type: "execution\.select", mode: select.value/);
@@ -143,7 +150,6 @@ test("composer keeps Fast inside agent settings while preserving submission acti
   assert.match(template, /id="agent-scope-parts"[\s\S]*id="agent-fast-setting"[\s\S]*id="fast-mode-button"/);
   assert.match(chatScript, /appendFastSetting\(menu\)/);
   assert.doesNotMatch(template, /id="goal-mode-button"/);
-  assert.match(chatScript, /submit\(action, workflow, goal\)/);
 });
 
 test("composer uses one SVG send button that becomes the stop control", function () {
@@ -466,4 +472,24 @@ test("control center assets belong to the separate window and use the shared the
   assert.match(center, /href="\{\{styleUri\}\}"/);
   assert.match(script, /AgentFactoryChat.maestro\(/);
   assert.doesNotMatch(template, /maestro.css|maestro.js|id="maestro-center"/);
+});
+
+
+test("both + buttons add soloists and the project conductor uses a stateful ON/OFF command", () => {
+  const open = packageJson.contributes.commands.find(item => item.command === "agentFactory.mainChat.open");
+  assert.equal(nlsKo[open.title.slice(1, -1)], "단독자 추가");
+  for (const menu of ["editor/title", "view/title"]) {
+    assert.ok(packageJson.contributes.menus[menu].some(item => item.command === open.command));
+  }
+  const toggle = packageJson.contributes.commands.find(item => item.command === "agentFactory.mainChat.toggleConductor");
+  const on = packageJson.contributes.commands.find(item => item.command === "agentFactory.mainChat.toggleConductorOff");
+  assert.equal(nlsKo[toggle.title.slice(1, -1)], "지휘자 OFF");
+  assert.equal(nlsKo[on.title.slice(1, -1)], "지휘자 ON");
+  const offEntry = packageJson.contributes.menus["view/title"].find(item => item.command === toggle.command);
+  const onEntry = packageJson.contributes.menus["view/title"].find(item => item.command === on.command);
+  assert.equal(offEntry.when, "view == agentFactory.agents && !agentFactory.conductorEnabled");
+  assert.equal(onEntry.when, "view == agentFactory.agents && agentFactory.conductorEnabled");
+  assert.equal(offEntry.group, onEntry.group, "one position, with mutually exclusive states");
+  assert.match(bootstrap, /command\("agentFactory\.mainChat\.toggleConductor", \(\) => container\.chatPanels\.setConductorEnabled\(true\)\)/);
+  assert.match(bootstrap, /command\("agentFactory\.mainChat\.toggleConductorOff", \(\) => container\.chatPanels\.setConductorEnabled\(false\)\)/);
 });

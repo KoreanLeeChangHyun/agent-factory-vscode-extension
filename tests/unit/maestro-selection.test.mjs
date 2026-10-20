@@ -8,9 +8,16 @@ const pick = settings => Object.fromEntries(Object.entries(settings).map(([role,
 
 test("every provider available: frontier Conductor/Expert, cheap Router/Editor/Explorer, value Worker/Scribe, cross-provider Verifier", () => {
   assert.deepEqual(pick(selectMaestroModels(all)), {
-    resolver: "claude-fable-5-1:high", main: "claude-opus-5-5:medium", router: "gpt-6-luna:low", editor: "gpt-6-luna:low", work: "claude-opus-5-5:high",
-    workLight: "claude-sonnet-5-5:medium", explore: "gpt-6-luna:medium", scribe: "claude-sonnet-5-5:medium", verification: "gpt-6-astra:high"
+    resolver: "claude-fable-5-1:high", main: "gpt-6-astra:medium", router: "gpt-6-luna:low", editor: "gpt-6-luna:low", work: "claude-opus-5-5:high",
+    workLight: "claude-sonnet-5-5:medium", explore: "gpt-6-luna:medium", scribe: "claude-sonnet-5-5:medium", designer: "gpt-6.1-sol:medium", verification: "gpt-6-astra:high"
   });
+});
+
+test("the Designer takes only OpenAI or Google models, so a Claude-only host leaves it unset", () => {
+  // Anthropic models have no image generator (Human request 2026-10-21, message c1c85ffb).
+  assert.ok(MAESTRO_CANDIDATES.designer.length > 0 && MAESTRO_CANDIDATES.designer.every(candidate => ["openai", "google"].includes(modelVendor(candidate.model))));
+  assert.deepEqual(selectMaestroModels(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]).designer, {});
+  assert.equal(selectMaestroModels(["gemini-4-argon", "gemini-3.8-flash"]).designer.model, "gemini-3.8-flash");
 });
 
 test("the Resolver is the strongest model: Fable 5.1, else GPT-6 Astra, else the strongest available", () => {
@@ -22,8 +29,8 @@ test("the Resolver is the strongest model: Fable 5.1, else GPT-6 Astra, else the
 
 test("a single provider gets that provider's best model per role and a Verifier other than the Expert's model", () => {
   const codex = selectMaestroModels(["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"]);
-  assert.deepEqual(pick(codex), { resolver: "gpt-6-astra:high", main: "gpt-6.1-sol:high", router: "gpt-6-luna:low", editor: "gpt-6-luna:low", work: "gpt-6-astra:high",
-    workLight: "gpt-6.1-sol:medium", explore: "gpt-6-luna:medium", scribe: "gpt-6.1-sol:low", verification: "gpt-6.1-sol:high" });
+  assert.deepEqual(pick(codex), { resolver: "gpt-6-astra:high", main: "gpt-6-astra:medium", router: "gpt-6-luna:low", editor: "gpt-6-luna:low", work: "gpt-6-astra:high",
+    workLight: "gpt-6.1-sol:medium", explore: "gpt-6-luna:medium", scribe: "gpt-6.1-sol:low", designer: "gpt-6.1-sol:medium", verification: "gpt-6.1-sol:high" });
   const claude = selectMaestroModels(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
   assert.deepEqual([claude.router.model, claude.work.model, claude.verification.model], ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"]);
   assert.equal(claude.router.reasoningEffort, undefined, "no effort is sent to a model without researched effort support");
@@ -33,7 +40,7 @@ test("a single provider gets that provider's best model per role and a Verifier 
 });
 
 test("unknown models are ignored and roles without a candidate stay unset", () => {
-  assert.deepEqual(pick(selectMaestroModels(["some-other-model"])), { resolver: "-", main: "-", router: "-", editor: "-", work: "-", workLight: "-", explore: "-", scribe: "-", verification: "-" });
+  assert.deepEqual(pick(selectMaestroModels(["some-other-model"])), { resolver: "-", main: "-", router: "-", editor: "-", work: "-", workLight: "-", explore: "-", scribe: "-", designer: "-", verification: "-" });
 });
 
 test("the policy is internally consistent", () => {
@@ -63,15 +70,15 @@ const row = names => { const s = selectMaestroModels(names.flatMap(name => catal
 
 test("each provider combination fills every role it can run", () => {
   const expected = {
-    codex: ["gpt-6.1-sol", "gpt-6-luna", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-astra"],
+    codex: ["gpt-6-astra", "gpt-6-luna", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-astra"],
     claude: ["claude-opus-5-5", "claude-haiku-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-fable-5-1"],
     claudeWithoutFable: ["claude-opus-5-5", "claude-haiku-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
     antigravity: ["antigravity/claude-opus-5-5-medium", "-", "-", "antigravity/claude-opus-5-5-high", "antigravity/claude-sonnet-5-5-medium", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-4-argon", "antigravity/claude-opus-5-5-high"],
     antigravityFlashOnly: ["gemini-3.8-flash", "-", "-", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash"],
-    "codex+claude": ["claude-opus-5-5", "gpt-6-luna", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-luna", "claude-sonnet-5-5", "gpt-6-astra", "claude-fable-5-1"],
-    "codex+antigravity": ["gpt-6.1-sol", "gpt-6-luna", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.1-sol", "antigravity/claude-opus-5-5-high", "gpt-6-astra"],
+    "codex+claude": ["gpt-6-astra", "gpt-6-luna", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-luna", "claude-sonnet-5-5", "gpt-6-astra", "claude-fable-5-1"],
+    "codex+antigravity": ["gpt-6-astra", "gpt-6-luna", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.1-sol", "antigravity/claude-opus-5-5-high", "gpt-6-astra"],
     "claude+antigravity": ["claude-opus-5-5", "claude-haiku-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "gemini-4-argon", "claude-fable-5-1"],
-    "codex+claude+antigravity": ["claude-opus-5-5", "gpt-6-luna", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-luna", "claude-sonnet-5-5", "gpt-6-astra", "claude-fable-5-1"],
+    "codex+claude+antigravity": ["gpt-6-astra", "gpt-6-luna", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-luna", "claude-sonnet-5-5", "gpt-6-astra", "claude-fable-5-1"],
     none: roles.map(() => "-")
   };
   for (const [combination, models] of Object.entries(expected)) {
@@ -98,10 +105,11 @@ test("Antigravity's Claude candidates record the effort their ID fixes, so a cop
 test("in a provider-bound chat Maestro moves only the chat's own role onto that provider", () => {
   const selected = selectMaestroModels(all);
   const current = { model: "gpt-6-astra", reasoningEffort: "medium" };
-  const codex = maestroForProvider(selected, "main", "codex", all, current);
-  assert.deepEqual(codex.main, { model: "gpt-6.1-sol", reasoningEffort: "high", fast: false });
-  assert.deepEqual({ ...codex, main: selected.main }, selected, "other roles keep the host-wide selection");
-  assert.equal(maestroForProvider(selected, "main", "claude", all, current), selected, "already on the bound provider");
+  assert.deepEqual(selected.main, { model: "gpt-6-astra", reasoningEffort: "medium", fast: false }, "the Conductor defaults to Codex GPT-6 Astra at medium effort, Fast unset");
+  const claude = maestroForProvider(selected, "main", "claude", all, current);
+  assert.deepEqual(claude.main, { model: "claude-opus-5-5", reasoningEffort: "medium", fast: false });
+  assert.deepEqual({ ...claude, main: selected.main }, selected, "other roles keep the host-wide selection");
+  assert.equal(maestroForProvider(selected, "main", "codex", all, current), selected, "already on the bound provider");
   assert.deepEqual(maestroForProvider(selected, "main", "antigravity", catalogs.antigravity, current).main.model, "antigravity/claude-opus-5-5-medium");
-  assert.deepEqual(maestroForProvider(selected, "main", "codex", ["claude-opus-5-5"], current).main, current, "no candidate keeps the current model");
+  assert.deepEqual(maestroForProvider(selected, "main", "claude", ["gpt-6-astra"], current).main, current, "no candidate keeps the current model");
 });

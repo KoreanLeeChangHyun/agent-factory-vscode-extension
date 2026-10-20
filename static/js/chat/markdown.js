@@ -310,7 +310,9 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     try { envelope = JSON.parse(candidate); } catch { return value; }
     if (!envelope || Array.isArray(envelope) || typeof envelope !== "object") return value;
     const keys = Object.keys(envelope);
-    const allowed = new Set(["decisionKind", "resultPath", "resultText", "status"]);
+    const allowed = new Set(["decisionKind", "decisionScope", "resultPath", "resultText", "status"]);
+    if (envelope.decisionScope !== undefined && envelope.decisionScope !== null &&
+        !["task-execution", "scope-expansion", "external-prerequisite"].includes(envelope.decisionScope)) return value;
     return keys.every(key => allowed.has(key)) && typeof envelope.status === "string" &&
       typeof envelope.resultPath === "string" && typeof envelope.resultText === "string"
       ? envelope.resultText : value;

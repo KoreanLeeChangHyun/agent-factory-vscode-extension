@@ -84,9 +84,6 @@
   text-overflow: ellipsis;
   white-space: nowrap; }
 
-.setting-button .submission-robot-icon {width: var(--af-icon-size-large);height: var(--af-icon-size-large);
-  flex: 0 0 auto; }
-
 .setting-button .chevron-icon {width: var(--af-icon-size-small);height: var(--af-icon-size-small);
   flex: 0 0 auto; }
 
@@ -94,5 +91,3 @@
   .setting-button {
     max-width: 150px; }
 }
-
-.setting-option .submit-icon { margin-left: auto; }

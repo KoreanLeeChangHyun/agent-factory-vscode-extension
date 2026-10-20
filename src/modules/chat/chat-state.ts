@@ -7,6 +7,8 @@ import { type TaskSelection } from "./task-selection";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 
+export const PERFORMER_CHAT_TITLE = "단독자";
+
 export interface CapturedAgentRun {
   readonly parentAgentId: string;
   readonly agentId: string;
@@ -58,9 +60,9 @@ export type ComposerPreferences = Pick<
 >;
 
 export function createDraftChatState(preferences: ComposerPreferences = {}): ChatPanelState {
-  return {
+  return withDirectSettings({
     panelId: randomUUID(),
-    title: "Main Agent",
+    title: PERFORMER_CHAT_TITLE,
     agentSettingsVersion: 1,
     ...JSON.parse(JSON.stringify(preferences)),
     businessMode: "normal",
@@ -68,7 +70,7 @@ export function createDraftChatState(preferences: ComposerPreferences = {}): Cha
     goalMode: false,
     taskMode: "direct",
     workLoopMode: false
-  };
+  });
 }
 
 export function restoreChatState(
@@ -82,15 +84,17 @@ export function restoreChatState(
   // A migrated snapshot never reads its parent again, including intentionally empty maps.
   if (value.agentSettingsVersion === 1) preferences = {agentPermissions: preferences.agentPermissions};
   const storedModels = parseAgentModels(value.agentModels);
+  const storedTitle = readNonEmptyString(value.title);
   const agentModels = value.agentSettingsVersion === 1 ? storedModels : {
     ...preferences.agentModels,
     ...Object.fromEntries(Object.entries(storedModels ?? {}).map(([role, fields]) =>
       [role, {...preferences.agentModels?.[role as keyof AgentModels], ...fields}]))
   };
-  return {
+  return withDirectSettings({
     ...(value.agentSettingsVersion === 1 ? {agentSettingsVersion: 1 as const} : {}),
     panelId: readNonEmptyString(value.panelId) ?? randomUUID(),
-    title: readNonEmptyString(value.title) ?? "Main Agent",
+    title: (storedTitle === "Main Agent" || storedTitle === "수행자") && (value.role ?? "main") === "main"
+      ? PERFORMER_CHAT_TITLE : storedTitle ?? PERFORMER_CHAT_TITLE,
     ...(typeof value.projectRoot === "string" && isAbsolute(value.projectRoot) && !value.projectRoot.includes("\0")
       ? { projectRoot: value.projectRoot } : {}),
     ...(readCapturedRun(value.capturedRun, value.agentId) ? { capturedRun: readCapturedRun(value.capturedRun, value.agentId) } : {}),
@@ -142,7 +146,22 @@ export function restoreChatState(
     ...(readManagedId(value.conversationId)
       ? { conversationId: readManagedId(value.conversationId) }
       : {})
+  });
+}
+
+/**
+ * A Main chat saved before the direct (performer mode) settings existed starts them from a copy of its own
+ * Conductor settings. The copy is part of the restored state, so it is saved with the next change and never
+ * re-derived from later Conductor edits (Human request 2026-10-19, message 82b9a0a9).
+ */
+function withDirectSettings(state: ChatPanelState): ChatPanelState {
+  if ((state.role ?? "main") !== "main" || state.agentModels?.direct || !state.model) return state;
+  const direct = {
+    ...(state.model ? { model: state.model } : {}),
+    ...(state.reasoning ? { reasoningEffort: state.reasoning } : {}),
+    ...(typeof state.fastMode === "boolean" ? { fast: state.fastMode } : {})
   };
+  return { ...state, agentModels: { ...state.agentModels, direct } };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

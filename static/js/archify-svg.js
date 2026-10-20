@@ -3,7 +3,7 @@
   /**
    * Turns an Archify preview (svg + styles) into an inert data-image source: scripts, foreign objects, event handlers
    * and external references are removed, and the diagram follows the current VS Code theme.
-   * Shared by the Archify editor and the control center's document viewer.
+   * Used by the control center's document viewer for its still preview; the Archify editor runs the official viewer.
    */
   globalThis.AgentFactoryArchifySvg = function (message) {
     const source = /^<svg\b[^>]*\bxmlns=/.test(message.svg) ? message.svg : message.svg.replace(/<svg\b/, '<svg xmlns="http://www.w3.org/2000/svg"');

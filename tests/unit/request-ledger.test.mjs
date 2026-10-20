@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { importTypeScript } from '../support/import-typescript.mjs';
+const { trackRequests, runStartedAt, NOT_STARTED_STALL_MS } = await importTypeScript('src/modules/chat/request-ledger.ts');
+const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
+
+const at = minute => new Date(Date.UTC(2026, 9, 19, 10, minute)).toISOString();
+const runId = (minute, tag) => `run-20261019T10${String(minute).padStart(2, '0')}00000000Z-${tag}`;
+const route = (messageId, minute, extra = {}) => ({ messageId, producer: 'chat', revision: 1, observedAt: at(minute), status: 'completed', agentId: 'main-a', request: messageId, ...extra });
+const run = (id, messageIds, status, extra = {}) => ({ agentId: 'main-a', runId: id, request: '', messageIds, status, text: '', final: status !== 'running', conflicts: [], ...extra });
+const output = (r, extra = {}) => ({ id: 'output-' + r.runId, producer: 'chat', revision: 1, runs: [r], ...extra });
+const task = (id, parentRunId, status, finishedMinute) => ({ id, title: id, workStatus: status,
+  runs: [{ role: 'work', agentId: 'worker-' + id, runId: runId(finishedMinute ?? 0, id), parentRunId, status, ...(finishedMinute !== undefined ? { finishedAt: at(finishedMinute) } : {}) }] });
+const byMessage = list => Object.fromEntries(list.map(item => [item.messageId, item]));
+
+test('routing and final output delivery have their own next actor, independent of conductor execution', () => {
+  const r = run(runId(1, 'answer'), ['m'], 'completed');
+  for (const editorStatus of ['waiting', 'running']) {
+    const tracked = trackRequests({ flows: [{ chatId: 'chat', title: 'Main', routes: [route('m', 1)],
+      outputs: [output(r, { delivery: 'pending', editor: { status: editorStatus } })] }] })[0];
+    assert.deepEqual([tracked.stage, tracked.next, tracked.reason], ['waiting-internal', 'output', editorStatus === 'running' ? 'output-processing' : 'output-queued']);
+  }
+  const delivered = trackRequests({ flows: [{ chatId: 'chat', title: 'Main', routes: [route('m', 1)], outputs: [output(r, { delivery: 'ready' })] }] })[0];
+  assert.equal(delivered.reason, 'answer-delivered');
+  const routing = trackRequests({ flows: [{ chatId: 'chat', title: 'Main', routes: [route('m', 1, { agentId: undefined, status: 'running' })], outputs: [] }] })[0];
+  assert.equal(routing.next, 'router');
+});
+
+test('one chat keeps every request, its corrections and its own stage across a topic switch', () => {
+  const r1 = runId(1, 'one'), r3 = runId(3, 'three'), r4 = runId(4, 'four');
+  const flows = [{ chatId: 'chat', title: 'Main', routes: [
+    route('feature-a', 1), route('feature-b', 2), route('feature-c', 3), route('question', 4),
+    route('fix-c', 5, { follows: r3, followKind: 'continue', request: 'make it blue' })
+  ], outputs: [output(run(r1, ['feature-a'], 'completed')), output(run(r3, ['feature-c'], 'running')),
+    output(run(r4, ['question'], 'needs-human-decision', { text: 'Which format?' }))] }];
+  const entries = [{ id: 'wf', mainAgentId: 'main-a', status: 'active', tasks: [task('impl-a', r1, 'running')] }];
+  const result = byMessage(trackRequests({ flows, entries, now: Date.parse(at(6)) }));
+  assert.deepEqual(Object.keys(result), ['feature-a', 'feature-b', 'feature-c', 'question'], 'A correction is not a new request');
+  assert.deepEqual([result['feature-a'].stage, result['feature-a'].next, result['feature-a'].reason, result['feature-a'].tasks], ['waiting-internal', 'performer', 'performer-running', 1]);
+  assert.deepEqual([result['feature-b'].stage, result['feature-b'].next], ['not-started', 'conductor'], 'A routed message without a run is not started, not completed');
+  assert.equal(result['feature-b'].stalled, true, 'Not started for longer than the threshold');
+  assert.deepEqual([result['feature-c'].stage, result['feature-c'].corrections.map(item => item.text)], ['running', ['make it blue']]);
+  assert.deepEqual([result.question.stage, result.question.next, result.question.detail, result.question.decision.runId], ['needs-human-decision', 'user', 'Which format?', r4]);
+});
+
+test('a delivered answer or a finished performer alone never completes a request', () => {
+  const r1 = runId(1, 'one'), r2 = runId(2, 'two');
+  const flows = [{ chatId: 'chat', title: 'Main', routes: [route('ask', 1), route('build', 2)],
+    outputs: [output(run(r1, ['ask'], 'completed', { text: 'Here is the review.' })), output(run(r2, ['build'], 'completed'))] }];
+  const finished = [{ id: 'wf', mainAgentId: 'main-a', status: 'active', tasks: [task('impl', r2, 'completed', 9)] }];
+  let result = byMessage(trackRequests({ flows, entries: finished }));
+  assert.deepEqual([result.ask.stage, result.ask.reason, result.ask.next], ['result-check', 'answer-delivered', 'user']);
+  assert.deepEqual([result.build.stage, result.build.reason, result.build.next], ['waiting-internal', 'awaiting-report', 'conductor'], 'The performer ended after the conductor run: its report is pending');
+  // The engine report continues the delegating run; its own state is the request's state.
+  const report = (status, minute) => [route('report', minute, { request: '[Engine workflow result — not a new Human request]\n' + JSON.stringify({ parentAgentId: 'main-a', parentRunId: r2 }) })];
+  const r10 = runId(10, 'report');
+  for (const [status, stage, reason] of [['running', 'running', 'report-running'], ['failed', 'failed', 'report-failed'], ['completed', 'result-check', 'result-reported']]) {
+    const withReport = [{ ...flows[0], routes: [...flows[0].routes, ...report(status, 10)], outputs: [...flows[0].outputs, output(run(r10, ['report'], status))] }];
+    result = byMessage(trackRequests({ flows: withReport, entries: finished }));
+    assert.equal(result.report, undefined, 'An engine report is not a Human request');
+    assert.deepEqual([result.build.stage, result.build.reason], [stage, reason], status);
+    assert.ok(result.build.runs.some(item => item.runId === r10 && item.kind === 'report'));
+  }
+  const confirmed = [{ ...flows[0], acknowledged: { ask: at(20) } }];
+  assert.deepEqual([byMessage(trackRequests({ flows: confirmed })).ask.stage, byMessage(trackRequests({ flows: confirmed })).ask.next], ['completed', 'none'], 'Only the Human confirmation completes it');
+});
+
+test('a decision answer links to its request and is not started until a run carries it', () => {
+  const r1 = runId(1, 'one'), r6 = runId(6, 'six');
+  const base = { chatId: 'chat', title: 'Main', routes: [route('work', 1), route('yes', 5, { follows: r1, followKind: 'answer', request: 'Yes, proceed' })],
+    outputs: [output(run(r1, ['work'], 'needs-human-decision', { text: 'Proceed?' }))] };
+  let result = trackRequests({ flows: [base] });
+  assert.equal(result.length, 1);
+  assert.deepEqual([result[0].stage, result[0].reason, result[0].corrections[0].kind], ['not-started', 'answer-pending-start', 'answer']);
+  result = trackRequests({ flows: [{ ...base, outputs: [...base.outputs, output(run(r6, ['yes'], 'running'))] }] });
+  assert.deepEqual([result[0].stage, result[0].runs.map(item => item.runId)], ['running', [r1, r6]]);
+  const performerDecision = [{ id: 'wf', mainAgentId: 'main-a', status: 'active', tasks: [task('impl', r1, 'needs-human-decision')] }];
+  result = trackRequests({ flows: [{ ...base, routes: [base.routes[0]], outputs: [output(run(r1, ['work'], 'completed'))] }], entries: performerDecision });
+  assert.deepEqual([result[0].stage, result[0].reason, result[0].next], ['needs-human-decision', 'performer-decision', 'user'], 'A performer decision is a Human decision, not internal waiting');
+});
+
+test('restored, recovered and failed requests say what evidence they have', () => {
+  const r1 = runId(1, 'one');
+  const flows = [{ chatId: 'chat', title: 'Main', routes: [
+    route('cached', 1, { status: 'waiting', restored: true }), route('absent', 2, { restored: true, runtimeCheck: 'absent', checkedAt: at(9) }),
+    route('routing-error', 3, { status: 'failed', explanation: 'router unavailable' }), route('recovered', 4, { restored: true }), route('stale-run', 5)
+  ], outputs: [output(run(r1, ['recovered'], 'needs-human-decision', { settled: true, recovered: true }), { restored: true }),
+    output(run(runId(5, 'five'), ['stale-run'], 'running'), { restored: true })] }];
+  const result = byMessage(trackRequests({ flows, now: Date.parse(at(9)) + NOT_STARTED_STALL_MS * 10 }));
+  assert.deepEqual([result.cached.stage, result.cached.reason, result.cached.next, result.cached.evidence], ['unconfirmed', 'insufficient-evidence', 'unknown', 'none']);
+  assert.deepEqual([result.absent.stage, result.absent.reason, result.absent.next, result.absent.stalled], ['not-started', 'no-run-recorded', 'user', false],
+    'Nothing will start it by itself, so it is the Human\'s turn, not a stall');
+  assert.deepEqual([result['routing-error'].stage, result['routing-error'].detail], ['failed', 'router unavailable']);
+  assert.deepEqual([result.recovered.stage, result.recovered.evidence], ['needs-human-decision', 'recovered']);
+  assert.deepEqual([result['stale-run'].stage, result['stale-run'].reason], ['unconfirmed', 'insufficient-evidence'], 'A cached running observation is not claimed as running');
+});
+
+test('the store recovers message links, records absence and confirmation, and keeps them across a restart', () => {
+  let store = new MessageFlowStore();
+  store.record('chat', 'Main', { route: route('m1', 1) });
+  store.record('chat', 'Main', { route: route('m2', 2) });
+  store.record('chat', 'Main', { route: route('routing', 3, { status: 'running' }) });
+  store.record('chat', 'Main', { output: output(run(runId(4, 'live'), ['m3'], 'running')) });
+  assert.deepEqual(store.unlinked(), [], 'An open chat still reports its own messages');
+  const reopened = new MessageFlowStore(store.snapshot());
+  assert.deepEqual(reopened.unlinked().map(item => item.messageId), ['m1', 'm2', 'routing']);
+  store = reopened;
+  assert.equal(store.link('chat', 'm1', { agentId: 'main-a-c1', runId: runId(1, 'found'), status: 'needs-human-decision' }), true);
+  assert.equal(store.link('chat', 'm1', { agentId: 'main-a-c1', runId: runId(1, 'other'), status: 'completed' }), false, 'An existing link is never replaced');
+  assert.equal(store.markAbsent('chat', 'm2'), true);
+  assert.equal(store.markAbsent('chat', 'routing'), true);
+  assert.deepEqual(store.unlinked(), []);
+  assert.equal(store.acknowledge('chat', 'unknown-message'), false);
+  const restored = new MessageFlowStore(store.snapshot());
+  const result = byMessage(trackRequests({ flows: restored.snapshot() }));
+  assert.deepEqual([result.m1.stage, result.m1.agentId, result.m1.evidence], ['needs-human-decision', 'main-a-c1', 'recovered']);
+  assert.deepEqual([result.m2.stage, result.m2.reason], ['not-started', 'no-run-recorded']);
+  assert.equal(result.m3.stage, 'unconfirmed', 'A run observed before the restart is unconfirmed until the runtime is read');
+  restored.settle('main-a', runId(4, 'live'), 'completed');
+  assert.equal(restored.acknowledge('chat', 'm3'), true);
+  assert.equal(restored.acknowledge('chat', 'm3'), false, 'Confirmation is idempotent');
+  assert.equal(byMessage(trackRequests({ flows: new MessageFlowStore(restored.snapshot()).snapshot() })).m3.stage, 'completed');
+});
+
+test('run IDs order runs by their creation time', () => {
+  assert.equal(runStartedAt('run-20261019T135155339099Z-ef9ebfaa'), Date.UTC(2026, 9, 19, 13, 51, 55, 339));
+  assert.equal(runStartedAt('dispatch-x'), undefined);
+});
+
+test('interview and planning requests are pre-start phases until work is delegated, never approvals', () => {
+  const r1 = runId(1, 'one'), r2 = runId(2, 'two'), r3 = runId(3, 'three');
+  const flows = [{ chatId: 'chat', title: 'Main', routes: [route('interview', 1, { businessMode: 'interview' }), route('plan', 2, { businessMode: 'planning' }),
+    route('plan-run', 3), route('later', 4, { businessMode: 'interview' })],
+  outputs: [output(run(r1, ['interview'], 'needs-human-decision', { text: 'Shall we start the interview?' })), output(run(r2, ['plan'], 'running')),
+    output(run(r3, ['plan-run'], 'planning'))] }];
+  let result = byMessage(trackRequests({ flows }));
+  assert.deepEqual([result.interview.stage, result.interview.next, result.interview.reason, result.interview.decision.runId], ['interviewing', 'user', 'interview-answer', r1]);
+  assert.deepEqual([result.plan.stage, result.plan.next, result.plan.reason], ['planning', 'conductor', 'planning-organizing']);
+  assert.deepEqual([result['plan-run'].stage, result['plan-run'].reason], ['planning', 'planning-run'], 'The runtime planning state is planning');
+  assert.deepEqual([result.later.stage, result.later.next], ['not-started', 'conductor'], 'An interview message that has not started is not started');
+  // Delegated work ends the pre-start phase: the request follows its work.
+  const entries = [{ id: 'wf', mainAgentId: 'main-a', status: 'active', tasks: [task('impl', r1, 'running')] }];
+  const delegated = [{ ...flows[0], outputs: [output(run(r1, ['interview'], 'completed')), ...flows[0].outputs.slice(1)] }];
+  assert.equal(byMessage(trackRequests({ flows: delegated, entries })).interview.stage, 'waiting-internal');
+  // The Human can close an interview that waits on them; that is not an approval and starts nothing.
+  result = byMessage(trackRequests({ flows: [{ ...flows[0], acknowledged: { interview: at(9) } }] }));
+  assert.equal(result.interview.stage, 'completed');
+});

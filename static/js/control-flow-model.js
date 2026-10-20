@@ -1,7 +1,17 @@
+/* UI status groups leave the recorded stages intact for navigation and execution history. */
+globalThis.AgentFactoryConductorFlowStatus = function (item) {
+  "use strict";
+  const status = item.tracked?.stage || item.status;
+  if (["interviewing", "planning"].includes(status)) return item.tracked?.next === "user" ? "waiting" : "running";
+  if (["not-started", "needs-human-decision", "waiting-internal", "waiting-worker", "result-check", "idle"].includes(status)) return "waiting";
+  if (status === "skipped") return "cancelled";
+  return ["running", "waiting", "failed", "completed", "cancelled"].includes(status) ? status : "unknown";
+};
+
 /* Read-only graph projection. Only recorded identities establish ownership or request relationships. */
 globalThis.AgentFactoryConductorFlowModel = function (source) {
   "use strict";
-  const { chats = [], entries = [], team, rows = [], disconnected = false, tasksError = false } = source;
+  const { chats = [], entries = [], team, rows = [], disconnected = false, tasksError = false, tracked = [] } = source;
   const nodes = new Map(), edges = new Map(), runRequests = new Map();
   const key = (...parts) => JSON.stringify(parts);
   const terminal = status => ["completed", "failed", "cancelled", "skipped"].includes(status);
@@ -31,7 +41,11 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     edges.set(id, { id, from, to, label, status: status || nodes.get(to).status,
       requests: [...new Set([...(previous?.requests || []), ...requests])] });
   }
+  // A chat's internal Main sessions (`<primary>-c<N>`) answer its concurrent messages; they have no chat of their own,
+  // so their questions and tasks are drawn under the primary session (Human request b7b5fac2).
+  const primaryOf = agentId => /^(main-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-c\d+$/.exec(agentId || "")?.[1] || agentId;
   function conductor(agentId, title, requests = [], prefix = "agent") {
+    if (prefix === "agent") agentId = primaryOf(agentId);
     return add({ id: key(prefix, agentId), kind: "conductor", rank: 1, title: title || agentId, agentId: prefix === "agent" ? agentId : undefined,
       identity: agentId, status: "unknown", requests });
   }
@@ -39,20 +53,36 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
 
   for (const chat of chats) {
     const routes = new Map((chat.routes || []).map(route => [route.messageId, route]));
+    // A decision answer or "continue current request" message belongs to the request it follows (recorded evidence).
+    const requestOfRun = new Map();
     const runs = new Map();
     for (const output of chat.outputs || []) for (const run of output.runs || []) {
       for (const messageId of run.messageIds?.length ? run.messageIds : [run.runId]) runs.set(messageId, { run, output });
     }
     for (const messageId of new Set([...routes.keys(), ...runs.keys()])) {
       const route = routes.get(messageId), { run, output } = runs.get(messageId) || {};
+      const followed = route?.follows ? requestOfRun.get(route.follows) : undefined;
+      if (followed) {
+        if (run) {
+          requestOfRun.set(run.runId, followed);
+          runRequests.set(key(run.agentId, run.runId), [followed, ...runRequests.get(key(run.agentId, run.runId)) || []]);
+          const owner = conductor(run.agentId, chat.title || run.agentId, [followed]);
+          owner.states.push(observed(run.status, output.restored && !run.settled));
+        }
+        continue;
+      }
       const id = key("message", chat.chatId, messageId), requests = [id];
-      const requestStatus = run ? observed(run.status, output.restored) : observed(route?.status, route?.restored);
+      if (run) requestOfRun.set(run.runId, id);
+      // A finished routing step only chose a session: without a run the request has not started.
+      const requestStatus = run ? observed(run.status, output.restored && !run.settled)
+        : route && ["completed", "skipped"].includes(route.status) ? (route.restored ? "unknown" : "waiting") : observed(route?.status, route?.restored);
       const title = route?.request || run?.request || messageId;
       // Older cached internal deliveries have this explicit runtime marker. They are reports, never new user requests.
       const report = title.startsWith("[Engine workflow result — not a new Human request]");
+      const activity = requestStatus === "running" && !run?.final ? run?.activity?.text || run?.commentary : undefined;
       const request = add({ id, kind: report ? "report" : "request", rank: 0, title, titleKey: report ? "conductorFlow.report" : undefined, status: requestStatus,
         chatId: chat.chatId, chatTitle: chat.title, messageId, identity: messageId, requests,
-        agentId: run?.agentId, runId: run?.runId, detail: run?.commentary || route?.explanation,
+        agentId: run?.agentId, runId: run?.runId, activity, activityPhase: activity ? run?.activity?.phase : undefined, detail: activity || run?.commentary || route?.explanation,
         updatedAt: newest(route?.observedAt, output?.observedAt, run?.updatedAt, run?.finishedAt, run?.startedAt) });
       const agentId = run?.agentId || route?.agentId;
       if (!agentId) {
@@ -62,17 +92,19 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       }
       const owner = conductor(agentId, route?.topic || chat.title || agentId, requests);
       owner.chatTitle = chat.title;
-      owner.states.push(run ? observed(run.status, output.restored) : "unknown");
-      if (run) owner.runId = run.runId;
-      if (run?.commentary) owner.detail = run.commentary;
+      // Assigned but not started: the request waits in this conductor (Human decision 2026-10-20).
+      owner.states.push(run ? observed(run.status, output.restored && !run.settled) : requestStatus === "waiting" ? "waiting" : "unknown");
+      // Logs and chat open by session and run, so only the primary's own run is linked; the question keeps its own run.
+      if (run && run.agentId === owner.agentId) owner.runId = run.runId;
+      if (activity || run?.commentary) owner.detail = activity || run.commentary;
       connect(id, owner.id, "assigned", requests, request.status);
       if (run) runRequests.set(key(agentId, run.runId), requests.concat(runRequests.get(key(agentId, run.runId)) || []));
       if (output && (run.final || run.text || output.synthesis?.status === "ready")) {
         const result = add({ id: key("output", chat.chatId, output.id), kind: "output", rank: 4, title: chat.title,
-          status: output.editor?.status === "running" || output.synthesis?.status === "pending" ? "running" : observed(run.status, output.restored),
+          status: output.editor?.status === "running" ? "running" : output.delivery === "pending" || output.editor?.status === "waiting" ? "waiting" : observed(run.status, output.restored),
           requests, chatId: chat.chatId, messageId, agentId: output.runs[0].agentId, runId: output.runs[0].runId, identity: output.id,
           detail: output.synthesis?.text || run.text, updatedAt: request.updatedAt });
-        if (result.status !== "running") result.status = aggregate([result.status, observed(run.status, output.restored)]);
+        if (!["running", "waiting"].includes(result.status)) result.status = aggregate([result.status, observed(run.status, output.restored)]);
         connect(owner.id, result.id, "answer", requests, result.status);
       }
     }
@@ -151,12 +183,23 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     owner.status = states.includes("running") ? "running" : states.includes("needs-human-decision") ? "needs-human-decision"
       : children.includes("running") || children.includes("waiting-worker") ? "waiting-worker"
         : children.some(status => ["waiting", "needs-human-decision", "unknown"].includes(status)) ? aggregate(children)
-          : states.includes("unknown") ? "unknown" : "idle";
+          : states.includes("unknown") ? "unknown" : states.includes("waiting") ? "waiting" : "idle";
     owner.requests = [...new Set(owner.requests)];
   }
   for (const request of nodes.values()) if (["request", "report"].includes(request.kind) && request.status === "completed") {
     if (request.children.includes("running") || request.children.includes("waiting-worker")) request.status = "waiting-worker";
     else if (request.children.some(state => ["waiting", "needs-human-decision", "unknown"].includes(state))) request.status = aggregate(request.children);
+  }
+  // The host's request ledger is the one request state the chats show too; it replaces the local estimate.
+  const stageStatus = { "not-started": "not-started", interviewing: "interviewing", planning: "planning", running: "running", "needs-human-decision": "needs-human-decision", "waiting-internal": "waiting-worker",
+    failed: "failed", cancelled: "cancelled", "result-check": "result-check", completed: "completed", unconfirmed: "unknown" };
+  for (const item of tracked) {
+    // An open request whose route or run has not reached this screen is still drawn: no tracked request is dropped.
+    const node = nodes.get(item.id) || add({ id: item.id, kind: "request", rank: 0, title: item.text, status: "unknown", chatId: item.chatId,
+      chatTitle: item.chatTitle, messageId: item.messageId, identity: item.messageId, requests: [item.id] });
+    if (!["request", "report"].includes(node.kind)) continue;
+    node.status = stageStatus[item.stage] || node.status; node.tracked = item;
+    if (item.updatedAt) node.updatedAt = item.updatedAt;
   }
   return { nodes: [...nodes.values()], edges: [...edges.values()] };
 };
@@ -167,16 +210,21 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
   filter = filter || {};
   const byId = new Map(model.nodes.map(node => [node.id, node]));
   const ids = [...new Set(model.nodes.flatMap(node => node.requests))];
-  const active = ["running", "waiting-worker", "waiting", "needs-human-decision", "unknown"];
-  const priority = ["running", "needs-human-decision", "waiting-worker", "waiting", "unknown", "failed", "cancelled", "completed", "skipped", "idle"];
+  const priority = ["running", "needs-human-decision", "waiting-worker", "not-started", "interviewing", "planning", "waiting", "unknown", "failed", "result-check", "cancelled", "completed", "skipped", "idle"];
   const timestamp = value => value == null ? NaN : new Date(typeof value === "number" ? value * 1000 : value).getTime();
   const now = new Date(filter.now ?? Date.now());
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const start = filter.period === "today" ? midnight : filter.period === "week" ? now.getTime() - 7 * 86400000
-    : filter.period === "custom" && filter.from ? new Date(filter.from + "T00:00:00").getTime() : -Infinity;
-  const end = filter.period === "custom" && filter.to ? new Date(filter.to + "T00:00:00") : undefined;
+  const values = value => Array.isArray(value) && value.length ? value : [typeof value === "string" && value ? value : "all"];
+  const selectedStatuses = values(filter.status), selectedPeriods = values(filter.period);
+  const end = filter.to ? new Date(filter.to + "T00:00:00") : undefined;
   if (end) end.setDate(end.getDate() + 1);
   const until = end ? end.getTime() : Infinity;
+  const periodMatches = updatedAt => selectedPeriods.some(period => {
+    if (period === "all") return true;
+    const start = period === "today" ? midnight : period === "week" ? now.getTime() - 7 * 86400000
+      : period === "custom" && filter.from ? new Date(filter.from + "T00:00:00").getTime() : -Infinity;
+    return updatedAt != null && updatedAt >= start && updatedAt < (period === "custom" ? until : Infinity);
+  });
   const query = String(filter.search || "").trim().toLocaleLowerCase();
   const flows = [];
   for (const id of ids) {
@@ -188,13 +236,13 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
     // Current task state governs earlier attempts; an old failed attempt does not reopen a completed task.
     const states = [root.status, ...tasks.map(node => node.status), ...nodes.filter(node => node.kind === "question").map(node => node.status),
       ...(!tasks.length ? nodes.filter(node => ["performer", "verification"].includes(node.kind)).map(node => node.status) : [])];
-    const status = priority.find(value => states.includes(value)) || "unknown";
+    // A request the host ledger tracks has exactly that state; the ledger already weighed its tasks.
+    const status = globalThis.AgentFactoryConductorFlowStatus(root.tracked ? root : { status: priority.find(value => states.includes(value)) || "unknown" });
     const times = nodes.filter(node => !["conductor", "router"].includes(node.kind)).map(node => timestamp(node.updatedAt)).filter(Number.isFinite);
     const updatedAt = times.length ? Math.max(...times) : undefined;
     if (filter.conductor && !owners.some(node => node.id === filter.conductor)) continue;
-    if (filter.status === "active" ? !active.includes(status) : filter.status === "waiting" ? !["waiting", "waiting-worker"].includes(status)
-      : filter.status && filter.status !== "all" && filter.status !== status) continue;
-    if (filter.period && filter.period !== "all" && (updatedAt == null || !(updatedAt >= start && updatedAt < until))) continue;
+    if (!selectedStatuses.some(value => value === "all" || value === status)) continue;
+    if (!periodMatches(updatedAt)) continue;
     if (query && !nodes.some(node => [node.title, node.chatTitle, node.detail].some(value => String(value || "").toLocaleLowerCase().includes(query)))) continue;
     const nodeIds = new Set(nodes.map(node => node.id));
     flows.push({ id, root, nodes, owners, status, updatedAt,
@@ -207,7 +255,7 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
     groups.get(id).flows.push(flow);
   }
   // A recorded idle conductor remains visible when no request filter asks for a matching path.
-  if ((!filter.status || filter.status === "all" || filter.status === "active") && !query && (!filter.period || filter.period === "all")) {
+  if (selectedStatuses.includes("all") && !query && selectedPeriods.includes("all")) {
     for (const owner of model.nodes.filter(node => node.kind === "conductor" && !node.requests.length && (!filter.conductor || node.id === filter.conductor))) {
       if (!groups.has(owner.id)) groups.set(owner.id, { owner, flows: [] });
     }

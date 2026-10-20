@@ -27,11 +27,17 @@ export function bootstrap(context: vscode.ExtensionContext): void {
     container.chatPanels,
     new AgentSidebar(context, container.chatPanels),
     command("agentFactory.mainChat.open", () => container.chatPanels.openDraft()),
+    command("agentFactory.mainChat.toggleConductor", () => container.chatPanels.setConductorEnabled(true)),
+    command("agentFactory.mainChat.toggleConductorOff", () => container.chatPanels.setConductorEnabled(false)),
     command("agentFactory.mainChat.resume", () => container.chatPanels.requestResume()),
     command("agentFactory.mainChat.rename", () => container.chatPanels.renameActive()),
     command("agentFactory.mainChat.clearConversation", () => container.chatPanels.clearActiveConversation()),
     command("agentFactory.loadingAnimations.preview", () => LoadingAnimationGallery.open(context.extensionUri)),
     command("agentFactory.diagnostics.open", () => log.open()),
+    command("agentFactory.desktopBot.show", () => container.chatPanels.desktopBot.command("show")),
+    command("agentFactory.desktopBot.hide", () => container.chatPanels.desktopBot.command("hide")),
+    // The desktop bot opens <scheme>://<this extension>/desktop-bot/open; VS Code routes it to the chat's own window.
+    vscode.window.registerUriHandler({ handleUri: uri => { container.chatPanels.desktopBot.handleUri(uri); } }),
     vscode.window.registerWebviewPanelSerializer(
       container.chatPanels.viewType,
       new ChatPanelSerializer(container.chatPanels)

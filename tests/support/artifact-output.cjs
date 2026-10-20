@@ -5,7 +5,7 @@ const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 
-const domains = ['output', 'media', 'data', 'model', 'software', 'interactive', 'evidence', 'release', 'other'];
+const domains = ['output', 'media', 'diagram', 'data', 'model', 'software', 'interactive', 'evidence', 'release', 'other'];
 const directoryVariables = `AF_ALIGNMENT_ARTIFACT_DIR AF_APPEARANCE_ARTIFACT_DIR AF_BROWSER_EVIDENCE_DIR
 AF_HISTORY_ARTIFACT_DIR AF_HISTORY_CONTROLS_ARTIFACT_DIR AF_MODEL_SETTINGS_ARTIFACT_DIR AF_MODE_ARTIFACT_DIR
 AF_PRESETS_ARTIFACT_DIR AF_REAL_ARTIFACT_DIR AF_RENDERING_ARTIFACT_DIR AF_RENDERING_FEEDBACK_ARTIFACT_DIR

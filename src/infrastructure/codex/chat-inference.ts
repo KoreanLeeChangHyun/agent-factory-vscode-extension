@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { streamBotTurn } from "./bot-stream";
+import { streamBotTurn, type BotSession } from "./bot-stream";
 import type { SemanticInference } from "../../modules/chat/semantic-dialogue";
 
 /**
@@ -23,19 +23,19 @@ export const inferChatSemantics: SemanticInference = (prompt, schema, execution,
 
 /** The same inference, reporting every provider attempt with its raw response or error. */
 export async function inferChatSemanticsObserved(prompt: string, schema: object, execution: Parameters<SemanticInference>[2], signal: AbortSignal,
-  observe?: (attempt: InferenceAttempt) => void): Promise<unknown> {
+  observe?: (attempt: InferenceAttempt) => void, retained?: { readonly session: BotSession; readonly directory: string }): Promise<unknown> {
   const model = execution.model;
   const provider = model?.startsWith("claude-") ? "claude" : /^(gpt-|codex-)/.test(model ?? "") ? "codex" : undefined;
   // Antigravity-only hosts have no semantic transport: callers fall back instead of failing the message.
   if (!model || !provider) throw Object.assign(new Error("Semantic routing/presentation requires a selected Codex or Claude model"), { code: "semantic_unavailable" });
   if (signal.aborted) throw new Error("Semantic inference cancelled");
-  const directory = await mkdtemp(join(tmpdir(), "agent-factory-chat-inference-"));
+  const directory = retained?.directory ?? await mkdtemp(join(tmpdir(), "agent-factory-chat-inference-"));
   try {
     for (let attempt = 1; ; attempt++) {
       const started = Date.now();
       try {
         const text = await streamBotTurn(provider, prompt, schema, model, directory, signal, () => {},
-          { reasoningEffort: execution.reasoningEffort, fast: execution.fast, isolated: true, answerStallMs: ANSWER_STALL_MS });
+          { reasoningEffort: execution.reasoningEffort, fast: execution.fast, isolated: true, answerStallMs: ANSWER_STALL_MS, session: retained?.session });
         observe?.({ attempt, outcome: "completed", durationMs: Date.now() - started, provider, model, response: text });
         return JSON.parse(text);
       } catch (error) {
@@ -43,9 +43,10 @@ export async function inferChatSemanticsObserved(prompt: string, schema: object,
         observe?.({ attempt, outcome: stalled ? "stalled" : "failed", durationMs: Date.now() - started, provider, model,
           error: error instanceof Error ? error.message : String(error) });
         if (!stalled || attempt >= STALL_ATTEMPTS || signal.aborted) throw error;
+        if (retained) { retained.session.id = undefined; retained.session.context = undefined; }
       }
     }
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    if (!retained) await rm(directory, { recursive: true, force: true });
   }
 };

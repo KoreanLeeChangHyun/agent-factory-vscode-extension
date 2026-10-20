@@ -119,16 +119,17 @@ exports.checkCompanion = async function (page, { careOnly = false } = {}) {
   await page.waitForFunction(() => document.querySelector('#bot-prompt-save').disabled);
   const originalViewport = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 600 });
-  await page.locator('#submission-button').click();
+  await page.locator('#prompt').fill('/');
+  await page.locator('#prompt-shortcut-menu').waitFor();
   const menuCoversBot = await page.evaluate(() => {
     const bot = document.querySelector('#factory-bot').getBoundingClientRect();
-    const menu = document.querySelector('#submission-menu');
+    const menu = document.querySelector('#prompt-shortcut-menu');
     const rect = menu.getBoundingClientRect();
     const left = Math.max(bot.left, rect.left), right = Math.min(bot.right, rect.right);
     const top = Math.max(bot.top, rect.top), bottom = Math.min(bot.bottom, rect.bottom);
     return right > left && bottom > top && menu.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
   });
-  assert.equal(menuCoversBot, false, 'Companion stays above the submission menu');
+  assert.equal(menuCoversBot, false, 'Companion stays above the composer shortcut menu');
   await page.screenshot({ path: require('node:path').join(artifactDir, 'companion-menu-layer.png') });
   await page.keyboard.press('Escape');
   await page.setViewportSize(originalViewport);
@@ -422,8 +423,8 @@ exports.checkCompanionOverlay = async function (page) {
   assert.equal(edge.x + edge.width, page.viewportSize().width);
   assert.equal(edge.y + edge.height, page.viewportSize().height, 'drag clamps to bottom-right');
   // A high-priority layer must receive hits even above existing composer menus.
-  await page.locator('#submission-button').click();
-  const menu = await page.locator('#submission-menu').boundingBox();
+  await page.locator('#model-button').click();
+  const menu = await page.locator('#model-menu').boundingBox();
   await move(menu.x + menu.width / 2, menu.y + menu.height / 2);
   assert.equal(await bot.evaluate(el => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), true);
   await page.keyboard.press('Escape');

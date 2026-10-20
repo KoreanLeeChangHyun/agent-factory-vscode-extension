@@ -293,7 +293,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   document.getElementById("maestro-supervision")?.addEventListener("click", requestSupervision);
   const statuses = ["running", "verifying", "waiting", "blocked", "decision", "completed", "failed", "cancelled", "unknown"];
   const sections = ["attention", "active", "recent", "earlier"];
-  const PROFILE_ROLES = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe" };
+  const PROFILE_ROLES = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe", designer: "designer" };
   let observedAt, error, notice, loading = true;
   // Domain edits: one at a time; its error stays beside the field that sent it.
   let domainEdit, domainEditError, domainEditor, domainFocus;
@@ -462,7 +462,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       problem.setAttribute("role", "alert");
       form.append(problem);
     }
-    if (busy) form.append(node("p", t("maestro.saving"), "maestro-freshness"));
     return form;
   }
   // An unchanged host read: only the observation time moves; rows, scroll, selection and focus stay as they are.
@@ -1579,7 +1578,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       const latest = worker.team?.latestRun;
       requestTeamHistory(worker.agentId, JSON.stringify([latest?.runId, latest?.status, latest?.updatedAt, worker.team?.runCount]));
       const value = teamHistory[worker.agentId]?.history;
-      if (!value) note = node("p", t("maestro.loading"), "maestro-freshness");
+      if (!value) note = globalThis.AgentFactoryLoading.indicator(t("maestro.loading"), "maestro-freshness");
       else if (value.status === "ok") team = value;
       else note = value.status === "unsupported" ? node("p", t("maestro.teamUnsupported"), "maestro-freshness") : node("p", t("maestro.teamError", value.error), "maestro-error");
     } else if (state.team?.status === "unsupported") note = node("p", t("maestro.teamUnsupported"), "maestro-freshness");
@@ -2013,7 +2012,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     }
     if (!shown.length && !teamOnly.length && (loading || error || activeOnly || !entries.length)) {
       const empty = node("div", undefined, "maestro-empty");
-      empty.append(node("p", loading ? t("maestro.loading") : error ? t("maestro.error", error) : activeOnly && entries.length ? t("maestro.scopeActiveEmpty") : t("maestro.noRecords")));
+      empty.append(loading ? globalThis.AgentFactoryLoading.skeleton(t("maestro.loading"), 4) : node("p", error ? t("maestro.error", error) : activeOnly && entries.length ? t("maestro.scopeActiveEmpty") : t("maestro.noRecords")));
       if (!loading && activeOnly && entries.length) empty.append(button(t("maestro.scopeShowAll"), () => { setScope("all"); scopeAll?.focus(); }, "maestro-button"));
       if (!loading && entries.length && filtered) empty.append(button(t("maestro.clearFilters"), () => {
         state.centerFilter = {}; renderKey = undefined; render(); persist(false); search.focus();
@@ -2144,7 +2143,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     actions.append(again);
     detail.append(actions);
     if (supervision?.error) { const problem = node("p", t("maestro.supervisionFailed", supervision.error), "maestro-error"); problem.setAttribute("role", "alert"); detail.append(problem); }
-    if (!report) { if (supervision?.loading) detail.append(node("p", t("maestro.supervisionLoading"), "maestro-text")); return; }
+    if (!report) { if (supervision?.loading) detail.append(globalThis.AgentFactoryLoading.indicator(t("maestro.supervisionLoading"), "maestro-text")); return; }
     const verdicts = (report.verdicts || []).slice().sort((left, right) => VERDICTS.indexOf(left.verdict) - VERDICTS.indexOf(right.verdict)
       || (right.idleSeconds ?? -1) - (left.idleSeconds ?? -1));
     // Counts per verdict, in the order the reader acts on them.

@@ -269,16 +269,22 @@ export interface MessageSubmission {
   readonly businessMode: import("../common/types/business-mode").BusinessMode;
   readonly goal: boolean;
   readonly guidance?: string;
+  /** Proposal numbers (`12-2`) the Human attached to this message; reference data, never approval. */
+  readonly proposalReferences?: readonly string[];
 }
 
 export type ClientMessage =
+  | import("./control-home").ControlHomeMessage
   | { readonly type: "control.logs.open"; readonly agentId?: string; readonly runId?: string; readonly workflowId?: string; readonly taskId?: string;
       readonly provider?: string; readonly providers?: readonly string[]; readonly model?: string; readonly runFrom?: string; readonly runTo?: string }
   | { readonly type: "worker.chat.open"; readonly agentId: string; readonly runId: string }
-  | { readonly type: "control.view.open"; readonly view: "performers" | "dashboard" | "flow" | "logs" | "docs" }
+  | { readonly type: "control.view.open"; readonly view: "home" | "performers" | "dashboard" | "flow" | "logs" | "docs" | "notes" }
   | { readonly type: "control.tabs.order"; readonly order: readonly string[] }
-  | { readonly type: "docs.list.request"; readonly requestId: number }
-  | { readonly type: "docs.read.request" | "docs.diagram.request"; readonly requestId: number; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
+  /** Project-scoped conductor session folding; display data only. */
+  | { readonly type: "control.flow.collapsed"; readonly ids: readonly string[] }
+  | { readonly type: "docs.tree.state"; readonly expanded: readonly string[]; readonly collapsed: readonly string[]; readonly scope: "global" | "project" }
+  | { readonly type: "docs.list.request"; readonly requestId: number; readonly language?: "ko" | "en" }
+  | { readonly type: "docs.read.request" | "docs.diagram.request"; readonly recordRecent?: boolean; readonly requestId: number; readonly language?: "ko" | "en"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
   | { readonly type: "docs.open"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
   | { readonly type: "usage.request"; readonly requestId: number }
   | { readonly type: "usage.account.request"; readonly requestId: number; readonly force?: boolean }
@@ -288,6 +294,7 @@ export type ClientMessage =
   | { readonly type: "agent.preset.field"; readonly scope: import("../core/config/agent-settings").AgentPresetScope; readonly name: string; readonly role: import("../core/config/agent-settings").AgentRole; readonly field: "model" | "reasoningEffort" | "fast"; readonly value: string | boolean }
   | { readonly type: "agent.preset.fast"; readonly scope: import("../core/config/agent-settings").AgentPresetScope; readonly name: string; readonly role: import("../core/config/agent-settings").AgentRole; readonly model: string; readonly value: boolean }
   | { readonly type: "bot.interact"; readonly action: import("../modules/chat/companion").CompanionAction }
+  | import("../modules/chat/desktop-bot").DesktopBotClientMessage
   | { readonly type: "contract.open"; readonly id: string }
   | { readonly type: "contracts.request" }
   | { readonly type: "project.tasks.request" }
@@ -327,15 +334,17 @@ export type ClientMessage =
   | { readonly type: "notes.folder.create"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly parent: string; readonly name: string; readonly requestId: string }
   | { readonly type: "notes.folder.rename"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly folder: string; readonly name: string; readonly requestId: string }
   | { readonly type: "notes.folder.move"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly folder: string; readonly parent: string; readonly requestId: string }
-  | { readonly type: "notes.list"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope }
+  | { readonly type: "notes.list"; readonly requestId?: string; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope }
   | { readonly type: "notes.attachment.add"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string; readonly revision: number; readonly requestId: string }
+  | ({ readonly type: "notes.attachment.import"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string; readonly requestId: string }
+    & ({ readonly uri: string; readonly clipboard?: true } | { readonly name: string; readonly size: number; readonly data: string }))
   | { readonly type: "notes.attachment.preview" | "notes.attachment.open" | "notes.attachment.download"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string; readonly attachmentId: string; readonly requestId: string }
-  | { readonly type: "notes.insert"; readonly text: string; readonly requestId: string }
+  | { readonly type: "notes.insert"; readonly text: string; readonly requestId: string; readonly scope?: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly attachmentIds?: readonly string[] }
   | { readonly type: "notes.draft.accepted"; readonly id: string; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope }
   | { readonly type: "promptShortcuts.list" }
   | { readonly type: "promptShortcuts.save"; readonly shortcut: { readonly id: string; readonly name: string; readonly description?: string; readonly body: string; readonly revision: number } }
   | { readonly type: "promptShortcuts.delete"; readonly id: string; readonly revision: number }
-  | { readonly type: "notes.save"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly note: Omit<import("../infrastructure/vscode/settings/note-store").Note, "updatedAt"> }
+  | { readonly type: "notes.save"; readonly requestId?: string; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly note: Omit<import("../infrastructure/vscode/settings/note-store").Note, "updatedAt"> }
   | { readonly type: "bots.configure"; readonly enabled: boolean }
   | { readonly type: "bot.talk"; readonly requestId: string; readonly text: string }
   | { readonly type: "bot.character.save"; readonly character: "lumi" | "factory" }
@@ -361,6 +370,8 @@ export type ClientMessage =
       readonly text: string;
       readonly attachments: readonly AttachmentReference[];
       readonly execution: {
+        /** A scheduler-generated, report-only check uses the Main runtime rather than a conversation queue. */
+        readonly docsAudit?: true;
         readonly businessMode?: import("../common/types/business-mode").BusinessMode;
       readonly taskMode?: import("../modules/chat/task-selection").TaskSelection;
         readonly model?: string;
@@ -374,16 +385,25 @@ export type ClientMessage =
         readonly goalObjective?: string;
         /** Sent while a request runs: "current" continues it; omitted or "new" is an independent message. */
         readonly conversationTarget?: "current" | "new";
+        /** Proposal numbers (`12-2`) selected in the composer; the host links their original text. */
+        readonly proposalReferences?: readonly string[];
       };
     }
+  /** Numbers for proposals a finished answer marked; the host assigns each once per chat. */
+  | { readonly type: "topicReferences.claim"; readonly chatId: string; readonly claims: readonly import("../modules/chat/topic-references").ProposalClaim[] }
+  | { readonly type: "topicReferences.request"; readonly chatId: string }
+  /** Request tracking: read, navigate and record the Human's confirmation of a delivered result (no execution). */
+  | import("./request-tracking").RequestTrackingMessage
   | { readonly type: "host.dialog.result"; readonly id: string; readonly confirmed: boolean }
   | { readonly type: "sudo.reply"; readonly id: string; readonly key?: string; readonly iv?: string; readonly data?: string; readonly cancelled?: boolean }
   | { readonly type: "decision.approve"; readonly runId: string; readonly language?: "ko" | "en" }
   | { readonly type: "goal.control"; readonly action: import("../common/types/agent-runtime").GoalAction }
   | { readonly type: "workIsolation.set"; readonly value: boolean }
+  /** The chat's current role, for its tab icon: a Main chat in conductor mode, or a performer. */
+  | { readonly type: "chat.role"; readonly role: "conductor" | "performer" }
   | { readonly type: "general.set"; readonly key: keyof import("../common/types/general-settings").GeneralSettings; readonly value: import("../common/types/general-settings").GeneralSettings[keyof import("../common/types/general-settings").GeneralSettings] }
-  | { readonly type: "docsAudit.set"; readonly interval: import("../common/types/docs-audit").DocsAuditInterval }
-  | { readonly type: "docsAudit.started" }
+  | ({ readonly type: "docsAudit.set" } & import("../common/types/docs-audit").DocsAuditSchedule)
+  | { readonly type: "docsAudit.started"; readonly messageId?: string }
   | { readonly type: "queue.resume" }
   /** Send the waiting queued messages as the answer to the pending Human decision. */
   | { readonly type: "queue.answer" }
@@ -406,6 +426,9 @@ export type ClientMessage =
   | { readonly type: "providers.auth.request" }
   | { readonly type: "providers.login"; readonly provider: import("../common/types/provider").ProviderId }
   | { readonly type: "providers.setup"; readonly targets: readonly import("../common/types/provider").SetupTarget[] }
+  | { readonly type: "providers.dependencies.detect" }
+  | { readonly type: "providers.dependencies.configure"; readonly dependency: import("../common/types/provider").FactorySoftwareId; readonly path: string }
+  | { readonly type: "providers.dependencies.pick"; readonly dependency: import("../common/types/provider").FactorySoftwareId }
   | { readonly type: "session.select"; readonly agentId: string }
   | ({ readonly type: "task.stop" } & import("../common/types/agent-runtime").TaskStopTarget)
   | { readonly type: "task.delete"; readonly workflowId: string; readonly taskId: string; readonly mainAgentId?: string }
@@ -418,7 +441,7 @@ export type ClientMessage =
   | { readonly type: "agents.request" }
   | { readonly type: "agent.open"; readonly agentId: string; readonly runId?: string }
   | { readonly type: "attachments.pick" }
-  | { readonly type: "attachments.addUris"; readonly uris: readonly string[] }
+  | { readonly type: "attachments.addUris"; readonly requestId?: string; readonly uris: readonly string[] }
   | { readonly type: "attachments.createText"; readonly text: string }
   | { readonly type: "attachments.createImage"; readonly id: string; readonly name: string; readonly mediaType: string; readonly size: number; readonly data: string }
   | { readonly type: "attachments.createFile"; readonly id: string; readonly name: string; readonly size: number; readonly data: string }
@@ -458,7 +481,10 @@ export interface ProviderAccountUsage {
   readonly provider: "codex" | "claude" | "antigravity";
   readonly source: "codex-app-server" | "claude-oauth" | "agy";
   readonly status: "ok" | "unavailable" | "error";
+  /** The latest attempt, successful or not. */
   readonly checkedAt: string;
+  /** When the shown windows were read. Older than `checkedAt` when the latest attempt failed for the same account. */
+  readonly succeededAt?: string;
   readonly plan?: string;
   readonly issue?: "missing-cli" | "not-signed-in" | "unsupported" | "no-data" | "fetch-failed";
   readonly windows: readonly AccountQuotaWindow[];
@@ -472,11 +498,17 @@ export interface ProviderAccountUsage {
 }
 
 export type HostMessage =
+  | { readonly type: "control.home.state"; readonly resources: readonly import("./control-home").HomeResource[]; readonly pinned: readonly import("./control-home").HomeResource[]; readonly recent: readonly import("./control-home").HomeResource[]; readonly error?: string }
+  | { readonly type: "control.home.changed" }
+  | { readonly type: "control.docs.open"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
+  | { readonly type: "control.notes.select"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string }
+  | { readonly type: "settings.open"; readonly section: "general" | "providers" }
   | { readonly type: "usage.account.report"; readonly requestId: number; readonly accounts: readonly ProviderAccountUsage[] }
   | ({ readonly type: "host.dialog"; readonly id: string } & import("../infrastructure/vscode/windows/host-dialog").HostDialogRequest)
   | { readonly type: "usage.report"; readonly requestId: number; readonly runs?: readonly LogRun[]; readonly issues?: readonly LogIssue[]; readonly error?: string }
   | { readonly type: "control.logs.selection"; readonly selection: RunLogQuery }
   | { readonly type: "docs.list"; readonly requestId: number; readonly groups?: readonly import("../infrastructure/vscode/windows/document-library").DocumentGroup[]; readonly error?: string }
+  | Extract<ClientMessage, { type: "docs.tree.state" }>
   | { readonly type: "docs.read"; readonly requestId: number; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string; readonly text?: string; readonly metadata?: string; readonly error?: string }
   | { readonly type: "docs.diagram"; readonly requestId: number; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string; readonly diagram?: import("../infrastructure/agent-factory/projects/archify-client").ArchifyPreview; readonly error?: string }
   /** A watched Document folder changed; the viewer reloads its list and open document. */
@@ -507,13 +539,14 @@ export type HostMessage =
   | { readonly type: "promptShortcuts.result"; readonly shortcuts: readonly import("../infrastructure/vscode/settings/prompt-shortcut-store").PromptShortcut[];
       readonly action?: "save" | "delete"; readonly id?: string; readonly error?: string; readonly code?: string }
   | { readonly type: "notes.list.result"; readonly folders?: readonly string[]; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly notes: readonly import("../infrastructure/vscode/settings/note-store").Note[]; readonly error?: string; readonly requestId?: string; readonly folder?: string }
-  | { readonly type: "notes.save.result"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string; readonly note?: import("../infrastructure/vscode/settings/note-store").Note; readonly error?: string }
-  | { readonly type: "notes.attachment.result"; readonly requestId: string; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string; readonly note?: import("../infrastructure/vscode/settings/note-store").Note; readonly preview?: string; readonly error?: string }
+  | { readonly type: "notes.save.result"; readonly requestId?: string; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string; readonly note?: import("../infrastructure/vscode/settings/note-store").Note; readonly error?: string }
+  | { readonly type: "notes.attachment.result"; readonly requestId: string; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string; readonly attachment?: import("../infrastructure/vscode/settings/note-store").NoteAttachment; readonly uris?: readonly string[]; readonly preview?: string; readonly error?: string }
   | { readonly type: "notes.insert.result"; readonly requestId: string; readonly error?: string }
   | { readonly type: "notes.draft.accepted"; readonly id: string; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope }
   | { readonly type: "control.notes.open"; readonly draft?: import("../infrastructure/vscode/settings/note-store").NoteDraft; readonly chatTitle?: string }
   | { readonly type: "bot.companion"; readonly companion: import("../modules/chat/companion").CompanionState; readonly working: number; readonly outcome?: "completed" | "failed"; readonly outcomeUntil: number }
   | { readonly type: "bots.updated"; readonly enabled: boolean; readonly botCharacter?: "lumi" | "factory"; readonly localCompanionAvailable?: boolean; readonly botDefaultPrompt?: string; readonly botModel?: string; readonly botPrompt?: string }
+  | import("../modules/chat/desktop-bot").DesktopBotHostMessage
   | { readonly type: "bot.model.saved"; readonly model: string; readonly failed?: boolean }
   | { readonly type: "bot.prompt.saved"; readonly requestId: string; readonly prompt?: string; readonly failed?: boolean }
   | { readonly type: "chat.rejected"; readonly id: string; readonly retryable?: boolean }
@@ -533,7 +566,7 @@ export type HostMessage =
   | { readonly type: "workIsolation.updated"; readonly value: boolean }
   | { readonly type: "general.updated"; readonly settings: import("../common/types/general-settings").GeneralSettings; readonly error?: string }
   | { readonly type: "notification.sound" }
-  | { readonly type: "docsAudit.updated"; readonly interval: string }
+  | ({ readonly type: "docsAudit.updated" } & import("../common/types/docs-audit").DocsAuditSchedule)
   | { readonly type: "docsAudit.due" }
   | { readonly type: "capabilities.updated"; readonly capabilities: { readonly submit: import("../common/types/agent-runtime").ExecutionCapabilities; readonly send: import("../common/types/agent-runtime").ExecutionCapabilities } }
   | { readonly type: "models.list"; readonly models: readonly string[] }
@@ -548,10 +581,13 @@ export type HostMessage =
   | { readonly type: "providers.catalog"; readonly catalog: import("../infrastructure/agent-factory/providers/provider-version-catalog").ProviderVersionCatalog }
   | ({ readonly type: "providers.auth" } & import("../infrastructure/vscode/settings/provider-authentication").ProviderAuthSnapshot)
   /** Python availability for the plugin runtime and whether an installer terminal is still running. */
-  | { readonly type: "providers.setup.state"; readonly python: boolean; readonly running: boolean; readonly installable: readonly import("../common/types/provider").SetupTarget[] }
+  | { readonly type: "providers.setup.state"; readonly python: boolean; readonly running: boolean; readonly installable: readonly import("../common/types/provider").SetupTarget[];
+      readonly dependencyErrors?: Partial<Readonly<Record<import("../common/types/provider").FactorySoftwareId, string>>>;
+      readonly dependencies?: readonly import("../common/types/provider").FactoryDependencyStatus[] }
   | { readonly type: "runtime.updated"; readonly runtimeAvailable: boolean; readonly capabilities?: { readonly submit: import("../common/types/agent-runtime").ExecutionCapabilities; readonly send: import("../common/types/agent-runtime").ExecutionCapabilities } }
   | ({
       readonly type: "host.initialize";
+      readonly conductorChat?: boolean;
       readonly agentSettingsVersion?: 1;
       readonly agentId?: string;
       readonly capturedRun?: import("../modules/chat/chat-state").CapturedAgentRun;
@@ -567,6 +603,7 @@ export type HostMessage =
       readonly generalSettings?: import("../common/types/general-settings").GeneralSettings;
       /** Per-project periodic documents check interval; off unless the Human turned it on. */
       readonly docsAuditInterval?: import("../common/types/docs-audit").DocsAuditInterval;
+      readonly docsAuditSchedule?: import("../common/types/docs-audit").DocsAuditSchedule;
       readonly running: boolean;
       readonly botsEnabled?: boolean;
       readonly botsAvailable?: boolean;
@@ -588,6 +625,7 @@ export type HostMessage =
     } & ComposerSettingsFields)
   | {
       readonly type: "attachments.add";
+      readonly requestId?: string;
       readonly attachments: readonly AttachmentReference[];
     }
   | {
@@ -625,6 +663,8 @@ export type HostMessage =
       readonly title: string;
     }
   | { readonly type: "session.bound"; readonly agentId: string; readonly reset?: boolean; readonly conversationId?: string }
+  /** The chat's fixed topic and proposal numbers. */
+  | { readonly type: "topicReferences.state"; readonly chatId: string; readonly registry: import("../modules/chat/topic-references").TopicRegistry; readonly failed?: boolean }
   | { readonly type: "conversation.clearing"; readonly busy: boolean }
   | { readonly type: "conversation.cleared"; readonly conversationId: string }
   | { readonly type: "conversations.list"; readonly conversations: readonly import("../common/types/agent-runtime").SavedConversation[]; readonly error?: string }
@@ -665,6 +705,9 @@ export type HostMessage =
   | { readonly type: "chat.route"; readonly route: import("../modules/chat/output-presenter").MessageRoute }
   | { readonly type: "control.flow.snapshot"; readonly chats: readonly import("../modules/chat/message-flow").ConversationFlow[] }
   | { readonly type: "control.flow.selection"; readonly chatId: string; readonly messageId?: string }
+  /** Tracked requests (one host computation shared by the conductor screen and the chat) and a request to reveal one. */
+  | { readonly type: "requests.state"; readonly requests: readonly import("../modules/chat/request-ledger").TrackedRequest[] }
+  | Extract<import("./request-tracking").RequestTrackingMessage, { readonly type: "requests.reveal" }>
   | { readonly type: "chat.assistant"; readonly localization?: { readonly text?: import("../common/localization").LocalizedMessage }; readonly text: string; readonly phase?: "commentary" | "final"; readonly runId?: string }
   | { readonly type: "chat.delta"; readonly runId: string; readonly stream: "commentary" | "final"; readonly id: string; readonly text: string }
   | { readonly type: "image.resolved"; readonly href: string; readonly src?: string }

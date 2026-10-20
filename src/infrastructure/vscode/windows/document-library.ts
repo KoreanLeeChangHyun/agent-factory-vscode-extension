@@ -16,7 +16,7 @@ export function installedSkillRoots(home = homedir(), env: NodeJS.ProcessEnv = p
     { source: "agents", root: join(home, ".agents", "skills") }
   ];
 }
-/** One Document package (a folder with SKILL.md) or one standalone Markdown file. */
+/** One Document package, standalone Markdown file, or artifact of any file type. */
 export interface DocumentEntry {
   readonly source: DocumentSource;
   /** Path below the source root with "/" separators, e.g. "docs/skills/design-main-chat/SKILL.md". */
@@ -51,7 +51,7 @@ export interface DocumentText {
 }
 
 const READABLE = /\.(?:md|markdown|ya?ml|json)$/i;
-const ARCHIFY = /\.(?:archify|architecture|sequence)\.json$/i;
+const ARCHIFY = /\.(?:archify|architecture|sequence|erd)\.json$/i;
 const SKIPPED = new Set([".git", "node_modules", "out", "dist", ".vscode-test"]);
 const posix = (path: string) => path.split(sep).join("/");
 
@@ -82,7 +82,7 @@ function titleOf(text: string, fallback: string): string {
 }
 
 /**
- * Lists and reads Markdown Documents read-only. Every read resolves real paths and stays inside its source root,
+ * Lists Documents and artifacts read-only. Every read resolves real paths and stays inside its source root,
  * so a link or symlink never reaches a file outside the project or plugin.
  */
 export class DocumentLibrary {
@@ -96,11 +96,18 @@ export class DocumentLibrary {
 
   /** The absolute file for a source-relative path, after confinement; rejects traversal and escaping symlinks. */
   async resolve(projectRoot: string, source: DocumentSource, path: string): Promise<string> {
-    if (!path || isAbsolute(path) || path.includes("\0") || !READABLE.test(path)) throw new Error(`Unsupported document path: ${path}`);
+    const artifact = source === "project" && path.startsWith("docs/artifact/");
+    if (!path || isAbsolute(path) || path.includes("\0") || (!READABLE.test(path) && !artifact)) throw new Error(`Unsupported document path: ${path}`);
     const root = await this.root(projectRoot, source);
     const target = await realpath(join(root, ...path.split("/")));
     const inside = relative(root, target);
     if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new Error(`The document is outside its source: ${path}`);
+    if (!READABLE.test(path)) {
+      const artifacts = await realpath(join(root, "docs", "artifact"));
+      const within = relative(artifacts, target);
+      if (!within || within.startsWith("..") || isAbsolute(within)) throw new Error(`The artifact is outside its source: ${path}`);
+    }
+    if (!(await stat(target)).isFile()) throw new Error(`Unsupported document file: ${path}`);
     return target;
   }
 
@@ -124,16 +131,17 @@ export class DocumentLibrary {
   }
 
   /**
-   * Every Markdown file under docs/, one group per top-level folder. A file inside a folder holding SKILL.md belongs
-   * to that package entry; any other file is its own entry.
+   * Markdown under docs/ and every file under docs/artifact/, one group per top-level folder.
+   * Artifacts are standalone entries; other files inside a folder holding SKILL.md belong to that package.
    */
   private async project(root: string): Promise<DocumentGroup[]> {
     const docs = join(root, "docs");
     const byGroup = new Map<string, DocumentEntry[]>();
     const packages = new Map<string, { skill: string; files: string[] }>();
     const loose: string[] = [];
-    for (const file of await markdown(docs)) {
+    for (const file of await documentFiles(docs, join(docs, "artifact"))) {
       const path = posix(relative(root, file));
+      if (path.startsWith("docs/artifact/")) { loose.push(file); continue; }
       const parts = path.split("/");
       // The nearest folder with SKILL.md owns the file; lessons and loose notes have none.
       let owner: string | undefined;
@@ -158,9 +166,10 @@ export class DocumentLibrary {
         files: item.files.map(file => posix(relative(root, file))), ...await modified([item.skill, ...item.files]), ...record(path) });
     }
     for (const file of loose) {
-      const text = await readFile(file, "utf8").catch(() => "");
+      // Artifact binaries and other formats are listed by name without reading their contents.
+      const text = /\.(?:md|markdown)$/i.test(file) ? await readFile(file, "utf8").catch(() => "") : "";
       const path = posix(relative(root, file));
-      add({ source: "project", path, title: titleOf(text, path.split("/").pop()!.replace(/\.md$/i, "")), files: [], ...await modified([file]), ...record(path) });
+      add({ source: "project", path, title: titleOf(text, path.split("/").pop()!.replace(/\.(?:md|markdown)$/i, "")), files: [], ...await modified([file]), ...record(path) });
     }
     return [...byGroup].sort(([a], [b]) => a === "docs" ? 1 : b === "docs" ? -1 : a.localeCompare(b))
       .map(([id, entries]) => ({ id, scope: "project" as const, source: "project" as const, base: id,
@@ -168,6 +177,7 @@ export class DocumentLibrary {
   }
 
   async read(projectRoot: string, source: DocumentSource, path: string): Promise<DocumentText> {
+    if (!READABLE.test(path)) throw new Error(`Unsupported document text: ${path}`);
     const file = await this.resolve(projectRoot, source, path);
     const text = await readFile(file, "utf8");
     const metadata = /(?:^|\/)SKILL\.md$/.test(path)
@@ -178,7 +188,7 @@ export class DocumentLibrary {
 
   /** The raw JSON of an Archify diagram linked from a document. */
   async diagram(projectRoot: string, source: DocumentSource, path: string): Promise<string> {
-    if (!ARCHIFY.test(path)) throw new Error("Archify file names end in .archify.json, .architecture.json or .sequence.json.");
+    if (!ARCHIFY.test(path)) throw new Error("Archify/ERD file names end in .archify.json, .architecture.json, .sequence.json or .erd.json.");
     return readFile(await this.resolve(projectRoot, source, path), "utf8");
   }
 
@@ -191,7 +201,7 @@ export class DocumentLibrary {
         const skill = join(directory, "SKILL.md");
         const head = frontMatter(await readFile(skill, "utf8"));
         const name = posix(relative(root, directory));
-        const files = (await markdown(directory)).filter(file => file !== skill);
+        const files = (await documentFiles(directory)).filter(file => file !== skill);
         entries.push({ source, path: posix(relative(root, skill)), title: head.name || name.split("/").pop() || name,
           ...(head.description ? { description: head.description } : {}),
           files: files.map(file => posix(relative(root, file))), ...await modified([skill, ...files]) });
@@ -214,14 +224,15 @@ async function modified(files: readonly string[]): Promise<{ modified?: number }
   return latest ? { modified: Math.round(latest) } : {};
 }
 
-/** Every Markdown file below a folder, without following symlinks. */
-async function markdown(directory: string): Promise<string[]> {
+/** Markdown files, plus every artifact format when requested, without following symlinks. */
+async function documentFiles(directory: string, artifactRoot?: string): Promise<string[]> {
   const found: string[] = [];
+  const artifacts = artifactRoot !== undefined && (directory === artifactRoot || directory.startsWith(artifactRoot + sep));
   const children = await readdir(directory, { withFileTypes: true }).catch(() => []);
   for (const child of children) {
     const path = join(directory, child.name);
-    if (child.isDirectory() && !SKIPPED.has(child.name)) found.push(...await markdown(path));
-    else if (child.isFile() && /\.md$/i.test(child.name)) found.push(path);
+    if (child.isDirectory() && (artifacts || !SKIPPED.has(child.name))) found.push(...await documentFiles(path, artifactRoot));
+    else if (child.isFile() && (artifacts || /\.(?:md|markdown)$/i.test(child.name))) found.push(path);
   }
   return found.sort();
 }

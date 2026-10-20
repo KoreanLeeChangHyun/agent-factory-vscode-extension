@@ -1,8 +1,8 @@
 (function () {
   "use strict";
-  const ARCHIFY = /\.(?:archify|architecture|sequence)\.json$/i;
+  const ARCHIFY = /\.(?:archify|architecture|sequence|erd)\.json$/i;
   const ANCHOR = "#__af_anchor__:";
-  /** Global holds the skills installed for every project; Project holds every Markdown file under docs/. */
+  /** Global holds installed skills; Project holds Documents and every artifact format under docs/. */
   const SCOPES = ["global", "project"];
   /** How many recently changed current documents the empty viewer offers. */
   const RECENT = 12;
@@ -11,7 +11,7 @@
   function resolveLink(base, href) {
     const [target, anchor] = href.split("#");
     if (!target) return { path: base, anchor: anchor ? decodeURIComponent(anchor) : "" };
-    const parts = base.split("/").slice(0, -1);
+    const parts = base.startsWith("@docs-audit/") ? [] : base.split("/").slice(0, -1);
     for (const part of decodeURIComponent(target).split("/")) {
       if (!part || part === ".") continue;
       if (part === "..") { if (!parts.length) return undefined; parts.pop(); } else parts.push(part);
@@ -37,7 +37,9 @@
     const when = modified => modified ? new Date(modified).toLocaleString(language || undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
     let groups, listError = "", visible = false, requested = false, sequence = 0, listRequest = 0, readRequest = 0;
     /** A reload after a file change keeps the reader's place instead of jumping to the anchor. */
-    let keepScroll;
+    let keepScroll, rendered;
+    let readStarted = false, readPending = false, reread = false;
+    let listPending = false, relist = false;
     let current = saved?.current && typeof saved.current.path === "string" ? saved.current : undefined;
     let query = typeof saved?.query === "string" ? saved.query : "";
     let scope = SCOPES.includes(saved?.scope) ? saved.scope : "project";
@@ -53,6 +55,12 @@
     const search = node("input"); search.type = "search"; search.placeholder = t("docs.search");
     search.setAttribute("aria-label", t("docs.search")); search.value = query; search.spellcheck = false;
     toolbar.append(search);
+    const refresh = node("button", undefined, "maestro-icon-button"); refresh.type = "button";
+    refresh.setAttribute("aria-label", t("maestro.refresh")); refresh.title = t("maestro.refresh");
+    const refreshIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); refreshIcon.setAttribute("viewBox", "0 0 16 16"); refreshIcon.setAttribute("aria-hidden", "true"); refreshIcon.setAttribute("focusable", "false");
+    const refreshPath = document.createElementNS("http://www.w3.org/2000/svg", "path"); refreshPath.setAttribute("d", "M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3");
+    refreshIcon.append(refreshPath); refresh.append(refreshIcon); toolbar.append(refresh);
+    refresh.addEventListener("click", () => reload());
     // The explorer pane: the Global | Project tabs above the folder tree.
     const pane = node("div", undefined, "docs-pane");
     const tabs = node("div", undefined, "docs-scopes"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", t("docs.tab"));
@@ -80,14 +88,25 @@
     /** Tabs switch the explorer and the recent list; an open document stays open. */
     function selectScope(next) {
       if (next === scope) return;
-      scope = next; markScope(); save(); list.scrollTop = 0; renderList(); renderHome();
+      scope = next; markScope(); saveTree(); list.scrollTop = 0; renderList(); renderHome();
     }
-    const label = group => group.scope === "global" ? t("docs.source." + group.id) : group.base.split("/").pop();
+    // System categories directly under docs/ show in the user's language; the real folder name stays in paths and tooltips.
+    const SYSTEM_GROUPS = ["artifact", "lessons-learned", "skills", "original", "refined"];
+    const label = group => {
+      if (group.id === "docs-audit") return t("docs.audit.history");
+      if (group.scope === "global") return t("docs.source." + group.id);
+      const name = group.base.split("/").pop();
+      return group.base === "docs/" + name && SYSTEM_GROUPS.includes(name) ? t("docs.group." + name) : name;
+    };
     // Files directly under docs/ sit at the top of the project tree, beside its folders, as in the explorer.
     const flat = group => group.scope === "project" && group.id === "docs";
     const allRecords = group => group.entries.length > 0 && group.entries.every(entry => entry.record);
 
     const save = () => persist({ current, query, scope, expanded: [...expanded], collapsed: [...collapsed], ...(width ? { width } : {}) });
+    function saveTree() {
+      save();
+      vscode.postMessage({ type: "docs.tree.state", expanded: [...expanded], collapsed: [...collapsed], scope });
+    }
     function applyWidth(next, store) {
       const limit = Math.max(LIST_WIDTH.min, container.clientWidth - LIST_WIDTH.view);
       width = next === undefined ? undefined : Math.round(Math.min(Math.max(next, LIST_WIDTH.min), limit));
@@ -110,22 +129,52 @@
       if (!step) return;
       event.preventDefault(); applyWidth(list.getBoundingClientRect().width + step, true);
     });
-    function requestList() { listRequest = ++sequence; requested = true; vscode.postMessage({ type: "docs.list.request", requestId: listRequest }); }
+    function requestList() {
+      if (listPending) { relist = true; return; }
+      listRequest = ++sequence; requested = listPending = true;
+      vscode.postMessage({ type: "docs.list.request", requestId: listRequest, language });
+    }
+    function reload(background = false) {
+      requestList();
+      if (!current) return;
+      if (readPending) { reread = true; return; }
+      // Keep the rendered document and the reader's place until the new text arrives.
+      keepScroll = view.querySelector(".docs-body") ? view.scrollTop : undefined;
+      readRequest = ++sequence;
+      readStarted = readPending = true;
+      if (!background) globalThis.AgentFactoryLoading.refreshing(view, true);
+      vscode.postMessage({ type: "docs.read.request", requestId: readRequest, source: current.source, path: current.path, language });
+    }
+    function requestDiagram(entry) {
+      entry.requestId = ++sequence;
+      vscode.postMessage({ type: "docs.diagram.request", requestId: entry.requestId, source: entry.source, path: entry.path });
+    }
     function open(target, anchor = "", remember = true) {
+      if (!/\.(?:md|markdown)$/i.test(target.path)) {
+        vscode.postMessage({ type: "docs.open", source: target.source, path: target.path });
+        return;
+      }
       if (remember && current && (current.source !== target.source || current.path !== target.path)) trail.push(current);
       current = { source: target.source, path: target.path, anchor };
-      readRequest = ++sequence; save(); renderList();
-      view.replaceChildren(node("p", t("docs.reading"), "docs-status"));
-      vscode.postMessage({ type: "docs.read.request", requestId: readRequest, source: target.source, path: target.path });
+      rendered = undefined; keepScroll = undefined; diagrams.clear();
+      globalThis.AgentFactoryLoading.refreshing(view, false);
+      readRequest = ++sequence; readStarted = readPending = true; reread = false; save(); renderList();
+      view.replaceChildren(globalThis.AgentFactoryLoading.indicator(t("docs.reading"), "docs-status"));
+      vscode.postMessage({ type: "docs.read.request", requestId: readRequest, source: target.source, path: target.path, language, recordRecent: true });
     }
     search.addEventListener("input", () => { query = search.value; save(); renderList(); });
-    function close() { current = undefined; trail.length = 0; readRequest = ++sequence; save(); renderList(); renderHome(); }
+    function close() {
+      current = rendered = keepScroll = undefined; diagrams.clear(); trail.length = 0; readRequest = ++sequence;
+      readStarted = readPending = reread = false;
+      globalThis.AgentFactoryLoading.refreshing(view, false);
+      save(); renderList(); renderHome();
+    }
 
     const same = item => current && current.source === item.source && current.path === item.path;
     /** With no document open, the viewer lists the current documents changed most recently. */
     function renderHome() {
       if (current) return;
-      if (listError || !groups) { view.replaceChildren(node("p", t(listError ? "docs.select" : "docs.loading"), "docs-status")); return; }
+      if (listError || !groups) { view.replaceChildren(listError ? node("p", t("docs.select"), "docs-status") : globalThis.AgentFactoryLoading.indicator(t("docs.loading"), "docs-status")); return; }
       const recent = groups.filter(group => group.scope === scope)
         .flatMap(group => group.entries.filter(entry => entry.modified && !entry.record).map(entry => ({ group, entry })))
         .sort((a, b) => b.entry.modified - a.entry.modified).slice(0, RECENT);
@@ -157,7 +206,7 @@
         const root = { key: "g:" + group.source + ":" + group.id, dir: group.base, label: label(group), group: group.id, count: 0, folders: new Map(), files: [], start: !allRecords(group), flat: flat(group) };
         const prefix = group.base ? group.base + "/" : "";
         for (const entry of group.entries) {
-          const hit = !needle || [entry.title, entry.description, entry.path, ...entry.files].some(value => value && value.toLowerCase().includes(needle));
+          const hit = !needle || root.label.toLowerCase().includes(needle) || group.base.toLowerCase().includes(needle) || [entry.title, entry.description, entry.path, ...entry.files].some(value => value && value.toLowerCase().includes(needle));
           if (!hit) continue;
           root.count++;
           const packageDir = entry.path.slice(0, entry.path.lastIndexOf("/"));
@@ -173,12 +222,12 @@
               if (dir === packageDir && /(?:^|\/)SKILL\.md$/.test(entry.path)) next.entry = entry;
               folder = next;
             }
-            folder.files.push({ key: entry.source + ":" + path, label: parts.at(-1), source: entry.source, path, entry,
+            folder.files.push({ key: entry.source + ":" + path, label: group.id === "docs-audit" ? entry.title : parts.at(-1), source: entry.source, path, entry,
               modified: entry.record && path === entry.path ? entry.modified : undefined });
             if (entry.record) folder.records = true;
           }
         }
-        if (!root.count) continue;
+        if (!root.count && (group.id !== "docs-audit" || needle)) continue;
         const order = folder => {
           folder.children = [...folder.folders.values()].sort((a, b) => a.label.localeCompare(b.label)).map(order);
           folder.files.sort(folder.records ? (a, b) => (b.modified ?? 0) - (a.modified ?? 0) || a.label.localeCompare(b.label) : (a, b) => a.label.localeCompare(b.label));
@@ -195,7 +244,7 @@
       const focused = list.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
       list.replaceChildren();
       if (listError) { list.append(node("p", t("docs.listError", listError), "docs-status")); return; }
-      if (!groups) { list.append(node("p", t("docs.loading"), "docs-status")); return; }
+      if (!groups) { list.append(globalThis.AgentFactoryLoading.skeleton(t("docs.loading"), 6, "docs-status")); return; }
       const roots = tree();
       if (!roots.length) { list.append(node("p", t(query.trim() ? "docs.noMatch" : "docs.empty"), "docs-status")); return; }
       const rows = node("div", undefined, "docs-tree"); rows.setAttribute("role", "tree"); rows.setAttribute("aria-label", t("docs.tab"));
@@ -236,7 +285,7 @@
         const next = unfold ?? row.getAttribute("aria-expanded") !== "true";
         if (query.trim()) return;
         if (next) { expanded.add(key); collapsed.delete(key); } else { expanded.delete(key); collapsed.add(key); }
-        save(); renderList();
+        saveTree(); renderList();
       } else open({ source: row.dataset.source, path: row.dataset.path });
     }
     // Explorer keys: Up/Down move, Right unfolds then enters, Left folds then goes to the parent, Enter/Space activate.
@@ -302,11 +351,12 @@
         if (ARCHIFY.test(target.path)) {
           const block = link.closest("p, li, td") || link;
           const figure = node("figure", undefined, "docs-diagram"); figure.dataset.path = target.path;
-          figure.append(node("p", t("docs.diagram.loading"), "docs-status"));
+          figure.append(globalThis.AgentFactoryLoading.indicator(t("docs.diagram.loading"), "docs-status"));
           if (block.tagName === "TD") block.append(figure); else block.after(figure);
           const key = source + "\0" + target.path;
-          diagrams.set(key, [...(diagrams.get(key) || []), figure]);
-          vscode.postMessage({ type: "docs.diagram.request", requestId: ++sequence, source, path: target.path });
+          let entry = diagrams.get(key);
+          if (!entry) { entry = { source, path: target.path, figures: [] }; diagrams.set(key, entry); }
+          entry.figures.push(figure);
         }
       }
       return body;
@@ -318,10 +368,11 @@
       if (target) target.scrollIntoView({ block: "start" });
     }
     function renderDocument(message) {
+      rendered = message;
       diagrams.clear();
       const header = node("header", undefined, "docs-head");
       // Only the file name is shown; the explorer already shows where it lives and the tooltip holds the full path.
-      const path = node("span", message.path.split("/").pop(), "docs-path");
+      const path = node("span", message.path.startsWith("@docs-audit/") ? t("docs.audit.history") : message.path.split("/").pop(), "docs-path");
       path.title = (message.source !== "project" ? t("docs.source." + message.source) + " · " : "") + message.path;
       const actions = node("div", undefined, "docs-actions");
       if (trail.length) {
@@ -345,6 +396,7 @@
         view.append(fold);
       }
       view.append(markdown(message.source, message.path, head ? message.text.slice(head[0].length) : message.text));
+      for (const entry of diagrams.values()) requestDiagram(entry);
       if (keepScroll !== undefined) { view.scrollTop = keepScroll; keepScroll = undefined; } else scrollTo(current?.anchor);
     }
 
@@ -353,36 +405,62 @@
         visible = next;
         if (!visible) return;
         if (!requested) requestList();
-        if (current && !view.querySelector(".docs-body")) open(current, current.anchor, false);
+        if (current && !readStarted) open(current, current.anchor, false);
         else if (!current) renderHome();
       },
       receive(message) {
-        if (message.type === "docs.changed") {
-          // The open document is read again in place; its rendered text stays until the new text arrives.
-          if (requested) requestList();
-          if (current && view.querySelector(".docs-body")) {
-            keepScroll = view.scrollTop; readRequest = ++sequence;
-            vscode.postMessage({ type: "docs.read.request", requestId: readRequest, source: current.source, path: current.path });
-          }
+        if (message.type === "control.docs.open") { open(message);
+        } else if (message.type === "docs.tree.state") {
+          expanded.clear(); collapsed.clear();
+          for (const key of message.expanded) expanded.add(key);
+          for (const key of message.collapsed) collapsed.add(key);
+          scope = message.scope; markScope(); save(); renderList(); renderHome();
+        } else if (message.type === "docs.changed") {
+          if (requested) reload(true);
         } else if (message.type === "docs.list") {
           if (message.requestId !== listRequest) return;
+          listPending = false;
+          const changed = listError !== (message.error || "") || !groups || (!message.error && JSON.stringify(groups) !== JSON.stringify(message.groups || []));
           listError = message.error || ""; if (!message.error) groups = message.groups || [];
-          renderList(); renderHome();
+          if (changed) { renderList(); renderHome(); }
+          if (relist) { relist = false; requestList(); }
         } else if (message.type === "docs.read") {
           if (message.requestId !== readRequest) return;
-          if (message.error) { keepScroll = undefined; view.replaceChildren(node("p", t("docs.readError", message.error), "docs-status docs-error")); }
-          else renderDocument(message);
+          readPending = false;
+          globalThis.AgentFactoryLoading.refreshing(view, false);
+          if (message.error) {
+            keepScroll = rendered = undefined; diagrams.clear();
+            view.replaceChildren(node("p", t("docs.readError", message.error), "docs-status docs-error"));
+          } else if (rendered && rendered.source === message.source && rendered.path === message.path && rendered.text === message.text && rendered.metadata === message.metadata) {
+            // A save anywhere in the watched roots is only an invalidation, not evidence this document changed.
+            // Keep selection, expanded metadata and images; linked diagrams can have changed independently.
+            keepScroll = undefined;
+            for (const entry of diagrams.values()) requestDiagram(entry);
+          } else {
+            if (keepScroll !== undefined) keepScroll = view.scrollTop;
+            renderDocument(message);
+          }
+          if (reread) { reread = false; reload(true); }
         } else if (message.type === "docs.diagram") {
-          for (const figure of diagrams.get(message.source + "\0" + message.path) || []) {
-            figure.replaceChildren();
+          const entry = diagrams.get(message.source + "\0" + message.path);
+          if (!entry || message.requestId !== entry.requestId) return;
+          const signature = JSON.stringify([message.error, message.diagram]);
+          if (entry.signature === signature) return;
+          entry.signature = signature;
+          for (const figure of entry.figures) {
             try {
               if (message.error) throw new Error(message.error);
               const image = node("img"); const rendered = globalThis.AgentFactoryArchifySvg(message.diagram);
               image.src = rendered.src; image.alt = message.diagram.title;
               if (rendered.size) image.style.maxWidth = rendered.size.width + "px";
-              figure.append(image, node("figcaption", message.diagram.title));
+              // The preview stays a still image; choosing it opens the same diagram in the full interactive viewer tab.
+              const open = node("button", undefined, "docs-diagram-open"); open.type = "button"; open.title = t("docs.diagram.open");
+              open.setAttribute("aria-label", `${t("docs.diagram.open")}: ${message.diagram.title}`);
+              open.append(image);
+              open.addEventListener("click", () => vscode.postMessage({ type: "docs.open", source: message.source, path: message.path }));
+              figure.replaceChildren(open, node("figcaption", message.diagram.title));
             } catch (error) {
-              figure.append(node("p", t("docs.diagram.error", error instanceof Error ? error.message : String(error)), "docs-status docs-error"));
+              figure.replaceChildren(node("p", t("docs.diagram.error", error instanceof Error ? error.message : String(error)), "docs-status docs-error"));
             }
           }
         }

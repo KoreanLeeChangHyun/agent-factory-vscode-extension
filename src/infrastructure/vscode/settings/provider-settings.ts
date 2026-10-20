@@ -1,9 +1,9 @@
 import * as vscode from "vscode";
 import { execFile } from "node:child_process";
 import { localize } from "../../../common/localization";
-import { installedCodexPluginVersion } from "../../agent-factory/plugin/plugin-dependency";
+import { readInstalledCodexPluginVersion } from "../../agent-factory/plugin/plugin-dependency";
 import { ensureAgentFactoryCodexRuntime } from "../../agent-factory/plugin/codex-plugin-setup";
-import { ensureAgentFactoryClaudePlugin, installedClaudePluginVersion } from "../../agent-factory/plugin/claude-plugin-dependency";
+import { ensureAgentFactoryClaudePlugin, readInstalledClaudePluginVersion } from "../../agent-factory/plugin/claude-plugin-dependency";
 import { ensureAgentFactoryAntigravityPlugin, installedAntigravityPluginVersion } from "../../agent-factory/plugin/antigravity-plugin-dependency";
 import { developmentPluginRoot } from "../../agent-factory/plugin/development-plugin";
 import {
@@ -12,8 +12,32 @@ import {
 } from "../../agent-factory/providers/provider-detection";
 import { initializeAgentDefaults, refreshMaestroSet } from "./agent-settings-store";
 import { readProviderModels } from "../../agent-factory/providers/model-catalog";
+import { basename, isAbsolute } from "node:path";
+import { FACTORY_SOFTWARE_IDS, type FactorySoftwareId, type FactorySoftwarePaths } from "../../../common/types/provider";
+import { probeVersionOutput } from "../../agent-factory/providers/provider-setup";
 
 const SECTION = "agentFactory.mainChat";
+
+export function configuredFactoryPaths(): FactorySoftwarePaths {
+  const settings = vscode.workspace.getConfiguration(SECTION);
+  return Object.fromEntries(FACTORY_SOFTWARE_IDS.map(id => [id, settings.get<string>(`${id}Path`)?.trim() || ""]));
+}
+
+export function affectsFactoryPaths(event: vscode.ConfigurationChangeEvent): boolean {
+  return FACTORY_SOFTWARE_IDS.some(id => event.affectsConfiguration(`${SECTION}.${id}Path`));
+}
+
+/** Validate before replacing a working setting. Empty input restores automatic detection. */
+export async function saveFactoryPath(id: FactorySoftwareId, value: string): Promise<void> {
+  const path = value.trim();
+  const expected: Record<FactorySoftwareId, RegExp> = { python: /^Python \d+\.\d+/i, git: /^git version \d+\.\d+/i, node: /^v\d+\.\d+/, npm: /^\d+\.\d+/ };
+  // Runtime scripts invoke Git/Node/npm by their standard command name from the selected directory.
+  const standardName = id === "python" || [id, `${id}.exe`, `${id}.cmd`, `${id}.bat`].includes(basename(path).toLowerCase());
+  if (path && (!isAbsolute(path) || !standardName || !expected[id].test((await probeVersionOutput(path, ["--version"]) ?? "").trim()))) {
+    throw new Error(localize("ui.providers.dependency.invalid", id));
+  }
+  await vscode.workspace.getConfiguration(SECTION).update(`${id}Path`, path || undefined, vscode.ConfigurationTarget.Global);
+}
 
 export interface ProviderSnapshot {
   readonly providers: readonly ProviderStatus[];
@@ -115,14 +139,16 @@ export interface ProviderVersions {
   readonly cli?: string;
   /** The installed Agent Factory plugin's version, if any. */
   readonly plugin?: string;
-  /** Whether the installed plugin's base version matches the extension version. */
+  /** Whether the installed plugin's base version matches the extension version; absent while it cannot be read. */
   readonly pluginCurrent?: boolean;
+  /** Why the installed plugin version could not be read (for example, the CLI's own plugin list failed). */
+  readonly pluginError?: string;
 }
 
 const VERSION_PROBE_TIMEOUT_MS = 5_000;
 const PLUGIN_VERSION_READERS: Readonly<Record<ProviderId, (requiredVersion?: string) => Promise<string | undefined>>> = {
-  codex: requiredVersion => installedCodexPluginVersion(undefined, requiredVersion),
-  claude: () => installedClaudePluginVersion(),
+  codex: requiredVersion => readInstalledCodexPluginVersion(undefined, requiredVersion),
+  claude: () => readInstalledClaudePluginVersion(),
   antigravity: () => installedAntigravityPluginVersion()
 };
 
@@ -149,7 +175,13 @@ export function providerVersions(): Partial<Readonly<Record<ProviderId, Provider
 export async function refreshProviderVersions(requiredVersion?: string): Promise<Partial<Readonly<Record<ProviderId, ProviderVersions>>>> {
   const detected = providerStatuses().filter((status): status is ProviderStatus & { path: string } => status.detected && typeof status.path === "string");
   const entries = await Promise.all(detected.map(async status => {
-    const [cli, plugin] = await Promise.all([probeCliVersion(status.path), PLUGIN_VERSION_READERS[status.id](requiredVersion).catch(() => undefined)]);
+    const [cli, read] = await Promise.all([probeCliVersion(status.path), PLUGIN_VERSION_READERS[status.id](requiredVersion).then(
+      plugin => ({ plugin }),
+      (error: unknown) => ({ plugin: undefined, error: error instanceof Error && error.message ? error.message : String(error) })
+    )]);
+    const { plugin } = read;
+    // A list that failed says nothing about the installed version; report the failure, not "update required".
+    if ("error" in read) return [status.id, { ...(cli ? { cli } : {}), pluginError: read.error }] as const;
     return [status.id, {
       ...(cli ? { cli } : {}),
       ...(plugin ? { plugin } : {}),

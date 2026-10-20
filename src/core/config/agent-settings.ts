@@ -1,9 +1,11 @@
 import { parseAgentFastModes, parseModelFastModes, SEMANTIC_MODEL_ROLES, type AgentFastModes, type AgentModelSetting, type ModelFastModes } from "../../common/types/agent-models";
 // workLight is the optional light Work profile Main uses for bounded, already-decided changes.
 // explore (Explorer) and scribe (Scribe) are optional restricted Work profiles; unset fields fall back to workLight.
+// designer (Designer) makes images with an image-generation tool: it takes only OpenAI or Google models and has no
+// fallback, because the Worker or Expert may be an Anthropic model without an image generator.
 // resolver (Resolver) is a tier above Expert for the conductor queue; it has no fallback, so an unset row means the
 // Human must still select its model. It is not a delegated Main profile and never enters a chat's agentModels.
-export const AGENT_ROLES = ["main", ...SEMANTIC_MODEL_ROLES, "work", "workLight", "verification", "explore", "scribe", "resolver"] as const;
+export const AGENT_ROLES = ["main", "direct", ...SEMANTIC_MODEL_ROLES, "work", "workLight", "verification", "explore", "scribe", "designer", "resolver"] as const;
 /** Each optional Work profile's fallback when its own setting is empty. */
 export const AGENT_ROLE_FALLBACK: Partial<Record<typeof AGENT_ROLES[number], typeof AGENT_ROLES[number]>> = { workLight: "work", explore: "workLight", scribe: "workLight" };
 export type AgentRole = typeof AGENT_ROLES[number];
@@ -40,6 +42,19 @@ export function semanticProfileModels(settings: AgentDefaults): Pick<AgentDefaul
     const mainFast = !own.model && model && model === settings.main?.model ? settings.fastByRoleModel?.main?.[model] : undefined;
     return [role, { ...copied, fast: (model ? settings.fastByRoleModel?.[role]?.[model] : undefined) ?? own.fast ?? mainFast ?? copied.fast ?? false }];
   }));
+}
+/**
+ * The chat's performer (direct) mode settings. A set or chat without its own row starts from a copy of the
+ * Conductor's (Main's) settings, made once when a chat takes the values; afterwards both are kept independently
+ * (Human request 2026-10-19, message 82b9a0a9).
+ */
+export function directProfileModel(settings: AgentDefaults): AgentModelSetting {
+  const own = settings.direct ?? {};
+  const copied = own.model ? { ...own } : { ...settings.main, ...own };
+  const model = copied.model;
+  // A copied Main model also takes Main's remembered Fast choice for that model.
+  const fast = (model ? settings.fastByRoleModel?.direct?.[model] ?? (own.model ? undefined : settings.fastByRoleModel?.main?.[model]) : undefined) ?? copied.fast;
+  return { ...(model ? { model } : {}), ...(copied.reasoningEffort ? { reasoningEffort: copied.reasoningEffort } : {}), ...(typeof fast === "boolean" ? { fast } : {}) };
 }
 export type AgentPresetScope = "global" | "project" | "chat";
 export interface AgentPreset {

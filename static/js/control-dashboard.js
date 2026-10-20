@@ -2,7 +2,8 @@
   "use strict";
   const data = root.AgentFactoryUsageData;
   root.AgentFactoryControlDashboard = function ({ container, vscode, t, language, saved, persist, openLogs }) {
-    let runs = [], visible = false, pending = false, requestId = 0, signature, renderedClock, runsReceived = false, manualRefresh = false;
+    let runs = [], visible = false, pending = false, requestId = 0, signature, renderedClock, manualRefresh = false;
+    let requestTimer, accountRequestTimer, requestExpired = false, accountRequestExpired = false;
     let accounts = [], accountPending = false, accountRequestId = 0, accountsReceived = false;
     const filters = { period: "month", provider: "", model: "", unit: "day", metric: "inputTokens", accountPeriod: "month", accountProvider: "", accountDisplay: "used", ...(saved || {}) };
     if (!["", "codex", "claude", "antigravity"].includes(filters.accountProvider)) filters.accountProvider = "";
@@ -57,10 +58,12 @@
       if (focused !== undefined) [...group.children].find(button => button.dataset.providerChoice === focused)?.focus({ preventScroll: true });
     }
     const save = () => persist({ ...filters });
-    const toolbar = node("div", undefined, "logs-toolbar dashboard-toolbar"), refresh = node("button", undefined, "maestro-button dashboard-refresh");
-    refresh.append(node("span", t("maestro.refresh"), "dashboard-refresh-idle"), node("span", t("dashboard.refreshing"), "dashboard-refresh-pending"));
+    const toolbar = node("div", undefined, "logs-toolbar dashboard-toolbar"), refresh = node("button", undefined, "maestro-icon-button dashboard-refresh");
+    const refreshIcon = svgNode("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false" });
+    refreshIcon.append(svgNode("path", { d: "M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" })); refresh.append(refreshIcon);
+    refresh.setAttribute("aria-label", t("maestro.refresh")); refresh.title = t("maestro.refresh");
     refresh.type = "button"; refresh.setAttribute("aria-busy", "false");
-    refresh.addEventListener("click", () => { if (manualRefresh) return; manualRefresh = true; request(); requestAccounts(true); updateRefresh(); }); toolbar.append(refresh);
+    refresh.addEventListener("click", () => { if (manualRefresh) return; manualRefresh = true; request(true); requestAccounts(true); updateRefresh(); }); toolbar.append(refresh);
     const display = node("div", undefined, "maestro-scope-switch dashboard-quota-switch");
     display.setAttribute("role", "group"); display.setAttribute("aria-label", t("dashboard.quota.display"));
     for (const mode of ["used", "remaining"]) {
@@ -79,6 +82,7 @@
       const busy = manualRefresh && (pending || accountPending);
       if (!busy) manualRefresh = false;
       refresh.disabled = busy; refresh.setAttribute("aria-busy", String(busy));
+      refresh.setAttribute("aria-label", t(busy ? "dashboard.refreshing" : "maestro.refresh"));
     }
     const form = node("div", undefined, "dashboard-filters"), controls = {};
     for (const key of ["period", "from", "to", "provider", "model", "unit"]) {
@@ -177,10 +181,11 @@
       accountSection.setAttribute("aria-label", accountLabel);
       const heading = node("header", undefined, "dashboard-section-header dashboard-account-header"), meta = node("p", t("dashboard.accountScopeCompact"), "dashboard-data-note");
       heading.append(node("h2", accountLabel), meta); accountSection.replaceChildren(heading);
-      if (!accountsReceived) { const loading = node("p", t("meter.loading"), "dashboard-data-note"); loading.setAttribute("role", "status"); accountSection.append(loading); return; }
+      if (!accountsReceived) return;
+      const utcTime = at => new Date(at).toLocaleTimeString(language, { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) + " UTC";
       const checked = accounts.map(account => Date.parse(account.checkedAt)).filter(Number.isFinite);
       if (checked.length) {
-        const at = Math.max(...checked), time = node("time", t("dashboard.checked", new Date(at).toLocaleTimeString(language, { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) + " UTC"));
+        const at = Math.max(...checked), time = node("time", t("dashboard.checked", utcTime(at)));
         time.dateTime = new Date(at).toISOString(); time.title = t("dashboard.checked", timestamp(at)); time.setAttribute("aria-label", time.title); meta.append(document.createTextNode(" · "), time);
       }
       const wrapper = node("div", undefined, "dashboard-table-wrap"); wrapper.tabIndex = 0; wrapper.setAttribute("aria-label", accountLabel);
@@ -189,15 +194,27 @@
       head.append(titles);
       for (const account of accounts) {
         const provider = providerName(account.provider) + (account.plan ? " · " + account.plan : "");
-        for (const group of account.status === "ok" && account.windows.length ? quotaGroups(account) : [null]) {
+        // A failed latest read of the same account keeps its last successful windows, marked with that read's time.
+        const stale = account.status !== "ok" && account.windows.length > 0, succeeded = Date.parse(account.succeededAt);
+        for (const [index, group] of (account.windows.length ? quotaGroups(account) : [null]).entries()) {
           const row = node("tr"); row.dataset.accountProvider = account.provider;
           const identity = node("td", undefined, "dashboard-account-identity"); identity.append(node("span", provider)); identity.title = t("dashboard.checked", timestamp(account.checkedAt)); row.append(identity);
+          if (stale) {
+            row.dataset.accountState = "stale";
+            identity.title = t("dashboard.account.stale") + " · " + t("dashboard.account.issue." + (account.issue || "fetch-failed")) + "\n" + identity.title
+              + (Number.isFinite(succeeded) ? "\n" + t("dashboard.account.lastSuccess", timestamp(succeeded)) : "");
+          }
           if (!group) { const cell = node("td", t("dashboard.account.issue." + (account.issue || "no-data"))); cell.colSpan = 2; cell.className = "dashboard-account-issue"; row.append(cell); }
           else {
             row.dataset.accountGroup = group.id;
             identity.append(node("span", " / " + group.label, "dashboard-account-group"));
             if (group.other) { const cell = quotaCell(group.other, "other", provider, group.label); cell.colSpan = 2; row.append(cell); }
             else row.append(quotaCell(group.fiveHour, "fiveHour", provider, group.label, missingQuota(account, group, "fiveHour")), quotaCell(group.week, "week", provider, group.label, missingQuota(account, group, "week")));
+          }
+          if (stale && index === 0) {
+            const note = node("span", undefined, "dashboard-account-stale"), time = node("time", Number.isFinite(succeeded) ? t("dashboard.account.lastSuccess", utcTime(succeeded)) : t("dashboard.account.lastSuccessUnknown"));
+            if (Number.isFinite(succeeded)) time.dateTime = new Date(succeeded).toISOString();
+            note.append(node("span", t("dashboard.account.stale")), document.createTextNode(" · "), time); identity.append(note);
           }
           rows.append(row);
         }
@@ -246,8 +263,13 @@
       accountSection.append(section);
     }
     function requestAccounts(force = false) {
-      if (!visible || accountPending) return;
+      if (!visible || accountPending || (accountRequestExpired && !force)) return;
+      accountRequestExpired = false;
       accountPending = true; vscode.postMessage({ type: "usage.account.request", requestId: ++accountRequestId, force: force === true });
+      clearTimeout(accountRequestTimer);
+      // Expiry releases the refresh control without cancelling the read. Automatic
+      // polls keep its identity so slow replies can still complete. Manual refresh can supersede it.
+      accountRequestTimer = setTimeout(() => { accountPending = false; accountRequestExpired = true; updateRefresh(); status.hidden = false; status.textContent = t("dashboard.response.unconfirmed"); }, 30000);
       if (!accountsReceived) renderAccounts();
     }
     function scope(range, group) {
@@ -381,11 +403,13 @@
       }
       table.append(head, rows); wrapper.append(table); section.append(wrapper); body.append(section);
     }
-    function request() {
-      if (!visible || pending) return;
+    function request(force = false) {
+      if (!visible || pending || (requestExpired && !force)) return;
+      requestExpired = false;
       pending = true;
-      if (!runsReceived) { status.hidden = false; status.textContent = t("meter.loading"); }
       vscode.postMessage({ type: "usage.request", requestId: ++requestId });
+      clearTimeout(requestTimer);
+      requestTimer = setTimeout(() => { pending = false; requestExpired = true; updateRefresh(); status.hidden = false; status.textContent = t("dashboard.response.unconfirmed"); }, 30000);
     }
     let resizeFrame;
     window.addEventListener("resize", () => {
@@ -393,16 +417,16 @@
     });
     const timer = setInterval(() => { if (visible && !document.hidden) request(); }, 5000);
     const accountTimer = setInterval(() => { if (visible && !document.hidden) requestAccounts(); }, 60000);
-    window.addEventListener("pagehide", () => { clearInterval(timer); clearInterval(accountTimer); cancelAnimationFrame(resizeFrame); });
+    window.addEventListener("pagehide", () => { clearInterval(timer); clearInterval(accountTimer); clearTimeout(requestTimer); clearTimeout(accountRequestTimer); cancelAnimationFrame(resizeFrame); });
     return {
       setVisible(value) { visible = value; if (value) { request(); requestAccounts(); requestAnimationFrame(() => { if (visible) { if (signature !== undefined) render(); renderAccounts(); } }); } },
       receive(message) {
         if (message.type === "usage.account.report") {
           if (message.requestId !== accountRequestId) return;
-          accountPending = false; accountsReceived = true; accounts = message.accounts || []; updateRefresh(); renderAccounts(); return;
+          clearTimeout(accountRequestTimer); accountRequestExpired = false; accountPending = false; accountsReceived = true; accounts = message.accounts || []; updateRefresh(); renderAccounts(); return;
         }
         if (message.type !== "usage.report" || message.requestId !== requestId) return;
-        pending = false; runsReceived = true; updateRefresh();
+        clearTimeout(requestTimer); requestExpired = false; pending = false; updateRefresh();
         if (message.error) { status.hidden = false; status.textContent = t("logs.error") + " · " + message.error; return; }
         const next = data.unique(message.runs || []), nextSignature = JSON.stringify(next.map(run => [run.agentId, run.runId, run.at, run.measurement?.provider, run.measurement?.model, run.measurement?.tokens, run.measurement?.partial]));
         runs = next;

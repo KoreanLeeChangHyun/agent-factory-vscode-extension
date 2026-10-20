@@ -5,9 +5,11 @@ import { join } from "node:path";
 
 export interface ArchifyPreview {
   readonly title: string;
-  readonly type: "architecture" | "sequence";
+  readonly type: "architecture" | "sequence" | "erd";
   readonly svg: string;
   readonly styles: string;
+  /** The pinned official interactive viewer, returned only when requested. */
+  readonly html?: string;
 }
 
 export interface ArchifyOptions {
@@ -25,18 +27,21 @@ export class ArchifyClient {
 
   constructor(private readonly options: () => Promise<ArchifyOptions>) {}
 
-  async preview(text: string): Promise<ArchifyPreview> {
+  async preview(text: string, viewer = false): Promise<ArchifyPreview> {
     const options = await this.options();
-    if (!this.installation) {
+    // ERD is a bundled renderer; it needs neither a download nor Node on the runtime host.
+    let erd = false;
+    try { erd = (JSON.parse(text) as { diagram_type?: unknown })?.diagram_type === "erd"; } catch { /* Runtime returns the JSON diagnostic. */ }
+    if (!erd && !this.installation) {
       this.installation = this.install(options).catch(error => {
         this.installation = undefined;
         throw error;
       });
     }
-    const tool = await this.installation;
-    const report = await this.run(options, ["preview", "--tool-dir", tool], text);
+    const tool = erd ? undefined : await this.installation;
+    const report = await this.run(options, ["preview", ...tool ? ["--tool-dir", tool] : [], ...viewer ? ["--viewer"] : []], text);
     if (typeof report.title !== "string" || typeof report.svg !== "string" || typeof report.styles !== "string"
-      || !["architecture", "sequence"].includes(String(report.type))) {
+      || !["architecture", "sequence", "erd"].includes(String(report.type)) || (viewer && report.type !== "erd" && typeof report.html !== "string")) {
       throw new Error("Archify returned an invalid preview.");
     }
     return report as unknown as ArchifyPreview;

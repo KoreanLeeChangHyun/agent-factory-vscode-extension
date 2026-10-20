@@ -27,8 +27,9 @@ globalThis.AgentFactoryChat.agents = function (host) {
 
   function renderAgentsList() {
     agentsList.replaceChildren();
-    if (state.agentsLoading) {
-      agentsList.append(emptyAgentItem(t("ui.loading.called.agents")));
+    globalThis.AgentFactoryLoading.refreshing(agentsList, false);
+    if (state.agentsLoading && state.childAgents.length === 0) {
+      agentsList.append(globalThis.AgentFactoryLoading.skeleton(t("ui.loading.called.agents"), 2, "session-empty"));
       return;
     }
     if (state.childAgents.length === 0) {
@@ -60,6 +61,8 @@ globalThis.AgentFactoryChat.agents = function (host) {
       });
       agentsList.append(item);
     }
+    // Marked after the rows are back, so measuring the scrolling box cannot reset the scroll.
+    globalThis.AgentFactoryLoading.refreshing(agentsList, state.agentsLoading);
   }
 
   function emptyAgentItem(text) {

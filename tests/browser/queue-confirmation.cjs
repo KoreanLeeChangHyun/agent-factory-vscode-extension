@@ -36,11 +36,12 @@ async function checkQueueConfirmation(page) {
     assert.equal(await page.evaluate(id => window.saved.timeline.filter(event => event.type === 'user' && event.id === id).length, request.id), 1);
   }
   await post({ type: 'attachments.add', attachments: [{ id: 'file-one', kind: 'file', name: 'notes.md', uri: 'file:///fixture/notes.md' }] });
-  await page.locator('#prompt').fill('recover with original action');
-  await page.locator('#submission-button').click();
-  await page.locator('#submission-menu [data-action="work"][data-workflow="normal"][data-goal="false"]').click();
+  // A request phrase chosen from the built-in shortcuts is ordinary text sent on the current route.
+  await page.locator('#prompt').fill('recover with original action /');
+  await page.locator('#prompt-shortcut-menu [data-builtin="work"]').click();
+  await page.locator('#send-button').click();
   const original = (await sends()).at(-1);
-  assert.equal(original.execution.taskMode, 'work');
+  assert.equal(original.execution.taskMode, 'direct');
   assert.equal(original.execution.goal, false);
   await post({ type: 'chat.rejected', id: original.id });
   if (await page.locator('#pending-queue-toggle').getAttribute('aria-expanded') !== 'true') await page.locator('#pending-queue-toggle').click();
@@ -73,11 +74,12 @@ async function checkQueueConfirmation(page) {
   await post({ ...original, type: 'chat.started' });
   await page.waitForFunction(() => window.saved.pendingRequests.length === 0);
   assert.equal(await page.evaluate(id => window.saved.timeline.filter(event => event.type === 'user' && event.id === id).length, original.id), 1);
-  for (const selector of ['[data-workflow="planning"]', '[data-goal="true"]']) {
-    await page.locator('#prompt').fill('retain one-shot execution ' + selector);
-    await page.locator('#submission-button').click();
-    await page.locator('#submission-menu ' + selector).click();
+  for (const key of ['planning', 'goal']) {
+    await page.locator('#prompt').fill('retain one-shot execution ' + key + ' /');
+    await page.locator(`#prompt-shortcut-menu [data-builtin="${key}"]`).click();
+    await page.locator('#send-button').click();
     const request = (await sends()).at(-1);
+    assert.equal(request.execution.goal, false, 'a request phrase never turns on Goal');
     await post({ type: 'chat.rejected', id: request.id, retryable: true });
     if (await page.locator('#pending-queue-toggle').getAttribute('aria-expanded') !== 'true') await page.locator('#pending-queue-toggle').click();
     await page.locator('[data-queue-check]').click();

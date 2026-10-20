@@ -3,16 +3,17 @@
 // The sandbox Extension Development Host must run a build that contains the bridge.
 //
 //   node scripts/debug-chat.mjs status
-//   node scripts/debug-chat.mjs send [--chat 디버그센터] [--gap-ms 300] [--wait-sec 1800] [--no-follow] "message" ["message" ...]
+//   node scripts/debug-chat.mjs send [--chat 지휘자] [--gap-ms 300] [--wait-sec 1800] [--no-follow] "message" ["message" ...]
 //     (waits until work the conductor delegated during the test has finished and been reported; --no-follow stops at
 //      the conductor's own answers)
-//   node scripts/debug-chat.mjs snapshot [--chat 디버그센터]
-//   node scripts/debug-chat.mjs clear [--chat 디버그센터]
+//   node scripts/debug-chat.mjs snapshot [--chat 지휘자]
+//   node scripts/debug-chat.mjs clear [--chat 지휘자]
+//   node scripts/debug-chat.mjs close [--chat 지휘자]   (closes the chat's tab; the next snapshot/capture reopens it)
 //   node scripts/debug-chat.mjs result <id>
 //   node scripts/debug-chat.mjs reload            (restarts the development host's extension host to load a new build)
 //   node scripts/debug-chat.mjs quota [claude] [codex] [antigravity]   (marks providers as used up for the automatic
 //     provider switch until cleared by `quota` without providers or a host restart; no real quota is spent)
-//   node scripts/debug-chat.mjs capture [--chat 디버그센터] [--view performers|dashboard|flow|logs|docs] [--click "#model-button" ...] [--keep]
+//   node scripts/debug-chat.mjs capture [--chat 지휘자] [--view performers|dashboard|flow|logs|docs] [--click "#model-button" ...] [--keep]
 //                                       [--element ".composer"] [--out shot.png]
 //     (the chat serializes its live document; Playwright renders it with the extension's own CSS into a PNG. Clicks run
 //      before the capture and are undone afterwards unless --keep. --view captures that control center screen of the chat's
@@ -58,7 +59,7 @@ for (let index = 0; index < args.length; index++) {
 
 const bridge = options.bridge ?? candidates.find(path => existsSync(join(path, "bridge.json")));
 const fail = text => { console.error(text); process.exit(1); };
-if (!["status", "send", "snapshot", "clear", "result", "reload", "capture", "quota"].includes(command)) fail("usage: debug-chat.mjs status|send|snapshot|clear|result|reload|capture|quota ... (see the header of this file)");
+if (!["status", "send", "snapshot", "clear", "result", "reload", "capture", "quota", "close"].includes(command)) fail("usage: debug-chat.mjs status|send|snapshot|clear|result|reload|capture|quota|close ... (see the header of this file)");
 if (!bridge) fail(`No chat test bridge found (looked in ${candidates.join(", ")}). Build the extension and reload the sandbox development host.`);
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 

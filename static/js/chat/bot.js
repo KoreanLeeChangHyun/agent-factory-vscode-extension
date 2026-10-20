@@ -294,7 +294,7 @@ globalThis.AgentFactoryChat.bot = function (host) {
   botModelSelect.addEventListener("focus", () => vscode.postMessage({ type: "models.request" }));
   botModelSelect.addEventListener("change", function () {
     botModelSelect.disabled = true;
-    botModelStatus.textContent = t("bot.prompt.saving");
+    botModelStatus.textContent = "";
     vscode.postMessage({ type: "bot.model.save", model: botModelSelect.value });
   });
   const botPromptEditor = document.getElementById("bot-prompt");
@@ -329,7 +329,7 @@ globalThis.AgentFactoryChat.bot = function (host) {
   botPromptSave.addEventListener("click", function () {
     if (botPromptSave.disabled || botPromptPending) return;
     botPromptPending = { requestId: "bot-prompt-" + Date.now() + "-" + (++botPromptSequence), prompt: botPromptEditor.value, character: botCharacter };
-    botPromptStatus.textContent = t("bot.prompt.saving");
+    botPromptStatus.textContent = "";
     updateBotPromptControls();
     vscode.postMessage({ type: "bot.prompt.save", ...botPromptPending });
   });
@@ -385,9 +385,18 @@ globalThis.AgentFactoryChat.bot = function (host) {
     botSpeech.style.width = Math.min(300, window.innerWidth - 16) + "px";
     positionAboveCompanion(botSpeech);
   }
+  // While the desktop bot is linked, the in-chat bot is hidden; bubbles rise from the composer instead.
+  function desktopBotActive() {
+    return document.documentElement.dataset.desktopBot === "active";
+  }
+  function speechAnchor() {
+    if (!desktopBotActive()) return factoryBot.getBoundingClientRect();
+    const composer = document.querySelector(".composer").getBoundingClientRect();
+    return { top: composer.top, bottom: composer.top, left: composer.right, right: composer.right };
+  }
   function positionAboveCompanion(bubble) {
     if (!bubble || bubble.hidden) return;
-    const box = factoryBot.getBoundingClientRect();
+    const box = speechAnchor();
     const above = box.top - 16, below = window.innerHeight - box.bottom - 16;
     const useAbove = above >= Math.min(160, bubble.scrollHeight) || above >= below;
     const available = Math.max(1, useAbove ? above : below);
@@ -528,6 +537,10 @@ globalThis.AgentFactoryChat.bot = function (host) {
       renderFactoryBot();
     }, 8000);
   }
+  // The desktop bot module listens for the chat's own bot state instead of recomputing it.
+  function reportBotMode(mode) {
+    document.dispatchEvent(new CustomEvent("af-bot-mode", { detail: mode }));
+  }
   function renderFactoryBot() {
     renderBotIdentity();
     if (!state.botsEnabled) { botTalkPending = undefined; botSpeechVisible = false; botSpeechText.textContent = ""; }
@@ -535,7 +548,7 @@ globalThis.AgentFactoryChat.bot = function (host) {
     renderBotCare();
     botRenderKey = factoryBotKey();
     document.getElementById("bots-disabled").checked = !state.botsEnabled;
-    factoryBot.hidden = !state.botsEnabled || !state.botVisible;
+    factoryBot.hidden = !state.botsEnabled || !state.botVisible || desktopBotActive();
     const dock = document.getElementById("companion-dock");
     dock.hidden = factoryBot.hidden;
     if (dock.hidden) endBotDrag();
@@ -556,6 +569,7 @@ globalThis.AgentFactoryChat.bot = function (host) {
       clearBotGlance();
       closeBotMenu();
       renderCompanion();
+      reportBotMode("disabled");
       return;
     }
     factoryBot.dataset.animations = String(state.botAnimations);
@@ -581,6 +595,7 @@ globalThis.AgentFactoryChat.bot = function (host) {
     }
     const labels = { drowsy: t("ui.getting.sleepy"), sleeping: t("ui.sleeping"), idle: t("ui.ready"), working: t("ui.working"), waiting: t("ui.waiting.for.your.reply"), complete: t("ui.completed"), error: t("ui.needs.attention"), offline: t("ui.resting.runtime.offline") };
     factoryBot.dataset.state = mode;
+    reportBotMode(mode);
     if (botMenu) {
       const available = mode === "idle" || mode === "drowsy" || mode === "sleeping";
       botMenu.querySelectorAll("[data-bot-action], [data-companion-action]").forEach(button => { button.disabled = !available && (!state.companionAvailable || button.hasAttribute("data-bot-action")); });

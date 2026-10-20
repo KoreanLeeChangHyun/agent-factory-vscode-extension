@@ -1,5 +1,6 @@
 /** Bounded runtime process execution and exec.py argument construction. */
 import type { ExecutionMode, ExecutionOptions } from "../../../common/types/agent-runtime";
+import { DELEGATED_MODEL_ROLES } from "../../../common/types/agent-models";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { localize } from "../../../common/localization";
@@ -14,10 +15,14 @@ export function executionPolicyArguments(mode: ExecutionMode = "cli-default"): s
   return ["--sandbox", mode, "--approval-policy", "never", "--human-approval-policy", humanApprovalPolicy];
 }
 
-export function executionArguments(execution: ExecutionOptions): string[] {
+export function executionArguments(execution: ExecutionOptions, roleModels = false): string[] {
   const arguments_: string[] = [];
   if (execution.taskMode) arguments_.push("--task-mode", execution.taskMode);
   if (execution.agentPermissions) arguments_.push("--agent-permissions", JSON.stringify(execution.agentPermissions));
+  // The delegated roles' settings, with any registered candidates, are captured with the Main run so loop.py start can
+  // apply the Human's choice and record Main's candidate selection (capability roleModelCandidates).
+  const delegated = roleModels ? delegatedModelSettings(execution.agentModels) : undefined;
+  if (delegated) arguments_.push("--agent-models", JSON.stringify(delegated));
   if (execution.workIsolation !== undefined) arguments_.push("--work-isolation", execution.workIsolation ? "on" : "off");
   if (execution.model) arguments_.push("--model", execution.model);
   if (execution.reasoningEffort) arguments_.push("--reasoning-effort", execution.reasoningEffort);
@@ -27,6 +32,12 @@ export function executionArguments(execution: ExecutionOptions): string[] {
   if (execution.actor) arguments_.push("--actor", execution.actor);
   if (execution.verifiedWorkRunId) arguments_.push("--verified-work-run-id", execution.verifiedWorkRunId);
   return arguments_;
+}
+
+function delegatedModelSettings(models: ExecutionOptions["agentModels"]): Record<string, unknown> | undefined {
+  if (!models) return undefined;
+  const roles = Object.entries(models).filter(([role, setting]) => (DELEGATED_MODEL_ROLES as readonly string[]).includes(role) && setting);
+  return roles.length ? Object.fromEntries(roles) : undefined;
 }
 
 /**

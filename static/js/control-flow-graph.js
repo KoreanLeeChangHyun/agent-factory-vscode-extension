@@ -4,31 +4,105 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   const { t, vscode } = host;
   const root = document.createElement("section"); root.className = "conductor-flow";
   const toolbar = document.createElement("div"); toolbar.className = "flow-toolbar";
-  const option = (value, text) => { const element = document.createElement("option"); element.value = value; element.textContent = text; return element; };
-  function field(key, element) {
-    const label = document.createElement("label"); label.textContent = t(key); element.setAttribute("aria-label", t(key)); label.append(element); return label;
+  let openFilter;
+  // Compact filter buttons open the same multi-selection groups without adding header rows.
+  function field(key, element, quiet = false) {
+    const label = document.createElement("label"), text = document.createElement("span");
+    text.className = "flow-field-label" + (quiet ? " flow-field-quiet" : ""); text.textContent = t(key);
+    element.setAttribute("aria-label", t(key)); label.append(text, element); return label;
   }
-  function select(key, values) {
-    const element = document.createElement("select"); element.dataset.flowFocus = key;
-    element.append(...values.map(value => option(value, t(key + "." + value)))); toolbar.append(field(key, element)); return element;
+  function filterButtons(key, choices, initial) {
+    const field = document.createElement("div"); field.className = "flow-filter-field";
+    field.dataset.flowFilterField = key.split(".").pop();
+    const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "maestro-button maestro-filter-toggle flow-filter-toggle";
+    toggle.dataset.flowFocus = key + ":toggle"; toggle.setAttribute("aria-haspopup", "dialog"); toggle.setAttribute("aria-expanded", "false");
+    const summary = document.createElement("span"); summary.className = "flow-filter-summary";
+    const arrow = document.createElement("span"); arrow.textContent = "▾"; arrow.setAttribute("aria-hidden", "true");
+    toggle.append(summary, arrow);
+    const menu = document.createElement("div"); menu.className = "af-menu flow-filter-popover"; menu.hidden = true;
+    menu.id = "flow-filter-" + field.dataset.flowFilterField; menu.setAttribute("role", "dialog"); menu.setAttribute("aria-label", t(key));
+    toggle.setAttribute("aria-controls", menu.id);
+    const wrapper = document.createElement("div"); wrapper.className = "maestro-scope-switch flow-filter";
+    wrapper.dataset.flowFilter = key; wrapper.setAttribute("role", "group"); wrapper.setAttribute("aria-label", t(key));
+    let selected = [initial];
+    const buttons = new Map();
+    function setValues(values) {
+      selected = choices.filter(value => (Array.isArray(values) ? values : [values]).includes(value));
+      if (!selected.length || selected.includes("all")) selected = ["all"];
+      for (const [value, button] of buttons) button.setAttribute("aria-pressed", String(selected.includes(value)));
+      summary.textContent = selected.map(value => t(key + "." + value)).join(" · ");
+      toggle.setAttribute("aria-label", t(key) + ": " + summary.textContent);
+      toggle.title = toggle.getAttribute("aria-label");
+    }
+    for (const value of choices) {
+      const button = document.createElement("button"); button.type = "button"; button.textContent = t(key + "." + value);
+      button.dataset.value = value; button.dataset.flowFocus = key + ":" + value;
+      wrapper.append(button); buttons.set(value, button);
+      button.addEventListener("click", () => {
+        setValues(value === "all" ? ["all"] : selected.includes(value) ? selected.filter(item => item !== value) : [...selected.filter(item => item !== "all"), value]);
+        filterChanged();
+      });
+    }
+    menu.append(wrapper); field.append(toggle, menu); toolbar.append(field); setValues([initial]);
+    const control = {
+      field, menu, toggle, get values() { return [...selected]; }, setValues,
+      close(restoreFocus = false) {
+        menu.hidden = true; toggle.setAttribute("aria-expanded", "false");
+        if (openFilter === control) openFilter = undefined;
+        if (restoreFocus) toggle.focus({ preventScroll: true });
+      },
+      position() {
+        if (menu.hidden) return;
+        const anchor = toggle.getBoundingClientRect(), box = menu.getBoundingClientRect();
+        menu.style.left = Math.max(4, Math.min(anchor.left, window.innerWidth - box.width - 4)) + "px";
+        menu.style.top = Math.max(4, Math.min(anchor.bottom + 4, window.innerHeight - box.height - 4)) + "px";
+      },
+      open(focus = false) {
+        openFilter?.close(); openFilter = control; menu.hidden = false; toggle.setAttribute("aria-expanded", "true"); control.position();
+        if (focus) buttons.get(selected[0]).focus({ preventScroll: true });
+      }
+    };
+    toggle.addEventListener("click", () => menu.hidden ? control.open() : control.close());
+    toggle.addEventListener("keydown", event => {
+      if (event.key === "ArrowDown") { event.preventDefault(); control.open(true); }
+    });
+    return control;
   }
-  const status = select("conductorFlow.filter.status", ["active", "all", "running", "waiting", "needs-human-decision", "failed", "completed", "cancelled", "skipped", "unknown"]);
-  const period = select("conductorFlow.filter.period", ["all", "today", "week", "custom"]);
+  const status = filterButtons("conductorFlow.filter.status", ["all", "running", "waiting", "failed", "completed", "cancelled", "unknown"], "all");
+  const period = filterButtons("conductorFlow.filter.period", ["all", "today", "week", "custom"], "all");
+  const questionLimit = document.createElement("input"); questionLimit.type = "number"; questionLimit.min = "1"; questionLimit.step = "1";
+  questionLimit.value = "5"; questionLimit.dataset.flowFocus = "session-question-limit";
+  const limitField = field("conductorFlow.filter.perSession", questionLimit); limitField.className = "flow-question-limit";
+  toolbar.append(limitField);
+  let perSession = 5;
   const dates = document.createElement("span"); dates.className = "flow-dates"; dates.hidden = true;
   const from = document.createElement("input"), to = document.createElement("input"); from.type = to.type = "date";
-  dates.append(field("conductorFlow.filter.from", from), field("conductorFlow.filter.to", to)); toolbar.append(dates);
-  const search = document.createElement("input"); search.type = "search"; search.dataset.flowFocus = "graph-search";
-  const searchField = field("conductorFlow.filter.search", search); searchField.className = "flow-search"; toolbar.append(searchField);
-  const navigation = document.createElement("div"); navigation.className = "flow-navigation";
-  const back = button(t("conductorFlow.overview"), () => {
-    request = ""; selected = undefined; detailOpen = false; scale = 1; paint(); showDetail();
-    viewport.scrollLeft = overviewScroll.left; viewport.scrollTop = overviewScroll.top; back.hidden = true;
-    viewport.querySelector("[data-node-id]")?.focus({ preventScroll: true });
+  dates.append(field("conductorFlow.filter.from", from), field("conductorFlow.filter.to", to)); period.menu.append(dates);
+  document.addEventListener("pointerdown", event => {
+    if (openFilter && !openFilter.field.contains(event.target)) openFilter.close();
   });
-  const smaller = button("−", () => zoom(1 / 1.2)), reset = button(t("conductorFlow.fit"), () => { scale = 1; applyScale(); }), larger = button("+", () => zoom(1.2));
-  smaller.setAttribute("aria-label", t("conductorFlow.zoomOut")); larger.setAttribute("aria-label", t("conductorFlow.zoomIn"));
+  document.addEventListener("focusin", event => {
+    if (openFilter && !openFilter.field.contains(event.target)) openFilter.close();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && openFilter) { event.preventDefault(); event.stopPropagation(); openFilter.close(true); }
+  });
+  window.addEventListener("resize", () => openFilter?.position());
+  const search = document.createElement("input"); search.type = "search"; search.dataset.flowFocus = "graph-search"; search.placeholder = t("conductorFlow.filter.search");
+  const searchField = field("conductorFlow.filter.search", search, true); searchField.className = "flow-search maestro-search";
+  const searchIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); searchIcon.setAttribute("viewBox", "0 0 16 16"); searchIcon.setAttribute("aria-hidden", "true");
+  const searchPath = document.createElementNS("http://www.w3.org/2000/svg", "path"); searchPath.setAttribute("d", "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.5 10.5L14 14");
+  searchIcon.append(searchPath); searchField.prepend(searchIcon); toolbar.append(searchField);
+  // The way back sits in its own bar above the diagram, so a narrow, scrolling toolbar can never hide it.
+  const pathbar = document.createElement("div"); pathbar.className = "flow-pathbar"; pathbar.hidden = true;
+  const back = button(t("conductorFlow.back"), () => {
+    const origin = leavePath(); paint(); showDetail(); restoreOrigin(origin);
+  });
+  back.setAttribute("aria-label", t("conductorFlow.backLabel")); back.title = t("conductorFlow.backLabel");
+  // A tracked request's path names who acts next and why, with the controls the chat's request list offers.
+  const requestBar = document.createElement("div"); requestBar.className = "flow-request-bar"; requestBar.hidden = true;
+  pathbar.append(back, requestBar);
   const observed = document.createElement("span"); observed.className = "flow-observed"; observed.setAttribute("role", "status");
-  navigation.append(back, smaller, reset, larger, observed); toolbar.append(navigation); back.hidden = true;
   const viewport = document.createElement("div"); viewport.className = "flow-viewport"; viewport.tabIndex = 0; viewport.id = "conductor-flow-diagram";
   viewport.setAttribute("aria-label", t("conductorFlow.diagram"));
   const stage = document.createElement("div"); stage.className = "flow-stage";
@@ -41,9 +115,9 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   detailHeader.append(detailHeading, close);
   const detailBody = document.createElement("div"); detailBody.className = "flow-detail-body";
   const actions = document.createElement("div"); actions.className = "flow-detail-actions";
-  detail.append(detailHeader, detailBody, actions); stage.append(viewport, detail); root.append(toolbar, stage);
+  detail.append(detailHeader, detailBody, actions); stage.append(viewport, detail); root.append(toolbar, observed, pathbar, stage);
   let model = { nodes: [], edges: [] }, selected, detailOpen = false, request = "", sourceError = "";
-  let scale = 1, graphWidth = 1, graphHeight = 1, overviewWidth = 0, overviewScroll = { left: 0, top: 0 };
+  let graphWidth = 1, graphHeight = 1, overviewWidth = 0, origin;
   const ns = "http://www.w3.org/2000/svg";
   const svgNode = (tag, attributes = {}, text) => {
     const element = document.createElementNS(ns, tag);
@@ -55,18 +129,90 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     const element = document.createElement("button"); element.type = "button"; element.className = "maestro-button";
     element.textContent = text; element.dataset.flowFocus = "graph-action:" + text; element.addEventListener("click", action); return element;
   }
-  const statusText = item => t("conductorFlow.status." + item.status);
+  const displayStatus = globalThis.AgentFactoryConductorFlowStatus;
+  const statusText = item => t("conductorFlow.status." + displayStatus(item));
+  const symbolOf = item => ({ running: "◌", completed: "✓", failed: "!", waiting: "◔" })[displayStatus(item)] || "·";
+  // A session's short name: the conductor ID's first block and its lane (main-0d8a7afb, main-0d8a7afb-c2).
+  const sessionLabel = id => String(id || "").replace(/^(.*?-[0-9a-f]{8})(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=$|-)/, "$1");
+  const sessionIdentity = item => item.kind === "conductor" ? item.agentId || item.identity : "";
+  const sessionTitle = item => [t("conductorFlow.conductorName"), sessionIdentity(item)].filter(Boolean).join(" · ");
+  // Folded session headers, by header identity (display state only).
+  const collapsed = new Set(Array.isArray(host.saved) ? host.saved.filter(id => typeof id === "string") : []);
+  function foldControl(item, box) {
+    const label = t(item.folded ? "conductorFlow.unfold" : "conductorFlow.fold", sessionTitle(item.session));
+    const control = svgNode("g", { transform: `translate(${box.x} ${box.y})`, class: "flow-node flow-fold", role: "button", tabindex: 0,
+      // Not a [data-node-id] card: card lookups, first-card focus and path navigation stay limited to the diagram's cards.
+      "data-fold-id": item.target, "data-kind": item.kind, "data-folded": String(item.folded), "aria-expanded": String(!item.folded), "aria-label": label });
+    control.append(svgNode("title", {}, label), svgNode("rect", { width: box.width, height: box.height, rx: 4 }),
+      svgNode("text", { x: box.width / 2, y: box.height / 2 + 4, "text-anchor": "middle", class: "flow-fold-mark" }, item.folded ? "▸" : "▾"));
+    const toggle = () => {
+      if (item.folded) collapsed.delete(item.target); else collapsed.add(item.target);
+      host.persist?.([...collapsed]); paint();
+    };
+    control.addEventListener("click", toggle);
+    control.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); } });
+    return control;
+  }
+  /** How a question was distributed, from recorded tasks and runs only; a missing record is said, never guessed. */
+  function distribution(item) {
+    const tasks = item.nodes.filter(node => node.kind === "task");
+    if (tasks.length) {
+      const performers = new Set(item.nodes.filter(node => ["performer", "verification"].includes(node.kind)).map(node => node.agentId || node.identity));
+      return t("conductorFlow.distribution.delegated", tasks.length, performers.size);
+    }
+    if (!item.owners.length || item.owners.every(owner => owner.kind === "router")) return t("conductorFlow.distribution.unrouted");
+    const root = item.root, status = root.tracked ? root.tracked.stage : root.status;
+    if (!root.runId) return root.tracked?.reason === "no-run-recorded" ? t("conductorFlow.distribution.noRun")
+      : ["unknown", "unconfirmed"].includes(status) ? t("conductorFlow.distribution.noEvidence") : t("conductorFlow.distribution.assigned");
+    if (["unknown", "unconfirmed"].includes(status)) return t("conductorFlow.distribution.noEvidence");
+    if (["running", "interviewing", "planning"].includes(status)) return t("conductorFlow.distribution.working");
+    if (["failed", "cancelled"].includes(status)) return t("conductorFlow.distribution.none");
+    return t("conductorFlow.distribution.direct");
+  }
+  const stageText = item => symbolOf(item) + " " + statusText(item) + (item.tracked?.stalled ? " · " + t("requests.stalled") : "");
+  const oneLine = value => String(value || "").replace(/\s+/g, " ").trim();
+  // Navigation and the Human's confirmation only: answering shows the question in the chat, where the Human writes the answer.
+  function requestActions(tracked) {
+    const controls = [];
+    if (tracked.decision && ["needs-human-decision", "interviewing", "planning"].includes(tracked.stage) && tracked.next === "user") {
+      const answer = button(t("requests.action.answer"), () => vscode.postMessage({ type: "requests.reveal", chatId: tracked.chatId, messageId: tracked.messageId,
+        runIds: [tracked.decision.runId], focus: "decision" }));
+      answer.classList.add("flow-primary"); controls.push(answer);
+    }
+    if (tracked.stage === "result-check" || (["interviewing", "planning"].includes(tracked.stage) && tracked.next === "user")) {
+      controls.push(button(t(tracked.stage === "result-check" ? "requests.action.acknowledge" : "requests.action.close"), event => {
+        event.currentTarget.disabled = true; vscode.postMessage({ type: "requests.acknowledge", chatId: tracked.chatId, messageId: tracked.messageId });
+      }));
+    }
+    controls.push(button(t("requests.action.chat"), () => vscode.postMessage({ type: "requests.reveal", chatId: tracked.chatId, messageId: tracked.messageId,
+      runIds: tracked.runs.filter(run => ["conductor", "report"].includes(run.kind)).map(run => run.runId) })));
+    return controls;
+  }
+  function paintRequests(flow) {
+    const tracked = flow?.root.tracked;
+    requestBar.hidden = !tracked;
+    if (!tracked) { requestBar.replaceChildren(); return; }
+    const focused = requestBar.contains(document.activeElement) ? document.activeElement.dataset.flowFocus : undefined;
+    const info = document.createElement("span"); info.className = "flow-request-info";
+    const state = document.createElement("span"); state.className = "flow-request-stage"; state.dataset.stage = displayStatus(flow.root); state.textContent = stageText(flow.root);
+    // Who acts next and why, then the question or failure and the latest correction, like a chat request row.
+    const parts = [t("requests.next." + tracked.next), t("requests.reason." + tracked.reason)];
+    if (tracked.detail && ["failed", "needs-human-decision", "interviewing", "planning"].includes(tracked.stage)) parts.push(oneLine(tracked.detail).slice(0, 240));
+    const correction = tracked.corrections?.at(-1);
+    if (correction) parts.push(t(correction.kind === "answer" ? "requests.answer" : "requests.correction", oneLine(correction.text)));
+    info.append(state, " " + parts.join(" · ")); info.title = info.textContent;
+    requestBar.replaceChildren(info, ...requestActions(tracked));
+    if (focused) [...requestBar.querySelectorAll("[data-flow-focus]")].find(element => element.dataset.flowFocus === focused)?.focus({ preventScroll: true });
+  }
   const kindText = item => t("conductorFlow.kind." + item.kind);
   const titleText = item => item.titleKey ? t(item.titleKey) : item.chatTitle && item.kind === "conductor" ? item.chatTitle : item.title;
-  function zoom(factor) { scale = Math.max(1, Math.min(2.5, scale * factor)); applyScale(); }
-  function applyScale() {
-    const svg = viewport.querySelector("svg");
-    svg?.setAttribute("width", String(graphWidth * scale)); svg?.setAttribute("height", String(graphHeight * scale));
-    smaller.disabled = scale <= 1; larger.disabled = scale >= 2.5;
+  new ResizeObserver(() => { if (!request && overviewWidth !== viewport.clientWidth) paint(); }).observe(viewport);
+  const measuring = document.createElement("canvas").getContext("2d");
+  function measure(value, weight = "400") {
+    measuring.font = weight + " 13px " + getComputedStyle(root).fontFamily; return measuring.measureText(value).width;
   }
-  new ResizeObserver(() => { if (!request && overviewWidth !== viewport.clientWidth) paint(); else applyScale(); }).observe(viewport);
   function lines(value, width, max = 2, weight = "400") {
-    const context = document.createElement("canvas").getContext("2d"); context.font = weight + " 13px " + getComputedStyle(root).fontFamily;
+    const context = measuring; context.font = weight + " 13px " + getComputedStyle(root).fontFamily;
     const result = [""];
     for (const char of String(value || "").replace(/\s+/g, " ")) {
       if (context.measureText(result.at(-1) + char).width > width) {
@@ -80,41 +226,105 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     }
     return result;
   }
-  function filters() { return { status: status.value, period: period.value, from: from.value, to: to.value, search: search.value }; }
+  function filters() { return { status: status.values, period: period.values, from: from.value, to: to.value, search: search.value, perSession }; }
+  // The list state a path was entered from: back restores it instead of resetting it.
+  function snapshot(focusId) {
+    return { focusId, scroll: { left: viewport.scrollLeft, top: viewport.scrollTop },
+      filters: filters() };
+  }
+  function leavePath() {
+    const saved = origin; origin = undefined;
+    request = ""; selected = undefined; detailOpen = false;
+    if (saved) {
+      status.setValues(saved.filters.status); period.setValues(saved.filters.period);
+      ({ from: from.value, to: to.value, search: search.value } = saved.filters);
+      perSession = saved.filters.perSession; questionLimit.value = String(perSession);
+      dates.hidden = !period.values.includes("custom");
+    }
+    return saved;
+  }
+  function restoreOrigin(saved) {
+    const cards = [...viewport.querySelectorAll("[data-node-id]")];
+    viewport.scrollLeft = saved?.scroll.left ?? 0; viewport.scrollTop = saved?.scroll.top ?? 0;
+    // A card that no longer matches falls back to the first card in view, then the first card, then the diagram itself.
+    const box = viewport.getBoundingClientRect();
+    const inView = cards.find(card => { const r = card.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; });
+    (cards.find(card => card.dataset.nodeId === saved?.focusId) || inView || cards[0] || viewport).focus({ preventScroll: true });
+  }
   function openPath(flow) {
-    overviewScroll = { left: viewport.scrollLeft, top: viewport.scrollTop };
-    request = flow.id; selected = undefined; detailOpen = false; scale = 1; paint(); showDetail(); viewport.scrollLeft = viewport.scrollTop = 0;
+    origin = snapshot(flow.root.id);
+    request = flow.id; selected = undefined; detailOpen = false; paint(); showDetail(); viewport.scrollLeft = viewport.scrollTop = 0;
     viewport.querySelector("[data-node-id]")?.focus({ preventScroll: true });
   }
   function paint() {
     const scroll = { left: viewport.scrollLeft, top: viewport.scrollTop };
-    const focused = viewport.querySelector("[data-node-id]:focus")?.dataset.nodeId;
+    const focused = viewport.querySelector("[data-node-id]:focus")?.dataset.nodeId, focusedFold = viewport.querySelector("[data-fold-id]:focus")?.dataset.foldId;
     overviewWidth = viewport.clientWidth;
     const view = globalThis.AgentFactoryConductorFlowView(model, filters());
     const flow = view.flows.find(item => item.id === request);
-    if (request && !flow) { request = ""; selected = undefined; detailOpen = false; }
-    back.hidden = !request;
+    // A path whose request vanished returns to the list the same way as the back button.
+    if (request && !flow) { const vanished = leavePath(); queueMicrotask(() => { if (!request) restoreOrigin(vanished); }); }
+    pathbar.hidden = !request; paintRequests(flow);
     const located = new Map(), displayed = [], overviewEdges = [];
-    const width = 218, height = 106, rowGap = 38, margin = 28, gap = 72;
+    // The overview lists every request, so its cards are compact; path views keep roomy cards.
+    const compact = !flow;
+    // The overview lists requests at the performer list's density (Human request 77af0600): a request is one line,
+    // or two when the screen is narrow; a conductor card is two lines. Path views keep a kind line and two title lines.
+    const overviewWide = Math.max(320, viewport.clientWidth) >= 700;
+    const width = 218, height = 76, rowGap = compact ? 4 : 24, margin = compact ? 12 : 24, gap = compact ? 40 : 72;
+    // Session headers and questions are one line (two when narrow); a question's task rows are one short line.
+    const cardHeight = item => item.kind === "assignment" ? (overviewWide ? 22 : 38) : (overviewWide ? 26 : 42) + (item.activity && !item.sessionHeader ? 18 : 0);
     const place = (item, x, y, nodeWidth = width, summary) => {
-      displayed.push(item); located.set(item.id, { x, y, width: nodeWidth, height, summary });
+      const cardTall = compact ? cardHeight(item) : height;
+      displayed.push(item); located.set(item.id, { x, y, width: nodeWidth, height: cardTall, summary });
+      return cardTall;
     };
     if (!flow) {
+      // The Human's questions grouped by the conductor session that took them (Human request f702d635), each question
+      // followed by the tasks that session delegated and the performers that ran them, from recorded runs only.
       graphWidth = Math.max(320, viewport.clientWidth); let top = margin;
-      const wide = graphWidth >= 700, requestX = wide ? margin + width + gap : margin + 20;
+      // Each session header has its own fold control at its left; folding hides only that session's question and task
+      // rows. The choice is kept by session for data updates and filter changes; counts are computed regardless.
+      const toggleWidth = 20, headerX = margin + toggleWidth + 4, questionX = headerX + 16, assignX = headerX + 32;
       for (const group of view.groups) {
-        if (group.owner) place({ ...group.owner, detail: t("conductorFlow.requestCount", group.flows.length) }, margin, top, wide ? width : graphWidth - margin * 2);
-        let row = top + (wide && group.owner ? 0 : group.owner ? height + rowGap : 0);
-        for (const item of group.flows) {
-          const summary = { ...item.root, status: item.status, detail: t("conductorFlow.pathCount", item.nodes.filter(node => node.kind === "task").length,
-            item.nodes.filter(node => ["performer", "verification"].includes(node.kind)).length) };
+        const tasksOf = item => item.nodes.filter(node => node.kind === "task");
+        const questions = group.flows.filter(item => item.root.kind === "request").length;
+        const delegated = new Set(group.flows.flatMap(item => tasksOf(item).map(node => node.id))).size;
+        const header = group.owner ? { ...group.owner, sessionHeader: true, detail: t("conductorFlow.sessionCounts", questions, delegated) } : undefined;
+        let row = top;
+        const folded = header ? collapsed.has(header.id) : false;
+        if (header) {
+          const headerHeight = place(header, headerX, top, graphWidth - headerX - margin);
+          const toggle = { id: "fold:" + header.id, kind: "session-toggle", target: header.id, folded, session: header };
+          displayed.push(toggle); located.set(toggle.id, { x: margin, y: top, width: toggleWidth, height: headerHeight });
+          row += headerHeight + rowGap;
+        }
+        if (folded) { top = row + 8; continue; }
+        // Limit only the overview, independently per session, after the other filters. Paths and recorded data stay complete.
+        const recent = [...group.flows].sort((a, b) => (b.updatedAt ?? -Infinity) - (a.updatedAt ?? -Infinity)).slice(0, perSession);
+        // Keep the existing attention order among the selected recent requests.
+        const first = status => ["not-started", "interviewing", "planning"].includes(status) ? 0 : status === "needs-human-decision" ? 1 : status === "failed" ? 2 : 3;
+        for (const item of recent.sort((a, b) => first(a.root.status) - first(b.root.status))) {
+          const tracked = item.root.tracked;
+          // Where the question went: delegated tasks, a direct answer, a session that has not started it, or no record.
+          // The shared ledger's next actor and reason stay first; the distribution follows.
+          const taskCount = tasksOf(item).length, runCount = item.nodes.filter(node => ["performer", "verification"].includes(node.kind)).length;
+          const summary = { ...item.root, status: item.status, detail: (tracked
+            ? [t("requests.next." + tracked.next), t("requests.reason." + tracked.reason), taskCount || runCount ? t("conductorFlow.pathCount", taskCount, runCount) : distribution(item)]
+            : [distribution(item)]).join(" · ") };
           // A rare multi-owner request is drawn once under each recorded owner, with unique DOM identities.
           const placed = { ...summary, id: item.root.id + (item.owners.length > 1 ? "@" + (group.owner?.id || "") : ""), sourceId: item.root.id };
-          place(placed, requestX, row, graphWidth - requestX - margin, item);
-          if (group.owner) overviewEdges.push({ from: group.owner.id, to: placed.id });
-          row += height + rowGap;
+          row += place(placed, questionX, row, graphWidth - questionX - margin, item) + rowGap;
+          if (header) overviewEdges.push({ from: header.id, to: placed.id });
+          for (const task of tasksOf(item)) {
+            const workers = item.edges.filter(edge => edge.from === task.id).map(edge => item.nodes.find(node => node.id === edge.to))
+              .filter(node => node && ["performer", "verification"].includes(node.kind));
+            const assignment = { id: "assignment:" + placed.id + ":" + task.id, kind: "assignment", status: task.status, title: task.title, workers, identity: task.identity };
+            row += place(assignment, assignX, row, graphWidth - assignX - margin, item) + rowGap;
+            overviewEdges.push({ from: placed.id, to: assignment.id });
+          }
         }
-        top = Math.max(row, top + height + rowGap) + 24;
+        top = row + 8;
       }
       graphHeight = Math.max(160, top);
     } else {
@@ -147,10 +357,10 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       const from = located.get(edge.from), to = located.get(edge.to); if (!from || !to) continue;
       const backwards = from.x >= to.x;
       const x1 = backwards ? from.x : from.x + from.width, x2 = backwards ? to.x + to.width : to.x;
-      const y1 = from.y + height / 2, y2 = to.y + height / 2, middle = (x1 + x2) / 2;
+      const y1 = from.y + from.height / 2, y2 = to.y + to.height / 2, middle = (x1 + x2) / 2;
       let path = `M ${x1} ${y1} C ${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`, labelX = middle, labelY = (y1 + y2) / 2 - 7;
       if (!flow) {
-        path = to.x < from.x + from.width ? `M ${from.x + 10} ${from.y + height} V ${y2} H ${to.x}`
+        path = to.x < from.x + from.width ? `M ${from.x + 10} ${from.y + from.height} V ${y2} H ${to.x}`
           : `M ${x1} ${y1} H ${middle} V ${y2} H ${x2}`;
       } else if (edge.label === "result") {
         const lane = from.y + height + 16;
@@ -166,20 +376,71 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       svg.append(group);
     }
     for (const item of displayed) {
-      const { x, y, width: nodeWidth, summary } = located.get(item.id);
+      if (item.kind === "session-toggle") { svg.append(foldControl(item, located.get(item.id))); continue; }
+      const { x, y, width: nodeWidth, height: nodeHeight, summary } = located.get(item.id);
       const id = item.sourceId || item.id;
       const group = svgNode("g", { transform: `translate(${x} ${y})`, class: "flow-node" + (selected === id ? " flow-node-selected" : ""),
-        role: "button", tabindex: 0, "data-node-id": id, "data-kind": item.kind, "data-status": item.status, "data-flow-focus": "graph:" + id,
-        "aria-label": [kindText(item), titleText(item), statusText(item), item.detail].filter(Boolean).join(" · "), "aria-pressed": String(selected === id),
+        role: "button", tabindex: 0, "data-node-id": id, "data-kind": item.kind, "data-status": displayStatus(item), "data-flow-focus": "graph:" + id,
+        "aria-label": item.sessionHeader ? sessionTitle(item) : [kindText(item), titleText(item), statusText(item), item.detail, item.activity].filter(Boolean).join(" · "), "aria-pressed": String(selected === id),
         "aria-controls": summary ? viewport.id : detail.id, "aria-expanded": String(!summary && selected === id && detailOpen) });
-      group.append(svgNode("title", {}, [titleText(item), item.identity, item.detail].filter(Boolean).join("\n")), svgNode("rect", { width: nodeWidth, height, rx: 4 }));
-      group.append(svgNode("text", { x: 12, y: 18, class: "flow-node-kind" }, kindText(item)));
-      lines(titleText(item), nodeWidth - 24, 2, "600").forEach((line, index) => group.append(svgNode("text", { x: 12, y: 38 + index * 16, class: "flow-node-title" }, line)));
-      const symbol = item.status === "running" ? "◌" : item.status === "completed" ? "✓" : item.status === "failed" ? "!" : item.status === "needs-human-decision" ? "?" : "·";
-      group.append(svgNode("text", { x: 12, y: 77, class: "flow-node-state" }, symbol + " " + statusText(item)));
-      if (item.attention && item.status !== "needs-human-decision") group.append(svgNode("text", { x: nodeWidth - 14, y: 18, "text-anchor": "end", class: "flow-attention" }, t("conductorFlow.attention")));
+      group.append(svgNode("title", {}, item.sessionHeader ? sessionTitle(item) : [...new Set([titleText(item), item.identity, item.detail, item.activity].filter(Boolean))].join("\n")), svgNode("rect", { width: nodeWidth, height: nodeHeight, rx: 4 }));
+      const stateText = stageText(item);
       const activity = item.progressKey ? t(item.progressKey) : item.waitReason ? waitText(item.waitReason) : item.detail;
-      if (activity) group.append(svgNode("text", { x: 12, y: 96, class: "flow-node-activity" }, lines(activity, nodeWidth - 24, 1)[0]));
+      const attention = item.attention && item.status !== "needs-human-decision" ? t("conductorFlow.attention") : "";
+      // Activity text is 11px: its width is the 13px measure scaled down. Each part keeps the width the others leave.
+      const small = value => value ? measure(value) * 11 / 13 : 0;
+      const text = (value, x, y, className, anchor) => group.append(svgNode("text", { x, y, class: className, ...(anchor ? { "text-anchor": anchor } : {}) }, value));
+      const trailing = (value, y, room) => { if (value && room > 30) text(lines(value, room * 13 / 11, 1)[0], nodeWidth - 10, y, "flow-node-activity", "end"); };
+      if (item.kind === "assignment") {
+        // Task | performers that ran it, each with its state (retries included).
+        const performers = item.workers.length ? item.workers.map(worker => sessionLabel(worker.agentId || worker.identity) + " " + stageText(worker)).join(" · ") : t("conductorFlow.assignment.none");
+        const taskText = "↳ " + item.title;
+        if (nodeHeight <= 22) {
+          const taskWidth = Math.min(measure(taskText, "600"), nodeWidth * 0.45);
+          text(lines(taskText, taskWidth + 1, 1, "600")[0], 10, 15, "flow-node-title");
+          trailing(performers, 15, nodeWidth - taskWidth - 36);
+        } else {
+          // Narrow: the task above, its performers below, so every performer and state stays readable.
+          text(lines(taskText, nodeWidth - 20, 1, "600")[0], 10, 15, "flow-node-title");
+          text(lines(performers, (nodeWidth - 20) * 13 / 11, 1)[0], 10, 31, "flow-node-activity");
+        }
+      } else if (item.sessionHeader) {
+        // Preserve the complete recorded ID; only its own area scrolls on narrow screens.
+        text(t("conductorFlow.conductorName"), 10, 17, "flow-node-title");
+        const identity = sessionIdentity(item);
+        if (identity) {
+          const offset = 10 + measure(t("conductorFlow.conductorName"), "600") + 12;
+          const area = svgNode("foreignObject", { x: offset, y: 2, width: Math.max(1, nodeWidth - offset - 10), height: nodeHeight - 4 });
+          const value = document.createElement("div"); value.className = "flow-session-id"; value.textContent = identity; value.title = identity; value.tabIndex = 0;
+          // Selecting or scrolling an ID must not open the header's detail panel.
+          value.addEventListener("click", event => event.stopPropagation());
+          value.addEventListener("keydown", event => event.stopPropagation());
+          area.append(value); group.append(area);
+        }
+      } else if (compact && overviewWide) {
+        // One line: state | title | counts.
+        const stateWidth = measure(stateText, "600"), countWidth = Math.min(small(activity), nodeWidth * (item.tracked ? 0.45 : 0.3));
+        text(stateText, 10, 17, "flow-node-state");
+        text(lines(titleText(item), Math.max(40, nodeWidth - stateWidth - countWidth - 44), 1, "600")[0], 10 + stateWidth + 12, 17, "flow-node-title");
+        trailing(activity, 17, countWidth);
+      } else if (compact) {
+        // Two lines: title (and attention) above, state and counts below. The left column itself names the conductors;
+        // the kind stays in the accessible name.
+        if (attention) text(attention, nodeWidth - 10, 17, "flow-attention", "end");
+        text(lines(titleText(item), Math.max(40, nodeWidth - 20 - (attention ? small(attention) + 8 : 0)), 1, "600")[0], 10, 17, "flow-node-title");
+        text(stateText, 10, 35, "flow-node-state");
+        trailing(activity, 35, nodeWidth - 30 - measure(stateText, "600"));
+      } else {
+        text(kindText(item), 12, 15, "flow-node-kind");
+        if (attention) text(attention, nodeWidth - 12, 15, "flow-attention", "end");
+        lines(titleText(item), nodeWidth - 24, 2, "600").forEach((line, index) => text(line, 12, 33 + index * 16, "flow-node-title"));
+        text(stateText, 12, 68, "flow-node-state");
+        trailing(activity, 68, nodeWidth - 32 - measure(stateText, "600"));
+      }
+      if (compact && item.activity && !item.sessionHeader) {
+        const label = (item.activityPhase ? t("messageFlow.state." + (item.activityPhase === "started" ? "running" : item.activityPhase)) + " · " : "") + item.activity;
+        text(lines(label.replace(/\s+/g, " "), (nodeWidth - 20) * 13 / 11, 1)[0], 10, nodeHeight - 7, "flow-node-activity flow-node-current-activity");
+      }
       const choose = () => {
         if (summary) { openPath(summary); return; }
         if (selected === id && detailOpen) { closeDetail(); return; }
@@ -191,8 +452,9 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     }
     if (!displayed.length) svg.append(svgNode("text", { x: margin, y: margin + 18 }, t("conductorFlow.noMatches")));
     observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("conductorFlow.invalidPeriod") : "");
-    viewport.replaceChildren(svg); applyScale(); viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top;
+    viewport.replaceChildren(svg); viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top;
     if (focused) [...svg.querySelectorAll("[data-node-id]")].find(element => element.dataset.nodeId === focused)?.focus({ preventScroll: true });
+    if (focusedFold) [...svg.querySelectorAll("[data-fold-id]")].find(element => element.dataset.foldId === focusedFold)?.focus({ preventScroll: true });
   }
   function waitText(reason) {
     const key = "conductorQueue.wait." + String(reason).split(":")[0], translated = t(key);
@@ -214,6 +476,13 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       if (identity) dd.className = "flow-identity"; list.append(dt, dd);
     };
     field(t("conductorFlow.state"), statusText(item));
+    if (item.tracked) {
+      // The request ledger shared with the chat: who acts next and why, the original text and its latest correction.
+      field(t("conductorFlow.next"), t("requests.next." + item.tracked.next));
+      field(t("conductorFlow.reason"), t("requests.reason." + item.tracked.reason) + (item.tracked.detail ? "\n" + item.tracked.detail : ""));
+      field(t("conductorFlow.original"), item.tracked.text);
+      field(t("conductorFlow.correction"), item.tracked.corrections.at(-1)?.text);
+    }
     if (!["output", "task"].includes(item.kind)) field(t("conductorFlow.activity"), item.progressKey ? t(item.progressKey) : item.detail);
     field(t("conductorFlow.wait"), item.waitReason ? waitText(item.waitReason) : item.status === "waiting-worker" ? t("conductorFlow.status.waiting-worker") : "");
     field(t("conductorFlow.identity"), item.identity, true);
@@ -224,6 +493,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       if (Number.isFinite(time.getTime())) field(t("conductorFlow.updated"), time.toLocaleString());
     }
     const links = [];
+    if (item.tracked) links.push(...requestActions(item.tracked));
     if (item.agentId && item.runId) {
       links.push(button(t("logs.tab"), () => vscode.postMessage({ type: "control.logs.open", agentId: item.agentId, runId: item.runId })));
       links.push(button(t("conductorFlow.openChat"), () => vscode.postMessage({ type: "worker.chat.open", agentId: item.agentId, runId: item.runId })));
@@ -244,18 +514,32 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     if (event.key === "Escape" && detailOpen && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); closeDetail(); }
   });
   function filterChanged() {
-    dates.hidden = period.value !== "custom"; to.min = from.value; from.max = to.value;
-    request = ""; selected = undefined; detailOpen = false; scale = 1; paint(); showDetail(); viewport.scrollLeft = viewport.scrollTop = 0;
+    dates.hidden = !period.values.includes("custom"); to.min = from.value; from.max = to.value;
+    openFilter?.position();
+    origin = undefined; request = ""; selected = undefined; detailOpen = false; paint(); showDetail(); viewport.scrollLeft = viewport.scrollTop = 0;
   }
-  for (const element of [status, period, from, to]) element.addEventListener("change", filterChanged);
+  for (const element of [from, to]) element.addEventListener("change", filterChanged);
   search.addEventListener("input", filterChanged);
+  questionLimit.addEventListener("input", () => {
+    if (!questionLimit.validity.valid || !Number.isSafeInteger(questionLimit.valueAsNumber) || questionLimit.valueAsNumber < 1) return;
+    perSession = questionLimit.valueAsNumber; filterChanged();
+  });
+  questionLimit.addEventListener("blur", () => { questionLimit.value = String(perSession); });
   return {
+    /** The filters; the control center shows them in its header tool area. */
+    toolbar,
+    restoreCollapsed(ids) {
+      if (!Array.isArray(ids)) return;
+      collapsed.clear();
+      for (const id of ids) if (typeof id === "string") collapsed.add(id);
+      paint();
+    },
     select(selection) {
       const item = model.nodes.find(item => item.chatId === selection.chatId && (!selection.messageId || item.messageId === selection.messageId) && ["request", "report"].includes(item.kind));
       if (!item) return false;
-      status.value = "all"; period.value = "all"; search.value = ""; dates.hidden = true;
-      overviewScroll = { left: 0, top: 0 };
-      request = item.id; selected = item.id; detailOpen = true; scale = 1; paint(); showDetail();
+      status.setValues(["all"]); period.setValues(["all"]); search.value = ""; dates.hidden = true;
+      origin = { focusId: item.id, scroll: { left: 0, top: 0 }, filters: filters() };
+      request = item.id; selected = item.id; detailOpen = true; paint(); showDetail();
       viewport.scrollLeft = viewport.scrollTop = 0; detail.focus({ preventScroll: true }); return true;
     },
     render(next, error) {

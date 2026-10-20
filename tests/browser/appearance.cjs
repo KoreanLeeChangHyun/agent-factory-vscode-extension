@@ -129,8 +129,8 @@ async function checkAppearance(page) {
 async function checkControlCenterAppearance(page) {
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   assert.equal(await page.locator('html').getAttribute('data-af-theme'), 'agent-factory-blue');
-  const selected = page.locator('.maestro-views button[aria-selected="true"], .maestro-views button[aria-current="page"]').first();
-  await selected.waitFor();
+  await page.locator('#domain-center').waitFor();
+  assert.equal(await page.locator('.maestro-views').count(), 0);
   const neutral = () => page.evaluate(() => {
     const selectors = ['.maestro-center', '.maestro-header', '.maestro-search input'];
     return selectors.map(selector => {
@@ -151,11 +151,6 @@ async function checkControlCenterAppearance(page) {
     const original = await neutral();
     await page.evaluate(() => { document.documentElement.dataset.afTheme = 'agent-factory-blue'; });
     assert.deepEqual(await neutral(), original, 'Center backgrounds, ordinary text and geometry stay unchanged');
-    await page.waitForFunction(() => {
-      const tab = document.querySelector('.maestro-views button[aria-selected="true"], .maestro-views button[aria-current="page"]');
-      return getComputedStyle(tab).borderBottomColor === 'rgb(50, 150, 246)';
-    });
-    assert.equal(await selected.evaluate(n => getComputedStyle(n).color), 'rgb(50, 150, 246)');
     for (const width of [1000, 420]) {
       await page.setViewportSize({ width, height: 700 });
       assert.equal(await page.locator('.maestro-header').evaluate(n => n.scrollWidth <= n.clientWidth + 1), true);
@@ -165,8 +160,9 @@ async function checkControlCenterAppearance(page) {
       }
     }
   }
-  await selected.focus();
-  assert.equal(await selected.evaluate(n => document.activeElement === n), true);
+  const search = page.locator('#domain-search');
+  await search.focus();
+  assert.equal(await search.evaluate(n => document.activeElement === n), true);
   await page.evaluate(() => {
     document.documentElement.style.setProperty('--vscode-focusBorder', '#ffff00');
     document.body.className = 'vscode-high-contrast';

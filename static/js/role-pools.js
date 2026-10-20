@@ -6,7 +6,7 @@
     const drafts = new Map(), commands = new Set(), outcomes = new Map();
     const ko = language.startsWith("ko");
     const label = (k, e) => ko ? k : e;
-    const names = { workLight: label("작업자", "Worker"), work: label("전문가", "Expert"), verification: label("검증자", "Verifier"), explore: label("탐색자", "Explorer"), scribe: label("기록자", "Scribe") };
+    const names = { workLight: label("작업자", "Worker"), work: label("전문가", "Expert"), verification: label("검증자", "Verifier"), explore: label("탐색자", "Explorer"), scribe: label("기록자", "Scribe"), designer: label("도안자", "Designer") };
     const stages = { "not-requested": label("독립 검증 미요청", "Independent verification not requested"), "waiting-assignment": label("검증자 배정 대기", "Waiting for verifier"), "waiting-result": label("수행 결과 대기", "Waiting for Work result"), verifying: label("검증 중", "Verifying"), "revision-waiting": label("수정·재검증 대기", "Waiting for revision / verification"), pass: label("검증 통과", "Verification passed"), "skipped-by-human": label("사용자 결정으로 생략", "Skipped by Human decision") };
     function el(tag, text, cls) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; }
     function select(title, values, value) {
@@ -39,7 +39,7 @@
         policy.disabled = !chats.length;
         detail.append(policyWrap, el("p", area.processing.inheritedFrom === area.id ? label("이 영역 설정", "Set for this area") : area.processing.inheritedFrom ? label("상위 도메인에서 상속", "Inherited from domain") : label("기존 기본 처리", "Existing default")));
         const groups = el("div", undefined, "role-pool-groups");
-        for (const group of [["workLight", "work", "explore", "scribe"], ["verification"]]) {
+        for (const group of [["workLight", "work", "explore", "scribe", "designer"], ["verification"]]) {
           const column = el("section"); column.append(el("h3", group.length === 1 ? names.verification : label("작업 역할", "Work roles")));
           const members = area.members.filter(m => group.includes(m.profile));
           if (!members.length) column.append(el("p", label("고용된 수행자 없음", "No hired members")));

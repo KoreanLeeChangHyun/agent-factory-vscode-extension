@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AccountQuotaWindow, ProviderAccountUsage } from "../../../protocol/messages";
+import { diagnostics, startTimer, type Diagnostics } from "../../../common/diagnostics";
 import { codexExecutable, claudeExecutable, antigravityExecutable, runtimeEnvironment } from "./process-environment";
 import { readAntigravityQuotaWindows } from "./antigravity-usage";
 import { cliInvocation, runAuthProbe } from "./provider-authentication";
@@ -16,7 +18,10 @@ const label = (value: unknown): string | undefined => typeof value === "string" 
 type Provider = ProviderAccountUsage["provider"];
 type Issue = NonNullable<ProviderAccountUsage["issue"]>;
 const sources = { codex: "codex-app-server", claude: "claude-oauth", antigravity: "agy" } as const;
-class UsageFailure extends Error { constructor(readonly issue: Issue) { super(issue); } }
+/** `stage` and `httpStatus` say where a read failed; they are logged, never shown, and carry no response content. */
+class UsageFailure extends Error {
+  constructor(readonly issue: Issue, readonly stage?: string, readonly httpStatus?: number, readonly retryAfterSeconds?: number) { super(issue); }
+}
 function snapshot(provider: Provider, data: Partial<ProviderAccountUsage> = {}): ProviderAccountUsage {
   return { provider, source: sources[provider], status: "ok", checkedAt: new Date().toISOString(), windows: [], ...data };
 }
@@ -60,21 +65,21 @@ export function claudeWindows(value: unknown): AccountQuotaWindow[] {
 /** A dedicated read-only RPC connection: no threads, turns, sign-in, refresh, or raw messages leave this process. */
 export async function readCodexAccount(): Promise<ProviderAccountUsage> {
   const invocation = cliInvocation(codexExecutable(), ["app-server", "--stdio"]);
-  if (!invocation) throw new UsageFailure("unsupported");
+  if (!invocation) throw new UsageFailure("unsupported", "invocation");
   const child = spawn(invocation.file, typeof invocation.args === "string" ? [invocation.args] : [...invocation.args], {
     cwd: homedir(), env: runtimeEnvironment(), windowsHide: true, windowsVerbatimArguments: typeof invocation.args === "string" });
   let sequence = 0, buffer = "", received = 0;
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   const fail = (error: Error) => { for (const item of pending.values()) item.reject(error); pending.clear(); };
-  const timer = setTimeout(() => { fail(new UsageFailure("fetch-failed")); child.kill(); }, 20000);
+  const timer = setTimeout(() => { fail(new UsageFailure("fetch-failed", "timeout")); child.kill(); }, 20000);
   child.stderr.resume();
-  child.stdin.on("error", () => fail(new UsageFailure("fetch-failed")));
-  child.on("error", error => fail(new UsageFailure((error as NodeJS.ErrnoException).code === "ENOENT" ? "missing-cli" : "fetch-failed")));
-  child.on("close", () => fail(new UsageFailure("fetch-failed")));
+  child.stdin.on("error", () => fail(new UsageFailure("fetch-failed", "stdin")));
+  child.on("error", error => fail(new UsageFailure((error as NodeJS.ErrnoException).code === "ENOENT" ? "missing-cli" : "fetch-failed", "spawn")));
+  child.on("close", () => fail(new UsageFailure("fetch-failed", "closed")));
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
     received += Buffer.byteLength(chunk);
-    if (received > 2 * 1024 * 1024) { fail(new UsageFailure("fetch-failed")); child.kill(); return; }
+    if (received > 2 * 1024 * 1024) { fail(new UsageFailure("fetch-failed", "output-limit")); child.kill(); return; }
     buffer += chunk;
     let end: number;
     while ((end = buffer.indexOf("\n")) >= 0) {
@@ -84,62 +89,109 @@ export async function readCodexAccount(): Promise<ProviderAccountUsage> {
       const item = pending.get(Number(message.id));
       if (!item) continue;
       pending.delete(Number(message.id));
-      if (message.error) item.reject(new UsageFailure(record(message.error).code === -32601 ? "unsupported" : "fetch-failed"));
+      if (message.error) item.reject(new UsageFailure(record(message.error).code === -32601 ? "unsupported" : "fetch-failed", "rpc"));
       else item.resolve(message.result);
     }
   });
   const call = (method: string, params?: unknown) => new Promise<unknown>((resolve, reject) => {
     const id = ++sequence; pending.set(id, { resolve, reject });
-    child.stdin.write(JSON.stringify({ id, method, ...(params ? { params } : {}) }) + "\n", error => { if (error) { pending.delete(id); reject(new UsageFailure("fetch-failed")); } });
+    child.stdin.write(JSON.stringify({ id, method, ...(params ? { params } : {}) }) + "\n", error => { if (error) { pending.delete(id); reject(new UsageFailure("fetch-failed", "stdin")); } });
   });
   try {
     await call("initialize", { clientInfo: { name: "agent_factory_usage", version: "1.0" }, capabilities: { experimentalApi: true } });
     child.stdin.write(JSON.stringify({ method: "initialized" }) + "\n");
     const auth = record(record(await call("account/read", { refreshToken: false })).account);
-    if (!auth.type) throw new UsageFailure("not-signed-in");
-    if (!["chatgpt", "chatgptAuthTokens", "agentIdentity", "personalAccessToken"].includes(String(auth.type))) throw new UsageFailure("unsupported");
+    if (!auth.type) throw new UsageFailure("not-signed-in", "account");
+    if (!["chatgpt", "chatgptAuthTokens", "agentIdentity", "personalAccessToken"].includes(String(auth.type))) throw new UsageFailure("unsupported", "account");
     const [limits, activity] = await Promise.allSettled([call("account/rateLimits/read"), call("account/usage/read")]);
     const windows = limits.status === "fulfilled" ? codexWindows(limits.value) : [];
     const history = activity.status === "fulfilled" ? codexHistory(activity.value) : undefined;
-    if (!windows.length && !history) throw new UsageFailure(limits.status === "rejected" && limits.reason instanceof UsageFailure ? limits.reason.issue : "no-data");
+    if (!windows.length && !history) throw limits.status === "rejected" && limits.reason instanceof UsageFailure ? limits.reason : new UsageFailure("no-data", "limits");
     return snapshot("codex", { windows, history, plan: label(auth.planType) });
-  } finally { clearTimeout(timer); fail(new UsageFailure("fetch-failed")); child.stdin.end(); child.kill(); }
+  } finally { clearTimeout(timer); fail(new UsageFailure("fetch-failed", "closed")); child.stdin.end(); child.kill(); }
 }
 
 /** Claude's CLI OAuth surface is separate from the organization billing API. No token refresh is attempted. */
 export async function readClaudeAccount(): Promise<ProviderAccountUsage> {
   const probe = await runAuthProbe(claudeExecutable(), ["auth", "status", "--json"]);
-  const auth = record(JSON.parse(probe.stdout));
-  if (auth.loggedIn === false) throw new UsageFailure("not-signed-in");
-  if (probe.exitCode !== 0 || auth.loggedIn !== true) throw new UsageFailure("fetch-failed");
-  if (auth.authMethod !== "claude.ai" || auth.apiProvider !== "firstParty") throw new UsageFailure("unsupported");
+  let auth: Record<string, unknown>;
+  try { auth = record(JSON.parse(probe.stdout)); }
+  catch { throw new UsageFailure("fetch-failed", probe.timedOut ? "auth-status-timeout" : "auth-status"); }
+  if (auth.loggedIn === false) throw new UsageFailure("not-signed-in", "auth-status");
+  if (probe.exitCode !== 0 || auth.loggedIn !== true) throw new UsageFailure("fetch-failed", "auth-status");
+  if (auth.authMethod !== "claude.ai" || auth.apiProvider !== "firstParty") throw new UsageFailure("unsupported", "auth-status");
   let oauth: Record<string, unknown>;
   try { oauth = record(record(JSON.parse(await readFile(join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), ".credentials.json"), "utf8"))).claudeAiOauth); }
-  catch { throw new UsageFailure("unsupported"); }
-  if (typeof oauth.accessToken !== "string" || !oauth.accessToken || (typeof oauth.expiresAt === "number" && oauth.expiresAt < Date.now())) throw new UsageFailure("not-signed-in");
-  const response = await fetch("https://api.anthropic.com/api/oauth/usage", { method: "GET", redirect: "error", signal: AbortSignal.timeout(20000),
-    headers: { Authorization: "Bearer " + oauth.accessToken, "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" } });
-  if (!response.ok) { await response.body?.cancel(); throw new UsageFailure(response.status === 401 ? "not-signed-in" : response.status === 403 ? "unsupported" : "fetch-failed"); }
+  catch { throw new UsageFailure("unsupported", "credentials"); }
+  if (typeof oauth.accessToken !== "string" || !oauth.accessToken) throw new UsageFailure("not-signed-in", "credentials");
+  if (typeof oauth.expiresAt === "number" && oauth.expiresAt < Date.now()) throw new UsageFailure("not-signed-in", "credentials-expired");
+  let response: Response;
+  try {
+    response = await fetch("https://api.anthropic.com/api/oauth/usage", { method: "GET", redirect: "error", signal: AbortSignal.timeout(20000),
+      headers: { Authorization: "Bearer " + oauth.accessToken, "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" } });
+  } catch (error) { throw Object.assign(new UsageFailure("fetch-failed", (error as Error)?.name === "TimeoutError" ? "request-timeout" : "request"), { cause: error }); }
+  if (!response.ok) {
+    await response.body?.cancel();
+    const retryAfter = Number(response.headers.get("retry-after"));
+    throw new UsageFailure(response.status === 401 ? "not-signed-in" : response.status === 403 ? "unsupported" : "fetch-failed", "http", response.status,
+      Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : undefined);
+  }
   const reader = response.body?.getReader();
-  if (!reader) throw new UsageFailure("no-data");
+  if (!reader) throw new UsageFailure("no-data", "response");
   const chunks: Uint8Array[] = []; let length = 0;
   try {
-    for (;;) { const { done, value } = await reader.read(); if (done) break; length += value.length; if (length > 1024 * 1024) throw new UsageFailure("fetch-failed"); chunks.push(value); }
-  } finally { await reader.cancel(); }
-  const windows = claudeWindows(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-  if (!windows.length) throw new UsageFailure("no-data");
+    for (;;) { const { done, value } = await reader.read(); if (done) break; length += value.length; if (length > 1024 * 1024) throw new UsageFailure("fetch-failed", "response-limit"); chunks.push(value); }
+  } catch (error) { throw error instanceof UsageFailure ? error : Object.assign(new UsageFailure("fetch-failed", "response"), { cause: error }); }
+  finally { await reader.cancel(); }
+  let body: unknown;
+  try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw new UsageFailure("fetch-failed", "response-format"); }
+  const windows = claudeWindows(body);
+  if (!windows.length) throw new UsageFailure("no-data", "response-format");
   return snapshot("claude", { windows, plan: label(auth.subscriptionType) });
 }
 export async function readAntigravityAccount(): Promise<ProviderAccountUsage> {
   const windows = await readAntigravityQuotaWindows(antigravityExecutable());
-  if (!windows.length) throw new UsageFailure("no-data");
+  if (!windows.length) throw new UsageFailure("no-data", "usage-command");
   return snapshot("antigravity", { windows });
 }
 
-/** One minute cache and shared in-flight reads across project tabs; only sanitized observations are retained. */
+/**
+ * Which local sign-in a read belongs to, as a one-way fingerprint that never leaves this process. Only account
+ * identifiers are read; tokens in the same files are ignored. Unknown when the CLI keeps no such record.
+ */
+export async function readAccountIdentity(provider: Provider): Promise<string | undefined> {
+  const home = homedir();
+  const [file, pick]: [string, (value: Record<string, unknown>) => unknown[]] = provider === "claude"
+    ? [process.env.CLAUDE_CONFIG_DIR ? join(process.env.CLAUDE_CONFIG_DIR, ".claude.json") : join(home, ".claude.json"),
+      value => [record(value.oauthAccount).accountUuid, record(value.oauthAccount).organizationUuid]]
+    : provider === "codex" ? [join(process.env.CODEX_HOME || join(home, ".codex"), "auth.json"), value => [record(value.tokens).account_id]]
+    : [join(home, ".gemini", "google_accounts.json"), value => [value.active]];
+  try {
+    const parts = pick(record(JSON.parse(await readFile(file, "utf8"))));
+    if (typeof parts[0] !== "string" || !parts[0]) return undefined;
+    return createHash("sha256").update([provider, ...parts.map(part => typeof part === "string" ? part : "")].join("\0")).digest("hex").slice(0, 16);
+  } catch { return undefined; }
+}
+
+/** Error class and code only: messages of parse and network errors can quote the content they failed on. */
+function errorKind(error: unknown): { errorName?: string; errorCode?: string } {
+  const value = error as { name?: unknown; code?: unknown; cause?: { name?: unknown; code?: unknown } } | undefined;
+  const cause = value?.cause, code = cause?.code ?? value?.code;
+  return { ...(typeof (cause?.name ?? value?.name) === "string" ? { errorName: String(cause?.name ?? value?.name) } : {}),
+    ...(typeof code === "string" || typeof code === "number" ? { errorCode: String(code) } : {}) };
+}
+
+/**
+ * One minute cache and shared in-flight reads across project tabs; only sanitized observations are retained.
+ * Each provider keeps its last successful windows, shown with that read's time when a later read of the same
+ * account fails. A different or unconfirmable account never inherits them.
+ */
 export function createAccountUsageReader(loaders: Record<Provider, () => Promise<ProviderAccountUsage>> = { codex: readCodexAccount, claude: readClaudeAccount, antigravity: readAntigravityAccount }, now = Date.now,
-  historyReader: (provider: "claude" | "antigravity") => Promise<NonNullable<ProviderAccountUsage["history"]>> = readLocalTokenHistory) {
+  historyReader: (provider: "claude" | "antigravity") => Promise<NonNullable<ProviderAccountUsage["history"]>> = readLocalTokenHistory,
+  identify: (provider: Provider) => Promise<string | undefined> = readAccountIdentity, log: Diagnostics = diagnostics("providers.accountUsage")) {
   let cached: readonly ProviderAccountUsage[] | undefined, checkedAt = -Infinity, pending: Promise<readonly ProviderAccountUsage[]> | undefined;
+  const succeeded = new Map<Provider, { readonly usage: ProviderAccountUsage; readonly account?: string }>();
+  const failing = new Map<Provider, { readonly since: string; readonly attempts: number }>();
   return (force = false): Promise<readonly ProviderAccountUsage[]> => {
     if (pending) return pending;
     if (!force && cached && now() - checkedAt < 60000) return Promise.resolve(cached);
@@ -147,11 +199,30 @@ export function createAccountUsageReader(loaders: Record<Provider, () => Promise
       // Local history remains readable when a quota endpoint or sign-in probe fails.
       const history = provider === "codex" ? undefined : Promise.resolve().then(() => historyReader(provider))
         .catch(() => ({ scope: "local" as const, partial: true, issue: "fetch-failed" as const, daily: [] }));
+      const identity = Promise.resolve().then(() => identify(provider)).catch(() => undefined), elapsed = startTimer();
       let account: ProviderAccountUsage;
-      try { account = await loaders[provider](); }
-      catch (error) {
+      try {
+        const usage = await loaders[provider]();
+        account = { ...usage, succeededAt: usage.checkedAt };
+        succeeded.set(provider, { usage: account, account: await identity });
+        const failed = failing.get(provider);
+        failing.delete(provider);
+        if (failed) log.info("account.usage.recovered", { provider, durationMs: elapsed(), windows: account.windows.length, failedSince: failed.since, failedAttempts: failed.attempts, force });
+        else log.debug("account.usage.read", { provider, durationMs: elapsed(), windows: account.windows.length, force });
+      } catch (error) {
         const issue: Issue = error instanceof UsageFailure ? error.issue : (error as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing-cli" : "fetch-failed";
-        account = snapshot(provider, { status: issue === "fetch-failed" ? "error" : "unavailable", issue });
+        const failure = snapshot(provider, { status: issue === "fetch-failed" ? "error" : "unavailable", issue });
+        const previous = succeeded.get(provider), current = await identity, sameAccount = previous?.account !== undefined && previous.account === current;
+        if (previous && !sameAccount) succeeded.delete(provider);
+        account = sameAccount ? { ...failure, windows: previous.usage.windows, succeededAt: previous.usage.succeededAt,
+          ...(previous.usage.plan ? { plan: previous.usage.plan } : {}), ...(previous.usage.history ? { history: previous.usage.history } : {}) } : failure;
+        const streak = { since: failing.get(provider)?.since ?? failure.checkedAt, attempts: (failing.get(provider)?.attempts ?? 0) + 1 };
+        failing.set(provider, streak);
+        log.warn("account.usage.failed", { provider, issue, durationMs: elapsed(), force,
+          ...(error instanceof UsageFailure ? { stage: error.stage, httpStatus: error.httpStatus, retryAfterSeconds: error.retryAfterSeconds } : { stage: "loader" }),
+          ...errorKind(error instanceof UsageFailure ? error.cause : error),
+          failedSince: streak.since, failedAttempts: streak.attempts, keptLastSuccess: sameAccount,
+          ...(sameAccount ? { lastSucceededAt: previous.usage.succeededAt } : {}), ...(previous && !sameAccount ? { accountChanged: true } : {}) });
       }
       return history ? { ...account, history: await history } : account;
     })).then(result => { cached = result; checkedAt = now(); return result; }).finally(() => { pending = undefined; });

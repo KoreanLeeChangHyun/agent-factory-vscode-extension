@@ -19,6 +19,9 @@ test("managed result envelopes render only resultText", () => {
   assert.equal(context.assistantDisplayText(envelope), "진행 상황만 표시");
   assert.equal(context.assistantDisplayText("- " + envelope), "진행 상황만 표시");
   assert.equal(context.assistantDisplayText("• " + envelope), "진행 상황만 표시");
+  for (const decisionScope of [null, "task-execution", "scope-expansion", "external-prerequisite"]) {
+    assert.equal(context.assistantDisplayText(JSON.stringify({ ...JSON.parse(envelope), decisionScope })), "진행 상황만 표시");
+  }
 });
 
 test("ordinary JSON and malformed envelopes remain source-faithful", () => {
@@ -26,6 +29,7 @@ test("ordinary JSON and malformed envelopes remain source-faithful", () => {
     '{"answer":"visible JSON"}',
     '{"status":"completed","resultText":"missing path"}',
     '{"status":"completed","resultPath":"/tmp/result.md","resultText":"answer","extra":true}',
+    '{"status":"completed","resultPath":"/tmp/result.md","resultText":"answer","decisionScope":"unknown"}',
     '- {"answer":"visible JSON list item"}',
     "{not json",
     "plain text"

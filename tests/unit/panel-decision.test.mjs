@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { build } from "esbuild";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -209,9 +209,25 @@ test("new chat execution defaults to full access while configured restrictions a
   configuredMode = undefined;
 });
 
+test("debug observation does not wait for input preparation, while sends require a ready composer", async () => {
+  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error('not used'); });
+  const managed = { state: {}, themeReady: true, composerReady: false, chatSendPreparation: new Promise(() => {}) };
+  manager.panels.set('debug-panel', managed);
+  const host = manager.debugHost();
+  assert.equal(await host.open('debug-panel'), true, 'capture can observe the current screen during a pending send');
+  let accepted = false;
+  const input = host.open('debug-panel', true).then(value => { accepted = true; return value; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(accepted, false, 'theme readiness alone cannot submit input');
+  managed.composerReady = true;
+  assert.equal(await input, true);
+});
+
 test("host forwards chosen execution mode for new and existing Main sessions", async () => {
   const calls = [];
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error("not used"); });
+  const { EMPTY_TOPIC_REGISTRY } = await importTypeScript("src/modules/chat/topic-references.ts");
+  manager.topicReferenceStore = { async read() { return EMPTY_TOPIC_REGISTRY; } };
   const managed = {
     state: { role: "main" },
     panel: { webview: { async postMessage() { return true; } } },
@@ -338,26 +354,26 @@ test("validated web links open through VS Code", async () => {
   assert.equal(notices.at(-1).level, "error");
 });
 
-test("image and other file links use the registered editor while line links retain text navigation", async () => {
+test("image and other file links use the registered editor while line links retain text navigation", async t => {
+  const root = await mkdtemp(join(tmpdir(), 'af-panel-links-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
   const notices = [];
-  const manager = new module.exports.ChatPanelManager({ extensionUri: { fsPath: '/workspace' } }, {}, () => [], async () => { throw new Error('not used'); });
-  const managed = { panel: { webview: { async postMessage(message) { notices.push(message); return true; } } } };
+  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error('not used'); });
+  const managed = { state: { projectRoot: root }, panel: { webview: { async postMessage(message) { notices.push(message); return true; } } } };
   const before = textOpens.length;
-  for (const [href, expected] of [
-    ['/home/deus/workspace/agent-factory/docs/artifact/evidence/extension-out/astra-stars/stars-795-0.png', '/home/deus/workspace/agent-factory/docs/artifact/evidence/extension-out/astra-stars/stars-795-0.png'],
-    ['file:///tmp/star%20preview.PNG', '/tmp/star preview.PNG'],
-    ['./out/preview.webp', '/workspace/out/preview.webp'],
-    ['/tmp/report.pdf', '/tmp/report.pdf'],
-    ['/tmp/readme.md', '/tmp/readme.md']
-  ]) {
+  for (const name of ['stars.png', 'star preview.PNG', 'preview.webp', 'report.pdf', 'readme.md']) {
+    const path = join(root, name);
+    await writeFile(path, 'fixture file');
+    const href = name.includes(' ') ? new URL('file://' + path).href : './' + name;
     await manager.handleMessage(managed, { type: 'link.open', href });
-    assert.deepEqual(JSON.parse(JSON.stringify(editorOpens.at(-1))), ['vscode.open', { fsPath: expected }, { preview: true }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(editorOpens.at(-1))), ['vscode.open', { fsPath: path }, { preview: true }]);
   }
   assert.equal(textOpens.length, before, 'Binary links must never use openTextDocument');
-  const opensBeforeLine = editorOpens.length;
-  await manager.handleMessage(managed, { type: 'link.open', href: '/workspace/app.ts:12:3' });
+  const opensBeforeLine = editorOpens.length, path = join(root, 'app.ts');
+  await writeFile(path, 'fixture source');
+  await manager.handleMessage(managed, { type: 'link.open', href: path + ':12:3' });
   assert.equal(editorOpens.length, opensBeforeLine);
-  assert.equal(textOpens.at(-1).fsPath, '/workspace/app.ts');
+  assert.equal(textOpens.at(-1).fsPath, path);
   assert.deepEqual(JSON.parse(JSON.stringify(textEditor.selection.start)), { line: 11, character: 2 });
   assert.equal(notices.length, 0);
 });
@@ -395,7 +411,7 @@ test("session selection and restoration reuse an already bound panel", async () 
   assert.equal(selecting.state.agentId, undefined);
   const revived = { viewColumn: 2, dispose() { disposed.push(true); } };
   await manager.revive(revived, { panelId: "restored-duplicate", role: "main", agentId: "main-exact" });
-  assert.equal(reveals.length, 2);
+  assert.equal(reveals.length, 1, "background restoration must not steal focus from the selected chat");
   assert.deepEqual(disposed, [true]);
 });
 
@@ -875,21 +891,24 @@ test("fallback lookup loss and legacy unidentified failures never authorize anot
   assert.equal(clipboardWrites.at(-1), longText);
 });
 
- test("archive links offer binary save, preserve cancellation and avoid editor fallback", async () => {
+test("archive links offer binary save, preserve cancellation and avoid editor fallback", async t => {
+  const root = await mkdtemp(join(tmpdir(), 'af-panel-archives-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
   const notices = [];
-  const manager = new module.exports.ChatPanelManager({ extensionUri: { fsPath: '/workspace' } }, {}, () => [], async () => { throw new Error('not used'); });
-  const managed = { panel: { webview: { async postMessage(message) { notices.push(message); return true; } } } };
+  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error('not used'); });
+  const managed = { state: { projectRoot: root }, panel: { webview: { async postMessage(message) { notices.push(message); return true; } } } };
   const editorsBefore = editorOpens.length, textsBefore = textOpens.length;
   saveDestination = { scheme: 'vscode-local', authority: '', path: '/Downloads/icons.zip' };
-  for (const href of ['/workspace/out/icons.zip', 'file:///tmp/icon%20set.ZIP', './out/icons.tar.gz']) {
-    await manager.handleMessage(managed, { type: 'link.open', href });
+  for (const name of ['icons.zip', 'icon set.ZIP', 'icons.tar.gz']) {
+    const path = join(root, name); await writeFile(path, 'fixture archive');
+    await manager.handleMessage(managed, { type: 'link.open', href: new URL('file://' + path).href });
     assert.equal(fileCopies.at(-1)[1], saveDestination);
     assert.equal(fileCopies.at(-1)[2].overwrite, true);
   }
-  assert.equal(saveDialogs.at(-1).defaultUri.fsPath, '/workspace/out/icons.tar.gz');
+  assert.equal(saveDialogs.at(-1).defaultUri.fsPath, join(root, 'icons.tar.gz'));
   const copiesBefore = fileCopies.length;
   saveDestination = undefined;
-  await manager.handleMessage(managed, { type: 'link.open', href: '/workspace/out/icons.zip' });
+  await manager.handleMessage(managed, { type: 'link.open', href: join(root, 'icons.zip') });
   assert.equal(fileCopies.length, copiesBefore, 'Cancelling must not copy or open the archive');
   assert.equal(editorOpens.length, editorsBefore);
   assert.equal(textOpens.length, textsBefore);
@@ -1202,7 +1221,8 @@ test("worker questions reach Main once with their identity and conversation-only
   const payload = JSON.parse(f.calls[0].text.split("\n")[1]);
   assert.deepEqual(payload.pendingDecision, f.flow.pendingDecision);
   assert.equal(payload.loopId, f.flow.loopId);
-  assert.match(f.calls[0].text, /In the Main conversation, summarize the blocker/);
+  // The performer's question is relayed exactly as asked (Human decision 2026-10-20).
+  assert.match(f.calls[0].text, /relay it to the Human exactly as asked/);
   assert.match(f.calls[0].text, /without inventing an approval request/);
   assert.match(f.calls[0].text, /only after it is received/);
   assert.equal(f.notices.length, 0, "The internal question is not emitted as a raw host notice");
@@ -1812,7 +1832,7 @@ test('restoring an existing child tab rereads its historical run and rejects sta
   missing = true;
   await manager.revive(duplicate, { panelId: 'restored', agentId: 'worker-one', role: 'work', capturedRun });
   assert.equal(existing.state.capturedRun, undefined); assert.equal(posted.at(-1).capturedRun, undefined);
-  assert.equal(manager.panels.size, 1); assert.equal(revealed.length, 2); assert.equal(disposed.length, 2);
+  assert.equal(manager.panels.size, 1); assert.equal(revealed.length, 0, 'restored duplicates never steal focus'); assert.equal(disposed.length, 2);
 });
 
 

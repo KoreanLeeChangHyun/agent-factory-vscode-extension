@@ -6,5 +6,3 @@ h1 { font-size: 18px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 nav { display: flex; gap: 8px; }
 #status { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--af-muted); }
 #status.error { color: var(--vscode-errorForeground); }
-main { overflow: auto; max-height: calc(100vh - 110px); border: 1px solid var(--vscode-panel-border); border-radius: 3px; padding: 12px; }
-img { display: block; width: 100%; height: auto; min-width: 640px; }

@@ -224,3 +224,23 @@ test("overlapping refreshes share one check, publish progress and drop results f
   assert.deepEqual(last.auth, { codex: { state: "signed-in", method: "api-key", path: "/new/codex" }, claude: { state: "missing" }, antigravity: { state: "missing" } });
   assert.doesNotMatch(JSON.stringify(published), /sk-/);
 });
+
+test("each provider's answer is published as soon as it arrives instead of waiting for the slowest CLI", async () => {
+  let releaseSlow;
+  const slow = new Promise(resolve => { releaseSlow = resolve; });
+  const { auth, published } = controller({ probe: async executable => {
+    if (executable.includes("claude")) { await slow; return result(1, '{"loggedIn":false}'); }
+    return result(0, "", "Logged in using ChatGPT");
+  } });
+  const pending = auth.refresh();
+  for (let index = 0; index < 5; index += 1) await new Promise(resolve => setImmediate(resolve));
+  const early = published.at(-1);
+  assert.equal(early.checking, true);
+  assert.deepEqual(early.auth.codex, { state: "signed-in", method: "account", path: "/home/me/.local/bin/codex" });
+  assert.equal(early.auth.claude, undefined);
+  releaseSlow();
+  await pending;
+  const last = published.at(-1);
+  assert.equal(last.checking, false);
+  assert.deepEqual(last.auth.claude, { state: "signed-out", path: "/opt/claude dir/claude" });
+});

@@ -8,6 +8,10 @@
     const label = (k, e) => ko ? k : e;
     let team, registry, entries = [], loaded = false, error = "", selectedId, view = "list", pendingTask, selectedExecution;
     let returnToPreview = false, modelAliases = {}, filter = { query: "", statuses: [] };
+    // Parts still being read for the first view: the domain names arrive first; tasks and performer
+    // records fill in later. Counts and lines stay skeletons until then instead of showing zero.
+    let pending = new Set();
+    const loading = globalThis.AgentFactoryLoading;
     // Performer actions in the detail: one pending action per performer, its last error, the open form and its drafts.
     const actionPending = new Map(), actionNotice = new Map(), actionDrafts = new Map();
     let actionForm, handoffModels, handoffModelsError, pendingVisibility;
@@ -59,7 +63,7 @@
     const chatMarkdown = globalThis.AgentFactoryChat?.markdown?.({ t: chatText, vscode, applySyntaxHighlighting: async () => {}, state: { role: "work", childAgents: [] } });
     // Full result texts by run, read on demand when a run is shown: { text } once read, { error } when it failed.
     const results = new Map(), resultRequests = new Set();
-    const profiles = { work: label("전문가", "Expert"), workLight: label("작업자", "Worker"), explore: label("탐색자", "Explorer"), scribe: label("기록자", "Scribe"), verification: label("검증자", "Verifier") };
+    const profiles = { work: label("전문가", "Expert"), workLight: label("작업자", "Worker"), explore: label("탐색자", "Explorer"), scribe: label("기록자", "Scribe"), designer: label("도안자", "Designer"), verification: label("검증자", "Verifier") };
     const runStates = { completed: label("완료", "Completed"), failed: label("실패", "Failed"), cancelled: label("취소됨", "Cancelled"), "runtime-error": label("실행 오류", "Runtime error"),
       "needs-human-decision": label("결정 필요", "Decision needed"), running: label("실행 중", "Running"), starting: label("시작 중", "Starting"), queued: label("대기", "Queued"), accepted: label("접수됨", "Accepted") };
     const holds = { busy: label("실행 중", "running"), queued: label("대기열", "queued"), "waiting-human": label("사용자님 결정 대기", "waiting for your decision"), uncertain: label("상태 확인 필요", "state uncertain"), failed: label("실패", "failed") };
@@ -317,6 +321,14 @@
       // Clicking anywhere on the heading folds it, as in a tree; the chevron is its keyboard control. Details open per performer line.
       top.addEventListener("click", () => setExpanded(!expanded));
       const name = el("span", undefined, "domain-row-title"); name.dataset.domainFocus = domain.id;
+      if (pending.size) {
+        name.append(el("span", domain.name, "domain-tag"));
+        const summary = el("span", undefined, "domain-summary");
+        summary.append(loading.skeleton(label("수행자 기록을 불러오는 중입니다.", "Loading performer records."), 1, "domain-summary-skeleton"));
+        top.append(toggle, name, summary); row.append(top, lines);
+        if (expanded) lines.append(loading.skeleton(label("수행자 라인을 불러오는 중입니다.", "Loading performer lines."), 2, "domain-line-skeleton"));
+        rowButtons.set(domain.id, toggle); item.append(row); return item;
+      }
       const recent = recentActivity(domain);
       name.append(el("span", domain.name, "domain-tag"));
       name.title = [domain.name, staffing(domain), summaryText(domain), recent && `${label("최근 활동", "Latest activity")} ${when(recent)}`].filter(Boolean).join(" · ");
@@ -343,7 +355,7 @@
         preview.setAttribute("aria-label", `${label("수행 이력 열기", "Open execution history")}: ${preview.title}`);
         const info = el("span", undefined, "domain-performer-info"); info.title = identity;
         const role = el("span", profiles[worker.workProfile] || worker.workProfile || label("수행자", "Performer"), "domain-performer-role maestro-role");
-        const roleType = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe", verification: "verifier" }[worker.workProfile];
+        const roleType = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe", designer: "designer", verification: "verifier" }[worker.workProfile];
         if (roleType) role.dataset.agentRole = roleType;
         const model = el("span", workerModel(worker) ? modelAlias(workerModel(worker)) : label("모델 미기록", "Model unrecorded"), "domain-performer-model");
         if (workerModel(worker)) model.title = [worker.provider, workerModel(worker)].filter(Boolean).join(" · ");
@@ -628,7 +640,7 @@
         const content = chatMarkdown ? resultMessage(full.text, { reportCard: false }) : el("pre", full.text, "maestro-request-text");
         return documents.card({ kind: "report", title: report?.title, body: [content] });
       }
-      return el("p", full ? label("보고서를 읽지 못했습니다.", "Could not read the report.") : label("보고서를 불러오는 중입니다.", "Loading the report."), "maestro-text");
+      return full ? el("p", label("보고서를 읽지 못했습니다.", "Could not read the report."), "maestro-text") : loading.indicator(label("보고서를 불러오는 중입니다.", "Loading the report."), "maestro-text");
     }
     /** The work report in the same fixed-size modal as the work request. */
     function reportView(worker, run, task) {
@@ -781,11 +793,13 @@
         hiddenToggle.setAttribute("aria-label", hiddenToggle.title);
         hiddenToggle.setAttribute("aria-pressed", String(showHiddenWorkers));
       }
-      if (!loaded) { container.append(el("p", error ? `${label("상태를 불러오지 못했습니다.", "Could not load state.")} ${error}` : label("도메인 상태를 불러오는 중입니다.", "Loading domain state."), "domain-state")); return restore(focusRow); }
+      if (!loaded && (error || !pending.size)) { container.append(error ? el("p", `${label("상태를 불러오지 못했습니다.", "Could not load state.")} ${error}`, "domain-state") : loading.skeleton(label("도메인 상태를 불러오는 중입니다.", "Loading domain state."), 4, "domain-state domain-skeleton")); return restore(focusRow); }
       if (error) container.append(el("p", `${label("최근 갱신 실패 — 마지막 상태를 표시합니다.", "Last refresh failed — showing the last state.")} ${error}`, "domain-state"));
+      if (pending.size) container.append(loading.indicator(label("작업과 수행자 기록을 불러오는 중입니다.", "Loading tasks and performer records."), "domain-state"));
       if (team?.status === "unsupported") container.append(el("p", label("설치된 런타임이 수행자 기록을 제공하지 않아 도메인만 표시합니다.", "The installed runtime has no performer records; only domains are shown."), "domain-state"));
       else if (team?.status === "error") container.append(el("p", `${label("수행자 기록을 읽지 못했습니다.", "Performer records could not be read.")} ${team.error || ""}`, "domain-state"));
       const visible = all.sort((a, b) => statuses[a.status].rank - statuses[b.status].rank || a.name.localeCompare(b.name));
+      if (!all.length && pending.size) return restore(focusRow);
       if (!all.length) { container.append(el("p", label("등록된 도메인이 없습니다. 수행자 탭에서 분류를 만들거나 지휘자와 고용 범위를 합의하십시오.", "No domains yet. Create one in the Workers tab or agree on hiring with the conductor."), "domain-state")); return restore(focusRow); }
       const selected = view === "detail" ? visible.find(d => d.id === selectedId) : undefined;
       if (!selected) view = "list";
@@ -852,10 +866,17 @@
         if (reportDialog?.key === key) reportDialog.body.replaceChildren(reportBody(key));
         if (view === "detail") render();
       },
+      /** First-view domain names before tasks and performer records; ignored once the full state arrived. */
+      preview(message) {
+        if (loaded || error) return;
+        if (message.domains && typeof message.domains === "object") registry = message.domains;
+        pending = new Set((Array.isArray(message.pending) ? message.pending : []).filter(part => part === "tasks" || part === "team"));
+        if (pending.size) render();
+      },
       receive(message) {
         if (message.type !== "project.tasks") return;
-        if (message.error) { error = String(message.error); render(); return; }
-        error = ""; loaded = true;
+        if (message.error) { error = String(message.error); pending = new Set(); render(); return; }
+        error = ""; loaded = true; pending = new Set();
         entries = Array.isArray(message.entries) ? message.entries : entries;
         if (Array.isArray(message.hiddenWorkers)) hiddenWorkerIds = new Set(message.hiddenWorkers.filter(id => typeof id === "string" && id));
         if (message.domains && typeof message.domains === "object") registry = message.domains;

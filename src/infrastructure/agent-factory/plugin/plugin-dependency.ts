@@ -88,14 +88,19 @@ export async function ensureAgentFactoryPlugin(
 /** Read-only: prefer an active installation matching the extension over other marketplace copies. */
 export async function installedCodexPluginVersion(runner: ProcessRunner = runProcess, requiredVersion?: string): Promise<string | undefined> {
   try {
-    const records = await listPlugins(runner, "installed");
-    const active = records.filter(record => record.name === "agent-factory" && record.installed && record.enabled);
-    const matching = requiredVersion
-      ? active.find(record => semanticBase(record.version) === semanticBase(requiredVersion)) : undefined;
-    return (matching ?? active[0])?.version;
+    return await readInstalledCodexPluginVersion(runner, requiredVersion);
   } catch {
     return undefined;
   }
+}
+
+/** Like `installedCodexPluginVersion`, but a failed plugin list is thrown so it is not mistaken for an outdated install. */
+export async function readInstalledCodexPluginVersion(runner: ProcessRunner = runProcess, requiredVersion?: string): Promise<string | undefined> {
+  const records = await listPlugins(runner, "installed");
+  const active = records.filter(record => record.name === "agent-factory" && record.installed && record.enabled);
+  const matching = requiredVersion
+    ? active.find(record => semanticBase(record.version) === semanticBase(requiredVersion)) : undefined;
+  return (matching ?? active[0])?.version;
 }
 
 async function ensurePlugin(requiredBase: string, runner: ProcessRunner): Promise<void> {
@@ -376,7 +381,8 @@ export const runProcess: ProcessRunner = (executable, arguments_, options) => ne
     maxBuffer: options.maxBuffer,
     windowsHide: true
   }, (error, stdout, stderr) => {
-    if (error) reject(error);
+    // execFile passes the output beside the error, not on it; keep it so Codex's own reason reaches the screen.
+    if (error) reject(Object.assign(error, { stdout, stderr }));
     else resolve({ stdout, stderr });
   });
 });

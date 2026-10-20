@@ -6,12 +6,12 @@ exports.checkWorktrees = async function (page) {
     branch: 'feature-one', dirty: false, available: true, conflicts: [],
     worktree: { id: 'one', path: '/isolated/one', branch: 'feature-one', targetBranch: 'main', phase: 'active' } };
   await page.evaluate(() => window.postMessage({ type: 'worktree.updated', supported: true }, '*'));
-  assert.equal(await page.locator('#submission-button').getAttribute('title'), 'Agent Factory');
+  assert.equal(await page.locator('#submission-button').count(), 0);
   assert.equal(await page.locator('.composer-actions #worktree-picker').count(), 0);
   assert.equal(await page.locator('#agents-menu #worktree-picker').count(), 1);
   await page.evaluate(() => window.postMessage({ type: 'agents.list', agents: [] }, '*'));
   await page.locator('#status-bar [data-item-id=agents]').click();
-  assert.equal(await page.locator('#submission-menu #worktree-controls').count(), 0);
+  assert.equal(await page.locator('#prompt-shortcut-menu #worktree-controls').count(), 0);
   for (const [width, height] of [[795, 900], [375, 800], [465, 556], [721, 402]]) {
     await page.setViewportSize({ width, height });
     const button = await page.locator('#worktree-button').boundingBox();

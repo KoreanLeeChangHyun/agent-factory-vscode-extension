@@ -1,13 +1,14 @@
 import { normalizeGeneralSettings, shouldNotify, type GeneralSettings, type NotificationKind } from "../../../common/types/general-settings";
 import { modelAliasReader } from "../../agent-factory/providers/model-aliases";
 import type { AgentDefaults } from "../../../core/config/agent-settings";
-import { effectiveResolver, semanticProfileModels } from "../../../core/config/agent-settings";
-import { DOCS_AUDIT_INTERVALS, docsAuditDue, type DocsAuditInterval } from "../../../common/types/docs-audit";
+import { directProfileModel, effectiveResolver, semanticProfileModels } from "../../../core/config/agent-settings";
+import { docsAuditDue, parseDocsAuditSchedule, type DocsAuditSchedule, type DocsAuditRecord } from "../../../common/types/docs-audit";
 import { BOT_DEFAULT_PROMPTS, resolveBotPrompt } from "../../../modules/chat/bot-prompts";
 import { localCompanionAvailable } from "../../../modules/chat/bot-build-policy";
+import { CONDUCTOR_CHAT_TITLE, chooseConductorChat, conductorRenameRefusal } from "../../../modules/chat/conductor-chat";
 import { workUnitContextText, workUnitBranch } from "../work-units/work-unit-context";
 import { unitGit, validateUnitBranch, directBranchEvidence } from "../work-units/work-unit-git";
-import { ControlCenterWindows, restoredControlCenterRoot, restoredControlCenterView } from "../windows/control-center-window";
+import { CONTROL_CENTER_VIEW_TYPE, ControlCenterWindows, restoredControlCenterRoot, restoredControlCenterView } from "../windows/control-center-window";
 import { hostDialogs } from "../windows/host-dialog";
 import { openContractPanel } from "../windows/contract-panel";
 import { listContracts } from "../../filesystem/contracts";
@@ -16,7 +17,7 @@ import { readMarkdownImage } from "./markdown-image";
 import { localize, describeLocalizedMessage } from "../../../common/localization";
 import { conductorQueueIngress, taskExecution } from "../../../modules/chat/task-selection";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { DocumentLibrary } from "../windows/document-library";
 import { ArchifyEditor, pluginScriptsDirectory } from "../windows/archify-editor";
 import { readCliTheme } from "../../agent-factory/providers/cli-theme";
@@ -26,10 +27,12 @@ import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { readGitBranch } from "../work-units/git-branch";
 import { NoteStore } from "../settings/note-store";
+import { TopicReferenceStore } from "./topic-reference-store";
+import { proposalReferenceContext, EMPTY_TOPIC_REGISTRY } from "../../../modules/chat/topic-references";
 import { NoteAttachmentStore } from "../attachments/note-attachment-store";
 import { PromptShortcutError, PromptShortcutStore } from "../settings/prompt-shortcut-store";
 import { RunningTitle, shouldShowTabLoading } from "./running-title";
-import { prepareTabIcons } from "./tab-icons";
+import { idleTabIcon, prepareTabIcons } from "./tab-icons";
 import * as vscode from "vscode";
 import type { StatusItemId } from "../../../core/config/types";
 import { resolvePerformerStatusItems } from "../../../core/config/resolver";
@@ -37,6 +40,7 @@ import type { AttachmentReference } from "../../../common/types/attachment";
 import {
   createDraftChatState,
   restoreChatState,
+  PERFORMER_CHAT_TITLE,
   type ChatPanelState,
   type CapturedAgentRun,
   type ComposerPreferences
@@ -51,7 +55,7 @@ import { MAESTRO_SET_ID, maestroForProvider } from "../../agent-factory/provider
 import type { AgentModels, AgentModelSetting } from "../../../common/types/agent-models";
 import { exhaustedProviders, fallbackModel, switchRoleModels, type ProviderSwitch } from "../../../modules/chat/provider-switch";
 import { ChatSessionController, isInternalMainSession } from "../../../modules/chat/session-controller";
-import { inferChatSemanticsObserved } from "../../codex/chat-inference";
+import { ChatSemanticSessions } from "../../codex/semantic-sessions";
 import { semanticExecution } from "../../../modules/chat/semantic-dialogue";
 import { SudoBroker } from "./sudo-broker";
 import { ConductorQueueChannel, type ConductorQueueLine } from "../../agent-factory/projects/conductor-queue-client";
@@ -63,12 +67,14 @@ import { diagnostics, describeError } from "../../../common/diagnostics";
 const hostLog = diagnostics("host.chat");
 const dispatchFailure = (error: unknown): OutboxFailure => ({ kind: "dispatch", at: new Date().toISOString(),
   message: error && typeof error === "object" && "message" in error && typeof error.message === "string" ? error.message : String(error) });
-import { parseLocalLink } from "./local-links";
+import { parseLocalLink, resolveLocalLinkPath, LINK_ATTACHMENTS_PREFIX, type LinkAttachment } from "./local-links";
 import { ChatAttachments, assertAttachmentScopeId, imageMediaType, uniqueUris } from "./chat-attachments";
 import { ChatOutbox, unclassifiedFailure, type ComposerRequest, type OutboxFailure } from "./chat-outbox";
 import { ChatDeploy } from "./chat-deploy";
 import { TerminalDeliveries } from "./terminal-deliveries";
+import type { RequestTrackingMessage } from "../../../protocol/request-tracking";
 import { ChatBots } from "./chat-bots";
+import { DesktopBotHost } from "./desktop-bot-host";
 import { AccountUsageStore } from "./account-usage";
 import { ConductorQueueBridge } from "./conductor-queue-bridge";
 import { ProviderHub } from "./provider-hub";
@@ -76,13 +82,19 @@ export { deployStatusRetryable } from "./chat-deploy";
 
 const GENERAL_SETTINGS_KEY = "agentFactory.general.v1";
 const LAST_CHAT_KEY = "agentFactory.mainChat.lastPanel";
+/** Per project (workspaceState): the panel ID of the project's one conductor chat. */
+const CONDUCTOR_CHATS_KEY = "agentFactory.mainChat.conductorChats";
+const CONDUCTOR_ENABLED_KEY = "agentFactory.mainChat.conductorEnabled";
+/** Closing the last chat is a layout choice, distinct from shutting down the extension host. */
+const LAST_CHAT_CLOSED_KEY = "agentFactory.mainChat.lastChatClosed";
 const DELETED_PANELS_KEY = "agentFactory.mainChat.deletedPanels";
 const COMPOSER_PREFERENCES_KEY = "agentFactory.mainChat.composerPreferences";
 // Per project (workspaceState): the Human's Work isolation toggle, off by default.
 const WORK_ISOLATION_KEY = "agentFactory.mainChat.workIsolation";
 /** Per-project periodic documents check: the Human's interval and the last time a Main chat started one. */
 const DOCS_AUDIT_KEY = "agentFactory.mainChat.docsAudit";
-const DOCS_AUDIT_CHECK_MS = 30 * 60 * 1000;
+const DOCS_AUDIT_RECORDS_KEY = "agentFactory.mainChat.docsAudit.records";
+const DOCS_AUDIT_CHECK_MS = 60 * 1000;
 // agy answers /usage locally without a model turn; refresh it at most this often across panels.
 const AGENT_REFRESH_INTERVAL_MS = 2_000;
 const AGENT_IDLE_VISIBLE_REFRESH_INTERVAL_MS = 5_000;
@@ -117,6 +129,8 @@ export class ChatPanelManager implements vscode.Disposable {
   private readonly deploy: ChatDeploy;
   private readonly deliveries: TerminalDeliveries;
   private readonly bots: ChatBots;
+  /** The one desktop bot on the user's PC; chats link to it from their webviews. */
+  public readonly desktopBot: DesktopBotHost;
   private readonly usage: AccountUsageStore;
   private readonly conductor: ConductorQueueBridge;
   private readonly providers: ProviderHub;
@@ -124,10 +138,16 @@ export class ChatPanelManager implements vscode.Disposable {
   private readonly taskStopsPending = new Set<string>();
   private generalSettingsWrite: Promise<void> = Promise.resolve();
   private startupHandled = false;
+  private disposed = false;
+  /** Serialize ON/OFF transitions, including repeated clicks while opening. */
+  private conductorChanges: Promise<void> = Promise.resolve();
   private docsAuditTimer: ReturnType<typeof setInterval> | undefined;
   private docsAuditOfferedAt = 0;
+  private docsAuditOfferedTo?: string;
+  private docsAuditWrite: Promise<void> = Promise.resolve();
   public readonly viewType = "agentFactory.mainChat";
   private noteStore?: NoteStore;
+  private topicReferenceStore?: TopicReferenceStore;
   private promptShortcutStore?: PromptShortcutStore;
   private readonly disposedPanels = new WeakSet<vscode.WebviewPanel>();
   private readonly panels = new Map<string, ManagedPanel>();
@@ -237,6 +257,97 @@ export class ChatPanelManager implements vscode.Disposable {
   private invalidateProjectHistory(state: ChatPanelState): void {
     if (state.projectRoot) this.projectHistoryRevisions.set(state.projectRoot, this.historyRevision(state) + 1);
     else this.taskHistoryRevision++;
+  }
+
+  /** The project's designated conductor chat while it still exists (live, or saved and not deleted). */
+  private conductorPanelId(projectRoot: string | undefined): string | undefined {
+    if (!projectRoot) return undefined;
+    const id = this.context.workspaceState?.get<Record<string, string>>(CONDUCTOR_CHATS_KEY)?.[projectRoot];
+    if (typeof id !== "string" || this.deletedPanels.has(id) || this.context.workspaceState?.get<readonly string[]>(DELETED_PANELS_KEY)?.includes(id)) return undefined;
+    const live = this.panels.get(id);
+    return (live && !live.disposed) || this.savedAgents().some(entry => entry.panelId === id) ? id : undefined;
+  }
+
+  /** Whether this Main chat is its project's conductor chat, whose name is fixed. */
+  public isConductorChat(state: ChatPanelState): boolean {
+    if ((state.role ?? "main") !== "main") return false;
+    const root = this.restoreProjectBinding(state).projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    return Boolean(root) && this.conductorPanelId(root) === state.panelId;
+  }
+
+  /** Existing projects retain their designated conductor; new projects start OFF. */
+  public conductorEnabled(projectRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath): boolean {
+    if (!projectRoot) return false;
+    return this.context.workspaceState?.get<Record<string, boolean>>(CONDUCTOR_ENABLED_KEY)?.[projectRoot]
+      ?? Boolean(this.conductorPanelId(projectRoot));
+  }
+
+  public toggleConductor(): Promise<void> {
+    return this.setConductorEnabled();
+  }
+
+  public setConductorEnabled(enabled?: boolean, projectRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath): Promise<void> {
+    if (!projectRoot) return Promise.resolve();
+    const change = this.conductorChanges.then(async () => {
+      this.startupHandled = true;
+      const next = enabled ?? !this.conductorEnabled(projectRoot);
+      const map = this.context.workspaceState?.get<Record<string, boolean>>(CONDUCTOR_ENABLED_KEY) ?? {};
+      await this.context.workspaceState?.update(CONDUCTOR_ENABLED_KEY, { ...map, [projectRoot]: next });
+      try {
+        if (next) {
+          await this.openConductor(projectRoot);
+        } else {
+          const id = this.conductorPanelId(projectRoot);
+          const saved = this.savedAgents().find(entry => entry.panelId === id);
+          if (saved) {
+            const restored = this.restoredTabsOf(saved);
+            if (restored.length) await vscode.window.tabGroups.close(restored, true);
+          }
+          if (id) this.panels.get(id)?.panel.dispose();
+        }
+      } catch (error) {
+        await this.context.workspaceState?.update(CONDUCTOR_ENABLED_KEY, map);
+        throw error;
+      } finally {
+        this.updateConductorContext();
+        this.notifyAgents();
+      }
+    });
+    this.conductorChanges = change.catch(() => undefined);
+    return change;
+  }
+
+  /** Designation is explicit: opening a soloist never promotes it to conductor. */
+  private async ensureConductor(projectRoot: string, fallbackPanelId?: string, replacement?: string): Promise<string | undefined> {
+    const current = this.conductorPanelId(projectRoot);
+    if (current) return current;
+    const map = this.context.workspaceState?.get<Record<string, string>>(CONDUCTOR_CHATS_KEY) ?? {};
+    const id = projectRoot in map ? replacement
+      : chooseConductorChat(this.savedAgents().filter(entry => !this.removedChat(entry)), projectRoot)?.panelId ?? fallbackPanelId ?? replacement;
+    if (!id) return undefined;
+    await this.context.workspaceState?.update(CONDUCTOR_CHATS_KEY, { ...map, [projectRoot]: id });
+    hostLog.info("conductor.designated", { projectRoot, panelId: id });
+    return id;
+  }
+
+  /** Tab menus hide Rename while the active tab is a conductor chat. */
+  private updateConductorContext(): void {
+    const active = this.findActivePanel();
+    void vscode.commands?.executeCommand("setContext", "agentFactory.conductorChatActive", Boolean(active && this.isConductorChat(active.state)));
+    void vscode.commands?.executeCommand("setContext", "agentFactory.conductorEnabled", this.conductorEnabled());
+  }
+
+  /** The renamed chat's name on the flow screen as well. */
+  private renameFlowChat(state: ChatPanelState): void {
+    if (state.projectRoot) this.controlCenters?.renameFlowChat(state.projectRoot, state.panelId, state.title);
+  }
+
+  /** Refuses renaming the conductor chat, or giving another chat its name; true when refused. */
+  private async refuseRename(state: ChatPanelState, title: string): Promise<boolean> {
+    const refusal = conductorRenameRefusal(this.isConductorChat(state), title);
+    if (!refusal) return false;
+    await vscode.window.showInformationMessage(localize(refusal === "fixed" ? "conductor.rename.fixed" : "conductor.rename.reserved", CONDUCTOR_CHAT_TITLE));
+    return true;
   }
 
   private savedAgents(): ChatPanelState[] {
@@ -379,7 +490,7 @@ export class ChatPanelManager implements vscode.Disposable {
       if (index >= 0) states[index] = managed.state;
       else states.push(managed.state);
     }
-    return states.map(state => ({ state, running: [...this.panels.values()].some(panel =>
+    return states.filter(state => !this.isConductorChat(state) || this.conductorEnabled(state.projectRoot)).map(state => ({ state, running: [...this.panels.values()].some(panel =>
       (panel.state.panelId === state.panelId || (this.sameProject(panel.state, state) && state.agentId && panel.state.agentId === state.agentId)) && this.tabLoading(panel)) }));
   }
 
@@ -480,7 +591,7 @@ export class ChatPanelManager implements vscode.Disposable {
         ({ panelId: state.panelId, title: state.title, ...(state.agentId ? { agentId: state.agentId } : {}), open: Boolean(open(state.panelId)),
           tabs: this.chatTabs(state.title).length,
           tabPlaces: this.chatTabs(state.title).map(tab => `group ${tab.group.viewColumn} ${tab.isActive ? "shown" : "hidden"}`) })),
-      open: async (panelId: string): Promise<boolean> => {
+      open: async (panelId: string, forInput = false): Promise<boolean> => {
         if (!open(panelId)) {
           const state = (await this.sidebarAgents()).map(agent => agent.state).find(candidate => candidate.panelId === panelId);
           if (!state) return false;
@@ -489,7 +600,7 @@ export class ChatPanelManager implements vscode.Disposable {
         // Opening a webview is a UI action, not long-running work: a panel that never appears is a failure.
         for (let waited = 0; waited < 60_000; waited += 200) {
           const managed = open(panelId);
-          if (managed?.themeReady) { await managed.chatSendPreparation; return true; }
+          if (managed?.themeReady && (!forInput || managed.composerReady)) return true;
           await new Promise(resolve => setTimeout(resolve, 200));
         }
         return false;
@@ -506,6 +617,13 @@ export class ChatPanelManager implements vscode.Disposable {
         if (managed) await this.dispatchMessage(managed, message);
       },
       reload: async () => { await vscode.commands.executeCommand("workbench.action.restartExtensionHost"); },
+      close: async (panelId: string): Promise<boolean> => {
+        const managed = open(panelId);
+        if (!managed) return false;
+        managed.panel.dispose();
+        for (let waited = 0; waited < 10_000 && !managed.disposed; waited += 100) await new Promise(resolve => setTimeout(resolve, 100));
+        return managed.disposed === true;
+      },
       simulateExhausted: (providers: readonly string[]) => {
         this.simulatedExhausted.clear();
         for (const provider of providers) this.simulatedExhausted.add(provider);
@@ -538,6 +656,7 @@ export class ChatPanelManager implements vscode.Disposable {
 
   public async openSidebarAgent(state: ChatPanelState, background = false): Promise<void> {
     state = this.restoreProjectBinding(state);
+    if (this.isConductorChat(state) && !this.conductorEnabled(state.projectRoot)) return;
     if (this.removedChat(state) || this.deletingPanels.has(state.panelId)) return;
     state = await this.recoverProjectBinding(state);
     this.startupHandled = true;
@@ -557,15 +676,16 @@ export class ChatPanelManager implements vscode.Disposable {
     if (restored.length) await vscode.window.tabGroups.close(restored, true);
     const panel = vscode.window.createWebviewPanel(this.viewType, state.title,
       background ? { viewColumn, preserveFocus: true } : viewColumn, this.webviewOptions(state.panelId));
+    const savedBefore = this.savedAgents();
     await this.attach(panel, restoreChatState(state, this.newChatPreferences(state.role ?? "main")));
-    await this.closeRestoredDuplicates(state);
+    await this.closeRestoredDuplicates(state, savedBefore);
   }
 
   public async openControlCenter(state?: ChatPanelState, selection?: { workflowId: string; taskId: string }): Promise<void> {
     const selected = state ?? this.findActivePanel()?.state;
     const root = selected?.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root) throw new Error(localize("ui.no.workspace"));
-    await this.controlCenterWindows().open(root, selection);
+    await this.controlCenterWindows().open(root, selection, selection ? "performers" : "home");
   }
 
   /** Rebind a control center tab VS Code restored; an unknown or missing project closes it instead of guessing. */
@@ -578,7 +698,8 @@ export class ChatPanelManager implements vscode.Disposable {
 
   private controlCenterWindows(): ControlCenterWindows {
     this.noteStore ??= new NoteStore(this.context.globalState, this.context.workspaceState);
-    return this.controlCenters ??= new ControlCenterWindows(this.templates, async projectRoot => {
+    if (this.controlCenters) return this.controlCenters;
+    this.controlCenters = new ControlCenterWindows(this.templates, async projectRoot => {
       const connection = await this.controlCenterRuntime(projectRoot);
       if (!connection.available) throw new Error(connection.diagnostic);
       if (!connection.client.listProjectTasks) throw new Error("Project task records are unavailable in this runtime");
@@ -644,6 +765,13 @@ export class ChatPanelManager implements vscode.Disposable {
       },
       runDocument: async (projectRoot, agentId, runId, document) => (await this.controlCenterClient(projectRoot)).teamRunDocument?.(agentId, runId, document),
       runResult: async (projectRoot, agentId, runId) => (await (await this.controlCenterClient(projectRoot)).result(agentId, runId)).text,
+      runStatus: async (projectRoot, agentId, runId) => (await (await this.controlCenterClient(projectRoot)).status(agentId, runId)).status,
+      docsAudits: projectRoot => this.docsAuditRecords(projectRoot),
+      messageRuns: async (projectRoot, conductorId, messageIds) => {
+        const client = await this.controlCenterClient(projectRoot);
+        if (!client.messageAcceptances) throw new Error("Message references are unavailable in this runtime");
+        return client.messageAcceptances(messageIds, conductorId);
+      },
       requestView: async (projectRoot, agentId, runId) => {
         const client = await this.controlCenterClient(projectRoot);
         if (!client.requestView) throw new Error("Request presentation is unavailable");
@@ -671,7 +799,7 @@ export class ChatPanelManager implements vscode.Disposable {
     }, {
       store: this.noteStore,
       attachments: new NoteAttachmentStore(this.context.globalStorageUri.fsPath),
-      insert: async (projectRoot, text, sourceChatId) => {
+      insert: async (projectRoot, text, sourceChatId, files = []) => {
         const candidates = [...this.panels.values()].filter(panel => !panel.disposed && (panel.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath) === projectRoot);
         let target = sourceChatId ? candidates.find(panel => panel.state.panelId === sourceChatId) : undefined;
         if (sourceChatId && !target) throw new Error(localize("notes.chat.closed"));
@@ -683,6 +811,8 @@ export class ChatPanelManager implements vscode.Disposable {
         if (!target || target.disposed) throw new Error(localize("notes.chat.closed"));
         target.panel.reveal(undefined, false);
         if (!await target.panel.webview.postMessage({ type: "composer.reference", text })) throw new Error(localize("notes.chat.closed"));
+        // The note's managed copies join the composer like picked files; nothing is sent.
+        if (files.length) await this.attachments.addNamedFiles(target, files);
       },
       draftAccepted: async (sourceChatId, draft) => {
         const target = this.panels.get(sourceChatId);
@@ -697,7 +827,16 @@ export class ChatPanelManager implements vscode.Disposable {
         return ArchifyEditor.renderer.preview(text);
       },
       open: async path => { await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(path), { preview: true }); }
+    }, undefined, async (root, section) => {
+      const target = [...this.panels.values()].find(panel => !panel.disposed && panel.state.projectRoot === root && panel.state.role !== "work");
+      if (target) {
+        target.panel.reveal(undefined, false);
+        await this.post(target.panel, { type: "settings.open", section });
+      } else await vscode.commands.executeCommand("workbench.action.openSettings", "@ext:agent-factory.agent-factory-main-chat");
     });
+    // Saved flows keep the name a chat had when they were recorded; show each open chat's current name.
+    for (const managed of this.panels.values()) if (!managed.disposed) this.renameFlowChat(managed.state);
+    return this.controlCenters;
   }
 
   private async controlCenterClient(projectRoot: string) {
@@ -765,6 +904,7 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   public async renameSidebarAgent(state: ChatPanelState, title: string): Promise<void> {
+    if (await this.refuseRename(state, title)) return;
     const updated = { ...state, title };
     for (const managed of this.panels.values()) {
       if (!this.sameProject(managed.state, state) || (managed.state.panelId !== state.panelId && (!state.agentId || managed.state.agentId !== state.agentId))) continue;
@@ -772,6 +912,7 @@ export class ChatPanelManager implements vscode.Disposable {
       managed.panel.title = title;
       if (this.tabLoading(managed)) managed.runningTitle?.refresh();
       await this.post(managed.panel, { type: "chat.renamed", title });
+      this.renameFlowChat(managed.state);
     }
     await this.rememberAgent(updated);
   }
@@ -788,6 +929,8 @@ export class ChatPanelManager implements vscode.Disposable {
     this.deploy = new ChatDeploy(post);
     this.deliveries = new TerminalDeliveries(context);
     this.bots = new ChatBots(context, panels, post);
+    this.desktopBot = new DesktopBotHost(context, panels, post,
+      (event, detail) => hostLog.info(event, detail));
     this.usage = new AccountUsageStore(context, panels, post);
     this.conductor = new ConductorQueueBridge({ panels, post, runtime: projectRoot => this.controlCenterRuntime(projectRoot),
       defaultExecutionMode: () => this.defaultExecutionMode(), workIsolation: () => this.workIsolation() });
@@ -811,15 +954,21 @@ export class ChatPanelManager implements vscode.Disposable {
     if (setsListener) this.context.subscriptions.push(setsListener);
   }
 
+  public refreshFactoryDependencies(): Promise<void> {
+    return this.providers.publishSetupState();
+  }
+
   public async openStartup(): Promise<void> {
-    if (this.startupHandled) return;
+    if (this.startupHandled || this.disposed) return;
     this.startupHandled = true;
+    this.updateConductorContext();
+    // VS Code owns the restored groups, tab order and selected editors. Startup preferences only fill an absent layout.
+    if (this.hasRestoredPanelLayout()) return;
     if (this.generalSettings().startup === "new") { await this.openDraft(); return; }
+    if (this.context.workspaceState?.get<boolean>(LAST_CHAT_CLOSED_KEY)) return;
     const last = this.context.workspaceState?.get<string>(LAST_CHAT_KEY);
-    const saved = this.savedAgents();
+    const saved = this.savedAgents().filter(entry => !this.isConductorChat(entry) || this.conductorEnabled(entry.projectRoot));
     const state = saved.find(entry => entry.panelId === last) ?? saved.at(-1);
-    // VS Code revives a restored chat tab only when it is shown, so an untracked tab may be this chat; opening it again duplicates the tab.
-    if (state && !this.liveDuplicate(state) && this.restoredChatTabPending()) return;
     if (state) await this.openSidebarAgent(state);
   }
 
@@ -907,24 +1056,27 @@ export class ChatPanelManager implements vscode.Disposable {
   private chatTabs(title: string): vscode.Tab[] {
     return (vscode.window.tabGroups?.all ?? []).flatMap(group => group.tabs).filter(tab => {
       const viewType = (tab.input as { viewType?: unknown } | undefined)?.viewType;
-      return typeof viewType === "string" && viewType.endsWith(this.viewType) && tab.label === title;
+      return typeof viewType === "string" && viewType.endsWith(this.viewType)
+        && (tab.label === title || (title === PERFORMER_CHAT_TITLE && ["Main Agent", "수행자"].includes(tab.label)));
     });
   }
 
-  /** Whether the window layout holds a chat tab VS Code restored but has not revived into a tracked panel yet. */
-  private restoredChatTabPending(): boolean {
-    const tabs = (vscode.window.tabGroups?.all ?? []).flatMap(group => group.tabs)
-      .filter(tab => { const viewType = (tab.input as { viewType?: unknown } | undefined)?.viewType; return typeof viewType === "string" && viewType.endsWith(this.viewType); });
-    return tabs.length > [...this.panels.values()].filter(panel => !panel.disposed).length;
+  /** Includes both lazy restored tabs and panels whose serializer has already run. */
+  private hasRestoredPanelLayout(): boolean {
+    if ([...this.panels.values()].some(panel => !panel.disposed)) return true;
+    return (vscode.window.tabGroups?.all ?? []).some(group => group.tabs.some(tab => {
+      const type = (tab.input as { viewType?: unknown } | undefined)?.viewType;
+      return [this.viewType, CONTROL_CENTER_VIEW_TYPE].some(view => type === view || type === `mainThreadWebview-${view}`);
+    }));
   }
 
   /**
    * Tabs VS Code restored for this chat that no live panel backs yet. Tabs carry only a title, so a title another saved
    * chat shares, or more than one live panel with it, is ambiguous and yields none: nothing is closed or replaced then.
    */
-  private restoredTabsOf(state: ChatPanelState): vscode.Tab[] {
+  private restoredTabsOf(state: ChatPanelState, saved: readonly ChatPanelState[] = this.savedAgents()): vscode.Tab[] {
     const title = state.title;
-    if (!title || this.savedAgents().filter(saved => saved.title === title).length > 1) return [];
+    if (!title || saved.filter(entry => entry.title === title).length > 1) return [];
     const tabs = this.chatTabs(title);
     const live = [...this.panels.values()].filter(panel => !panel.disposed && panel.panel.title === title);
     if (live.length > 1 || tabs.length <= live.length) return [];
@@ -935,8 +1087,9 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   /** After a chat is bound, close stale restored copies of it that are not shown; a shown copy revives and merges itself. */
-  private async closeRestoredDuplicates(state: ChatPanelState): Promise<void> {
-    const stale = this.restoredTabsOf(state).filter(tab => !tab.isActive);
+  /** `saved` is the sidebar list before binding: a conductor's fixed name must not hide that another chat shared its old one. */
+  private async closeRestoredDuplicates(state: ChatPanelState, saved?: readonly ChatPanelState[]): Promise<void> {
+    const stale = this.restoredTabsOf(state, saved).filter(tab => !tab.isActive);
     if (!stale.length) return;
     hostLog.info("tabs.duplicate.closed", { panelId: state.panelId, count: stale.length });
     await vscode.window.tabGroups.close(stale, true);
@@ -982,10 +1135,25 @@ export class ChatPanelManager implements vscode.Disposable {
     }, () => {});
   }
 
+  /** Both + buttons always create a new soloist chat. */
   public async openDraft(): Promise<void> {
     this.startupHandled = true;
-    const state = { ...createDraftChatState(this.newChatPreferences()), role: "main" as const,
-      projectRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath };
+    await this.createDraftChat(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
+  }
+
+  private async openConductor(projectRoot: string): Promise<void> {
+    const id = await this.ensureConductor(projectRoot);
+    const live = id ? this.panels.get(id) : undefined;
+    if (live && !live.disposed) { hostLog.info("conductor.reused", { panelId: live.state.panelId }); live.panel.reveal(undefined, false); return; }
+    const saved = id ? this.savedAgents().find(entry => entry.panelId === id) : undefined;
+    if (saved) { hostLog.info("conductor.reopened", { panelId: saved.panelId }); await this.openSidebarAgent(saved); return; }
+    await this.createDraftChat(projectRoot, true);
+  }
+
+  private async createDraftChat(projectRoot: string | undefined, designateConductor = false): Promise<void> {
+    const draft = { ...createDraftChatState(this.newChatPreferences()), role: "main" as const, projectRoot };
+    const conductor = Boolean(designateConductor && projectRoot && await this.ensureConductor(projectRoot, draft.panelId, draft.panelId) === draft.panelId);
+    const state = conductor ? { ...draft, title: CONDUCTOR_CHAT_TITLE } : draft;
     const panel = vscode.window.createWebviewPanel(
       this.viewType,
       state.title,
@@ -999,6 +1167,7 @@ export class ChatPanelManager implements vscode.Disposable {
     let state = this.restoreProjectBinding(restoreChatState(serializedState, this.newChatPreferences()));
     if (this.removedChat(state)) { panel.dispose(); return; }
     state = await this.recoverProjectBinding(state);
+    if (this.isConductorChat(state) && !this.conductorEnabled(state.projectRoot)) { panel.dispose(); return; }
     const panelMatch = this.panels.get(state.panelId);
     const existing = (panelMatch && !panelMatch.disposed && this.sameProject(panelMatch.state, state) ? panelMatch : undefined) ?? [...this.panels.values()].find(candidate =>
       Boolean(!candidate.disposed && this.sameProject(candidate.state, state) && state.agentId && candidate.state.agentId === state.agentId));
@@ -1008,7 +1177,6 @@ export class ChatPanelManager implements vscode.Disposable {
         existing.state = { ...existing.state, capturedRun };
         await this.post(existing.panel, { type: "agent.run.selected", capturedRun });
       }
-      existing.panel.reveal(panel.viewColumn, true);
       panel.dispose();
       return;
     }
@@ -1018,8 +1186,12 @@ export class ChatPanelManager implements vscode.Disposable {
         panel.dispose(); return;
       }
     }
+    const savedBefore = this.savedAgents();
     await this.attach(panel, state);
-    await this.closeRestoredDuplicates(state);
+    // A Main chat saved in performer mode shows its soloist icon until its view reports the current role.
+    const revived = this.panels.get(state.panelId);
+    if (revived && !revived.tabRole && (serializedState as { orchestrateMode?: unknown } | undefined)?.orchestrateMode === false) this.setTabRole(revived, "performer");
+    await this.closeRestoredDuplicates(state, savedBefore);
   }
 
   public async requestResume(): Promise<void> {
@@ -1040,6 +1212,7 @@ export class ChatPanelManager implements vscode.Disposable {
       await vscode.window.showInformationMessage(localize("ui.select.the.main.agent.chat.tab.to.rename.first"));
       return;
     }
+    if (await this.refuseRename(managed.state, managed.state.title)) return;
 
     const title = await vscode.window.showInputBox({
       title: localize("ui.rename.main.agent"),
@@ -1054,6 +1227,7 @@ export class ChatPanelManager implements vscode.Disposable {
         if (length > 80) {
           return localize("ui.the.name.must.be.no.more.than.80.characters");
         }
+        if (conductorRenameRefusal(false, value)) return localize("conductor.rename.reserved", CONDUCTOR_CHAT_TITLE);
         return undefined;
       }
     });
@@ -1066,6 +1240,7 @@ export class ChatPanelManager implements vscode.Disposable {
     managed.panel.title = normalizedTitle;
     if (this.tabLoading(managed)) managed.runningTitle?.refresh();
     await this.post(managed.panel, { type: "chat.renamed", title: normalizedTitle });
+    this.renameFlowChat(managed.state);
     this.rememberAgent(managed.state);
   }
 
@@ -1079,6 +1254,7 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   public dispose(): void {
+    this.disposed = true;
     if (this.docsAuditTimer) clearInterval(this.docsAuditTimer);
     this.conductor.dispose();
     this.sudoBroker.dispose();
@@ -1101,13 +1277,20 @@ export class ChatPanelManager implements vscode.Disposable {
     this.tabIconPreparation ??= prepareTabIcons(this.context.extensionUri, this.context.globalStorageUri).then(root => {
       this.tabIconRoot = root;
       for (const managed of this.panels.values()) {
-        if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon("agent-factory.png");
+        if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(managed.state.role, managed.tabRole));
       }
     }).catch(() => undefined);
     return vscode.Uri.joinPath(this.tabIconRoot ?? vscode.Uri.joinPath(this.context.extensionUri, "static", "images"), name);
   }
 
+  private setTabRole(managed: ManagedPanel, role: "conductor" | "performer"): void {
+    managed.tabRole = role;
+    // A running tab keeps its loading frames; the idle icon follows the role once the run ends.
+    if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(managed.state.role, role));
+  }
+
   private tabLoading(managed: ManagedPanel): boolean {
+    if ((managed.state.role ?? "main") === "main" && managed.tabRole === "conductor") return Boolean(managed.semanticActiveRoles?.size);
     return shouldShowTabLoading(managed.controller?.running === true, managed.activeChildRuns);
   }
 
@@ -1119,16 +1302,23 @@ export class ChatPanelManager implements vscode.Disposable {
     state = this.restoreProjectBinding(state);
     const legacyState = state;
     state = {...state, agentSettingsVersion: 1, projectRoot: state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath};
+    // The conductor's name is fixed: a saved or restored older name returns to it on every open.
+    const conductor = this.isConductorChat(state);
+    if (conductor && state.title !== CONDUCTOR_CHAT_TITLE) {
+      hostLog.info("conductor.title.fixed", { panelId: state.panelId });
+      state = { ...state, title: CONDUCTOR_CHAT_TITLE };
+    }
     await this.rememberProjectBinding(state);
     if (this.context.globalState) await ensureAgentPresets(this.context.globalState, this.context.workspaceState, state.panelId, this.agentSettingsFromState(state));
     panel.title = state.title;
-    panel.iconPath = this.tabIcon("agent-factory.png");
+    panel.iconPath = this.tabIcon(idleTabIcon(state.role, conductor ? "conductor" : "performer"));
     panel.webview.options = this.webviewOptions(state.panelId);
 
     const subscriptions: vscode.Disposable[] = [];
     const managed: ManagedPanel = {
       panel,
       state,
+      tabRole: conductor ? "conductor" : "performer",
       runtimeClient,
       subscriptions,
       imageAttachments: new Map(),
@@ -1137,7 +1327,7 @@ export class ChatPanelManager implements vscode.Disposable {
     };
     managed.runningTitle = new RunningTitle(() => managed.state.title, (title, frame) => {
       panel.title = title;
-      const icon = frame === undefined ? "agent-factory.png" : `loading-squares-${frame}.svg`;
+      const icon = frame === undefined ? idleTabIcon(managed.state.role, managed.tabRole) : `loading-squares-${frame}.svg`;
       panel.iconPath = this.tabIcon(icon);
     });
     subscriptions.push(managed.runningTitle);
@@ -1145,6 +1335,7 @@ export class ChatPanelManager implements vscode.Disposable {
       managed.disposed = true;
       this.disposedPanels.add(panel);
       managed.controller?.dispose();
+      managed.semanticSessions?.dispose();
       managed.branchRefreshStarted = false;
       managed.themeReady = false;
       managed.themeRevision = (managed.themeRevision ?? 0) + 1;
@@ -1164,11 +1355,11 @@ export class ChatPanelManager implements vscode.Disposable {
     const duplicate = this.liveDuplicate(state, panel);
     if (duplicate) {
       for (const subscription of subscriptions) subscription.dispose();
-      duplicate.panel.reveal(panel.viewColumn, true);
       panel.dispose();
       return;
     }
     this.panels.set(state.panelId, managed);
+    if ((state.role ?? "main") === "main") void this.context.workspaceState?.update(LAST_CHAT_CLOSED_KEY, false);
     if (!legacyState.projectRoot && state.projectRoot && state.agentId) {
       // Old snapshots belonged to the workspace's default project. Copy their
       // delivery cache into that binding without replacing newer acknowledgements.
@@ -1178,8 +1369,10 @@ export class ChatPanelManager implements vscode.Disposable {
       }
     }
     await this.rememberAgent(state);
+    this.renameFlowChat(state);
     if (panel.active) {
       this.activePanelId = state.panelId;
+      this.updateConductorContext();
       if ((state.role ?? "main") === "main") void this.context.workspaceState?.update(LAST_CHAT_KEY, state.panelId);
     }
 
@@ -1190,7 +1383,12 @@ export class ChatPanelManager implements vscode.Disposable {
         this.disposedPanels.add(panel);
         managed.lunaBot?.dispose();
         if (managed.agentRefreshTimer) clearTimeout(managed.agentRefreshTimer);
-        if (this.panels.get(state.panelId) === managed) this.panels.delete(state.panelId);
+        const owner = this.panels.get(state.panelId) === managed;
+        if (owner) this.panels.delete(state.panelId);
+        if (owner && !this.disposed && (managed.state.role ?? "main") === "main" &&
+          ![...this.panels.values()].some(other => !other.disposed && (other.state.role ?? "main") === "main")) {
+          void this.context.workspaceState?.update(LAST_CHAT_CLOSED_KEY, true);
+        }
         this.bots.broadcastCompanion();
         this.notifyAgents();
         if (this.activePanelId === state.panelId) {
@@ -1203,8 +1401,11 @@ export class ChatPanelManager implements vscode.Disposable {
       panel.onDidChangeViewState((event) => {
         if (event.webviewPanel.active) {
           this.activePanelId = state.panelId;
+          this.updateConductorContext();
           if ((managed.state.role ?? "main") === "main") void this.context.workspaceState?.update(LAST_CHAT_KEY, state.panelId);
           void this.refreshTheme(managed);
+          // Keeps the chat title the desktop bot lists in step with renames.
+          void this.desktopBot.sendConfig(managed);
         }
         if (event.webviewPanel.visible) this.scheduleAgentList(managed, true);
       }),
@@ -1260,6 +1461,35 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   /** Reports a failed chat request in the log and the chat instead of leaving an unhandled rejection. */
+  /** Request tracking reads and navigates; acknowledging a delivered result is a UI record, never an execution. */
+  private async requestTracking(managed: ManagedPanel, message: RequestTrackingMessage): Promise<void> {
+    const root = managed.state?.projectRoot;
+    if (!root || managed.disposed || managed.state.role === "work") return;
+    const centers = this.controlCenterWindows();
+    centers.setRequestBridge({
+      publish: (projectRoot, requests) => {
+        for (const panel of this.panels.values()) if (!panel.disposed && panel.state.projectRoot === projectRoot) {
+          void this.post(panel.panel, { type: "requests.state", requests: requests.filter(request => request.chatId === panel.state.panelId) });
+        }
+      },
+      reveal: async (projectRoot, request) => {
+        const target = [...this.panels.values()].find(panel => !panel.disposed && panel.state.projectRoot === projectRoot && panel.state.panelId === request.chatId);
+        if (!target) return false;
+        target.panel.reveal(undefined, false);
+        await this.post(target.panel, request);
+        return true;
+      }
+    });
+    if (message.type === "requests.acknowledge") {
+      // A chat confirms only its own requests.
+      if (message.chatId === managed.state.panelId) centers.acknowledgeRequest(root, message.chatId, message.messageId);
+      return;
+    }
+    if (message.type !== "requests.request") return;
+    await this.post(managed.panel, { type: "requests.state", requests: centers.trackedRequests(root).filter(request => request.chatId === managed.state.panelId) });
+    await centers.refreshRequests(root);
+  }
+
   private async dispatchMessage(managed: ManagedPanel, rawMessage: unknown): Promise<void> {
     const started = Date.now();
     this.debugTap?.inbound(managed.state?.panelId, rawMessage);
@@ -1351,6 +1581,7 @@ export class ChatPanelManager implements vscode.Disposable {
       panelId: managed.state.panelId,
       title: managed.state.title,
       role: managed.state.role ?? "main",
+      conductorChat: this.isConductorChat(managed.state),
       verifiedWorkRunId: managed.state.verifiedWorkRunId,
       projectName: workspaceName(),
       runtimeAvailable: connection.available,
@@ -1358,6 +1589,7 @@ export class ChatPanelManager implements vscode.Disposable {
       workIsolation: this.workIsolation(),
       generalSettings: this.generalSettings(),
       docsAuditInterval: this.docsAudit().interval ?? "off",
+      docsAuditSchedule: this.docsAudit(),
       running: managed.controller?.running ?? Boolean(managed.state.agentId && connection.available),
       statusItems: this.statusItems(),
       performerStatusItems: this.performerStatusItems(),
@@ -1517,6 +1749,7 @@ export class ChatPanelManager implements vscode.Disposable {
         managed.chatSendPreparation = ready.then(() => undefined, () => undefined);
         await ready;
         await this.conductor.syncConductorQueue(managed);
+        await this.desktopBot.sendConfig(managed);
         return;
       }
       case "conductor.resync":
@@ -1526,6 +1759,28 @@ export class ChatPanelManager implements vscode.Disposable {
       case "message.copy":
         await vscode.env.clipboard.writeText(message.text);
         return;
+      case "requests.request":
+      case "requests.acknowledge":
+      case "requests.reveal":
+        await this.requestTracking(managed, message);
+        return;
+      case "topicReferences.request":
+      case "topicReferences.claim": {
+        // Numbers belong to this chat only; a view of another chat cannot read or claim them.
+        if (message.chatId !== managed.state.agentId) return;
+        const store = this.topicReferenceStore ??= new TopicReferenceStore(this.context.workspaceState);
+        try {
+          const registry = message.type === "topicReferences.claim" ? await store.claim(message.chatId, message.claims) : await store.read(message.chatId);
+          for (const panel of this.panels.values()) {
+            if (panel.state.agentId === message.chatId) await this.post(panel.panel, { type: "topicReferences.state", chatId: message.chatId, registry });
+          }
+        } catch (error) {
+          hostLog.error("topicReferences.failed", { error: describeError(error) });
+          await this.post(managed.panel, { type: "topicReferences.state", chatId: message.chatId,
+            registry: await store.read(message.chatId).catch(() => EMPTY_TOPIC_REGISTRY), failed: true });
+        }
+        return;
+      }
       case "reference.copy":
         await vscode.env.clipboard.writeText(message.id);
         return;
@@ -1545,7 +1800,11 @@ export class ChatPanelManager implements vscode.Disposable {
         hostDialogs.respond(message.id, message.confirmed);
         return;
       case "chat.send": {
-        if (this.conductor.conductorQueueEnabled() && conductorQueueIngress(message.execution)) {
+        if (message.execution.docsAudit && !await this.recordDocsAudit(managed, message.id)) {
+          await this.post(managed.panel, { type: "chat.rejected", id: message.id });
+          return;
+        }
+        if (!message.execution.docsAudit && this.conductor.conductorQueueEnabled() && conductorQueueIngress(message.execution)) {
           // Conductor-mode messages enter the conductor queue: durable acceptance first, routing and answers follow on the feed.
           // Direct, workflow and Goal messages keep the existing Main session below.
           try { await this.conductor.sendConductorMessage(managed, message); }
@@ -1588,6 +1847,7 @@ export class ChatPanelManager implements vscode.Disposable {
           await sendPreparation;
         } catch (error) {
           managed.pendingMessageIds?.delete(message.id);
+          if (message.execution.docsAudit && managed.state.projectRoot) await this.failDocsAudit(managed.state.projectRoot, message.id);
           await this.chatOutbox(managed)?.fail(message.id).catch(() => undefined);
           await this.post(managed.panel, { type: "chat.rejected", id: message.id, retryable: true });
           await this.post(managed.panel, { type: "host.notice", level: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1664,15 +1924,21 @@ export class ChatPanelManager implements vscode.Disposable {
         await this.updateGeneralSetting(managed, message.key, message.value);
         return;
       case "docsAudit.set": {
-        // Enabling starts the first period now, so a check never fires the moment it is switched on.
-        await this.context.workspaceState?.update(DOCS_AUDIT_KEY, { interval: message.interval, ...(message.interval === "off" ? {} : { lastRunAt: Date.now() }) });
+        const schedule = parseDocsAuditSchedule(message)!;
+        // Enabling starts the first period now. Calendar schedules begin at their next occurrence.
+        await this.writeDocsAudit(() => this.context.workspaceState?.update(DOCS_AUDIT_KEY, { ...schedule, ...(schedule.interval === "off" ? {} : { lastRunAt: Date.now() }) }));
+        this.docsAuditOfferedTo = undefined;
+        this.docsAuditOfferedAt = 0;
         for (const panel of this.panels.values()) {
-          if (panel !== managed && !panel.disposed) await this.post(panel.panel, { type: "docsAudit.updated", interval: message.interval });
+          if (panel !== managed && !panel.disposed) await this.post(panel.panel, { ...schedule, type: "docsAudit.updated" });
         }
         return;
       }
       case "docsAudit.started":
-        await this.context.workspaceState?.update(DOCS_AUDIT_KEY, { ...this.docsAudit(), lastRunAt: Date.now() });
+        await this.recordDocsAudit(managed, message.messageId);
+        return;
+      case "chat.role":
+        this.setTabRole(managed, this.isConductorChat(managed.state) ? "conductor" : "performer");
         return;
       case "workIsolation.set":
         await this.context.workspaceState?.update(WORK_ISOLATION_KEY, message.value);
@@ -1787,6 +2053,9 @@ export class ChatPanelManager implements vscode.Disposable {
       case "providers.login":
       case "providers.versions.request":
       case "providers.setup":
+      case "providers.dependencies.detect":
+      case "providers.dependencies.configure":
+      case "providers.dependencies.pick":
         await this.providers.handleMessage(managed, message);
         return;
       case "task.delete": {
@@ -1999,6 +2268,8 @@ export class ChatPanelManager implements vscode.Disposable {
       case "domain.order":
       case "worker.order":
       case "control.tabs.order":
+      case "control.flow.collapsed":
+      case "docs.tree.state":
       case "supervision.request":
       case "handoff.models.request":
       case "team.history.request":
@@ -2063,6 +2334,7 @@ export class ChatPanelManager implements vscode.Disposable {
       case "notes.insert":
       case "notes.draft.accepted":
       case "notes.attachment.add":
+      case "notes.attachment.import":
       case "notes.attachment.preview":
       case "notes.attachment.open":
       case "notes.attachment.download":
@@ -2132,6 +2404,10 @@ export class ChatPanelManager implements vscode.Disposable {
       case "bot.prompt.save":
         await this.bots.handleMessage(managed, message);
         return;
+      case "desktopBot.reveal":
+      case "desktopBot.status":
+        this.desktopBot.handleMessage(managed, message);
+        return;
       case "status.reorder":
         await this.saveStatusItems(managed.panel, message.items, message.scope === "performer" ? "performerStatusItems" : "statusItems");
         return;
@@ -2147,9 +2423,13 @@ export class ChatPanelManager implements vscode.Disposable {
 
       const target = parseLocalLink(href);
       const workspaceRoot = managed.worktree?.workingDirectory ?? managed.state?.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-      const filePath = isAbsolute(target.path)
-        ? target.path
-        : resolve(workspaceRoot ?? this.context.extensionUri.fsPath, target.path);
+      const roots = [...new Set([...(workspaceRoot ? [workspaceRoot] : []),
+        ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath),
+        ...(managed.state?.panelId ? ["chat-images", "uploaded-files", "pasted-text"].map(folder =>
+          vscode.Uri.joinPath(this.attachments.storageRoot(), folder, managed.state.panelId).fsPath) : [])])];
+      const stored = managed.state?.panelId
+        ? this.context.workspaceState?.get<Record<string, LinkAttachment>>(LINK_ATTACHMENTS_PREFIX + managed.state.panelId) : undefined;
+      const filePath = await resolveLocalLinkPath(target.path, roots, [...Object.values(stored ?? {}), ...managed.linkAttachments?.values() ?? []]);
       const uri = vscode.Uri.file(filePath);
       // Archives are downloadable artifacts, not text documents or editor previews.
       if (/\.(?:zip|7z|rar|tar|tgz|gz|bz2|xz)$/i.test(filePath)) {
@@ -2776,11 +3056,13 @@ ${CHILD_REPORT_GUIDANCE}`;
       agentSettingsScope: "chat",
       agentSettingsSet: "Chat",
       ...(role === "main" ? { agentModels: {
+        direct: directProfileModel(source),
         ...semanticProfileModels(source),
         ...(source.work ? { work: { ...source.work } } : {}),
         ...(source.workLight || source.work ? { workLight: { ...(source.work ?? {}), ...(source.workLight ?? {}) } } : {}),
         ...(source.verification ? { verification: { ...source.verification } } : {}),
         ...restrictedProfileModels(source),
+        ...(source.designer ? { designer: { ...source.designer } } : {}),
         // The chat keeps the set's effective Resolver: its explicit row, or the provider default.
         ...(effectiveResolver(source).setting ? { resolver: { ...effectiveResolver(source).setting } } : {})
       } } : {})
@@ -2791,6 +3073,7 @@ ${CHILD_REPORT_GUIDANCE}`;
     if ((state.role ?? "main") !== "main") return { [state.role!]: { model: state.model, reasoningEffort: state.reasoning } };
     return {
       main: { model: state.model, reasoningEffort: state.reasoning, fast: state.fastMode === true },
+      direct: { ...state.agentModels?.direct },
       router: { ...state.agentModels?.router },
       editor: { ...state.agentModels?.editor },
       work: { ...state.agentModels?.work },
@@ -2798,6 +3081,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       verification: { ...state.agentModels?.verification },
       explore: { ...state.agentModels?.explore },
       scribe: { ...state.agentModels?.scribe },
+      designer: { ...state.agentModels?.designer },
       resolver: { ...state.agentModels?.resolver },
       ...(state.agentFastModes ? {fastByRoleModel: state.agentFastModes} : {})
     };
@@ -2813,21 +3097,89 @@ ${CHILD_REPORT_GUIDANCE}`;
       fastMode: (own.model ? settings.fastByRoleModel?.[role]?.[own.model] : undefined) ?? own.fast ?? false,
       agentFastModes: JSON.parse(JSON.stringify(settings.fastByRoleModel ?? {})),
       ...(role === "main" ? {agentModels: {
+        direct: directProfileModel(settings),
         ...semanticProfileModels(settings),
         ...(settings.work ? {work: {...settings.work}} : {}),
         ...(settings.workLight || settings.work ? {workLight: {...(settings.work ?? {}), ...(settings.workLight ?? {})}} : {}),
         ...(settings.verification ? {verification: {...settings.verification}} : {}),
-        ...restrictedProfileModels(settings)
+        ...restrictedProfileModels(settings),
+        ...(settings.designer ? {designer: {...settings.designer}} : {})
       }} : {}),
       agentSettingsScope: scope,
       agentSettingsSet: name
     };
   }
 
-  private docsAudit(): { readonly interval?: DocsAuditInterval; readonly lastRunAt?: number } {
-    const value = this.context.workspaceState?.get<{ interval?: string; lastRunAt?: number }>(DOCS_AUDIT_KEY);
-    const interval = value?.interval && Object.hasOwn(DOCS_AUDIT_INTERVALS, value.interval) ? value.interval as DocsAuditInterval : undefined;
-    return { ...(interval ? { interval } : {}), ...(typeof value?.lastRunAt === "number" ? { lastRunAt: value.lastRunAt } : {}) };
+  private docsAudit(): DocsAuditSchedule & { readonly lastRunAt?: number } {
+    const value = this.context.workspaceState?.get<DocsAuditSchedule & { lastRunAt?: number }>(DOCS_AUDIT_KEY);
+    return { ...(parseDocsAuditSchedule(value) ?? { interval: "off" }), ...(typeof value?.lastRunAt === "number" ? { lastRunAt: value.lastRunAt } : {}) };
+  }
+
+  private writeDocsAudit(write: () => Thenable<void> | undefined | Promise<void>): Promise<void> {
+    const pending = this.docsAuditWrite.then(write);
+    this.docsAuditWrite = pending.catch(() => undefined);
+    return pending;
+  }
+
+  /** Scheduler metadata only: the run and its report remain owned by the runtime. */
+  private async recordDocsAudit(managed: ManagedPanel, messageId?: string): Promise<boolean> {
+    const root = managed.state.projectRoot, agentId = managed.state.agentId;
+    if (!root || !agentId || !messageId) return false;
+    const recorded = this.context.workspaceState?.get<Record<string, readonly DocsAuditRecord[]>>(DOCS_AUDIT_RECORDS_KEY)?.[root];
+    if (recorded?.some(record => record.messageId === messageId)) return true;
+    if (this.docsAuditOfferedTo !== managed.state.panelId) return false;
+    let accepted = false;
+    await this.writeDocsAudit(async () => {
+      if (!docsAuditDue(this.docsAudit(), Date.now())) return;
+      const records = this.context.workspaceState?.get<Record<string, readonly DocsAuditRecord[]>>(DOCS_AUDIT_RECORDS_KEY) ?? {};
+      const existing = records[root] ?? [];
+      if (existing.some(record => record.messageId === messageId)) { accepted = true; return; }
+      const requestedAt = Date.now();
+      await this.context.workspaceState?.update(DOCS_AUDIT_RECORDS_KEY, { ...records, [root]: [...existing, { messageId, requestedAt, agentId }] });
+      await this.context.workspaceState?.update(DOCS_AUDIT_KEY, { ...this.docsAudit(), lastRunAt: requestedAt });
+      this.docsAuditOfferedTo = undefined;
+      accepted = true;
+    });
+    this.controlCenters?.documentsChanged(root);
+    return accepted;
+  }
+
+  private async failDocsAudit(root: string, messageId: string): Promise<void> {
+    await this.writeDocsAudit(async () => {
+      const records = this.context.workspaceState?.get<Record<string, readonly DocsAuditRecord[]>>(DOCS_AUDIT_RECORDS_KEY) ?? {};
+      if (!records[root]?.some(record => record.messageId === messageId)) return;
+      await this.context.workspaceState?.update(DOCS_AUDIT_RECORDS_KEY, { ...records, [root]: records[root]!.map(record => record.messageId === messageId ? { ...record, submissionFailed: true } : record) });
+    });
+    this.controlCenters?.documentsChanged(root);
+  }
+
+  /** Resolve message references through the runtime, including routed sessions, without copying result text. */
+  private async docsAuditRecords(root: string): Promise<readonly DocsAuditRecord[]> {
+    await this.docsAuditWrite;
+    const records = this.context.workspaceState?.get<Record<string, readonly DocsAuditRecord[]>>(DOCS_AUDIT_RECORDS_KEY)?.[root] ?? [];
+    if (!records.length) return [];
+    const client = await this.controlCenterClient(root).catch(() => undefined);
+    if (!client) return records.map(record => ({ ...record, status: !record.runId && record.submissionFailed ? "failed" : "unavailable" }));
+    const resolved = new Map<string, { agentId: string; runId: string }>();
+    const failed = new Set<string>();
+    for (const agentId of new Set(records.filter(record => !record.runId).map(record => record.agentId))) {
+      try {
+        if (!client.messageAcceptances) throw new Error("Message references are unavailable in this runtime");
+        const found = await client.messageAcceptances(records.filter(record => !record.runId && record.agentId === agentId).map(record => record.messageId), agentId);
+        for (const [id, run] of Object.entries(found)) resolved.set(id, { agentId: run.agentId, runId: run.runId });
+      } catch { failed.add(agentId); }
+    }
+    // Cache only durable acceptance identities. Never cache status or report text as another source of truth.
+    if (resolved.size) await this.writeDocsAudit(async () => {
+      const saved = this.context.workspaceState?.get<Record<string, readonly DocsAuditRecord[]>>(DOCS_AUDIT_RECORDS_KEY) ?? {};
+      await this.context.workspaceState?.update(DOCS_AUDIT_RECORDS_KEY, { ...saved, [root]: (saved[root] ?? []).map(record => ({ ...record, ...resolved.get(record.messageId) })) });
+    });
+    return Promise.all(records.map(async record => {
+      const accepted = { ...record, ...resolved.get(record.messageId) };
+      const status = accepted.runId ? await client.status(accepted.agentId, accepted.runId).then(run => run.status, () => "unavailable")
+        : record.submissionFailed ? "failed" : failed.has(record.agentId) ? "unavailable" : "pending";
+      return { ...accepted, status };
+    }));
   }
 
   /** Offer a due periodic check to one open Main chat; the webview sends it when the chat is idle. */
@@ -2835,8 +3187,10 @@ ${CHILD_REPORT_GUIDANCE}`;
     const now = Date.now();
     if (!docsAuditDue(this.docsAudit(), now) || now - this.docsAuditOfferedAt < DOCS_AUDIT_CHECK_MS) return;
     const panels = [...this.panels.values()].filter(panel => !panel.disposed && (panel.state.role ?? "main") === "main" && panel.state.agentId);
-    const target = panels.find(panel => panel.state.panelId === this.activePanelId) ?? panels[0];
+    const target = panels.find(panel => panel.state.panelId === this.docsAuditOfferedTo)
+      ?? panels.find(panel => panel.state.panelId === this.activePanelId) ?? panels[0];
     if (!target) return;
+    this.docsAuditOfferedTo = target.state.panelId;
     this.docsAuditOfferedAt = now;
     await this.post(target.panel, { type: "docsAudit.due" });
   }
@@ -2925,6 +3279,8 @@ ${CHILD_REPORT_GUIDANCE}`;
       }
       managed.controller?.dispose();
       managed.startedMessages = [];
+      managed.semanticSessions?.dispose();
+      managed.semanticSessions = undefined;
       managed.controller = undefined;
       managed.runtimeClient = connection.client;
       managed.executionMode = undefined;
@@ -3079,6 +3435,7 @@ ${CHILD_REPORT_GUIDANCE}`;
         },
         onStatusObserved: (status) => {
           controllerLog.info("run.status", { panelId: managed.state.panelId, agentId: managed.state.agentId, runId: managed.controller?.runId, status });
+          if (managed.state.projectRoot && ["completed", "failed", "cancelled", "needs-human-decision"].includes(status)) this.controlCenters?.documentsChanged(managed.state.projectRoot);
           if ((status === "completed" || status === "failed") && managed.controller?.runId) this.notifyRun(managed, status, managed.controller.runId);
           if (status === "completed" || status === "failed") {
             managed.botContext = status;
@@ -3105,7 +3462,15 @@ ${CHILD_REPORT_GUIDANCE}`;
           const tap = (record: Record<string, unknown>) => this.debugTap?.inference(panelId, { call, role, messageId: execution.messageId, ...record });
           tap({ phase: "started", model: settings.model, reasoningEffort: settings.reasoningEffort, fast: settings.fast, prompt, schema });
           try {
-            const value = await inferChatSemanticsObserved(prompt, schema, settings, signal, attempt => tap({ phase: "attempt", ...attempt }));
+            const sessions = managed.semanticSessions ??= new ChatSemanticSessions(event => {
+              this.debugTap?.inference(panelId, { kind: "session", ...event });
+              if (managed.disposed || managed.semanticSessions !== sessions) return;
+              const active = managed.semanticActiveRoles ??= new Set<string>();
+              if (event.phase === "started") active.add(event.role);
+              if (["completed", "failed"].includes(event.phase)) active.delete(event.role);
+              this.refreshTabLoading(managed);
+            });
+            const value = await sessions.run(role, prompt, schema, settings, signal, attempt => tap({ phase: "attempt", ...attempt }));
             tap({ phase: "completed", durationMs: Date.now() - started, value });
             return value;
           } catch (error) {
@@ -3323,6 +3688,8 @@ ${CHILD_REPORT_GUIDANCE}`;
       if (!current()) return;
       const reset = await controller.resetConversation();
       if (!current()) return;
+      managed.semanticSessions?.dispose();
+      managed.semanticSessions = undefined;
       conversationId = reset.conversationId;
       managed.state = {
         ...managed.state,
@@ -3565,6 +3932,11 @@ ${CHILD_REPORT_GUIDANCE}`;
       : undefined;
     if (switched) execution = { ...execution, ...(switched.model ? { model: switched.model, reasoningEffort: switched.reasoningEffort as typeof execution.reasoningEffort,
       fast: switched.fast === true } : {}), agentModels: switched.agentModels as typeof execution.agentModels };
+    // Main messages carry the chat's proposal numbers: selected and typed references with their original text.
+    const proposalContext = (managed.state.role ?? "main") === "main"
+      ? proposalReferenceContext(text, execution.proposalReferences ?? [], managed.state.agentId
+        ? await (this.topicReferenceStore ??= new TopicReferenceStore(this.context.workspaceState)).read(managed.state.agentId) : EMPTY_TOPIC_REGISTRY)
+      : undefined;
     void managed.controller.send(text, preparedAttachments, {
       messageId: id, receivedAt: this.chatOutbox(managed)?.get(id)?.receivedAt ?? new Date().toISOString(),
       ...((managed.state.role ?? "main") === "main" && (!managed.state.agentId || executionModeExplicit) ? { executionMode } : {}),
@@ -3579,6 +3951,8 @@ ${CHILD_REPORT_GUIDANCE}`;
       goalMode,
       goalObjective,
       ...(execution.conversationTarget ? { conversationTarget: execution.conversationTarget } : {}),
+      ...(execution.proposalReferences?.length ? { proposalReferences: execution.proposalReferences } : {}),
+      ...(proposalContext ? { proposalContext } : {}),
       ...((managed.state.role ?? "main") !== "main" ? { actor: "human" as const } : {}),
       ...(managed.state.verifiedWorkRunId ? { verifiedWorkRunId: managed.state.verifiedWorkRunId } : {})
     }, (submission) => {
@@ -3601,6 +3975,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       if (!started) {
         managed.pendingMessageIds?.delete(id);
         void (async () => {
+          if (execution.docsAudit && managed.state.projectRoot) await this.failDocsAudit(managed.state.projectRoot, id);
           const outbox = this.chatOutbox(managed);
           // Record why dispatch stopped so a later reload asks for an explicit retry instead of resending.
           await outbox?.fail(id, failure ?? dispatchFailure(new Error("The host did not dispatch this input")));
@@ -3628,8 +4003,9 @@ ${CHILD_REPORT_GUIDANCE}`;
     return this.providers.updateProviderPluginsNow(version);
   }
 
-  public refreshBots(): Promise<void> {
-    return this.bots.refreshBots();
+  public async refreshBots(): Promise<void> {
+    await this.bots.refreshBots();
+    await this.desktopBot.refresh();
   }
 
   /** One runtime process per project; its feed fans out to every bound chat and to the control center. */

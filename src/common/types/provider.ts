@@ -21,3 +21,21 @@ export interface ProviderAuthStatus {
 /** What the providers tab can install: a provider CLI or the Python the plugin runtime runs on. */
 export type SetupTarget = ProviderId | "python";
 export const SETUP_TARGETS: readonly SetupTarget[] = ["codex", "claude", "antigravity", "python"];
+
+/** Software and Python libraries the Agent Factory plugin runtime uses on this host. */
+export type FactoryDependencyId = "python" | "git" | "node" | "npm" | "pyyaml";
+export const FACTORY_SOFTWARE_IDS = ["python", "git", "node", "npm"] as const;
+export type FactorySoftwareId = typeof FACTORY_SOFTWARE_IDS[number];
+export type FactorySoftwarePaths = Partial<Readonly<Record<FactorySoftwareId, string>>>;
+
+export interface FactoryDependencyStatus {
+  readonly id: FactoryDependencyId;
+  readonly kind: "software" | "library";
+  /** Required dependencies stop runtime features when absent; optional ones only limit a few tools. */
+  readonly required: boolean;
+  /** The version the dependency reports; absent when it is not installed or does not answer. */
+  readonly version?: string;
+  readonly configuredPath?: string;
+  /** Absolute executable found on the runtime PATH after a successful version probe; never a saved override. */
+  readonly detectedPath?: string;
+}

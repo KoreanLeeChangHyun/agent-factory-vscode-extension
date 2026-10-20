@@ -60,6 +60,38 @@ test("installed plugins omitted from available use the refreshed official catalo
   assert.ok(!mismatch.calls.includes("plugin update agent-factory@agent-factory"));
 });
 
+test("the full available catalog gets a larger output limit than the other plugin queries", async () => {
+  const limits = {};
+  const { runner } = fakeClaude({ installed: "1.0.16", marketplaces: [{ name: "agent-factory", repo: "KoreanLeeChangHyun/agent-factory-claude-plugin" }] });
+  await ensureAgentFactoryClaudePlugin("1.0.17", async (executable, args, options) => {
+    limits[args.join(" ")] = options.maxBuffer;
+    return runner(executable, args, options);
+  });
+  // Claude Code 2.1.296 printed 2,331,303 bytes for --available, beyond the former 1 MiB limit.
+  assert.ok(limits["plugin list --available --json"] >= 64 * 1024 * 1024);
+  assert.equal(limits["plugin list --json"], 1024 * 1024);
+  assert.equal(limits["plugin marketplace list --json"], 1024 * 1024);
+});
+
+test("a multi-megabyte available catalog is read whole through the real process runner", async (t) => {
+  const { runProcess } = await importTypeScript("src/infrastructure/agent-factory/plugin/plugin-dependency.ts");
+  const root = await mkdtemp(join(tmpdir(), "af-claude-large-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // About 3 MB of unrelated plugins with the Agent Factory entry last, as in the real catalog order.
+  const available = Array.from({ length: 6000 }, (_, index) => ({ pluginId: `plugin-${index}@other`, description: "x".repeat(480) }));
+  available.push({ pluginId: "agent-factory@agent-factory", version: "1.0.17" });
+  const output = join(root, "available.json");
+  await writeFile(output, JSON.stringify({ installed: [], available }));
+  const { runner } = fakeClaude({ installed: "1.0.16", marketplaces: [{ name: "agent-factory", repo: "KoreanLeeChangHyun/agent-factory-claude-plugin" }] });
+  const calls = [];
+  await ensureAgentFactoryClaudePlugin("1.0.17", async (executable, args, options) => {
+    calls.push(args.join(" "));
+    if (args.join(" ") !== "plugin list --available --json") return runner(executable, args, options);
+    return runProcess(process.execPath, ["-e", "process.stdout.write(require('fs').readFileSync(process.argv[1]))", output], options);
+  });
+  assert.ok(calls.includes("plugin update agent-factory@agent-factory"));
+});
+
 test("a foreign marketplace name and a missing version fail without changes", async () => {
   const foreign = fakeClaude({ marketplaces: [{ name: "agent-factory", repo: "someone/else" }] });
   await assert.rejects(ensureAgentFactoryClaudePlugin("1.0.17", foreign.runner), /different source/);

@@ -36,7 +36,7 @@ test('host initialization behavior clears a stale Webview boundary before applyi
   );
   const resetHelper = script.slice(
     script.indexOf('  function resetConversationState()'),
-    script.indexOf('  function renderSubmissionMenu(')
+    script.indexOf('  function renderSettingMenu(')
   );
   const state = {
     conversationId: 'conversation-old', timeline: [{ type: 'assistant', text: 'old' }],
@@ -75,7 +75,7 @@ test('host initialization behavior clears a stale Webview boundary before applyi
 
 test('matching conversation boundary retains history and accepts current usage', () => {
   const handler = script.slice(script.indexOf('      case "host.initialize":'), script.indexOf('      case "syntax.theme":'));
-  const resetHelper = script.slice(script.indexOf('  function resetConversationState()'), script.indexOf('  function renderSubmissionMenu('));
+  const resetHelper = script.slice(script.indexOf('  function resetConversationState()'), script.indexOf('  function renderSettingMenu('));
   const state = { conversationId: 'conversation-current', timeline: [{ type: 'assistant', text: 'current' }], pendingRequests: [], startedMessageIds: [], workUnits: {}, childAgents: [] };
   const message = { type: 'host.initialize', panelId: 'panel', title: 'Main', role: 'main', projectName: 'project', runtimeAvailable: true, conversationId: 'conversation-current', resetConversation: false, capabilities: { send: {} }, running: false, fastMode: false, queueCount: 0, contextUsedTokens: 25, contextWindowTokens: 100, weeklyUsedPercent: 10, statusItems: [] };
   const context = {
@@ -94,7 +94,7 @@ test('clear boundary retains a racing optimistic request for chat.started promot
   );
   const resetHelper = script.slice(
     script.indexOf('  function resetConversationState()'),
-    script.indexOf('  function renderSubmissionMenu(')
+    script.indexOf('  function renderSettingMenu(')
   );
   const pending = { id: 'racing-message', text: 'new request', attachments: [{ name: 'input.png', previewUri: 'safe-preview' }] };
   const state = {

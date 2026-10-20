@@ -3,10 +3,46 @@ import { mkdtemp, mkdir, rm, symlink, utimes, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { importTypeScript } from "../support/import-typescript.mjs";
+import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
+import { importTypeScript, createTypeScriptBuilder } from "../support/import-typescript.mjs";
 
 const { DocumentLibrary, frontMatter } = await importTypeScript("src/infrastructure/vscode/windows/document-library.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
+
+test("the document tab lists audit records and reads reports from their exact runtime identity", async () => {
+  const require = createRequire(import.meta.url), module = { exports: {} };
+  const bundle = await createTypeScriptBuilder({ format: "cjs", external: ["vscode"] })("src/infrastructure/vscode/windows/control-center-window.ts");
+  runInNewContext(bundle, { module, exports: module.exports, require: name => name === "vscode" ? {} : require(name), console, process, Buffer, setTimeout, clearTimeout });
+  const record = { messageId: "message-a", requestedAt: 1000, agentId: "main-a-c2", runId: "run-a", status: "completed" };
+  const calls = [], replies = [];
+  const team = { docsAudits: async root => root === "/project" ? [record] : [], runResult: async (...args) => { calls.push(args); return "## Findings\n\nOriginal report content."; } };
+  const library = { list: async () => [], read: async () => { throw new Error("Virtual records must not read the project filesystem"); } };
+  const windows = new module.exports.ControlCenterWindows({}, async () => [], async () => {}, undefined, undefined, undefined, undefined, team, undefined, undefined, undefined, { library });
+  const center = { closed: false, panel: { webview: { postMessage: async reply => replies.push(reply) } } };
+  await windows.document("/project", center, { type: "docs.list.request", requestId: 1 });
+  const group = replies.at(-1).groups[0];
+  assert.equal(group.id, "docs-audit"); assert.equal(group.entries[0].record, true);
+  assert.match(group.entries[0].title, /Completed/);
+  const path = group.entries[0].path;
+  await windows.document("/project", center, { type: "docs.read.request", requestId: 2, source: "project", path });
+  assert.match(replies.at(-1).text, /## Findings\n\nOriginal report content\./);
+  assert.deepEqual(calls, [["/project", "main-a-c2", "run-a"]]);
+  for (const [root, target] of [["/other-project", path], ["/project", "@docs-audit/not-recorded.md"], ["/project", "@docs-audit/../secret.md"]]) {
+    await windows.document(root, center, { type: "docs.read.request", requestId: 3, source: "project", path: target });
+    assert.match(replies.at(-1).error, /record unavailable/);
+  }
+  assert.equal(calls.length, 1, "unrecorded identities cannot read runtime reports");
+  delete record.runId; record.status = "pending";
+  await windows.document("/project", center, { type: "docs.read.request", requestId: 4, source: "project", path });
+  assert.match(replies.at(-1).text, /Awaiting acceptance[\s\S]*No report/);
+  assert.equal(calls.length, 1);
+  record.runId = "run-a"; record.status = "completed";
+  await windows.document("/project", center, { type: "docs.list.request", requestId: 5, language: "ko" });
+  assert.equal(replies.at(-1).groups[0].entries[0].title, "완료");
+  await windows.document("/project", center, { type: "docs.read.request", requestId: 6, source: "project", path, language: "ko" });
+  assert.match(replies.at(-1).text, /문서 점검 기록[\s\S]*완료[\s\S]*Original report content\./, "UI labels follow the selected language; the report source stays unchanged");
+});
 
 async function tree(root, files) {
   for (const [path, text] of Object.entries(files)) {
@@ -71,6 +107,43 @@ test("the document library splits global skills from every project document and 
   await assert.rejects(library.diagram(project, "project", "docs/skills/design-a/SKILL.md"), /Archify/);
   await assert.rejects(new DocumentLibrary(async () => undefined, () => []).read(project, "plugin", "skills/agent/SKILL.md"), /plugin location/);
   assert.deepEqual((await new DocumentLibrary(async () => undefined, () => []).list(project)).filter(group => group.scope === "global"), [], "no global group without a located plugin or skills");
+});
+
+test("every artifact format is listed and resolves for its editor without reading binaries as document text", async t => {
+  const root = await mkdtemp(join(tmpdir(), "af-artifacts-")); t.after(() => rm(root, { recursive: true, force: true }));
+  const files = {
+    "docs/artifact/output/report.md": "# 보고\n",
+    "docs/artifact/media/image.png": Buffer.from([137, 80, 78, 71, 0, 255]),
+    "docs/artifact/interactive/page.html": "<h1>Preview</h1>",
+    "docs/artifact/evidence/check.zip": Buffer.from([80, 75, 0, 255]),
+    "docs/artifact/data/values.csv": "name,value\na,1",
+    "docs/artifact/diagram/flow.archify.json": "{}",
+    "docs/artifact/software/SKILL.md": "# Artifact documentation\n",
+    "docs/artifact/software/program.bin": Buffer.alloc(1024 * 1024, 255),
+    "docs/artifact/software/dist/app.js": "console.log('artifact');",
+    "docs/artifact/other/LICENSE": "License",
+    "docs/artifact/release/package.vsix": Buffer.from([80, 75]),
+    "docs/artifact/media/picture.svg": "<svg/>",
+    "docs/artifact/output/notes.markdown": "# Notes\n"
+  };
+  await tree(root, {...files, "secret.bin": "outside artifacts", "docs/unlisted.html": "not an artifact"});
+  await symlink(join(root, "secret.bin"), join(root, "docs/artifact/other/escape.bin"));
+  const library = new DocumentLibrary(async () => undefined, () => []);
+  const entries = (await library.list(root)).find(group => group.id === "docs/artifact").entries;
+  assert.deepEqual(entries.map(entry => entry.path), Object.keys(files).sort((a, b) => a.localeCompare(b)));
+  assert.equal(entries.find(entry => entry.path.endsWith("report.md")).title, "보고");
+  assert.equal(entries.find(entry => entry.path.endsWith("program.bin")).title, "program.bin");
+  assert.ok(entries.every(entry => entry.files.length === 0), "An artifact SKILL.md never hides neighboring artifacts inside a package");
+  assert.equal(await library.diagram(root, "project", "docs/artifact/diagram/flow.archify.json"), "{}");
+  await writeFile(join(root, "docs/artifact/diagram/flow.archify.json"), '{"diagram_type":"sequence"}');
+  assert.equal(await library.diagram(root, "project", "docs/artifact/diagram/flow.archify.json"), '{"diagram_type":"sequence"}', "Document previews re-read the shared original after save");
+  for (const path of Object.keys(files)) assert.equal(await library.resolve(root, "project", path), join(root, path));
+  await assert.rejects(library.read(root, "project", "docs/artifact/media/image.png"), /Unsupported document text/);
+  for (const path of ["secret.bin", "docs/artifact/../../secret.bin", "docs/artifact/other/escape.bin", "docs/unlisted.html"]) {
+    await assert.rejects(library.resolve(root, "project", path), undefined, path);
+  }
+  await mkdir(join(root, "docs/artifact/other/directory.png"));
+  await assert.rejects(library.resolve(root, "project", "docs/artifact/other/directory.png"), /Unsupported document file/);
 });
 
 test("front matter yields only name, title, description and the body", () => {

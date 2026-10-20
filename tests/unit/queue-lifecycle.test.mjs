@@ -693,7 +693,8 @@ test('batch includes all prepared images and preserves attachment-only message b
   const image = name => ({ id: name, name, kind: 'image', uri: `file:///tmp/${name}`, mediaType: 'image/png' });
   const options = { model: 'first-model', reasoningEffort: 'high', fast: true, goalMode: true, goalObjective: 'shared' };
   const first = controller.send('', [image('one.png')], options);
-  const second = controller.send('second text', [image('two.png'), { id: 'file', kind: 'file', name: 'notes.md', uri: 'file:///tmp/notes.md' }], { ...options, model: 'later-model' });
+  // Same captured settings, so both inputs share one dispatch (a different model runs apart, tested above).
+  const second = controller.send('second text', [image('two.png'), { id: 'file', kind: 'file', name: 'notes.md', uri: 'file:///tmp/notes.md' }], { ...options });
   terminal.resolve(); await Promise.all([active, first, second]);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1].images.map(image => image.path), ['/tmp/one.png', '/tmp/two.png']);
@@ -992,6 +993,33 @@ test('delegated role settings stay separate across queued dispatches and reach M
   assert.match(calls[1].text, /--work-reasoning-effort/);
 });
 
+
+// Each sent message keeps the model, effort and Fast captured when it was sent: queued inputs of the same action with
+// different settings run separately, while inputs with identical settings still merge (Human request 2026-10-19).
+test('queued inputs keep their captured model, effort and Fast; identical settings still merge', async () => {
+  const calls = [], terminal = deferred();
+  const controller = new ChatSessionController(runtime({
+    async send(agentId, text, options) { calls.push({ text, options }); return { agentId, runId: String(calls.length) }; },
+    async status(_agentId, runId) { if (runId === '1') await terminal.promise; return { status: 'completed' }; }
+  }), events(), 'main-existing', { pollIntervalMs: 0 });
+  const active = controller.send('active', [], {});
+  await tick();
+  const a = { taskMode: 'direct', model: 'gpt-6-astra', reasoningEffort: 'medium', fast: false };
+  const b = { taskMode: 'direct', model: 'gpt-6.1-sol', reasoningEffort: 'high', fast: true };
+  const sent = [controller.send('A one', [], { ...a }), controller.send('A two', [], { ...a }), controller.send('B', [], { ...b }),
+    controller.send('B fast off', [], { ...b, fast: false }), controller.send('B effort', [], { ...b, fast: false, reasoningEffort: 'low' })];
+  terminal.resolve();
+  await Promise.all([active, ...sent]);
+  assert.equal(calls.length, 5, 'A one and A two merge; each different setting runs apart');
+  assert.match(calls[1].text, /A one/);
+  assert.match(calls[1].text, /A two/);
+  const settings = call => [call.options.model, call.options.reasoningEffort, call.options.fast];
+  assert.deepEqual(settings(calls[1]), ['gpt-6-astra', 'medium', false]);
+  assert.deepEqual(settings(calls[2]), ['gpt-6.1-sol', 'high', true], 'B keeps its own model, effort and Fast');
+  assert.doesNotMatch(calls[2].text, /A one|A two/);
+  assert.deepEqual(settings(calls[3]), ['gpt-6.1-sol', 'high', false]);
+  assert.deepEqual(settings(calls[4]), ['gpt-6.1-sol', 'low', false]);
+});
 
 test('queued one-shot goals stay separate from ordinary sends and different goals', async () => {
   const terminal = deferred(), calls = [];

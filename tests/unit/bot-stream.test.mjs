@@ -65,6 +65,67 @@ test('premature process exit rejects instead of saving a partial reply', async (
   await assert.rejects(streamBotTurn('codex', '', {}, '', '/tmp', new AbortController().signal, () => {}), /before completion/);
 });
 
+test('retained Codex role sessions resume the same identity and compact only on an explicit maintenance call', async () => {
+  const requests = [];
+  const { streamBotTurn } = load(() => {
+    const child = new EventEmitter(); child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.kill = () => {};
+    const emit = event => child.stdout.write(JSON.stringify(event) + '\n');
+    child.stdin.on('data', buffer => {
+      const request = JSON.parse(buffer.toString()); requests.push(request);
+      queueMicrotask(() => {
+        if (request.id === 1) emit({ id: 1, result: {} });
+        if (request.id === 2) emit({ id: 2, result: { thread: { id: 'role-native' } } });
+        if (request.method === 'turn/start') {
+          emit({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { last: { totalTokens: 80 }, modelContextWindow: 100 } } });
+          emit(completed('answer', '{"reply":"ok"}', 'final_answer'));
+          emit({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
+        }
+        if (request.method === 'thread/compact/start') {
+          emit({ method: 'turn/started', params: {} });
+          emit({ method: 'item/completed', params: { item: { type: 'contextCompaction' } } });
+          emit({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
+        }
+      });
+    });
+    return child;
+  });
+  const session = {}, signal = new AbortController().signal;
+  await streamBotTurn('codex', 'one', {}, 'gpt-test', '/tmp', signal, () => {}, { session, isolated: true });
+  assert.equal(session.id, 'role-native');
+  assert.equal(session.context.usedTokens, 80);
+  assert.equal(requests.find(item => item.method === 'thread/start').params.ephemeral, false);
+  await streamBotTurn('codex', 'two', {}, 'gpt-test', '/tmp', signal, () => {}, { session, isolated: true });
+  assert.equal(requests.filter(item => item.method === 'thread/resume').length, 1);
+  await streamBotTurn('codex', '/compact', {}, 'gpt-test', '/tmp', signal, () => {}, { session, compact: true, isolated: true });
+  assert.equal(requests.filter(item => item.method === 'thread/compact/start').length, 1);
+  assert.equal(requests.filter(item => item.method === 'turn/start').length, 2);
+});
+
+test('retained Claude role sessions use session-id/resume, preserve isolation and report actual context occupancy', async () => {
+  const invocations = [];
+  const { streamBotTurn } = load((command, args) => {
+    const child = new EventEmitter(); child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.kill = () => {};
+    invocations.push(args);
+    child.stdin.on('data', buffer => queueMicrotask(() => {
+      const compact = buffer.toString() === '/compact';
+      child.stdout.write(JSON.stringify({ type: 'result', session_id: 'claude-role',
+        ...(compact ? { result: 'Compacted' } : { structured_output: { reply: 'ok' } }),
+        usage: { input_tokens: 20, cache_read_input_tokens: 50, output_tokens: 10 }, modelUsage: { model: { contextWindow: 100 } } }) + '\n');
+    }));
+    return child;
+  });
+  const session = {}, signal = new AbortController().signal;
+  await streamBotTurn('claude', 'one', {}, 'claude-test', '/tmp', signal, () => {}, { session, isolated: true });
+  await streamBotTurn('claude', '/compact', {}, 'claude-test', '/tmp', signal, () => {}, { session, compact: true, isolated: true });
+  assert.ok(invocations[0].includes('--session-id'));
+  assert.equal(invocations[0].includes('--no-session-persistence'), false);
+  assert.ok(invocations[1].includes('--resume'));
+  assert.ok(invocations[1].includes('claude-role'));
+  assert.equal(invocations[1].includes('--json-schema'), false);
+  assert.equal(session.context.usedTokens, 80);
+  assert.ok(invocations.every(args => args.includes('--strict-mcp-config') && args[args.indexOf('--tools') + 1] === ''));
+});
+
 for (const fast of [false, true]) test('semantic inference keeps selected model, effort and advertised Fast tier without tool authority: ' + fast, async () => {
   const requests = [];
   let invocation;

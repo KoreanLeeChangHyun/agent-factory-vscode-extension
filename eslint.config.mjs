@@ -7,7 +7,7 @@ const unusedVars = ["error", { ignoreRestSiblings: true, argsIgnorePattern: "^_"
 
 export default [
   {
-    ignores: ["dist/**", "node_modules/**", "releases/**", "static/vendor/**", "out/**", ".vscode-test/**"]
+    ignores: ["dist/**", "node_modules/**", "desktop-bot/node_modules/**", "releases/**", "static/vendor/**", "out/**", ".vscode-test/**"]
   },
   {
     // The two existing no-control-regex directives stay valid while that rule is outside the baseline.
@@ -62,6 +62,15 @@ export default [
     // Playwright callbacks in these files run inside the webview page.
     files: ["tests/browser/**/*.cjs"],
     languageOptions: { globals: globals.browser }
+  },
+  {
+    // Desktop bot app: Electron main/preload run in Node, the bot page runs sandboxed in the browser.
+    files: ["desktop-bot/**/*.js"],
+    languageOptions: { sourceType: "commonjs", globals: globals.node }
+  },
+  {
+    files: ["desktop-bot/renderer.js"],
+    languageOptions: { sourceType: "script", globals: { ...globals.browser, desktopBot: "readonly" } }
   },
   {
     // The test installs globalThis.wslMock for its bundled vscode mock.

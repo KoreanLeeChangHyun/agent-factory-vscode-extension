@@ -19,9 +19,13 @@ export function factoryAgentPresets(): {id: string; name: string; settings: Agen
     ["antigravity", "Antigravity", [model("antigravity/claude-opus-5-5-medium", "medium"), model("antigravity/claude-opus-5-5-high", "high"),
       model("antigravity/claude-sonnet-5-5-medium", "medium"), model("gemini-4-argon", "high")]]
   ];
+  // The Designer takes an OpenAI or Google model only, so the Claude set leaves it unset (Human request 2026-10-21,
+  // message c1c85ffb).
+  const designers: Record<string, AgentModelSetting | undefined> = {codex: luna, claude: undefined, antigravity: model("gemini-4-argon", "high")};
   return [...sets.map(([id, name, models]) => ({id: `factory-${id}`, name,
     // Explorer and Scribe start from the Worker (workLight) model of each set. Supplied sets never choose a Resolver.
-    settings: mergeAgentSettings(Object.fromEntries(AGENT_ROLES.filter(role => role !== "resolver" && role !== "router" && role !== "editor").map((role, index) => [role, {...(models[index] ?? models[2])}])))})),
+    settings: mergeAgentSettings({...Object.fromEntries(AGENT_ROLES.filter(role => role !== "resolver" && role !== "router" && role !== "editor" && role !== "direct" && role !== "designer").map((role, index) => [role, {...(models[index] ?? models[2])}])),
+      ...(designers[id] ? {designer: {...designers[id]}} : {})})})),
   // Maestro's stored roles follow the host's providers (refreshMaestroSet); this is its value before the first observation.
   {id: MAESTRO_SET_ID, name: MAESTRO_SET_NAME, settings: mergeAgentSettings(maestroFallbackSettings())}];
 }

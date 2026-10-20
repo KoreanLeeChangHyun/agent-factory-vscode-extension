@@ -31,6 +31,7 @@ export interface ManagedPanel {
   state: ChatPanelState;
   readonly subscriptions: vscode.Disposable[];
   readonly imageAttachments: Map<string, number>;
+  linkAttachments?: Map<string, import("./local-links").LinkAttachment>;
   imageMutation: Promise<void>;
   convertedImages?: Map<string, string>;
   imageConversions?: Map<string, { root: string; name: string; mediaType: string }>;
@@ -41,6 +42,8 @@ export interface ManagedPanel {
   queueReconciliation?: Promise<void>;
   startedMessages?: Extract<HostMessage, { type: "chat.started" }>[];
   controller?: ChatSessionController;
+  semanticSessions?: import("../../codex/semantic-sessions").ChatSemanticSessions;
+  semanticActiveRoles?: Set<string>;
   runtimeClient?: AgentRuntimeClient;
   controllerInitialization?: Promise<void>;
   queueResumeInFlight?: boolean;
@@ -49,6 +52,8 @@ export interface ManagedPanel {
   deployTarget?: { readonly root: string; readonly target: DeployTarget };
   deployPolling?: boolean;
   disposed?: boolean;
+  /** The role the view last reported for the tab icon; unset until the view initializes. */
+  tabRole?: "conductor" | "performer";
   executionModeExplicit?: boolean;
   executionMode?: import("../../agent-factory/runtime/agent-client").ExecutionMode;
   themeRevision?: number;

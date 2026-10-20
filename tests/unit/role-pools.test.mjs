@@ -56,7 +56,8 @@ test("the Resolver is its own role-set row with no fallback and no supplied pres
   assert.deepEqual(parseAgentFastModes({ resolver: { "gpt-6-astra": true } }), { resolver: { "gpt-6-astra": true } });
   const settings = readFileSync(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
   // The set editor lists every role, Conductor-side first, then performers including the Resolver (Human request 2026-10-18).
-  assert.match(settings, /\["conductor", "\w+", \["main", "router", "editor"\]\]/);
+  // The performer (direct) mode row sits beside the Conductor (Human request 2026-10-19).
+  assert.match(settings, /\["conductor", "\w+", \["main", "direct", "router", "editor"\]\]/);
   assert.match(settings, /for \(const role of ROLE_GROUPS\.flatMap/);
   const host = readFileSync(new URL("../../src/infrastructure/vscode/windows/control-center-window.ts", import.meta.url), "utf8");
   assert.match(host, /message\.action === "configure-resolver" \? "resolver"/);
@@ -84,11 +85,18 @@ class Node {
   text() { return [this.textContent, ...this.children.map(c => c.text ? c.text() : c.textContent)].join(" "); }
 }
 
+// Webview modules draw their loading states with the shared static/js/loading-state.js.
+function withLoading(context, runInNewContext) {
+  Object.assign(context.document, { hidden: false, documentElement: { dataset: {} }, addEventListener() {} });
+  runInNewContext(readFileSync(new URL("../../static/js/loading-state.js", import.meta.url), "utf8"), context);
+}
+
 function performerView() {
   return import("node:vm").then(({ runInNewContext }) => {
     const posted = [];
     const context = { globalThis: {}, document: { createElement: tag => new Node(tag), activeElement: null }, crypto: { randomUUID: () => "cmd-" + posted.length }, CSS: { escape: v => v }, Date };
     context.globalThis = context;
+    withLoading(context, runInNewContext);
     runInNewContext(readFileSync(new URL("../../static/js/performers.js", import.meta.url), "utf8"), context);
     const container = new Node("section");
     const view = context.AgentFactoryPerformers({ container, vscode: { postMessage: m => posted.push(JSON.parse(JSON.stringify(m))) }, language: "ko" });
@@ -193,7 +201,7 @@ test("Resolver defaults follow the set's provider and never override an explicit
   assert.match(host, /action: "configure-chat-resolver"/);
   const settings = readFileSync(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
   // Roles are listed under Conductor and Performer headings (Human request 2026-10-18); the Resolver is a performer row.
-  assert.match(settings, /\["performer", "\w+", \["work", "workLight", "explore", "scribe", "verification", "resolver"\]\]/, "the chat menu lists the Resolver row");
+  assert.match(settings, /\["performer", "\w+", \["work", "workLight", "explore", "scribe", "designer", "verification", "resolver"\]\]/, "the chat menu lists the Resolver row");
 });
 
 test("the Domains view groups parallel performers and preserves each task and decision state", async () => {
@@ -202,11 +210,20 @@ test("the Domains view groups parallel performers and preserves each task and de
   context.globalThis = context;
   // The detail renders requests and reports as work-document cards.
   runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
-  runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
+  withLoading(context, runInNewContext); runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
   view.render();
-  assert.match(container.text(), /도메인 상태를 불러오는 중입니다/);
+  // The first paint is the list's skeleton, announced by its label; nothing claims "no domains".
+  const labels = node => [node.attributes?.["aria-label"], ...(node.children || []).flatMap(labels)].filter(Boolean);
+  assert.ok(labels(container).includes("도메인 상태를 불러오는 중입니다."));
+  assert.doesNotMatch(container.text(), /등록된 도메인이 없습니다/);
+  // Domain names arrive first; counts and lines stay skeletons until tasks and performer records arrive.
+  view.preview({ type: "project.tasks.preview", domains: { domains: [{ id: "Alpha", name: "Alpha" }] }, pending: ["tasks", "team"] });
+  assert.match(container.text(), /Alpha/);
+  assert.match(container.text(), /작업과 수행자 기록을 불러오는 중입니다/);
+  assert.ok(labels(container).includes("수행자 기록을 불러오는 중입니다."));
+  assert.doesNotMatch(container.text(), /미고용|등록된 도메인이 없습니다/, "pending records are never shown as unhired or empty");
   const run = (agentId, status, at, taskId = "t1") => ({ agentId, runId: "run-" + agentId, status, updatedAt: at, workflowId: "wf", taskId, sessionId: "s-" + agentId, attempt: 1 });
   const worker = (agentId, domainId, extra = {}) => ({ agentId, role: "work", workProfile: "work", provider: "codex", model: "gpt-6-luna", domain: { domainId, name: domainId }, availability: "idle", currentTasks: [], queuedTasks: [], attention: [], runCount: 3, ...extra });
   const team = { status: "ok", workers: [
@@ -258,7 +275,7 @@ test("domain session lines use concise titles and the selected run's observed ac
   context.globalThis = context;
   // The detail renders requests and reports as work-document cards.
   runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
-  runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
+  withLoading(context, runInNewContext); runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
   const original = "# Goal\n제목: 세션 재사용 검사\n# Scope\n이 요청 원문과 경로 및 세부 지시 전체는 목록 제목에 표시하지 않습니다.";
@@ -332,7 +349,7 @@ test("domain headings fold their lines with a tree chevron; summaries refresh an
   context.globalThis = context;
   // The detail renders requests and reports as work-document cards.
   runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
-  runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
+  withLoading(context, runInNewContext); runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
   const id = 'ui / "한글"';
@@ -371,7 +388,7 @@ test("domain headings count operating lines, prioritize attention and show only 
   context.globalThis = context;
   // The detail renders requests and reports as work-document cards.
   runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
-  runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
+  withLoading(context, runInNewContext); runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
   const worker = (agentId, availability, extra = {}) => ({ agentId, role: "work", workProfile: "workLight", model: "same-model",
@@ -412,7 +429,7 @@ test("domain elapsed time follows exact run timestamps and stops ticking when in
   context.globalThis = context;
   // The detail renders requests and reports as work-document cards.
   runInNewContext(readFileSync(new URL("../../static/js/work-documents.js", import.meta.url), "utf8"), context);
-  runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
+  withLoading(context, runInNewContext); runInNewContext(readFileSync(new URL("../../static/js/domain-center.js", import.meta.url), "utf8"), context);
   const container = new Node("section");
   const view = context.AgentFactoryDomainCenter({ container, vscode: { postMessage() {} }, language: "ko" });
   const worker = { agentId: "one", role: "work", workProfile: "workLight", availability: "busy", domain: { domainId: "ui", name: "UI" },

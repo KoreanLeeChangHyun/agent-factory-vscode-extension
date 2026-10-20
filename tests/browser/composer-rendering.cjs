@@ -213,7 +213,8 @@ async function checkPendingQueueHeader(page) {
 async function checkComposerStatusLine(page) {
   await page.goto(new URL('/?lang=ko', page.url()).href);
   const post = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
-  const capability = { model: true, reasoning: true, fast: true, workIsolation: true, taskModes: ['direct', 'orchestrate', 'work'] };
+  // This is the performer progress line. The conductor surface has separate Router/Output role indicators.
+  const capability = { model: true, reasoning: true, fast: true, workIsolation: true, taskModes: ['direct'] };
   await post({ type: 'host.initialize', panelId: 'status-line', role: 'main', runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, capabilities: { submit: capability, send: capability } });
   const sends = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send'));
   for (const width of [795, 360, 320]) {
@@ -305,7 +306,7 @@ async function checkComposerStatusLine(page) {
     });
     const context = JSON.stringify({ width, geometry });
     assert.equal(await page.locator('#run-status-label').textContent(), '앞 메시지 처리 중', 'The line names why messages wait');
-    assert.equal(await page.locator('#pending-queue-label').textContent(), '남은 메시지 2건', 'The count reads as remaining messages');
+    assert.equal(await page.locator('#pending-queue-label').textContent(), '대기 2건', 'The count reads as waiting messages');
     for (const part of ['label', 'elapsed']) assert.ok(Math.abs(geometry[part].mid - geometry.dot.mid) <= 1, part + ' shares the dot line ' + context);
     // A narrow panel wraps the count below the status text instead of crushing it; it never overlaps the line above.
     assert.ok(Math.abs(geometry.count.mid - geometry.dot.mid) <= 1 || geometry.count.top >= geometry.label.bottom, 'count shares the dot line or wraps below it ' + context);
@@ -327,7 +328,7 @@ async function checkComposerStatusLine(page) {
   const styles = await page.evaluate(() => {
     const read = selector => { const node = document.querySelector(selector); const style = getComputedStyle(node); const r = node.getBoundingClientRect(); return { color: style.color, background: style.backgroundColor, border: style.borderTopColor, width: r.width, height: r.height, pressed: node.getAttribute('aria-pressed') }; };
     return { label: read('#run-status-label'), count: read('#pending-queue-toggle'), composer: read('.composer'),
-      icons: ['#conversation-clear-button', '#question-button', '#submission-button', '#send-button'].map(read),
+      icons: ['#conversation-clear-button', '#question-button', '#send-button'].map(read),
       toggles: ['#orchestrate-mode-button', '#work-isolation-button', '#auto-scroll-button'].map(read) };
   });
   assert.notEqual(styles.composer.border, accent, 'A running composer has no accent border');
@@ -335,7 +336,7 @@ async function checkComposerStatusLine(page) {
   assert.equal(await page.locator('.astra-stars').isVisible(), false, 'The starfield shows only for an Astra Main model');
   assert.equal(await page.locator('#send-button').evaluate(node => node.classList.contains('is-running')), true, 'Empty composer shows stop');
   assert.equal(new Set(styles.icons.map(icon => icon.width + 'x' + icon.height)).size, 1, 'Icon buttons share one size ' + JSON.stringify(styles.icons));
-  assert.equal(new Set(styles.icons.map(icon => icon.background)).size, 1, 'Clear, question, submit and stop share one surface ' + JSON.stringify(styles.icons));
+  assert.equal(new Set(styles.icons.map(icon => icon.background)).size, 1, 'Clear, question and stop share one surface ' + JSON.stringify(styles.icons));
   assert.ok(styles.toggles.some(toggle => toggle.pressed === 'true') && styles.toggles.some(toggle => toggle.pressed === 'false'), 'Fixture covers both toggle states');
   assert.equal(new Set(styles.toggles.map(toggle => toggle.background + '|' + toggle.height)).size, 1, 'On and off chips share one surface ' + JSON.stringify(styles.toggles));
   for (const toggle of styles.toggles) assert.notEqual(toggle.color, accent, 'Toggle chips do not use the accent');
@@ -356,7 +357,7 @@ async function checkComposerStatusLine(page) {
   // A stopped run with queued messages shows a plain dot; it starts on the same edge without the ring allowance.
   await post({ type: 'run.observed', status: 'completed' });
   await post({ type: 'run.state', running: false });
-  assert.equal(await page.locator('#run-status-label').textContent(), '대기열에 접수됨');
+  assert.equal(await page.locator('#run-status-label').textContent(), '대기 중');
   for (const width of [795, 360, 320]) { await page.setViewportSize({ width, height: 700 }); await aligned(2, width); }
   await page.setViewportSize({ width: 795, height: 700 });
   if (process.env.AF_RENDERING_ARTIFACT_DIR) await page.locator('.composer-region').screenshot({ path: require('node:path').join(process.env.AF_RENDERING_ARTIFACT_DIR, 'composer-status-line-795.png') });

@@ -86,7 +86,9 @@ test("the performer status bar is kept apart from the conductor's and never offe
   const catalog = nodes.get('status-catalog');
   assert.equal(catalog.dataset.scope, "performer");
   assert.equal(catalog.children.some(node => node.dataset.itemId === "agents"), false);
-  assert.match(catalog.children[0].textContent, /^Performer status bar · /);
+  // The common settings select names whose status bar is edited (Human request 2026-10-19, message 5a31f38b).
+  assert.equal(catalog.children[0].children[1].value, "performer");
+  assert.match(catalog.children[1].textContent, /^Visible/);
   // Back in conductor mode the conductor list returns and edits go to it.
   context.enterAction = () => "orchestrate";
   assert.deepEqual(clean(run('activeStatusItems()')), ["status", "agents", "queue"]);
@@ -97,6 +99,67 @@ test("the performer status bar is kept apart from the conductor's and never offe
   context.state.role = "work";
   run('setStatusItems(["queue", "task", "model"])');
   assert.deepEqual(sent.at(-1).items, ["model"]);
+});
+
+// Either chat edits both status bars; the picker changes only the edited list, never the chat's role or mode, and the
+// other list is kept (Human request 2026-10-19, message 5a31f38b).
+test("settings edit either role's status bar from any chat and keep the other list and the chat's mode", () => {
+  const { run, sent, context, nodes } = harness();
+  context.state.statusItems = ["status", "agents", "queue"];
+  context.state.performerStatusItems = ["status", "model"];
+  const catalog = () => nodes.get('status-catalog');
+  const picker = () => catalog().children[0].children[1];
+  const row = id => catalog().children.find(node => node.dataset.itemId === id);
+  const choose = value => { picker().value = value; picker().handlers.change(); };
+  run('renderStatusCatalog()');
+  assert.equal(picker().value, "conductor", "opening the settings starts with the shown status bar");
+  assert.deepEqual(clean(picker().children.map(option => [option.value, option.textContent])),
+    [["conductor", "Conductor status bar"], ["performer", "Performer status bar"]]);
+  choose("performer");
+  assert.equal(catalog().dataset.scope, "performer");
+  assert.equal(run('statusScope()'), "conductor", "the chat still shows the conductor status bar");
+  assert.equal(context.enterAction(), "orchestrate", "the chat's mode is unchanged");
+  assert.deepEqual(clean(run('activeStatusItems()')), ["status", "agents", "queue"], "the shown status bar keeps its items");
+  // Another role's list has no live values here: its previews say so instead of showing this chat's values.
+  assert.equal(row("model").dataset.available, "false");
+  assert.equal(row("model").children[2].textContent, run('t("ui.status.preview.other.scope")'));
+  const branch = row("branch").children[0].children[0].children[0];
+  branch.checked = true;
+  branch.handlers.change();
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status", "model", "branch"], scope: "performer" });
+  row("branch").children[1].children[0].handlers.click();
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status", "branch", "model"], scope: "performer" });
+  assert.deepEqual(clean(context.state.statusItems), ["status", "agents", "queue"], "the conductor list is kept");
+  // Restore defaults acts on the edited list (chat.js asks the module's statusScope export).
+  assert.equal(run('editingScope()'), "performer");
+  choose("conductor");
+  assert.equal(catalog().dataset.live, "true");
+  const queue = row("queue").children[0].children[0].children[0];
+  queue.checked = false;
+  queue.handlers.change();
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status", "agents"] });
+  assert.deepEqual(clean(context.state.performerStatusItems), ["status", "branch", "model"], "the performer list is kept");
+  // Closing and reopening starts again from the status bar this chat shows.
+  choose("performer");
+  nodes.get('status-settings').hidden = true;
+  run('renderStatusCatalog()');
+  assert.equal(run('editingScope()'), "conductor");
+  nodes.get('status-settings').hidden = false;
+  run('renderStatusCatalog()');
+  assert.equal(picker().value, "conductor");
+  // A performer chat opens on the performer status bar and can still edit the conductor's, with every item offered.
+  context.state.role = "work";
+  nodes.get('status-settings').hidden = true; run('renderStatusCatalog()');
+  nodes.get('status-settings').hidden = false; run('renderStatusCatalog()');
+  assert.equal(picker().value, "performer");
+  choose("conductor");
+  assert.ok(row("agents"), "conductor-only items are offered when the conductor list is edited");
+  const agents = row("agents").children[0].children[0].children[0];
+  agents.checked = false;
+  agents.handlers.change();
+  assert.deepEqual(sent.at(-1), { type: "status.reorder", items: ["status"] });
+  assert.equal(run('statusScope()'), "performer");
+  assert.equal(context.state.role, "work");
 });
 
 test("the 5-hour and weekly items show the chat provider's account windows ahead of the chat's last report", () => {

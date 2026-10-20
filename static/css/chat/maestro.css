@@ -36,26 +36,22 @@
   --af-focus-offset: -1px;
   outline: var(--af-focus-ring);
   outline-offset: var(--af-focus-offset); }
-/* Notes float above the current view without reserving a footer or replacing its content. */
-.maestro-center > .notes-panel { position: absolute; z-index: 4; grid-area: 2 / 1; inset: 12px; border: 1px solid var(--vscode-panel-border, #454545); border-radius: 8px; background: var(--vscode-editorWidget-background, var(--af-chat-background)); box-shadow: 0 4px 18px #0005; }
-/* The notes tab shows the selected-tab indicator while its panel is open. */
-.maestro-views #control-notes-view[aria-expanded="true"] { color: var(--af-tab-selected-foreground, var(--af-foreground)); border-bottom-color: var(--af-tab-indicator, var(--af-foreground)); box-shadow: none; }
+/* Notes use the full editor surface, including the space occupied by other screens' toolbars. */
+.maestro-center > .notes-panel { position: static; grid-area: 1 / 1 / -1 / -1; border: 0; border-radius: 0; box-shadow: none; }
 
-/* Header: title, tabs, search and actions share one line when the editor has room; controls wrap at narrow widths. */
+/* Each screen keeps its filters and actions in one compact header. */
 .maestro-header {
+  --settings-control-height: 24px;
+  --af-control-height: var(--settings-control-height);
+  --af-control-radius: 4px;
+  --af-control-border: var(--vscode-contrastBorder, color-mix(in srgb, var(--af-border) 55%, transparent));
+  --vscode-dropdown-border: var(--af-control-border);
+  --af-button-border: var(--af-control-border);
   position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; padding: 0 8px 0 12px; border-bottom: 1px solid var(--maestro-separator); background: var(--af-chat-background); }
+.maestro-header .maestro-icon-button { width: var(--af-control-height); height: var(--af-control-height); }
+.maestro-header .maestro-scope-switch { padding: 0; border-radius: var(--af-control-radius); }
 .maestro-header > .maestro-icon-button { border-radius: var(--af-control-radius); }
 .maestro-title { flex: 0 0 auto; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.maestro-views { display: flex; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.maestro-views button { flex: 0 0 auto; padding: 9px 10px; font: inherit; font-size: 12px; white-space: nowrap; }
-/* Narrow panes tighten the tabs first; anything still wider scrolls inside the tab strip, never the header. */
-@media (max-width: 480px) { .maestro-views button { padding-inline: 6px; } }
-.maestro-views button:focus-visible {--af-focus-offset: -2px; }
-.maestro-views button[draggable="true"] { position: relative; user-select: none; }
-.maestro-views .control-tab-dragging { opacity: 0.45; }
-.maestro-views button[data-tab-drop]::after { content: ""; position: absolute; top: 5px; bottom: 5px; width: 3px; background: var(--vscode-list-dropBetweenBackground, var(--af-focus-color)); pointer-events: none; z-index: 1; }
-.maestro-views button[data-tab-drop="before"]::after { left: 0; }
-.maestro-views button[data-tab-drop="after"]::after { right: 0; }
 .maestro-icon-button { display: grid; flex: 0 0 auto; width: 28px; height: 28px; padding: 0; place-items: center; }
 .maestro-icon-button svg {width: var(--af-icon-size);height: var(--af-icon-size); }
 .maestro-icon-button:focus-visible {--af-focus-offset: -1px; }
@@ -232,6 +228,7 @@
 .maestro-role[data-agent-role="worker"] { --maestro-role-color: var(--vscode-terminal-ansiCyan, #29b8db); }
 .maestro-role[data-agent-role="explorer"] { --maestro-role-color: var(--vscode-charts-yellow, #cca700); }
 .maestro-role[data-agent-role="scribe"] { --maestro-role-color: var(--vscode-terminal-ansiMagenta, #bc3fbc); }
+.maestro-role[data-agent-role="designer"] { --maestro-role-color: var(--vscode-charts-green, #388a34); }
 .maestro-role[data-agent-role="verifier"] { --maestro-role-color: var(--vscode-charts-orange, #d18616); }
 .maestro-role[data-agent-role] { color: color-mix(in srgb, var(--maestro-role-color) 90%, var(--af-foreground)); border-color: color-mix(in srgb, var(--maestro-role-color) 45%, transparent); }
 .maestro-model { min-width: 0; max-width: 18ch; overflow: hidden; color: var(--af-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }

@@ -29,7 +29,7 @@ export const MAESTRO_SET_ID = "factory-maestro";
 export const MAESTRO_SET_NAME = "Maestro";
 export const MAESTRO_POLICY_RESEARCHED_AT = "2026-10-17";
 
-export type MaestroRole = "main" | "router" | "editor" | "work" | "workLight" | "verification" | "explore" | "scribe" | "resolver";
+export type MaestroRole = "main" | "router" | "editor" | "work" | "workLight" | "verification" | "explore" | "scribe" | "designer" | "resolver";
 type Candidate = AgentModelSetting & { readonly model: string };
 const c = (model: string, reasoningEffort?: AgentModelSetting["reasoningEffort"]): Candidate =>
   ({ model, ...(reasoningEffort ? { reasoningEffort } : {}), fast: false });
@@ -43,8 +43,9 @@ const c = (model: string, reasoningEffort?: AgentModelSetting["reasoningEffort"]
  */
 const ag = (model: string): Candidate => c(`antigravity/${model}`, /-(low|medium|high)$/.exec(model)?.[1] as AgentModelSetting["reasoningEffort"]);
 export const MAESTRO_CANDIDATES: Readonly<Record<MaestroRole, readonly Candidate[]>> = {
-  main: [c("claude-opus-5-5", "medium"), c("gpt-6.1-sol", "high"), c("claude-sonnet-5-5", "high"), ag("claude-opus-5-5-medium"), c("gemini-4-argon", "high"),
-    c("gpt-6-astra", "medium"), ag("claude-sonnet-5-5-high"), c("gemini-3.8-flash", "high")],
+  // Human request 2026-10-19 (31b022ca): the Conductor starts on Codex GPT-6 Astra, still at medium effort.
+  main: [c("gpt-6-astra", "medium"), c("claude-opus-5-5", "medium"), c("gpt-6.1-sol", "high"), c("claude-sonnet-5-5", "high"), ag("claude-opus-5-5-medium"),
+    c("gemini-4-argon", "high"), ag("claude-sonnet-5-5-high"), c("gemini-3.8-flash", "high")],
   // Router and Editor run in the extension's semantic transport, which supports Codex and Claude only. With
   // Antigravity alone they stay unset: routing then uses the primary session and answers are shown uncombined.
   // Every routed message waits on them, so GPT-6 Luna takes its Fast tier: at twice Luna's price it is still the
@@ -58,6 +59,9 @@ export const MAESTRO_CANDIDATES: Readonly<Record<MaestroRole, readonly Candidate
     c("claude-sonnet-5-5", "high"), ag("claude-sonnet-5-5-high"), c("gemini-3.8-flash", "high")],
   explore: [c("gpt-6-luna", "medium"), c("claude-haiku-5-5"), c("gemini-3.8-flash", "medium"), c("claude-sonnet-5-5", "low"), ag("claude-sonnet-5-5-low")],
   scribe: [c("claude-sonnet-5-5", "medium"), c("gpt-6.1-sol", "low"), c("gemini-3.8-flash", "medium"), ag("claude-sonnet-5-5-medium"), c("gpt-6-luna", "high")],
+  // The Designer makes images with the CLI's image tool (Codex image_generation, Antigravity generate_image): OpenAI or
+  // Google models only, never Anthropic's, which have no image generator (Human request 2026-10-21, message c1c85ffb).
+  designer: [c("gpt-6.1-sol", "medium"), c("gemini-3.8-flash", "high"), c("gpt-6-luna", "high"), c("gemini-4-argon", "medium")],
   // Fable, else Astra (the Human's rule); without both, the strongest model this host has.
   resolver: [c("claude-fable-5-1", "high"), c("gpt-6-astra", "high"), c("claude-opus-5-5", "high"), ag("claude-opus-5-5-high"), c("gemini-4-argon", "high"),
     c("gpt-6.1-sol", "high"), c("claude-sonnet-5-5", "high"), ag("claude-sonnet-5-5-high"), c("gemini-3.8-flash", "high")]

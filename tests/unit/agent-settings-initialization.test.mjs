@@ -115,7 +115,7 @@ test('deleting an in-use custom set clears every project reference and preserves
     restarted.vscode.workspace.workspaceFolders=[{uri:{fsPath:project}}];
     await restarted.store.initializeAgentDefaults(restarted.global,providers,restarted.workspace,()=>{throw Error('must not reselect');});
     assert.equal(snapshot(restarted).defaultSetId,undefined);
-    assert.deepEqual(snapshot(restarted).project,{main:{},router:{},editor:{},work:{},workLight:{},verification:{},explore:{},scribe:{},resolver:{}});
+    assert.deepEqual(snapshot(restarted).project,{main:{},direct:{},router:{},editor:{},work:{},workLight:{},verification:{},explore:{},scribe:{},designer:{},resolver:{}});
     assert.ok(!snapshot(restarted).presets.some(set=>set.id===first.id));
   }
   restarted.vscode.workspace.workspaceFolders=[{uri:{fsPath:'/second'}}];
@@ -229,7 +229,7 @@ test('all four supplied sets are immutable, with independent editable clones', a
   // Before the host's providers are observed, Maestro reads as if every researched candidate were available.
   const source=snapshot(f).presets.find(set=>set.name==='Maestro');
   assert.deepEqual(['main','work','workLight','verification'].map(role=>[source.settings[role].model,source.settings[role].reasoningEffort]),[
-    ['claude-opus-5-5','medium'],['claude-opus-5-5','high'],['claude-sonnet-5-5','medium'],['gpt-6-astra','high']]);
+    ['gpt-6-astra','medium'],['claude-opus-5-5','high'],['claude-sonnet-5-5','medium'],['gpt-6-astra','high']]);
   await act(f,'save','My Super',source.settings);
   await field(f,'My Super','workLight','model','gpt-custom');
   assert.equal(snapshot(f).presets.find(set=>set.name==='My Super').builtIn,false);
@@ -494,11 +494,29 @@ test('the supplied Antigravity set uses Antigravity Claude and an existing libra
   assert.deepEqual(['main','work','workLight','verification','explore','scribe'].map(role=>[antigravity[role].model,antigravity[role].reasoningEffort]),[
     ['antigravity/claude-opus-5-5-medium','medium'],['antigravity/claude-opus-5-5-high','high'],['antigravity/claude-sonnet-5-5-medium','medium'],
     ['gemini-4-argon','high'],['antigravity/claude-sonnet-5-5-medium','medium'],['antigravity/claude-sonnet-5-5-medium','medium']]);
+  // The Designer takes a Google model, never Antigravity's Claude (Human request 2026-10-21, message c1c85ffb).
+  assert.deepEqual([antigravity.designer.model,antigravity.designer.reasoningEffort],['gemini-4-argon','high']);
   assert.equal(selected(f).id,'factory-antigravity');
   assert.equal(library.sets.find(set=>set.id==='factory-maestro').settings.main,undefined,'Maestro keeps the contents its own refresh chose');
   const before=JSON.stringify(f.global.get('agentFactory.agentSets.v3'));
   await f.store.ensureAgentPresets(f.global,f.workspace);
   assert.equal(JSON.stringify(f.global.get('agentFactory.agentSets.v3')),before,'the alignment runs once');
+});
+
+test('supplied sets saved before the Designer row take it in place without a custom copy',async()=>{
+  // Human request 2026-10-21, message c1c85ffb: adding the Designer row must not turn an untouched supplied set custom.
+  const f=await fixture();
+  const {importTypeScript}=await import('../support/import-typescript.mjs');
+  const {factoryAgentPresets}=await importTypeScript('src/infrastructure/agent-factory/providers/provider-defaults.ts');
+  const current=factoryAgentPresets();
+  const sets=current.map(set=>{const {designer:_designer,...settings}=set.settings;return {id:set.id,name:set.name,settings};});
+  await f.global.update('agentFactory.agentSets.v3',{factoryVersion:1,sets,projectDefaults:{'/project':'factory-codex'},migratedProjects:['/project']});
+  await f.store.ensureAgentPresets(f.global,f.workspace);
+  const library=f.global.get('agentFactory.agentSets.v3');
+  assert.deepEqual(library.sets.map(set=>set.id),current.map(set=>set.id),'no custom copy is made');
+  assert.equal(library.sets.find(set=>set.id==='factory-codex').settings.designer.model,'gpt-6-luna');
+  assert.equal(library.sets.find(set=>set.id==='factory-claude').settings.designer,undefined,'the Claude set has no Designer model');
+  assert.equal(library.projectDefaults['/project'],'factory-codex');
 });
 
 test('Maestro follows the models the host can use, keeps its choice on an unknown catalog and stays read-only',async()=>{
@@ -507,7 +525,7 @@ test('Maestro follows the models the host can use, keeps its choice on an unknow
   const codexOnly=['gpt-6.1-sol','gpt-6-astra','gpt-6-luna'];
   assert.equal(await f.store.refreshMaestroSet(f.global,codexOnly,f.workspace),true);
   assert.deepEqual(['main','router','work','workLight','explore','scribe','verification'].map(role=>maestro().settings[role].model),
-    ['gpt-6.1-sol','gpt-6-luna','gpt-6-astra','gpt-6.1-sol','gpt-6-luna','gpt-6.1-sol','gpt-6.1-sol']);
+    ['gpt-6-astra','gpt-6-luna','gpt-6-astra','gpt-6.1-sol','gpt-6-luna','gpt-6.1-sol','gpt-6.1-sol']);
   assert.deepEqual(maestro().settings.resolver,{model:'gpt-6-astra',reasoningEffort:'high',fast:false},'without Fable 5.1 the Resolver is GPT-6 Astra');
   await f.store.refreshMaestroSet(f.global,[...codexOnly,'claude-fable-5-1'],f.workspace);
   assert.deepEqual(maestro().settings.resolver,{model:'claude-fable-5-1',reasoningEffort:'high',fast:false});
@@ -515,7 +533,7 @@ test('Maestro follows the models the host can use, keeps its choice on an unknow
   assert.equal(await f.store.refreshMaestroSet(f.global,codexOnly,f.workspace),false,'an unchanged selection is not rewritten');
   assert.equal(await f.store.refreshMaestroSet(f.global,[],f.workspace),false);
   assert.equal(await f.store.refreshMaestroSet(f.global,undefined,f.workspace),false);
-  assert.equal(maestro().settings.main.model,'gpt-6.1-sol','an unknown catalog keeps the last choice');
+  assert.equal(maestro().settings.main.model,'gpt-6-astra','an unknown catalog keeps the last choice');
   assert.equal(maestro().builtIn,true);
   await assert.rejects(field(f,'Maestro','main','model','gpt-other'),/Built-in/);
   await assert.rejects(act(f,'delete','Maestro'),/Built-in/);

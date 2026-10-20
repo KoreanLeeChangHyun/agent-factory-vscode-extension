@@ -1,0 +1,117 @@
+/* Fixed topic and proposal numbers in answers, and proposal references in the composer and under sent messages. */
+.topic-ref-line { margin: 10px 0 4px; }
+
+.topic-ref-label {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--af-muted);
+  font-size: 12px; }
+
+.topic-ref-number, .proposal-ref-number, .proposal-reference-number {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; }
+
+.topic-ref-number { color: var(--af-foreground); font-weight: 600; }
+
+.topic-ref-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.proposal-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-right: 6px;
+  vertical-align: baseline;
+  border-radius: var(--af-control-radius, 4px); }
+
+.proposal-ref:focus-visible { outline: 1px solid var(--af-color-accent); outline-offset: 1px; }
+
+.proposal-ref-number {
+  padding: 0 5px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  color: var(--af-foreground);
+  font-size: 11px;
+  line-height: 16px; }
+
+.proposal-ref-pending .proposal-ref-number { color: var(--af-muted); border-style: dashed; }
+
+.proposal-ref-action {
+  display: inline-grid;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  color: var(--af-muted);
+  background: transparent;
+  opacity: 0.55;
+  cursor: pointer; }
+
+.proposal-ref-block:hover .proposal-ref-action, .proposal-ref-action:focus-visible, .proposal-ref-action[aria-pressed="true"] { opacity: 1; }
+.proposal-ref-action:hover { color: var(--af-foreground); background: var(--af-hover-background); }
+.proposal-ref-action[aria-pressed="true"] { color: var(--af-color-accent); }
+.proposal-ref-icon { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.proposal-ref-block { scroll-margin: 24px; border-radius: 4px; transition: background-color 0.4s ease; }
+.proposal-ref-target { background: var(--af-hover-background); }
+
+.proposal-reference-list {
+  display: flex;
+  width: 100%;
+  margin: 0 0 8px;
+  gap: 6px;
+  flex-wrap: wrap; }
+
+.proposal-reference-list[hidden] { display: none; }
+
+.proposal-reference-chip {
+  display: inline-flex;
+  max-width: min(260px, 100%);
+  min-width: 0;
+  align-items: center;
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 6px;
+  background: var(--vscode-editorWidget-background); }
+
+.proposal-reference-open {
+  display: inline-flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--af-foreground);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer; }
+
+.proposal-reference-open:hover { background: var(--af-hover-background); }
+.proposal-reference-number { font-weight: 600; }
+.proposal-reference-title { min-width: 0; overflow: hidden; color: var(--af-muted); text-overflow: ellipsis; white-space: nowrap; }
+
+.proposal-reference-remove {
+  width: 19px;
+  height: 19px;
+  margin-right: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--af-muted);
+  background: transparent;
+  cursor: pointer; }
+
+.proposal-reference-remove:hover { color: var(--af-foreground); background: var(--af-hover-background); }
+
+.proposal-reference-trail { display: flex; margin-top: 4px; gap: 4px; flex-wrap: wrap; }
+.proposal-reference-trail .proposal-reference-chip { border-color: transparent; background: transparent; }
+.proposal-reference-trail .proposal-reference-open { padding: 0 4px; font-size: 11px; }
+.proposal-source-list { display: flex; margin-top: 8px; gap: 4px 10px; flex-wrap: wrap; align-items: center; font-size: 12px; }
+.proposal-source-label { color: var(--af-muted); }
+.proposal-source-item { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; }
+.proposal-source-item .proposal-ref-action { opacity: 1; }
+.proposal-source-title { min-width: 0; overflow: hidden; color: var(--af-muted); text-overflow: ellipsis; white-space: nowrap; }

@@ -41,7 +41,7 @@ test("tab icons are copied to version-independent storage and refreshed when the
 
   const stable = await prepareTabIcons({ fsPath: bundle }, { fsPath: storage });
   assert.equal(stable.fsPath, join(storage, "tab-icons"));
-  assert.deepEqual([...TAB_ICON_FILES], ["agent-factory.png", ...[0, 1, 2, 3, 4, 5].map(frame => `loading-squares-${frame}.svg`)]);
+  assert.deepEqual([...TAB_ICON_FILES], ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", ...[0, 1, 2, 3, 4, 5].map(frame => `loading-squares-${frame}.svg`)]);
   for (const name of TAB_ICON_FILES) {
     assert.deepEqual(await readFile(join(stable.fsPath, name)), await readFile(join(bundle, "static/images", name)));
   }
@@ -116,17 +116,34 @@ test("revived chat tabs and running frames use stable icons that survive extensi
   const restored = panel();
   await manager.revive(restored, { panelId: "restored", title: "깃", role: "main" });
   await manager.tabIconPreparation;
-  assert.equal(restored.iconPath.fsPath, join(stable, "agent-factory.png"));
+  assert.equal(restored.iconPath.fsPath, join(stable, "tab-soloist.svg"), "an undesignated Main chat starts as a soloist");
+  assert.equal(manager.panels.get("restored").state.title, "깃", "the custom chat title is kept");
+
+  const soloRestored = panel();
+  await manager.revive(soloRestored, { panelId: "restored-solo", title: "수행자테스트", role: "main", orchestrateMode: false });
+  assert.equal(soloRestored.iconPath.fsPath, join(stable, "tab-soloist.svg"), "a Main chat saved in performer mode restores as a soloist");
+  const performer = panel();
+  await manager.revive(performer, { panelId: "restored-work", title: "Work", role: "work", agentId: "work-one" });
+  assert.equal(performer.iconPath.fsPath, join(stable, "tab-soloist.svg"), "a performer chat is a soloist");
 
   await manager.openDraft();
   const created = panels.at(-1);
-  assert.equal(created.iconPath.fsPath, join(stable, "agent-factory.png"));
+  assert.equal(created.iconPath.fsPath, join(stable, "tab-soloist.svg"), "+ creates a soloist");
   const managed = [...manager.panels.values()].find(candidate => candidate.panel === created);
+  // The project's chat identity owns the icon; a stale view cannot promote a soloist.
+  await manager.handleMessage(managed, { type: "chat.role", role: "performer" });
+  assert.equal(created.iconPath.fsPath, join(stable, "tab-soloist.svg"));
+  managed.controller = { running: true, dispose() {} };
   managed.runningTitle.refresh();
   assert.equal(created.iconPath.fsPath, join(stable, "loading-squares-0.svg"));
+  await manager.handleMessage(managed, { type: "chat.role", role: "conductor" });
+  assert.equal(created.iconPath.fsPath, join(stable, "loading-squares-0.svg"), "a running tab keeps its loading frames");
+  managed.controller = undefined;
   managed.runningTitle.setRunning(false);
-  assert.equal(created.iconPath.fsPath, join(stable, "agent-factory.png"));
-  for (const name of ["agent-factory.png", "loading-squares-0.svg"]) await stat(join(stable, name));
+  assert.equal(created.iconPath.fsPath, join(stable, "tab-soloist.svg"), "the run end restores the soloist icon");
+  await manager.handleMessage(managed, { type: "chat.role", role: "soloist" });
+  assert.equal(created.iconPath.fsPath, join(stable, "tab-soloist.svg"), "an unknown role is rejected");
+  for (const name of ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", "loading-squares-0.svg"]) await stat(join(stable, name));
 });
 
 test("revived Main tabs restore and poll aggregate child loading from durable status", async t => {
@@ -183,9 +200,9 @@ test("revived Main tabs restore and poll aggregate child loading from durable st
     { ...children[1], status: "failed" }
   ];
   await manager.sendAgentList(managed);
-  assert.match(created.iconPath.fsPath, /agent-factory\.png$/, "the last terminal child clears loading");
+  assert.match(created.iconPath.fsPath, /tab-soloist\.svg$/, "the last terminal child clears loading");
 
   children = [{ ...children[1], status: "needs-human-decision" }];
   await manager.sendAgentList(managed);
-  assert.match(created.iconPath.fsPath, /agent-factory\.png$/, "input waiting stays idle");
+  assert.match(created.iconPath.fsPath, /tab-soloist\.svg$/, "input waiting stays idle");
 });

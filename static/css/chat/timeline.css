@@ -106,35 +106,6 @@
   min-height: 0;
   flex: 1 0 auto; }
 
-.hero-mark {
-  position: relative;
-  display: grid;
-  width: 104px;
-  height: 104px;
-  margin-bottom: 16px;
-  place-items: center; }
-
-.hero-glow {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--af-primary-background) 16%, transparent) 0%, transparent 70%); }
-
-.hero-orbit {
-  position: absolute;
-  inset: 0;
-  border: 1px dashed color-mix(in srgb, var(--af-primary-background) 30%, transparent);
-  border-radius: 50%; }
-
-.hero-spark {
-  position: absolute;
-  top: -3px;
-  left: calc(50% - 3px);
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--af-primary-background); }
-
 .empty-state h1 {
   margin: 0;
   font-size: clamp(22px, 3vw, 30px);
@@ -609,8 +580,7 @@ button.act-row { cursor: pointer; }
 
 .message-final .transcript-marker { top: 0.25em; }
 
-/* One line per exchange: it opens each message's turn (the message, its session's rows and its answer) and never
-   splits a message from its own answer. Several sessions write into one chat, so this is the turn boundary. */
+/* A separator opens a new session group, keeping each question with its activity and answer. */
 .timeline > article.message-user:not(:first-of-type) {
   margin-top: 1.25em;
   /* .message paints with containment; let the line drawn above the box stay visible. */
@@ -628,6 +598,10 @@ button.act-row { cursor: pointer; }
 /* Messages with nothing between them yet (a queued batch, or answers still pending) stay one block. */
 .timeline > article.message-user + article.message-user { margin-top: 0; }
 .timeline > article.message-user + article.message-user::before { content: none; }
+
+/* Consecutive turns in the exact same session share one visual group. */
+.timeline > article.message-user.message-session-continuation { margin-top: 0.5em; }
+.timeline > article.message-user.message-session-continuation::before { content: none; }
 
 .vscode-light .timeline,
 .vscode-high-contrast-light .timeline {
@@ -958,3 +932,6 @@ button.act-row { cursor: pointer; }
 .output-request-title { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--af-foreground); }
 
 .timeline > * { --af-scrollbar-width: none; --af-scrollbar-size: 0px; --af-scrollbar-display: none; --af-scrollbar-gutter: auto; }
+/* A revealed original message (asked for from the conductor graph) is marked briefly so the eye finds it after the jump. */
+.request-revealed { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; border-radius: 4px; }
+@media (forced-colors: active) { .request-revealed { outline-color: Highlight; } }

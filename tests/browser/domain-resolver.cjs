@@ -34,16 +34,15 @@ async function checkDomainCenter(page) {
   const post = data => page.evaluate(message => window.dispatchEvent(new MessageEvent('message', { data: message })), data);
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   await page.setViewportSize({ width: 800, height: 1000 });
-  assert.equal(await page.locator('#domain-center-view').getAttribute('aria-current'), 'page', 'Domains is the only navigation entry');
-  assert.match(await page.locator('#domain-center').innerText(), /도메인 상태를 불러오는 중입니다/);
+  assert.equal(await page.locator('body').getAttribute('data-control-view'), 'performers', 'The editor is bound to performers');
+  assert.equal(await page.locator('#domain-center .af-skeleton[aria-label="도메인 상태를 불러오는 중입니다."]').count(), 1, 'the domain list starts as a labelled skeleton');
   await post(fixture());
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.locator('#maestro-workers-view, #maestro-tasks-view').count(), 0, 'no separate worker/task tabs');
   await shot(page.locator('.maestro-header'), 'domain-header-800');
-  // The tab reads "수행자"; this tab's tools sit on the left of the header and the tabs on the right.
-  assert.equal(await page.locator('#domain-center-view').innerText(), '수행자');
-  const toolsBox = await page.locator('#control-tools').boundingBox(), tabsBox = await page.locator('.maestro-views').boundingBox();
-  assert.ok(toolsBox.x < tabsBox.x && Math.abs(tabsBox.x + tabsBox.width - (await page.locator('.maestro-header').boundingBox()).width) <= 9, 'tools left, tabs right');
+  assert.equal(await page.locator('.maestro-views').count(), 0, 'The performer editor has no feature tabs');
+  const toolsBox = await page.locator('#control-tools').boundingBox(), headerBox = await page.locator('.maestro-header').boundingBox();
+  assert.ok(toolsBox.x >= headerBox.x && toolsBox.x + toolsBox.width <= headerBox.x + headerBox.width, 'Tools stay within their screen header');
   assert.equal(await page.locator('#domain-tools').isVisible(), true);
   await page.locator('#domain-search').fill('문서');
   assert.deepEqual(await page.locator('#domain-center .domain-row-button').evaluateAll(n => n.map(r => r.dataset.domainId)), ['docs'], 'search keeps matching domains only');

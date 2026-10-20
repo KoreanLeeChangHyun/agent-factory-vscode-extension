@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src file:; img-src file: data:">
+  <title>Agent Factory Bot</title>
+  <!-- The chat's own bot artwork, state styles and motion are reused as-is. -->
+  <link rel="stylesheet" href="../static/css/theme.css">
+  <link rel="stylesheet" href="../static/css/components.css">
+  <link rel="stylesheet" href="../static/css/chat/bot.css">
+  <link rel="stylesheet" href="../static/css/motion.css">
+  <link rel="stylesheet" href="desktop-bot.css">
+</head>
+<body>
+  <main class="desktop-bot">
+    <div id="status-pill" class="status-pill" role="status" aria-live="polite" hidden></div>
+    <button type="button" id="factory-bot" class="factory-bot" data-state="offline" data-animations="true" aria-haspopup="menu" aria-label="Agent Factory Bot"></button>
+  </main>
+  <script src="renderer.js"></script>
+</body>
+</html>

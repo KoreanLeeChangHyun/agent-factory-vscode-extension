@@ -1,0 +1,15 @@
+{
+  "name": "agent-factory-desktop-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Single desktop companion for Agent Factory chats on the user's local PC.",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test ../tests/unit/desktop-bot-*.test.mjs"
+  },
+  "devDependencies": {
+    "electron": "44.9.0"
+  }
+}

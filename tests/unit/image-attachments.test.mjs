@@ -24,6 +24,8 @@ test("webview image messages validate content without a size ceiling", async fun
   assert.equal(parseClientMessage({ ...restore, attachments: [{ ...restore.attachments[0], target: "arbitrary" }] }), undefined);
   const droppedUris = { type: "attachments.addUris", uris: ["file:///Users/test/Pictures/example%20image.png"] };
   assert.deepEqual(parseClientMessage(droppedUris), droppedUris);
+  const largeDrop = { type: "attachments.addUris", uris: Array.from({ length: 101 }, (_, i) => `file:///workspace/file-${i}.txt`) };
+  assert.deepEqual(parseClientMessage(largeDrop), largeDrop);
   const remoteUris = { type: "attachments.addUris", uris: [
     "vscode-remote://ssh-remote+example/home/test/docs",
     "vscode-remote://ssh-remote+example/home/test/docs/hello%20world.txt"

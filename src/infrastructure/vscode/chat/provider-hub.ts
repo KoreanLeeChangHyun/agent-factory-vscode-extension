@@ -1,15 +1,16 @@
 /** Provider domain of the main chat: Codex, Claude and Antigravity CLI status shared across panels. */
 import type { ClientMessageOf, ManagedPanel, PostMessage, RuntimeConnection } from "./managed-panel";
 import type { HostMessage } from "../../../protocol/messages";
-import { PROVIDER_LABELS } from "../../../common/types/provider";
+import { PROVIDER_LABELS, type FactorySoftwareId } from "../../../common/types/provider";
 import { ProviderAuthentication } from "../settings/provider-authentication";
 import { type ProviderId, isProviderDetected, providerStatuses } from "../../agent-factory/providers/provider-detection";
 import { installProviderCliVersion } from "../../agent-factory/providers/provider-cli-installer";
 import { localize } from "../../../common/localization";
-import { pluginUpdateMode, providerVersions, redetectProviders, refreshProviderVersions, savePluginUpdateMode, saveProviderPath, updateProviderPlugins } from "../settings/provider-settings";
+import { pluginUpdateMode, providerVersions, redetectProviders, refreshProviderVersions, savePluginUpdateMode, saveProviderPath, updateProviderPlugins, configuredFactoryPaths, saveFactoryPath } from "../settings/provider-settings";
 import { readProviderModels } from "../../agent-factory/providers/model-catalog";
 import { readProviderVersionCatalog } from "../../agent-factory/providers/provider-version-catalog";
-import { findPackageManager, pythonAvailable, setupLaunch, SETUP_TARGETS, type SetupTarget } from "../../agent-factory/providers/provider-setup";
+import { findPackageManager, pythonAvailable, readFactoryDependencies, setupLaunch, SETUP_TARGETS, type SetupTarget } from "../../agent-factory/providers/provider-setup";
+import { defaultPythonCommand } from "../../agent-factory/providers/process-environment";
 import * as vscode from "vscode";
 
 export interface ProviderHubHost {
@@ -29,6 +30,8 @@ export class ProviderHub implements vscode.Disposable {
   private providerAuth?: ProviderAuthentication;
   private setupTerminal?: vscode.Terminal;
   private setupListener?: vscode.Disposable;
+  private setupReadRevision = 0;
+  private dependencyErrors: Partial<Record<FactorySoftwareId, string>> = {};
 
   public constructor(private readonly host: ProviderHubHost) {}
 
@@ -37,8 +40,29 @@ export class ProviderHub implements vscode.Disposable {
     this.setupListener?.dispose();
   }
 
-  public async handleMessage(managed: ManagedPanel, message: ClientMessageOf<"providers.request" | "providers.detect" | "providers.configure" | "providers.pick" | "providers.updateMode.select" | "providers.update" | "providers.cli.install" | "providers.auth.request" | "providers.login" | "providers.versions.request" | "providers.setup">): Promise<void> {
+  public async handleMessage(managed: ManagedPanel, message: ClientMessageOf<"providers.request" | "providers.detect" | "providers.configure" | "providers.pick" | "providers.updateMode.select" | "providers.update" | "providers.cli.install" | "providers.auth.request" | "providers.login" | "providers.versions.request" | "providers.setup" | "providers.dependencies.detect" | "providers.dependencies.configure" | "providers.dependencies.pick">): Promise<void> {
     switch (message.type) {
+      case "providers.dependencies.detect":
+        await this.publishSetupState();
+        return;
+      case "providers.dependencies.configure":
+      case "providers.dependencies.pick": {
+        try {
+          const path = message.type === "providers.dependencies.configure" ? message.path : (await vscode.window.showOpenDialog({
+            canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
+            title: localize("ui.providers.path", message.dependency), openLabel: localize("ui.providers.pick")
+          }))?.[0]?.fsPath;
+          if (path !== undefined) {
+            await saveFactoryPath(message.dependency, path);
+            delete this.dependencyErrors[message.dependency];
+          }
+        } catch (error) {
+          this.dependencyErrors[message.dependency] = error instanceof Error ? error.message : String(error);
+        } finally {
+          await this.publishSetupState();
+        }
+        return;
+      }
       case "providers.request":
         await this.host.post(managed.panel, { type: "providers.status", providers: providerStatuses(), busy: this.providerRefresh !== undefined, errors: this.providerErrors, pluginUpdateMode: pluginUpdateMode(), versions: providerVersions() });
         return;
@@ -106,11 +130,17 @@ export class ProviderHub implements vscode.Disposable {
     }
   }
 
-  /** Python for the plugin runtime and which missing pieces this machine has an installer for. */
+  /** Python and the other plugin runtime dependencies, and which missing pieces this machine has an installer for. */
   public async publishSetupState(): Promise<void> {
-    const [python, packageManager] = await Promise.all([pythonAvailable(), findPackageManager()]);
+    const revision = ++this.setupReadRevision;
+    // The Python the runtime is started with: the configured path, or the platform default.
+    const paths = configuredFactoryPaths();
+    const pythonCommand = paths.python || defaultPythonCommand();
+    const [python, packageManager, dependencies] = await Promise.all([
+      pythonAvailable(pythonCommand), findPackageManager(), readFactoryDependencies(undefined, undefined, pythonCommand, paths)]);
     const installable = SETUP_TARGETS.filter(target => setupLaunch([target], { packageManager }) !== undefined);
-    await this.host.broadcast({ type: "providers.setup.state", python, running: this.setupTerminal !== undefined, installable });
+    if (revision !== this.setupReadRevision) return;
+    await this.host.broadcast({ type: "providers.setup.state", python, running: this.setupTerminal !== undefined, installable, dependencies, dependencyErrors: { ...this.dependencyErrors } });
   }
 
   /**

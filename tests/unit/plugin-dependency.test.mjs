@@ -14,9 +14,9 @@ const importActivation = createTypeScriptImporter({ plugins: [{
     buildApi.onLoad({ filter: /.*/, namespace: "mock" }, (args) => {
       if (args.path === "vscode") return { contents: "export const ExtensionMode = { Production: 1, Development: 2, Test: 3 }; export const ProgressLocation = { Notification: 15 }; export const window = {};" };
       if (args.path === "bootstrap") return { contents: "export function bootstrap() {}" };
-      if (args.path === "claude-dependency") return { contents: "export async function ensureAgentFactoryClaudePlugin() {} export async function installedClaudePluginVersion() { return undefined; }" };
+      if (args.path === "claude-dependency") return { contents: "export async function ensureAgentFactoryClaudePlugin() {} export async function installedClaudePluginVersion() { return undefined; } export async function readInstalledClaudePluginVersion() { return undefined; }" };
       if (args.path === "antigravity-dependency") return { contents: "export async function ensureAgentFactoryAntigravityPlugin() {} export async function isAntigravityAvailable() { return false; } export async function installedAntigravityPluginVersion() { return undefined; }" };
-      return { contents: "export async function ensureAgentFactoryPlugin() {} export function semanticBase(value) { return String(value).split('+')[0]; } export async function installedCodexPluginVersion() { return undefined; }" };
+      return { contents: "export async function ensureAgentFactoryPlugin() {} export function semanticBase(value) { return String(value).split('+')[0]; } export async function installedCodexPluginVersion() { return undefined; } export async function readInstalledCodexPluginVersion() { return undefined; }" };
     });
   }
 }] });
@@ -742,4 +742,12 @@ test("Codex command failures surface stderr and point invalid configuration at c
     /failed\. Codex reported: network unreachable$/);
   await assert.rejects(dependency.ensureAgentFactoryPlugin("1.0.2", failure("")),
     /Check the Codex CLI installation/);
+});
+
+test("a failed Codex plugin list is reported by the strict reader instead of looking like a missing plugin", async () => {
+  const stale = "Error: failed to load configured marketplace snapshot(s):\n- `agent-factory-local` at /gone/codex: marketplace root does not contain a supported manifest\n";
+  const failure = async () => { throw Object.assign(new Error("Command failed"), { code: 1, stderr: stale }); };
+  await assert.rejects(dependency.readInstalledCodexPluginVersion(failure, "1.0.2"),
+    /failed\. Codex reported: Error: failed to load configured marketplace snapshot\(s\): - `agent-factory-local` at \/gone\/codex/);
+  assert.equal(await dependency.installedCodexPluginVersion(failure, "1.0.2"), undefined);
 });

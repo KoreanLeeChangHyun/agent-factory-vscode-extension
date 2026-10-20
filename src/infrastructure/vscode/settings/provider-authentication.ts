@@ -62,12 +62,18 @@ export class ProviderAuthentication {
           this.queued = false;
           await this.options.publish(this.snapshot());
           const statuses = this.options.statuses();
-          const entries = await Promise.all(PROVIDER_IDS.map(async id => {
+          // Each answer is shown as soon as it arrives, so a fast CLI does not wait for the slowest one.
+          const next: Partial<Record<ProviderId, ProviderAuthStatus>> = {};
+          await Promise.all(PROVIDER_IDS.map(async id => {
             const status = statuses.find(item => item.id === id);
             const path = status?.detected ? status.path : undefined;
-            return [id, await probeProviderAuth(id, path, this.options.probe)] as const;
+            const result = await probeProviderAuth(id, path, this.options.probe);
+            next[id] = result;
+            this.auth = { ...this.auth, [id]: result };
+            await this.options.publish(this.snapshot());
           }));
-          this.auth = Object.fromEntries(entries);
+          // Drop answers for providers no longer probed in this round.
+          this.auth = next;
         } while (this.queued);
       } finally {
         this.pending = undefined;

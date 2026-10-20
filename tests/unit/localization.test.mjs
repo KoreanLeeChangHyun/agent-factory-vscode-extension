@@ -28,9 +28,9 @@ test('dynamic labels preserve filenames, commands, IDs and parameter-like source
   assert.equal(i18n.format('status.runningAgents', 'ko', 2, 1), '작업 2 · 검증 1 진행 중');
   assert.equal(i18n.format('queue.items', 'ko', 3), '대기 메시지 3개');
   assert.equal(i18n.format('toolbar.questions', 'ko', 4), '사용자 질문 (4)');
-  const rendered = i18n.format('submission.send', 'en', source);
+  const rendered = i18n.format('shortcuts.prompt.editNamed', 'en', source);
   const descriptor = i18n.describe(rendered);
-  assert.equal(i18n.resolve(descriptor, 'ko', rendered), '작성한 메시지 전송: ' + source);
+  assert.equal(i18n.resolve(descriptor, 'ko', rendered), '단축어 ' + source + ' 수정');
   assert.equal(i18n.resolve(undefined, 'ko', 'Runtime online'), 'Runtime online');
   assert.equal(i18n.resolve({ key: 'attachment.open', values: [{}] }, 'ko', source), source);
 });
@@ -53,7 +53,19 @@ test('Korean role labels use the selected names while verification actions keep 
   assert.equal(i18n.format('flow.header.scribe', 'ko', 'A'), '기록자 A');
   assert.equal(i18n.format('flow.assignment.scribe.count', 'ko', 2), '기록자 2명');
   assert.equal(i18n.format('ui.verification', 'ko'), '검증');
-  assert.equal(i18n.format('submission.work.verification.label', 'ko'), '작업-검증');
+  assert.equal(i18n.format('shortcuts.builtin.workVerification.name', 'ko'), '작업-검증');
+});
+
+test('built-in prompt shortcuts have a Korean and English name, description and request', () => {
+  for (const key of ['planning', 'interview', 'migration', 'lessons', 'contract', 'work', 'workVerification', 'pipeline', 'goal']) {
+    for (const field of ['name', 'description', 'body']) {
+      const message = i18n.messages[`shortcuts.builtin.${key}.${field}`];
+      assert.ok(message?.ko?.trim() && message?.en?.trim(), `${key}.${field}`);
+      if (field === 'name') assert.doesNotMatch(message.ko + message.en, /[\s/]/, 'a name is one "/" token');
+    }
+  }
+  assert.match(i18n.format('shortcuts.builtin.workVerification.body', 'ko'), /별도 검증/);
+  assert.match(i18n.format('shortcuts.builtin.workVerification.body', 'en'), /separately verified/);
 });
 
 test('VS Code command, configuration and public view resources are packaged', async () => {

@@ -1,23 +1,35 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // Saved prompts: typing "/" at the start of a word searches their names and descriptions; choosing one replaces only
 // that "/query" with saved text in the composer. Nothing is sent: the Human edits and sends it. Each shortcut has a
-// name, an optional description and a body, stored whole by the host for every chat.
+// name and a body, stored whole by the host for every chat. Built-in shortcuts follow in their own section: they are
+// request phrases in the UI language that the conductor reads once the Human sends them, so choosing one never changes
+// the route, permissions or Goal. They are not stored, and a saved shortcut with the same name stays separate.
 globalThis.AgentFactoryChat.promptShortcuts = function (host) {
   "use strict";
 
   const { t, vscode, prompt, menu, isComposing, onDraftChanged } = host;
-  let shortcuts = [], loaded = false, open = false, query = "", trigger = null, active = 0, editing = null, status = "", pendingSave = null;
+  let shortcuts = [], loaded = false, open = false, query = "", scope = "all", trigger = null, active = 0, editing = null, status = "", pendingSave = null;
   const TRIGGER = /(^|\s)\/([^\s/]*)$/;
+  const BUILT_INS = ["planning", "interview", "migration", "lessons", "contract", "work", "workVerification", "pipeline", "goal"];
 
+  function builtIns() {
+    return BUILT_INS.map(key => ({ id: "builtin-" + key, key, builtIn: true, name: t("shortcuts.builtin." + key + ".name"),
+      description: t("shortcuts.builtin." + key + ".description"), body: t("shortcuts.builtin." + key + ".body") }));
+  }
+  /** Saved matches first (prefix, then name), then built-in matches (prefix, then menu order); one keyboard order. */
   function matches() {
     const wanted = query.toLocaleLowerCase();
-    return shortcuts.filter(item => item.name.toLocaleLowerCase().includes(wanted) || (item.description || "").toLocaleLowerCase().includes(wanted))
-      .sort((a, b) => Number(!a.name.toLocaleLowerCase().startsWith(wanted)) - Number(!b.name.toLocaleLowerCase().startsWith(wanted)) || a.name.localeCompare(b.name));
+    const custom = scope === "builtin" ? [] : shortcuts, fixed = scope === "custom" ? [] : builtIns();
+    const found = item => [item.name, item.description || "", item.key || ""].some(text => text.toLocaleLowerCase().includes(wanted));
+    const prefix = item => Number(!item.name.toLocaleLowerCase().startsWith(wanted));
+    return [...custom.filter(found).sort((a, b) => prefix(a) - prefix(b) || a.name.localeCompare(b.name)),
+      ...fixed.filter(found).sort((a, b) => prefix(a) - prefix(b))];
   }
+  function optionId(item) { return item.builtIn ? "prompt-shortcut-" + item.id : "prompt-shortcut-option-" + item.id; }
   function el(tag, text, cls) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; }
   function close() {
     if (!open && !editing) return;
-    open = false; editing = null; trigger = null; status = "";
+    open = false; editing = null; trigger = null; status = ""; active = 0; scope = "all";
     menu.hidden = true; menu.replaceChildren();
     prompt.removeAttribute("aria-activedescendant");
     prompt.removeAttribute("aria-controls");
@@ -60,45 +72,68 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
     const list = matches();
     const heading = el("div", undefined, "prompt-shortcut-heading");
     heading.append(el("strong", t("shortcuts.prompt.title")));
-    const add = el("button", t("shortcuts.prompt.add"), "prompt-shortcut-add"); add.type = "button";
+    const add = el("button", t("shortcuts.prompt.add"), "prompt-shortcut-add maestro-button"); add.type = "button";
     add.addEventListener("mousedown", event => event.preventDefault());
     add.addEventListener("click", () => startEdit(null));
     heading.append(add);
     menu.append(heading);
+    const filters = el("div", undefined, "prompt-shortcut-filters");
+    filters.setAttribute("role", "group");
+    filters.setAttribute("aria-label", t("shortcuts.prompt.filter.label"));
+    for (const [value, label] of [["all", "shortcuts.prompt.filter.all"], ["builtin", "shortcuts.prompt.builtin.group"], ["custom", "shortcuts.prompt.saved.group"]]) {
+      const chip = el("button", t(label), "prompt-shortcut-filter"); chip.type = "button"; chip.dataset.filter = value;
+      chip.setAttribute("aria-pressed", String(scope === value));
+      // The draft keeps its focus; choosing a filter only changes which rows are listed.
+      chip.addEventListener("mousedown", event => event.preventDefault());
+      chip.addEventListener("click", () => { scope = value; active = 0; render(); });
+      filters.append(chip);
+    }
+    menu.append(filters);
     if (status) { const s = el("p", status, "prompt-shortcut-status"); s.setAttribute("role", "status"); menu.append(s); }
     const listbox = el("ul", undefined, "prompt-shortcut-list");
     listbox.id = "prompt-shortcut-list";
     listbox.setAttribute("role", "listbox");
     listbox.setAttribute("aria-label", t("shortcuts.prompt.title"));
     prompt.setAttribute("aria-controls", listbox.id);
-    if (!loaded) listbox.append(el("li", t("shortcuts.prompt.loading"), "prompt-shortcut-empty"));
-    else if (!shortcuts.length) listbox.append(el("li", t("shortcuts.prompt.none"), "prompt-shortcut-empty"));
-    else if (!list.length) listbox.append(el("li", t("shortcuts.prompt.noMatch", query), "prompt-shortcut-empty"));
+    const section = key => { const n = el("li", t(key), "prompt-shortcut-section"); n.setAttribute("role", "presentation"); listbox.append(n); };
+    if (!loaded) {
+      section("shortcuts.prompt.saved.group");
+      const waiting = el("li", undefined, "prompt-shortcut-empty");
+      globalThis.AgentFactoryLoading.mark(waiting, t("shortcuts.prompt.loading"));
+      listbox.append(waiting);
+    }
+    if (!list.length) listbox.append(el("li", scope === "custom" && loaded && !shortcuts.length && !query ? t("shortcuts.prompt.noCustom") : t("shortcuts.prompt.noMatch", query), "prompt-shortcut-empty"));
     active = Math.min(active, Math.max(0, list.length - 1));
     list.forEach((item, index) => {
+      if (index === 0 && !item.builtIn) section("shortcuts.prompt.saved.group");
+      if (item.builtIn && !list[index - 1]?.builtIn) section("shortcuts.prompt.builtin.group");
       const row = el("li", undefined, "prompt-shortcut-option");
-      row.id = "prompt-shortcut-option-" + item.id;
+      row.id = optionId(item);
+      if (item.builtIn) row.dataset.builtin = item.key;
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", String(index === active));
       const choose = el("span", undefined, "prompt-shortcut-choose");
-      choose.append(el("strong", "/" + item.name), el("span", item.description || item.body.split("\n", 1)[0], "prompt-shortcut-preview"));
+      const title = el("span", undefined, "prompt-shortcut-title");
+      title.append(el("strong", "/" + item.name), el("span", t(item.builtIn ? "shortcuts.prompt.builtin.group" : "shortcuts.prompt.saved.group"), "prompt-shortcut-source"));
+      choose.append(title, el("span", item.description || item.body.split("\n", 1)[0], "prompt-shortcut-preview"));
       row.append(choose);
       row.addEventListener("mousedown", event => { if (!event.target.closest("button")) event.preventDefault(); });
       row.addEventListener("click", event => { if (!event.target.closest("button")) insert(item); });
+      listbox.append(row);
+      if (item.builtIn) return;
       const edit = el("button", t("shortcuts.prompt.edit"), "prompt-shortcut-action"); edit.type = "button";
       edit.setAttribute("aria-label", t("shortcuts.prompt.editNamed", item.name));
       edit.addEventListener("click", () => startEdit(item));
       row.append(edit);
-      listbox.append(row);
     });
     menu.append(listbox);
     const selected = list[active];
-    if (selected) prompt.setAttribute("aria-activedescendant", "prompt-shortcut-option-" + selected.id);
+    if (selected) prompt.setAttribute("aria-activedescendant", optionId(selected));
     else prompt.removeAttribute("aria-activedescendant");
     menu.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
   }
   function startEdit(item) {
-    editing = item ? { id: item.id, name: item.name, description: item.description || "", body: item.body, revision: item.revision, error: "" } : { id: crypto.randomUUID().replace(/-/g, ""), name: "", description: "", body: "", revision: 0, error: "" };
+    editing = item ? { id: item.id, name: item.name, body: item.body, revision: item.revision, error: "" } : { id: crypto.randomUUID().replace(/-/g, ""), name: "", body: "", revision: 0, error: "" };
     open = true;
     render();
     menu.querySelector("#prompt-shortcut-name")?.focus();
@@ -118,11 +153,6 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
     name.disabled = Boolean(pendingSave);
     name.addEventListener("input", () => { editing.name = name.value; });
     nameLabel.append(name);
-    const descriptionLabel = el("label", t("shortcuts.prompt.description"));
-    const description = el("input"); description.id = "prompt-shortcut-description"; description.type = "text"; description.value = editing.description;
-    description.disabled = Boolean(pendingSave);
-    description.addEventListener("input", () => { editing.description = description.value; });
-    descriptionLabel.append(description);
     const bodyLabel = el("label", t("shortcuts.prompt.body"));
     const body = el("textarea"); body.id = "prompt-shortcut-body"; body.rows = 4; body.value = editing.body;
     body.disabled = Boolean(pendingSave);
@@ -146,7 +176,7 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
       });
       actions.append(remove);
     }
-    form.append(nameLabel, descriptionLabel, bodyLabel, error, actions);
+    form.append(nameLabel, bodyLabel, error, actions);
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (pendingSave) return;
@@ -154,7 +184,7 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
       if (!editing.name.trim()) { editing.error = t("shortcuts.prompt.nameRequired"); render(); menu.querySelector("#prompt-shortcut-name")?.focus(); return; }
       if (!editing.body.trim()) { editing.error = t("shortcuts.prompt.bodyRequired"); render(); menu.querySelector("#prompt-shortcut-body")?.focus(); return; }
       pendingSave = { action: "save", id: editing.id };
-      vscode.postMessage({ type: "promptShortcuts.save", shortcut: { id: editing.id, name: editing.name, description: editing.description, body: editing.body, revision: editing.revision } });
+      vscode.postMessage({ type: "promptShortcuts.save", shortcut: { id: editing.id, name: editing.name, body: editing.body, revision: editing.revision } });
       render();
     });
     menu.append(form);

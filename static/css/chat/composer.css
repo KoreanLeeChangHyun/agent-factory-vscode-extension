@@ -424,16 +424,12 @@
 
 .submission-chevron {width: var(--af-icon-size-small);height: var(--af-icon-size-small); vertical-align: middle; }
 
-.submit-icon {width: var(--af-icon-size);height: var(--af-icon-size); flex: 0 0 auto; }
-
 .submit-control, .toggle-control { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; padding: 0 6px; }
 
 .toggle-thumb { fill: currentColor; stroke: none; }
 .toggle-control[aria-pressed="true"] .toggle-thumb { transform: translateX(10px); }
 .toggle-control[aria-pressed="true"] { box-shadow: none; }
 
-.submission-menu { right: 0; left: auto; width: min(340px, calc(100vw - 32px)); max-height: min(65vh, 520px); overflow-y: auto; }
-.submission-heading { padding: 8px 10px 3px; color: var(--af-muted); font-size: 11px; font-weight: 600; }
 .input-feedback {
   flex: 1 1 100%;
   min-width: 0;
@@ -521,7 +517,7 @@
 
 /* One status line above the composer: progress at the start, queued count at the end, on the prompt text edges. */
 .composer-topline { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
-.composer-topline:has(> .agent-progress-dock > #agent-progress:not([hidden]), > .pending-queue-toggle:not([hidden]), > .input-feedback:not([hidden])) { padding-bottom: 4px; }
+.composer-topline:has(> .agent-progress-dock > .agent-progress:not([hidden]), > .pending-queue-toggle:not([hidden]), > .input-feedback:not([hidden])) { padding-bottom: 4px; }
 .composer-status-column { flex: 1 1 0; min-width: 0; }
 .composer-topline:has(.run-status.is-expanded) { flex-wrap: wrap; }
 .composer-topline:has(.run-status.is-expanded) .composer-status-column { flex-basis: 100%; }
@@ -532,6 +528,9 @@
 /* Grows from its content width, so a narrow panel wraps the queue controls to the next line instead of crushing the status text. */
 .agent-progress-dock { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; padding-inline-start: 0; }
 .agent-progress-dock:has(> #agent-progress[hidden]) { display: none; }
+.pipeline-screen .agent-progress-dock { flex-wrap: wrap; gap: 4px 18px; }
+.pipeline-screen .agent-progress-dock:has(> #output-progress:not([hidden])) { display: flex; }
+.pipeline-screen .agent-progress { flex: 0 1 auto; --run-status-active-color: var(--vscode-textLink-foreground, var(--af-color-accent)); }
 /* Align the visible dot itself; the decorative ripple must not add a left inset. */
 .agent-progress .run-status-pulse { margin-inline-start: 0; }
 /* Status text stays neutral; the accent marks only an observed running dot and a pending decision, errors use the error colour. */
@@ -692,18 +691,29 @@
 }
 
 /* Prompt shortcuts open above the composer; the composer's own size and controls do not move. */
-.prompt-shortcut-menu { position: absolute; z-index: 12; left: -1px; right: -1px; bottom: calc(100% + 6px); display: grid; gap: 6px; box-sizing: border-box; max-height: min(50vh, 420px, var(--prompt-shortcut-available-height, 420px)); overflow-y: auto; padding: 8px; border: var(--af-composer-border); border-radius: 7px; color: var(--af-menu-foreground); background: var(--af-menu-background); box-shadow: 0 4px 14px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3)); }
+.prompt-shortcut-menu { position: absolute; z-index: 12; left: -1px; right: -1px; bottom: calc(100% + 6px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; box-sizing: border-box; max-height: min(50vh, 420px, var(--prompt-shortcut-available-height, 420px)); overflow-y: auto; padding: 8px; border: var(--af-composer-border); border-radius: 7px; color: var(--af-menu-foreground); background: var(--af-menu-background); box-shadow: 0 4px 14px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3)); }
 .prompt-shortcut-menu[hidden] { display: none; }
+/* The list view has one outer height whatever the filter, search or result count; rows scroll inside the list, and
+   only a short viewport (the available height) can make it shorter. */
+.prompt-shortcut-menu:not(.is-editing) { display: flex; flex-direction: column; height: min(50vh, 420px, var(--prompt-shortcut-available-height, 420px)); overflow-y: hidden; }
+.prompt-shortcut-menu:not(.is-editing) > * { flex: 0 0 auto; }
+.prompt-shortcut-menu:not(.is-editing) > .prompt-shortcut-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: start; }
 .prompt-shortcut-menu.is-editing { max-height: min(420px, var(--prompt-shortcut-available-height, 420px)); }
 .prompt-shortcut-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.prompt-shortcut-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.prompt-shortcut-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.prompt-shortcut-section { padding: 6px 6px 2px; color: var(--af-muted); font-size: 11px; font-weight: 600; }
 .prompt-shortcut-option { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
-.prompt-shortcut-option[aria-selected="true"] { color: var(--af-selected-foreground); background: var(--af-selected-background); box-shadow: inset 2px 0 0 var(--vscode-focusBorder, var(--af-color-accent)); }
+.prompt-shortcut-option[aria-selected="true"] { color: var(--af-selected-foreground); background: var(--af-selected-background); }
+.prompt-shortcut-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.prompt-shortcut-menu .prompt-shortcut-filter { border-color: transparent; background: transparent; color: var(--af-muted); }
+.prompt-shortcut-menu .prompt-shortcut-filter[aria-pressed="true"] { color: var(--af-selected-foreground); background: var(--af-selected-background); }
+.prompt-shortcut-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.prompt-shortcut-source { flex: 0 0 auto; padding: 0 5px; border-radius: 3px; color: var(--af-muted); background: var(--af-menu-hover-background, rgba(128, 128, 128, 0.18)); font-size: 10px; }
 .prompt-shortcut-choose { display: flex; flex: 1 1 auto; min-width: 0; gap: 2px; flex-direction: column; }
 .prompt-shortcut-choose strong { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .prompt-shortcut-preview { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); }
 .prompt-shortcut-empty, .prompt-shortcut-status { margin: 0; padding: 4px 6px; color: var(--af-muted); }
-.prompt-shortcut-menu button { flex: 0 0 auto; padding: 2px 8px; border: 1px solid var(--af-button-border); border-radius: 4px; color: var(--af-button-foreground); background: var(--af-button-background); cursor: pointer; }
+.prompt-shortcut-menu button:not(.maestro-button) { flex: 0 0 auto; padding: 2px 8px; border: 1px solid var(--af-button-border); border-radius: 4px; color: var(--af-button-foreground); background: var(--af-button-background); cursor: pointer; }
 .prompt-shortcut-menu button:focus-visible {--af-focus-offset: 1px; }
 .prompt-shortcut-editor { display: grid; gap: 6px; }
 .prompt-shortcut-editor label { display: grid; gap: 4px; }
@@ -716,15 +726,3 @@
   .prompt-shortcut-editor { gap: 4px; }
   .prompt-shortcut-editor label { gap: 2px; }
 }
-
-/* While a request runs: whether the next message continues it (waits) or is answered now by another session. */
-.continue-current-toggle { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; min-height: 24px; margin: 0 0 0 auto; padding: 0 4px; border: 0; color: var(--af-muted); background: transparent; font-size: 12px; line-height: 16px; white-space: nowrap; cursor: pointer; }
-.continue-current-toggle[hidden] { display: none; }
-/* The gap sits on the switch, so the queued count keeps its auto margin and stays on the right border when it wraps alone. */
-.continue-current-toggle:has(+ .pending-queue-toggle:not([hidden])) { margin-inline-end: 8px; }
-.continue-current-toggle .toggle-icon { width: 24px; height: 15px; }
-.continue-current-toggle .toggle-thumb { fill: currentColor; }
-.continue-current-toggle[aria-pressed="true"] { color: var(--af-foreground); }
-.continue-current-toggle[aria-pressed="true"] .toggle-icon rect { fill: var(--af-option-active-background); stroke: var(--af-option-active-border); }
-.continue-current-toggle[aria-pressed="true"] .toggle-thumb { fill: var(--af-option-active-foreground); transform: translateX(10px); }
-.continue-current-toggle:focus-visible {--af-focus-offset: 1px; }

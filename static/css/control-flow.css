@@ -1,22 +1,60 @@
-.control-flow { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 12px; }
+.control-flow { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; padding: 0; }
 .control-flow[hidden] { display: none; }
 /* Background queue projections must not append performer screens to the conductor diagram. */
 body[data-control-view="flow"] :is(#conductor-queue-workers, #role-pools, #performers) { display: none; }
 body[data-control-view="flow"] #maestro-center { grid-template-rows: auto minmax(0, 1fr); }
 .control-flow :focus-visible { --af-focus-offset: 2px; }
 .conductor-flow { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.flow-toolbar { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; margin-bottom: 6px; padding: 4px; overflow-x: auto; }
-.flow-toolbar label { flex: none; display: flex; min-width: 0; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
-.flow-toolbar label select { width: 112px; min-width: 0; contain: paint; }
-.flow-toolbar .flow-search { flex: 1 0 110px; }
-.flow-toolbar input[type="search"] { flex: 1; width: 180px; min-width: 80px; }
+/* Filters, search, refresh and tabs stay on one physical header row. */
+.flow-toolbar { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }
+.flow-toolbar label { display: flex; min-width: 0; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.flow-toolbar .flow-search { flex: 1 1 120px; min-width: 40px; }
+.flow-toolbar input[type="search"] { flex: 1; width: 100%; min-width: 0; }
 .flow-toolbar input[type="date"] { width: 140px; min-width: 0; }
-.flow-dates, .flow-navigation { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; white-space: nowrap; }
+.flow-toolbar .flow-question-limit { flex: none; gap: 4px; }
+.flow-toolbar .flow-question-limit input { width: 48px; min-width: 0; }
 .flow-toolbar [hidden] { display: none; }
+.flow-filter-field { display: flex; flex: 0 1 94px; min-width: 54px; }
+.flow-filter-toggle { justify-content: space-between; width: 100%; min-width: 0; gap: 4px; white-space: nowrap; }
+.flow-filter-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.flow-filter-toggle > [aria-hidden] { flex: none; }
+/* Shared menu skin and toggle groups; only placement and sizing belong to this toolbar. */
+.flow-filter-popover { position: fixed; z-index: 5; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; width: min(250px, calc(100vw - 8px)); max-height: calc(100vh - 8px); padding: 6px; overflow: auto; }
+.flow-toolbar .flow-filter { display: flex; flex-wrap: wrap; min-width: 0; max-width: 100%; box-sizing: border-box; order: 0; margin: 0; }
+.flow-dates { display: flex; flex-direction: column; align-items: stretch; gap: 6px; white-space: nowrap; }
+.flow-dates label { justify-content: space-between; }
+.flow-toolbar :is(select, input, button) { box-sizing: border-box; height: var(--settings-control-height, 24px); min-height: 0; padding-block: 0; font-size: 12px; line-height: normal; }
+.flow-toolbar[hidden] { display: none; }
+.control-tools > .flow-toolbar.control-tab-tools { display: contents; }
+.control-tools > .flow-toolbar.control-tab-tools .flow-field-quiet { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.control-tools > .flow-toolbar.control-tab-tools .flow-search { width: auto; min-width: 40px; }
+.control-tools > .flow-toolbar.control-tab-tools .flow-search input { width: 100%; padding: 0 7px 0 25px; }
+.control-tools > .flow-toolbar.control-tab-tools input[type="date"] { width: 140px; }
+.control-tools > .flow-toolbar.control-tab-tools .flow-question-limit input { width: 48px; }
+body[data-control-view="flow"] .maestro-header { flex-wrap: nowrap; gap: 4px; }
+body[data-control-view="flow"] #control-tools { display: flex; flex: 1 1 300px; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }
+body[data-control-view="flow"] .maestro-header > .maestro-views { flex: 0 1 auto; min-width: 64px; align-self: center; }
+body[data-control-view="flow"] #maestro-refresh { flex: none; }
+@media (max-width: 480px) {
+  body[data-control-view="flow"] .maestro-header { padding-inline: 6px; }
+  .flow-question-limit .flow-field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+.flow-pathbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; }
+.flow-pathbar[hidden] { display: none; }
+/* A tracked request's next actor, reason and controls, inside the conductor graph itself. */
+.flow-request-bar[hidden] { display: none; }
+.flow-request-bar { flex: 1 1 320px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+/* At most two lines: a narrow screen keeps the next actor and reason readable and moves the controls below. */
+.flow-request-info { flex: 1 1 320px; display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--vscode-descriptionForeground); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.flow-request-stage { color: var(--vscode-foreground); font-weight: 600; }
+.flow-request-stage[data-stage="needs-human-decision"] { color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
+.flow-request-stage[data-stage="failed"] { color: var(--vscode-errorForeground); }
+.control-flow .maestro-button.flow-primary { border-color: transparent; background: var(--af-primary-background); color: var(--af-primary-foreground); }
+.control-flow .maestro-button.flow-primary:hover { background: var(--af-primary-hover); }
 .flow-observed { color: var(--vscode-descriptionForeground); font-size: 12px; }
 .flow-observed:empty { display: none; }
 .flow-stage { position: relative; flex: 1; min-width: 0; min-height: 0; }
-.flow-viewport { position: absolute; inset: 0; overflow: auto; border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
+.flow-viewport { position: absolute; inset: 0; overflow: auto; }
 .flow-graph { display: block; max-width: none; font-family: inherit; }
 .flow-graph text { fill: var(--vscode-foreground); font-size: 13px; }
 .flow-graph marker path { fill: var(--vscode-descriptionForeground); }
@@ -26,9 +64,15 @@ body[data-control-view="flow"] #maestro-center { grid-template-rows: auto minmax
 .flow-node { cursor: pointer; outline: none; }
 .flow-node > rect { fill: var(--vscode-editor-background); stroke: var(--vscode-panel-border); stroke-width: 1; }
 .flow-node:hover > rect { fill: var(--vscode-list-hoverBackground); }
+/* A session's fold control: a quiet square left of its header, the chevron in the muted text colour. */
+.flow-fold > rect { fill: transparent; stroke: transparent; }
+.flow-fold:hover > rect { fill: var(--vscode-list-hoverBackground); }
+.flow-fold:focus-visible > rect { stroke: var(--vscode-focusBorder); stroke-width: 2; }
+.flow-graph .flow-fold-mark { fill: var(--vscode-descriptionForeground); font-size: 13px; }
 .flow-node:focus-visible > rect, .flow-node-selected > rect { stroke: var(--vscode-focusBorder); stroke-width: 2; }
 .flow-node .flow-node-kind, .flow-node .flow-node-activity { fill: var(--vscode-descriptionForeground); font-size: 11px; }
 .flow-node .flow-node-title { font-weight: 600; }
+.flow-session-id { box-sizing: border-box; height: 100%; overflow-x: auto; overflow-y: hidden; white-space: nowrap; line-height: 20px; font-size: 11px; color: var(--vscode-descriptionForeground); user-select: text; scrollbar-width: thin; }
 .flow-node[data-status="running"] .flow-node-state { fill: var(--vscode-progressBar-background, var(--vscode-foreground)); }
 .flow-node[data-status="failed"] .flow-node-state { fill: var(--vscode-errorForeground); }
 .flow-node[data-status="needs-human-decision"] .flow-node-state, .flow-node .flow-attention { fill: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }

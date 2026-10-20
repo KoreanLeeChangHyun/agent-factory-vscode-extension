@@ -1,0 +1,185 @@
+const { artifactDirectory } = require('../support/artifact-output.cjs');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+// Human decision 2026-10-20 (message 46dc3acf): the chat's "대기 N건" counts only messages not yet assigned to a
+// conductor; a message already assigned and waiting to run is shown in that conductor's control center.
+async function checkQueueAssignment(page) {
+  const artifacts = artifactDirectory('queue-assignment-20261020', process.env.AF_RENDERING_ARTIFACT_DIR);
+  const frame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const post = async data => { await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data); await frame(); };
+  const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'orchestrate'] };
+  const initialize = () => post({ type: 'host.initialize', panelId: 'queue-assignment', role: 'main', runtimeAvailable: true, botsEnabled: false,
+    botsAvailable: false, companionAvailable: false, executionMode: 'workspace-write', capabilities: { submit: capability, send: capability } });
+  const execution = (model, reasoningEffort, fast) => ({ messageId: undefined, taskMode: 'orchestrate', businessMode: 'normal', model, reasoningEffort, fast,
+    agentPermissions: { main: 'bypass', work: 'workspace-write', verification: 'read-only' } });
+  const unassigned = { id: 'queue-unassigned', text: '아직 분배되지 않은 요청', attachments: [{ kind: 'image', name: 'screen.png', path: '/tmp/screen.png', mimeType: 'image/png' }],
+    execution: { ...execution('claude-opus-5-5', 'high', false), messageId: 'queue-unassigned' }, submittedAt: '2026-10-20T14:50:00.000Z' };
+  const assigned = { id: 'queue-assigned', text: '배정되어 실행을 기다리는 요청', attachments: [{ kind: 'file', name: 'notes.md', path: '/tmp/notes.md' }],
+    execution: { ...execution('gpt-6-astra', 'medium', true), messageId: 'queue-assigned' }, submittedAt: '2026-10-20T14:50:01.000Z' };
+  const route = (item, revision, status, agentId) => ({ messageId: item.id, producer: 'host-a', revision, observedAt: '2026-10-20T14:50:0' + revision + '.000Z',
+    status, request: item.text, ...(agentId ? { agentId, topic: item.text, selection: 'existing' } : {}) });
+  const label = () => page.locator('#pending-queue-label').textContent();
+  const toggle = page.locator('#pending-queue-toggle');
+  const original = item => ({ id: item.id, text: item.text, attachments: item.attachments, execution: item.execution });
+  const savedRequests = () => page.evaluate(() => window.saved.pendingRequests.map(({ id, text, attachments, execution }) => ({ id, text, attachments, execution })));
+
+  // Restored chat: the router is still choosing for one message; the other is assigned to main-chat-c1, which is busy.
+  await page.evaluate(fixture => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(fixture)), {
+    timeline: [], botVisible: false, running: true, pendingRequests: [unassigned, assigned],
+    messageRoutes: { [unassigned.id]: route(unassigned, 1, 'running'), [assigned.id]: route(assigned, 2, 'completed', 'main-chat-c1') }
+  });
+  await page.goto(new URL('?lang=ko', page.url()).href);
+  await initialize();
+  await post({ type: 'run.state', running: true });
+  for (const item of [unassigned, assigned]) await post({ type: 'chat.pending', id: item.id });
+  assert.equal(await toggle.isVisible(), true);
+  assert.equal(await label(), '대기 1건', 'only the unassigned message is counted');
+  await post({ type: 'queue.updated', count: 99 });
+  assert.match(await page.locator('#status-bar [data-item-id="queue"]').textContent(), /1$/, 'the status bar counts only the input queue, not conductor mailboxes');
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  const rows = page.locator('#pending-message-queue .pending-queue-item');
+  assert.equal(await rows.count(), 1, 'the list shows the same unassigned message only');
+  assert.match(await rows.first().textContent(), /아직 분배되지 않은 요청 · screen\.png/);
+  assert.doesNotMatch(await page.locator('#pending-message-queue').textContent(), /배정되어 실행을 기다리는 요청/);
+  await page.locator('.composer-region').screenshot({ path: path.join(artifacts, 'chat-queue-unassigned-only.png') });
+  assert.deepEqual(await savedRequests(), [original(unassigned), original(assigned)], 'no request, attachment or captured setting is dropped');
+
+  // The router assigns the waiting message: it leaves the chat count at that moment.
+  await post({ type: 'chat.route', route: route(unassigned, 3, 'completed', 'main-chat') });
+  assert.equal(await toggle.isHidden(), true, 'no unassigned message remains');
+  assert.deepEqual(await savedRequests(), [original(unassigned), original(assigned)]);
+
+  // Refresh: the same rule applies to the restored records.
+  // Route changes are saved after a short quiet interval, as in the webview host.
+  await page.waitForFunction(id => window.saved.messageRoutes?.[id]?.agentId === 'main-chat', unassigned.id);
+  await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
+  await page.goto(new URL('?lang=ko', page.url()).href);
+  await initialize();
+  await post({ type: 'run.state', running: true });
+  assert.equal(await toggle.isHidden(), true, 'assigned messages stay out of the chat count after a refresh');
+  assert.deepEqual(await savedRequests(), [original(unassigned), original(assigned)], 'restoration keeps the original requests and settings');
+
+  // The assigned message starts running: it leaves the pending records and appears in the conversation.
+  await post({ type: 'chat.started', id: assigned.id, text: assigned.text, attachments: assigned.attachments, runId: 'run-assigned' });
+  await page.waitForFunction(id => !window.saved.pendingRequests.some(item => item.id === id), assigned.id);
+  assert.deepEqual(await savedRequests(), [original(unassigned)], 'only the started request leaves the pending records');
+  assert.equal(await toggle.isHidden(), true);
+  await page.evaluate(() => sessionStorage.removeItem('submission-restoration-fixture'));
+
+  // Assigned sends that failed or are unconfirmed are not waiting either: they leave the waiting count and list, and
+  // are listed apart under their recovery count with the resend and receipt check intact.
+  const waiting = { ...unassigned, id: 'queue-mixed-unassigned', text: '분배 전 요청', execution: { ...unassigned.execution, messageId: 'queue-mixed-unassigned' } };
+  const failedSend = { ...assigned, id: 'queue-assigned-failed', text: '배정 후 전송 실패 요청', execution: { ...assigned.execution, messageId: 'queue-assigned-failed' } };
+  const unconfirmed = { ...assigned, id: 'queue-assigned-unconfirmed', text: '배정 후 접수 미확인 요청', attachments: [],
+    execution: { ...execution('claude-opus-5-5', 'low', false), messageId: 'queue-assigned-unconfirmed' } };
+  await page.evaluate(fixture => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(fixture)), {
+    timeline: [], botVisible: false, pendingRequests: [waiting, failedSend, unconfirmed],
+    messageRoutes: { [waiting.id]: route(waiting, 1, 'running'), [failedSend.id]: route(failedSend, 2, 'completed', 'main-chat-c1'),
+      [unconfirmed.id]: route(unconfirmed, 2, 'completed', 'main-chat-c2') }
+  });
+  await page.goto(new URL('?lang=ko', page.url()).href);
+  await initialize();
+  await post({ type: 'run.state', running: true });
+  await post({ type: 'chat.pending', id: waiting.id });
+  await post({ type: 'chat.rejected', id: failedSend.id, retryable: true });
+  await post({ type: 'chat.rejected', id: unconfirmed.id, retryable: false });
+  assert.equal(await label(), '대기 1건 · 보내지 못한 메시지 1건 · 확인 필요한 메시지 1건', 'the waiting count is the unassigned message only');
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  const sections = () => page.evaluate(() => {
+    const children = [...document.getElementById('pending-message-queue').children];
+    const split = children.findIndex(node => node.classList.contains('pending-queue-recovery'));
+    const items = list => list.filter(node => node.classList.contains('pending-queue-item')).map(node => node.firstChild.textContent);
+    return { waiting: items(split < 0 ? children : children.slice(0, split)), recovery: split < 0 ? [] : items(children.slice(split + 1)),
+      heading: split < 0 ? '' : children[split].textContent };
+  });
+  assert.deepEqual(await sections(), { waiting: ['분배 전 요청 · screen.png'], recovery: ['배정 후 전송 실패 요청 · notes.md', '배정 후 접수 미확인 요청'],
+    heading: '보내지 못한 메시지 1건 · 확인 필요한 메시지 1건' });
+  // The recovery notice and its action belong to the recovery section, after its heading.
+  assert.equal(await page.evaluate(() => {
+    const children = [...document.getElementById('pending-message-queue').children];
+    const split = children.findIndex(node => node.classList.contains('pending-queue-recovery'));
+    return children.findIndex(node => node.matches('.pending-queue-description, [data-queue-check]')) > split;
+  }), true);
+  assert.equal(await page.locator(`[data-queue-edit="${failedSend.id}"]`).count(), 1, 'a failed send can still be edited');
+  assert.equal(await page.locator(`[data-queue-remove="${failedSend.id}"]`).count(), 1, 'a failed send can still be removed');
+  await page.locator('.composer-region').screenshot({ path: path.join(artifacts, 'chat-queue-assigned-recovery.png') });
+  await page.locator('#pending-message-queue').evaluate(list => { list.scrollTop = list.scrollHeight; });
+  await page.locator('#pending-message-queue').screenshot({ path: path.join(artifacts, 'chat-queue-assigned-recovery-list.png') });
+  const sentStatus = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.status').at(-1));
+  const snapshotOf = item => ({ type: 'chat.send', id: item.id, text: item.text, attachments: item.attachments, execution: item.execution });
+  // Receipt check first: it is sent with the original request unchanged.
+  await page.locator('[data-queue-check]').click();
+  assert.deepEqual(await sentStatus(), { type: 'chat.status', ids: [unconfirmed.id], pendingRequests: [snapshotOf(unconfirmed)] });
+  assert.equal(await label(), '대기 1건 · 보내지 못한 메시지 1건');
+  // Then the resend, again with the original request, attachments and captured settings.
+  await page.locator('[data-queue-check]').click();
+  assert.deepEqual(await sentStatus(), { type: 'chat.status', ids: [failedSend.id], pendingRequests: [snapshotOf(failedSend)], retry: true });
+  assert.equal(await label(), '대기 1건', 'resolved recovery items leave only the unassigned waiting message');
+  await page.waitForFunction(count => window.saved.pendingRequests.length === count, 3);
+  assert.deepEqual(await savedRequests(), [original(waiting), original(failedSend), original(unconfirmed)], 'recovery never drops or rewrites a request');
+
+  // Control center, conductor tab: the assigned message waits under its own conductor; the router's message does not.
+  await page.goto(new URL('/center?lang=ko', page.url()).href);
+  const emit = async data => { await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data); await frame(); };
+  await emit({ type: 'control.center.project', view: 'flow' });
+  const running = { id: 'queue-running', text: '실행 중인 요청' };
+  const runningRun = { agentId: 'main-chat', runId: 'run-running', messageIds: [running.id], request: running.text, status: 'running', final: false, text: '' };
+  const snapshot = (assignedRun, unassignedRoute) => ({ type: 'control.flow.snapshot', chats: [{ chatId: 'chat', title: '채팅', routes: [
+    { ...route(running, 2, 'completed', 'main-chat') }, route(assigned, 2, 'completed', 'main-chat-c1'), unassignedRoute],
+  outputs: [{ id: 'output-running', producer: 'host', revision: 1, runs: [runningRun] },
+    ...(assignedRun ? [{ id: 'output-assigned', producer: 'host', revision: 1, runs: [assignedRun] }] : [])] }] });
+  const tracked = (item, stage, reason, agentId) => ({ id: JSON.stringify(['message', 'chat', item.id]), chatId: 'chat', chatTitle: '채팅', messageId: item.id,
+    text: item.text, corrections: [], ...(agentId ? { agentId } : {}), runs: [], tasks: 0, stage, next: 'conductor', reason,
+    updatedAt: '2026-10-20T14:50:05.000Z' });
+  const waitingState = async () => {
+    await emit(snapshot(undefined, route(unassigned, 1, 'running')));
+    await emit({ type: 'requests.state', requests: [tracked(running, 'running', 'conductor-running', 'main-chat'),
+      tracked(assigned, 'not-started', 'queued', 'main-chat-c1'), tracked(unassigned, 'not-started', 'routing')] });
+  };
+  // Each path is opened from a freshly loaded overview of the same records.
+  const reopen = async () => { await page.goto(new URL('/center?lang=ko', page.url()).href); await emit({ type: 'control.center.project', view: 'flow' }); };
+  await waitingState();
+  const graph = page.locator('#control-flow .flow-graph');
+  const node = id => graph.locator(`[data-node-id='${JSON.stringify(['message', 'chat', id])}']`);
+  // Edge IDs are JSON keys with quotes; compare the attribute values instead of building CSS selectors.
+  const edgeCount = key => graph.evaluate((svg, key) => [...svg.querySelectorAll('[data-edge-id]')].filter(edge => edge.dataset.edgeId === key).length, key);
+  const edge = (id, agentId, label) => ({ count: () => edgeCount(JSON.stringify([JSON.stringify(['message', 'chat', id]), JSON.stringify(['agent', agentId]), label])) });
+  const routerEdge = id => ({ count: () => edgeCount(JSON.stringify([JSON.stringify(['message', 'chat', id]), JSON.stringify(['router', 'chat']), 'routing'])) });
+  assert.equal(await node(assigned.id).count(), 1, 'the assigned waiting request is drawn on the conductor tab');
+  const conductorNode = agentId => graph.locator(`[data-node-id='${JSON.stringify(['agent', agentId])}']`);
+  assert.equal(await conductorNode('main-chat-c1').count(), 1, 'the assigned conductor is drawn');
+  assert.equal(await conductorNode('main-chat-c1').getAttribute('data-status'), 'waiting', 'its only request is waiting, not an unknown state');
+  assert.equal(await node(assigned.id).getAttribute('data-status'), 'not-started', 'the ledger shows it has not started yet');
+  // Overview lists each conductor's requests right after it; the router keeps the one it has not assigned.
+  const order = await graph.evaluate(svg => [...svg.querySelectorAll('[data-node-id]')].map(node => node.dataset.nodeId));
+  const after = owner => order[order.indexOf(owner) + 1];
+  assert.equal(after(JSON.stringify(['agent', 'main-chat-c1'])), JSON.stringify(['message', 'chat', assigned.id]));
+  assert.equal(after(JSON.stringify(['router', 'chat'])), JSON.stringify(['message', 'chat', unassigned.id]));
+  await page.locator('#control-flow').screenshot({ path: path.join(artifacts, 'control-center-assigned-waiting.png') });
+  // The request's own path shows the recorded assignment edge to that conductor.
+  await node(assigned.id).focus(); await page.keyboard.press('Enter');
+  assert.equal(await graph.getAttribute('data-view'), 'path');
+  assert.equal(await edge(assigned.id, 'main-chat-c1', 'assigned').count(), 1, 'it is connected to the conductor it was assigned to');
+  await page.locator('#control-flow').screenshot({ path: path.join(artifacts, 'control-center-assigned-path.png') });
+  await reopen(); await waitingState();
+  await node(unassigned.id).focus(); await page.keyboard.press('Enter');
+  assert.equal(await routerEdge(unassigned.id).count(), 1, 'the unassigned request stays with the router, not a conductor');
+  assert.equal(await graph.locator('[data-kind="conductor"]').count(), 0);
+  await reopen();
+
+  // The assigned request starts on its conductor: the same node becomes running.
+  await emit(snapshot({ agentId: 'main-chat-c1', runId: 'run-assigned', messageIds: [assigned.id], request: assigned.text, status: 'running', final: false, text: '' },
+    route(unassigned, 3, 'completed', 'main-chat')));
+  await emit({ type: 'requests.state', requests: [tracked(running, 'running', 'conductor-running', 'main-chat'),
+    tracked(assigned, 'running', 'conductor-running', 'main-chat-c1'), tracked(unassigned, 'not-started', 'queued', 'main-chat')] });
+  assert.equal(await node(assigned.id).getAttribute('data-status'), 'running');
+  assert.equal(await conductorNode('main-chat-c1').getAttribute('data-status'), 'running');
+  const owners = await graph.evaluate(svg => [...svg.querySelectorAll('[data-node-id]')].map(node => [node.dataset.kind, node.dataset.nodeId]));
+  const groupOf = id => owners.slice(0, owners.findIndex(([, nodeId]) => nodeId === id)).reverse().find(([kind]) => ['conductor', 'router'].includes(kind))?.[1];
+  assert.equal(groupOf(JSON.stringify(['message', 'chat', unassigned.id])), JSON.stringify(['agent', 'main-chat']), 'the newly assigned request moves under its conductor');
+  assert.equal(await graph.locator(`[data-node-id='${JSON.stringify(['router', 'chat'])}']`).count(), 0, 'nothing is left with the router');
+  await page.locator('#control-flow').screenshot({ path: path.join(artifacts, 'control-center-after-start.png') });
+}
+
+module.exports = { checkQueueAssignment };

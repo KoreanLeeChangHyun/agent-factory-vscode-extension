@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Repeatable end-to-end scenarios on the development host's "디버그센터" chat (scripts/debug-chat.mjs drives it). Each
+// Repeatable end-to-end scenarios on the development host's "지휘자" (conductor) chat (scripts/debug-chat.mjs drives it). Each
 // scenario sends its messages, then judges the outcome from real evidence only: the bridge results (routing, answers,
 // delegated runs, the conductor's reports), the chat's rendered timeline, the runtime's run records (states, the
 // performers' commands) and the sandbox project's Git state. Files a scenario asked performers to create are removed
 // afterwards unless --keep; nothing else in the sandbox is touched.
 //
 //   node scripts/debug-scenario.mjs list
-//   node scripts/debug-scenario.mjs run all | extended | <name> [<name> ...] [--keep] [--chat 디버그센터]
+//   node scripts/debug-scenario.mjs run all | extended | <name> [<name> ...] [--keep] [--chat 지휘자]
 //
 // The run holds <bridge>/lease.json, so send, clear and reload through debug-chat.mjs from other sessions wait until it
 // ends; a restart from elsewhere (a window reload) still interrupts a scenario, which is then run once more.
@@ -213,7 +213,7 @@ class Scenario {
     }
     return undefined;
   }
-  /** Corrections the conductor itself sent back to a task after comparing its result with Done (result alignment). */
+  /** Corrections the conductor itself sent back to a task; relay forbids them (Human decision 2026-10-20). */
   mainRevisions(agentId, runId) { return (this.loopOf(agentId, runId)?.userRevisions ?? []).filter(revision => revision.actor === "main"); }
   /** Work runs started since the scenario began whose request names the given text, newest last. */
   workRunsNaming(text, since) {
@@ -284,7 +284,7 @@ const SCENARIOS = {
       const [worker] = s.delegated(first, { profile: "workLight", status: "completed" });
       s.reported(first);
       s.expectFile(file, [s.line("create")]);
-      // Result alignment must not send back a result that already matches Done.
+      // Main relays the result and never sends it back on its own.
       if (worker) s.check("맞는 결과는 지휘자가 되돌리지 않음", !s.mainRevisions(worker.agentId, worker.runId).length);
       const second = await s.send(`${s.tag} 추가: 방금 만든 ${basename(file)} 파일 끝에 \`${s.line("append")}\` 한 줄을 추가하도록 같은 작업자에게 다시 맡겨 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
       const [again] = s.delegated(second, { profile: "workLight", status: "completed" });
@@ -293,28 +293,25 @@ const SCENARIOS = {
       s.expectFile(file, [s.line("create"), s.line("append")]);
     }
   },
-  "alignment-gap": {
-    summary: "작업 결과가 Done과 다르면 지휘자가 보고 전에 잡아 같은 작업자에게 되돌리고, 맞춰진 뒤 보고한다",
+  "relay-result": {
+    summary: "지휘자가 사용자님 원문을 그대로 수행자에게 전달하고, 결과를 스스로 되돌리지 않고 수행자가 보고한 대로 전한다",
     async run(s) {
-      const file = s.file("align"), expected = s.line("align"), since = Date.now();
-      const work = s.start(`${s.tag}: 작업자에게 맡겨 주세요. sandbox의 ${file} 파일을 새로 만들고 내용은 \`${expected}\` 한 줄만 적어 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
-      // The moment the Worker finishes, its file is changed behind its back: the report then disagrees with reality,
-      // as R5 did on 2026-10-18. Only Main's own comparison with Done can notice.
+      const file = s.file("relay"), expected = s.line("relay"), since = Date.now();
+      const text = `${s.tag}: 작업자에게 맡겨 주세요. sandbox의 ${file} 파일을 새로 만들고 내용은 \`${expected}\` 한 줄만 적어 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`;
+      const work = s.start(text);
+      // The moment the Worker finishes, its file is changed behind its back. Main relays and does not intervene
+      // (Human decision 2026-10-20): it must not compare the result itself and send the task back.
       const first = await s.waitFor(() => s.workRunsNaming(file, since).find(run => run.state.status === "completed"), "the Worker's first run", 900);
       writeFileSync(join(s.project.root, file), "변조된 내용\n");
       s.note(`작업자 ${first.agentId}/${first.runId.slice(-8)} 완료 직후 파일을 다른 내용으로 바꿈`);
       const outcome = await work.done;
       s.verifyMessage(outcome, "settled");
+      let request = ""; try { request = readFileSync(join(s.runDir(first.agentId, first.runId), "request.md"), "utf8"); } catch { /* reported below */ }
+      s.check("위임문에 사용자님 원문이 그대로 들어감", request.includes(text.slice(s.tag.length + 2)), request.slice(0, 200));
       const revisions = s.mainRevisions(first.agentId, first.runId);
-      s.check("지휘자가 불일치를 잡아 같은 작업으로 되돌림", revisions.length >= 1,
-        revisions.map(revision => JSON.stringify(revision.message.slice(0, 120))).join(" / ") || "되돌림 없음");
-      const runs = s.workRunsNaming(file, since);
-      const again = runs.filter(run => run.agentId === first.agentId && run.runId !== first.runId);
-      s.check("같은 작업자가 다시 실행함", again.length >= 1, runs.map(run => `${run.agentId}/${run.runId.slice(-8)} ${run.state.status}`).join(", "));
-      s.check("고친 것은 작업자임 (지휘자가 직접 고치지 않음)", again.some(run => s.runActions(run.agentId, run.runId).some(action => action.includes(basename(file)))));
-      s.expectFile(file, [expected]);
-      const reports = (outcome.result?.followUps ?? []).flatMap(followUp => followUp.runs);
-      s.check("되돌림 알림 뒤, 맞춰진 결과의 보고가 따로 옴", reports.length >= 2, `보고 ${reports.length}개`);
+      s.check("지휘자가 스스로 되돌리지 않음", !revisions.length, revisions.map(revision => JSON.stringify(revision.message.slice(0, 120))).join(" / "));
+      const again = s.workRunsNaming(file, since).filter(run => run.agentId === first.agentId && run.runId !== first.runId);
+      s.check("수행자를 다시 실행하지 않음", !again.length, again.map(run => `${run.agentId}/${run.runId.slice(-8)} ${run.state.status}`).join(", "));
       s.reported(outcome.result);
       for (const followUp of outcome.result?.followUps ?? []) for (const run of followUp.runs) s.note(`지휘자 보고: ${(run.answer ?? "").replace(/\s+/g, " ").slice(0, 160)}`);
     }
@@ -693,7 +690,7 @@ async function runScenario(name, attemptRun, run) {
     const final = await snapshot();
     verifyTimeline(s, timeline, final.snapshot?.timeline ?? []);
     const tabs = (await chat(["status"]).done).stdout.match(/tabs (\d+)/)?.[1];
-    s.check("디버그센터 탭 1개", tabs === "1", `tabs ${tabs}`);
+    s.check("지휘자 탭 1개", tabs === "1", `tabs ${tabs}`);
   } catch (error) { s.check("화면 확인", false, error instanceof Error ? error.message : String(error)); }
   const png = join(BRIDGE, "traces", `scenario-${attemptRun}-${name}.png`);
   const capture = await chat(["capture", "--wait-sec", "60", "--out", png]).done;

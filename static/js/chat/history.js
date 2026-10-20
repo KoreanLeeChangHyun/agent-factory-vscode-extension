@@ -44,7 +44,9 @@ globalThis.AgentFactoryChat.history = function (host) {
   }
   function requestHistory(name) {
     if (name === "contracts") {
-      document.getElementById("contract-list-list").replaceChildren(historyEmpty("contracts.loading"));
+      const list = document.getElementById("contract-list-list");
+      if (list.querySelector(".contract-list-entry")) globalThis.AgentFactoryLoading.refreshing(list, true);
+      else list.replaceChildren(globalThis.AgentFactoryLoading.skeleton(t("contracts.loading"), 3, "history-empty"));
       vscode.postMessage({ type: "contracts.request" });
     }
     // Contracts show their linked task counts, so both tabs refresh the project's task briefs.
@@ -131,13 +133,14 @@ globalThis.AgentFactoryChat.history = function (host) {
     conversationStatus.textContent = t("feedback.history.waiting");
     conversationMessages.setAttribute("aria-busy", "true");
     if (append) conversationOlder.textContent = t("ui.conversation.loading");
-    if (!append) conversationMessages.replaceChildren(historyEmpty("ui.conversation.loading"));
+    if (!append) conversationMessages.replaceChildren(globalThis.AgentFactoryLoading.indicator(t("ui.conversation.loading"), "history-empty"));
     vscode.postMessage({ type: "conversation.read", conversationId: selectedConversationId,
       requestId: "conversation-read-" + (++conversationReadId), ...(append && conversationBefore ? { before: conversationBefore } : {}) });
   }
 
   function showConversationList(message) {
     conversationList.replaceChildren();
+    globalThis.AgentFactoryLoading.refreshing(conversationList, false);
     if (message.error) {
       const error = historyEmpty("ui.conversation.empty");
       error.textContent = t("ui.conversation.failed", message.error);

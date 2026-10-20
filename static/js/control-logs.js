@@ -1,18 +1,20 @@
 (function () {
   "use strict";
   globalThis.AgentFactoryControlLogs = function ({ container, vscode, t, language, saved, persist }) {
-    let runs = [], sequence = 0, catalogRequest = 0, pageRequest = 0, exportRequest = 0, visible = false, busy = false, initialized = false, next, catalogSignature;
+    let runs = [], sequence = 0, catalogRequest = 0, pageRequest = 0, visible = false, busy = false, initialized = false, next, catalogSignature;
     let query = { ...(saved || {}), offset: 0 }, signature = "";
     const node = (tag, text, className) => { const element = document.createElement(tag); if (text !== undefined) element.textContent = text; if (className) element.className = className; return element; };
     const toolbar = node("div", undefined, "logs-toolbar");
-    // People look up one request; reading the records in depth is left to AI (copy or ask the conductor).
+    // People look up one request; reading the records in depth is left to the conductor.
     const requestLabel = node("label", t("logs.request"));
     const requestInput = node("input"); requestInput.type = "search"; requestInput.dataset.logField = "request";
-    requestInput.placeholder = t("logs.request.placeholder"); requestInput.spellcheck = false;
+    requestInput.placeholder = t("logs.request.placeholder"); requestInput.title = t("logs.request.hint"); requestInput.spellcheck = false;
     requestLabel.append(requestInput); toolbar.append(requestLabel);
-    const refresh = node("button", t("logs.refresh"), "maestro-button"); refresh.type = "button";
-    const copy = node("button", t("logs.copy"), "maestro-button"); copy.type = "button";
-    toolbar.append(refresh, copy);
+    const refresh = node("button", undefined, "maestro-icon-button"); refresh.type = "button";
+    refresh.setAttribute("aria-label", t("logs.refresh")); refresh.title = t("logs.refresh");
+    const refreshIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); refreshIcon.setAttribute("viewBox", "0 0 16 16"); refreshIcon.setAttribute("aria-hidden", "true"); refreshIcon.setAttribute("focusable", "false");
+    const refreshPath = document.createElementNS("http://www.w3.org/2000/svg", "path"); refreshPath.setAttribute("d", "M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3");
+    refreshIcon.append(refreshPath); refresh.append(refreshIcon); toolbar.append(refresh);
     const status = node("p", "", "logs-status"); status.setAttribute("role", "status");
     const issues = node("details", undefined, "logs-issues");
     const list = node("div", undefined, "logs-list");
@@ -40,7 +42,6 @@
       if (!visible) return;
       if (reset) { query.offset = 0; signature = ""; list.replaceChildren(); }
       busy = true; pageRequest = ++sequence;
-      status.textContent = t("logs.loading");
       persist(query);
       vscode.postMessage({ type: "logs.read.request", requestId: pageRequest, query: { ...query } });
     }
@@ -51,18 +52,6 @@
       clearTimeout(debounce); debounce = setTimeout(() => read(true), 300);
     });
     refresh.addEventListener("click", () => { catalog(); read(); });
-    // AI readers get every matching record (not only this page) as one JSON object per line.
-    copy.addEventListener("click", () => {
-      exportRequest = ++sequence; status.textContent = t("logs.copying");
-      vscode.postMessage({ type: "logs.read.request", requestId: exportRequest, query: { ...query, offset: 0, all: true } });
-    });
-    function exported(row) {
-      let body = row.body;
-      if (/\.jsonl?$/.test(row.source)) try { body = JSON.parse(row.body); } catch { /* keep original text */ }
-      const entry = { at: row.at, timeKind: row.timeKind, agentId: row.agentId, runId: row.runId, role: row.role, workflowId: row.workflowId, taskId: row.taskId,
-        kind: row.kind, event: row.event, severity: row.severity, summary: row.summary, durationMs: row.durationMs, tokens: row.tokens, raw: row.raw, source: row.source + ":" + row.line, body };
-      return JSON.stringify(entry);
-    }
     const duration = ms => !(ms > 0) ? "" : ms < 1000 ? Math.round(ms) + " ms" : ms < 60000 ? (ms / 1000).toFixed(1) + " s" : Math.floor(ms / 60000) + ":" + String(Math.round(ms % 60000 / 1000)).padStart(2, "0");
     const amount = value => typeof value === "number" ? value.toLocaleString(language) : "?";
     function usage(tokens) {
@@ -86,14 +75,6 @@
       issues.append(items);
     }
     function receive(message) {
-      if (message.type === "logs.page" && message.requestId === exportRequest) {
-        exportRequest = 0;
-        if (message.error) { status.textContent = t("logs.error") + " · " + message.error; return; }
-        const rows = Array.isArray(message.rows) ? message.rows : [];
-        if (rows.length) vscode.postMessage({ type: "message.copy", text: rows.map(exported).join("\n") + "\n" });
-        status.textContent = rows.length ? t("logs.copied", rows.length) : t("logs.empty");
-        return;
-      }
       if (message.type === "logs.runs" && message.requestId === catalogRequest) {
         if (message.error) { status.textContent = t("logs.error") + " · " + message.error; return; }
         const changed = catalogSignature !== JSON.stringify(message.runs);
@@ -107,6 +88,7 @@
       }
       if (message.type !== "logs.page" || message.requestId !== pageRequest) return;
       busy = false;
+      globalThis.AgentFactoryLoading.unmark(status);
       if (message.error) { status.textContent = t("logs.error") + " · " + message.error; issues.hidden = true; list.replaceChildren(); signature = ""; previous.disabled = more.disabled = true; return; }
       const rows = Array.isArray(message.rows) ? message.rows : [];
       status.textContent = !rows.length ? t("logs.empty") : message.total !== undefined ? t("logs.count", (query.offset || 0) + 1, (query.offset || 0) + rows.length, message.total)

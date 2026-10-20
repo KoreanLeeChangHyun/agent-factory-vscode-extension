@@ -9,6 +9,45 @@ const source = await readFile(new URL('../../static/js/chat/output-presenter.js'
 const plain = value => JSON.parse(JSON.stringify(value));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+test('controller publishes tool observations to the output consumed by the conductor screen', async () => {
+  const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
+  const snapshots = [], rows = [];
+  let delivered = false;
+  const controller = new ChatSessionController({
+    async activeRun() {},
+    async send(agentId) { return { agentId, runId: 'tool-run' }; },
+    async updates() {
+      if (delivered) return { cursor: 1, updates: [] };
+      delivered = true;
+      return { cursor: 1, updates: [{ kind: 'activity', id: 'read', category: 'file', phase: 'started', title: 'Read app.ts', text: 'app.ts' }] };
+    },
+    async status() { return { status: 'completed' }; },
+    async result() { return { status: 'completed', text: 'Done' }; }
+  }, { onBound() {}, onRunningChanged() {}, onAssistantText() {}, onProgress() {}, onUsage() {}, onError() {},
+    onActivity: row => rows.push(row), onOutput: output => snapshots.push(output) }, 'main', { pollIntervalMs: 0 });
+  await controller.send('Inspect the file', [], { messageId: 'message' });
+  assert.equal(rows[0].id, 'tool-run:read');
+  assert.ok(snapshots.some(output => output.runs.some(run => run.runId === 'tool-run' && run.activity?.text === 'Read app.ts')));
+});
+
+test('runtime activity follows only its own unfinished run and keeps assistant commentary intact', () => {
+  const snapshots = [];
+  const output = new ChatOutputPresenter(value => snapshots.push(value));
+  output.start('main', 'active', 'A', ['a']);
+  output.start('main-c1', 'other', 'B', ['b']);
+  output.progress('active', 'Inspecting files');
+  output.activity('active', { id: 'read', phase: 'started', text: 'Read app.ts' });
+  const latest = id => snapshots.filter(item => item.runs.some(run => run.runId === id)).at(-1).runs.find(run => run.runId === id);
+  assert.equal(latest('active').activity.text, 'Read app.ts');
+  assert.equal(latest('active').commentary, 'Inspecting files');
+  assert.equal(latest('other').activity, undefined);
+  output.finish('active', 'completed', 'Done');
+  const count = snapshots.length;
+  output.activity('active', { id: 'late', phase: 'started', text: 'Stale activity' });
+  assert.equal(snapshots.length, count);
+  output.clear();
+});
+
 test('output snapshots keep the captured session mode through streaming, completion and replay', () => {
   const snapshots = [];
   const output = new ChatOutputPresenter(value => snapshots.push(value));
@@ -41,10 +80,11 @@ test('the editor reads a related earlier answer only once it has finished, cites
   assert.equal(latest('output-a').synthesis, undefined, 'the earlier answer is never edited or moved');
   assert.deepEqual(plain(latest('output-a').runs.map(run => run.runId)), ['a']);
   output.finish('b', 'completed', 'Contradictory source replay');
-  assert.equal(pending.length, 2, 'a changed answer is edited again');
+  assert.equal(pending.length, 1, 'the replacement waits for the aborted provider call to settle');
   assert.equal(pending[0].signal.aborted, true);
   pending[0].resolve({ reply: 'Stale answer', sources: ['b'] });
   await tick();
+  assert.equal(pending.length, 2, 'a changed answer is edited again after the previous call settles');
   assert.notEqual(latest('output-b').synthesis?.status, 'ready');
   pending[1].resolve({ reply: 'Latency follows storage [1].', sources: ['b'] });
   await tick();
@@ -182,7 +222,8 @@ test('editor observation distinguishes no call, waiting, invoked model, completi
   output.finish('a', 'completed', 'A result');
   assert.deepEqual(plain(latest('output-b').editor), { status: 'waiting' }, 'B is still running');
   output.finish('b', 'completed', 'B result');
-  assert.deepEqual(plain(latest('output-b').editor), { status: 'running', model: 'gpt-editor' });
+  assert.deepEqual(plain(latest('output-b').editor), { status: 'running', model: 'gpt-editor', startedAt: latest('output-b').editor.startedAt });
+  assert.ok(Number.isFinite(Date.parse(latest('output-b').editor.startedAt)));
   pending[0].resolve({ reply: 'B builds on A', sources: pending[0].sources });
   await tick();
   assert.equal(latest('output-b').editor.status, 'completed');
@@ -212,6 +253,34 @@ test('the editor takes one finished output at a time, in the order they finished
   pending[1].resolve({ reply: 'B edited', sources: ['b'] });
   await tick();
   assert.deepEqual([latest('output-c').synthesis.text, latest('output-b').synthesis.text], ['C edited', 'B edited']);
+});
+
+test('all final conductor answers pass through one output queue; unprepared sources never occupy its worker', async () => {
+  const snapshots = [], pending = [];
+  const output = new ChatOutputPresenter(value => snapshots.push(value), (prompt, schema) => new Promise(resolve => pending.push({ resolve, schema })));
+  const latest = id => snapshots.filter(item => item.id === 'output-' + id).at(-1);
+  const execution = { taskMode: 'orchestrate' };
+  output.start('owner', 'base', 'Base', ['base'], execution);
+  output.finish('base', 'completed', 'Base');
+  assert.equal(latest('base').delivery, 'ready');
+  output.relate('slow', ['output-base']); output.start('owner', 'slow', 'Slow edit', ['slow'], execution);
+  output.finish('slow', 'completed', 'Slow');
+  output.start('peer', 'plain', 'No synthesis', ['plain'], execution);
+  output.finish('plain', 'completed', 'Plain answer');
+  assert.equal(latest('plain').delivery, 'pending', 'passthrough cannot overtake the answer Output is processing');
+  pending[0].resolve({ reply: 'Edited slow', sources: ['slow'] }); await tick();
+  assert.equal(latest('plain').delivery, 'ready');
+  const ready = snapshots.filter(item => item.delivery === 'ready').map(item => item.id);
+  assert.ok(ready.indexOf('output-slow') < ready.indexOf('output-plain'));
+  // A future result that still needs a running source is outside the ready queue, not a waiting output worker.
+  output.start('owner', 'unfinished', 'Still executing', ['unfinished'], execution);
+  output.relate('dependent', ['output-unfinished']); output.start('peer', 'dependent', 'Needs source', ['dependent'], execution);
+  output.finish('dependent', 'completed', 'Dependent');
+  output.start('peer', 'independent', 'Ready now', ['independent'], execution); output.finish('independent', 'completed', 'Independent');
+  assert.equal(latest('dependent').delivery, 'pending');
+  assert.equal(latest('independent').delivery, 'ready', 'Output takes a ready result immediately');
+  assert.equal(pending.length, 1, 'no inference starts against an unfinished source');
+  output.clear();
 });
 
 test('routing snapshot rejects older events and restores unknown activity without inventing completion', () => {

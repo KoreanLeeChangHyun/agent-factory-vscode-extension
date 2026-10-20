@@ -231,7 +231,8 @@
       const notice = el("p", noticeText, "performers-notice"); notice.setAttribute("role", "status"); container.append(notice);
       container.append(toolbar());
       if (!projection) {
-        container.append(el("p", connection === "error" ? `${label("상태 동기화에 연결할 수 없습니다.", "Cannot connect to state sync.")} ${connectionError}` : label("수행자 상태를 불러오는 중입니다.", "Loading performer state."), "performers-state"));
+        container.append(connection === "error" ? el("p", `${label("상태 동기화에 연결할 수 없습니다.", "Cannot connect to state sync.")} ${connectionError}`, "performers-state")
+          : globalThis.AgentFactoryLoading.indicator(label("수행자 상태를 불러오는 중입니다.", "Loading performer state."), "performers-state"));
         return restoreFocus(focusKey, focusRowId);
       }
       const conductor = projection.conductor || { sessions: [] };

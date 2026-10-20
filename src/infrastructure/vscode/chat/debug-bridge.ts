@@ -1,6 +1,6 @@
 /**
- * Development-host test bridge for a designated chat, by default "디버그센터" (Human request 2026-10-17,
- * message 1e9561e3). An agent drops a request file; the bridge makes that chat submit messages through its
+ * Development-host test bridge for a designated chat, by default the project's conductor chat "지휘자" (Human request
+ * 2026-10-17, message 1e9561e3; that chat, formerly "디버그센터", has the conductor's fixed name since 2026-10-20). An agent drops a request file; the bridge makes that chat submit messages through its
  * own composer, exactly as typed, records every host↔webview message and the related diagnostics in a
  * per-request trace, and keeps a result file with each message's routing, runs and answer.
  * The extension creates it only in ExtensionMode.Development; installed releases never read requests.
@@ -9,9 +9,10 @@ import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "nod
 import { join } from "node:path";
 import type { DiagnosticEvent } from "../../../common/diagnostics";
 import type { ClientMessage, HostMessage } from "../../../protocol/messages";
+import { CONDUCTOR_CHAT_TITLE } from "../../../modules/chat/conductor-chat";
 
 export const DEBUG_BRIDGE_DIRECTORY = "debug-bridge";
-export const DEFAULT_DEBUG_CHAT = "디버그센터";
+export const DEFAULT_DEBUG_CHAT = CONDUCTOR_CHAT_TITLE;
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,80}$/;
 const POLL_MS = 400;
 const HEARTBEAT_MS = 5_000;
@@ -37,8 +38,8 @@ export interface DebugDelegation {
 }
 export interface DebugBridgeHost {
   chats(): Promise<readonly DebugChat[]>;
-  /** Opens the chat if needed; resolves once its webview finished client.ready. */
-  open(panelId: string): Promise<boolean>;
+  /** Read-only observation needs the view; input additionally needs the initialized composer. */
+  open(panelId: string, forInput?: boolean): Promise<boolean>;
   post(panelId: string, message: HostMessage): Promise<boolean>;
   /** Handles a message as if the chat webview had sent it. */
   deliver(panelId: string, message: unknown): Promise<void>;
@@ -49,6 +50,8 @@ export interface DebugBridgeHost {
   runRecords(panelId: string, agentId: string, runId: string): Promise<{ readonly trace: readonly string[]; readonly events: readonly string[] } | undefined>;
   /** Restarts the development host's extension host so it loads the latest build; the bridge restarts with it. */
   reload?(): Promise<void>;
+  /** Closes the chat's editor tab as the Human would; a later open() reopens the same chat. */
+  close?(panelId: string): Promise<boolean>;
   /**
    * One control center screen of the chat's project, opened without taking focus if it was not open, as a target that
    * post() accepts and whose webview reports under the same ID; `close` closes it again when it was opened for this.
@@ -66,7 +69,7 @@ export interface DebugTap {
   inference(panelId: string, record: Readonly<Record<string, unknown>>): void;
 }
 
-type Action = "send" | "snapshot" | "clear" | "status" | "reload" | "capture" | "quota";
+type Action = "send" | "snapshot" | "clear" | "status" | "reload" | "capture" | "quota" | "close";
 interface Request {
   readonly id: string; readonly action: Action; readonly chat: string; readonly messages: readonly string[]; readonly gapMs: number;
   /** capture: selectors clicked in the live chat before capturing, undone afterwards unless keep is set. */
@@ -85,6 +88,7 @@ interface TrackedMessage {
   route?: Record<string, unknown>; outputId?: string; runs: TrackedRun[];
   /** The Editor's combined answer for this message's output, when its output groups several answers. */
   editor?: { status: string; text?: string };
+  delivery?: "pending" | "ready";
 }
 interface Session {
   readonly request: Request; readonly trace: string; readonly started: number;
@@ -93,7 +97,7 @@ interface Session {
   /** Where ask() posts and whose reports it accepts, when not the chat itself (a control center screen). */
   target?: string;
   /** Answers the chat produced on its own during the test, such as a conductor's report of delegated work. */
-  followUps: { outputId: string; runs: TrackedRun[]; editor?: { status: string; text?: string } }[];
+  followUps: { outputId: string; runs: TrackedRun[]; editor?: { status: string; text?: string }; delivery?: "pending" | "ready" }[];
   /** Notices the chat showed during the test, such as an automatic provider switch. */
   notices: { level: string; text: string; at: string }[];
   delegation?: DebugDelegation; delegationCheckedAt?: number;
@@ -269,9 +273,16 @@ export class DebugBridge implements DebugTap {
       const chat = matches.find(candidate => candidate.open) ?? matches[0];
       if (!chat) throw new Error(`No chat titled or identified as ${JSON.stringify(request.chat)}. Chats: ${chats.map(item => item.title).join(", ")}`);
       session.chat = chat;
+      if (request.action === "close") {
+        // Closing must not open the chat first; the next action reopens it through the ordinary open path.
+        session.phase = "closing chat";
+        if (!this.host.close) throw new Error("This host cannot close a chat");
+        await this.finish(session, "settled", { closed: await this.host.close(chat.panelId) });
+        return;
+      }
       session.phase = "opening chat";
       await this.save(session);
-      if (!await this.host.open(chat.panelId)) throw new Error("The chat panel did not become ready");
+      if (!await this.host.open(chat.panelId, request.action === "send")) throw new Error("The chat panel did not become ready");
       session.chat = { ...chat, agentId: this.host.activity(chat.panelId)?.agentId ?? chat.agentId, open: true };
       if (request.action === "clear") {
         session.phase = "clearing conversation";
@@ -358,17 +369,22 @@ export class DebugBridge implements DebugTap {
    * for its output (observed 2026-10-18: the test settled before the combined answer arrived), and the chat is idle.
    */
   private settledState(session: Session): "settled" | "decision" | undefined {
-    if (session.decisionRunId) return "decision";
+    if (session.decisionRunId) {
+      // A source can ask a question before Output has delivered it. Observe the actual question delivery first.
+      const pending = [...session.messages, ...session.followUps].some(item => item.runs.some(run => run.runId === session.decisionRunId) &&
+        (item.delivery === "pending" || item.editor?.status === "pending"));
+      return pending ? undefined : "decision";
+    }
     const activity = session.chat ? this.host.activity(session.chat.panelId) : undefined;
     if (!activity || activity.running || activity.queued || activity.pending) return undefined;
     for (const message of session.messages) {
       if (message.inputError || message.rejected) continue;
       if (!message.messageId || !message.acceptedAt || !message.runs.length) return undefined;
       if (message.runs.some(run => !run.final)) return undefined;
-      if (message.editor?.status === "pending") return undefined;
+      if (message.editor?.status === "pending" || message.delivery === "pending") return undefined;
     }
     for (const followUp of session.followUps) {
-      if (followUp.runs.some(run => !run.final) || followUp.editor?.status === "pending") return undefined;
+      if (followUp.runs.some(run => !run.final) || followUp.editor?.status === "pending" || followUp.delivery === "pending") return undefined;
     }
     return "settled";
   }
@@ -410,6 +426,7 @@ export class DebugBridge implements DebugTap {
             if (!item) continue;
             matched = true;
             item.outputId = message.output.id;
+            item.delivery = message.output.delivery;
             Object.assign(run(item, source.runId), { agentId: source.agentId, status: source.status, final: source.final,
               ...(source.final ? { answer: source.text } : {}) });
             const synthesis = message.output.synthesis;
@@ -429,6 +446,7 @@ export class DebugBridge implements DebugTap {
           let followUp = session.followUps.find(item => item.outputId === message.output.id);
           if (!followUp && message.output.runs.some(source => !source.final)) session.followUps.push(followUp = { outputId: message.output.id, runs: [] });
           if (followUp) {
+            followUp.delivery = message.output.delivery;
             for (const source of message.output.runs) {
               let value = followUp.runs.find(candidate => candidate.runId === source.runId);
               if (!value) followUp.runs.push(value = { runId: source.runId });
@@ -594,7 +612,7 @@ export function parseRequest(value: unknown): Request {
   const record = value as Record<string, unknown>;
   if (record.schemaVersion !== 1) throw new Error("schemaVersion must be 1");
   if (typeof record.id !== "string" || !REQUEST_ID.test(record.id)) throw new Error("id must match [A-Za-z0-9._-]{1,80}");
-  if (!["send", "snapshot", "clear", "status", "reload", "capture", "quota"].includes(String(record.action))) throw new Error("action must be send, snapshot, clear, status, reload, capture or quota");
+  if (!["send", "snapshot", "clear", "status", "reload", "capture", "quota", "close"].includes(String(record.action))) throw new Error("action must be send, snapshot, clear, status, reload, capture, quota or close");
   const chat = record.chat === undefined ? DEFAULT_DEBUG_CHAT : record.chat;
   if (typeof chat !== "string" || !chat.trim()) throw new Error("chat must be a chat title or panel ID");
   const messages = record.messages ?? [];

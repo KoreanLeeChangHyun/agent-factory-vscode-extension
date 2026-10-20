@@ -152,6 +152,26 @@ async function checkMessageFlow(page) {
   await emit({ type: 'control.flow.snapshot', chats: [{ chatId: 'chat', title: '복원', routes: [route], outputs: [output] }] });
   assert.equal(await board.locator('.flow-node[data-kind="conductor"]').getAttribute('data-status'), 'running');
   assert.equal(await board.locator('.flow-node[data-kind="request"]').getAttribute('data-status'), 'running');
+  await emit({ type: 'requests.state', requests: [{ id: JSON.stringify(['message', 'chat', 'flow-message']), stage: 'running', next: 'conductor', reason: 'conductor-running' }] });
+  const liveChats = [{ chatId: 'chat', title: '현재 활동', routes: [route], outputs: [{ ...output, revision: 2,
+    runs: [{ ...run, commentary: '레이아웃을 확인하고 있습니다.', activity: { id: 'read', phase: 'started', text: 'timeline.css 읽는 중 <script>bad()</script>' } }] }] }];
+  await emit({ type: 'control.flow.snapshot', chats: liveChats });
+  for (const width of [1280, 465, 360]) {
+    await page.setViewportSize({ width, height: 556 });
+    const current = board.locator('.flow-node-current-activity');
+    assert.equal(await current.count(), 1, 'current activity stays visible alongside tracking metadata');
+    assert.match(await current.textContent(), /timeline.css/);
+    const fits = await current.evaluate(text => {
+      const bounds = text.getBoundingClientRect(), row = text.closest('g').querySelector('rect').getBoundingClientRect();
+      const others = [...text.closest('g').querySelectorAll(':scope > text')].filter(node => node !== text).map(node => node.getBoundingClientRect());
+      return bounds.left >= row.left && bounds.right <= row.right + 1 && bounds.bottom <= row.bottom && others.every(other => other.bottom <= bounds.top + 1);
+    });
+    assert.equal(fits, true, 'activity fits without overlapping at ' + width);
+    await page.screenshot({ path: path.join(evidence, 'current-activity-' + width + '.png') });
+  }
+  assert.equal(await board.locator('script').count(), 0);
+  await emit({ type: 'control.flow.snapshot', chats: [{ ...liveChats[0], outputs: [{ ...output, revision: 3, runs: [{ ...run, status: 'completed', final: true, text: '완료' }] }] }] });
+  assert.equal(await board.locator('.flow-node-current-activity').count(), 0, 'ended work has no current activity row');
 }
 module.exports.checkMessageFlow = checkMessageFlow;
 
@@ -281,6 +301,22 @@ async function checkTurnSeparators(page) {
   // Messages paint with containment, which clips anything drawn outside the box unless a clip margin covers it.
   const clip = await page.evaluate(() => getComputedStyle(document.querySelector('#timeline article[data-id="turn-b"]')).overflowClipMargin);
   assert.notEqual(clip, '0px', 'the separator above the box stays painted');
+  const session = 'main-d8e4d06a-deb7-4adb-84b3-b10280342c72-c1';
+  const assign = (id, agentId, revision = 1) => ({ type: 'chat.route', route: { messageId: id, producer: 'host', revision, observedAt: '2026-10-20T17:15:00Z', status: 'completed', agentId } });
+  await emit(assign('turn-c', session));
+  await emit(started('turn-c', 'run-c', '같은 세션의 후속 질문입니다.'));
+  await emit(output('run-c', 'turn-c', session, '후속 답변입니다.'));
+  const continuation = page.locator('[data-id="turn-c"]');
+  assert.equal(await continuation.evaluate(element => getComputedStyle(element, '::before').content), 'none');
+  assert.equal(await continuation.locator('.message-assignment').count(), 0, 'one assignment header for consecutive turns in one session');
+  assert.equal(await page.locator('[data-id="turn-b"] .message-assignment').count(), 1);
+  await emit(assign('turn-c', 'different-session', 2));
+  assert.equal(await continuation.locator('.message-assignment').count(), 1, 'a changed route splits the group on rerender');
+  await emit(assign('turn-c', session, 3));
+  assert.equal(await continuation.locator('.message-assignment').count(), 0);
+  await emit(assign('turn-d', 'main-d8e4d06a-deb7-4adb-84b3-b10280342c72'));
+  await emit(started('turn-d', 'run-d', '앞서 사용한 세션으로 돌아옵니다.'));
+  assert.equal(await page.locator('[data-id="turn-d"]').evaluate(element => getComputedStyle(element, '::before').borderTopStyle), 'solid', 'returning after another session starts a new group');
   const evidence = artifactDirectory('message-flow');
   require('node:fs').mkdirSync(evidence, { recursive: true });
   for (const width of [465, 721]) {

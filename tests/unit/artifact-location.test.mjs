@@ -25,7 +25,7 @@ test("browser tests write screenshots to workspace docs/artifact instead of out/
   }
 });
 
-test('workspace artifact tree contains exactly nine flat domains', t => {
+test('workspace artifact tree contains exactly ten flat domains', t => {
   const artifact = path.join(root, '../docs/artifact');
   if (!existsSync(artifact)) return t.skip('Standalone extension checkout has no workspace artifacts');
   const entries = readdirSync(artifact, { withFileTypes: true });

@@ -207,7 +207,7 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
     const { state, running } = node.agent;
     const item = new vscode.TreeItem(state.title, vscode.TreeItemCollapsibleState.None);
     item.id = `agent:${state.panelId}`;
-    item.contextValue = "agentFactoryAgent";
+    item.contextValue = this.panels.isConductorChat(state) ? "agentFactoryConductor" : "agentFactoryAgent";
     item.description = running ? localize("ui.running.73989d") : state.agentId ? undefined : localize("ui.new.chat");
     item.tooltip = [state.title, state.agentId, state.model].filter(Boolean).join("\n");
     item.iconPath = new vscode.ThemeIcon(running ? "loading~spin" : "comment-discussion");
@@ -336,6 +336,8 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
 
   private async rename(node?: Node): Promise<void> {
     if (node?.kind !== "agent") return;
+    // The conductor chat's name is fixed; the manager explains that instead of asking for a name.
+    if (this.panels.isConductorChat(node.agent.state)) { await this.panels.renameSidebarAgent(node.agent.state, node.agent.state.title); return; }
     const title = await this.name(localize("ui.rename.agent"), node.agent.state.title);
     if (!title) return;
     await this.panels.renameSidebarAgent(node.agent.state, title);

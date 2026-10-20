@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { access, constants } from "node:fs/promises";
-import { delimiter, join } from "node:path";
-import { SETUP_TARGETS, type ProviderId, type SetupTarget } from "../../../common/types/provider";
+import { access, constants, stat } from "node:fs/promises";
+import { isAbsolute, join, resolve, win32 } from "node:path";
+import { SETUP_TARGETS, type FactoryDependencyId, type FactoryDependencyStatus, type FactorySoftwarePaths, type ProviderId, type SetupTarget } from "../../../common/types/provider";
+import { cliInvocation } from "./provider-authentication";
 import { defaultPythonCommand, runtimeEnvironment } from "./process-environment";
 
 export { SETUP_TARGETS, type SetupTarget };
@@ -61,20 +62,30 @@ export function setupLaunch(targets: readonly SetupTarget[], options: SetupOptio
   return { file: "bash", args: ["-lc", commands.map(command => `${command} || echo 'Install step failed.'`).join("; ") + "; read -r -p 'Press Enter to close' _"] };
 }
 
-async function onPath(command: string, environment: NodeJS.ProcessEnv): Promise<boolean> {
-  for (const directory of (environment.PATH ?? "").split(delimiter).filter(Boolean)) {
+/** Resolve exactly the PATH used by dependency probes, including native Windows command extensions. */
+export async function findFactoryExecutable(command: string, platform: NodeJS.Platform = process.platform,
+  environment: NodeJS.ProcessEnv = runtimeEnvironment()): Promise<string | undefined> {
+  const windows = platform === "win32";
+  const path = windows ? win32 : { isAbsolute, join, resolve };
+  const pathValue = Object.entries(environment).find(([key]) => windows ? key.toLowerCase() === "path" : key === "PATH")?.[1] ?? "";
+  const extensions = windows && !win32.extname(command)
+    ? ["", ...(environment.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)] : [""];
+  const candidates = path.isAbsolute(command) ? [command] : pathValue.split(windows ? ";" : ":").filter(Boolean)
+    .flatMap(directory => extensions.map(extension => path.resolve(directory.replace(/^"(.*)"$/, "$1"), command + extension)));
+  for (const candidate of candidates) {
     try {
-      await access(join(directory, command), constants.X_OK);
-      return true;
+      if (!(await stat(candidate)).isFile()) continue;
+      await access(candidate, windows ? constants.F_OK : constants.X_OK);
+      return candidate;
     } catch { /* keep looking */ }
   }
-  return false;
+  return undefined;
 }
 
 /** The package manager the Python installer uses on this machine, if any. */
 export async function findPackageManager(platform: NodeJS.Platform = process.platform, environment: NodeJS.ProcessEnv = runtimeEnvironment()): Promise<string | undefined> {
   if (platform === "win32") return undefined;
-  for (const { manager } of PYTHON_INSTALLERS) if (await onPath(manager, environment)) return manager;
+  for (const { manager } of PYTHON_INSTALLERS) if (await findFactoryExecutable(manager, platform, environment)) return manager;
   return undefined;
 }
 
@@ -83,4 +94,54 @@ export function pythonAvailable(python: string = defaultPythonCommand()): Promis
   return new Promise(resolve => {
     execFile(python, ["--version"], { env: runtimeEnvironment(), timeout: 5_000, windowsHide: true }, error => resolve(!error));
   });
+}
+
+/**
+ * What the plugin runtime calls besides the provider CLIs: Python runs every runtime script, PyYAML reads
+ * lessons and Document catalogs, Git manages worktrees and commits, and Node.js/npm serve only evidence
+ * capture, diagrams and project checks.
+ */
+const FACTORY_DEPENDENCIES: readonly { readonly id: FactoryDependencyId; readonly kind: FactoryDependencyStatus["kind"]; readonly required: boolean }[] = [
+  { id: "python", kind: "software", required: true },
+  { id: "git", kind: "software", required: true },
+  { id: "node", kind: "software", required: false },
+  { id: "npm", kind: "software", required: false },
+  { id: "pyyaml", kind: "library", required: true }
+];
+
+export type VersionProbe = (executable: string, args: readonly string[]) => Promise<string | undefined>;
+
+/** A command's standard output, or undefined when it is missing, fails or times out. */
+export const probeVersionOutput: VersionProbe = (executable, args) => new Promise(resolve => {
+  const invocation = cliInvocation(executable, args);
+  if (!invocation) { resolve(undefined); return; }
+  execFile(invocation.file, typeof invocation.args === "string" ? [invocation.args] : [...invocation.args], {
+    env: runtimeEnvironment(), timeout: 5_000, windowsHide: true, windowsVerbatimArguments: typeof invocation.args === "string", encoding: "utf8"
+  }, (error, stdout) => resolve(error ? undefined : stdout));
+});
+
+function dependencyCommand(id: FactoryDependencyId, platform: NodeJS.Platform, python: string, paths: FactorySoftwarePaths): readonly [string, readonly string[]] {
+  switch (id) {
+    case "python": return [python, ["--version"]];
+    case "git": return [paths.git || "git", ["--version"]];
+    case "node": return [paths.node || "node", ["--version"]];
+    case "npm": return [paths.npm || (platform === "win32" ? "npm.cmd" : "npm"), ["--version"]];
+    case "pyyaml": return [python, ["-c", "import yaml; print(yaml.__version__)"]];
+  }
+}
+
+/** The installed version of each plugin runtime dependency, read with the same PATH and Python the runtime uses. */
+export async function readFactoryDependencies(probe: VersionProbe = probeVersionOutput, platform: NodeJS.Platform = process.platform,
+  python: string = defaultPythonCommand(platform), paths: FactorySoftwarePaths = {},
+  resolveExecutable: (command: string, platform: NodeJS.Platform) => Promise<string | undefined> = findFactoryExecutable): Promise<FactoryDependencyStatus[]> {
+  python = paths.python || python;
+  return Promise.all(FACTORY_DEPENDENCIES.map(async dependency => {
+    const [executable, args] = dependencyCommand(dependency.id, platform, python, paths);
+    const resolvedPath = dependency.kind === "software" ? await resolveExecutable(executable, platform).catch(() => undefined) : undefined;
+    const output = await probe(resolvedPath || executable, args).catch(() => undefined);
+    const version = output ? /\d+(?:\.\d+)+/.exec(output)?.[0] : undefined;
+    const configuredPath = paths[dependency.id === "pyyaml" ? "python" : dependency.id];
+    const detectedPath = version ? resolvedPath : undefined;
+    return { ...dependency, ...(version ? { version } : {}), ...(configuredPath ? { configuredPath } : {}), ...(detectedPath ? { detectedPath } : {}) };
+  }));
 }

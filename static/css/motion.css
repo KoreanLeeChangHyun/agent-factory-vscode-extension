@@ -174,12 +174,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 .astra-stars { transition: none; }
 }
 
-.hero-orbit { animation: compaction-spin calc(14s * var(--af-motion-scale)) linear infinite; }
-
-@media (prefers-reduced-motion: reduce) {
-.hero-orbit { animation: none !important; }
-}
-
 .bash-command-toggle svg { transition: transform calc(140ms * var(--af-motion-scale)) ease; }
 
 .act-mark.is-running::before { animation: act-spin calc(0.9s * var(--af-motion-scale)) linear infinite; }

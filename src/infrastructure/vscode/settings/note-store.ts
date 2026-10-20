@@ -118,7 +118,25 @@ export class NoteStore {
   public save(scope: NoteScope, input: Omit<Note, "updatedAt">): Promise<Note> {
     return this.enqueue(scope, storage => this.saveInStorage(storage, input));
   }
-  /** Only the host's file picker can introduce new attachment identities. */
+  /**
+   * Only the host introduces attachment identities: after copying a picked, pasted or dropped
+   * file into managed storage it stages the copy, so the next save of any draft in this scope
+   * can reference it without changing a note revision while the user keeps typing.
+   */
+  public stage(scope: NoteScope, attachments: readonly NoteAttachment[]): Promise<void> {
+    return this.enqueue(scope, async storage => {
+      if (!attachments.every(validNoteAttachment)) throw new Error("Invalid note attachment");
+      const history = storage.get<NoteAttachment[]>(ATTACHMENT_HISTORY) ?? [];
+      await storage.update(ATTACHMENT_HISTORY, [...new Map([...history, ...attachments].map(item => [item.id, item])).values()]);
+    });
+  }
+  /** Canonical metadata of an attachment saved in, detached from or staged for a note of this scope. */
+  public attachment(scope: NoteScope, attachmentId: string): Promise<NoteAttachment | undefined> {
+    return this.enqueue(scope, async storage => [...storage.keys().filter(key => key.startsWith(PREFIX))
+      .flatMap(key => storage.get<Note>(key)?.attachments ?? []), ...(storage.get<NoteAttachment[]>(ATTACHMENT_HISTORY) ?? [])]
+      .find(item => item.id === attachmentId));
+  }
+  /** Attaches already imported copies directly to a saved note revision. */
   public attach(scope: NoteScope, id: string, revision: number, attachments: readonly NoteAttachment[]): Promise<Note> {
     return this.enqueue(scope, async storage => {
       const previous = storage.get<Note>(PREFIX + id);

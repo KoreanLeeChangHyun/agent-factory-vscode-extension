@@ -70,7 +70,7 @@ globalThis.AgentFactoryChat.imageConverter = function (host) {
     document.getElementById("image-converter-close").disabled = false;
     conversionReveal.hidden = !conversionDraft.saved;
     conversionStatus.dataset.error = String(Boolean(message.error));
-    conversionStatus.textContent = message.error || t("attachment.convert.saved", message.path);
+    conversionStatus.textContent = message.error || "";
   }
 
   return {

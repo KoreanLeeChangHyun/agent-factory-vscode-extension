@@ -25,6 +25,9 @@
     "onCommand:agentFactory.mainChat.clearConversation",
     "onCommand:agentFactory.loadingAnimations.preview",
     "onCommand:agentFactory.diagnostics.open",
+    "onCommand:agentFactory.desktopBot.show",
+    "onCommand:agentFactory.desktopBot.hide",
+    "onUri",
     "onWebviewPanel:agentFactory.mainChat",
     "onWebviewPanel:agentFactory.controlCenter",
     "onView:agentFactory.agents"
@@ -44,6 +47,9 @@
           },
           {
             "filenamePattern": "*.sequence.json"
+          },
+          {
+            "filenamePattern": "*.erd.json"
           }
         ],
         "priority": "default"
@@ -60,6 +66,18 @@
         "command": "agentFactory.mainChat.resume",
         "title": "%agentFactory.mainChat.resume.title%",
         "category": "Agent Factory"
+      },
+      {
+        "command": "agentFactory.mainChat.toggleConductor",
+        "title": "%agentFactory.mainChat.conductor.off.title%",
+        "category": "Agent Factory",
+        "icon": "$(circle-outline)"
+      },
+      {
+        "command": "agentFactory.mainChat.toggleConductorOff",
+        "title": "%agentFactory.mainChat.conductor.on.title%",
+        "category": "Agent Factory",
+        "icon": "$(pass-filled)"
       },
       {
         "command": "agentFactory.mainChat.rename",
@@ -79,6 +97,16 @@
       {
         "command": "agentFactory.diagnostics.open",
         "title": "%agentFactory.diagnostics.open.title%",
+        "category": "Agent Factory"
+      },
+      {
+        "command": "agentFactory.desktopBot.show",
+        "title": "%agentFactory.desktopBot.show.title%",
+        "category": "Agent Factory"
+      },
+      {
+        "command": "agentFactory.desktopBot.hide",
+        "title": "%agentFactory.desktopBot.hide.title%",
         "category": "Agent Factory"
       },
       {
@@ -146,10 +174,20 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "agentFactory.mainChat.toggleConductor",
+          "when": "!agentFactory.conductorEnabled"
+        },
+        {
+          "command": "agentFactory.mainChat.toggleConductorOff",
+          "when": "agentFactory.conductorEnabled"
+        }
+      ],
       "editor/title": [
         {
           "command": "agentFactory.sidebar.center",
-          "when": "activeWebviewPanelId == agentFactory.mainChat",
+          "when": "activeWebviewPanelId == agentFactory.mainChat || activeWebviewPanelId == agentFactory.controlCenter",
           "group": "navigation@2"
         },
         {
@@ -165,7 +203,7 @@
         },
         {
           "command": "agentFactory.mainChat.rename",
-          "when": "activeWebviewPanelId == agentFactory.mainChat",
+          "when": "activeWebviewPanelId == agentFactory.mainChat && !agentFactory.conductorChatActive",
           "group": "2_workspace@1"
         },
         {
@@ -175,6 +213,16 @@
         }
       ],
       "view/title": [
+        {
+          "command": "agentFactory.mainChat.toggleConductor",
+          "when": "view == agentFactory.agents && !agentFactory.conductorEnabled",
+          "group": "navigation@0"
+        },
+        {
+          "command": "agentFactory.mainChat.toggleConductorOff",
+          "when": "view == agentFactory.agents && agentFactory.conductorEnabled",
+          "group": "navigation@0"
+        },
         {
           "command": "agentFactory.mainChat.open",
           "when": "view == agentFactory.agents",
@@ -209,12 +257,12 @@
         },
         {
           "command": "agentFactory.sidebar.delete",
-          "when": "view == agentFactory.agents && viewItem == agentFactoryAgent",
+          "when": "view == agentFactory.agents && viewItem =~ /^agentFactory(Agent|Conductor)$/",
           "group": "inline@2"
         },
         {
           "command": "agentFactory.sidebar.move",
-          "when": "view == agentFactory.agents && viewItem == agentFactoryAgent",
+          "when": "view == agentFactory.agents && viewItem =~ /^agentFactory(Agent|Conductor)$/",
           "group": "organization@1"
         },
         {
@@ -229,7 +277,7 @@
         },
         {
           "command": "agentFactory.sidebar.delete",
-          "when": "view == agentFactory.agents && viewItem == agentFactoryAgent",
+          "when": "view == agentFactory.agents && viewItem =~ /^agentFactory(Agent|Conductor)$/",
           "group": "organization@2"
         }
       ]
@@ -587,6 +635,24 @@
           ],
           "default": "bypass",
           "description": "%agentFactory.conductorQueue.approval.description%"
+        },
+        "agentFactory.mainChat.gitPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%agentFactory.mainChat.gitPath.description%"
+        },
+        "agentFactory.mainChat.nodePath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%agentFactory.mainChat.nodePath.description%"
+        },
+        "agentFactory.mainChat.npmPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%agentFactory.mainChat.npmPath.description%"
         }
       }
     },
@@ -613,7 +679,7 @@
     "release": "node scripts/release.mjs",
     "watch": "node scripts/build.mjs --watch",
     "check": "npm run typecheck && npm run lint && npm run check:static && npm run test:all && npm run build",
-    "lint": "eslint src static/js scripts tests",
+    "lint": "eslint src static/js scripts tests desktop-bot",
     "check:static": "node scripts/check-static.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test.mjs",

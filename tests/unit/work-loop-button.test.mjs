@@ -92,13 +92,6 @@ test("disabled mode preserves the original request; performer chats send no type
   }
 });
 
-test("mode click opens choices without submitting or granting approval", () => {
-  const handler = script.match(/submissionButton\.addEventListener\("click", function \(\) \{([^}]+)\}\);/)[1];
-  const calls = [];
-  runInNewContext(handler, { openSetting: setting => calls.push(setting) });
-  assert.deepEqual(calls, ["submission"]);
-});
-
 test("six actions snapshot each queued submission independently", () => {
   const { context, sent, run } = harness({ running: true });
   for (const taskMode of ["work", "plan", "verification", "plan-work", "work-verification", "plan-work-verification"]) {
@@ -120,42 +113,13 @@ test("attachment-only loop requests show attachment names without injected instr
   assert.equal(sent[0].execution.taskMode, "direct");
 });
 
-test("action menu sends supported drafts without persisting a selection during execution", () => {
-  function element() {
-    return { children: [], dataset: {}, handlers: {}, classList: { add() {} },
-      setAttribute() {}, append(...children) { this.children.push(...children); },
-      addEventListener(name, handler) { this.handlers[name] = handler; },
-      querySelector() { return this; }, replaceChildren() { this.children = []; } };
-  }
-  const names = { verification: "Verification", plan: "Plan", work: "Work", "plan-work": "Plan · Work", "work-verification": "Work · Verification", "plan-work-verification": "Plan · Work · Verification" };
-  const menu = element();
-  const calls = [];
-  const context = {
-    state: { taskMode: "work", running: true, runtimeAvailable: true }, taskModeNames: names,
-    settingOptions: { task: Object.keys(names), business: [] }, businessModeNames: { interview: "Interview", contract: "Contract" }, menu,
-    document: { createElement: element, createElementNS: element },
-    currentCapabilities: () => ({ taskModes: ["verification", "work", "work-verification"] }),
-    submit(action) { calls.push(action); },
-    handleSettingMenuKeydown() {}, updateModeControls() {}, renderStatusBar() {},
-    persist() { calls.push("persist"); }, saveComposerSettings() { calls.push("save"); }, closeSettingMenu() {}
-  };
-  const renderer = script.slice(script.indexOf("  function renderSubmissionMenu("), script.indexOf("  function handleSettingMenuKeydown("));
-  const shortcutCatalog = script.slice(script.indexOf("  const submitShortcut ="), script.indexOf("  const legacyShortcuts ="));
-  Object.assign(context, { t: key => key, shortcuts: {}, shortcutLabel: String, shortcutAria: String });
-  runInNewContext(shortcutCatalog + renderer + '\nrenderSettingMenu("task", menu);', context);
-  const actionOptions = () => menu.children.flatMap(group => group.children.filter(item => item.dataset.action));
-  const options = actionOptions().filter(item => item.dataset.goal !== "true");
-  assert.deepEqual(options.map(item => item.dataset.action), ["direct", "direct", "direct", "direct", "direct", "work", "work-verification", "direct"]);
-  assert.deepEqual(options.map(item => item.dataset.workflow), ["planning", "interview", "migration", "lessons", "contract", "normal", "normal", "pipeline"]);
-  assert.ok(options.every(item => !item.disabled));
-  options.find(item => item.dataset.action === "work").handlers.click();
-  assert.equal(context.state.taskMode, "work");
-  assert.equal(context.state.running, true);
-  assert.deepEqual(calls, ["work"]);
-  context.currentCapabilities = () => ({ taskModes: ["direct", "work"] });
-  runInNewContext('renderSettingMenu("task", menu);', context);
-  assert.equal(actionOptions().find(item => item.dataset.action === "work-verification").disabled, true);
-
+test("former action menu entries are built-in prompt shortcuts, not sending actions", () => {
+  // The composer has no separate action menu or send-with-mode keys; the nine request phrases are "/" shortcuts.
+  assert.doesNotMatch(script, /function renderSubmissionMenu\(|submissionOptionDisabled|submitShortcut\(|action\.submit\b/);
+  const keys = JSON.parse(script.slice(script.indexOf("  const BUILT_INS = ") + "  const BUILT_INS = ".length, script.indexOf(";", script.indexOf("  const BUILT_INS = "))));
+  assert.deepEqual(keys, ["planning", "interview", "migration", "lessons", "contract", "work", "workVerification", "pipeline", "goal"]);
+  const insert = script.slice(script.indexOf("  function insert(item) {"), script.indexOf("  function render() {"));
+  assert.doesNotMatch(insert, /submit|postMessage|taskMode|goal|executionMode/, "choosing a shortcut only edits the draft");
 });
 
 
@@ -247,7 +211,8 @@ test("host derives the objective from chat text and rejects blank goals before d
   const hostSource = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
   const method = hostSource.slice(hostSource.indexOf("  private async sendChat("), hostSource.indexOf("  private statusItemsWrite:"));
   const { code } = await transform(method.replace("private async sendChat(", "async function sendChat("), { loader: "ts" });
-  const sendChat = runInNewContext(code + "\nsendChat;", { taskExecution: () => ({}) });
+  // An unbound chat has no proposal numbers; the reference block itself is checked in topic-references.test.mjs.
+  const sendChat = runInNewContext(code + "\nsendChat;", { taskExecution: () => ({}), EMPTY_TOPIC_REGISTRY: {}, proposalReferenceContext: () => "" });
   const calls = [];
   let isolation = false;
   // No provider has run out here, so the automatic provider switch changes nothing.
@@ -293,16 +258,5 @@ test("ordinary sends follow the orchestrator switch while menu actions keep thei
     context.currentCapabilities = () => ({ ...capabilities, taskModes });
     run(`submit("${action}")`);
     assert.equal(sent[0].execution.taskMode, expected);
-  }
-});
-
-test("contract actions can use conversation context while ordinary sends still need input", () => {
-  for (const [action, workflow] of [["direct", "contract"], ["work", "normal"], ["work-verification", "normal"]]) {
-    const { sent, run } = harness({}, "   ");
-    run(`submit("${action}", "${workflow}")`);
-    assert.equal(sent.length, 1);
-    assert.ok(sent[0].text.includes("contract"));
-    assert.equal(sent[0].execution.taskMode, action);
-    assert.equal(sent[0].execution.businessMode, workflow);
   }
 });

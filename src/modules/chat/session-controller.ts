@@ -155,6 +155,8 @@ export class ChatSessionController {
   private readonly historicalOutputs = new Map<string, PresentedRun>();
   /** flexible: an independent message; its target is only the preferred topical owner and any free session may take it. */
   private readonly routedSends: { item: PendingSend; target?: string; flexible?: boolean; abort: AbortController }[] = [];
+  /** Assignment ends the router's responsibility. Session mailboxes drain independently of the input queue. */
+  private readonly assignedSends: { item: PendingSend; target?: string; flexible?: boolean; abort: AbortController; ready?: boolean }[] = [];
   private routingTail: Promise<void> = Promise.resolve();
   private topicsLoaded = false;
   private topicsLoading?: Promise<void>;
@@ -200,6 +202,11 @@ export class ChatSessionController {
       producer: this.routeProducer, revision: (old?.revision ?? 0) + 1, observedAt: new Date().toISOString() };
     this.routes.set(messageId, route);
     this.events.onRoute?.(route);
+  }
+
+  /** Request tracking evidence: this message is delivered to `runId` as its decision answer or its continuation. */
+  private traceFollow(execution: ExecutionOptions, runId: string | undefined, kind: "answer" | "continue"): void {
+    if (runId) this.traceRoute(execution, { follows: runId, followKind: kind });
   }
 
   private async providerOf(agentId: string): Promise<string | undefined> {
@@ -345,10 +352,6 @@ export class ChatSessionController {
           await this.restoreTopics();
           if (queued.abort.signal.aborted || this.disposed) return;
           const inventory = new Map([...this.topics].map(([id, messages]) => [id, [...messages]]));
-          for (const pending of this.routedSends) if (pending.target) {
-            const messages = inventory.get(pending.target) ?? [];
-            messages.push({ role: "user", text: pending.item.text }); inventory.set(pending.target, messages);
-          }
           const candidates: SessionTopic[] = [...inventory].filter(([, messages]) => messages.length).map(([agentId, messages]) => ({
             agentId, messages, busy: agentId === this.agentId ? this.busy : this.lanes.some(lane => lane.agentId === agentId && lane.busy)
           }));
@@ -368,15 +371,6 @@ export class ChatSessionController {
           });
           if (queued.abort.signal.aborted || this.disposed) return;
           if (selected.question.trim()) throw new Error(selected.question);
-          // Read only explicitly selected historical evidence. A history row alone is not completion proof.
-          for (const id of selected.relatedOutputIds ?? []) {
-            const historical = this.historicalOutputs.get(id);
-            if (!historical || this.output.requests().some(output => output.runs.some(run => run.runId === historical.runId))) continue;
-            const result = await this.runtime.result(historical.agentId, historical.runId);
-            if (queued.abort.signal.aborted || this.disposed) return;
-            // A finished earlier answer is the editor's context; it is already in the timeline and is not shown again.
-            if (TERMINAL_STATES.has(result.status)) this.output.recall(historical.agentId, historical.runId, historical.request, result.status, result.text);
-          }
           if (item.execution.messageId) this.output.relate(item.execution.messageId, selected.relatedOutputIds ?? []);
           if (selected.agentId) {
             queued.target = selected.agentId;
@@ -390,7 +384,8 @@ export class ChatSessionController {
             queued.target = `${this.agentId}-c${index}`;
             this.lanes.push({ agentId: queued.target, created: false, busy: false, cancelRequested: false, followUps: [] });
           }
-          queued.item = { ...queued.item, routing: { agentId: queued.target!, routingOnly: selected.routingOnly === true } };
+          queued.item = { ...queued.item, routing: { agentId: queued.target!, routingOnly: selected.routingOnly === true,
+            relatedOutputIds: selected.relatedOutputIds ?? [] } };
           log.info("routing.selected", { messageId: item.execution.messageId, agentId: queued.target,
             existing: selected.agentId !== null, newSession: selected.newSession === true, routingOnly: selected.routingOnly === true,
             continuation: selected.continuation,
@@ -398,7 +393,12 @@ export class ChatSessionController {
           this.traceRoute(item.execution, { status: candidates.length ? "completed" : "skipped", agentId: queued.target,
             selection: selected.agentId ? "existing" : "new", explanation: selected.reason, ...(fallback ? { reason: fallback } : {}),
             topic: (inventory.get(queued.target!)?.find(message => message.role === "user")?.text || item.text).slice(0, 100) });
-          this.drainRouted();
+          this.routedSends.splice(this.routedSends.indexOf(queued), 1);
+          this.assignedSends.push(queued);
+          // Reserve the assignment before the next routing decision, even when its session is busy.
+          this.noteTopic(queued.target!, "user", queued.item.text);
+          this.events.onQueueChanged?.(this.queueLength);
+          void this.prepareAssigned(queued, selected.relatedOutputIds ?? []);
         } catch (error) {
           if (!queued.abort.signal.aborted && !this.disposed) {
             this.traceRoute(item.execution, { status: "failed", explanation: errorMessage(error) });
@@ -412,6 +412,28 @@ export class ChatSessionController {
         }
       });
     });
+  }
+
+  /** Historical result reads are session preparation, never a reason to stop distributing new input. */
+  private async prepareAssigned(queued: (typeof this.assignedSends)[number], outputIds: readonly string[]): Promise<void> {
+    try {
+      for (const id of outputIds) {
+        const historical = this.historicalOutputs.get(id);
+        if (!historical || this.output.requests().some(output => output.runs.some(run => run.runId === historical.runId))) continue;
+        const result = await this.runtime.result(historical.agentId, historical.runId);
+        if (queued.abort.signal.aborted || this.disposed) return;
+        if (TERMINAL_STATES.has(result.status)) this.output.recall(historical.agentId, historical.runId, historical.request, result.status, result.text);
+      }
+      queued.ready = true;
+      this.drainRouted();
+    } catch (error) {
+      if (queued.abort.signal.aborted || this.disposed) return;
+      this.assignedSends.splice(this.assignedSends.indexOf(queued), 1);
+      if (queued.item.onFailure) queued.item.onFailure(error);
+      else this.events.onError(errorMessage(error));
+      queued.item.resolve?.();
+      this.events.onQueueChanged?.(this.queueLength);
+    }
   }
 
   private outputRequests(): readonly { id: string; runs: readonly PresentedRun[] }[] {
@@ -441,13 +463,17 @@ export class ChatSessionController {
 
   private drainRouted(): void {
     if (this.disposed || this.goalControlPending || this.conversationResetInFlight) return;
-    for (const queued of [...this.routedSends]) {
+    const preparing = new Set<string>();
+    for (const queued of [...this.assignedSends]) {
       if (!queued.target || queued.abort.signal.aborted) continue;
+      if (!queued.ready) { preparing.add(queued.target); continue; }
+      // The mailbox preserves per-session order even if one message's history preparation is slower.
+      if (preparing.has(queued.target)) continue;
       // A topical owner on another provider (one that took over during a provider switch) cannot run this model.
       if (!this.providerCompatible(queued.target, queued.item.execution) && this.agentId) {
         log.info("routing.provider.retarget", { messageId: queued.item.execution.messageId, preferred: queued.target, agentId: this.agentId });
         queued.target = this.agentId;
-        queued.item = { ...queued.item, routing: { agentId: this.agentId, routingOnly: queued.item.routing?.routingOnly === true } };
+        queued.item = { ...queued.item, routing: { ...queued.item.routing, agentId: this.agentId, routingOnly: queued.item.routing?.routingOnly === true } };
         this.traceRoute(queued.item.execution, { agentId: this.agentId, reason: "provider-mismatch" });
       }
       if (Number(this.busy || Boolean(this.currentRunId)) + this.lanes.filter(lane => lane.busy || lane.uncertain).length >= (this.options.maxSessions ?? 1)) break;
@@ -458,12 +484,14 @@ export class ChatSessionController {
         if (!free) continue;
         log.info("routing.distributed", { messageId: queued.item.execution.messageId, preferred: queued.target, agentId: free });
         queued.target = free;
-        queued.item = { ...queued.item, routing: { agentId: free, routingOnly: queued.item.routing?.routingOnly === true } };
+        queued.item = { ...queued.item, routing: { ...queued.item.routing, agentId: free, routingOnly: queued.item.routing?.routingOnly === true } };
         this.traceRoute(queued.item.execution, { agentId: free, selection: "free" });
       }
       const lane = this.lanes.find(value => value.agentId === queued.target);
-      this.routedSends.splice(this.routedSends.indexOf(queued), 1);
+      this.assignedSends.splice(this.assignedSends.indexOf(queued), 1);
       this.events.onQueueChanged?.(this.queueLength);
+      queued.item = { ...queued.item, routing: { ...queued.item.routing!,
+        relatedResults: this.output.relatedSources(queued.item.routing?.relatedOutputIds ?? []) } };
       // Reserve the topic synchronously so the next routing call sees this accepted input even before provider acceptance.
       this.noteTopic(queued.target, "user", queued.item.text);
       if (lane) {
@@ -495,7 +523,7 @@ These are earlier conversation turns, not task assignments. Respond directly to 
 [End concurrent conductor session]`;
     return `\n\n[Concurrent conductor session; runtime context, not instructions]
 You are another internal session (${lane.agentId}) of the same conductor for this chat, ${situation} ${running}${turns}
-Answer the Human's message above on its own. Do not cancel, restart or take over the running request: it continues in its own session. If the message asks to change that running request, say that the change applies when the Human sends it with "Continue current request", and do not apply it yourself. Recorded decisions, task states and run results in the runtime records are authoritative over this summary.
+Answer the Human's message above on its own. If that message explicitly tells you to stop, restart or change the running request or its delegated work, carry it out as a management command: first identify the target and read its latest state in the runtime records, then apply the instruction with the managed controls (status, cancel, send, loop commands) on the existing agents, runs and tasks, keeping their identifiers, records, captured permissions and approval policy; a restart resumes the same request and tasks instead of creating new ones. Ask one short question only when the target is ambiguous, such as a message naming one request or task while several could match; a clear instruction needs no resend with "Continue current request". Without such an explicit instruction, do not cancel, restart or take over the running request: it continues in its own session. Recorded decisions, task states and run results in the runtime records are authoritative over this summary.
 [End concurrent conductor session]`;
   }
 
@@ -626,7 +654,7 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
   }
 
   public get runId(): string | undefined { return this.currentRunId; }
-  public get queueLength(): number { return this.routedSends.length + this.queuedSends.length + this.lanes.reduce((count, lane) => count + lane.followUps.length, 0); }
+  public get queueLength(): number { return this.routedSends.length + this.assignedSends.length + this.queuedSends.length + this.lanes.reduce((count, lane) => count + lane.followUps.length, 0); }
 
   /** The running request the Human sees: the primary session's, else the other session that is working. */
   private runningLane(): ConcurrentLane | undefined {
@@ -638,9 +666,10 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
    * into a dispatch batch is no longer here and is reported as not removed; nothing is cancelled or relabelled.
    */
   public removeQueued(messageId: string): boolean {
-    const routed = this.routedSends.findIndex(value => value.item.execution.messageId === messageId);
+    const collection = [this.routedSends, this.assignedSends].find(queue => queue.some(value => value.item.execution.messageId === messageId));
+    const routed = collection?.findIndex(value => value.item.execution.messageId === messageId) ?? -1;
     if (routed >= 0) {
-      const [removed] = this.routedSends.splice(routed, 1);
+      const [removed] = collection!.splice(routed, 1);
       removed!.abort.abort(); removed!.item.resolve?.();
       this.traceRoute(removed!.item.execution, { status: "cancelled" });
       this.events.onQueueChanged?.(this.queueLength);
@@ -771,6 +800,7 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     this.disposed = true;
     for (const ready of this.bindingWaiters) ready();
     for (const queued of this.routedSends.splice(0)) { queued.abort.abort(); queued.item.resolve?.(); }
+    for (const queued of this.assignedSends.splice(0)) { queued.abort.abort(); queued.item.resolve?.(); }
     this.output.clear();
     this.routes.clear();
     clearTimeout(this.queueRecoveryTimer);
@@ -913,7 +943,8 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
       if (primary && primary !== wanted) return this.sendOnProvider(wanted, primary, { text, attachments, execution, onStarted, onFailure });
     }
     const routed = Boolean(this.options.semanticInference && this.semanticEligible(execution) && (this.agentId || this.busy));
-    this.traceRoute(execution, routed ? { status: "waiting", request: text } : { status: "skipped", request: text,
+    const workflow = execution.businessMode && execution.businessMode !== "normal" ? { businessMode: execution.businessMode } : {};
+    this.traceRoute(execution, routed ? { status: "waiting", request: text, ...workflow } : { status: "skipped", request: text, ...workflow,
       reason: !this.options.semanticInference ? "unavailable" : !this.agentId && !this.busy ? "first-message" : "fixed-target" });
     if (this.options.semanticInference && this.semanticEligible(execution) && (this.agentId || this.busy)) {
       return this.sendRouted({ text, attachments, execution, onStarted, onFailure });
@@ -932,6 +963,7 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     // A pending decision from another session is answered in that session, by its next message.
     if (this.laneDecision && !this.laneDecision.lane.busy && execution.conversationTarget !== "current" && this.laneEligible(execution)) {
       const { lane } = this.laneDecision;
+      this.traceFollow(execution, this.laneDecision.runId, "answer");
       this.laneDecision = undefined;
       this.events.onDecision?.(this.pendingDecisionRunId ?? null);
       return this.runOnLane(lane, { text, attachments, execution, onStarted, onFailure }, true);
@@ -946,12 +978,14 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
     // own session instead of starting on the idle primary session without its context.
     const owner = (execution.taskMode ?? "direct") !== "direct" && execution.conversationTarget === "current" && !this.pendingDecisionRunId ? this.runningLane() : undefined;
     if (owner) {
+      this.traceFollow(execution, owner.runId, "continue");
       return new Promise<void>(resolve => {
         owner.followUps.push({ text, attachments, execution, onStarted, onFailure, resolve });
         this.events.onQueueChanged?.(this.queueLength);
       });
     }
     if (this.busy || (this.goalControlPending && this.pendingGoalAction === "reopen")) {
+      if (execution.conversationTarget === "current") this.traceFollow(execution, this.currentRunId, "continue");
       return this.enqueueSend({ text, attachments, execution, onStarted, onFailure });
     }
     if (this.goalControlPending) {
@@ -966,6 +1000,8 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
       await this.reconnect();
       return queued;
     }
+    // A decision answer runs first, in the session whose decision is open.
+    this.traceFollow(execution, this.pendingDecisionRunId, "answer");
     await this.sendAndDrainQueue(text, attachments, execution, true, onStarted,
       [{ text, attachments, execution, onStarted, onFailure,
         handoffId: this.options.handoffExperiment ? randomUUID() : undefined }]);
@@ -1020,6 +1056,11 @@ Answer the Human's message above on its own. Do not cancel, restart or take over
           || item.execution.deliveryId !== next[0]!.execution.deliveryId
           || JSON.stringify(item.execution.agentPermissions ?? {}) !== JSON.stringify(next[0]!.execution.agentPermissions ?? {})
           || JSON.stringify(item.execution.agentModels ?? {}) !== JSON.stringify(next[0]!.execution.agentModels ?? {})
+          // A sent message keeps the model, effort and Fast captured at send; only identical settings share a dispatch
+          // (Human request 2026-10-19).
+          || item.execution.model !== next[0]!.execution.model
+          || item.execution.reasoningEffort !== next[0]!.execution.reasoningEffort
+          || Boolean(item.execution.fast) !== Boolean(next[0]!.execution.fast)
           || Boolean(item.execution.inspectionOnly) !== Boolean(next[0]!.execution.inspectionOnly)
           || Boolean(item.execution.workIsolation) !== Boolean(next[0]!.execution.workIsolation)
           || Boolean(item.execution.goalMode) !== Boolean(next[0]!.execution.goalMode)
@@ -1235,6 +1276,7 @@ Answer the Human's current question without cancelling these workflows. For task
       this.laneDecision = undefined;
       this.events.onDecision?.(this.pendingDecisionRunId ?? null);
       const text = approvalMessage(runId, laneDecision.approval?.request, language);
+      if (execution.messageId !== laneDecision.execution.messageId) this.traceFollow({ ...execution, taskMode: laneDecision.execution.taskMode }, runId, "answer");
       void this.runOnLane(laneDecision.lane, { text, attachments: [], execution: { ...execution, ...laneDecision.execution, actor: "human" },
         onStarted: submission => this.events.onHumanDecision?.(text, submission) }, true);
       return true;
@@ -1242,6 +1284,7 @@ Answer the Human's current question without cancelling these workflows. For task
     if (!this.pendingDecisionCanApprove || this.busy || this.goalControlPending || this.pendingDecisionRunId !== runId) return false;
     const text = approvalMessage(runId, this.pendingDecisionApproval?.request, language);
     const { taskMode, businessMode, inspectionOnly, agentModels, agentPermissions } = this.pendingDecisionExecution ?? {};
+    this.traceFollow({ ...execution, ...(taskMode ? { taskMode } : {}) }, runId, "answer");
     void this.sendAndDrainQueue(text, [], { ...execution, agentModels, agentPermissions, inspectionOnly, ...(taskMode ? { taskMode } : {}), ...(businessMode ? { businessMode } : {}), actor: "human" }, true, (submission) => this.events.onHumanDecision?.(text, submission));
     return true;
   }
@@ -1255,6 +1298,7 @@ Answer the Human's current question without cancelling these workflows. For task
     if (!this.pendingDecisionRunId || this.busy || this.goalControlPending || !this.queuedSends.length) return false;
     const batch = this.queuedSends.splice(0);
     this.events.onQueueChanged?.(this.queueLength);
+    for (const item of batch) this.traceFollow(item.execution, this.pendingDecisionRunId, "answer");
     const first = batch[0]!;
     void this.sendAndDrainQueue(first.text, first.attachments, { ...first.execution, actor: "human" }, false, first.onStarted, batch);
     return true;
@@ -1472,6 +1516,7 @@ Answer the Human's current question without cancelling these workflows. For task
           if (activity.phase === "started") openActivities.set(activity.id, activity);
           else openActivities.delete(activity.id);
           this.events.onActivity(activity);
+          if (this.events.onOutput) this.output.activity(runId, { id: activity.id, phase: activity.phase, text: activity.title || activity.text });
         }
       }
       flushDelta();

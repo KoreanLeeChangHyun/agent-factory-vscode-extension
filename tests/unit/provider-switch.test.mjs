@@ -28,7 +28,7 @@ test("every role on a used-up provider takes the same role's model on a provider
     workLight: { model: "claude-sonnet-5-5" }, explore: { model: "gpt-6-luna" }, verification: { model: "gpt-6-astra" }, resolver: { model: "claude-fable-5-1" } };
   const { models, switches } = switchRoleModels(maestro, new Set(["claude"]), available);
   assert.deepEqual(Object.fromEntries(Object.entries(models).map(([role, value]) => [role, value.model])),
-    { main: "gpt-6.1-sol", work: "gpt-6-astra", workLight: "gpt-6.1-sol", explore: "gpt-6-luna", verification: "gpt-6-astra", resolver: "gpt-6-astra" });
+    { main: "gpt-6-astra", work: "gpt-6-astra", workLight: "gpt-6.1-sol", explore: "gpt-6-luna", verification: "gpt-6-astra", resolver: "gpt-6-astra" });
   assert.deepEqual(switches.map(item => [item.role, item.provider]), [["main", "claude"], ["work", "claude"], ["workLight", "claude"], ["resolver", "claude"]]);
   assert.deepEqual(switchRoleModels(maestro, new Set(), available).switches, [], "nothing used up changes nothing");
   // No candidate outside the used-up providers: the role keeps its model and the run reports the refusal.

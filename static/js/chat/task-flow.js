@@ -165,7 +165,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
   }
   function summarizeTaskFlow(flow, live) {
     const groups = new Map();
-    const assignments = { workLight: new Set(), work: new Set(), explore: new Set(), scribe: new Set(), unrecorded: new Set() };
+    const assignments = { workLight: new Set(), work: new Set(), explore: new Set(), scribe: new Set(), designer: new Set(), unrecorded: new Set() };
     for (const task of flow.tasks) {
       const id = task.taskId || task.id;
       if (!groups.has(id)) groups.set(id, []);
@@ -194,7 +194,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     return Object.hasOwn(PROFILE_ROLES, value) ? value : undefined;
   }
   // Each recorded Work profile's role name in labels, counts and the role tint.
-  const PROFILE_ROLES = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe" };
+  const PROFILE_ROLES = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe", designer: "designer" };
   function openSessionKey(profile) {
     return profile === "workLight" ? "flow.open.work.session" : "flow.open." + PROFILE_ROLES[profile] + ".session";
   }
@@ -689,10 +689,10 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     size.textContent = t("flow.task.count", totals.total);
     const assignments = document.createElement("span");
     assignments.className = "task-flow-assignments task-flow-summary-assignments";
-    // Worker and Expert always show; Explorer and Scribe only when the flow assigned them.
-    for (const profile of ["workLight", "work", "explore", "scribe"]) {
+    // Worker and Expert always show; Explorer, Scribe and Designer only when the flow assigned them.
+    for (const profile of ["workLight", "work", "explore", "scribe", "designer"]) {
       const count = totals.assignments[profile];
-      if (!count && (profile === "explore" || profile === "scribe")) continue;
+      if (!count && (profile === "explore" || profile === "scribe" || profile === "designer")) continue;
       const badge = document.createElement("span");
       badge.className = "task-flow-assignment";
       badge.dataset.assigned = String(count > 0);

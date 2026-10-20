@@ -534,6 +534,7 @@
 :is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="worker"] { --task-flow-role-color: var(--vscode-terminal-ansiCyan, #29b8db); }
 :is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="explorer"] { --task-flow-role-color: var(--vscode-charts-yellow, #cca700); }
 :is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="scribe"] { --task-flow-role-color: var(--vscode-terminal-ansiMagenta, #bc3fbc); }
+:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="designer"] { --task-flow-role-color: var(--vscode-charts-green, #388a34); }
 :is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="verifier"] { --task-flow-role-color: var(--vscode-charts-orange, #d18616); }
 :is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role] {
   color: color-mix(in srgb, var(--task-flow-role-color) 90%, var(--af-foreground));

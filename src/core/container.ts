@@ -7,8 +7,8 @@ import { locateAgentFactoryExec } from "../infrastructure/agent-factory/plugin/p
 import { AgentFactoryClient } from "../infrastructure/agent-factory/runtime/agent-client";
 import { AsyncCache } from "../common/async-cache";
 import { developmentPluginRoot, runtimeExecOverride } from "../infrastructure/agent-factory/plugin/development-plugin";
-import { defaultPythonCommand } from "../infrastructure/agent-factory/providers/process-environment";
-import { affectsProviderPaths, affectsPluginUpdateMode, configuredDevelopmentPluginRoot } from "../infrastructure/vscode/settings/provider-settings";
+import { configureFactorySoftware, defaultPythonCommand } from "../infrastructure/agent-factory/providers/process-environment";
+import { affectsProviderPaths, affectsPluginUpdateMode, configuredDevelopmentPluginRoot, affectsFactoryPaths, configuredFactoryPaths } from "../infrastructure/vscode/settings/provider-settings";
 
 type RuntimeConnection = { readonly available: true; readonly client: AgentFactoryClient; readonly projectRoot: string } | { readonly available: false; readonly diagnostic: string };
 
@@ -17,6 +17,7 @@ export interface Container {
 }
 
 export function createContainer(context: vscode.ExtensionContext): Container {
+  configureFactorySoftware(configuredFactoryPaths());
   const requiredVersion: string = context.extension.packageJSON.version;
   const templateRenderer = new ChatTemplateRenderer(context.extensionUri);
   const connections = new AsyncCache<RuntimeConnection>(30_000, 4);
@@ -51,6 +52,11 @@ export function createContainer(context: vscode.ExtensionContext): Container {
   );
 
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
+    if (affectsFactoryPaths(event)) {
+      configureFactorySoftware(configuredFactoryPaths());
+      connections.deleteWhere(() => true);
+      void chatPanels.refreshFactoryDependencies();
+    }
     if (event.affectsConfiguration("agentFactory.mainChat.botsEnabled") || event.affectsConfiguration("agentFactory.mainChat.botPrompt")) void chatPanels.refreshBots();
     if (affectsProviderPaths(event)) void chatPanels.refreshProviders();
     if (affectsPluginUpdateMode(event)) void chatPanels.refreshProviders();

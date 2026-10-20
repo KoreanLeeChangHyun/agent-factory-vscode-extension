@@ -26,7 +26,7 @@ export interface ExecutionCapabilities {
   readonly workIsolation?: boolean;
   /** The runtime accepts and records `loop.py start --work-profile`. */
   readonly workProfile?: boolean;
-  /** `--work-profile` also accepts explore (assigned evidence Documents) and scribe (writes only inside docs/), enforced by the runtime. */
+  /** `--work-profile` also accepts explore and scribe. The name is historical: a current runtime runs them with the authorized permissions. */
   readonly restrictedWorkProfiles?: boolean;
   /** Receipt-bound Main commits and exact task-bound Explorer Documents are enforced. */
   readonly roleDirectExceptions?: boolean;
@@ -42,6 +42,8 @@ export interface ExecutionCapabilities {
   readonly providerHandoff?: boolean;
   /** The runtime's orchestrate route instruction carries the complete conductor-mode guidance, so the host sends none of its own. */
   readonly conductorGuidance?: boolean;
+  /** exec.py --agent-models captures role model settings (with candidates) with the Main run for loop.py start. */
+  readonly roleModelCandidates?: boolean;
   /** A stopped loop reports `failureClass`; Main is then told what to do for each class. */
   readonly failureClass?: boolean;
   /** A loop stopped on its revision limit carries a structured `pause`; the task panel then offers the Human's decision. */
@@ -92,6 +94,10 @@ export interface ExecutionOptions {
    * for it, as before); "new" (the default) is an independent message another session of the chat may answer meanwhile.
    */
   readonly conversationTarget?: "current" | "new";
+  /** Proposal numbers (`12-2`) the Human attached to this message, recorded with its submission. */
+  readonly proposalReferences?: readonly string[];
+  /** Host-built proposal reference block appended after the message text; never accepted from the view. */
+  readonly proposalContext?: string;
 }
 
 export interface NativeGoal {

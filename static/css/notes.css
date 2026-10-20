@@ -1,0 +1,51 @@
+/* Note attachments: one list for picked, pasted and dropped files, below the body and above the actions. */
+#notes-editor { position: relative; }
+#notes-attachments { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); align-content: start; gap: 6px; flex: 0 1 auto; min-height: 0; max-height: 35%; overflow: auto; }
+#notes-attachments .notes-attachment { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: column; align-items: center; gap: 2px; min-width: 0; padding: 3px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
+#notes-attachments .notes-attachment:has(.notes-attachment-retry) { grid-template-columns: minmax(0, 1fr) auto auto; }
+#notes-attachments .notes-attachment-main { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px; text-align: left; color: var(--af-foreground); background: transparent; border-radius: 3px; }
+#notes-attachments .notes-attachment-main:not(:disabled):hover { background: var(--af-list-hover); }
+#notes-attachments .notes-attachment-main:disabled { opacity: 1; }
+.notes-attachment-thumb { display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: 3px; color: var(--af-muted); background: var(--vscode-input-background, transparent); }
+.notes-attachment-thumb img { display: block; width: 100%; height: 100%; max-height: none; object-fit: cover; }
+.notes-attachment-thumb svg, .notes-attachment-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.notes-attachment[data-status="pending"] .notes-attachment-thumb { opacity: var(--af-disabled-opacity); }
+.notes-attachment-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.notes-attachment-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.notes-attachment-meta { font-size: 11px; color: var(--af-muted); }
+.notes-attachment[data-status="failed"] .notes-attachment-meta { color: var(--vscode-errorForeground); }
+#notes-attachments .notes-attachment-icon { display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; color: var(--af-muted); background: transparent; border-radius: 3px; }
+#notes-attachments .notes-attachment-icon:hover { color: var(--af-foreground); background: var(--af-list-hover); }
+#notes-attachments .notes-attachment-icon svg { width: 14px; height: 14px; stroke-width: 1.5; }
+#notes-attachments .notes-attachment-retry { color: var(--af-foreground); border: 1px solid var(--vscode-panel-border); white-space: nowrap; }
+#notes-attachments .notes-attachment-error { grid-column: 1 / -1; grid-row: 2; padding: 0 2px 2px; font-size: 11px; }
+#notes-attachments .notes-attachment-error:empty { display: none; }
+.notes-drop-overlay { position: absolute; z-index: 3; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--af-foreground); border: 2px dashed var(--af-color-accent, var(--vscode-focusBorder)); border-radius: 4px; background: color-mix(in srgb, var(--vscode-editor-background) 88%, transparent); pointer-events: none; }
+.notes-preview { position: absolute; z-index: 5; inset: 0; display: grid; place-items: center; padding: 16px; background: color-mix(in srgb, var(--vscode-editor-background) 82%, transparent); }
+.notes-preview-frame { display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; min-width: 0; max-width: 100%; max-height: 100%; padding: 12px; overflow: auto; background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
+.notes-preview-frame img { display: block; align-self: center; min-height: 0; max-width: 100%; max-height: calc(100vh - 180px); object-fit: contain; }
+.notes-preview-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.notes-preview-caption strong { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.notes-preview-caption span { font-size: 11px; color: var(--af-muted); }
+.notes-preview-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Narrow or short editors use one-line tiles, so a whole row fits beside the body and buttons. */
+@container notes-panel (max-width: 620px) {
+  #notes-attachments { gap: 4px; }
+  #notes-attachments .notes-attachment { padding: 0 3px 0 0; }
+  #notes-attachments .notes-attachment-main { gap: 6px; padding: 0; }
+  #notes-attachments .notes-attachment-icon { height: 22px; }
+  .notes-attachment-thumb { width: 22px; height: 22px; }
+  .notes-attachment-text { flex-direction: row; align-items: baseline; gap: 6px; }
+  .notes-attachment-name { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .notes-attachment-meta { flex: none; }
+}
+@media (max-height: 640px) {
+  #notes-attachments { gap: 4px; }
+  #notes-attachments .notes-attachment { padding: 0 3px 0 0; }
+  #notes-attachments .notes-attachment-main { gap: 6px; padding: 0; }
+  #notes-attachments .notes-attachment-icon { height: 22px; }
+  .notes-attachment-thumb { width: 22px; height: 22px; }
+  .notes-attachment-text { flex-direction: row; align-items: baseline; gap: 6px; }
+  .notes-attachment-name { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .notes-attachment-meta { flex: none; }
+}

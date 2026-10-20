@@ -11,7 +11,7 @@ async function checkConversationHistory(page) {
   assert.equal(await page.locator('#question-tab-history').getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('#question-panel-history').isVisible(), true);
   await page.waitForFunction(() => window.sentMessages.some(m => m.type === 'conversations.request'));
-  assert.equal(await page.locator('#conversation-history-list .history-empty').textContent(), 'Loading conversation history…');
+  assert.equal(await page.locator('#conversation-history-list .af-skeleton').getAttribute('aria-label'), 'Loading conversation history…', 'the first open is a labelled skeleton');
   await emit({ type: 'conversations.list', error: 'fixture failure', conversations: [] });
   assert.match(await page.locator('#conversation-history-list .history-empty').textContent(), /fixture failure/);
   await emit({ type: 'conversations.list', conversations: [] });

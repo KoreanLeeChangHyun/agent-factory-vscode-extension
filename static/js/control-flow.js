@@ -4,9 +4,9 @@ globalThis.AgentFactoryControlFlow = function (host) {
   const { container, vscode, t, show } = host;
   const chats = new Map();
   const projection = new Map();
-  const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode });
+  const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode, saved: host.saved, persist: host.persist });
   let entries = [], team, tasksError, queueEnabled = false, disconnected = false, snapshotPending = false, buffered = [], cursor = 0;
-  let selection, visible = false;
+  let selection, visible = false, tracked = [];
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
     if (text !== undefined) element.textContent = text;
@@ -14,6 +14,15 @@ globalThis.AgentFactoryControlFlow = function (host) {
     return element;
   };
   function receive(message) {
+    if (message.type === "control.center.project") {
+      graph.restoreCollapsed(message.flowCollapsed);
+      return false;
+    }
+    if (message.type === "requests.state") {
+      // The same open-request records the chats show; the graph itself carries them (no separate list).
+      tracked = Array.isArray(message.requests) ? message.requests : [];
+      render(); return true;
+    }
     if (message.type === "project.tasks") {
       tasksError = message.error;
       if (!message.error) { entries = message.entries || []; team = message.team; }
@@ -59,8 +68,9 @@ globalThis.AgentFactoryControlFlow = function (host) {
       for (const route of incoming.routes || []) chat.presenter.receiveRoute(route.restored && ["waiting", "running"].includes(route.status)
         ? { ...route, status: "unknown" } : route);
       for (const output of incoming.outputs || []) {
-        const stale = output.restored && (output.runs.some(run => !run.final) || output.synthesis?.status === "pending");
-        chat.presenter.receive(stale ? { ...output, runs: output.runs.map(run => run.final ? run : { ...run, status: "unknown" }),
+        // A settled run carries its runtime end state; only runs nobody observes any more are unknown.
+        const stale = output.restored && (output.runs.some(run => !run.final && !run.settled) || output.synthesis?.status === "pending");
+        chat.presenter.receive(stale ? { ...output, runs: output.runs.map(run => run.final || run.settled ? run : { ...run, status: "unknown" }),
           synthesis: undefined, editor: { ...output.editor, status: "unknown" } } : output);
       }
       // Reuse the presenter's version, conflict and restored-observation guards for the topology too.
@@ -78,12 +88,15 @@ globalThis.AgentFactoryControlFlow = function (host) {
     if (!visible) return;
     const error = tasksError || (team?.status === "error" ? team.error : "") || (disconnected ? t("conductorFlow.disconnected") : "");
     const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, team,
-      rows: queueEnabled ? [...projection.values()] : [], disconnected, tasksError: Boolean(tasksError || team?.status === "error") });
+      rows: queueEnabled ? [...projection.values()] : [], disconnected, tasksError: Boolean(tasksError || team?.status === "error"), tracked });
     const surface = graph.render(model, error);
     // Keep the graph mounted: data updates and detail toggles must not reset its viewport or focus.
     if (surface.parentElement !== container) container.replaceChildren(surface, empty);
     empty.hidden = Boolean(model.nodes.length || error);
     if (selection && graph.select(selection)) selection = undefined;
   }
-  return { receive, setVisible(value) { visible = value; render(); } };
+  return { receive, toolbar: graph.toolbar, setVisible(value) {
+    if (value && !visible) vscode.postMessage({ type: "requests.request" });
+    visible = value; render();
+  } };
 };

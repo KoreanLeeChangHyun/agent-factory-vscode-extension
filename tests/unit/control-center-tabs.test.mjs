@@ -8,12 +8,12 @@ const require = createRequire(import.meta.url);
 const prepare = createTypeScriptBuilder({ format: "cjs", external: ["vscode"] });
 const bundle = await prepare("src/infrastructure/vscode/windows/control-center-window.ts");
 const localization = require("../../static/js/localization.js");
-const titles = { performers: "domainCenter.tab", dashboard: "dashboard.tab", flow: "messageFlow.tab", logs: "logs.tab", docs: "docs.tab" };
+const titles = { home: "control.home", performers: "domainCenter.tab", dashboard: "dashboard.tab", flow: "messageFlow.tab", logs: "logs.tab", docs: "docs.tab", notes: "notes.title" };
 const type = "agentFactory.controlCenter";
 const root = "/projects/A";
 
-function fixture({ folders = [root], close, render = async () => "<html></html>" } = {}) {
-  const created = [], closed = [], groups = [], timers = [];
+function fixture({ folders = [root], close, render = async () => "<html></html>", readTasks = async () => [], readDomains = async () => undefined, documents, notes, store, openSettings } = {}) {
+  const created = [], closed = [], groups = [], timers = [], actions = [];
   const group = column => {
     let found = groups.find(value => value.viewColumn === column);
     if (!found) { found = { viewColumn: column, tabs: [] }; groups.push(found); }
@@ -76,15 +76,35 @@ function fixture({ folders = [root], close, render = async () => "<html></html>"
   const module = { exports: {} };
   runInNewContext(bundle, {
     module, exports: module.exports, Buffer, console, process, setTimeout, clearTimeout,
-    setInterval() { const timer = { unref() {} }; timers.push(timer); return timer; },
+    setInterval(callback) { const timer = { callback, unref() {} }; timers.push(timer); return timer; },
     clearInterval(timer) { timer.cleared = true; },
     require: name => name === "vscode" ? vscode : require(name)
   });
-  const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], render }, async () => [], async () => {});
-  return { windows, panel, created, closed, groups, timers, tabs: () => groups.flatMap(value => value.tabs) };
+  const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], render }, readTasks, async (...args) => { actions.push(args); }, readDomains, undefined, undefined, store, undefined, undefined, notes, undefined, documents, undefined, openSettings);
+  return { windows, panel, created, closed, groups, timers, actions, tabs: () => groups.flatMap(value => value.tabs) };
 }
 
 for (const view of Object.keys(titles)) {
+  test(`${view}: serializer preserves the restored column, tab order and selection`, async t => {
+    const f = fixture();
+    t.after(() => f.windows.dispose());
+    const before = f.panel("logs", { column: 4 });
+    before.tab.input = { uri: { fsPath: "/projects/A/before.txt" } };
+    const restored = f.panel(view, { column: 4 });
+    const after = f.panel("docs", { column: 4, active: true });
+    after.tab.input = { uri: { fsPath: "/projects/A/after.txt" } };
+    const order = [...restored.tab.group.tabs];
+    await f.windows.revive(root, restored, view);
+    assert.equal(f.created.length, 0);
+    assert.equal(f.closed.length, 0);
+    assert.deepEqual(restored.tab.group.tabs, order);
+    assert.equal(restored.viewColumn, 4);
+    assert.equal(restored.active, false);
+    assert.equal(after.active, true);
+    assert.deepEqual(restored.reveals, []);
+    assert.equal(before.disposed, false);
+  });
+
   test(`${view}: repeated and concurrent opens replace hidden restored copies in their original group`, async t => {
     const f = fixture();
     t.after(() => f.windows.dispose());
@@ -232,4 +252,102 @@ test("a tab title names only its screen while one project is open, and the proje
   assert.equal(f.created[1].title, "Documents · B");
   f.created[1].dispose();
   assert.equal(f.created[0].title, "Logs");
+});
+
+// Navigation is handled by the actual window manager and validated protocol, including the launcher and Notes.
+test("launcher buttons open and reuse independent feature panels while the launcher remains open", async t => {
+  const rendered = [];
+  const f = fixture({ render: async (_webview, template, options) => { rendered.push({ template, ...options }); return "<html></html>"; } });
+  t.after(() => f.windows.dispose());
+  await f.windows.open(root, undefined, "home");
+  const home = f.created[0];
+  home.send({ type: "client.ready" });
+  await new Promise(resolve => setImmediate(resolve));
+  for (const view of ["flow", "performers", "dashboard", "logs", "docs", "notes"]) {
+    home.send({ type: "control.view.open", view });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(f.created.length, 7);
+  assert.equal(home.disposed, false);
+  assert.deepEqual(rendered.map(value => value.controlView), ["home", "flow", "performers", "dashboard", "logs", "docs", "notes"]);
+  assert.ok(rendered.every(value => value.template === "control-center.html"));
+  for (const view of Object.keys(titles)) home.send({ type: "control.view.open", view });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.created.length, 7, "each feature has one panel per project");
+  home.send({ type: "control.view.open", view: "unknown" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.created.length, 7, "invalid navigation is rejected");
+});
+
+test("a note recovered from a chat opens its own editor and leaves performers and the launcher intact", async t => {
+  const f = fixture();
+  t.after(() => f.windows.dispose());
+  await f.windows.open(root, undefined, "home");
+  await f.windows.open(root, undefined, "performers");
+  const draft = { id: "note-a", scope: "workspace", title: "Recovered", body: "Unsaved", revision: 0 };
+  await f.windows.showNotes(root, { sourceChatId: "chat-a", chatTitle: "Chat A", draft });
+  const notes = f.created[2];
+  notes.send({ type: "client.ready" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notes.title, "Notes");
+  assert.equal(notes.messages.find(message => message.type === "control.center.project").view, "notes");
+  assert.equal(notes.messages.find(message => message.type === "control.notes.open").draft.body, "Unsaved");
+  assert.ok(f.created.slice(0, 2).every(panel => !panel.disposed));
+  await f.windows.showNotes(root, { sourceChatId: "chat-a", chatTitle: "Chat A" });
+  assert.equal(f.created.length, 3);
+});
+
+test("restoration promotes a legacy open Notes popup to the independent Notes editor", async () => {
+  const module = { exports: {} };
+  runInNewContext(bundle, { module, exports: module.exports, Buffer, console, process, require: name => name === "vscode" ? {} : require(name) });
+  const restore = module.exports.restoredControlCenterView;
+  assert.equal(restore({ controlView: "dashboard", notesVisible: true, noteDraft: { body: "Unsaved" } }), "notes");
+  assert.equal(restore({ controlView: "home" }), "home");
+  assert.equal(restore({ controlView: "notes" }), "notes");
+});
+
+test("home loads resource metadata without reading or polling tasks, and navigation selects exact independent editors", async t => {
+  let reads = 0, fail = false;
+  const state = {};
+  const store = { get: key => state[key], update: async (key, value) => { state[key] = value; } };
+  const note = { id: "note-a", title: "A note", body: "private body", revision: 1, updatedAt: new Date().toISOString() };
+  const documents = { library: { list: async () => { if (fail) throw new Error("Unavailable"); return [{ entries: [{ source: "project", path: "docs/design.md", title: "Design", files: ["docs/ref.md"] }] }]; },
+    resolve: async (_root, _source, path) => "/projects/A/" + path, watched: async () => [], read: async () => ({ text: "# Design" }) } };
+  const settings = [];
+  const f = fixture({ readTasks: async () => { reads++; return []; }, documents, notes: { store: { list: async scope => scope === "workspace" ? [note] : [] } }, store,
+    openSettings: async (...args) => { settings.push(args); } });
+  t.after(() => f.windows.dispose());
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  await f.windows.open(root, undefined, "home");
+  const home = f.created[0]; home.send({ type: "client.ready" }); await flush();
+  const snapshot = () => home.messages.findLast(message => message.type === "control.home.state");
+  assert.equal(snapshot().resources.length, 3);
+  assert.equal(JSON.stringify(snapshot()).includes("private body"), false);
+  assert.equal(snapshot().recent.length, 0, "modification times never masquerade as visits");
+  assert.equal(reads, 0); assert.equal(f.timers.length, 0);
+  assert.equal(home.messages.some(message => ["project.tasks", "requests.state"].includes(message.type)), false);
+  await assert.rejects(f.windows.folderPath(process.cwd(), ".."), /folder inside|프로젝트 안/);
+  assert.equal(await f.windows.folderPath(process.cwd(), "templates"), process.cwd() + "/templates");
+  const docKey = JSON.stringify(["document", "project", "docs/design.md"]);
+  home.send({ type: "control.home.pin", key: docKey, pinned: true }); await flush();
+  assert.equal(snapshot().pinned[0].title, "Design");
+  home.send({ type: "control.home.open", key: docKey }); await flush();
+  const docs = f.created[1]; docs.send({ type: "client.ready" }); await flush();
+  assert.equal(docs.messages.find(message => message.type === "control.docs.open").path, "docs/design.md");
+  assert.equal(snapshot().recent.length, 0, "navigation alone is not an opened document");
+  docs.send({ type: "docs.read.request", requestId: 1, source: "project", path: "docs/design.md", recordRecent: true }); await flush();
+  assert.equal(snapshot().recent[0].path, "docs/design.md");
+  home.send({ type: "control.home.open", key: JSON.stringify(["note", "workspace", "note-a"]) }); await flush();
+  const notes = f.created[2]; notes.send({ type: "client.ready" }); await flush();
+  assert.equal(notes.messages.find(message => message.type === "control.notes.select").id, "note-a");
+  notes.send({ type: "control.home.visit", scope: "workspace", id: "note-a" }); await flush();
+  assert.equal(snapshot().recent[0].id, "note-a");
+  home.send({ type: "control.home.settings", section: "providers" }); await flush();
+  assert.deepEqual(settings, [[root, "providers"]]);
+  home.send({ type: "control.home.open", key: "unrecorded" }); await flush();
+  assert.equal(f.created.length, 3); assert.ok(home.messages.some(message => message.type === "host.notice"));
+  fail = true; home.send({ type: "control.home.request" }); await flush();
+  assert.match(snapshot().error, /Unavailable/); assert.equal(snapshot().pinned.length, 1);
+  fail = false; home.send({ type: "control.home.request" }); await flush();
+  assert.equal(snapshot().error, undefined); assert.equal(reads, 1, "only the existing document editor refresh read tasks");
 });

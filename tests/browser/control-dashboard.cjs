@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { openControlView } = require('./control-view.cjs');
+const { artifactDirectory } = require('../support/artifact-output.cjs');
 
 exports.checkControlDashboard = async function (page) {
   const emit = data => page.evaluate(data => new Promise(resolve => { window.postMessage(data, '*'); requestAnimationFrame(() => requestAnimationFrame(resolve)); }), data);
@@ -19,7 +20,7 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await displayMode('remaining').getAttribute('aria-pressed'), 'true');
   assert.equal(await displayMode('remaining').evaluate(node => node === document.activeElement), true, 'Switching while account values load keeps keyboard focus');
   await displayMode('used').click();
-  assert.match(await page.locator('.dashboard-status').innerText(),/사용량을 읽는 중/,'Initial loading is still announced');
+  assert.equal(await page.locator('.dashboard-status').isVisible(),false,'Initial loading shows no status message');
   for (const selector of ['#control-usage', '#control-usage-view', '.dashboard-run', '.dashboard-usage-summary']) assert.equal(await page.locator(selector).count(), 0, selector + ' is removed');
   const now = new Date(), today = now.toISOString().slice(0, 10);
   const fiveHourReset=Math.floor(now.getTime()/1000)+7200,weekReset=Math.floor(now.getTime()/1000)+6*86400;
@@ -49,6 +50,32 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await quota('codex','fiveHour').locator('progress').count(),0,'Missing is not displayed as 0%');
   assert.equal(await quota('claude','fiveHour').locator('progress').getAttribute('value'),'53');
   assert.equal(await quota('claude','week').locator('progress').getAttribute('value'),'52');
+  const evidence = process.env.ACCOUNT_USAGE_EVIDENCE && artifactDirectory('account-usage-stale', process.env.ACCOUNT_USAGE_EVIDENCE);
+  const capture = name => evidence && page.locator('.dashboard-account-table').screenshot({ path: path.join(evidence, name + '.png') });
+  const claudeRow = () => page.locator('.dashboard-account-table tr[data-account-provider="claude"]');
+  const succeededAt = new Date(now.getTime() - 120000).toISOString(), utc = value => new Date(value).toISOString().slice(11, 16) + ' UTC';
+  await capture('1-success');
+  await accountReport(accountRows.map(account => account.provider === 'claude' ? { ...account, status: 'error', issue: 'fetch-failed', checkedAt: now.toISOString(), succeededAt } : account));
+  assert.equal(await quota('claude','fiveHour').locator('progress').getAttribute('value'),'53','A failed refresh keeps the last successful value, not 0%');
+  assert.equal(await quota('claude','week').locator('.dashboard-quota-value').innerText(),'52%');
+  assert.equal(await claudeRow().getAttribute('data-account-state'),'stale');
+  assert.equal(await claudeRow().locator('.dashboard-account-stale').innerText(),'최신 조회 실패 · 마지막 성공 ' + utc(succeededAt));
+  assert.equal(await claudeRow().locator('.dashboard-account-stale time').getAttribute('datetime'),succeededAt);
+  assert.match(await claudeRow().locator('.dashboard-account-identity').getAttribute('title'),/^최신 조회 실패 · 계정 사용량을 조회하지 못했습니다\n조회 .+\n마지막 성공 /);
+  assert.equal(await page.locator('[data-account-provider="codex"] .dashboard-account-stale').count(),0,'Other providers stay current');
+  await capture('2-latest-failed');
+  await accountReport(accountRows.map(account => account.provider === 'claude' ? { ...account, status: 'error', issue: 'fetch-failed', plan: undefined, windows: [], succeededAt: undefined } : account));
+  assert.equal(await claudeRow().locator('.dashboard-account-issue').innerText(),'계정 사용량을 조회하지 못했습니다','A failure with no success shows no values');
+  assert.equal(await claudeRow().locator('progress, .dashboard-account-stale').count(),0);
+  await capture('3-first-failure');
+  const recovered = accountRows.map(account => account.provider === 'claude' ? { ...account, checkedAt: now.toISOString(), succeededAt: now.toISOString(),
+    windows: account.windows.map(window => ({ ...window, usedPercent: window.durationMinutes === 300 ? 63 : 32 })) } : account);
+  await accountReport(recovered);
+  assert.equal(await quota('claude','fiveHour').locator('progress').getAttribute('value'),'63','Recovery shows the new value');
+  assert.equal(await claudeRow().locator('.dashboard-account-stale').count(),0,'Recovery clears the failure mark');
+  assert.equal(await claudeRow().getAttribute('data-account-state'),null);
+  await capture('4-recovered');
+  await accountReport();
   const accountRequest = (await latest('usage.account.request')).requestId;
   await displayMode('remaining').click();
   assert.equal(await displayMode('used').getAttribute('aria-pressed'), 'false');
@@ -167,6 +194,9 @@ exports.checkControlDashboard = async function (page) {
   assert.doesNotMatch(await page.locator('[data-account-provider="codex"]').innerText(),/제한 없음/,'A provider read failure never implies no limit');
   await accountReport();
   const refresh=page.locator('.dashboard-refresh'),beforeRefresh=await refresh.boundingBox(),beforeBody=await page.locator('.dashboard-body').boundingBox();
+  assert.equal(await refresh.innerText(), '');
+  assert.equal(await refresh.locator('svg').count(), 1);
+  assert.equal(await refresh.getAttribute('aria-label'), '새로고침');
   await refresh.click();
   assert.equal((await latest('usage.account.request')).force,true);
   assert.equal(await refresh.getAttribute('aria-busy'),'true');

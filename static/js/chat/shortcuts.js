@@ -3,35 +3,21 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
   "use strict";
 
   const {
-    t, botDisplayName, businessModeNames, saved, sendButton, factoryBot, persist,
-    submissionOptionDisabled, closeSettingMenu, submit, openSetting
+    t, botDisplayName, saved, sendButton, factoryBot, persist
   } = host;
 
   // Every chat action is bindable. Prompt-scoped actions read the draft; the
   // rest run anywhere in the chat. Bindings are "Mod+Alt+Shift+Key" strings.
   const shortcutGroups = [
     { id: "composer", label: () => t("ui.shortcuts.group.composer") },
-    { id: "document", label: () => t("ui.document.main") },
-    { id: "workflow", label: () => t("ui.task.workflow") },
     { id: "history", label: () => t("ui.shortcuts.group.history") },
     { id: "bot", bot: true, label: () => t("ui.bot") },
     { id: "basic", label: () => t("ui.shortcuts.group.basic") }
   ];
-  const submitShortcut = (id, group, fallback, label, action, workflow, goal) =>
-    ({ id: id, group: group, fallback: fallback, submit: { action: action, workflow: workflow, goal: goal }, label: label });
   const shortcutActions = [
     { id: "send", group: "composer", scope: "prompt", required: true, fallback: "Enter", label: () => t("ui.send.message") },
     { id: "bot", group: "composer", scope: "prompt", bot: true, fallback: "Mod+Shift+Enter", label: () => t("bot.named.shortcut", botDisplayName()) },
     { id: "newLine", group: "composer", scope: "prompt", fallback: "Shift+Enter", label: () => t("ui.new.line") },
-    submitShortcut("submitPlanning", "document", "Alt+Shift+P", () => businessModeNames().planning, "direct", "planning", false),
-    submitShortcut("submitInterview", "document", "Alt+Shift+I", () => businessModeNames().interview, "direct", "interview", false),
-    submitShortcut("submitMigration", "document", "Alt+Shift+M", () => businessModeNames().migration, "direct", "migration", false),
-    submitShortcut("submitLessons", "document", "Alt+Shift+L", () => businessModeNames().lessons, "direct", "lessons", false),
-    submitShortcut("submitContract", "workflow", "Alt+Shift+C", () => t("ui.contract"), "direct", "contract", false),
-    submitShortcut("submitWork", "workflow", "Alt+Shift+W", () => t("ui.work"), "work", "normal", false),
-    submitShortcut("submitWorkVerification", "workflow", "Alt+Shift+V", () => t("submission.work.verification.label"), "work-verification", "normal", false),
-    submitShortcut("submitPipeline", "workflow", "Alt+Shift+D", () => businessModeNames().pipeline, "direct", "pipeline", false),
-    submitShortcut("submitGoal", "workflow", "Alt+Shift+G", () => t("ui.goal"), "direct", "normal", true),
     { id: "openContracts", group: "history", fallback: "Alt+Shift+K", history: "task-history", historyTab: "contracts", label: () => t("contracts.title") },
     { id: "openTaskHistory", group: "history", fallback: "Alt+Shift+T", history: "task-history", historyTab: "tasks", label: () => t("flow.history") },
     { id: "openConversationHistory", group: "history", fallback: "Alt+Shift+H", questionTab: "history", label: () => t("ui.conversation.history") },
@@ -197,7 +183,7 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
     if (!shortcutRecording) return;
     const id = shortcutRecording.id;
     shortcutRecording = undefined;
-    shortcutStatus.textContent = t("ui.shortcuts.scope");
+    shortcutStatus.textContent = "";
     renderShortcuts();
     if (restoreFocus) focusShortcutControl(id, ".shortcut-change");
   }
@@ -206,30 +192,22 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
     const id = shortcutRecording.id;
     shortcuts[id] = shortcutRecording.binding;
     shortcutRecording = undefined;
-    shortcutStatus.textContent = t("ui.shortcuts.saved", shortcutLabel(shortcuts[id]));
+    shortcutStatus.textContent = "";
     renderShortcuts();
     persist();
     focusShortcutControl(id, ".shortcut-change");
   }
   function clearShortcut(id) {
     shortcuts[id] = "";
-    shortcutStatus.textContent = t("ui.shortcuts.scope");
+    shortcutStatus.textContent = "";
     renderShortcuts();
     persist();
     focusShortcutControl(id, ".shortcut-change");
   }
   function runShortcut(action) {
-    if (action.submit) {
-      const { action: mode, workflow, goal } = action.submit;
-      if (submissionOptionDisabled(mode, goal)) return;
-      closeSettingMenu(false);
-      submit(mode, workflow, goal);
-      return;
-    }
     if (action.history) {
       const details = document.getElementById(action.history);
       if (details.hidden) return;
-      if (host.openSettingId !== "submission") openSetting("submission");
       host.chatHistory?.selectHistoryTab(action.historyTab);
       details.open = true;
       details.querySelector("summary").focus({ preventScroll: true });

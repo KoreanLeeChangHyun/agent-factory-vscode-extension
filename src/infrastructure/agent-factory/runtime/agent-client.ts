@@ -17,7 +17,7 @@ import { submissionContext } from "./submission-context";
 import { historyPresentation } from "./history-presentation";
 import { parseWorkProfile, type WorkProfile } from "../../../common/types/agent-models";
 import { constants as fsConstants, type Dirent } from "node:fs";
-import { antigravityExecutable, claudeExecutable, codexExecutable, defaultPythonCommand, runtimeEnvironment } from "../providers/process-environment";
+import { antigravityExecutable, claudeExecutable, codexExecutable, defaultPythonCommand, runtimeEnvironment, runtimePythonCommand } from "../providers/process-environment";
 import { sudoHandoffEnvironment } from "../../vscode/chat/sudo-broker";
 import { pluginRuntimeEnvironment } from "../plugin/development-plugin";
 import type { ConductorQueueCommand } from "../projects/conductor-queue-client";
@@ -156,7 +156,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
     if (!this.locationPromise) {
       this.locationPromise = this.loadLocation().catch((error) => {
         this.locationPromise = undefined;
-        this.eventSnapshots.clear();
+        this.eventSnapshots.clear(); this.eventPositions.clear(); this.childProjections.clear();
         this.contextUsageSnapshots.clear();
         throw error;
       });
@@ -177,7 +177,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
     }
     if (value.home !== expectedRuntimeHome()) throw new Error(localize("ui.agent.factory.storage.home.binding.does.not.match"));
     await checkManagedComponents(value.agentsRoot as string);
-    this.eventSnapshots.clear();
+    this.eventSnapshots.clear(); this.eventPositions.clear(); this.childProjections.clear();
     this.contextUsageSnapshots.clear();
     return { home: value.home, projectId: value.projectId, agentsRoot: value.agentsRoot as string };
   }
@@ -193,6 +193,8 @@ export class AgentFactoryClient implements AgentRuntimeClient {
   }
 
   private readonly eventSnapshots = new Map<string, { readonly signature: string; readonly lines: readonly string[]; readonly bytes: number; readonly offset: number; readonly identity: string }>();
+  // Polling positions survive body-cache eviction. A large log must still read only its new byte tail.
+  private readonly eventPositions = new Map<string, { signature: string; bytes: number; offset: number; identity: string; count: number }>();
 
   public async capabilities(agentId?: string, model?: string): ReturnType<AgentRuntimeClient["capabilities"]> {
     return this.capabilityCache.get(JSON.stringify([this.execPath, agentId ?? "", model ?? "", codexExecutable()]), () => this.readCapabilities(agentId, model));
@@ -220,6 +222,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
         modelRecommendation: record.modelRecommendation === true,
         providerHandoff: record.providerHandoff === true,
         conductorGuidance: record.conductorGuidance === true,
+        roleModelCandidates: record.roleModelCandidates === true,
         // Missing image metadata means an older runtime contract; an explicit
         // false is a provider limitation (or an unavailable provider CLI).
         images: typeof record.images === "boolean" ? record.images : undefined,
@@ -308,7 +311,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
     this.invalidateCapabilities(agentId);
     this.childSessionCache.deleteWhere(key => (JSON.parse(key) as unknown[])[0] === agentId);
     this.contextUsageSnapshots.clear();
-    this.eventSnapshots.clear();
+    this.eventSnapshots.clear(); this.eventPositions.clear(); this.childProjections.clear();
     return { conversationId: document.conversationId, startedAt: document.startedAt };
   }
 
@@ -342,18 +345,23 @@ export class AgentFactoryClient implements AgentRuntimeClient {
       execution.goalMode && !supported.goal ? localize("ui.goal") : ""
     ].filter(Boolean);
     if (unsupported.length) throw new Error(localize("ui.the.current.runtime.0.command.does.not.support.these.settings.1", command, unsupported.join(", ")));
-    return executionArguments(execution);
+    // Role model settings reach the runtime only where it captures them; older runtimes keep the guidance text alone.
+    return executionArguments(execution, supported.roleModelCandidates === true);
   }
   public constructor(
     private execPath: string,
     private readonly projectRoot: string,
-    private readonly pythonCommand = defaultPythonCommand(),
+    private readonly initialPythonCommand = defaultPythonCommand(),
     private readonly codexHome = process.env.CODEX_HOME ?? join(homedir(), ".codex"),
     private readonly rediscoverExecPath?: () => Promise<string>,
     private readonly now = Date.now,
     private readonly developmentRoot?: string,
     private readonly afterChildEventRead?: (path: string) => Promise<void>
   ) {}
+
+  private get pythonCommand(): string {
+    return runtimePythonCommand(this.initialPythonCommand);
+  }
 
   public async diagnose(): Promise<{ readonly available: true } | { readonly available: false; readonly diagnostic: string }> {
     try {
@@ -709,11 +717,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       throw new Error(localize("ui.invalid.agent.factory.progress.event.request"));
     }
     const path = await this.managedPath(agentId, "runs", runId, "events.jsonl");
-    const lines = await this.readEventLines(path, cursor);
-    if (!lines) return { cursor, updates: [] };
-    const start = Math.min(cursor, lines.length);
+    const page = await this.readEventPage(path, cursor);
+    if (!page) return { cursor, updates: [] };
     const updates: RunUpdate[] = [];
-    const newLines = lines.slice(start);
+    const newLines = page.lines;
     let runWorkingDirectory: unknown;
     if (newLines.length) {
       try { runWorkingDirectory = (await this.cachedRunState(join(dirname(path), "state.json")))?.workingDirectory; }
@@ -725,7 +732,36 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     const { usage, limits } = await this.readContextUsageUpdate(agentId, runId, newLines.some(isTurnCompletedLine));
     if (usage) updates.push({ kind: "usage", ...usage });
     if (limits) updates.push({ kind: "accountLimits", limits });
-    return { cursor: lines.length, updates };
+    return { cursor: page.cursor, updates };
+  }
+
+  private async readEventPage(path: string, cursor: number): Promise<{ lines: readonly string[]; cursor: number } | undefined> {
+    const position = this.eventPositions.get(path);
+    if (position && cursor === position.count) {
+      try {
+        const info = await lstat(path);
+        if (!info.isFile()) throw new Error(localize("ui.unsafe.agent.factory.file.path.or.size"));
+        const identity = `${info.dev}:${info.ino}`;
+        const signature = `${identity}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+        if (signature === position.signature) return { lines: [], cursor };
+        if (identity === position.identity && info.size > position.bytes) {
+          const bytes = await readManagedBytes(path, MAX_EVENTS_BYTES, position.offset, identity);
+          const end = bytes.lastIndexOf(10) + 1;
+          const lines = bytes.subarray(0, end).toString("utf8").split("\n").filter(line => line.trim().length > 0);
+          const after = await lstat(path);
+          if (`${after.dev}:${after.ino}:${after.size}:${after.mtimeMs}:${after.ctimeMs}` === signature) {
+            this.eventPositions.set(path, { signature, identity, bytes: info.size, offset: position.offset + end, count: cursor + lines.length });
+          }
+          return { lines, cursor: cursor + lines.length };
+        }
+      } catch (error) {
+        if (isMissingFile(error)) { this.eventPositions.delete(path); return undefined; }
+        throw error;
+      }
+    }
+    // Replays, replacement and truncation revalidate and read the original log; no history is discarded.
+    const lines = await this.readEventLines(path, cursor);
+    return lines ? { lines: lines.slice(Math.min(cursor, lines.length)), cursor: lines.length } : undefined;
   }
 
   private async readEventLines(path: string, cursor?: number): Promise<readonly string[] | undefined> {
@@ -756,7 +792,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         const after = await lstat(path);
         const observed = `${after.dev}:${after.ino}:${after.size}:${after.mtimeMs}:${after.ctimeMs}`;
         this.eventSnapshots.delete(path);
-        if (observed === signature) this.eventSnapshots.set(path, { signature, lines, bytes: info.size, offset: offset + end, identity });
+        if (observed === signature) {
+          this.eventSnapshots.set(path, { signature, lines, bytes: info.size, offset: offset + end, identity });
+          this.eventPositions.set(path, { signature, bytes: info.size, offset: offset + end, identity, count: lines.length });
+        }
         let retained = [...this.eventSnapshots.values()].reduce((sum, item) => sum + item.bytes, 0);
         while (this.eventSnapshots.size > 16 || retained > 16 * 1024 * 1024) {
           const oldest = this.eventSnapshots.keys().next().value!;
@@ -766,7 +805,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       }
     } catch (error) {
       if (isMissingFile(error)) {
-        this.eventSnapshots.clear();
+        this.eventSnapshots.clear(); this.eventPositions.clear(); this.childProjections.clear();
         return undefined;
       }
       throw error;
@@ -1017,7 +1056,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     this.directorySnapshotEntries = 0;
     this.observedChildRuns.dispose();
     this.childEventSnapshots.clear();
-    this.eventSnapshots.clear();
+    this.eventSnapshots.clear(); this.eventPositions.clear(); this.childProjections.clear();
     this.contextUsageSnapshots.clear();
   }
 
@@ -2014,68 +2053,96 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
    * run has recorded no action yet. A row sits where its action's first event arrived, so the newest row is the action
    * whose first event is latest, shown in its latest phase. Diffs, output and reasoning summaries stay in the session.
    */
+  private readonly childProjections = new Map<string, { signature: string; identity: string; bytes: number; cursor: number; progressKey: string; activities: Map<string, { order: number; activity?: TeamActivity }> }>();
+  private readonly childProjectionReads = new Map<string, Promise<{ activity?: TeamActivity; progressKey: string }>>();
+
   private async childLatestActivity(agentId: string, runId: string): Promise<TeamActivity | undefined> {
-    try {
-      const path = await this.managedPath(agentId, "runs", runId, "events.jsonl");
-      const lines = await this.readEventLines(path) || [];
-      const latest = new Map<string, number>(), first = new Map<string, number>();
-      for (let index = lines.length - 1; index >= Math.max(0, lines.length - 400); index--) {
-        let event: Record<string, unknown> | undefined;
-        try { event = readRecordOrUndefined(JSON.parse(lines[index]!)); } catch { continue; }
-        if (event?.type !== "item.started" && event?.type !== "item.completed") continue;
-        const id = readRecordOrUndefined(event.item)?.id;
-        if (typeof id !== "string" || !id) continue;
-        if (!latest.has(id)) latest.set(id, index);
-        first.set(id, index);
-      }
-      if (!first.size) return undefined;
-      let workingDirectory: unknown;
-      try { workingDirectory = (await this.cachedRunState(join(dirname(path), "state.json")))?.workingDirectory; }
-      catch (error) { if (!isMissingFile(error)) throw error; }
-      for (const [id] of [...first].sort((left, right) => right[1] - left[1])) {
-        const updates = await progressUpdates(lines[latest.get(id)!]!, typeof workingDirectory === "string" ? workingDirectory : this.projectRoot,
-          join(dirname(path), "result.md"), false);
-        const update = updates.find(value => value.kind === "activity");
-        if (update?.kind !== "activity") continue;
-        const { kind: _update, id: _id, activityKind, output: _output, diff: _diff, summary: _summary, error: _error, ...fields } = update;
-        return { ...fields, text: truncate(fields.text, 2000), ...(activityKind ? { kind: activityKind } : {}) };
-      }
-    } catch {
-      // Missing/unsafe or temporarily unavailable events must not hide a worker; its row keeps the task title.
-    }
-    return undefined;
+    try { return (await this.childStatusProjection(agentId, runId)).activity; }
+    catch { return undefined; } // Missing or unsafe events never hide the performer.
   }
 
   private async childProgressKey(agentId: string, runId: string): Promise<string> {
-    try {
-      const path = await this.managedPath(agentId, "runs", runId, "events.jsonl");
-      const lines = await this.readEventLines(path) || [];
-      for (let index = lines.length - 1; index >= 0; index--) {
+    try { return (await this.childStatusProjection(agentId, runId)).progressKey; }
+    catch { return "ui.working"; }
+  }
+
+  /** Shared append-only projection: each complete event is processed once, with full replay
+   * after replacement/truncation. Native deltas cannot push the latest action out of view. */
+  private async childStatusProjection(agentId: string, runId: string): Promise<{ activity?: TeamActivity; progressKey: string }> {
+    const path = await this.managedPath(agentId, "runs", runId, "events.jsonl");
+    const pending = this.childProjectionReads.get(path);
+    if (pending) return pending;
+    const read = this.readChildStatusProjection(path);
+    this.childProjectionReads.set(path, read);
+    try { return await read; }
+    finally { if (this.childProjectionReads.get(path) === read) this.childProjectionReads.delete(path); }
+  }
+
+  private async readChildStatusProjection(path: string): Promise<{ activity?: TeamActivity; progressKey: string }> {
+    const info = await lstat(path);
+    if (!info.isFile()) throw new Error(localize("ui.unsafe.agent.factory.file.path.or.size"));
+    const identity = `${info.dev}:${info.ino}`;
+    const signature = `${identity}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    const cached = this.childProjections.get(path);
+    const reusable = cached && (cached.signature === signature || (cached.identity === identity && info.size > cached.bytes));
+    const projection = reusable ? cached : { signature: "", identity, bytes: 0, cursor: 0, progressKey: "ui.working", activities: new Map<string, { order: number; activity?: TeamActivity }>() };
+    if (projection.signature !== signature) {
+      const page = await this.readEventPage(path, projection.cursor);
+      let workingDirectory: unknown;
+      try { workingDirectory = (await this.cachedRunState(join(dirname(path), "state.json")))?.workingDirectory; }
+      catch (error) { if (!isMissingFile(error)) throw error; }
+      const lines = page?.lines || [];
+      for (const [index, line] of lines.entries()) {
         let event: Record<string, unknown> | undefined;
-        try { event = readRecordOrUndefined(JSON.parse(lines[index]!)); } catch { continue; }
+        try { event = readRecordOrUndefined(JSON.parse(line)); } catch { continue; }
         if (!event) continue;
-        if (event.type === "turn.started") return "flow.activity.analyzing";
-        if (event.type === "thread.started" || event.type === "native.commentary") return "ui.working";
-        if (event.type === "turn.completed") return "ui.finalizing.response";
-        if (event.type === "native.delta" && event.stream === "final") return "ui.finalizing.response";
+        const key = this.childEventProgressKey(event);
+        if (key) projection.progressKey = key;
         if (event.type !== "item.started" && event.type !== "item.completed") continue;
-        const item = readRecordOrUndefined(event.item);
-        if (!item) continue;
-        const completed = event.type === "item.completed";
-        const failed = item.status === "failed" || item.status === "declined" ||
-          (completed && typeof item.exit_code === "number" && item.exit_code !== 0);
-        if (item.type === "reasoning") return "flow.activity.reasoning";
-        if (item.type === "agent_message") return "ui.finalizing.response";
-        if (item.type === "command_execution") return failed ? "ui.checking.command.failure" : completed ? "ui.analyzing.results" : "ui.running.command";
-        if (item.type === "mcp_tool_call") return failed || (completed && item.error != null) ? "ui.checking.connected.tool.failure" : completed ? "ui.analyzing.results" : "ui.running.connected.tool";
-        if (item.type === "file_change") return completed ? "ui.checking.git.changes" : "ui.applying.git.changes";
-        if (item.type === "webSearch" || item.type === "web_search") return completed ? "ui.analyzing.results" : "ui.searching.the.web";
-        if (item.type === "contextCompaction") return completed ? "ui.context.compaction.completed" : "ui.context.compaction.started";
+        const id = readRecordOrUndefined(event.item)?.id;
+        if (typeof id !== "string" || !id) continue;
+        const updates = await progressUpdates(line, typeof workingDirectory === "string" ? workingDirectory : this.projectRoot, join(dirname(path), "result.md"), false);
+        const update = updates.find(value => value.kind === "activity");
+        let activity: TeamActivity | undefined;
+        if (update?.kind === "activity") {
+          const { kind: _update, id: _id, activityKind, output: _output, diff: _diff, summary: _summary, error: _error, ...fields } = update;
+          activity = { ...fields, text: truncate(fields.text, 2000), ...(activityKind ? { kind: activityKind } : {}) };
+        }
+        projection.activities.set(id, { order: projection.activities.get(id)?.order ?? projection.cursor + index, activity });
       }
-    } catch {
-      // Missing/unsafe or temporarily unavailable events must not hide a task.
+      projection.cursor = page?.cursor ?? 0;
+      const after = await lstat(path);
+      if (`${after.dev}:${after.ino}:${after.size}:${after.mtimeMs}:${after.ctimeMs}` === signature) {
+        projection.signature = signature; projection.bytes = info.size;
+        this.childProjections.delete(path); this.childProjections.set(path, projection);
+        // This is a replayable projection cache, not a limit on accepted events or runs.
+        while (this.childProjections.size > 16) this.childProjections.delete(this.childProjections.keys().next().value!);
+      } else this.childProjections.delete(path);
     }
-    return "ui.working";
+    let newest: { order: number; activity?: TeamActivity } | undefined;
+    for (const value of projection.activities.values()) if (value.activity && (!newest || value.order > newest.order)) newest = value;
+    return { activity: newest?.activity, progressKey: projection.progressKey };
+  }
+
+  private childEventProgressKey(event: Record<string, unknown>): string | undefined {
+    if (event.type === "turn.started") return "flow.activity.analyzing";
+    if (event.type === "thread.started" || event.type === "native.commentary") return "ui.working";
+    if (event.type === "turn.completed") return "ui.finalizing.response";
+    if (event.type === "native.delta" && event.stream === "final") return "ui.finalizing.response";
+    if (event.type !== "item.started" && event.type !== "item.completed") return undefined;
+    const item = readRecordOrUndefined(event.item);
+    if (!item) return undefined;
+    const completed = event.type === "item.completed";
+    const failed = item.status === "failed" || item.status === "declined" ||
+      (completed && typeof item.exit_code === "number" && item.exit_code !== 0);
+    if (item.type === "reasoning") return "flow.activity.reasoning";
+    if (item.type === "agent_message") return "ui.finalizing.response";
+    if (item.type === "command_execution") return failed ? "ui.checking.command.failure" : completed ? "ui.analyzing.results" : "ui.running.command";
+    if (item.type === "mcp_tool_call") return failed || (completed && item.error != null) ? "ui.checking.connected.tool.failure" : completed ? "ui.analyzing.results" : "ui.running.connected.tool";
+    if (item.type === "file_change") return completed ? "ui.checking.git.changes" : "ui.applying.git.changes";
+    if (item.type === "webSearch" || item.type === "web_search") return completed ? "ui.analyzing.results" : "ui.searching.the.web";
+    if (item.type === "contextCompaction") return completed ? "ui.context.compaction.completed" : "ui.context.compaction.started";
+    return undefined;
   }
 
   /** Read-only evidence. A missing/malformed document never prevents status display. */
@@ -2238,7 +2305,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     if (refreshed === previous) throw originalError;
     this.execPath = refreshed;
     this.locationPromise = undefined;
-    this.eventSnapshots.clear();
+    this.eventSnapshots.clear(); this.eventPositions.clear(); this.childProjections.clear();
     this.contextUsageSnapshots.clear();
   }
 

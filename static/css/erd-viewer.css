@@ -1,0 +1,11 @@
+@import url("./archify.css");
+
+body { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; gap: 12px; }
+header { flex: none; }
+nav { flex-wrap: wrap; }
+#status { flex: none; margin: 0; }
+#status:empty { display: none; }
+#viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--vscode-panel-border); touch-action: none; cursor: grab; }
+#viewport:active { cursor: grabbing; }
+#viewport:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+#diagram { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; }

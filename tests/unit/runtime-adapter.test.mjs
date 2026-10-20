@@ -365,8 +365,8 @@ raise SystemExit(2)
 `);
   const client = new AgentFactoryClient(script, root);
   assert.deepEqual(await client.capabilities(), {
-    submit: { model: true, reasoning: false, fast: false, goal: false, roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, providerHandoff: false, conductorGuidance: false, images: undefined, taskModes: [] },
-    send: { model: false, reasoning: false, fast: false, goal: false, sessionProvider: "claude", roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, providerHandoff: false, conductorGuidance: false, images: undefined, taskModes: [] }
+    submit: { model: true, reasoning: false, fast: false, goal: false, roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, providerHandoff: false, conductorGuidance: false, roleModelCandidates: false, images: undefined, taskModes: [] },
+    send: { model: false, reasoning: false, fast: false, goal: false, sessionProvider: "claude", roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, providerHandoff: false, conductorGuidance: false, roleModelCandidates: false, images: undefined, taskModes: [] }
   });
   const compatible = new AgentFactoryClient("/unused/exec.py", root);
   compatible.command = async () => ({
@@ -410,7 +410,7 @@ test("conversation reset uses the runtime command and requires retained-history 
 test("composer shows only supported controls across draft and bound sessions", async function () {
   const script = await readChatSource();
   const functions = script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function renderAgentDefaults(')) + '\n' + script.slice(script.indexOf('  function currentCapabilities()'), script.indexOf('  function openSetting(setting)'));
-  const iconFunction = script.slice(script.indexOf('  function createBusinessModeIcon(mode)'), script.indexOf('  function handleSettingMenuKeydown(event)'));
+  const iconFunction = script.slice(script.indexOf('  function executionModeExplanation(mode)'), script.indexOf('  function handleSettingMenuKeydown(event)'));
   const element = (namespaceURI, localName) => ({
     namespaceURI, localName, children: [], attributes: {}, dataset: {},
     classList: { add() {} },
@@ -434,20 +434,23 @@ test("composer shows only supported controls across draft and bound sessions", a
     renderStatusBar() { statusRenders++; },
     renderStatusCatalog() {},
     updateComposerControls() {},
-    modelMenu: { querySelector() { return null; } }, submissionButton: button(),
+    modelMenu: { querySelector() { return null; } },
     promptSurface: { classList: { toggle() {} } }, prompt: {},
     state: { role: 'main', businessMode: 'normal', taskMode: 'work', capabilities: { submit: { model: true }, send: {} }, model: 'gpt-6-astra', reasoning: 'medium', fastMode: true, goalMode: true },
     modelButton: button(), reasoningButton: button(), fastModeSetting: button(), fastModeButton: button(), fastModeValue: {}, orchestrateModeButton: button(), workIsolationButton: button(), goalModeButton: button(), workLoopButton: button(),
     orchestrateAvailable: () => true, enterAction: () => context.state.orchestrateMode === false ? "direct" : "orchestrate",
     taskModeNames: { work: "Work" }, businessModeNames: { normal: "Normal" }, businessModeButton: button(),
     executionModeButton: button(), executionModeLabel: {}, modelLabel: {}, reasoningLabel: {}, openSettingId: undefined,
-    goalPanel: { querySelectorAll() { return []; } }, goalStatus: {}, nativeGoal: null, goalError: undefined
+    goalPanel: { querySelectorAll() { return []; } }, goalStatus: {}, nativeGoal: null, goalError: undefined,
+    // The welcome art and the tab icon follow the role once the host has initialized the view.
+    emptyState: { dataset: { role: 'conductor' } }, chatShell: { dataset: {}, setAttribute() {} }, hostInitialized: true, reportedChatRole: undefined,
+    roleReports: [], vscode: { postMessage(message) { if (message.type === 'chat.role') context.roleReports.push(message.role); } }
   };
   runInNewContext(functions + iconFunction + clearControl + '\nupdateModeControls();', context);
+  assert.deepEqual(context.roleReports, ['conductor']);
   assert.equal(clearButton.disabled, true);
   assert.equal(statusRenders, 1);
   assert.equal(context.modelButton.parentElement.hidden, false);
-  assert.equal(context.submissionButton.hidden, false);
   assert.equal(context.fastModeButton.hidden, true);
   assert.equal(context.fastModeSetting.hidden, true);
   assert.equal(context.orchestrateModeButton.hidden, false);
@@ -473,7 +476,6 @@ test("composer shows only supported controls across draft and bound sessions", a
   assert.equal(context.state.model, 'gpt-6-astra');
   context.state.role = 'work';
   runInNewContext('updateModeControls();', context);
-  assert.equal(context.submissionButton.hidden, true);
   assert.equal(context.orchestrateModeButton.hidden, true);
   assert.equal(context.workIsolationButton.hidden, true);
   assert.equal(clearButton.hidden, true);
@@ -497,7 +499,7 @@ test("chat panel restoration preserves composer settings and context usage", asy
     fiveHourResetsAt: -1
   }), {
     panelId: "panel-one",
-    title: "Main Agent",
+    title: "수행자",
     model: "gpt-5.6-terra",
     reasoning: "high",
     fastMode: true,
@@ -510,7 +512,9 @@ test("chat panel restoration preserves composer settings and context usage", asy
     contextWindowTokens: 1_050_000,
     fiveHourUsedPercent: 40,
     weeklyUsedPercent: 12.5,
-    weeklyResetsAt: 1_790_953_200
+    weeklyResetsAt: 1_790_953_200,
+    // The performer (direct) mode settings start from a copy of the Conductor's (Human request 2026-10-19).
+    agentModels: { direct: { model: "gpt-5.6-terra", reasoningEffort: "high", fast: true } }
   });
 });
 
@@ -521,7 +525,7 @@ test("webview persistence carries weekly usage through chat state restoration", 
     script.indexOf("  function safeCount(value)")
   );
   let serialized;
-  runInNewContext("let persistenceScheduled = false; let persistenceTimer, persistenceStartedAt, lastPersistedState;\n" + persist + "\npersist(false); persist(false);", {
+  runInNewContext("let persistenceScheduled = false; let persistenceTimer, persistenceStartedAt, lastPersistedState; const metadataSnapshots = new WeakMap(); const immutableSnapshots = new WeakSet();\n" + persist + "\npersist(false); persist(false);", {
     setTimeout,
     clearTimeout,
     currentTaskFlows: () => [],
@@ -1140,7 +1144,9 @@ test("session controller batches concurrent sends in order without dropping atta
   while (!releaseStatus) await new Promise((resolve) => setImmediate(resolve));
   const secondExecution = { model: "gpt-6-astra", fast: true, goalMode: false };
   const second = controller.send("second", [{ id: "queued", name: "queued.md", kind: "file", uri: "file:///tmp/queued.md" }], secondExecution);
-  const third = controller.send("third", [], execution);
+  // Same captured settings as the second, so both share one dispatch; inputs with different model, effort or Fast
+  // run apart (queue-lifecycle.test.mjs, Human request 2026-10-19).
+  const third = controller.send("third", [], { ...secondExecution });
   assert.equal(controller.queueLength, 2);
   releaseStatus({ status: "completed" });
   await Promise.all([first, second, third]);

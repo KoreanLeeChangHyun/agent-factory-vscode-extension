@@ -59,14 +59,16 @@ globalThis.AgentFactoryChat.settingsTabOrder = function (host) {
       event.stopPropagation();
       event.dataTransfer.setData(transferType, tab.dataset.settingsTab);
       event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setDragImage(tab, -12, -12);
       tab.classList.add("settings-tab-dragging");
     });
     tab.addEventListener("dragover", function (event) {
-      if (!dragged || dragged === tab) return;
+      if (!dragged) return;
+      clearTargets();
+      if (dragged === tab) return;
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer.dropEffect = "move";
-      clearTargets();
       tab.classList.add(isAfter(event, tab) ? "settings-tab-drop-after" : "settings-tab-drop-before");
     });
     tab.addEventListener("dragleave", function (event) {

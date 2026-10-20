@@ -42,10 +42,21 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     state.attachments = request.attachments;
     state.taskMode = "direct";
     state.businessMode = "normal";
-    state.model = request.execution.model;
-    state.agentModels = request.execution.agentModels || {};
-    state.reasoning = request.execution.reasoningEffort;
-    state.fastMode = request.execution.fast;
+    // The captured model returns to the settings of the mode it was sent with; the other mode keeps its own, and
+    // the chat's rows a send does not carry (direct, Resolver) stay as they are.
+    const { direct, resolver } = state.agentModels || {};
+    state.agentModels = { ...(direct ? { direct } : {}), ...(resolver ? { resolver } : {}), ...(request.execution.agentModels || {}) };
+    if (request.execution.taskMode === "direct" && state.role === "main") {
+      const model = request.execution.model;
+      if (model) {
+        state.agentModels.direct = { model, reasoningEffort: request.execution.reasoningEffort, fast: request.execution.fast === true };
+        state.agentFastModes = { ...state.agentFastModes, direct: { ...state.agentFastModes?.direct, [model]: request.execution.fast === true } };
+      }
+    } else {
+      state.model = request.execution.model;
+      state.reasoning = request.execution.reasoningEffort;
+      state.fastMode = request.execution.fast;
+    }
     renderAll();
     resizePrompt();
     persist();
@@ -92,14 +103,35 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     const queue = document.getElementById("pending-message-queue");
     const toggle = document.getElementById("pending-queue-toggle");
     const label = document.getElementById("pending-queue-label");
-    const pending = state.pendingRequests || [];
-    const expanded = pending.length > 0 && toggle.getAttribute("aria-expanded") === "true";
-    toggle.hidden = pending.length === 0;
+    const all = state.pendingRequests || [];
+    // Only messages not yet assigned to a conductor wait here; an assigned one waits in that conductor's control
+    // center (Human decision 2026-10-20). An assigned send that failed or is unconfirmed is not waiting either: it is
+    // listed apart, under its recovery count, so its resend and receipt check stay available.
+    const isAssigned = item => {
+      const route = state.messageRoutes?.[item.id];
+      return Boolean(route?.agentId) && ["completed", "skipped"].includes(route.status);
+    };
+    const pending = all.filter(item => !isAssigned(item));
+    const recovery = all.filter(item => isAssigned(item) && item.rejected);
+    const answerable = all.some(function (item) { return !item.rejected; }) && !state.running && Boolean(state.pendingDecisionRunId);
+    const shown = pending.length > 0 || recovery.length > 0 || answerable;
+    const expanded = shown && toggle.getAttribute("aria-expanded") === "true";
+    toggle.hidden = !shown;
     toggle.setAttribute("aria-expanded", String(expanded));
-    const failed = pending.filter(item => item.rejected && item.retryable);
-    const unknown = pending.filter(item => item.rejected && !item.retryable);
-    label.textContent = t(failed.length === pending.length ? "queue.failedCount" : unknown.length === pending.length ? "queue.unknownCount" : "queue.count", pending.length);
-    toggle.setAttribute("aria-label", t("queue.items", pending.length));
+    const listed = pending.concat(recovery);
+    const failed = listed.filter(item => item.rejected && item.retryable);
+    const unknown = listed.filter(item => item.rejected && !item.retryable);
+    const pendingFailed = pending.filter(item => item.rejected && item.retryable).length;
+    const pendingUnknown = pending.filter(item => item.rejected && !item.retryable).length;
+    const recoveryFailed = recovery.filter(item => item.retryable).length;
+    const recoveryText = [recoveryFailed ? t("queue.failedCount", recoveryFailed) : "",
+      recovery.length - recoveryFailed ? t("queue.unknownCount", recovery.length - recoveryFailed) : ""].filter(Boolean).join(" · ");
+    const pendingText = pending.length || !recovery.length
+      ? t(!pending.length ? "queue.count" : pendingFailed === pending.length ? "queue.failedCount" : pendingUnknown === pending.length ? "queue.unknownCount" : "queue.count", pending.length) : "";
+    label.textContent = [pendingText, recoveryText].filter(Boolean).join(" · ");
+    // Waiting messages line up behind the current run; failed or unconfirmed ones stand still.
+    toggle.dataset.flow = !listed.length ? "" : failed.length + unknown.length === listed.length ? "stopped" : "waiting";
+    toggle.setAttribute("aria-label", t("queue.items", pending.length) + (recoveryText ? " · " + recoveryText : ""));
     toggle.title = t("queue.expand", pending.length);
     toggle.onclick = function () {
       const open = toggle.getAttribute("aria-expanded") !== "true";
@@ -113,12 +145,16 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       return;
     }
     const nodes = [];
+    // When only assigned sends need recovery, their notice and action follow the recovery heading, not the waiting list.
+    const recoveryOnly = recovery.length > 0 && failed.length + unknown.length === recovery.length;
+    const recoveryNodes = [];
     if (failed.length || unknown.length) {
+      const target = recoveryOnly ? recoveryNodes : nodes;
       const notice = queue.querySelector(".pending-queue-description") || document.createElement("p");
       notice.className = "pending-queue-description";
       notice.setAttribute("role", "status");
       notice.textContent = t(unknown.length ? "queue.unknown" : "queue.failed");
-      nodes.push(notice);
+      target.push(notice);
       const action = queue.querySelector("[data-queue-check]") || document.createElement("button");
       action.type = "button";
       action.dataset.queueCheck = "true";
@@ -130,9 +166,9 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
           pendingRequests: requestSnapshots(items), ...(!unknown.length ? { retry: true } : {}) });
         renderAll(); persist();
       };
-      nodes.push(action);
+      target.push(action);
     }
-    if (pending.some(function (item) { return !item.rejected; }) && !state.running && state.pendingDecisionRunId) {
+    if (answerable) {
       // The waiting messages are the Human's reply: send them as the answer instead of leaving them locked behind the question.
       const answer = queue.querySelector("[data-queue-answer]") || document.createElement("button");
       answer.dataset.queueAnswer = "true";
@@ -141,11 +177,18 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       answer.onclick = function () { vscode.postMessage({ type: "queue.answer" }); };
       nodes.push(answer);
     }
-    const ids = new Set(pending.map(function (item) { return item.id; }));
+    const ids = new Set(listed.map(function (item) { return item.id; }));
     for (const id of pendingQueueRows.keys()) {
       if (!ids.has(id)) pendingQueueRows.delete(id);
     }
-    pending.forEach(function (item) {
+    listed.forEach(function (item) {
+      if (item === recovery[0]) {
+        // Assigned sends needing recovery are kept apart from the unassigned waiting messages.
+        const heading = queue.querySelector(".pending-queue-recovery") || document.createElement("p");
+        heading.className = "pending-queue-recovery";
+        heading.textContent = recoveryText;
+        nodes.push(heading, ...recoveryNodes);
+      }
       const key = JSON.stringify([uiLocale(), item.text, item.attachments.map(function (attachment) { return attachment.name; }), Boolean(item.rejected), Boolean(item.retryable), Boolean(item.confirming), Boolean(item.hostAcknowledged)]);
       const cached = pendingQueueRows.get(item.id);
       if (cached?.key === key) {

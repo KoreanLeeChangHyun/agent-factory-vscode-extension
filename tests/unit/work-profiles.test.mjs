@@ -417,6 +417,13 @@ test("Explorer and Scribe have their own model settings, falling back to the Wor
   const delegated = runInNewContext("effectiveDelegatedModels()", context);
   assert.deepEqual([delegated.explore.model, delegated.explore.reasoningEffort], ["gpt-worker", "low"]);
   assert.deepEqual([delegated.scribe.model, delegated.scribe.reasoningEffort], ["gpt-worker", "medium"]);
+  // The Designer makes images: no fallback to the Worker, and the supplied sets give it only OpenAI or Google models
+  // (Human request 2026-10-21, message c1c85ffb).
+  assert.equal(delegated.designer.model, undefined, "an unset Designer does not inherit the Worker");
+  assert.ok(AGENT_ROLES.includes("designer") && AGENT_ROLE_FALLBACK.designer === undefined);
+  assert.deepEqual(parseAgentModels({ designer: { model: "gpt-6-luna" } }), { designer: { model: "gpt-6-luna" } });
+  const designers = Object.fromEntries(factoryAgentPresets().filter(preset => preset.id !== "factory-maestro").map(preset => [preset.id, preset.settings.designer?.model]));
+  assert.deepEqual(designers, { "factory-codex": "gpt-6-luna", "factory-claude": undefined, "factory-antigravity": "gemini-4-argon" });
 });
 
 test("the periodic documents check is due only after its interval and validates on the protocol", async () => {
@@ -434,7 +441,56 @@ test("the periodic documents check is due only after its interval and validates 
   assert.equal(parseClientMessage({ type: "docsAudit.set", interval: "hourly" }), undefined);
   assert.deepEqual(parseClientMessage({ type: "docsAudit.started" }), { type: "docsAudit.started" });
   const script = await readChatSource();
-  assert.match(script, /submit\("orchestrate", "normal", false, t\("docs\.audit\.request"\)\)/, "a check always goes through the orchestrator");
+  assert.match(script, /submit\("orchestrate", "normal", false, t\("docs\.audit\.request"\), true\)/, "a scheduled check always goes through the Main orchestrator runtime");
+});
+
+test("calendar document checks use local wall time and catch up once after a missed occurrence", async () => {
+  const { docsAuditDue } = await importTypeScript("src/common/types/docs-audit.ts");
+  const at = (day, time) => new Date(`2026-10-${day}T${time}:00`).getTime();
+  const daily = { interval: "daily", time: "09:30", lastRunAt: at("20", "10:00") };
+  assert.equal(docsAuditDue(daily, at("21", "09:29")), false);
+  assert.equal(docsAuditDue(daily, at("21", "09:30")), true);
+  assert.equal(docsAuditDue({ ...daily, lastRunAt: at("21", "09:30") }, at("21", "23:59")), false);
+  assert.equal(docsAuditDue(daily, at("23", "08:00")), true, "an offline host catches up without creating a run for every missed day");
+  const weekly = { interval: "weekly", time: "08:00", weekday: 3, lastRunAt: at("20", "10:00") };
+  assert.equal(docsAuditDue(weekly, at("21", "07:59")), false);
+  assert.equal(docsAuditDue(weekly, at("21", "08:00")), true);
+  assert.equal(docsAuditDue({ ...weekly, lastRunAt: at("21", "08:01") }, at("27", "23:59")), false);
+  assert.equal(docsAuditDue({ ...daily, lastRunAt: at("21", "10:00") }, at("21", "09:30")), false, "clock rollback does not duplicate a check");
+});
+
+test("hour intervals and calendar fields validate at the settings boundary", async () => {
+  const { docsAuditDue } = await importTypeScript("src/common/types/docs-audit.ts");
+  const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
+  const hour = 3_600_000;
+  assert.equal(docsAuditDue({ interval: "custom", hours: 3, lastRunAt: 0 }, 3 * hour - 1), false);
+  assert.equal(docsAuditDue({ interval: "custom", hours: 3, lastRunAt: 0 }, 3 * hour), true);
+  for (const schedule of [{ interval: "custom", hours: 3 }, { interval: "daily", time: "00:00" }, { interval: "weekly", time: "23:59", weekday: 0 }]) {
+    assert.deepEqual(parseClientMessage({ ...schedule, type: "docsAudit.set" }), { ...schedule, type: "docsAudit.set" });
+  }
+  for (const schedule of [{ interval: "custom" }, { interval: "custom", hours: 0 }, { interval: "custom", hours: 1.5 }, { interval: "custom", hours: Number.MAX_SAFE_INTEGER },
+    { interval: "daily", time: "24:00" }, { interval: "daily", time: "09:00\n" }, { interval: "weekly", weekday: 7 }, { interval: "weekly", weekday: -1 }, { interval: "weekly", weekday: "1" }]) {
+    assert.equal(parseClientMessage({ ...schedule, type: "docsAudit.set" }), undefined, JSON.stringify(schedule));
+  }
+  assert.equal(docsAuditDue({ interval: "daily", lastRunAt: NaN }, Date.now()), false);
+});
+
+test("local-clock document checks handle daylight-saving transitions without shifting other days", async () => {
+  const { docsAuditDue } = await importTypeScript("src/common/types/docs-audit.ts");
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = "America/New_York";
+    const time = value => new Date(value).getTime();
+    const spring = { interval: "daily", time: "02:30", lastRunAt: time("2026-03-07T03:00:00-05:00") };
+    assert.equal(docsAuditDue(spring, time("2026-03-08T01:00:00-05:00")), false);
+    assert.equal(docsAuditDue(spring, time("2026-03-08T03:29:00-04:00")), false);
+    assert.equal(docsAuditDue(spring, time("2026-03-08T03:30:00-04:00")), true, "a missing local hour moves forward through the DST gap");
+    assert.equal(docsAuditDue({ interval: "weekly", time: "02:30", weekday: 1, lastRunAt: time("2026-03-02T02:45:00-05:00") }, time("2026-03-08T04:00:00-04:00")), false);
+    const fall = { interval: "daily", time: "01:30", lastRunAt: time("2026-11-01T01:31:00-04:00") };
+    assert.equal(docsAuditDue(fall, time("2026-11-01T01:30:00-05:00")), false, "the repeated clock hour does not create another check");
+  } finally {
+    if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous;
+  }
 });
 
 test("a completed Scribe loop shows its draft review decision in the task status", async () => {

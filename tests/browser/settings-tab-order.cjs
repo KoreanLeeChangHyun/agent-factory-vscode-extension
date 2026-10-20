@@ -9,11 +9,11 @@ async function checkSettingsTabOrder(page) {
   const tab = id => page.locator('#settings-tab-' + id);
   const order = () => page.locator('.settings-tabs [data-settings-tab]').evaluateAll(nodes => nodes.map(node => node.dataset.settingsTab));
   const selected = () => page.locator('.settings-tabs [aria-selected="true"]').getAttribute('data-settings-tab');
-  const defaults = ['general', 'agents', 'providers', 'status', 'usage', 'bot', 'keyboard'];
+  const defaults = ['general', 'agents', 'providers', 'status', 'usage', 'domains', 'bot', 'keyboard'];
   await page.locator('#status-settings-button').click();
   assert.deepEqual(await order(), defaults);
   await tab('usage').dragTo(tab('general'), { targetPosition: { x: 3, y: 10 } });
-  const firstMove = ['usage', 'general', 'agents', 'providers', 'status', 'bot', 'keyboard'];
+  const firstMove = ['usage', 'general', 'agents', 'providers', 'status', 'domains', 'bot', 'keyboard'];
   assert.deepEqual(await order(), firstMove);
   assert.equal(await selected(), 'general', 'Dragging an inactive tab preserves the current panel');
   assert.equal(await page.locator('#settings-panel-general').isVisible(), true);
@@ -21,10 +21,10 @@ async function checkSettingsTabOrder(page) {
   assert.equal(await page.locator('#drop-overlay').isVisible(), false, 'Internal DnD is not a file attachment');
   const keyboardBox = await tab('keyboard').boundingBox();
   await tab('usage').dragTo(tab('keyboard'), { targetPosition: { x: keyboardBox.width - 3, y: 10 } });
-  assert.deepEqual(await order(), ['general', 'agents', 'providers', 'status', 'bot', 'keyboard', 'usage']);
+  assert.deepEqual(await order(), ['general', 'agents', 'providers', 'status', 'domains', 'bot', 'keyboard', 'usage']);
   await tab('usage').click();
   await tab('usage').press('Alt+ArrowLeft');
-  assert.deepEqual(await order(), ['general', 'agents', 'providers', 'status', 'bot', 'usage', 'keyboard']);
+  assert.deepEqual(await order(), ['general', 'agents', 'providers', 'status', 'domains', 'bot', 'usage', 'keyboard']);
   assert.equal(await selected(), 'usage');
   assert.equal(await tab('usage').evaluate(node => node === document.activeElement), true);
   await tab('usage').press('ArrowRight');
@@ -35,16 +35,43 @@ async function checkSettingsTabOrder(page) {
   assert.equal(await selected(), 'keyboard');
   // Capability changes hide the bot tab without deleting its saved position.
   await tab('bot').evaluate(node => { node.style.display = 'none'; });
-  await tab('status').click();
-  await tab('status').press('ArrowRight');
+  await tab('domains').click();
+  await tab('domains').press('ArrowRight');
   assert.equal(await selected(), 'usage');
   await tab('bot').evaluate(node => { node.style.display = ''; });
   const stable = await order();
   const transfer = await page.evaluateHandle(() => new DataTransfer());
+  const assertIndicator = async (id, after) => {
+    const geometry = await tab(id).evaluate((node, after) => {
+      const rect = node.getBoundingClientRect();
+      const marker = getComputedStyle(node, '::after');
+      const neighbor = after ? node.nextElementSibling : node.previousElementSibling;
+      const edge = after ? rect.right : rect.left;
+      const neighborRect = neighbor?.getBoundingClientRect();
+      const neighborEdge = neighborRect && Math.abs(neighborRect.top - rect.top) < 1
+        ? (after ? neighborRect.left : neighborRect.right) : edge + (after ? 4 : -4);
+      const center = after
+        ? rect.right - parseFloat(marker.right) - parseFloat(marker.width) / 2
+        : rect.left + parseFloat(marker.left) + parseFloat(marker.width) / 2;
+      return { center, expected: (edge + neighborEdge) / 2, content: marker.content, color: marker.backgroundColor };
+    }, after);
+    assert.equal(geometry.content, '""', 'The drop indicator is rendered even on the selected tab');
+    assert.notEqual(geometry.color, 'rgba(0, 0, 0, 0)');
+    assert.ok(Math.abs(geometry.center - geometry.expected) < 1, 'The indicator is centered between tabs');
+  };
   await tab('agents').dispatchEvent('dragstart', { dataTransfer: transfer });
   await tab('status').dispatchEvent('dragover', { dataTransfer: transfer, clientX: 0 });
   assert.equal(await page.locator('.settings-tab-drop-before').count(), 1);
+  await assertIndicator('status', false);
   await page.locator('#status-settings').screenshot({ path: path.join(artifactDir, 'drop-indicator.png') });
+  const statusBox = await tab('status').boundingBox();
+  await tab('status').dispatchEvent('dragover', { dataTransfer: transfer, clientX: statusBox.x + statusBox.width - 1 });
+  await assertIndicator('status', true);
+  await tab('usage').dispatchEvent('dragover', { dataTransfer: transfer, clientX: 0 });
+  await assertIndicator('usage', false);
+  await page.locator('#status-settings').screenshot({ path: path.join(artifactDir, 'selected-drop-indicator.png') });
+  await tab('agents').dispatchEvent('dragover', { dataTransfer: transfer });
+  assert.equal(await page.locator('.settings-tab-drop-before,.settings-tab-drop-after').count(), 0, 'Returning to the source clears the previous drop target');
   await tab('agents').dispatchEvent('dragend', { dataTransfer: transfer });
   assert.deepEqual(await order(), stable, 'Cancelling a drag does not reorder');
   assert.equal(await page.locator('.settings-tab-drop-before,.settings-tab-drop-after,.settings-tab-dragging').count(), 0);
@@ -61,7 +88,13 @@ async function checkSettingsTabOrder(page) {
   await page.setViewportSize({ width: 320, height: 640 });
   await tab('general').press('Alt+ArrowRight');
   assert.equal((await order())[1], 'general');
+  const narrowTransfer = await page.evaluateHandle(() => new DataTransfer());
+  await tab('agents').dispatchEvent('dragstart', { dataTransfer: narrowTransfer });
+  await tab('general').dispatchEvent('dragover', { dataTransfer: narrowTransfer, clientX: 0 });
+  await assertIndicator('general', false);
   await page.locator('#status-settings').screenshot({ path: path.join(artifactDir, 'reordered-narrow.png') });
+  await tab('agents').dispatchEvent('dragend', { dataTransfer: narrowTransfer });
+  await narrowTransfer.dispose();
   assert.ok(await page.locator('.settings-tabs').evaluate(node => node.scrollWidth <= node.clientWidth + 1));
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ ...window.saved, settingsTabOrder: ['usage', 'usage', 'unknown', null] })));
   await page.reload();

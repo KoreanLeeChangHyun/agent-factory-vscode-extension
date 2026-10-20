@@ -43,6 +43,19 @@ export class NoteAttachmentStore {
       await file.close();
     }
   }
+  /** Pasted or dropped browser files arrive as bytes; the copy is written once and never replaced. */
+  public async importBytes(name: string, content: Buffer): Promise<NoteAttachment> {
+    const item: NoteAttachment = { id: randomUUID(), name, size: content.byteLength, mediaType: IMAGE_TYPES[extname(name).toLowerCase()] ?? "application/octet-stream" };
+    const target = await open(this.path(item), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    try { await target.writeFile(content); }
+    catch (error) {
+      await target.close().catch(() => undefined);
+      await unlink(this.path(item)).catch(() => undefined);
+      throw error;
+    }
+    await target.close();
+    return item;
+  }
   public async file(item: NoteAttachment): Promise<string> {
     const path = this.path(item);
     const stat = await lstat(path);

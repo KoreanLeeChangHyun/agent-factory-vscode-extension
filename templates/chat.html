@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src {{cspSource}} data: blob:; font-src {{cspSource}}; style-src {{cspSource}}; script-src 'nonce-{{nonce}}' 'wasm-unsafe-eval';"
+      content="default-src 'none'; img-src {{cspSource}} data: blob:; font-src {{cspSource}}; style-src {{cspSource}}; script-src 'nonce-{{nonce}}' 'wasm-unsafe-eval'; connect-src ws://127.0.0.1:47631;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat-boot-gate.js"></script>
@@ -18,10 +18,13 @@
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/task-flow.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/composer.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/welcome.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/settings.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/bot.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/conductor-queue.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/conductor-ui.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/topic-references.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/loading.css" />
     <title>Conductor</title>
   </head>
   <body>
@@ -30,18 +33,22 @@
       <div class="timeline-region">
         <nav id="conductor-filters" class="conductor-filters" aria-label="Task filters" hidden></nav>
         <section id="timeline" class="timeline" aria-live="polite" aria-label="Conversation" data-i18n-aria-label="ui.conversation">
-          <div id="empty-state" class="empty-state">
-            <div class="hero-mark" aria-hidden="true">
-              <span class="hero-glow"></span>
-              <span class="hero-orbit"><span class="hero-spark"></span></span>
-              <img class="brand-mark" src="{{iconUri}}" alt="" />
+          <!-- The welcome stage names the chat's role under a galaxy sky: the Conductor before the orchestra, or a soloist.
+               chat.js sets data-role; welcome.css draws the stage. -->
+          <div id="empty-state" class="empty-state" data-role="conductor">
+            <div class="hero-mark">
+              <img class="role-art" data-role-only="conductor" src="{{conductorArtUri}}" alt="A conductor in a band uniform and peaked cap holding a glowing baton in a round hand at the chest, pointing up past the head, at the centre of a turning galaxy, with four performers in profile behind" aria-label="A conductor in a band uniform and peaked cap holding a glowing baton in a round hand at the chest, pointing up past the head, at the centre of a turning galaxy, with four performers in profile behind" data-i18n-aria-label="ui.hero.art.conductor" />
+              <img class="role-art" data-role-only="performer" src="{{performerArtUri}}" alt="The silhouette of a single performer at the centre of a turning galaxy" aria-label="The silhouette of a single performer at the centre of a turning galaxy" data-i18n-aria-label="ui.hero.art.performer" />
+              <span class="role-prop" data-role-only="conductor" aria-hidden="true"></span>
             </div>
             <h1 class="hero-title">Agent Factory</h1>
-            <p class="hero-tagline" data-i18n="ui.hero.tagline">Plan, build and verify with your agent team.</p>
-            <ol class="hero-flow" aria-label="Conductor → Work → Verification" data-i18n-aria-label="ui.hero.flow">
-              <li data-i18n="ui.hero.main">Conductor</li>
-              <li data-i18n="ui.work">Work</li>
-              <li data-i18n="ui.verification">Verification</li>
+            <p class="hero-tagline" data-role-only="conductor" data-i18n="ui.hero.tagline">Conduct your agents to reach your goals.</p>
+            <p class="hero-tagline" data-role-only="performer" data-i18n="ui.hero.tagline.performer">One agent, focused on this conversation.</p>
+            <p class="hero-mode" data-role-only="conductor">Maestro Mode</p>
+            <ol class="hero-flow" data-role-only="performer" aria-label="Request → Performer → Result" data-i18n-aria-label="ui.hero.flow.performer">
+              <li data-i18n="ui.hero.request">Request</li>
+              <li data-i18n="ui.mode.performer">Performer</li>
+              <li data-i18n="ui.hero.result">Result</li>
             </ol>
           </div>
         </section>
@@ -58,15 +65,28 @@
           <span id="conductor-isolation"></span>
         </div>
         <div class="composer-topline"><div class="agent-progress-dock"><div id="agent-progress" class="agent-progress" role="status" aria-live="polite" hidden>
-              <span class="run-status-pulse" aria-hidden="true"></span>
+              <span class="run-status-pulse run-flow" aria-hidden="true"><svg class="run-flow-glyph" viewBox="0 0 20 12" focusable="false">
+                <path class="run-flow-lane" d="M4 6 16.5 1.8M4 6H16.5M4 6l12.5 4.2"/>
+                <circle class="run-flow-target" cx="17.6" cy="1.8" r="1.4"/><circle class="run-flow-target" cx="17.6" cy="6" r="1.4"/><circle class="run-flow-target" cx="17.6" cy="10.2" r="1.4"/>
+                <circle class="run-flow-packet run-flow-packet-a" cx="4" cy="6" r="1.1"/><circle class="run-flow-packet run-flow-packet-b" cx="4" cy="6" r="1.1"/><circle class="run-flow-packet run-flow-packet-c" cx="4" cy="6" r="1.1"/>
+                <circle class="run-flow-hub" cx="3" cy="6" r="2.6"/>
+              </svg></span>
               <span class="run-status-copy">
                 <span id="run-status-label" class="run-status-label"></span>
                 <span class="run-status-meta" aria-hidden="true"><span id="run-elapsed">0s</span></span>
               </span>
             </div>
-        </div><p id="input-feedback" class="input-feedback" role="alert" hidden></p>
-        <button id="continue-current-button" class="continue-current-toggle" type="button" aria-pressed="false" hidden><span data-i18n="ui.continue.current">Continue current request</span><svg class="toggle-icon" viewBox="0 0 28 18" aria-hidden="true" focusable="false"><rect x="1" y="1" width="26" height="16" rx="8"></rect><circle class="toggle-thumb" cx="9" cy="9" r="4"></circle></svg></button>
+        <div id="output-progress" class="agent-progress" role="status" aria-live="polite" hidden>
+          <span class="run-status-pulse run-flow" aria-hidden="true"><svg class="run-flow-glyph" viewBox="0 0 20 12" focusable="false">
+            <path class="run-flow-lane" d="m3.5 1.8 11.3 4.2M3.5 6h11.3M3.5 10.2 14.8 6"/>
+            <circle class="run-flow-target" cx="2.4" cy="1.8" r="1.4"/><circle class="run-flow-target" cx="2.4" cy="6" r="1.4"/><circle class="run-flow-target" cx="2.4" cy="10.2" r="1.4"/>
+            <circle class="run-flow-packet run-flow-packet-a" cx="2.4" cy="1.8" r="1.1"/><circle class="run-flow-packet run-flow-packet-b" cx="2.4" cy="6" r="1.1"/><circle class="run-flow-packet run-flow-packet-c" cx="2.4" cy="10.2" r="1.1"/>
+            <rect class="run-flow-hub" x="14.8" y="2.6" width="5" height="6.8" rx="1.1"/>
+          </svg></span>
+          <span class="run-status-copy"><span class="run-status-label"></span><span class="run-status-meta" aria-hidden="true"></span></span>
+        </div></div><p id="input-feedback" class="input-feedback" role="alert" hidden></p>
         <button id="pending-queue-toggle" class="pending-queue-toggle" type="button" aria-expanded="false" aria-controls="pending-message-queue" hidden>
+          <span class="queue-flow" aria-hidden="true"><i></i><i></i><i></i></span>
           <span id="pending-queue-label">Queued 0</span>
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"></path></svg>
         </button>
@@ -160,7 +180,7 @@
                 </div>
               </div>
               <button id="orchestrate-mode-button" class="mode-button mode-switch-button" type="button" data-mode="conductor" title="Conductor mode · Click for performer mode" aria-label="Conductor mode · Click for performer mode" data-i18n-title="ui.orchestrate.mode.on" data-i18n-aria-label="ui.orchestrate.mode.on">
-                <span class="mode-switch-track" aria-hidden="true"><span class="mode-switch-segment" data-segment="conductor" data-i18n="ui.mode.conductor">Conductor</span><span class="mode-switch-segment" data-segment="performer" data-i18n="ui.mode.performer">Performer</span></span>
+                <span class="mode-switch-track" aria-hidden="true"><span class="mode-switch-segment" data-segment="conductor" data-i18n="ui.mode.conductor">Conductor</span><span class="mode-switch-segment" data-segment="performer" data-i18n="ui.mode.direct">Single</span></span>
               </button>
               <button id="work-isolation-button" class="mode-button toggle-control" type="button" title="Work isolation off · Click to turn on" aria-label="Work isolation off · Click to turn on" aria-pressed="false" data-i18n-title="ui.work.isolation.off" data-i18n-aria-label="ui.work.isolation.off">
                 <span data-i18n="ui.work.isolation">Isolation</span><svg class="toggle-icon" viewBox="0 0 28 18" aria-hidden="true" focusable="false"><rect x="1" y="1" width="26" height="16" rx="8"></rect><circle class="toggle-thumb" cx="9" cy="9" r="4"></circle></svg>
@@ -196,17 +216,6 @@
               </div>
             </div>
             <div class="composer-actions-end setting-control">
-              <div id="submission-menu" class="setting-menu submission-menu" role="menu" aria-label="Agent Factory" hidden data-i18n-aria-label="ui.submit.draft">
-                <div id="submission-options"></div>
-
-              </div>
-              <button id="submission-button" class="setting-button circular-action" type="button" title="Agent Factory" aria-label="Agent Factory" aria-haspopup="menu" aria-expanded="false" aria-controls="submission-menu" data-i18n-title="ui.more.ways.to.submit" data-i18n-aria-label="ui.more.ways.to.submit">
-                <svg class="submission-robot-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <rect x="5" y="7" width="14" height="13" rx="3"></rect>
-                  <path d="M12 7V3M2 12v4m20-4v4M9 12v2m6-2v2m-6 3h6"></path>
-                  <circle cx="12" cy="3" r="1"></circle>
-                </svg>
-              </button>
               <button id="send-button" class="send-button circular-action" type="button" title="Send (Enter)" aria-label="Send message" data-i18n-title="ui.send.enter" data-i18n-aria-label="ui.send.message">
                 <svg id="send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"></path></svg>
                 <svg id="goal-send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" hidden><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><circle cx="12" cy="12" r="1"></circle></svg>
@@ -327,9 +336,8 @@
           <p class="status-settings-hint" data-i18n="ui.keyboard.controls.in.this.chat">Keyboard controls in this chat</p>
           <div id="shortcut-bindings"></div>
           <button id="shortcuts-reset" type="button" data-i18n="ui.shortcuts.reset">Restore default shortcuts</button>
-          <p id="shortcuts-status" class="status-settings-hint" role="status" aria-live="polite" data-i18n="ui.shortcuts.scope">Saved for this chat.</p>
+          <p id="shortcuts-status" class="status-settings-hint" role="status" aria-live="polite"></p>
         </div>
-        <span id="status-announcement" role="status" aria-live="polite"></span>
       </section>
       <div class="status-footer">
         <div id="status-bar" class="status-bar" aria-label="Agent status" data-i18n-aria-label="ui.agent.status"></div>
@@ -372,7 +380,6 @@
             <label><span data-i18n="unit.base">Base branch</span><select id="unit-base" required></select></label>
             <p data-i18n="unit.context.auto">Requirements and decisions are carried over automatically.</p>
             <p data-i18n="unit.create.note">Uncommitted changes stay in the original folder.</p>
-            <p id="unit-create-status" role="status" aria-live="polite"></p>
             <p id="unit-create-error" role="alert" hidden></p>
           </div>
           <footer><button id="unit-create-cancel" type="button" data-i18n="unit.cancel">Cancel</button><button id="unit-create-submit" type="submit" data-i18n="unit.create.submit">Create</button></footer>
@@ -385,7 +392,6 @@
             <p id="deploy-target"></p>
             <div id="deploy-fields"></div>
             <p id="deploy-review-note" data-i18n="deploy.review.note">Deploy starts this GitHub Actions workflow with the values above. It may commit, push and publish.</p>
-            <p id="deploy-status" role="status" aria-live="polite"></p>
             <p id="deploy-error" role="alert" hidden></p>
           </div>
           <footer><button id="deploy-cancel" type="button" data-i18n="unit.cancel">Cancel</button><button id="deploy-submit" type="submit" data-i18n="deploy.confirm">Deploy</button></footer>
@@ -465,6 +471,7 @@
     <script nonce="{{nonce}}" src="{{ansiScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{executionReferencesScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{localizationScriptUri}}"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/loading-state.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-documents.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activities.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activity-rows.js"></script>
@@ -473,7 +480,9 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/agents.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/attachments.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/bot.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/desktop-bot.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/output-presenter.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/pipeline-status.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor-queue.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor-ui.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/history.js"></script>
@@ -495,6 +504,8 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/syntax.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/task-flow.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/terminal.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/topic-references.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/request-tracker.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/work-units.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/debug-capture.js"></script>
     <script nonce="{{nonce}}" src="{{scriptUri}}"></script>

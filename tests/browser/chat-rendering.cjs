@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { createCheckEvidence, observeBrowser } = require('../support/check-evidence.cjs');
-const { checkStatusCustomizationLayout, checkStatusAvailability } = require('./status-customization.cjs');
+const { checkStatusCustomizationLayout, checkStatusAvailability, checkStatusRoleSettings } = require('./status-customization.cjs');
 const { checkAutoScroll } = require('./auto-scroll.cjs');
 const { checkFactoryBot } = require('./factory-bot.cjs');
 const { checkImageComposer } = require('./image-composer.cjs');
@@ -23,6 +23,8 @@ const { checkTaskStripRemoval } = require('./task-strip-removal.cjs');
 
 // Domain checks own their assertions; this table owns selection and common execution.
 const scenarios = [
+  ['--ui-ux-safety-only', page => require('./ui-ux-safety.cjs').checkUiUxSafety(page), false],
+  ['--pipeline-status-only', page => require('./pipeline-status.cjs').checkPipelineStatus(page), true],
   ['--output-presenter-only', page => require('./output-presenter.cjs').checkOutputPresenter(page), true],
   ['--message-flow-only', page => require('./output-presenter.cjs').checkMessageFlow(page), true],
   ['--conductor-flow-only', page => require('./conductor-flow.cjs').checkConductorFlow(page), true],
@@ -37,7 +39,7 @@ const scenarios = [
   ['--control-dashboard-only', page => require('./control-dashboard.cjs').checkControlDashboard(page), false],
   ['--control-layout-only', page => require('./control-layout.cjs').checkControlLayout(page), false],
   ['--control-dnd-only', page => require('./control-dnd.cjs').checkControlDnD(page), false],
-  ['--control-tabs-dnd-only', page => require('./control-tabs-dnd.cjs').checkControlTabsDnD(page), false],
+  ['--control-launcher-only', page => require('./control-launcher.cjs').checkControlLauncher(page), false],
   ['--control-screens-only', page => require('./control-screens.cjs').checkControlScreens(page), false],
   ['--maestro-only --request-view-only --request-format-only --worker-display-only', page => require('./maestro.cjs').checkMaestro(page), false],
   ['--conductor-ui-only', page => require('./conductor-ui.cjs').checkConductorUI(page), false],
@@ -48,6 +50,7 @@ const scenarios = [
   ['--control-appearance-only', page => require('./appearance.cjs').checkControlCenterAppearance(page), true],
   ['--appearance-only', page => require('./appearance.cjs').checkAppearance(page), true],
   ['--queue-edit-only', page => require('./queue-edit.cjs').checkQueueEdit(page), false],
+  ['--queue-assignment-only', page => require('./queue-assignment.cjs').checkQueueAssignment(page), true],
   ['--performers-only', page => require('./performers.cjs').checkPerformers(page), false],
   ['--role-pools-only', page => require('./role-pools.cjs').checkRolePools(page), false],
   ['--conductor-queue-only', page => require('./conductor-queue.cjs').checkConductorQueue(page), false],
@@ -79,6 +82,7 @@ const scenarios = [
   ['--transcript-alignment-only', page => require('./transcript-alignment.cjs').checkTranscriptAlignment(page), true],
   ['--message-layout-only', page => checkMessageLayout(page), true],
   ['--status-layout-only', page => checkStatusCustomizationLayout(page), true],
+  ['--status-role-settings-only', page => checkStatusRoleSettings(page), true],
   ['--decision-approval-only', page => require('./decision-approval.cjs').checkDecisionApproval(page), true],
   ['--cancellation-notice-only', page => require('./cancellation-notice.cjs').checkCancellationNotice(page), true],
   ['--factory-bot-only', page => checkFactoryBot(page), true],
@@ -96,12 +100,21 @@ const scenarios = [
   ['--astra-stars-only', page => checkAstraStars(page), true],
   ['--work-units-only', page => require('./work-units.cjs').checkWorkUnits(page), true],
   ['--interview-choices-only', page => require('./interview-choices.cjs').checkInterviewChoices(page), true],
+  ['--topic-references-only', page => require('./topic-references.cjs').checkTopicReferences(page), true],
+  ['--request-tracking-only', page => require('./request-tracking.cjs').checkRequestTracking(page), true],
+  ['--control-toolbar-only', page => require('./control-toolbar.cjs').checkControlToolbar(page), true],
+  ['--conductor-sessions-only', page => require('./conductor-sessions.cjs').checkConductorSessions(page), true],
   ['--agent-settings-consistency-only', page => require('./agent-presets.cjs').checkAgentSettingsConsistency(page), true],
   ['--mode-switch-only', page => require('./mode-switch.cjs').checkModeSwitch(page), true],
+  ['--project-chat-kinds-only', page => require('./mode-switch.cjs').checkProjectChatKinds(page), true],
+  ['--model-candidates-only', page => require('./model-candidates.cjs').checkModelCandidates(page), true],
+  ['--role-artwork-only', page => require('./role-artwork.cjs').checkRoleArtwork(page), true],
   ['--real-settings-only', page => require('./real-settings.cjs').renderRealSettings(page), true],
   ['--real-performers-only', page => require('./real-performers.cjs').renderRealPerformers(page), true],
   ['--real-usage-only', page => require('./real-usage.cjs').renderRealUsage(page), true],
   ['--real-docs-only', page => require('./real-docs.cjs').renderRealDocs(page), true],
+  ['--docs-tree-state-only', page => require('./real-docs.cjs').checkDocumentTreeState(page), true],
+  ['--docs-artifacts-only', page => require('./real-docs.cjs').checkDocumentArtifacts(page), true],
   ['--agent-presets-only', page => require('./agent-presets.cjs').checkAgentPresets(page), true],
   ['--scrollbars-only', page => require('./scrollbars.cjs').checkScrollbars(page), true],
   ['--settings-tab-order-only', page => require('./settings-tab-order.cjs').checkSettingsTabOrder(page), true],
@@ -110,6 +123,8 @@ const scenarios = [
   ['--performer-chat-only', page => require('./performer-chat.cjs').checkPerformerChatViewOnly(page), true],
   ['--domain-settings-only', page => require('./domain-settings.cjs').checkDomainSettings(page), true],
   ['--general-settings-only', page => checkGeneralSettings(page), true],
+  ['--docs-audit-only', page => require('./docs-audit.cjs').checkDocsAudit(page), true],
+  ['--provider-versions-only', page => require('./provider-versions.cjs').checkProviderVersions(page), true],
   ['--fast-settings-only', page => checkFastSetting(page), true],
   ['--agent-models-only', page => checkAgentModels(page), true],
   ['--semantic-settings-only', page => require('./agent-models.cjs').checkSemanticSettings(page), true],
@@ -189,9 +204,11 @@ async function main() {
     if (url.pathname === '/' || url.pathname === '/gallery' || url.pathname === '/center' || url.pathname === '/archify') {
       let html = fs.readFileSync(path.join(root, url.pathname === '/archify' ? 'templates/archify.html' : url.pathname === '/gallery' ? 'templates/loading-animation-gallery.html' : url.pathname === '/center' ? 'templates/control-center.html' : 'templates/chat.html'), 'utf8');
       for (const [key, value] of Object.entries({
+        controlView: url.searchParams.get("view") || "performers",
         hostLanguage: ["ko", "en", "fr"].includes(url.searchParams.get("lang")) ? url.searchParams.get("lang") : "en", cspSource: "'self'", nonce: 'browser-regression', styleUri: url.pathname === '/archify' ? '/static/css/archify.css' : url.pathname === '/gallery' ? '/static/css/loading-animation-gallery.css' : '/static/css/chat.css',
         localizationScriptUri: '/static/js/localization.js', chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: url.pathname === '/archify' ? '/static/js/archify.js' : url.pathname === '/gallery' ? '/static/js/loading-animation-gallery.js' : '/static/js/chat.js', markdownScriptUri: '/static/vendor/markdown-it.min.js',
-        svgScriptUri: '/static/js/archify-svg.js', syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg'
+        svgScriptUri: '/static/js/archify-svg.js', syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg',
+        conductorArtUri: '/static/images/role-conductor.svg', performerArtUri: '/static/images/role-soloist.svg'
       })) html = html.replaceAll('{{' + key + '}}', value);
       response.setHeader('Content-Type', 'text/html');
       response.end(html.replace('</head>', '<link rel="stylesheet" href="/theme.css"></head>'));
@@ -208,7 +225,7 @@ async function main() {
       }
       response.setHeader('Content-Type', target.endsWith('.css') ? 'text/css' : target.endsWith('.svg') ? 'image/svg+xml' : target.endsWith('.png') ? 'image/png' : 'text/javascript');
       let source = fs.readFileSync(target);
-      if (url.pathname === '/static/js/chat.js' && (process.argv.includes('--chat-performance-only') || process.argv.includes('--conversation-scale-only'))) {
+      if (url.pathname === '/static/js/chat.js' && (process.argv.includes('--chat-performance-only') || process.argv.includes('--conversation-scale-only') || process.argv.includes('--ui-ux-safety-only'))) {
         if (process.env.CHAT_PERFORMANCE_BASELINE) source = fs.readFileSync(process.env.CHAT_PERFORMANCE_BASELINE);
         source = Buffer.from(source.toString().replace(/\}\)\(\);\s*$/, 'window.performanceChat = { state, persistNow, renderTimeline, indexedTimeline, messageElements, messageViewStates, pendingPreviews };\n})();'));
       }
@@ -569,9 +586,10 @@ async function main() {
       await page.locator('[data-shortcut-action="botMenu"] .shortcut-cancel').click();
       assert.equal(await page.locator('#shortcut-botMenu').getAttribute('data-binding'), 'Alt+Shift+B');
       const groups = await page.locator('#shortcut-bindings .shortcut-group:not([hidden]) > h3').allTextContents();
-      assert.deepEqual(groups.length >= 4, true, JSON.stringify(groups));
-      assert.equal(await page.locator('[data-shortcut-group="workflow"] [data-shortcut-action="submitWork"]').count(), 1, 'Menu actions are grouped');
-      for (const [action, keys] of [['submitInterview', 'Alt+Shift+I'], ['openConversationHistory', 'Alt+Shift+H']]) {
+      assert.deepEqual(groups.length >= 3, true, JSON.stringify(groups));
+      // Request phrases are built-in prompt shortcuts, so no key sends a draft with a workflow, route or Goal.
+      assert.equal(await page.locator('[data-shortcut-group="document"], [data-shortcut-group="workflow"], [data-shortcut-action^="submit"]').count(), 0);
+      for (const [action, keys] of [['openConversationHistory', 'Alt+Shift+H']]) {
         await record(action, keys);
         await page.keyboard.press('Enter');
         assert.equal(await page.locator('#shortcut-' + action).getAttribute('data-binding'), keys);
@@ -623,11 +641,7 @@ async function main() {
       assert.equal(await page.locator('#prompt').inputValue(), 'a\n', 'Rebound new line inserts a line');
       await page.locator('#prompt').fill('interview shortcut');
       await page.locator('#prompt').press('Alt+Shift+I');
-      assert.equal(await count(), before + 2, 'Submission shortcuts send through the chosen menu action');
-      assert.match(JSON.stringify(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1))), /interview/);
-      await page.locator('#submission-button').click();
-      assert.match(await page.locator('#submission-menu [data-workflow="interview"]').getAttribute('title'), /Alt/);
-      await page.locator('#submission-button').click();
+      assert.equal(await count(), before + 1, 'the former menu keys no longer send');
       await page.keyboard.press('Alt+Shift+H');
       assert.equal(await page.locator('#question-menu').isVisible(), true, 'History shortcut opens the integrated list panel');
       assert.equal(await page.locator('#question-tab-history').getAttribute('aria-selected'), 'true', 'History shortcut selects the conversation history tab');
@@ -647,20 +661,21 @@ async function main() {
       assert.equal(await page.locator('#shortcut-send').getAttribute('data-binding'), 'Enter');
       assert.equal(await page.locator('#shortcut-bot').getAttribute('data-binding'), 'Mod+Shift+Enter');
       assert.equal(await page.locator('#shortcut-botFeed').getAttribute('data-binding'), 'Alt+Shift+1');
-      assert.equal(await page.locator('#shortcut-submitWork').getAttribute('data-binding'), 'Alt+Shift+W');
+      assert.equal(await page.locator('#shortcut-submitWork').count(), 0);
       assert.equal(await page.locator('#shortcut-close').getAttribute('data-binding'), 'Escape');
       assert.equal(await page.locator('#shortcut-newLine').getAttribute('data-binding'), 'Shift+Enter');
       assert.deepEqual(errors, []);
       const controlHeights = await page.evaluate(() => ['status-reset', 'shortcuts-reset', 'bot-prompt-save', 'bot-prompt-reset', 'ui-language', 'bot-character'].map(id => [id, getComputedStyle(document.getElementById(id)).height]));
       assert.ok(controlHeights.every(([, height]) => height === '28px'), JSON.stringify(controlHeights));
       const rowHeights = await page.locator('.settings-shortcuts > div').evaluateAll(rows => rows.filter(row => !row.hidden).map(row => row.getBoundingClientRect().height));
-      assert.ok(rowHeights.every(height => Math.abs(height - 54) < 1), JSON.stringify(rowHeights));
+      // Compact rows (control height plus a little) keep the whole list on screen; tall settings windows grow instead of scrolling.
+      assert.ok(rowHeights.every(height => height >= 27 && height <= 55), JSON.stringify(rowHeights));
       const panelHeights = [];
       for (const name of ['general', 'status', 'bot', 'keyboard']) {
         await page.locator('#settings-tab-' + name).click();
         panelHeights.push((await page.locator('#status-settings').boundingBox()).height);
       }
-      assert.ok(panelHeights.every(height => height === panelHeights[0]), JSON.stringify(panelHeights));
+      assert.ok(panelHeights.every(height => height >= Math.min(600, page.viewportSize().height - 38) - 1), JSON.stringify(panelHeights));
       const screenshots = process.env.AF_SHORTCUT_SCREENSHOTS;
       for (const width of [560, 320]) {
         await page.setViewportSize({ width, height: 600 });

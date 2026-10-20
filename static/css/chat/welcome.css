@@ -1,0 +1,106 @@
+/* The role icon (Human corrections 2026-10-19, messages 9cb46a27, 97a7945f and c0d9f435; colours, pose and galaxy
+   corrected 2026-10-20, messages fe2d185f, ac17c068 and caea50d3): only the galaxy and the role art are new. There is
+   no backdrop of its own; the welcome area keeps the theme's background, title, tagline and flow.
+   - ::before is the galaxy, a face-on spiral in its own colours through a mask, turning continuously;
+   - ::after is the role art, a flat full-colour SVG icon, still;
+   - the <img> keeps the role's accessible name and the icon's box, and paints nothing itself. */
+
+/* Only the current role's art, tagline and flow or mode line show. */
+.empty-state:not([data-role="performer"]) [data-role-only="performer"],
+.empty-state[data-role="performer"] [data-role-only="conductor"] {
+  display: none; }
+
+.empty-state .hero-mark {
+  --af-icon-ink: var(--vscode-editor-foreground, var(--vscode-foreground, currentColor));
+  --af-icon-accent: var(--af-primary-background, var(--vscode-button-background, #3b8eea));
+  --af-hero-size: clamp(150px, 24vw, 196px);
+  position: relative;
+  isolation: isolate;
+  width: var(--af-hero-size);
+  aspect-ratio: 1;
+  /* The people end at 80.5% of the box (the bottom arc); the title sits just under them, not under the empty box
+     (Human request 2026-10-21, message 7a6e2823). */
+  margin-bottom: calc(var(--af-hero-size) * -0.13);
+  pointer-events: none; }
+
+/* The title and lines paint above the galaxy that spreads past the icon box. */
+.empty-state > :not(.hero-mark) {
+  position: relative;
+  z-index: 1; }
+
+/* The mode name under the tagline, in the small muted style the role flow used. */
+.empty-state .hero-mode {
+  margin: 4px 0 0;
+  color: var(--af-muted);
+  font-size: 12px;
+  opacity: .8; }
+
+.empty-state .hero-mark::before,
+.empty-state .hero-mark::after {
+  position: absolute;
+  content: "";
+  pointer-events: none;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain; }
+
+/* The galaxy: a face-on spiral, larger than the icon, turned in its own plane. */
+.empty-state .hero-mark::before {
+  z-index: -1;
+  top: 50%;
+  left: 50%;
+  width: 160%;
+  aspect-ratio: 1;
+  background: radial-gradient(circle, #fff6e0 0%, #ffc9f0 10%, #b48cff 28%, #5b7bff 52%, #2b3fae 80%);
+  opacity: 1;
+  -webkit-mask-image: url("../../images/welcome-galaxy.svg");
+  mask-image: url("../../images/welcome-galaxy.svg");
+  transform: translate(-50%, -50%) rotate(0deg);
+  will-change: transform;
+  animation: af-galaxy-spin calc(90s * var(--af-motion-scale, 1)) linear infinite; }
+
+@keyframes af-galaxy-spin {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(-360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .empty-state .hero-mark::before { animation: none; }
+}
+
+/* The role art: people only, as one-colour silhouettes in the theme's ink through a mask (Human corrections 2026-10-20,
+   messages bda251a0, aa19df28, f2290d61 and 6f7f49d2) — the conductor front on and largest at the centre, in a band
+   uniform (stand collar, epaulettes, buttons) and a peaked cap (Human request 2026-10-21, message 0e32565d), with four
+   performers in profile behind, or one person alone for a single performer. The bottom is a semicircle, not a straight
+   cut, and the people are centred on the galaxy as short busts, not elongated figures (Human corrections 2026-10-21,
+   messages 4bf9152c, f774724f, 3b574fca and 6184d71b). */
+.empty-state .hero-mark::after {
+  inset: 0;
+  background: var(--af-icon-ink);
+  -webkit-mask-image: url("../../images/role-conductor.svg");
+  mask-image: url("../../images/role-conductor.svg"); }
+
+.empty-state[data-role="performer"] .hero-mark::after {
+  -webkit-mask-image: url("../../images/role-soloist.svg");
+  mask-image: url("../../images/role-soloist.svg"); }
+
+/* The baton: the one coloured prop, thin, painted over the silhouettes in its own colours. As in the Human's
+   reference icon it rises across the conductor's chest and right shoulder, past the right side of the head, at about
+   70 degrees. It is held in a round hand on the lower chest and reaches only partway up beside the head, with a dark
+   handle above the hand and a small bulb below it (Human corrections 2026-10-21, messages f774724f, 2a8c0ca1,
+   c77f7d70, 7fb646a6 and e3f422de). */
+.empty-state .role-prop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: url("../../images/role-baton.svg") center / contain no-repeat; }
+
+.empty-state .role-art {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0; }

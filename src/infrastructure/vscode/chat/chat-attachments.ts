@@ -10,9 +10,11 @@ import { randomUUID } from "node:crypto";
 import { saveConvertedImage } from "../attachments/converted-image-store";
 import * as vscode from "vscode";
 import { writeNewImageAttachment } from "../attachments/image-attachment-store";
+import { LINK_ATTACHMENTS_PREFIX, type LinkAttachment } from "./local-links";
 
 /** Composer attachments: file pickers, pasted text, image staging, conversion and cleanup for one host. */
 export class ChatAttachments {
+  private linkWrites: Promise<void> = Promise.resolve();
   public constructor(private readonly context: vscode.ExtensionContext, private readonly post: PostMessage) {}
 
   public async handleMessage(managed: ManagedPanel, message: ClientMessageOf<"attachments.pick" | "attachments.addUris" | "attachments.createText" | "attachments.createImage" | "attachments.createFile" | "attachments.restore" | "attachment.convert" | "attachment.converted" | "attachment.revealConverted" | "attachment.conversionFailed" | "attachment.open" | "attachment.remove">): Promise<void> {
@@ -21,7 +23,7 @@ export class ChatAttachments {
         await this.mutateImages(managed, () => this.pickAttachments(managed));
         return;
       case "attachments.addUris":
-        await this.mutateImages(managed, () => this.addUriAttachments(managed, message.uris));
+        await this.mutateImages(managed, () => this.addUriAttachments(managed, message.uris, message.requestId));
         return;
       case "attachments.createText":
         await this.createTextAttachment(managed, message.text);
@@ -82,7 +84,12 @@ export class ChatAttachments {
     await this.prepareAttachmentUris(managed, uris);
   }
 
-  private async addUriAttachments(managed: ManagedPanel, values: readonly string[]): Promise<void> {
+  /** Stages managed copies (note attachments) under their display names, keeping the composer's image limits. */
+  public async addNamedFiles(managed: ManagedPanel, files: readonly { readonly uri: vscode.Uri; readonly name: string }[]): Promise<void> {
+    await this.mutateImages(managed, () => this.prepareAttachmentUris(managed, files.map(file => file.uri), files.map(file => file.name)));
+  }
+
+  private async addUriAttachments(managed: ManagedPanel, values: readonly string[], requestId?: string): Promise<void> {
     const uris: vscode.Uri[] = [];
     try {
       for (const value of values) {
@@ -92,12 +99,17 @@ export class ChatAttachments {
       }
     } catch (error) {
       await this.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.unable.to.prepare.attachments.0", error instanceof Error ? error.message : String(error)) });
+      if (requestId) await this.post(managed.panel, { type: "attachments.add", attachments: [], requestId });
       return;
     }
-    await this.prepareAttachmentUris(managed, uris);
+    try { await this.prepareAttachmentUris(managed, uris, undefined, requestId); }
+    catch (error) {
+      if (requestId) await this.post(managed.panel, { type: "attachments.add", attachments: [], requestId });
+      await this.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.unable.to.prepare.attachments.0", error instanceof Error ? error.message : String(error)) });
+    }
   }
 
-  private async prepareAttachmentUris(managed: ManagedPanel, uris: readonly vscode.Uri[]): Promise<void> {
+  private async prepareAttachmentUris(managed: ManagedPanel, uris: readonly vscode.Uri[], names?: readonly string[], requestId?: string): Promise<void> {
     const panel = managed.panel;
     const attachments: AttachmentReference[] = [];
     const createdImageIds: string[] = [];
@@ -105,7 +117,8 @@ export class ChatAttachments {
     let imageBytes = [...managed.imageAttachments.values()].reduce((total, size) => total + size, 0);
     let rejectedImages = 0;
     try {
-      for (const uri of uris) {
+      for (const [index, uri] of uris.entries()) {
+        const name = names?.[index] ?? uri.path.split("/").filter(Boolean).at(-1);
         let kind: AttachmentReference["kind"] = "file";
         const mediaType = imageMediaType(uri.fsPath);
         try {
@@ -125,7 +138,7 @@ export class ChatAttachments {
             rejectedImages += 1;
             continue;
           }
-          const attachment = await this.persistImage(panel, managed.state.panelId, id, uri.path.split("/").filter(Boolean).at(-1) ?? "image", mediaType, content);
+          const attachment = await this.persistImage(panel, managed.state.panelId, id, name ?? "image", mediaType, content);
           attachments.push(attachment);
           createdImageIds.push(id);
           managed.imageAttachments.set(id, content.byteLength);
@@ -135,7 +148,7 @@ export class ChatAttachments {
         }
         attachments.push({
           id,
-          name: uri.path.split("/").filter(Boolean).at(-1) ?? uri.toString(),
+          name: name ?? uri.toString(),
           kind,
           uri: uri.toString(),
           ...(mediaType ? { mediaType } : {})
@@ -144,9 +157,10 @@ export class ChatAttachments {
     } catch (error) {
       await Promise.all(createdImageIds.map(id => this.removeImageAttachment(managed, id, false)));
       await this.post(panel, { type: "host.notice", level: "error", text: localize("ui.unable.to.prepare.attachments.0", error instanceof Error ? describeLocalizedMessage(error.message) ?? error.message : String(error)) });
+      if (requestId) await this.post(managed.panel, { type: "attachments.add", attachments: [], requestId });
       return;
     }
-    if (attachments.length) await this.post(panel, { type: "attachments.add", attachments });
+    if (attachments.length || requestId) await this.postAttachments(managed, attachments, requestId);
     if (rejectedImages) await this.post(panel, { type: "host.notice", level: "warning", text: localize("ui.excluded.0.images.due.to.attachment.limits.up.to.8.images.10.mib.each.20.mib.total", rejectedImages) });
   }
 
@@ -156,13 +170,33 @@ export class ChatAttachments {
       const uri = vscode.Uri.joinPath(directory, message.name);
       await vscode.workspace.fs.createDirectory(directory);
       await vscode.workspace.fs.writeFile(uri, Buffer.from(message.data, "base64"));
-      await this.post(managed.panel, { type: "attachments.add", attachments: [{
+      await this.postAttachments(managed, [{
         id: message.id, name: message.name, kind: "file", uri: uri.toString(), size: message.size
-      }] });
+      }]);
     } catch (error) {
       await this.post(managed.panel, { type: "attachment.rejected", id: message.id });
       await this.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.unable.to.prepare.attachments.0", error instanceof Error ? error.message : String(error)) });
     }
+  }
+
+  private async postAttachments(managed: ManagedPanel, attachments: readonly AttachmentReference[], requestId?: string): Promise<void> {
+    // Pin host-observed selections, including external files, so reload cannot broaden or lose their scope.
+    const key = LINK_ATTACHMENTS_PREFIX + managed.state.panelId;
+    const selected: Record<string, LinkAttachment> = {};
+    for (const attachment of attachments) {
+      if (!attachment.uri) continue;
+      const path = await realpath(vscode.Uri.parse(attachment.uri).fsPath).catch(() => undefined);
+      if (!path) continue;
+      const reference = { path, folder: attachment.kind === "folder" };
+      selected[attachment.id] = reference;
+      (managed.linkAttachments ??= new Map()).set(attachment.id, reference);
+    }
+    const write = this.linkWrites.then(async () => {
+      await this.context.workspaceState?.update(key, { ...this.context.workspaceState.get<Record<string, LinkAttachment>>(key), ...selected });
+    });
+    this.linkWrites = write.catch(() => undefined);
+    await write;
+    await this.post(managed.panel, { type: "attachments.add", attachments, ...(requestId ? { requestId } : {}) });
   }
 
   private async createTextAttachment(managed: ManagedPanel, text: string): Promise<void> {
@@ -176,17 +210,14 @@ export class ChatAttachments {
       const contents = Buffer.from(text, "utf8");
       await vscode.workspace.fs.createDirectory(directory);
       await vscode.workspace.fs.writeFile(uri, contents);
-      await this.post(managed.panel, {
-        type: "attachments.add",
-        attachments: [{
+      await this.postAttachments(managed, [{
           id: randomUUID(),
           name: "Pasted text.txt",
           kind: "file",
           uri: uri.toString(),
           mediaType: "text/plain",
           size: contents.byteLength
-        }]
-      });
+        }]);
     } catch (error) {
       await this.post(managed.panel, {
         type: "host.notice",
@@ -206,7 +237,7 @@ export class ChatAttachments {
       if (!canStageImage(managed.imageAttachments.size, stagedBytes, content.byteLength)) throw new Error(localize("ui.image.attachment.limit.exceeded"));
       const attachment = await this.persistImage(managed.panel, managed.state.panelId, message.id, message.name, message.mediaType, content);
       managed.imageAttachments.set(message.id, content.byteLength);
-      await this.post(managed.panel, { type: "attachments.add", attachments: [attachment] });
+      await this.postAttachments(managed, [attachment]);
     } catch (error) {
       await this.post(managed.panel, { type: "attachment.rejected", id: message.id });
       await this.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.unable.to.save.the.image.attachment.0", error instanceof Error ? describeLocalizedMessage(error.message) ?? error.message : String(error)) });

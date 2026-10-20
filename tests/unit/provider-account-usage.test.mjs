@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
 
-const {codexWindows,codexHistory,claudeWindows,createAccountUsageReader} = await importTypeScript('src/infrastructure/agent-factory/providers/provider-account-usage.ts');
+const {codexWindows,codexHistory,claudeWindows,createAccountUsageReader,readAccountIdentity} = await importTypeScript('src/infrastructure/agent-factory/providers/provider-account-usage.ts');
 const {parseClientMessage} = await importTypeScript('src/protocol/validator.ts');
 
 test('quota windows follow actual durations and preserve independent model buckets', () => {
@@ -56,6 +56,100 @@ test('quota failures preserve independently available history, and history failu
   assert.equal(result[2].status,'error');
   assert.deepEqual(result[2].history.daily,[{date:'2026-10-18',tokens:123}]);
   assert.equal(JSON.stringify(result).includes('private'),false);
+});
+
+test('a failed read keeps the same account\'s last success, consecutive failures keep its time and recovery replaces it', async () => {
+  const {createDiagnostics}=await importTypeScript('src/common/diagnostics.ts');
+  const events=[],log=createDiagnostics(event=>events.push(event),'test');
+  const outcome={codex:[],claude:[],antigravity:[]},identity={codex:'codex-a',claude:'claude-a',antigravity:undefined};
+  const window=(id,usedPercent)=>({id,label:'Claude',durationMinutes:300,usedPercent});
+  const loader=provider=>async()=>{const next=outcome[provider].shift();if(next instanceof Error)throw next;return next;};
+  const read=createAccountUsageReader({codex:loader('codex'),claude:loader('claude'),antigravity:loader('antigravity')},Date.now,
+    async()=>({scope:'local',daily:[]}),async provider=>identity[provider],log);
+  const ok=(provider,checkedAt,windows,plan)=>({provider,status:'ok',checkedAt,windows,...(plan?{plan}:{})});
+  const fetchFailed=()=>Object.assign(new Error('secret response body'),{code:'ECONNRESET'});
+  outcome.codex.push(ok('codex','2026-10-19T16:40:00.000Z',[window('codex/10080',27)],'pro'));
+  outcome.claude.push(ok('claude','2026-10-19T16:41:00.000Z',[window('five_hour',61)],'max'));
+  outcome.antigravity.push(ok('antigravity','2026-10-19T16:42:00.000Z',[window('gemini-5h',0)]));
+  const [codex1,claude1]=await read(true);
+  assert.equal(claude1.succeededAt,'2026-10-19T16:41:00.000Z');assert.equal(codex1.succeededAt,'2026-10-19T16:40:00.000Z');
+
+  outcome.codex.push(ok('codex','2026-10-19T16:46:00.000Z',[window('codex/10080',28)],'pro'));
+  outcome.claude.push(fetchFailed());
+  outcome.antigravity.push(new Error('agy timed out'));
+  const [codex2,claude2,agy2]=await read(true);
+  assert.equal(claude2.status,'error');assert.equal(claude2.issue,'fetch-failed');
+  assert.deepEqual(claude2.windows.map(value=>value.usedPercent),[61],'Failure keeps the last successful numbers, not 0%');
+  assert.equal(claude2.plan,'max');assert.equal(claude2.succeededAt,'2026-10-19T16:41:00.000Z');
+  assert.notEqual(claude2.checkedAt,claude2.succeededAt,'The failed attempt keeps its own check time');
+  assert.equal(codex2.status,'ok');assert.equal(codex2.windows[0].usedPercent,28,'Other providers stay independent');
+  assert.deepEqual(agy2.windows,[],'A provider whose account cannot be confirmed does not reuse its last success');assert.equal(agy2.succeededAt,undefined);
+  assert.equal(claude2.windows.some(value=>value.id.startsWith('codex')||value.id.startsWith('gemini')),false,'No provider borrows another provider\'s values');
+
+  outcome.claude.push(fetchFailed());
+  const claude3=(await read(true))[1];
+  assert.equal(claude3.succeededAt,'2026-10-19T16:41:00.000Z','Consecutive failures keep the actual last success time');
+  assert.equal(claude3.windows[0].usedPercent,61);
+
+  outcome.claude.push(ok('claude','2026-10-19T16:48:00.000Z',[window('five_hour',63)],'max'));
+  const claude4=(await read(true))[1];
+  assert.equal(claude4.status,'ok');assert.equal(claude4.issue,undefined);
+  assert.equal(claude4.windows[0].usedPercent,63);assert.equal(claude4.succeededAt,'2026-10-19T16:48:00.000Z');
+
+  const failed=events.filter(event=>event.event==='account.usage.failed'&&event.data.provider==='claude');
+  assert.deepEqual(failed.map(event=>[event.level,event.data.failedAttempts,event.data.keptLastSuccess,event.data.lastSucceededAt,event.data.errorCode,event.data.stage]),
+    [['warn',1,true,'2026-10-19T16:41:00.000Z','ECONNRESET','loader'],['warn',2,true,'2026-10-19T16:41:00.000Z','ECONNRESET','loader']]);
+  assert.equal(failed[1].data.failedSince,failed[0].data.failedSince);
+  const recovered=events.filter(event=>event.event==='account.usage.recovered');
+  assert.deepEqual(recovered.map(event=>[event.level,event.data.provider,event.data.failedAttempts,event.data.failedSince]),[['info','claude',2,failed[0].data.failedSince]]);
+  assert.ok(events.every(event=>typeof event.data.durationMs==='number'));
+  const logged=JSON.stringify(events);
+  for(const leaked of ['secret','claude-a','codex-a'])assert.equal(logged.includes(leaked),false,'Logs carry neither content nor account identity: '+leaked);
+});
+
+test('a changed or unconfirmable account never inherits another account\'s values, and a first failure has none', async () => {
+  const outcome=[],identity={current:'one'};
+  const read=createAccountUsageReader({claude:async()=>{const next=outcome.shift();if(next instanceof Error)throw next;return next;}},Date.now,
+    async()=>({scope:'local',daily:[]}),async()=>identity.current);
+  outcome.push(new Error('down'));
+  const first=(await read(true))[0];
+  assert.deepEqual(first.windows,[]);assert.equal(first.succeededAt,undefined);assert.equal(first.status,'error');
+  outcome.push({provider:'claude',status:'ok',checkedAt:'2026-10-19T16:41:00.000Z',windows:[{id:'five_hour',label:'Claude',durationMinutes:300,usedPercent:61}]});
+  assert.equal((await read(true))[0].windows.length,1);
+  identity.current='two';outcome.push(new Error('down'));
+  const switched=(await read(true))[0];
+  assert.deepEqual(switched.windows,[],'A different signed-in account does not show the previous account\'s values');
+  assert.equal(switched.succeededAt,undefined);
+  identity.current='one';outcome.push(new Error('down'));
+  assert.deepEqual((await read(true))[0].windows,[],'Values dropped at an account change are not restored later');
+  outcome.push({provider:'claude',status:'ok',checkedAt:'2026-10-19T16:50:00.000Z',windows:[{id:'five_hour',label:'Claude',durationMinutes:300,usedPercent:5}]});
+  await read(true);identity.current=undefined;outcome.push(new Error('down'));
+  assert.deepEqual((await read(true))[0].windows,[],'An account that can no longer be confirmed does not inherit values');
+  outcome.push({provider:'claude',status:'ok',checkedAt:'2026-10-19T16:55:00.000Z',windows:[{id:'five_hour',label:'Claude',durationMinutes:300,usedPercent:7}]});
+  await read(true);outcome.push(new Error('down'));
+  assert.deepEqual((await read(true))[0].windows,[],'A success whose account was never confirmed is not reused either');
+});
+
+test('account identity is a local fingerprint of account IDs only, never of tokens', async () => {
+  const {mkdtemp,mkdir,writeFile,rm}=await import('node:fs/promises'),{join}=await import('node:path'),{tmpdir}=await import('node:os');
+  const home=await mkdtemp(join(tmpdir(),'af-identity-')),saved={HOME:process.env.HOME,CLAUDE_CONFIG_DIR:process.env.CLAUDE_CONFIG_DIR,CODEX_HOME:process.env.CODEX_HOME};
+  try {
+    process.env.HOME=home;delete process.env.CLAUDE_CONFIG_DIR;delete process.env.CODEX_HOME;
+    assert.equal(await readAccountIdentity('claude'),undefined,'No record means the account is unknown');
+    await mkdir(join(home,'.codex'));await mkdir(join(home,'.gemini'));
+    await writeFile(join(home,'.claude.json'),JSON.stringify({oauthAccount:{accountUuid:'acct-1',organizationUuid:'org-1',emailAddress:'private@example.test'}}));
+    await writeFile(join(home,'.codex','auth.json'),JSON.stringify({tokens:{account_id:'codex-1',access_token:'token-1'}}));
+    await writeFile(join(home,'.gemini','google_accounts.json'),JSON.stringify({active:'person@example.test',old:[]}));
+    const claude=await readAccountIdentity('claude'),codex=await readAccountIdentity('codex'),agy=await readAccountIdentity('antigravity');
+    assert.match(claude,/^[0-9a-f]{16}$/);assert.match(codex,/^[0-9a-f]{16}$/);assert.match(agy,/^[0-9a-f]{16}$/);
+    await writeFile(join(home,'.codex','auth.json'),JSON.stringify({tokens:{account_id:'codex-1',access_token:'token-2'}}));
+    assert.equal(await readAccountIdentity('codex'),codex,'A refreshed token is the same account');
+    await writeFile(join(home,'.claude.json'),JSON.stringify({oauthAccount:{accountUuid:'acct-2',organizationUuid:'org-1'}}));
+    assert.notEqual(await readAccountIdentity('claude'),claude,'Another account changes the fingerprint');
+  } finally {
+    for(const [key,value] of Object.entries(saved)) if(value===undefined)delete process.env[key];else process.env[key]=value;
+    await rm(home,{recursive:true,force:true});
+  }
 });
 
 test('account requests reject invalid refresh controls and never accept credential or path input', () => {

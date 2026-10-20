@@ -42,6 +42,82 @@ test('defaults and strict setting validation preserve permissions boundaries', (
   assert.equal(shouldNotify(defaults, 'failed', false), false);
 });
 
+test('document schedules persist their clock fields and broadcast to the other chats', async () => {
+  const f = fixture();
+  const other = { ...f.managed, state: { panelId: 'other', role: 'main' } };
+  f.manager.panels.set('other', other);
+  const setting = { type: 'docsAudit.set', interval: 'weekly', time: '14:45', weekday: 5 };
+  await f.manager.handleMessage(f.managed, setting);
+  const saved = f.workspace.get('agentFactory.mainChat.docsAudit');
+  assert.equal(saved.time, '14:45'); assert.equal(saved.weekday, 5);
+  assert.ok(saved.lastRunAt > 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.manager.docsAudit())), JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(JSON.parse(JSON.stringify(f.messages.at(-1))), { type: 'docsAudit.updated', interval: 'weekly', time: '14:45', weekday: 5 });
+  await f.manager.handleMessage(f.managed, { type: 'docsAudit.set', interval: 'off' });
+  assert.deepEqual(JSON.parse(JSON.stringify(f.manager.docsAudit())), { interval: 'off' });
+});
+
+test('scheduled checks retain project-scoped message identities and read live runtime statuses', async () => {
+  const f = fixture();
+  f.managed.state.projectRoot = '/project'; f.managed.state.agentId = 'main-a';
+  f.workspace.set('agentFactory.mainChat.docsAudit', { interval: 'custom', hours: 3, lastRunAt: 0 });
+  const other = { ...f.managed, state: { ...f.managed.state, panelId: 'other' } };
+  f.manager.panels.set('other', other);
+  f.manager.activePanelId = 'main';
+  await f.manager.offerDocsAudit();
+  assert.equal(f.manager.docsAuditOfferedTo, 'main');
+  f.manager.activePanelId = 'other'; f.manager.docsAuditOfferedAt = 0;
+  await f.manager.offerDocsAudit();
+  assert.equal(f.manager.docsAuditOfferedTo, 'main', 'a busy chat retains the offer so another chat cannot submit a duplicate');
+  await f.manager.recordDocsAudit(other, 'wrong-chat');
+  assert.equal(f.workspace.has('agentFactory.mainChat.docsAudit.records'), false);
+  await Promise.all([f.manager.recordDocsAudit(f.managed, 'message-a'), f.manager.recordDocsAudit(f.managed, 'message-a')]);
+  const saved = f.workspace.get('agentFactory.mainChat.docsAudit.records')['/project'];
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].messageId, 'message-a');
+  assert.equal(saved[0].runId, undefined, 'a posted request is never described as an accepted run');
+  let queries = 0, status = 'running';
+  f.manager.controlCenterClient = async () => ({
+    messageAcceptances: async (ids, main) => { queries++; assert.deepEqual([...ids], ['message-a']); assert.equal(main, 'main-a'); return { 'message-a': { agentId: 'main-a-c2', runId: 'run-a', preparationGuidance: 'Runtime-owned guidance' } }; },
+    status: async (agentId, runId) => { assert.equal(agentId, 'main-a-c2'); assert.equal(runId, 'run-a'); return { status }; }
+  });
+  const running = await f.manager.docsAuditRecords('/project');
+  assert.equal(running[0].status, 'running'); assert.equal(running[0].agentId, 'main-a-c2');
+  status = 'failed';
+  assert.equal((await f.manager.docsAuditRecords('/project'))[0].status, 'failed', 'refresh reads the actual state');
+  assert.equal(queries, 1, 'accepted identities survive subsequent reads without rescanning requests');
+  assert.equal(f.workspace.get('agentFactory.mainChat.docsAudit.records')['/project'][0].status, undefined);
+  assert.equal(f.workspace.get('agentFactory.mainChat.docsAudit.records')['/project'][0].preparationGuidance, undefined);
+  assert.equal((await f.manager.docsAuditRecords('/another-project')).length, 0);
+  f.manager.controlCenterClient = async () => { throw new Error('offline'); };
+  assert.equal((await f.manager.docsAuditRecords('/project'))[0].status, 'unavailable', 'history remains visible while the runtime is offline');
+});
+
+test('automatic document checks keep their Main runtime route when conversation queues are enabled', async () => {
+  const f = fixture();
+  f.managed.state.projectRoot = '/project'; f.managed.state.agentId = 'main-a';
+  f.workspace.set('agentFactory.mainChat.docsAudit', { interval: 'custom', hours: 3, lastRunAt: 0 });
+  await f.manager.offerDocsAudit();
+  const routes = [];
+  f.manager.conductor.conductorQueueEnabled = () => true;
+  f.manager.conductor.sendConductorMessage = async () => routes.push('conversation');
+  for (const method of ['refreshWorktree', 'warnDirectBranch', 'ensureSudoBroker']) f.manager[method] = async () => {};
+  f.manager.chatOutbox = () => undefined;
+  f.manager.sendChat = async () => routes.push('runtime');
+  const request = { type: 'chat.send', id: 'audit-a', text: 'Check documents', attachments: [], execution: { taskMode: 'orchestrate', businessMode: 'normal', fast: false, goal: false, docsAudit: true } };
+  assert.equal(parseClientMessage(request).execution.docsAudit, true);
+  assert.equal(parseClientMessage({ ...request, execution: { ...request.execution, docsAudit: 'yes' } }), undefined);
+  await f.manager.handleMessage(f.managed, request);
+  assert.deepEqual(routes, ['runtime']);
+  assert.equal(f.workspace.get('agentFactory.mainChat.docsAudit.records')['/project'][0].messageId, 'audit-a');
+  await f.manager.failDocsAudit('/project', 'audit-a');
+  f.manager.controlCenterClient = async () => ({ messageAcceptances: async () => ({}) });
+  assert.equal((await f.manager.docsAuditRecords('/project'))[0].status, 'failed', 'a rejected submission is not left pending forever');
+  const { docsAudit: _docsAudit, ...execution } = request.execution;
+  await f.manager.handleMessage(f.managed, { ...request, id: 'normal-a', execution });
+  assert.deepEqual(routes, ['runtime', 'conversation'], 'ordinary messages keep the existing queue route');
+});
+
 test('concurrent preference updates persist together, broadcast, and survive manager recreation', async () => {
   const f = fixture();
   const second = [];
@@ -95,6 +171,7 @@ test('notifications respect focus, category, deduplication and sound without awa
 
 test('startup restores last selected chat once and leaves saved history intact for new-chat mode', async () => {
   const f = fixture();
+  f.manager.panels.clear();
   const saved = [{ panelId: 'one', title: 'One' }, { panelId: 'two', title: 'Two' }];
   f.workspace.set('agentFactory.sidebar.agents', saved);
   f.workspace.set('agentFactory.mainChat.lastPanel', 'one');
@@ -103,6 +180,7 @@ test('startup restores last selected chat once and leaves saved history intact f
   await f.manager.openStartup(); await f.manager.openStartup();
   assert.deepEqual(opened, ['one']);
   const fresh = fixture({ 'agentFactory.general.v1': { startup: 'new' } });
+  fresh.manager.panels.clear();
   fresh.workspace.set('agentFactory.sidebar.agents', saved);
   fresh.manager.openDraft = async () => opened.push('new');
   await fresh.manager.openStartup();

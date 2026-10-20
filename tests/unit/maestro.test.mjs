@@ -100,6 +100,89 @@ function editorFixture({ supported = true, web = false, active = true, moveError
 }
 const settle = () => new Promise(resolve=>setImmediate(resolve));
 
+test('conductor folds persist per project across tab closure and restart, including rapid toggles', async () => {
+  const json = value => JSON.parse(JSON.stringify(value));
+  const {parseClientMessage} = await importTypeScript('src/protocol/validator.ts');
+  const id = JSON.stringify(['agent', 'main-a']), second = JSON.stringify(['agent', 'main-b']);
+  const message = ids => ({type:'control.flow.collapsed',ids});
+  assert.deepEqual(parseClientMessage(message([id])), message([id]));
+  assert.deepEqual(parseClientMessage(message([])), message([]));
+  for (const ids of [undefined, '', [1], [''], [id,id], ['x'.repeat(4097)], ['bad\0id']]) {
+    assert.equal(parseClientMessage(message(ids)), undefined);
+  }
+  const key = 'agentFactory.controlCenter.flowCollapsed', values = new Map();
+  let fail = false;
+  const orderStore = {get:key=>values.get(key),async update(key,value) {
+    await settle();
+    if (fail) throw new Error('Fixture folding storage failure');
+    values.set(key,structuredClone(value));
+  }};
+  const f = editorFixture({orderStore});
+  await f.windows.open('/projects/A',undefined,'flow'); const first=f.panels.at(-1); first.send({type:'client.ready'});
+  await f.windows.open('/projects/B',undefined,'flow'); const other=f.panels.at(-1); other.send({type:'client.ready'});
+  await settle(); await settle();
+  assert.deepEqual(json(first.messages.find(m=>m.type==='control.center.project').flowCollapsed),[]);
+  first.send(message([id])); first.send(message([])); first.send(message([id,second])); other.send(message([second]));
+  await f.windows.orderWrite;
+  assert.deepEqual(json(values.get(key)),{'/projects/A':[id,second],'/projects/B':[second]});
+  first.dispose();
+  await f.windows.open('/projects/A',undefined,'flow'); const reopened=f.panels.at(-1); reopened.send({type:'client.ready'});
+  await settle(); await settle();
+  assert.deepEqual(json(reopened.messages.find(m=>m.type==='control.center.project').flowCollapsed),[id,second]);
+  reopened.send(message([])); await f.windows.orderWrite;
+  fail=true; reopened.send(message([id])); await f.windows.orderWrite; await settle();
+  assert.deepEqual(json(values.get(key)),{'/projects/A':[],'/projects/B':[second]},'A failed save keeps the last persisted preference');
+  assert.ok(reopened.messages.some(m=>JSON.stringify(m).includes('Fixture folding storage failure')));
+  assert.deepEqual(f.actions,[],'Folding never triggers a runtime task'); f.windows.dispose();
+  const restored = editorFixture({orderStore});
+  await restored.windows.open('/projects/B',undefined,'flow'); const panel=restored.panels.at(-1); panel.send({type:'client.ready'});
+  await settle(); await settle();
+  assert.deepEqual(json(panel.messages.find(m=>m.type==='control.center.project').flowCollapsed),[second]);
+  restored.windows.dispose();
+});
+
+test('document tree preferences persist per project across closure and restart, with validated serialized saves', async () => {
+  const json = value => JSON.parse(JSON.stringify(value));
+  const {parseClientMessage} = await importTypeScript('src/protocol/validator.ts');
+  const tree = {type:'docs.tree.state',expanded:['d:plugin:skills/agent'],collapsed:['g:codex:codex'],scope:'global'};
+  assert.deepEqual(parseClientMessage(tree),tree);
+  for (const bad of [{expanded:[1]},{expanded:['']},{expanded:['x'.repeat(4097)]},{expanded:['bad\0key']},
+    {expanded:['same','same']},{collapsed:tree.expanded},{collapsed:null},{scope:'other'}]) {
+    assert.equal(parseClientMessage({...tree,...bad}),undefined);
+  }
+  const key='agentFactory.controlCenter.docsTree', values=new Map();
+  let fail=false;
+  const orderStore={get:key=>values.get(key),async update(key,value){
+    await settle(); if(fail)throw new Error('Fixture document storage failure');
+    values.set(key,structuredClone(value));
+  }};
+  const f=editorFixture({orderStore});
+  await f.windows.open('/projects/A',undefined,'docs'); const first=f.panels.at(-1);
+  first.send({type:'client.ready'}); await settle(); await settle();
+  assert.equal(first.messages.some(m=>m.type==='docs.tree.state'),false,'An unsaved tree keeps existing webview preferences');
+  first.send(tree); first.send({...tree,expanded:[]}); first.send(tree);
+  first.dispose();
+  await f.windows.open('/projects/A',undefined,'docs'); const reopened=f.panels.at(-1);
+  reopened.send({type:'client.ready'}); await f.windows.orderWrite; await settle();
+  assert.deepEqual(json(reopened.messages.find(m=>m.type==='docs.tree.state')),tree,'Reopening waits for pending saves');
+  await f.windows.open('/projects/B',undefined,'docs'); const other=f.panels.at(-1);
+  const empty={type:'docs.tree.state',expanded:[],collapsed:[],scope:'project'};
+  other.send(empty); await f.windows.orderWrite;
+  assert.deepEqual(json(values.get(key)),{
+    '/projects/A':{expanded:tree.expanded,collapsed:tree.collapsed,scope:'global'},
+    '/projects/B':{expanded:[],collapsed:[],scope:'project'}
+  });
+  fail=true; reopened.send(empty); await f.windows.orderWrite; await settle();
+  assert.equal(values.get(key)['/projects/A'].scope,'global','A failed save keeps the last persisted preference');
+  assert.ok(reopened.messages.some(m=>JSON.stringify(m).includes('Fixture document storage failure')));
+  assert.deepEqual(f.actions,[],'Document preferences never trigger runtime tasks'); f.windows.dispose();
+  const restored=editorFixture({orderStore});
+  await restored.windows.open('/projects/A',undefined,'docs'); const panel=restored.panels.at(-1);
+  panel.send({type:'client.ready'}); await settle(); await settle();
+  assert.deepEqual(json(panel.messages.find(m=>m.type==='docs.tree.state')),tree);
+  restored.windows.dispose();
+});
+
 test('control center receives live message paths, preserves project boundaries and restores cached evidence without execution', async () => {
   const values = new Map();
   const orderStore = { get: key => values.get(key), async update(key, value) { values.set(key, JSON.parse(JSON.stringify(value))); } };

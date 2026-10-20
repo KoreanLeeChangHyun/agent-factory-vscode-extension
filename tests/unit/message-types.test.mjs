@@ -19,8 +19,8 @@ const isChatSource = path => path === "static/js/chat.js" || /^static\/js\/chat\
 /** The contract panel is a second webview whose host reads its requests without parseClientMessage. */
 const contractSource = "static/js/contracts.js";
 const centerSource = "static/js/control-center.js";
-// Archify is a custom editor with its own host message handler.
-const archifySource = "static/js/archify.js";
+// Archify is a custom editor with its own host message handler: its status page and the official viewer's bridge.
+const archifySources = ["static/js/archify.js", "static/js/archify-viewer.js", "static/js/erd-viewer.js"];
 
 // Known mismatches. An entry names the type, where it is spelled and why it is tolerated; an entry
 // that no longer describes the source fails the test, so these lists cannot go stale.
@@ -37,6 +37,7 @@ const clientDeclarationDisagreements = [];
 const handledButNotDeclared = [];
 /** Declared in HostMessage and deliberately ignored by the chat webview. */
 const intentionallyUnhandled = [
+  {type:"requests.state", source:"static/js/control-flow.js", reason:"Tracked requests are rendered by the control center's flow graph."},
   {type:"control.flow.snapshot", source:"static/js/control-flow.js", reason:"Message flow observations belong to the control center."},
   {type:"control.flow.selection", source:"static/js/control-flow.js", reason:"Message navigation belongs to the control center."},
   {type:"usage.report", source:"static/js/control-dashboard.js", reason:"Project usage is rendered in the control center."},
@@ -46,6 +47,7 @@ const intentionallyUnhandled = [
   {type:"logs.runs", source:"static/js/control-logs.js", reason:"The log catalogue is only rendered in the project control center."},
   {type:"logs.page", source:"static/js/control-logs.js", reason:"Log pages are only rendered in the project control center."},
   {type:"docs.list", source:"static/js/control-docs.js", reason:"The Document list is only rendered in the project control center."},
+  {type:"docs.tree.state", source:"static/js/control-docs.js", reason:"Document explorer preferences belong to the control center."},
   {type:"docs.read", source:"static/js/control-docs.js", reason:"Documents are only rendered in the project control center."},
   {type:"docs.changed", source:"static/js/control-docs.js", reason:"Document folder changes only reload the project control center's Document viewer."},
   {type:"docs.diagram", source:"static/js/control-docs.js", reason:"Linked diagrams are only rendered in the project control center's Document viewer."},
@@ -228,7 +230,7 @@ test("every chat request type is sent, validated, handled and declared under the
   // A new script that posts messages must be assigned to a channel before its types can be checked.
   // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
   // domain-center.js posts control-center messages, checked with the center's own types.
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, contractSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", archifySource]), []);
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, contractSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
   const sent = unique([...chatScripts, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");

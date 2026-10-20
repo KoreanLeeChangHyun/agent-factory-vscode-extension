@@ -29,15 +29,20 @@ async function checkGeneralSettings(page) {
   // The periodic documents check is off by default and stores each change per project.
   assert.equal(await page.locator('[data-setting="docs-audit"]').inputValue(), 'off');
   await page.locator('[data-setting="docs-audit"]').selectOption('weekly');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'docsAudit.set').at(-1)), { type: 'docsAudit.set', interval: 'weekly' });
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'docsAudit.set').at(-1)), { type: 'docsAudit.set', interval: 'weekly', time: '09:00', weekday: 1 });
   await page.locator('[data-setting="permissions"]').selectOption('workspace-write');
   assert.match(await page.locator('#agent-permissions-description').textContent(), /작업 공간/);
   assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'execution.select').at(-1).mode), 'workspace-write');
-  const height = (await page.locator('#status-settings').boundingBox()).height;
-  for (const tab of ['agents', 'status', 'bot', 'keyboard', 'providers', 'general']) {
+  // Every tab shares one fixed window size; a tab with more content scrolls inside its panel instead of resizing the window.
+  const viewport = page.viewportSize();
+  for (const tab of ['agents', 'bot', 'keyboard', 'providers', 'general']) {
     await page.locator('#settings-tab-' + tab).click();
-    assert.equal((await page.locator('#status-settings').boundingBox()).height, height);
+    const panel = await page.locator('#settings-panel-' + tab).evaluate(node => ({ extra: node.scrollHeight - node.clientHeight, window: node.parentElement.getBoundingClientRect().height,
+      width: node.parentElement.getBoundingClientRect().width, scrollable: /auto|scroll/.test(getComputedStyle(node).overflowY) }));
+    assert.ok(Math.abs(panel.window - Math.min(600, viewport.height - 38)) <= 1, tab + ' keeps the fixed window height: ' + JSON.stringify(panel));
+    assert.ok(panel.extra <= 1 || panel.scrollable, tab + ' scrolls longer content inside the window: ' + JSON.stringify(panel));
   }
+  await page.locator('#settings-tab-status').click();
   assert.deepEqual(await sourceText(), originalConversation);
   assert.equal(await page.locator('#prompt').inputValue(), 'Settings 원문 유지');
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
@@ -234,9 +239,9 @@ async function checkGeneralSettings(page) {
     assert.equal(await page.locator('#settings-panel-providers').evaluate(e => e.scrollWidth > e.clientWidth), false);
     const factoryBox = await factoryInput.boundingBox();
     const titleBox = await page.locator('#provider-settings .provider-factory-title').boundingBox();
-    // The plugin row names what it changes; without a chosen version it offers no install.
-    assert.ok(titleBox && factoryBox && titleBox.x + titleBox.width <= factoryBox.x);
-    assert.ok(Math.abs((titleBox.y + titleBox.height / 2) - (factoryBox.y + factoryBox.height / 2)) < 3);
+    // The plugin is a card like each provider: its name heads the card above its version line; without a chosen version it offers no install.
+    assert.ok(titleBox && factoryBox && titleBox.y + titleBox.height <= factoryBox.y + 1);
+    assert.equal(await factoryInput.evaluate(node => node.closest('.provider-row')?.querySelector('.provider-row-head .provider-factory-title') !== null), true);
     assert.equal(await factoryInstall.isHidden(), true);
     // A card that needs an update carries the action on its version line.
     assert.equal(await page.locator('[data-provider-control="claude:update"]').evaluate(e => e.parentElement.querySelector('.provider-update-state[data-current="false"]') !== null), true);
@@ -258,7 +263,7 @@ async function checkGeneralSettings(page) {
   await page.evaluate(global => window.postMessage({type:'agent.defaults',settings:{global,project:{},projectAvailable:true}},'*'),global);
   await page.locator('#settings-tab-agents').click();
   assert.deepEqual(await page.locator('#global-agent-settings .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)),
-    ['main', 'router', 'editor', 'resolver', 'work', 'workLight', 'explore', 'scribe', 'verification']);
+    ['main', 'direct', 'router', 'editor', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification', 'resolver']);
   const fs=require('node:fs'),path=require('node:path');
   const artifactDir=artifactDirectory('model-settings-copy-20261004', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir,{recursive:true});

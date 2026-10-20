@@ -214,8 +214,8 @@ function reconcileFactorySets(library: Library): void {
     const old = library.sets.find(set => set.id === factory.id);
     const provider = factory.id.slice("factory-".length);
     const previousModel = provider === "codex" ? "gpt-6-astra" : provider === "claude" ? "claude-opus-5-5" : "gemini-3.8-flash";
-    // The previous supplied sets predate the Explorer, Scribe and Resolver rows.
-    const previous = mergeAgentSettings(Object.fromEntries(AGENT_ROLES.filter(role => role !== "explore" && role !== "scribe" && role !== "resolver" && role !== "router" && role !== "editor").map(role => [role, {
+    // The previous supplied sets predate the Explorer, Scribe, Designer, Resolver and direct rows.
+    const previous = mergeAgentSettings(Object.fromEntries(AGENT_ROLES.filter(role => role !== "explore" && role !== "scribe" && role !== "designer" && role !== "resolver" && role !== "router" && role !== "editor" && role !== "direct").map(role => [role, {
       model: previousModel, reasoningEffort: provider === "antigravity" ? "high" : "medium", ...(provider === "codex" ? {fast: false} : {})
     }])));
     if (old && !settingsEqual(old.settings, factory.settings) &&

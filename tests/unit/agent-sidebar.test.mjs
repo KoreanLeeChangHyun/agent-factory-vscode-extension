@@ -39,6 +39,7 @@ function harness(storage = new Map(), options = {}) {
       agents.splice(agents.findIndex(agent => agent.state.panelId === state.panelId), 1);
     },
     async openSidebarAgent(state) { opened.push(state); },
+    isConductorChat(state) { return state.panelId === options.conductor; },
     async renameSidebarAgent(state, title) { renamed.push(title); agents.find(agent => agent.state.panelId === state.panelId).state.title = title; }
   };
   const sidebar = new module.exports.AgentSidebar({ workspaceState: {
@@ -70,6 +71,19 @@ test("sidebar opens agents, renames them and displays running status", async () 
   h.inputs.push("Renamed");
   await h.run("rename", first);
   assert.equal(h.sidebar.getTreeItem(h.sidebar.getChildren()[0]).label, "Renamed");
+  assert.equal(h.sidebar.getTreeItem(first).contextValue, "agentFactoryAgent");
+  h.sidebar.dispose();
+});
+
+test("the conductor chat is marked for its menus and is never asked for a new name", async () => {
+  const h = harness(new Map(), { conductor: "draft-one" });
+  await h.sidebar.refresh();
+  const [conductor] = h.sidebar.getChildren();
+  assert.equal(h.sidebar.getTreeItem(conductor).contextValue, "agentFactoryConductor");
+  h.inputs.push("Should not be read");
+  await h.run("rename", conductor);
+  assert.deepEqual(h.inputs, ["Should not be read"], "no name prompt opens");
+  assert.deepEqual(h.renamed, ["First"], "the manager receives the unchanged name and explains the fixed name");
   h.sidebar.dispose();
 });
 

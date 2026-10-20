@@ -19,7 +19,7 @@ async function measure(page) {
       statusText: textStart('#run-status-label'), statusDot: ink('.run-status-pulse'), queue: box('#pending-queue-toggle'), queueText: textStart('#pending-queue-label'),
       model: box('#model-button'), modelText: textStart('#model-label'), orchestrate: box('#orchestrate-mode-button'), isolation: box('#work-isolation-button'),
       scroll: box('#auto-scroll-button'), clear: box('#conversation-clear-button'), question: box('#question-button'),
-      submission: box('#submission-button'), send: box('#send-button'), actions: box('.composer-actions'),
+      send: box('#send-button'), actions: box('.composer-actions'),
       // SVG elements have no offsetParent; client rects tell whether they render.
       toggles: [...document.querySelectorAll('.composer-actions-start .toggle-icon')].filter(n => n.getClientRects().length).map(n => { const r = n.getBoundingClientRect(), b = n.closest('button').getBoundingClientRect(); return (r.top + r.bottom) / 2 - (b.top + b.bottom) / 2; }),
       // Visible ink of each toolbar control: text runs and drawn glyph extents (minus each glyph's documented blank).
@@ -77,7 +77,6 @@ async function checkComposerAlignment(page) {
     // The send group shares the centre of the toolbar's last row (the only row when nothing wraps).
     const lastRow = Math.max(...[m.model, m.orchestrate, m.isolation, m.scroll, m.clear, m.question].filter(Boolean).map(c => c.cy));
     assert.ok(Math.abs(m.send.cy - lastRow) <= tol, width + 'px: send centre ' + m.send.cy + ' vs last toolbar row ' + lastRow);
-    assert.ok(Math.abs(m.submission.cy - m.send.cy) <= tol);
     // Shared left edge: prompt text and model label text start on one line. With a message queued, the status dot
     // starts on the composer's outer border instead (the queue header spans the border).
     assert.ok(Math.abs(m.statusDot.left - m.composer.left) <= tol + 1, width + 'px: status dot ' + m.statusDot.left + ' vs composer border ' + m.composer.left);
@@ -173,7 +172,7 @@ async function checkComposerTheme(page, artifact) {
         };
         const background = luminance(frame.backgroundColor);
         const contrast = color => { const value = luminance(color); return (Math.max(value, background) + .05) / (Math.min(value, background) + .05); };
-        const controls = ['model-button', 'orchestrate-mode-button', 'work-isolation-button', 'auto-scroll-button', 'question-button', 'submission-button', 'send-button'].map(id => getComputedStyle(document.getElementById(id)));
+        const controls = ['model-button', 'orchestrate-mode-button', 'work-isolation-button', 'auto-scroll-button', 'question-button', 'send-button'].map(id => getComputedStyle(document.getElementById(id)));
         const tokenColor = (token, parent = composer) => {
           const probe = document.createElement('i'); probe.style.color = `var(${token})`; parent.append(probe);
           const value = getComputedStyle(probe).color; probe.remove(); return value;
@@ -189,8 +188,8 @@ async function checkComposerTheme(page, artifact) {
           border: [frame.borderTopColor, tokenColor('--vscode-focusBorder')],
           input: [inputStyle.color, tokenColor('--vscode-input-foreground')],
           placeholder: [getComputedStyle(input, '::placeholder').color, tokenColor('--vscode-input-placeholderForeground')],
-          secondary: [controls[5].backgroundColor, tokenColor('--af-button-background')],
-          secondaryText: [controls[5].color, tokenColor('--af-button-foreground')],
+          secondary: [controls[4].backgroundColor, tokenColor('--af-button-background')],
+          secondaryText: [controls[4].color, tokenColor('--af-button-foreground')],
           send: [controls.at(-1).backgroundColor, tokenColor('--vscode-button-background')],
           sendText: [controls.at(-1).color, tokenColor('--vscode-button-foreground')],
           toggle: [getComputedStyle(selected.querySelector('rect')).fill, controls.at(-1).backgroundColor],

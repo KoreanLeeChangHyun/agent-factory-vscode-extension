@@ -3,10 +3,12 @@ import type { AccountLimits } from "../../agent-factory/runtime/agent-client";
 import type { AccountUsage } from "../../../protocol/messages";
 import type { ManagedPanel, PostMessage } from "./managed-panel";
 import { readAntigravityUsage } from "../../agent-factory/providers/antigravity-usage";
+import { diagnostics, describeError, startTimer } from "../../../common/diagnostics";
 import * as vscode from "vscode";
 
 const ACCOUNT_USAGE_KEY = "agentFactory.accountUsage.v1";
 const ANTIGRAVITY_USAGE_REFRESH_MS = 60_000;
+const log = diagnostics("host.chat.accountUsage");
 
 /** Provider account limits reported by runs or polled from the CLI, shared with every chat panel. */
 export class AccountUsageStore {
@@ -39,9 +41,14 @@ export class AccountUsageStore {
     if (this.antigravityUsageRefresh) return this.antigravityUsageRefresh;
     if (Date.now() - this.antigravityUsageCheckedAt < ANTIGRAVITY_USAGE_REFRESH_MS) return Promise.resolve();
     this.antigravityUsageCheckedAt = Date.now();
+    const elapsed = startTimer();
     this.antigravityUsageRefresh = (async () => {
-      for (const limits of await readAntigravityUsage()) await this.recordAccountLimits(limits);
-    })().catch(() => undefined).finally(() => { this.antigravityUsageRefresh = undefined; });
+      // An empty read keeps the previously recorded pools; the log is the only trace of the failed poll.
+      const pools = await readAntigravityUsage();
+      if (pools.length) log.debug("antigravity.poll.read", { pools: pools.length, durationMs: elapsed() });
+      else log.warn("antigravity.poll.empty", { durationMs: elapsed(), keptPools: Object.keys(this.accountUsage()).filter(id => id.startsWith("antigravity")).length });
+      for (const limits of pools) await this.recordAccountLimits(limits);
+    })().catch(error => { log.warn("antigravity.poll.failed", { durationMs: elapsed(), error: describeError(error) }); }).finally(() => { this.antigravityUsageRefresh = undefined; });
     return this.antigravityUsageRefresh;
   }
 }

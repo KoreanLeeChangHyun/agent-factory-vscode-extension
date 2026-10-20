@@ -38,15 +38,16 @@ for (const action of actions) for (const goalEnabled of [false, true]) {
   });
 }
 
-test('composer has exactly six send actions and action choices send immediately', () => {
+test('composer keeps six task routes without an action menu that sends', () => {
   const values = script.match(/task: (\[[^\n]+\]),/)[1];
   assert.deepEqual(JSON.parse(values), actions);
-  assert.match(script, /closeSettingMenu\(false\);\s+submit\(action, workflow, goal\);/);
+  assert.doesNotMatch(script, /submit\(action, workflow, goal\)/, 'request phrases are prompt shortcuts, chosen without sending');
   const persistence = script.slice(script.indexOf('  function persist('));
   assert.doesNotMatch(persistence, /taskMode: state.taskMode/);
 });
 
 for (const action of ['direct', ...actions]) {
+  // No action fills in a request phrase any more: blank input never sends; attachments alone still do.
   test(`${action} rejects blank input but preserves attachment-only requests`, () => {
     const sent = [];
     const context = {
@@ -59,14 +60,13 @@ for (const action of ['direct', ...actions]) {
       vscode: { postMessage(message) { sent.push(message); } }
     };
     runInNewContext(submitSource + `\nsubmit(${JSON.stringify(action)});`, context);
-    const contextual = action === 'work' || action === 'work-verification';
-    assert.equal(sent.length, contextual ? 1 : 0);
-    assert.equal(context.prompt.value, contextual ? '' : '   ');
-    assert.equal(context.inputFeedback.hidden, contextual);
+    assert.equal(sent.length, 0);
+    assert.equal(context.prompt.value, '   ');
+    assert.equal(context.inputFeedback.hidden, false);
     context.state.attachments = [{ id: 'image', kind: 'image', name: 'example.png', uri: 'file:///project/example.png' }];
     runInNewContext(`submit(${JSON.stringify(action)});`, context);
-    assert.equal(sent.length, contextual ? 2 : 1);
-    assert.equal(sent.at(-1).text, contextual ? sent[0].text : '');
+    assert.equal(sent.length, 1);
+    assert.equal(sent.at(-1).text, '');
     assert.equal(sent.at(-1).execution.taskMode, action);
     assert.equal(sent.at(-1).attachments[0].id, 'image');
   });

@@ -2,8 +2,9 @@ import { execFile } from "node:child_process";
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { localize } from "../../../common/localization";
+import type { FactorySoftwarePaths } from "../../../common/types/provider";
 
 export type CodexCliSource = "configured" | "path" | "shell" | "nvm" | "local";
 
@@ -30,6 +31,17 @@ export interface CodexCliResolutionOptions {
 
 let selectedCodexCli: CodexCliSelection | undefined;
 let hostTerminalPath: readonly string[] | undefined;
+let factorySoftwarePaths: FactorySoftwarePaths = {};
+
+/** Child tools find manually selected installations on the same host as the runtime. */
+export function configureFactorySoftware(paths: FactorySoftwarePaths): void {
+  factorySoftwarePaths = { ...paths };
+}
+
+/** Existing conversations also follow a changed Python environment on their next subprocess. */
+export function runtimePythonCommand(fallback: string = defaultPythonCommand()): string {
+  return Object.hasOwn(factorySoftwarePaths, "python") ? factorySoftwarePaths.python || defaultPythonCommand() : fallback;
+}
 
 /** Windows Python installers provide `python`; `python3` is often only the Store alias stub. */
 export function defaultPythonCommand(platform: NodeJS.Platform = process.platform): string {
@@ -405,13 +417,14 @@ export function runtimeEnvironment(
     const current = (result[key] ?? "").split(separator).filter(Boolean);
     result[key] = [...current, ...hostTerminalPath.filter(entry => !current.some(existing => same(existing, entry)))].join(separator);
   }
-  if (!selectedCodexCli) return result;
-  const paths = (result[key] ?? "").split(separator).filter(Boolean);
-  const selectedBin = selectedCodexCli.binDirectory;
-  const matches = (value: string) => platform === "win32"
-    ? value.toLocaleLowerCase() === selectedBin.toLocaleLowerCase()
-    : value === selectedBin;
-  result[key] = [selectedBin, ...paths.filter(path => !matches(path))].join(separator);
+  const selectedDirectories = [...new Set([
+    factorySoftwarePaths.node, factorySoftwarePaths.npm, factorySoftwarePaths.git, factorySoftwarePaths.python
+  ].filter((path): path is string => Boolean(path)).map(path => platform === "win32" ? win32.dirname(path) : dirname(path)))];
+  if (selectedCodexCli) selectedDirectories.push(selectedCodexCli.binDirectory);
+  if (selectedDirectories.length) {
+    const paths = (result[key] ?? "").split(separator).filter(Boolean);
+    result[key] = [...selectedDirectories, ...paths.filter(path => !selectedDirectories.some(directory => same(path, directory)))].join(separator);
+  }
   return result;
 }
 

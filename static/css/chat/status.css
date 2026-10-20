@@ -118,9 +118,8 @@
   margin-left: auto;
   min-height: 0;
   box-sizing: border-box;
-  /* Tall enough for all six agent rows (Orchestrator through Verifier) without scrolling. */
-  height: min(600px, calc(100% - 38px));
-  max-height: calc(100% - 38px);
+  /* One fixed size for every tab: tall enough for all six agent rows. Switching tabs never resizes the window;
+     a tab with more content (many domains, long shortcut lists) scrolls inside its panel instead. */
   overflow: hidden;
   padding: 8px;
   border-radius: 8px;
@@ -130,13 +129,17 @@
   background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
   font-size: 12px; }
 .status-settings[hidden] { display: none; }
+/* Both settings surfaces share one viewport-bounded window height. */
+.status-settings, .agent-model-menu {
+  height: min(600px, calc(100dvh - 38px));
+  max-height: calc(100dvh - 38px);
+}
 .status-settings-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .status-settings p { color: var(--af-muted); }
 .status-settings-hint { margin: 6px 4px 10px; font-size: 11px; }
 .status-catalog-heading { margin: 10px 4px 4px; font-size: 11px; font-weight: 600; color: var(--af-muted); }
 .status-settings-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
 .status-settings-footer button { margin-left: auto; }
-#status-announcement:empty { display: none; }
 .status-catalog-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, .8fr);

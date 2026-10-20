@@ -54,9 +54,10 @@ what you asked for, and tells you what actually happened.
   and Antigravity, so every agent works from the same rules.
 - Evidence, assumptions and accepted decisions stay distinct: writing a document does
   not make it a rule. Existing documents are migrated only when you ask.
-- Open any `*.architecture.json` or `*.sequence.json` file to see it as a diagram right
-  away with the built-in [Archify](https://github.com/tt-a1i/archify) viewer; every
-  diagram on this page is one of them.
+- Open any `*.architecture.json` or `*.sequence.json` file to explore it right away in the
+  official interactive [Archify](https://github.com/tt-a1i/archify) viewer: zoom, pan,
+  node focus, relations and export. Each diagram reopens where you left it, and a diagram
+  in the Documents view opens there when chosen. Every diagram on this page is one of them.
 
 ### 2. Contracts → Work–Verification loop
 
@@ -131,15 +132,13 @@ beside the chat:
 
 ## Chat workspace
 
-- **Message actions.** An ordinary send goes to the Conductor. The submit menu runs one
-  message as another action:
-
-  | Group | Actions (default shortcut) |
-  | --- | --- |
-  | Document · Conductor | Planning (`Alt+Shift+P`), Interview (`Alt+Shift+I`), Document migration (`Alt+Shift+M`), Lessons learned to rules (`Alt+Shift+L`) |
-  | Task workflow | Contract (`Alt+Shift+C`), Work (`Alt+Shift+W`), Work–Verification (`Alt+Shift+V`) |
-  | Deployment | Create deployment pipeline (`Alt+Shift+D`) |
-  | Goal | Goal (`Alt+Shift+G`) |
+- **Prompt shortcuts.** An ordinary send goes to the Conductor. Type `/` in the message box
+  to search your saved prompts and the built-in request phrases: planning, interview,
+  document migration, lessons to rules, contract, work, work-verification, deployment
+  pipeline and goal. Choosing one only replaces that `/word` in the draft, so you can
+  combine several with your own text and attachments; nothing is sent until you send it,
+  and the Conductor reads the request as written. Built-in phrases follow the UI language,
+  and a saved prompt with the same name stays listed separately.
 
 - **Keep talking while work runs.** A chat runs up to `agentFactory.chat.concurrentSessions`
   Conductor sessions (default 2): an independent question is answered by another session

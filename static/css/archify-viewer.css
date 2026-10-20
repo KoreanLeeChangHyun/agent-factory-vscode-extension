@@ -1,0 +1,2 @@
+/* Agent Factory's actions inside the official Archify toolbar; the viewer's own styles stay untouched. */
+.agent-factory-actions #agent-factory-status { align-self: center; padding: 0 6px; font-size: 12px; opacity: 0.75; white-space: nowrap; }

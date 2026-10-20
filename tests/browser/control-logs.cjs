@@ -4,6 +4,22 @@ exports.checkControlLogs = async function (page) {
   const view = page.locator('#control-logs');
   const emit = message => page.evaluate(message => new Promise(resolve => { window.postMessage(message, '*'); requestAnimationFrame(() => requestAnimationFrame(resolve)); }), message);
   const latest = type => page.evaluate(type => window.sentMessages.filter(item => item.type === type).at(-1), type);
+  for (const lang of ['en', 'ko']) {
+    await page.goto(new URL('/center?lang=' + lang, page.url()).href);
+    await openControlView(page, 'logs');
+    for (const width of [320, 465, 1000]) {
+      await page.setViewportSize({ width, height: 556 });
+      const field = page.locator('[data-log-field="request"]');
+      if (process.env.AF_LOGS_PLACEHOLDER_SCREENSHOT) await field.locator('..').screenshot({ path: process.env.AF_LOGS_PLACEHOLDER_SCREENSHOT + '-' + lang + '-' + width + '.png' });
+      const layout = await field.evaluate(input => {
+        const style = getComputedStyle(input), canvas = document.createElement('canvas'), context = canvas.getContext('2d');
+        context.font = style.font;
+        return { textWidth: context.measureText(input.placeholder).width, available: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), left: input.getBoundingClientRect().left, right: input.getBoundingClientRect().right };
+      });
+      assert.ok(layout.textWidth <= layout.available, lang + ' request placeholder must be fully readable at ' + width + 'px: ' + JSON.stringify(layout));
+      assert.ok(layout.left >= 0 && layout.right <= width, 'Request field stays inside the viewport');
+    }
+  }
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   await openControlView(page, 'logs');
   assert.equal(await page.locator('#control-logs').isVisible(), true);
@@ -68,20 +84,20 @@ exports.checkControlLogs = async function (page) {
   request = await latest('logs.read.request');
   await emit({ type: 'logs.page', requestId: request.requestId, rows: steps, total: steps.length, issues: [] });
   assert.deepEqual(await page.locator('.logs-kind').allInnerTexts(), ['요청', '도구', '오류', '사용량', '응답']);
-  assert.match(await page.locator('.logs-row').nth(1).locator('.logs-meta').innerText(), /1\.3 s/);
-  assert.match(await page.locator('.logs-row').nth(3).locator('.logs-meta').innerText(), /입력 29,275 · 출력 133 · 컨텍스트 29,408 \/ 475,000/);
+  assert.match(await page.locator('.logs-row').nth(1).locator('.logs-duration').innerText(), /1\.3 s/);
+  assert.match(await page.locator('.logs-row').nth(3).locator('.logs-summary').innerText(), /입력 29,275 · 출력 133 · 컨텍스트 29,408 \/ 475,000/);
   assert.equal(await page.locator('.logs-row').nth(2).locator('.logs-severity').innerText(), 'ERROR');
   assert.equal(await page.locator('.logs-row').nth(0).locator('.logs-severity').count(), 0, 'Ordinary severities are not repeated on every row');
   request = await latest('logs.read.request');
   await emit({ type: 'logs.page', requestId: request.requestId, rows: steps, total: steps.length, issues: [] });
-  await page.getByRole('button', { name: 'AI용 JSONL 복사', exact: true }).click();
-  const exportRequest = await latest('logs.read.request');
-  assert.equal(exportRequest.query.all, true); assert.equal(exportRequest.query.offset, 0);
-  await emit({ type: 'logs.page', requestId: exportRequest.requestId, rows: steps, total: steps.length, issues: [] });
-  const copied = (await latest('message.copy')).text.trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(copied.length, 5); assert.equal(copied[1].kind, 'tool'); assert.equal(copied[1].source, 'events.jsonl:2'); assert.deepEqual(copied[1].body, { type: 'item.completed', line: 2 });
-  assert.match(await view.locator('.logs-status').innerText(), /5건을 JSONL로 복사했습니다/);
-  assert.equal(await page.locator('.logs-row').count(), 5, 'Export never replaces the visible page');
+  assert.equal(await page.getByRole('button', { name: 'AI용 JSONL 복사', exact: true }).count(), 0);
+  const refresh = page.getByRole('button', { name: '로그 새로고침', exact: true });
+  assert.equal(await refresh.innerText(), '');
+  assert.equal(await refresh.locator('svg').count(), 1);
+  const previousRequest = (await latest('logs.read.request')).requestId;
+  await refresh.click();
+  assert.ok((await latest('logs.read.request')).requestId > previousRequest, 'the refresh icon still reads logs');
+  assert.equal((await latest('logs.read.request')).query.all, undefined);
   for (const width of [360, 1000]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await page.locator('#control-logs').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'Log controls and source body fit narrow windows');

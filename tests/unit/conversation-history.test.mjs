@@ -144,7 +144,8 @@ test("preparation envelopes preserve exact bytes and quoted or malformed user te
 const script = await readChatSource();
 const handler = script.slice(script.indexOf('      case "conversation.history":'), script.indexOf('      case "sessions.open":'));
 function deliver(state, message) {
-  runInNewContext(`switch (message.type) { ${handler} }`, { state, message, renderTimeline() {}, scheduleTimelineRender() {}, updateModeControls() {}, persist() {} });
+  runInNewContext(`switch (message.type) { ${handler} }`, { state, message, renderTimeline() {}, scheduleTimelineRender() {}, updateModeControls() {}, persist() {},
+    chatTopicReferences: { historyLoaded() {} } });
 }
 const messages = [
   { type: "user", id: "u1", runId: "run-1", text: "question" },
@@ -458,17 +459,22 @@ test("the previous reference-index instructions remain restorable after further 
 });
 
 test("report notifications recorded with earlier report guidance stay hidden in restored history", () => {
-  // 2026-10-18: the report guidance gained the report run's own status, then the result-alignment check; records written
-  // with each earlier wording keep restoring as background reports.
+  // 2026-10-18: the report guidance gained the report run's own status, then the result-alignment check; 2026-10-20 replaced
+  // that check with relaying the result as reported. Records written with each earlier wording keep restoring as background reports.
   const { WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_READ_GUIDANCE, WORKFLOW_REPORT_GUIDANCE, CHILD_REPORT_GUIDANCE } = notificationContext;
-  for (const guidance of [WORKFLOW_REPORT_GUIDANCE, CHILD_REPORT_GUIDANCE]) assert.match(guidance, /compare its brief's Done[\s\S]*Your status is this report's/);
-  assert.match(WORKFLOW_REPORT_GUIDANCE, /loop\.py revise/);
+  for (const guidance of [WORKFLOW_REPORT_GUIDANCE, CHILD_REPORT_GUIDANCE]) {
+    assert.match(guidance, /Report the performer's result exactly as reported[\s\S]*Your status is this report's/);
+    assert.doesNotMatch(guidance, /compare its brief's Done|loop\.py revise/);
+  }
+  const aligned = { workflow: "Reference index only. The engine owns execution. Read omitted task and run details from statePath. Before reporting a completed task, compare its brief's Done (the task's requestPath) with evidence you can read: the result and receipt, changed paths in read-only Git, the named files and records, and the captures and logs the result cites. Do not review implementation or rerun tests. On a gap, at most twice per task (userRevisionCount), run loop.py revise with actor main, the Human's source message from the brief's References as authorization and the exact gap as message; this re-runs the same task and is not a new dispatch. Tell the Human in one line. Otherwise report the outcome with the evidence checked. Distinguish work, Verification, integration, preservation, cleanup and blockers; Goal completion alone is not a pass. Do not restart, redispatch or grant approval. Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it.",
+    child: "Use installed exec.py with agentId and runId to read needed state/result/receipt records. Before reporting a completed task, compare its brief's Done (the task's requestPath) with evidence you can read: the result and receipt, changed paths in read-only Git, the named files and records, and the captures and logs the result cites. Do not review implementation or rerun tests. Report a gap with its evidence. The engine owns transitions; do not reconcile or advance the loop; do not automatically grant approval or retry failed work. Do not redispatch. Report the captured route's stage or result, failures and required input; work or Goal completion is not a Verification pass. Preserve IDs and pending user questions. Record terminal tasks and evidence in bound Main progress. Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it." };
   const withStatus = { workflow: "Reference index only. The engine owns execution. Report this recorded outcome using needed statePath fields and exact run results/receipts. Distinguish work, Verification, integration, preservation, cleanup and blockers; Goal completion alone is not a pass. Do not review implementation or rerun tests, restart, redispatch or grant approval. Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it.",
     child: "Use installed exec.py with agentId and runId to read needed state/result/receipt records. The engine owns transitions; do not reconcile or advance the loop, review implementation or rerun tests; do not automatically grant approval or retry failed work. Do not redispatch. Report the captured route's stage or result, failures and required input; work or Goal completion is not a Verification pass. Preserve IDs and pending user questions. Record terminal tasks and evidence in bound Main progress. Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it." };
   const beforeStatus = text => text.replace(" Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it.", "").trimEnd();
   const engine = (guidance, id) => `[Engine workflow result — not a new Human request]\n{"loopId":"${id}","status":"failed"}\n` + WORKFLOW_REPORT_READ_GUIDANCE + guidance;
   const child = guidance => '[Background workflow continuation — not a new Human request]\n{"agentId":"worker","runId":"old-run","status":"failed"}\n' + CHILD_REPORT_READ_GUIDANCE + guidance;
   for (const raw of [engine(beforeStatus(withStatus.workflow), "a"), engine(withStatus.workflow, "b"), engine(WORKFLOW_REPORT_GUIDANCE, "c"),
+    engine(aligned.workflow, "d"), child(aligned.child),
     child(beforeStatus(withStatus.child)), child(withStatus.child), child(CHILD_REPORT_GUIDANCE)]) {
     const restored = historyPresentation(raw, "direct", false);
     assert.equal(restored.text, "", raw.slice(0, 80));

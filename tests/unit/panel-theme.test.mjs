@@ -43,7 +43,8 @@ async function flush() {
   await new Promise(resolve => setImmediate(resolve));
 }
 
-async function fixture(t, connectRuntime = async () => ({ available: false, diagnostic: "Runtime unavailable in fixture" })) {
+// `configuration` stands in for the agentFactory.mainChat VS Code settings; share it between fixtures to model a restart.
+async function fixture(t, connectRuntime = async () => ({ available: false, diagnostic: "Runtime unavailable in fixture" }), configuration = new Map()) {
   const messages = [];
   const operations = [];
   const timers = new Map();
@@ -76,9 +77,11 @@ async function fixture(t, connectRuntime = async () => ({ available: false, diag
     RelativePattern: class { constructor(base, pattern) { this.baseUri = base; this.pattern = pattern; } },
     Uri: { file: value => ({ fsPath: value }), joinPath: (base, ...parts) => ({ fsPath: [base.fsPath, ...parts].join("/") }) },
     ViewColumn: { Active: 1 },
+    ConfigurationTarget: { Global: 1, Workspace: 2 },
     window: { createWebviewPanel: () => panel },
     workspace: {
-      getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+      getConfiguration: () => ({ get: (key, fallback) => configuration.has(key) ? configuration.get(key) : fallback,
+        async update(key, value) { configuration.set(key, JSON.parse(JSON.stringify(value))); } }),
       name: "Theme test", workspaceFolders: [],
       createFileSystemWatcher(pattern) { watcher.pattern = pattern; return watcher; }
     }
@@ -96,7 +99,7 @@ async function fixture(t, connectRuntime = async () => ({ available: false, diag
   let deployRunStatus = async () => { throw new Error("deploy status is not configured"); };
   const manager = new module.exports.ChatPanelManager(
     { extensionUri: { fsPath: "/extension" }, globalStorageUri: { fsPath: "/isolated/theme-test-storage" }, globalState: memento(), workspaceState: memento() },
-    { localResourceRoots: [], render: async () => "<html></html>" }, () => [],
+    { localResourceRoots: [], render: async () => "<html></html>" }, () => configuration.get("statusItems") ?? [],
     async () => { operations.push("connectRuntime"); return connectRuntime(); }
   );
   await manager.openDraft();
@@ -158,7 +161,7 @@ test("new drafts do not inherit identity or execution state from legacy composer
     assert.equal(draft.verifiedWorkRunId, undefined);
     assert.equal(draft.contextUsedTokens, undefined);
     assert.equal(draft.role, "main");
-    assert.equal(draft.title, "Main Agent");
+    assert.equal(draft.title, "단독자");
     assert.equal(draft.agentPermissions.main, "workspace-write");
   }
   const managed = [...host.manager.panels.values()].at(-1);
@@ -355,4 +358,57 @@ test("deploy status polling retries transient failures and stops on persistent o
   assert.equal(await poll([failure(), "gh-missing"]), 2, "a missing gh is not retried");
   assert.equal(await poll(["syntax"]), 1, "an unreadable response is not retried");
   assert.equal(managed.deployPolling, false);
+});
+
+// The Conductor and performer (direct) settings are saved apart and come back apart after a restart: the webview's
+// composer.settings is stored by the host, and a new host revives the chat from that stored state (Human request
+// 2026-10-19, message 82b9a0a9).
+test("conductor and direct settings are saved and restored independently across a restart", async t => {
+  const host = await fixture(t);
+  const managed = [...host.manager.panels.values()].at(-1);
+  const direct = { model: "gpt-6.1-sol", reasoningEffort: "high", fast: true };
+  const settings = (model, reasoning) => ({ type: "composer.settings", model, reasoning, fastMode: false, goalMode: false,
+    agentModels: { direct }, agentFastModes: { direct: { "gpt-6.1-sol": true } }, agentSettingsScope: "chat", agentSettingsSet: "Chat" });
+  await host.receive(settings("gpt-6-astra", "medium"));
+  // A later Conductor-only change leaves the saved direct row as it was.
+  await host.receive(settings("gpt-6-luna", "low"));
+  // Read the stored value as the storage would hand it back (the host runs in its own VM context here).
+  const saved = JSON.parse(JSON.stringify(host.manager.context.workspaceState.get("agentFactory.sidebar.agents").find(state => state.panelId === managed.state.panelId)));
+  assert.deepEqual([saved.model, saved.reasoning, saved.fastMode], ["gpt-6-luna", "low", false]);
+  assert.deepEqual(saved.agentModels.direct, direct);
+  assert.deepEqual(saved.agentFastModes.direct, { "gpt-6.1-sol": true });
+
+  const restarted = await fixture(t);
+  const posted = [], receive = event(), dispose = event(), view = event();
+  const panel = { active: true, visible: true, webview: { onDidReceiveMessage: receive.listen,
+    async postMessage(message) { posted.push(JSON.parse(JSON.stringify(message))); return true; } },
+    onDidDispose: dispose.listen, onDidChangeViewState: view.listen, dispose() { void dispose.fire(); }, reveal() {} };
+  await restarted.manager.revive(panel, saved);
+  await receive.fire({ type: "client.ready" });
+  const initialize = posted.filter(message => message.type === "host.initialize").at(-1);
+  assert.deepEqual([initialize.model, initialize.reasoning, initialize.fastMode], ["gpt-6-luna", "low", false], "the Conductor settings come back");
+  assert.deepEqual(initialize.agentModels.direct, direct, "the direct settings come back unchanged, not re-copied from the Conductor");
+  assert.deepEqual(initialize.agentFastModes.direct, { "gpt-6.1-sol": true });
+});
+
+// Each role's status bar list is saved apart in the VS Code settings and comes back after a restart; every open chat is
+// told both lists so each shows its own role's (Human request 2026-10-19, message 5a31f38b).
+test("conductor and performer status bar lists are saved apart and restored after a restart", async t => {
+  const configuration = new Map();
+  const host = await fixture(t, undefined, configuration);
+  await host.ready();
+  await host.receive({ type: "status.reorder", items: ["status", "agents", "project"] });
+  await host.receive({ type: "status.reorder", items: ["status", "model", "branch"], scope: "performer" });
+  assert.deepEqual([configuration.get("statusItems"), configuration.get("performerStatusItems")],
+    [["status", "agents", "project"], ["status", "model", "branch"]]);
+  const updated = host.messages.filter(message => message.type === "status.updated").at(-1);
+  assert.deepEqual([updated.items, updated.performerItems], [["status", "agents", "project"], ["status", "model", "branch"]]);
+  // Editing one list again leaves the other as saved.
+  await host.receive({ type: "status.reorder", items: ["model"], scope: "performer" });
+  assert.deepEqual(configuration.get("statusItems"), ["status", "agents", "project"]);
+
+  const restarted = await fixture(t, undefined, configuration);
+  await restarted.ready();
+  const initialize = restarted.messages.filter(message => message.type === "host.initialize").at(-1);
+  assert.deepEqual([initialize.statusItems, initialize.performerStatusItems], [["status", "agents", "project"], ["model"]]);
 });

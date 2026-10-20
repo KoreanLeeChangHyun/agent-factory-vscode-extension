@@ -47,6 +47,13 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
   }
 
   /** The routed Main session is marked once on the user's own message; replies do not repeat it. */
+  function sessionFor(event) {
+    if (event.submission?.taskMode === "direct") return undefined;
+    const route = state.messageRoutes[event.id];
+    if (route?.agentId && ["completed", "skipped"].includes(route.status)) return route.agentId;
+    return flowFor(event.id, event.submission?.runId)?.run?.agentId;
+  }
+
   function renderAssignment(content, id) {
     const route = state.messageRoutes[id];
     if (!route?.agentId || !["completed", "skipped"].includes(route.status)) return;
@@ -157,6 +164,14 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     // not the order in which cached groups first appeared in the timeline.
     const snapshot = { ...output, runs: [...output.runs.map(run => runs.get(run.runId)),
       ...[...runs.values()].filter(run => !ids.has(run.runId))] };
+    const delivered = previous.find(item => item.presentation.delivery === "ready")?.presentation;
+    if (delivered) {
+      snapshot.delivery = "ready";
+      // A restarted producer first replays source observations; it cannot retract an already delivered answer.
+      if (!snapshot.synthesis && delivered.synthesis?.status === "ready" && delivered.synthesis.sourceKey === sourceKey(snapshot.runs)) {
+        snapshot.synthesis = delivered.synthesis;
+      }
+    }
     if (snapshot.synthesis && snapshot.synthesis.sourceKey !== sourceKey(snapshot.runs)) {
       snapshot.synthesis = undefined;
       snapshot.editor = { ...snapshot.editor, status: "unknown" };
@@ -246,6 +261,8 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       // Synthesized prose cannot create controls or acquire any source run's approval identity.
       renderAssistant(answer, { type: "assistant", text: synthesis.text, phase: "final", streaming: true });
       content.append(answer);
+      // The summary's own sentences are not proposals; its source answers' numbered proposals are linked here.
+      host.renderSourceProposals?.(content, runs);
     } else if (synthesis) {
       const notice = document.createElement("p");
       notice.className = "output-summary";
@@ -325,5 +342,10 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     }
   }
 
-  return { receive, render, receiveRoute, renderFlow, renderAssignment, flowKey, anchorMessage };
+  function visible(event) {
+    // Keep every source and decision in state/control-center records; the chat shows only delivered answers.
+    return event.presentation?.delivery !== "pending";
+  }
+
+  return { receive, render, receiveRoute, renderFlow, renderAssignment, flowKey, anchorMessage, visible, sessionFor };
 };

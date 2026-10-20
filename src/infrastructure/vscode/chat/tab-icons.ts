@@ -3,7 +3,13 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import { FRAME_COUNT } from "./running-title";
 
-export const TAB_ICON_FILES = ["agent-factory.png", ...Array.from({ length: FRAME_COUNT }, (_, frame) => `loading-squares-${frame}.svg`)];
+// agent-factory.png stays for tabs restored with the icon saved before role icons existed.
+export const TAB_ICON_FILES = ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", ...Array.from({ length: FRAME_COUNT }, (_, frame) => `loading-squares-${frame}.svg`)];
+
+/** The idle tab icon names the chat's role: an ensemble for the Conductor, a soloist for a performer. */
+export function idleTabIcon(chatRole: "main" | "work" | "verification" | undefined, reported?: "conductor" | "performer"): string {
+  return (reported ?? ((chatRole ?? "main") === "main" ? "conductor" : "performer")) === "conductor" ? "tab-conductor.svg" : "tab-soloist.svg";
+}
 
 /**
  * VS Code restores background webview tabs with the icon URI saved at shutdown and revives

@@ -7,6 +7,8 @@ globalThis.AgentFactoryChat.attachments = function (host) {
   } = host;
   // Keep cancellation through the Host acknowledgement, including remote/WSL latency.
   const imageUploads = new Map();
+  const uriDrops = new Map();
+  const chips = new Map();
   function finishImageUpload(id) { imageUploads.delete(id); }
 
   function bindAttachmentConversion(element, attachment) {
@@ -58,10 +60,19 @@ globalThis.AgentFactoryChat.attachments = function (host) {
   }
 
   function renderAttachments() {
-    attachmentList.replaceChildren();
-    for (const attachment of state.attachments) {
+    const retained = new Set(state.attachments.map(item => item.id));
+    for (const [id, entry] of chips) if (!retained.has(id)) { entry.chip.remove(); chips.delete(id); }
+    for (const [index, attachment] of state.attachments.entries()) {
+      const signature = JSON.stringify([attachment, t("attachment.remove", attachment.name), t("attachment.open", attachment.name)]);
+      const previous = chips.get(attachment.id);
+      if (previous?.signature === signature) {
+        if (attachmentList.children[index] !== previous.chip) attachmentList.insertBefore(previous.chip, attachmentList.children[index] || null);
+        continue;
+      }
+      const restoreFocus = previous?.chip.contains(document.activeElement);
       const chip = document.createElement("div");
       chip.className = "attachment-chip" + (attachment.kind === "image" ? " attachment-image" : "");
+      chip.setAttribute("aria-busy", String(Boolean(attachment.pending)));
       chip.title = attachment.uri || attachment.name;
       bindAttachmentConversion(chip, attachment);
       const name = document.createElement("span");
@@ -99,6 +110,8 @@ globalThis.AgentFactoryChat.attachments = function (host) {
       remove.addEventListener("click", function () {
         const upload = imageUploads.get(attachment.id);
         if (upload) upload.cancelled = true;
+        const drop = uriDrops.get(attachment.id);
+        if (drop) drop.cancelled = true;
         if (attachment.previewUri?.startsWith("blob:")) {
           URL.revokeObjectURL(attachment.previewUri);
         }
@@ -111,7 +124,10 @@ globalThis.AgentFactoryChat.attachments = function (host) {
         persist();
       });
       chip.append(name, remove);
-      attachmentList.append(chip);
+      previous?.chip.remove();
+      chips.set(attachment.id, { chip, signature });
+      attachmentList.insertBefore(chip, attachmentList.children[index] || null);
+      if (restoreFocus) remove.focus();
     }
   }
 
@@ -151,6 +167,7 @@ globalThis.AgentFactoryChat.attachments = function (host) {
     if (gallery.childElementCount) container.append(gallery);
   }
   function addAttachments(attachments) {
+    const byId = new Map(state.attachments.map((item, index) => [item.id, index]));
     const existing = new Set(state.attachments.map(function (item) {
       return item.uri || item.id;
     }));
@@ -164,13 +181,14 @@ globalThis.AgentFactoryChat.attachments = function (host) {
         }
       }
       const key = attachment.uri || attachment.id;
-      const sameId = state.attachments.findIndex(function (item) { return item.id === attachment.id; });
+      const sameId = byId.get(attachment.id) ?? -1;
       if (sameId >= 0) {
         const previous = state.attachments[sameId];
         if (previous.previewUri?.startsWith("blob:") && previous.previewUri !== attachment.previewUri) URL.revokeObjectURL(previous.previewUri);
         state.attachments[sameId] = attachment;
         existing.add(key);
-      } else if (!existing.has(key) && state.attachments.length < 100) {
+      } else if (!existing.has(key)) {
+        byId.set(attachment.id, state.attachments.length);
         state.attachments.push(attachment);
         existing.add(key);
       } else if (attachment.previewUri?.startsWith("blob:")) {
@@ -181,6 +199,18 @@ globalThis.AgentFactoryChat.attachments = function (host) {
     updateSendButton();
     persist();
   }
+  function completeUriDrop(requestId, attachments) {
+    if (!requestId) { addAttachments(attachments); return; }
+    const drop = uriDrops.get(requestId);
+    if (!drop) return; // Duplicate or stale acknowledgements cannot stage a second batch.
+    uriDrops.delete(requestId);
+    const cancelled = drop.cancelled || !state.attachments.some(item => item.id === requestId);
+    state.attachments = state.attachments.filter(item => item.id !== requestId);
+    if (cancelled) {
+      for (const attachment of attachments) vscode.postMessage({ type: "attachment.remove", id: attachment.id });
+      renderAttachments(); updateSendButton(); persist();
+    } else addAttachments(attachments);
+  }
   async function addDroppedData(dataTransfer) {
     if (!dataTransfer) {
       return;
@@ -190,7 +220,10 @@ globalThis.AgentFactoryChat.attachments = function (host) {
     // URI drops (including VS Code Explorer and Finder) must be opened by the Extension Host.
     // A Webview-only reference cannot stage image bytes or provide a usable local runtime path.
     if (uris.length) {
-      vscode.postMessage({ type: "attachments.addUris", uris });
+      const requestId = createId();
+      uriDrops.set(requestId, { cancelled: false });
+      addAttachments([{ id: requestId, name: uris.map(uri => uri.split("/").filter(Boolean).at(-1) || uri).join(", "), kind: "file", pending: true }]);
+      vscode.postMessage({ type: "attachments.addUris", requestId, uris });
       return;
     }
     await addBrowserFiles(files);
@@ -259,7 +292,8 @@ globalThis.AgentFactoryChat.attachments = function (host) {
       String(file.name || "").split(".").pop().toLowerCase()];
   }
 
-  function clipboardImages(transfer) {
+  /** Every clipboard file once, merging items and files as a multiset; `image` marks raster candidates. */
+  function clipboardFiles(transfer) {
     const entries = [];
     const seen = new Map();
     const key = file => JSON.stringify([file.name, file.size, file.type]);
@@ -275,12 +309,15 @@ globalThis.AgentFactoryChat.attachments = function (host) {
       if (count) seen.set(key(file), count - 1);
       else entries.push({ file });
     }
-    return entries.filter(({ file, hint }) => {
+    return entries.map(({ file, hint }) => {
       const type = (hint || file.type || "").toLowerCase();
-      return type.startsWith("image/") || browserImageMediaType(file) ||
+      return { file, image: Boolean(type.startsWith("image/") || browserImageMediaType(file) ||
         ((!type || type === "application/octet-stream") &&
-          (!String(file.name || "").includes(".") || /\.(png|jpe?g|gif|webp|bmp|tiff?|avif)$/i.test(file.name)));
-    }).map(({ file }) => file);
+          (!String(file.name || "").includes(".") || /\.(png|jpe?g|gif|webp|bmp|tiff?|avif)$/i.test(file.name)))) };
+    });
+  }
+  function clipboardImages(transfer) {
+    return clipboardFiles(transfer).filter(entry => entry.image).map(entry => entry.file);
   }
 
   async function prepareBrowserImage(file) {
@@ -370,7 +407,7 @@ globalThis.AgentFactoryChat.attachments = function (host) {
   }
 
   return {
-    addBrowserFiles, browserImageMediaType, clipboardImages, addBrowserImages, finishImageUpload, hasAttachmentData, addDroppedData,
-    encodeAttachmentImage, addAttachments, renderAttachments, renderHistoryAttachments
+    addBrowserFiles, browserImageMediaType, clipboardFiles, clipboardImages, addBrowserImages, finishImageUpload, hasAttachmentData, addDroppedData,
+    completeUriDrop, droppedResourceUris, prepareBrowserImage, readDataUrl, encodeAttachmentImage, addAttachments, renderAttachments, renderHistoryAttachments
   };
 };

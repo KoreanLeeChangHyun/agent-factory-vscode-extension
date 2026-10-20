@@ -8,6 +8,24 @@ import test from "node:test";
 const environmentModule = await importTypeScript('src/infrastructure/agent-factory/providers/process-environment.ts');
 const { defaultPythonCommand, codexExecutable, configureCodexCli, resolveCodexCli, runtimeEnvironment, resolveClaudeCli, claudeExecutable, configureClaudeCli } = environmentModule;
 
+test("selected software directories reach child processes and automatic mode removes the overrides", () => {
+  const { configureFactorySoftware, runtimePythonCommand } = environmentModule;
+  try {
+    configureCodexCli({ executable: "/provider/codex", binDirectory: "/provider" });
+    configureFactorySoftware({ python: "/venv/bin/python", git: "/git/bin/git", node: "/node/bin/node", npm: "/node/bin/npm" });
+    assert.equal(runtimePythonCommand("/old/python"), "/venv/bin/python");
+    assert.equal(runtimeEnvironment({ PATH: "/usr/bin:/node/bin" }, "linux").PATH, "/node/bin:/git/bin:/venv/bin:/provider:/usr/bin");
+    configureCodexCli(undefined);
+    configureFactorySoftware({ node: "C:\\Node JS\\node.exe", npm: "C:\\Node JS\\npm.cmd", git: "D:\\Git\\git.exe" });
+    assert.equal(runtimeEnvironment({ Path: "c:\\node js;C:\\Windows" }, "win32").Path, "C:\\Node JS;D:\\Git;C:\\Windows");
+    configureFactorySoftware({});
+    assert.equal(runtimePythonCommand("/explicit/python"), "/explicit/python");
+    configureFactorySoftware({ python: "" });
+    assert.equal(runtimePythonCommand("/old/python"), defaultPythonCommand());
+    assert.deepEqual(runtimeEnvironment({ PATH: "/usr/bin" }, "linux"), { PATH: "/usr/bin" });
+  } finally { configureFactorySoftware({}); configureCodexCli(undefined); }
+});
+
 async function executable(path) {
   await writeFile(path, "#!/bin/sh\nexit 0\n");
   await chmod(path, 0o755);
