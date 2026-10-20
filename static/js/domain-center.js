@@ -3,11 +3,11 @@
   // Model-bearing performer lines grouped by domain above complete session history. Line/session
   // selections filter the detail; domain activation restores all sessions. Only capacity settings
   // are edited here; execution records and provider identities remain immutable.
-  globalThis.AgentFactoryDomainCenter = function ({ container, vscode, language, openWorker, detailWidth, saveDetailWidth, hiddenToggle }) {
+  globalThis.AgentFactoryDomainCenter = function ({ container, vscode, language, detailWidth, saveDetailWidth, hiddenToggle }) {
     const ko = language.startsWith("ko");
     const label = (k, e) => ko ? k : e;
     let team, registry, entries = [], loaded = false, error = "", selectedId, view = "list", pendingTask, selectedExecution;
-    let returnToPreview = false, modelAliases = {}, filter = { query: "", statuses: [] };
+    let modelAliases = {}, filter = { query: "", statuses: [] };
     // Parts still being read for the first view: the domain names arrive first; tasks and performer
     // records fill in later. Counts and lines stay skeletons until then instead of showing zero.
     let pending = new Set();
@@ -301,7 +301,7 @@
       row.setAttribute("role", "group"); row.setAttribute("aria-label", domain.name);
       row.setAttribute("aria-current", String(view === "detail" && domain.id === selectedId));
       const showDetail = worker => {
-        returnToPreview = true; selectedWorkers.set(domain.id, worker.agentId); historyFilters.set(domain.id, { agentId: worker.agentId });
+        selectedWorkers.set(domain.id, worker.agentId); historyFilters.set(domain.id, { agentId: worker.agentId });
         selectedId = domain.id; view = "detail"; render();
         if (historyNode) historyNode.scrollTop = 0;
         container.querySelector(".domain-detail h3")?.focus({ preventScroll: true });
@@ -404,11 +404,6 @@
         event.preventDefault(); lineButtons[Math.max(0, Math.min(lineButtons.length - 1, next))]?.focus();
       });
       rowButtons.set(domain.id, firstLine || toggle); item.append(row); return item;
-    }
-    function workerSummary(worker) {
-      // Generated performer IDs are not shown; the profile, provider and model describe a performer to a reader.
-      return [worker.workProfile && (profiles[worker.workProfile] || worker.workProfile), [worker.provider, worker.model].filter(Boolean).join(" · "),
-        worker.availability && worker.availability !== "idle" ? holds[worker.availability] || worker.availability : null, `${label("실행", "runs")} ${worker.runCount || 0}`].filter(Boolean).join(" · ");
     }
     /** Closing the detail restores focus without moving the list scroll. */
     function closeDetail(domainId) {

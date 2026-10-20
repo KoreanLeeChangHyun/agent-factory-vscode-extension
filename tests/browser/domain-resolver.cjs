@@ -681,7 +681,6 @@ async function checkDomainSessionHistory(page) {
   assert.equal(await detail.locator('.domain-execution-history[data-agent-id="docs-two"] .domain-timeline-item').count(), 1, 'history is scoped by performer');
   assert.equal(await detail.locator('.domain-execution-history').count(), 1);
   await row.locator('.domain-task-preview[data-agent-id="docs-now"]').click();
-  const first = detail;
   // Message 6a76ac92: one performer is one model session, so its executions form one list without session headings.
   assert.equal(await detail.locator('.domain-execution-history').count(), 1, 'one history list for the performer');
   assert.equal(await detail.locator('.domain-detail-body > details').count(), 0, 'no session headings remain');
