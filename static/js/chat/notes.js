@@ -814,7 +814,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
   function openStoredNote(scope, id) {
     pendingStoredNote = undefined;
     if (noteDraft?.scope === scope && noteDraft?.id === id) {
-      notesBody.focus(); vscode.postMessage({ type: "control.home.visit", scope, id }); return true;
+      notesBody.focus(); return true;
     }
     if (folderOperation || folderEdit || noteMoving || noteSending || noteDirty || attachmentBusy()) {
       notesStatus.textContent = t("notes.draft.busy"); return false;
@@ -831,7 +831,6 @@ globalThis.AgentFactoryChat.notes = function (host) {
     noteDraft = { ...note, scope }; selectedNoteFolder = note.folder || "";
     noteDirty = false; noteFailed = false;
     renderNoteEditor(); renderNoteFolders(); persist(); notesBody.focus();
-    vscode.postMessage({ type: "control.home.visit", scope, id });
     return true;
   }
   function acceptDraft(draft) {

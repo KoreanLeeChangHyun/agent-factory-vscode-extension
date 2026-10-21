@@ -160,7 +160,7 @@
       globalThis.AgentFactoryLoading.refreshing(view, false);
       readRequest = ++sequence; readStarted = readPending = true; reread = false; save(); renderList();
       view.replaceChildren(globalThis.AgentFactoryLoading.indicator(t("docs.reading"), "docs-status"));
-      vscode.postMessage({ type: "docs.read.request", requestId: readRequest, source: target.source, path: target.path, language, recordRecent: true });
+      vscode.postMessage({ type: "docs.read.request", requestId: readRequest, source: target.source, path: target.path, language });
     }
     search.addEventListener("input", () => { query = search.value; save(); renderList(); });
     function close() {

@@ -833,7 +833,8 @@ export class ChatPanelManager implements vscode.Disposable {
         target.panel.reveal(undefined, false);
         await this.post(target.panel, { type: "settings.open", section });
       } else await vscode.commands.executeCommand("workbench.action.openSettings", "@ext:agent-factory.agent-factory-main-chat");
-    });
+    }, root => [...this.panels.values()].filter(panel => !panel.disposed && panel.state.projectRoot === root && panel.state.role !== "work")
+      .map(panel => ({ chatId: panel.state.panelId, agentId: panel.state.agentId, running: Boolean(panel.controller?.running) })));
     // Saved flows keep the name a chat had when they were recorded; show each open chat's current name.
     for (const managed of this.panels.values()) if (!managed.disposed) this.renameFlowChat(managed.state);
     return this.controlCenters;

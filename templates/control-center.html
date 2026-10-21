@@ -69,8 +69,6 @@
             <button id="control-home-refresh" class="maestro-icon-button" type="button" aria-label="Refresh" title="Refresh" data-i18n-aria-label="maestro.refresh" data-i18n-title="maestro.refresh"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" /></svg></button>
             </div>
           </header>
-          <div class="control-home-search"><label for="control-home-query" data-i18n="control.home.search">Find documents and notes</label><input id="control-home-query" class="maestro-input" type="search" autocomplete="off" placeholder="Search titles or paths" data-i18n-placeholder="control.home.searchPlaceholder" aria-controls="control-home-matches" /></div>
-          <section id="control-home-search-results" class="control-home-section" aria-labelledby="control-home-matches-title" hidden><h2 id="control-home-matches-title"><span data-i18n="control.home.matches">Search results</span><span class="control-home-count" aria-live="polite"></span></h2><div id="control-home-matches" class="control-home-list"></div></section>
           <nav class="control-home-shortcuts" aria-label="Open a screen" data-i18n-aria-label="control.home.shortcuts">
             <section class="control-home-group" aria-labelledby="control-home-work">
               <h2 id="control-home-work" data-i18n="control.home.work">Work</h2>
@@ -89,13 +87,14 @@
             </section>
           </nav>
           <p id="control-home-status" class="control-home-status" role="status" aria-live="polite"></p>
-          <div class="control-home-library">
-            <section id="control-home-pinned" class="control-home-section" aria-labelledby="control-home-pinned-title">
-              <div class="control-home-section-heading"><h2 id="control-home-pinned-title"><span data-i18n="control.home.pinned">Pinned shortcuts</span><span class="control-home-count"></span></h2><button id="control-home-add-folder" class="maestro-icon-button" type="button" aria-label="Pin a project folder" title="Pin a project folder" data-i18n-aria-label="control.home.addFolder" data-i18n-title="control.home.addFolder"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button></div>
-              <div id="control-home-pinned-list" class="control-home-list"></div>
-            </section>
-            <section id="control-home-recent" class="control-home-section" aria-labelledby="control-home-recent-title"><h2 id="control-home-recent-title"><span data-i18n="control.home.recent">Recently opened</span><span class="control-home-count"></span></h2><div id="control-home-recent-list" class="control-home-list"></div></section>
-          </div>
+          <section id="control-home-summary" class="control-home-summary" aria-labelledby="control-home-summary-title">
+            <h2 id="control-home-summary-title" data-i18n="control.home.summary">Current overview</h2>
+            <div class="control-home-summary-values">
+              <button type="button" class="control-home-metric" data-home-summary="running" data-control-open="flow"><span data-i18n="control.home.running">Running</span><strong>—</strong></button>
+              <button type="button" class="control-home-metric" data-home-summary="waiting" data-control-open="flow"><span data-i18n="control.home.waiting">Awaiting response</span><strong>—</strong></button>
+              <button type="button" class="control-home-metric" data-home-summary="failed" data-control-open="logs"><span data-i18n="control.home.failed">Errors</span><strong>—</strong></button>
+            </div>
+          </section>
         </div>
       </section>
         <section id="notes-panel" class="notes-panel" aria-label="Notes" data-i18n-aria-label="notes.title" hidden>

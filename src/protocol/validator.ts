@@ -115,7 +115,7 @@ const clientMessageTypes = new Set([
   "control.center.open",
   "control.logs.open",
   "control.view.open",
-  "control.home.request", "control.home.open", "control.home.pin", "control.home.folder", "control.home.settings", "control.home.visit",
+  "control.home.request", "control.home.settings",
   "control.tabs.order",
   "control.flow.collapsed",
   "docs.tree.state",
@@ -556,11 +556,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "worker.chat.open":
       return isRuntimeId(value.agentId) && isRuntimeId(value.runId) ? { type: value.type, agentId: value.agentId as string, runId: value.runId as string } : undefined;
     case "control.home.request":
-    case "control.home.open":
-    case "control.home.pin":
-    case "control.home.folder":
     case "control.home.settings":
-    case "control.home.visit":
       return parseControlHomeMessage(value);
     case "control.view.open":
       return ["home", "performers", "dashboard", "flow", "logs", "docs", "notes"].includes(value.view as string) ? { type: value.type, view: value.view as "home" | "performers" | "dashboard" | "flow" | "logs" | "docs" | "notes" } : undefined;
@@ -597,8 +593,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (value.type === "docs.open") return { type: value.type, source, path };
       if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0) return undefined;
       if (value.language !== undefined && value.language !== "ko" && value.language !== "en") return undefined;
-      if (value.recordRecent !== undefined && typeof value.recordRecent !== "boolean") return undefined;
-      return { type: value.type, requestId: Number(value.requestId), source, path, ...(value.language ? { language: value.language } : {}), ...(value.type === "docs.read.request" && value.recordRecent === true ? { recordRecent: true } : {}) };
+      return { type: value.type, requestId: Number(value.requestId), source, path, ...(value.language ? { language: value.language } : {}) };
     }
     case "usage.account.request":
       if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || (value.force !== undefined && typeof value.force !== "boolean")) return undefined;

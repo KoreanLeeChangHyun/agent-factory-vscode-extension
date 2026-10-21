@@ -12,7 +12,7 @@ const titles = { home: "control.home", performers: "domainCenter.tab", dashboard
 const type = "agentFactory.controlCenter";
 const root = "/projects/A";
 
-function fixture({ folders = [root], close, render = async () => "<html></html>", readTasks = async () => [], readDomains = async () => undefined, documents, notes, store, openSettings } = {}) {
+function fixture({ folders = [root], close, render = async () => "<html></html>", readTasks = async () => [], readDomains = async () => undefined, documents, notes, store, openSettings, team, homeChats = () => [] } = {}) {
   const created = [], closed = [], groups = [], timers = [], actions = [];
   const group = column => {
     let found = groups.find(value => value.viewColumn === column);
@@ -80,7 +80,7 @@ function fixture({ folders = [root], close, render = async () => "<html></html>"
     clearInterval(timer) { timer.cleared = true; },
     require: name => name === "vscode" ? vscode : require(name)
   });
-  const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], render }, readTasks, async (...args) => { actions.push(args); }, readDomains, undefined, undefined, store, undefined, undefined, notes, undefined, documents, undefined, openSettings);
+  const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], render }, readTasks, async (...args) => { actions.push(args); }, readDomains, undefined, undefined, store, team, undefined, notes, undefined, documents, undefined, openSettings, homeChats);
   return { windows, panel, created, closed, groups, timers, actions, tabs: () => groups.flatMap(value => value.tabs) };
 }
 
@@ -306,48 +306,40 @@ test("restoration promotes a legacy open Notes popup to the independent Notes ed
   assert.equal(restore({ controlView: "notes" }), "notes");
 });
 
-test("home loads resource metadata without reading or polling tasks, and navigation selects exact independent editors", async t => {
-  let reads = 0, fail = false;
-  const state = {};
-  const store = { get: key => state[key], update: async (key, value) => { state[key] = value; } };
-  const note = { id: "note-a", title: "A note", body: "private body", revision: 1, updatedAt: new Date().toISOString() };
-  const documents = { library: { list: async () => { if (fail) throw new Error("Unavailable"); return [{ entries: [{ source: "project", path: "docs/design.md", title: "Design", files: ["docs/ref.md"] }] }]; },
-    resolve: async (_root, _source, path) => "/projects/A/" + path, watched: async () => [], read: async () => ({ text: "# Design" }) } };
-  const settings = [];
-  const f = fixture({ readTasks: async () => { reads++; return []; }, documents, notes: { store: { list: async scope => scope === "workspace" ? [note] : [] } }, store,
-    openSettings: async (...args) => { settings.push(args); } });
+test("home shows current sessions only, refreshes while visible, and recovers from unavailable data", async t => {
+  let fail = false, status = "failed", reads = 0, domains = 0, catalog = 0;
+  const chats = [{ chatId: "open-chat", agentId: "main-open", running: true }];
+  const settings = [], roots = [];
+  const team = { roster: async root => { roots.push(root); if (fail) throw new Error("Unavailable"); return { status: "ok", workers: [] }; }, runStatus: async () => status };
+  const f = fixture({ readTasks: async () => { reads++; return []; }, readDomains: async () => { domains++; }, team, homeChats: () => chats,
+    documents: { library: { list: async () => { catalog++; return []; }, watched: async () => [] } }, openSettings: async (...args) => { settings.push(args); } });
   t.after(() => f.windows.dispose());
   const flush = () => new Promise(resolve => setImmediate(resolve));
   await f.windows.open(root, undefined, "home");
   const home = f.created[0]; home.send({ type: "client.ready" }); await flush();
   const snapshot = () => home.messages.findLast(message => message.type === "control.home.state");
-  assert.equal(snapshot().resources.length, 3);
-  assert.equal(JSON.stringify(snapshot()).includes("private body"), false);
-  assert.equal(snapshot().recent.length, 0, "modification times never masquerade as visits");
-  assert.equal(reads, 0); assert.equal(f.timers.length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(snapshot().summary)), { running: 1, waiting: 0, failed: 0 });
   assert.equal(home.messages.some(message => ["project.tasks", "requests.state"].includes(message.type)), false);
-  await assert.rejects(f.windows.folderPath(process.cwd(), ".."), /folder inside|프로젝트 안/);
-  assert.equal(await f.windows.folderPath(process.cwd(), "templates"), process.cwd() + "/templates");
-  const docKey = JSON.stringify(["document", "project", "docs/design.md"]);
-  home.send({ type: "control.home.pin", key: docKey, pinned: true }); await flush();
-  assert.equal(snapshot().pinned[0].title, "Design");
-  home.send({ type: "control.home.open", key: docKey }); await flush();
-  const docs = f.created[1]; docs.send({ type: "client.ready" }); await flush();
-  assert.equal(docs.messages.find(message => message.type === "control.docs.open").path, "docs/design.md");
-  assert.equal(snapshot().recent.length, 0, "navigation alone is not an opened document");
-  docs.send({ type: "docs.read.request", requestId: 1, source: "project", path: "docs/design.md", recordRecent: true }); await flush();
-  assert.equal(snapshot().recent[0].path, "docs/design.md");
-  home.send({ type: "control.home.open", key: JSON.stringify(["note", "workspace", "note-a"]) }); await flush();
-  const notes = f.created[2]; notes.send({ type: "client.ready" }); await flush();
-  assert.equal(notes.messages.find(message => message.type === "control.notes.select").id, "note-a");
-  notes.send({ type: "control.home.visit", scope: "workspace", id: "note-a" }); await flush();
-  assert.equal(snapshot().recent[0].id, "note-a");
+  assert.equal(domains, 0); assert.equal(catalog, 0); assert.ok(reads > 0); assert.deepEqual(roots, [root]);
+  f.windows.recordFlow(root, "open-chat", "Open", { output: { id: "old", producer: "host", revision: 1, runs: [{ agentId: "main-open", runId: "old-run", status: "needs-human-decision", final: true }] } });
+  f.windows.recordFlow(root, "closed-chat", "Closed", { output: { id: "closed", producer: "host", revision: 1, runs: [{ agentId: "main-closed", runId: "closed-run", status: "failed", final: true }] } });
+  chats[0].running = false;
+  home.send({ type: "control.home.request" }); await flush();
+  assert.equal(snapshot().summary.failed, 1, "current runtime status replaces the earlier observation; closed chats do not contribute");
+  status = "needs-human-decision";
+  f.timers[0].callback(); await flush();
+  assert.equal(snapshot().summary.waiting, 1); assert.equal(snapshot().summary.failed, 0);
+  status = "completed"; f.timers[0].callback(); await flush();
+  assert.equal(snapshot().summary.waiting, 0, "a delivered result is not a current response wait");
+  const prior = home.messages.filter(message => message.type === "control.home.state").length;
+  f.timers[0].callback(); await flush();
+  assert.equal(home.messages.filter(message => message.type === "control.home.state").length, prior, "unchanged polls retain the existing DOM");
+  fail = true; f.timers[0].callback(); await flush();
+  assert.match(snapshot().error, /Unavailable/); assert.equal(snapshot().summary, undefined);
+  fail = false; f.timers[0].callback(); await flush();
+  assert.equal(snapshot().error, undefined, "an unchanged valid snapshot is republished after a failure");
   home.send({ type: "control.home.settings", section: "providers" }); await flush();
   assert.deepEqual(settings, [[root, "providers"]]);
-  home.send({ type: "control.home.open", key: "unrecorded" }); await flush();
-  assert.equal(f.created.length, 3); assert.ok(home.messages.some(message => message.type === "host.notice"));
-  fail = true; home.send({ type: "control.home.request" }); await flush();
-  assert.match(snapshot().error, /Unavailable/); assert.equal(snapshot().pinned.length, 1);
-  fail = false; home.send({ type: "control.home.request" }); await flush();
-  assert.equal(snapshot().error, undefined); assert.equal(reads, 1, "only the existing document editor refresh read tasks");
+  const before = reads; home.visible = false; f.timers[0].callback(); await flush();
+  assert.equal(f.timers[0].cleared, true); assert.equal(reads, before);
 });

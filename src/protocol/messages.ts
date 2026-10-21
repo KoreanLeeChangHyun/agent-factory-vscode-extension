@@ -284,7 +284,7 @@ export type ClientMessage =
   | { readonly type: "control.flow.collapsed"; readonly ids: readonly string[] }
   | { readonly type: "docs.tree.state"; readonly expanded: readonly string[]; readonly collapsed: readonly string[]; readonly scope: "global" | "project" }
   | { readonly type: "docs.list.request"; readonly requestId: number; readonly language?: "ko" | "en" }
-  | { readonly type: "docs.read.request" | "docs.diagram.request"; readonly recordRecent?: boolean; readonly requestId: number; readonly language?: "ko" | "en"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
+  | { readonly type: "docs.read.request" | "docs.diagram.request"; readonly requestId: number; readonly language?: "ko" | "en"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
   | { readonly type: "docs.open"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
   | { readonly type: "usage.request"; readonly requestId: number }
   | { readonly type: "usage.account.request"; readonly requestId: number; readonly force?: boolean }
@@ -498,8 +498,7 @@ export interface ProviderAccountUsage {
 }
 
 export type HostMessage =
-  | { readonly type: "control.home.state"; readonly resources: readonly import("./control-home").HomeResource[]; readonly pinned: readonly import("./control-home").HomeResource[]; readonly recent: readonly import("./control-home").HomeResource[]; readonly error?: string }
-  | { readonly type: "control.home.changed" }
+  | { readonly type: "control.home.state"; readonly summary?: import("./control-home").HomeSummary; readonly error?: string }
   | { readonly type: "control.docs.open"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
   | { readonly type: "control.notes.select"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string }
   | { readonly type: "settings.open"; readonly section: "general" | "providers" }
