@@ -2837,7 +2837,9 @@
 
   function renderRunStatus() {
     // The conversation surface belongs to Router and Output. Managed sessions have their own control-center views.
-    if (chatPipelineStatus.render(state.role === "main" && enterAction() === "orchestrate")) {
+    const orchestrating = state.role === "main" && enterAction() === "orchestrate";
+    document.getElementById("agent-progress").dataset.glyph = orchestrating ? "conductor" : "single";
+    if (chatPipelineStatus.render(orchestrating)) {
       document.querySelector(".composer").classList.remove("is-progressing");
       stopElapsedTimer();
       return;
@@ -2855,10 +2857,9 @@
       (!phase || ["awaiting", "waiting", "streaming", "response"].includes(phase)) && !state.pendingDecisionRunId && !state.cancellationRequested;
     document.querySelector(".composer").classList.toggle("is-progressing", progressing);
     document.getElementById("agent-progress").classList.toggle("is-progressing", progressing);
-    // The status glyph shows the observed state only: packets reach their targets once the run is observed running;
-    // a run not yet observed, or messages still being sent or waiting, only gather at the hub.
+    // Single execution spins only after the run is observed running; waiting breathes in place.
     document.getElementById("agent-progress").dataset.flow = state.pendingDecisionRunId || phase === "decision" ? "decision"
-      : progressing ? "dispatch"
+      : progressing ? "single"
         : (state.running && !state.cancellationRequested) || ["sending", "queued", "checking", "awaiting", "waiting"].includes(phase) ? "hold"
           : "settled";
     if (!state.running || phase === "checking") {

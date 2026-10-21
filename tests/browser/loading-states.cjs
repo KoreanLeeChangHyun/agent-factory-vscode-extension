@@ -2,7 +2,7 @@
 // skeleton first paint, partial content, release after completion, kept content while refreshing,
 // partial failure, reduced motion and hidden-view pausing, in dark/light themes and a narrow panel.
 //
-//   node tests/browser/loading-states.cjs [--evidence <dir>] [--payload <dir>] [--replay before|after] [--status-flow before|after]
+//   node tests/browser/loading-states.cjs [--evidence <dir>] [--payload <dir>] [--replay before|after] [--status-flow before|after] [--status-modes]
 //
 // --payload replays project.tasks(.preview).json captured from the real host refresh; --replay posts them at the
 // measured host times (before: one full post at 12265 ms; after: preview at 2353 ms, full at 5865 ms; medians of
@@ -193,7 +193,7 @@ async function chat(browser, theme, width, results) {
   await page.close();
 }
 
-// The chat status line while a run is dispatched and later messages wait: hold (not yet assigned) → dispatch
+// The single chat status line and waiting messages: hold (not yet observed running) → single
 // (observed running) → behind (previous message processing, N queued) → settled. Elapsed time and count stay real.
 async function statusFlow(browser, theme, width, results, { verify = true, tag = 'after' } = {}) {
   const { page, errors } = await open(browser, '/', theme, width);
@@ -235,7 +235,7 @@ async function statusFlow(browser, theme, width, results, { verify = true, tag =
   states.behind = await line();
   states.geometry = await page.evaluate(() => {
     const box = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { left: r.left, right: r.right, mid: (r.top + r.bottom) / 2 }; };
-    const hub = document.querySelector('#agent-progress .run-flow-hub').getBoundingClientRect();
+    const hub = document.querySelector('#agent-progress .run-single-ring').getBoundingClientRect();
     return { composer: box('.composer'), glyph: box('#agent-progress .run-status-pulse'), hubLeft: hub.left, label: box('#run-status-label'), count: box('#pending-queue-label'), queueGlyph: box('#pending-queue-toggle .queue-flow') };
   });
   await frames('3-behind');
@@ -253,24 +253,29 @@ async function statusFlow(browser, theme, width, results, { verify = true, tag =
   if (verify) {
     const context = JSON.stringify(states);
     assert.equal(states.hold.flow, 'hold', 'before the run is observed running nothing is shown as assigned ' + context);
-    assert.ok(states.hold.glyphAnimations.includes('af-flow-hold') && !states.hold.glyphAnimations.some(name => name.startsWith('af-flow-dispatch')), context);
-    assert.equal(states.dispatch.flow, 'dispatch', context);
-    assert.ok(states.dispatch.glyphAnimations.filter(name => name.startsWith('af-flow-dispatch')).length >= 3, 'packets travel to several targets ' + context);
+    assert.ok(states.hold.glyphAnimations.includes('af-loading-breathe') && !states.hold.glyphAnimations.some(name => name.startsWith('af-flow-dispatch')), context);
+    assert.equal(states.dispatch.flow, 'single', context);
+    assert.ok(states.dispatch.glyphAnimations.includes('af-single-orbit'), 'single execution has one rotating arc ' + context);
+    assert.ok(!states.dispatch.glyphAnimations.some(name => name.startsWith('af-flow-')), 'single execution never animates conductor lanes ' + context);
     assert.equal(states.behind.label, '앞 메시지 처리 중', context);
     const g = states.geometry;
     assert.ok(Math.abs(g.glyph.left - g.composer.left) <= 1 && Math.abs(g.hubLeft - g.composer.left) <= 1, 'the hub sits on the composer border like the old dot ' + context);
     assert.ok(Math.abs(g.glyph.mid - g.label.mid) <= 1.5, 'glyph and label share one line ' + context);
     assert.ok(Math.abs(g.queueGlyph.mid - g.count.mid) <= 1.5 && g.queueGlyph.right <= g.count.left, 'queue glyph precedes the count on its line ' + context);
     assert.equal(states.behind.queue, '대기 1건', 'the real queued count stays ' + context);
-    assert.equal(states.behind.flow, 'dispatch', context);
+    assert.equal(states.behind.flow, 'single', context);
     assert.equal(states.behind.queueFlow, 'waiting', context);
     assert.ok(states.behind.queueAnimations.includes('af-queue-wait'), 'the waiting messages animate as waiting, not dispatched ' + context);
+    const queue = page.locator('#pending-queue-toggle .queue-flow');
+    assert.ok(await queue.locator('i').evaluateAll(nodes => nodes.every(node => getComputedStyle(node).borderRadius === '50%')), 'queue dots stay round');
     assert.match(states.behind.elapsed, /^\d+초$/, context);
     assert.ok(parseInt(states.behindLater.elapsed, 10) > parseInt(states.behind.elapsed, 10), 'elapsed time keeps counting ' + context);
-    assert.notEqual(states.ended.flow, 'dispatch', 'an ended run stops dispatching ' + context);
+    assert.notEqual(states.ended.flow, 'single', 'an ended run stops orbiting ' + context);
+    assert.ok(!states.ended.glyphAnimations.includes('af-single-orbit'), context);
     assert.equal(states.ended.glyphAnimations.filter(name => name.startsWith('af-flow-dispatch')).length, 0, context);
     assert.deepEqual(states.reduced.glyphAnimations, [], 'reduced motion keeps a still glyph ' + context);
-    assert.equal(states.reduced.flow, 'dispatch', 'reduced motion keeps the state ' + context);
+    assert.deepEqual(states.reduced.queueAnimations, [], 'reduced motion keeps the queue still ' + context);
+    assert.equal(states.reduced.flow, 'single', 'reduced motion keeps the state ' + context);
     if (evidence && width === 795 && theme === 'dark') {
       const crypto = require('node:crypto');
       const hashes = new Set([...Array(10).keys()].map(frame => crypto.createHash('md5').update(fs.readFileSync(path.join(evidence, `status-${tag}-${theme}-${width}-3-behind-${String(frame).padStart(2, '0')}.png`))).digest('hex')));
@@ -280,6 +285,110 @@ async function statusFlow(browser, theme, width, results, { verify = true, tag =
   assert.deepEqual(errors, []);
   results.push({ screen: 'chat status line', theme, width, states });
   await page.close();
+}
+
+async function statusModes(browser, theme, width, results) {
+  for (const mode of ['direct', 'orchestrate']) {
+    const { page, errors } = await open(browser, '/', theme, width);
+    const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const capability = { model: true, taskModes: ['direct', 'orchestrate'] };
+    await post({ type: 'host.initialize', panelId: 'status-modes', role: 'main', runtimeAvailable: true, botsEnabled: false,
+      botsAvailable: false, capabilities: { submit: capability, send: capability } });
+    if (mode === 'direct') await page.locator('#orchestrate-mode-button').click();
+    await page.locator('#prompt').fill('애니메이션 확인');
+    await page.locator('#send-button').click();
+    const send = await page.evaluate(() => window.sentMessages.filter(item => item.type === 'chat.send').at(-1));
+    assert.equal(send.execution.taskMode, mode);
+    await post({ type: 'run.state', running: true });
+    await post({ ...send, type: 'chat.started' });
+    await post({ type: 'run.observed', status: 'running' });
+    if (mode === 'orchestrate') await post({ type: 'chat.route', route: {
+      messageId: send.id, producer: 'status-probe', revision: 1, status: 'running', observedAt: new Date().toISOString()
+    } });
+    const progress = page.locator('#agent-progress');
+    const single = progress.locator('.run-single-glyph');
+    const conductor = progress.locator('.run-flow-glyph');
+    assert.equal(await progress.isVisible(), true);
+    assert.equal(await single.isVisible(), mode === 'direct');
+    assert.equal(await conductor.isVisible(), mode === 'orchestrate');
+    if (mode === 'direct') {
+      const orbit = () => single.locator('.run-single-orbit').evaluate(node => getComputedStyle(node).transform);
+      const first = await orbit();
+      await page.waitForTimeout(250);
+      assert.notEqual(await orbit(), first, 'single arc moves over time');
+      assert.equal(await single.locator('.run-single-orbit').evaluate(node => getComputedStyle(node).strokeLinecap), 'round');
+      assert.equal(await progress.locator('.run-status-label').evaluate(node => getComputedStyle(node, '::after').content), 'none', 'the running glyph is the only animated cue beside the label');
+    } else {
+      const names = await conductor.evaluate(node => node.getAnimations({ subtree: true }).map(item => item.animationName));
+      assert.equal(names.filter(name => name.startsWith('af-flow-dispatch')).length, 3, 'conductor keeps three outgoing packets');
+    }
+    await page.locator('#prompt').fill('다음 메시지');
+    await page.locator('#send-button').click();
+    const queued = await page.evaluate(() => window.sentMessages.filter(item => item.type === 'chat.send').at(-1));
+    await post({ type: 'chat.pending', id: queued.id });
+    const queue = page.locator('#pending-queue-toggle .queue-flow');
+    const queueFrame = () => queue.locator('i').evaluateAll(nodes => nodes.map(node => {
+      const animation = node.getAnimations()[0];
+      return { opacity: getComputedStyle(node).opacity, start: animation.startTime, time: animation.currentTime };
+    }));
+    await queue.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.ready)));
+    const firstQueue = await queueFrame();
+    const labelBox = await page.locator('#pending-queue-label').boundingBox();
+    const composerBox = await page.locator('.composer').boundingBox();
+    await page.waitForTimeout(1150);
+    const nextQueue = await queueFrame();
+    assert.notDeepEqual(nextQueue.map(dot => dot.opacity), firstQueue.map(dot => dot.opacity), 'queue wave changes over time in both modes');
+    assert.ok([firstQueue, nextQueue].some(frame => new Set(frame.map(dot => dot.opacity)).size > 1), 'the dots have staggered phases');
+    for (let dot = 0; dot < 3; dot++) {
+      assert.equal(nextQueue[dot].start, firstQueue[dot].start, 'elapsed ticks do not restart the queue wave');
+      assert.ok(nextQueue[dot].time > firstQueue[dot].time, 'animation time advances');
+    }
+    assert.deepEqual(await page.locator('#pending-queue-label').boundingBox(), labelBox, 'queue count stays in place');
+    assert.deepEqual(await page.locator('.composer').boundingBox(), composerBox, 'animation never shifts composer geometry');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.ok(await queue.evaluate(node => node.getAnimations({ subtree: true }).every(item => item.playState === 'paused')), 'hidden queue pauses');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await queue.evaluate(node => node.getAnimations({ subtree: true }).length), 0, 'queue respects reduced motion');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    if (theme === 'dark' && width === 720) await shot(page, `status-${mode}-running-after-v1`, '.composer-topline');
+    if (mode === 'direct') {
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      assert.ok(await single.evaluate(node => node.getAnimations({ subtree: true }).every(item => item.playState === 'paused')), 'hidden single animation pauses');
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      assert.equal(await single.evaluate(node => node.getAnimations({ subtree: true }).length), 0, 'single respects reduced motion');
+      assert.equal(await single.isVisible(), true);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.emulateMedia({ forcedColors: 'active' });
+      assert.equal(await single.locator('.run-single-orbit').evaluate(node => getComputedStyle(node).stroke),
+        await single.evaluate(node => getComputedStyle(node).color), 'single uses system foreground in forced colors');
+      await page.emulateMedia({ forcedColors: 'none' });
+      await post({ type: 'decision.pending', runId: 'decision-run', canApprove: false });
+      assert.equal(await progress.locator('.run-status-label').textContent(), '사용자님 응답 대기');
+      assert.equal(await single.isVisible(), true);
+      assert.equal(await conductor.isVisible(), false, 'decision keeps the single glyph');
+      assert.equal(await single.locator('.run-single-core').isVisible(), true);
+      assert.equal(await single.locator('.run-single-ring').isVisible(), false);
+      assert.equal(await single.evaluate(node => node.getAnimations({ subtree: true }).length), 0, 'decision is still');
+      if (theme === 'dark' && width === 720) await shot(page, 'status-single-decision-after-v1', '.composer-topline');
+    }
+    assert.deepEqual(errors, []);
+    results.push({ screen: 'status mode distinction', theme, width, mode, passed: true });
+    await page.close();
+  }
 }
 
 async function lifecycle(browser, results) {
@@ -350,6 +459,11 @@ async function main() {
   const results = [];
   try {
     if (replay) { console.log(JSON.stringify(await timing(browser, payloads, replay))); return; }
+    if (process.argv.includes('--status-modes')) {
+      for (const [theme, width] of [['dark', 720], ['light', 720], ['dark', 320]]) await statusModes(browser, theme, width, results);
+      console.log(JSON.stringify({ passed: results.length, results }));
+      return;
+    }
     const statusOnly = option('--status-flow');
     if (statusOnly) {
       for (const [theme, width] of [['dark', 795], ['light', 795], ['dark', 320]]) await statusFlow(browser, theme, width, results, { verify: statusOnly !== 'before', tag: statusOnly });
@@ -362,6 +476,7 @@ async function main() {
     }
     await partialTeamFailure(browser, payloads, results);
     for (const [theme, width] of [['dark', 795], ['light', 795], ['dark', 320]]) await statusFlow(browser, theme, width, results);
+    for (const [theme, width] of [['dark', 720], ['light', 720], ['dark', 320]]) await statusModes(browser, theme, width, results);
     await lifecycle(browser, results);
     console.log(JSON.stringify({ passed: results.length, results, data: payloadDir ? 'captured host payload' : 'synthetic' }));
   } finally {

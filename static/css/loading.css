@@ -81,6 +81,22 @@ html[data-af-hidden="true"] [data-af-refresh-bar="true"] { animation-play-state:
 .agent-progress .run-status-pulse.run-flow { animation: none; }
 .run-flow-glyph { display: block; width: 20px; height: 12px; overflow: visible; }
 .run-flow-glyph * { transform-box: view-box; }
+/* Single execution has a rounded rotating arc, without the conductor's outgoing lanes or targets.
+   Both glyphs keep the same box so mode and status changes never move the label. */
+.run-single-glyph { display: none; width: 20px; height: 12px; overflow: visible; }
+.agent-progress[data-glyph="single"] .run-flow-glyph { display: none; }
+.agent-progress[data-glyph="single"] .run-single-glyph { display: block; }
+.run-single-ring { fill: none; stroke: currentColor; stroke-width: 1.5; opacity: .2; }
+.run-single-orbit { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: 10 24.56; }
+.run-single-core { fill: currentColor; }
+.run-single-ring, .run-single-orbit { display: none; }
+.run-single-orbit { transform-box: view-box; transform-origin: 6px 6px; }
+.agent-progress[data-flow="single"] .run-flow { color: var(--run-status-active-color); }
+.agent-progress[data-flow="single"] :is(.run-single-ring, .run-single-orbit) { display: block; }
+.agent-progress[data-flow="single"] .run-single-core { display: none; }
+@keyframes af-single-orbit { to { transform: rotate(360deg); } }
+.agent-progress[data-flow="single"] .run-single-orbit { animation: af-single-orbit calc(1.1s * var(--af-motion-scale, 1)) linear infinite; }
+.agent-progress[data-flow="hold"] .run-single-core { animation: af-loading-breathe calc(1.6s * var(--af-motion-scale, 1)) ease-in-out infinite; transform-origin: 6px 6px; transform-box: view-box; }
 .run-flow-lane { fill: none; stroke: currentColor; stroke-width: .9; stroke-linecap: round; opacity: .35; stroke-dasharray: 1.4 1.6; }
 .run-flow-target { fill: none; stroke: currentColor; stroke-width: .9; opacity: .6; }
 .run-flow-hub { fill: currentColor; transform-origin: 3px 6px; }
@@ -110,19 +126,17 @@ html[data-af-hidden="true"] [data-af-refresh-bar="true"] { animation-play-state:
 .agent-progress[data-flow="hold"] .run-flow-packet-b { animation-delay: calc(.8s * var(--af-motion-scale, 1)); }
 .agent-progress[data-flow="hold"] .run-flow-packet-c { animation-delay: calc(1.6s * var(--af-motion-scale, 1)); }
 
-/* Queued count: the waiting messages inch forward toward the running line and stop; failed ones stand still. */
+/* Queued messages: a soft wave across three round dots; failed ones stand still. */
 .queue-flow { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; }
-.queue-flow i { display: block; width: 4px; height: 4px; border-radius: 1px; background: currentColor; opacity: .55; }
-.queue-flow i:first-child { opacity: .9; }
+.queue-flow i { display: block; width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: .65; }
 .pending-queue-toggle[data-flow="stopped"] .queue-flow i { opacity: .35; }
-@keyframes af-queue-wait { 0%, 55%, 100% { transform: translateX(0); } 20%, 35% { transform: translateX(-2px); } }
-.pending-queue-toggle[data-flow="waiting"] .queue-flow i { animation: af-queue-wait calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.pending-queue-toggle[data-flow="waiting"] .queue-flow i:nth-child(2) { animation-delay: calc(.15s * var(--af-motion-scale, 1)); }
-.pending-queue-toggle[data-flow="waiting"] .queue-flow i:nth-child(3) { animation-delay: calc(.3s * var(--af-motion-scale, 1)); }
+@keyframes af-queue-wait { 0%, 60%, 100% { transform: translateY(0) scale(.85); opacity: .4; } 30% { transform: translateY(-1px) scale(1.15); opacity: 1; } }
+.pending-queue-toggle[data-flow="waiting"] .queue-flow i { animation: af-queue-wait calc(1.5s * var(--af-motion-scale, 1)) ease-in-out calc(-1.5s * var(--af-motion-scale, 1)) infinite; }
+.pending-queue-toggle[data-flow="waiting"] .queue-flow i:nth-child(2) { animation-delay: calc(-1.3s * var(--af-motion-scale, 1)); }
+.pending-queue-toggle[data-flow="waiting"] .queue-flow i:nth-child(3) { animation-delay: calc(-1.1s * var(--af-motion-scale, 1)); }
 
 /* A readable activity cue beside the small routing glyph and live request state.
    The fixed box keeps every frame the same size; only the three dots move. */
-.agent-progress.is-progressing .run-status-label::after,
 .flow-request-stage[data-stage="running"]::after {
   content: "";
   display: inline-block;
@@ -153,17 +167,14 @@ html[data-af-hidden="true"] [data-af-refresh-bar="true"] { animation-play-state:
 html[data-af-hidden="true"] :is(.agent-progress .run-status-label, .flow-request-stage)::after,
 html[data-af-hidden="true"] .flow-node-state { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .agent-progress.is-progressing .run-status-label::after,
   .flow-request-stage[data-stage="running"]::after,
   .flow-node[data-status="running"] .flow-node-state { animation: none; }
 }
 @media (forced-colors: active) {
-  .agent-progress.is-progressing .run-status-label::after,
   .flow-request-stage[data-stage="running"]::after { forced-color-adjust: none; color: CanvasText; }
 }
 
-/* On the Router/Output surface only these two role indicators animate. The queue count is a static fact. */
-.pipeline-screen .queue-flow i,
+/* Router/Output keeps the legacy status decoration still; the queue wave never changes its count. */
 .pipeline-screen #run-status .run-status-pulse,
 .pipeline-screen #run-status .run-status-pulse::before,
 .pipeline-screen #run-status .run-status-pulse::after,
@@ -179,9 +190,9 @@ html[data-af-hidden="true"] .flow-node-state { animation-play-state: paused; }
 .agent-progress[data-flow="collect"] .run-flow-packet-b { animation: af-flow-collect-b calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
 .agent-progress[data-flow="collect"] .run-flow-packet-c { animation: af-flow-collect-c calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
 
-html[data-af-hidden="true"] :is(.run-flow-glyph *, .queue-flow i) { animation-play-state: paused; }
+html[data-af-hidden="true"] :is(.run-flow-glyph *, .run-single-glyph *, .queue-flow i) { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .run-flow-glyph *, .queue-flow i { animation: none !important; }
+  .run-flow-glyph *, .run-single-glyph *, .queue-flow i { animation: none !important; }
   /* Still glyphs keep the meaning: dispatch shows a packet on each lane, hold keeps one beside the hub. */
   .agent-progress[data-flow="dispatch"] .run-flow-packet-a { opacity: 1; transform: translate(8px, -2.7px); }
   .agent-progress[data-flow="dispatch"] .run-flow-packet-b { opacity: 1; transform: translate(8px, 0); }
@@ -192,7 +203,7 @@ html[data-af-hidden="true"] :is(.run-flow-glyph *, .queue-flow i) { animation-pl
   .agent-progress[data-flow="collect"] .run-flow-packet-c { opacity: 1; transform: translate(8px, -2.7px); }
 }
 @media (forced-colors: active) {
-  .run-flow-glyph { forced-color-adjust: none; color: CanvasText; }
-  .agent-progress:is([data-flow="dispatch"], [data-flow="collect"]) .run-flow-glyph { color: Highlight; }
+  .run-flow-glyph, .run-single-glyph { forced-color-adjust: none; color: CanvasText; }
+  .agent-progress:is([data-flow="dispatch"], [data-flow="collect"], [data-flow="single"]) :is(.run-flow-glyph, .run-single-glyph) { color: Highlight; }
   .queue-flow i { forced-color-adjust: none; background: CanvasText; }
 }
