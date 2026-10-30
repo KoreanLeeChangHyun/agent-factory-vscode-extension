@@ -8,20 +8,9 @@ import { antigravityExecutable } from "../providers/process-environment";
 const PLUGIN_NAME = "agent-factory";
 const OFFICIAL_REPOSITORY = "https://github.com/KoreanLeeChangHyun/agent-factory-antigravity-plugin";
 const INSTALL_TIMEOUT_MS = 120_000;
-const PROBE_TIMEOUT_MS = 5_000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024;
 const pending = new WeakMap<ProcessRunner, Promise<void>>();
-
-/** The Antigravity CLI when it runs; agy is optional, so an unusable CLI is simply absent. */
-export async function isAntigravityAvailable(agy = antigravityExecutable(), runner: ProcessRunner = runProcess): Promise<boolean> {
-  try {
-    const { stdout } = await runner(agy, ["--version"], { timeout: PROBE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES });
-    return /^\d+\.\d+\.\d+/.test(stdout.trim());
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Install or update the Antigravity plugin whose base version matches the extension.

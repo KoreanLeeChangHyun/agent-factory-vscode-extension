@@ -11,6 +11,7 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
   const answerDrafts = new Map();
   let cursor = 0, enabled = false, role = "unknown", error = "", lagMs = null, updatedAt = null;
   let awaitingSnapshot = false, buffered = [], resyncTimer;
+  let context;
 
   function rows(prefix) {
     return [...board.values()].filter(row => row.key.startsWith(prefix)).map(row => row.payload);
@@ -256,8 +257,16 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
 
   function renderBoard() {
     const element = boardElement();
-    element.hidden = !enabled;
-    if (!enabled) return;
+    const requestId = context?.kind === "request" ? context.queueRequestId : undefined;
+    const conductorId = context?.kind === "conductor" ? context.queueConductorId : undefined;
+    const workers = rows("worker:").filter(worker => !host.contextual || (requestId ? worker.requestId === requestId
+      : conductorId ? worker.conductorId === conductorId
+      : context?.delegationId === worker.id || (context?.agentId && context.agentId === worker.external?.agentId && (!context.runId || context.runId === worker.external?.runId))));
+    const requests = rows("request:").filter(item => !host.contextual || item.id === requestId || conductorId && item.conductorId === conductorId);
+    element.hidden = !enabled || (host.contextual && !workers.length && !requests.length);
+    if (element.hidden) return;
+    const focused = host.contextual && element.contains(document.activeElement) && document.activeElement.dataset.queueAnswer;
+    const caret = focused ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : undefined;
     const header = document.createElement("div");
     header.className = "conductor-queue-header";
     const connection = document.createElement("span");
@@ -279,8 +288,7 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
     }
     const list = document.createElement("ul");
     list.className = "conductor-queue-requests";
-    const workers = rows("worker:");
-    for (const request of rows("request:").filter(item => !TERMINAL.has(item.status)).sort((a, b) => a.receivedAt - b.receivedAt)) {
+    for (const request of requests.filter(item => !TERMINAL.has(item.status)).sort((a, b) => a.receivedAt - b.receivedAt)) {
       const own = workers.filter(worker => worker.requestId === request.id);
       const done = own.filter(worker => TERMINAL.has(worker.status)).length;
       const row = document.createElement("li");
@@ -308,7 +316,7 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
         }, "conductor-queue-revise"));
         row.append(button(t("conductorQueue.cancel"), () => control({ action: "cancel", requestId: request.id, expectedVersion: request.version, chatId: request.chatId }), "conductor-queue-cancel"));
       }
-      for (const worker of own.filter(item => item.status === "awaiting-approval")) {
+      for (const worker of own.filter(item => !host.contextual && item.status === "awaiting-approval")) {
         const approval = document.createElement("span");
         approval.className = "conductor-queue-approval";
         approval.textContent = worker.title;
@@ -320,13 +328,17 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
     }
     const plans = document.createElement("div");
     plans.className = "conductor-queue-plans";
-    for (const plan of rows("plan:")) {
+    for (const plan of rows("plan:").filter(item => !host.contextual || requests.some(request => request.id === item.requestId))) {
       const summary = document.createElement("div");
       summary.dataset.planId = plan.requestId;
       summary.textContent = planText(plan);
       plans.append(summary);
     }
     element.replaceChildren(header, ...(plans.children.length ? [plans] : []), ...(list.children.length ? [list] : []), ...(showWorkers ? [workerList(workers)] : []));
+    if (focused) {
+      const input = [...element.querySelectorAll("[data-queue-answer]")].find(item => item.dataset.queueAnswer === focused);
+      if (input) { input.focus({ preventScroll: true }); input.setSelectionRange(...caret); }
+    }
   }
 
   function ago(seconds) {
@@ -355,6 +367,18 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
       meta.textContent = [conductorLabel(worker.conductorId) + " · " + requestTitle(worker.requestId), statusText(worker.status), step,
         worker.waitReason ? t("conductorQueue.wait." + worker.waitReason.split(":")[0]) : "", worker.attemptCount > 1 ? t("conductorQueue.attempt", worker.attemptCount) : "",
         t("conductorQueue.updated", ago(worker.lastUpdateAt)), result ? t("conductorQueue.result", result) : ""].filter(Boolean).join(" · ");
+      if (host.contextual && !TERMINAL.has(worker.status)) {
+        if (worker.status === "awaiting-approval") row.append(button(t("conductorQueue.approve"), () => control({ action: "approve", delegationId: worker.id, expectedVersion: worker.version, chatId: worker.chatId })));
+        if (worker.status !== "cancelling") row.append(button(t("conductorQueue.cancel"), () => control({ action: "cancel", delegationId: worker.id, expectedVersion: worker.version, chatId: worker.chatId })));
+        if (worker.status === "awaiting-answer") {
+          const input = document.createElement("input"); input.type = "text"; input.dataset.queueAnswer = worker.id;
+          input.value = answerDrafts.get(worker.id) || ""; input.setAttribute("aria-label", t("conductorQueue.answer"));
+          input.addEventListener("input", () => answerDrafts.set(worker.id, input.value));
+          row.append(input, button(t("conductorQueue.answer"), () => {
+            if (input.value.trim()) control({ action: "answer-worker", delegationId: worker.id, expectedVersion: worker.version, chatId: worker.chatId, text: input.value });
+          }));
+        }
+      }
       const workspace = worker.external?.workspace || worker.result?.workspace;
       if (workspace) {
         const detail = document.createElement("span");
@@ -379,6 +403,6 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
 
   if (showWorkers) setInterval(() => { if (enabled) renderBoard(); }, 1000); // keeps "updated n s ago" honest
 
-  return { receive, renderEntry, renderBoard, get enabled() { return enabled; }, get cursor() { return cursor; }, get lagMs() { return lagMs; },
+  return { receive, renderEntry, renderBoard, setContext(item) { context = item; renderBoard(); }, get enabled() { return enabled; }, get cursor() { return cursor; }, get lagMs() { return lagMs; },
     workers: () => rows("worker:"), requests: () => rows("request:") };
 };

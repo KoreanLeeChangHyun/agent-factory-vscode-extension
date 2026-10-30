@@ -3,12 +3,14 @@ import { AgentSidebar } from "../infrastructure/vscode/windows/agent-sidebar";
 import { createContainer } from "./container";
 import { ChatPanelSerializer } from "../infrastructure/vscode/chat/chat-panel-serializer";
 import { LoadingAnimationGallery } from "../infrastructure/vscode/windows/loading-animation-gallery";
+import { SECRET_MANAGER_COMMAND } from "../infrastructure/vscode/windows/secret-manager";
 import { ArchifyEditor } from "../infrastructure/vscode/windows/archify-editor";
 import { CONTROL_CENTER_VIEW_TYPE } from "../infrastructure/vscode/windows/control-center-window";
 import { installDiagnosticsLog } from "../infrastructure/vscode/diagnostics-log";
 import { addDiagnosticsListener, describeError } from "../common/diagnostics";
 import { DebugBridge, DEBUG_BRIDGE_DIRECTORY } from "../infrastructure/vscode/chat/debug-bridge";
 import { join } from "node:path";
+import { registerServiceAuthentication } from "../infrastructure/vscode/settings/service-authentication";
 
 export function bootstrap(context: vscode.ExtensionContext): void {
   const log = installDiagnosticsLog(context);
@@ -21,6 +23,7 @@ export function bootstrap(context: vscode.ExtensionContext): void {
     catch (error) { diagnostics.error("command.failed", { id, durationMs: Date.now() - started, error: describeError(error) }); throw error; }
   });
   const container = createContainer(context);
+  const serviceAuthentication = registerServiceAuthentication(context);
   ArchifyEditor.register(context);
 
   context.subscriptions.push(
@@ -32,12 +35,16 @@ export function bootstrap(context: vscode.ExtensionContext): void {
     command("agentFactory.mainChat.resume", () => container.chatPanels.requestResume()),
     command("agentFactory.mainChat.rename", () => container.chatPanels.renameActive()),
     command("agentFactory.mainChat.clearConversation", () => container.chatPanels.clearActiveConversation()),
+    command(SECRET_MANAGER_COMMAND, () => container.chatPanels.openSecretManager()),
     command("agentFactory.loadingAnimations.preview", () => LoadingAnimationGallery.open(context.extensionUri)),
     command("agentFactory.diagnostics.open", () => log.open()),
     command("agentFactory.desktopBot.show", () => container.chatPanels.desktopBot.command("show")),
     command("agentFactory.desktopBot.hide", () => container.chatPanels.desktopBot.command("hide")),
     // The desktop bot opens <scheme>://<this extension>/desktop-bot/open; VS Code routes it to the chat's own window.
-    vscode.window.registerUriHandler({ handleUri: uri => { container.chatPanels.desktopBot.handleUri(uri); } }),
+    vscode.window.registerUriHandler({ handleUri: uri => {
+      if (uri.path === "/login/callback") serviceAuthentication.authentication.acceptCallback(uri.toString());
+      else container.chatPanels.desktopBot.handleUri(uri);
+    } }),
     vscode.window.registerWebviewPanelSerializer(
       container.chatPanels.viewType,
       new ChatPanelSerializer(container.chatPanels)

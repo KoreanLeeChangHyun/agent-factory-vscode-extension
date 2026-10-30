@@ -8,7 +8,7 @@ export function workUnitContextText(source: string): string {
   const request = text.match(/<agent-factory-request>([\s\S]*?)<\/agent-factory-request>/);
   if (request) text = request[1]!;
   else if (text.startsWith("These are the current Agent Factory fixed instructions.")) return "";
-  text = text.split("[Agent Factory administrator command handoff]")[0]!;
+  text = text.split("[Agent Factory administrator command handoff]")[0]!.split("[Agent Factory secure values]")[0]!;
   return text.replace(/<agent-factory-(?:role-prompt|communication-contract)>[\s\S]*?<\/agent-factory-(?:role-prompt|communication-contract)>/g, "").trim();
 }
 

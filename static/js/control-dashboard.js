@@ -3,16 +3,18 @@
   const data = root.AgentFactoryUsageData;
   root.AgentFactoryControlDashboard = function ({ container, vscode, t, language, saved, persist, openLogs }) {
     let runs = [], visible = false, pending = false, requestId = 0, signature, renderedClock, manualRefresh = false;
-    let requestTimer, accountRequestTimer, requestExpired = false, accountRequestExpired = false;
-    let accounts = [], accountPending = false, accountRequestId = 0, accountsReceived = false;
-    const filters = { period: "month", provider: "", model: "", unit: "day", metric: "inputTokens", accountPeriod: "month", accountProvider: "", accountDisplay: "used", ...(saved || {}) };
+    let requestTimer, accountRequestTimer, requestExpired = false, accountRequestExpired = false, usageError = false;
+    let accounts = [], accountPending = false, accountRequestId = 0, accountsReceived = false, accountSnapshot = false;
+    let activeTab = "overview", tokenScope = "project", analysis, analysisAt, analysisError = false, needsAnalysis = false, requestedAnalysis = false;
+    const analysisSelection = { resources: null, questions: null }, expandedRankings = new Set();
+    const filters = { period: "month", provider: "", model: "", unit: "day", metric: "inputTokens", accountPeriod: "month", accountProvider: "", accountDisplay: "remaining", projectExpanded: true, ...(saved || {}) };
     if (!["", "codex", "claude", "antigravity"].includes(filters.accountProvider)) filters.accountProvider = "";
     const knownProviders = ["codex", "claude", "antigravity"];
     filters.providers = Array.isArray(filters.providers) ? [...new Set(filters.providers.filter(value => typeof value === "string" && value).map(value => value === data.UNKNOWN ? value : data.providerKey(value)))] : filters.provider ? [data.providerKey(filters.provider)] : null;
     filters.accountProviders = Array.isArray(filters.accountProviders) ? [...new Set(filters.accountProviders.filter(value => knownProviders.includes(value)))] : filters.accountProvider ? [filters.accountProvider] : null;
     delete filters.provider; delete filters.accountProvider;
     if (!["week", "month", "all"].includes(filters.accountPeriod)) filters.accountPeriod = "month";
-    if (!["used", "remaining"].includes(filters.accountDisplay)) filters.accountDisplay = "used";
+    if (!["used", "remaining"].includes(filters.accountDisplay)) filters.accountDisplay = "remaining";
     if (!["today", "week", "month", "all", "custom"].includes(filters.period)) filters.period = "month";
     if (!["hour", "day", "month"].includes(filters.unit)) filters.unit = "day";
     if (!["inputTokens", "outputTokens", "cachedInputTokens"].includes(filters.metric)) filters.metric = "inputTokens";
@@ -28,6 +30,7 @@
         const entry = node("span", undefined, "dashboard-token-provider"); entry.dataset.tokenProvider = data.providerKey(value.provider);
         const dot = node("span", undefined, "dashboard-provider-dot"); dot.setAttribute("aria-hidden", "true");
         entry.append(dot, node("span", tokenProviderName(value.provider) + " · " + amount(value.tokens) + (value.partial ? " · " + t("dashboard.partialUsage") : "")));
+        entry.title = entry.textContent;
         legend.append(entry);
       }
       return legend;
@@ -63,12 +66,29 @@
     refreshIcon.append(svgNode("path", { d: "M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" })); refresh.append(refreshIcon);
     refresh.setAttribute("aria-label", t("maestro.refresh")); refresh.title = t("maestro.refresh");
     refresh.type = "button"; refresh.setAttribute("aria-busy", "false");
-    refresh.addEventListener("click", () => { if (manualRefresh) return; manualRefresh = true; request(true); requestAccounts(true); updateRefresh(); }); toolbar.append(refresh);
+    refresh.addEventListener("click", () => { if (manualRefresh) return; manualRefresh = true; request(true, ["resources", "questions"].includes(activeTab)); requestAccounts(true); updateRefresh(); });
+    const tabs = node("div", undefined, "dashboard-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", t("dashboard.tab"));
+    const panels = {}, tabButtons = {};
+    for (const key of ["overview", "tokens", "resources", "questions"]) {
+      const button = node("button", t("dashboard.page." + key)); button.type = "button"; button.id = "dashboard-tab-" + key; button.dataset.dashboardTab = key;
+      button.setAttribute("role", "tab"); button.setAttribute("aria-controls", "dashboard-panel-" + key);
+      button.addEventListener("click", () => selectTab(key));
+      button.addEventListener("keydown", event => {
+        const keys = Object.keys(tabButtons), index = keys.indexOf(key);
+        const target = event.key === "ArrowRight" ? keys[(index + 1) % keys.length] : event.key === "ArrowLeft" ? keys[(index + keys.length - 1) % keys.length] : event.key === "Home" ? keys[0] : event.key === "End" ? keys.at(-1) : undefined;
+        if (target) { event.preventDefault(); selectTab(target); tabButtons[target].focus(); }
+      });
+      tabs.append(button); tabButtons[key] = button;
+      const panel = node("section", undefined, "dashboard-panel"); panel.id = "dashboard-panel-" + key; panel.setAttribute("role", "tabpanel"); panel.setAttribute("aria-labelledby", button.id);
+      panels[key] = panel;
+    }
+    toolbar.append(tabs, refresh);
     const display = node("div", undefined, "maestro-scope-switch dashboard-quota-switch");
     display.setAttribute("role", "group"); display.setAttribute("aria-label", t("dashboard.quota.display"));
     for (const mode of ["used", "remaining"]) {
       const button = node("button", t("dashboard.quota." + mode)); button.type = "button";
       button.dataset.accountDisplay = mode; button.setAttribute("aria-pressed", String(filters.accountDisplay === mode));
+      button.dataset.accountFocus = "display/" + mode;
       button.addEventListener("click", () => {
         if (filters.accountDisplay === mode) return;
         filters.accountDisplay = mode;
@@ -77,7 +97,6 @@
       });
       display.append(button);
     }
-    toolbar.append(display);
     function updateRefresh() {
       const busy = manualRefresh && (pending || accountPending);
       if (!busy) manualRefresh = false;
@@ -119,10 +138,53 @@
     }
     function showDates() { form.dataset.custom = String(filters.period === "custom"); for (const key of ["from", "to"]) controls[key].parentElement.hidden = filters.period !== "custom"; }
     populate(); showDates();
-    const status = node("p", "", "logs-status dashboard-status"); status.setAttribute("role", "status"); status.hidden = true;
+    const status = node("p", "", "logs-status dashboard-status dashboard-notice"); status.setAttribute("role", "status"); status.hidden = true;
+    function updateStatus(text) { status.textContent = status.title = text; status.hidden = !text; }
     const accountSection = node("section", undefined, "dashboard-accounts"); accountSection.setAttribute("aria-label", t("dashboard.accounts"));
-    const projectHeader = node("header", undefined, "dashboard-project-header"); projectHeader.append(node("h2", t("dashboard.projectUsage"), "dashboard-project-title"), form);
-    const body = node("div", undefined, "dashboard-body"); container.append(toolbar, accountSection, projectHeader, status, body);
+    const project = node("section", undefined, "dashboard-project");
+    const projectTitle = node("h2", undefined, "dashboard-project-title"), projectToggle = node("button", undefined, "dashboard-project-toggle");
+    projectToggle.type = "button";
+    const chevron = svgNode("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false" });
+    chevron.append(svgNode("path", { d: "m6 4 4 4-4 4" })); projectToggle.append(chevron, document.createTextNode(t("dashboard.projectUsage")));
+    projectTitle.append(projectToggle);
+    const projectHeader = node("header", undefined, "dashboard-project-header"); projectHeader.append(projectTitle, form);
+    const body = node("div", undefined, "dashboard-body"); project.append(projectHeader, body);
+    body.id = "dashboard-project-body"; form.id = "dashboard-project-filters";
+    projectToggle.setAttribute("aria-controls", body.id + " " + form.id);
+    function expandProject(expanded) {
+      filters.projectExpanded = expanded; body.hidden = form.hidden = !expanded;
+      projectToggle.setAttribute("aria-expanded", String(expanded));
+    }
+    expandProject(filters.projectExpanded !== false);
+    const todaySummary = node("section", undefined, "dashboard-today");
+    const historyPanel = node("section", undefined, "dashboard-provider-history"), scopeSwitch = node("div", undefined, "maestro-scope-switch dashboard-token-scope");
+    scopeSwitch.setAttribute("role", "group"); scopeSwitch.setAttribute("aria-label", t("dashboard.tokenScope"));
+    for (const key of ["project", "providers"]) {
+      const button = node("button", t("dashboard.scope." + key)); button.type = "button"; button.dataset.tokenScope = key;
+      button.addEventListener("click", () => { tokenScope = key; selectTab("tokens"); }); scopeSwitch.append(button);
+    }
+    panels.overview.append(accountSection, todaySummary);
+    panels.tokens.append(scopeSwitch, project, historyPanel);
+    const resourceHeader = node("header", undefined, "dashboard-analysis-header"), questionHeader = node("header", undefined, "dashboard-analysis-header");
+    const resourceBody = node("div", undefined, "dashboard-analysis-body"), questionBody = node("div", undefined, "dashboard-analysis-body");
+    panels.resources.append(resourceHeader, resourceBody); panels.questions.append(questionHeader, questionBody);
+    const content = node("div", undefined, "dashboard-content"); content.append(status, ...Object.values(panels));
+    container.append(toolbar, content);
+    projectToggle.addEventListener("click", () => { expandProject(!filters.projectExpanded); save(); });
+    function selectTab(key) {
+      activeTab = key;
+      for (const [name, panel] of Object.entries(panels)) {
+        panel.hidden = name !== key; tabButtons[name].setAttribute("aria-selected", String(name === key)); tabButtons[name].tabIndex = name === key ? 0 : -1;
+      }
+      project.hidden = tokenScope !== "project"; historyPanel.hidden = tokenScope !== "providers";
+      for (const button of scopeSwitch.children) button.setAttribute("aria-pressed", String(button.dataset.tokenScope === tokenScope));
+      (key === "resources" ? resourceHeader : key === "questions" ? questionHeader : projectHeader).append(form);
+      form.hidden = key === "overview" || key === "tokens" && (tokenScope !== "project" || filters.projectExpanded === false);
+      controls.unit.parentElement.hidden = key !== "tokens";
+      if (["resources", "questions"].includes(key) && !analysis) request(false, true);
+      render(); renderAccounts();
+      content.scrollTop = 0;
+    }
     const timestamp = value => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toLocaleString(language, { timeZone: "UTC" }) + " UTC" : t("meter.unknown");
     const relativeTime = new Intl.RelativeTimeFormat(language, { numeric: "always", style: "short" });
     function resetTime(at) {
@@ -179,10 +241,22 @@
       const expanded = new Set([...accountSection.querySelectorAll("button[data-account-focus][aria-expanded='true']")].map(element => element.dataset.accountFocus));
       const accountLabel = t(filters.accountDisplay === "remaining" ? "dashboard.accountsRemaining" : "dashboard.accounts");
       accountSection.setAttribute("aria-label", accountLabel);
-      const heading = node("header", undefined, "dashboard-section-header dashboard-account-header"), meta = node("p", t("dashboard.accountScopeCompact"), "dashboard-data-note");
-      heading.append(node("h2", accountLabel), meta); accountSection.replaceChildren(heading);
-      if (!accountsReceived) return;
-      const utcTime = at => new Date(at).toLocaleTimeString(language, { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) + " UTC";
+      const heading = node("header", undefined, "dashboard-section-header dashboard-account-header"), meta = node("p", undefined, "dashboard-data-note dashboard-account-meta");
+      let contextKey = "dashboard.accountScopeCompact";
+      if (accountsReceived && accountSnapshot) contextKey = accountPending ? "dashboard.account.snapshotRefreshing" : "dashboard.account.snapshotDelayed";
+      else if (accountsReceived && accountRequestExpired) contextKey = "dashboard.response.unconfirmed";
+      const context = node("span", t(contextKey), "dashboard-account-context");
+      if (contextKey !== "dashboard.accountScopeCompact") { context.classList.add("dashboard-account-refresh"); context.setAttribute("role", "status"); }
+      context.title = context.textContent; meta.append(context);
+      heading.append(node("h2", accountLabel), meta, display); accountSection.replaceChildren(heading);
+      if (!accountsReceived) {
+        const notice = node("p", t(accountRequestExpired ? "dashboard.response.unconfirmed" : "dashboard.loading"), "dashboard-data-note dashboard-notice"); notice.title = notice.textContent; accountSection.append(notice);
+        renderAccountHistory();
+        if (focus) [...accountSection.querySelectorAll("[data-account-focus]")].find(element => element.dataset.accountFocus === focus)?.focus({ preventScroll: true });
+        return;
+      }
+      const utcTime = at => (new Date(at).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10) ? "" : new Date(at).toISOString().slice(0, 10) + " ")
+        + new Date(at).toLocaleTimeString(language, { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) + " UTC";
       const checked = accounts.map(account => Date.parse(account.checkedAt)).filter(Number.isFinite);
       if (checked.length) {
         const at = Math.max(...checked), time = node("time", t("dashboard.checked", utcTime(at)));
@@ -192,7 +266,8 @@
       const table = node("table", undefined, "dashboard-table dashboard-account-table"), head = node("thead"), titles = node("tr"), rows = node("tbody");
       for (const key of ["dashboard.accountGroup", "dashboard.quota.fiveHourLimit", "dashboard.quota.weekLimit"]) { const th = node("th", t(key)); th.scope = "col"; titles.append(th); }
       head.append(titles);
-      for (const account of accounts) {
+      const shownAccounts = accountSnapshot ? knownProviders.map(provider => accounts.find(account => account.provider === provider) || { provider, windows: [], checkedAt: "" }) : accounts;
+      for (const account of shownAccounts) {
         const provider = providerName(account.provider) + (account.plan ? " · " + account.plan : "");
         // A failed latest read of the same account keeps its last successful windows, marked with that read's time.
         const stale = account.status !== "ok" && account.windows.length > 0, succeeded = Date.parse(account.succeededAt);
@@ -204,15 +279,16 @@
             identity.title = t("dashboard.account.stale") + " · " + t("dashboard.account.issue." + (account.issue || "fetch-failed")) + "\n" + identity.title
               + (Number.isFinite(succeeded) ? "\n" + t("dashboard.account.lastSuccess", timestamp(succeeded)) : "");
           }
-          if (!group) { const cell = node("td", t("dashboard.account.issue." + (account.issue || "no-data"))); cell.colSpan = 2; cell.className = "dashboard-account-issue"; row.append(cell); }
+          if (!group) { const cell = node("td", t(accountSnapshot && !account.checkedAt ? "dashboard.loading" : "dashboard.account.issue." + (account.issue || "no-data"))); cell.colSpan = 2; cell.className = "dashboard-account-issue"; row.append(cell); }
           else {
             row.dataset.accountGroup = group.id;
             identity.append(node("span", " / " + group.label, "dashboard-account-group"));
             if (group.other) { const cell = quotaCell(group.other, "other", provider, group.label); cell.colSpan = 2; row.append(cell); }
             else row.append(quotaCell(group.fiveHour, "fiveHour", provider, group.label, missingQuota(account, group, "fiveHour")), quotaCell(group.week, "week", provider, group.label, missingQuota(account, group, "week")));
           }
-          if (stale && index === 0) {
+          if (index === 0) {
             const note = node("span", undefined, "dashboard-account-stale"), time = node("time", Number.isFinite(succeeded) ? t("dashboard.account.lastSuccess", utcTime(succeeded)) : t("dashboard.account.lastSuccessUnknown"));
+            note.hidden = !stale; note.title = identity.title;
             if (Number.isFinite(succeeded)) time.dateTime = new Date(succeeded).toISOString();
             note.append(node("span", t("dashboard.account.stale")), document.createTextNode(" · "), time); identity.append(note);
           }
@@ -222,7 +298,7 @@
       table.append(head, rows); wrapper.append(table); accountSection.append(wrapper);
       renderAccountHistory();
       for (const button of accountSection.querySelectorAll("button[data-account-focus]")) if (expanded.has(button.dataset.accountFocus)) button.click();
-      if (focus) [...accountSection.querySelectorAll("[data-account-focus]")].find(element => element.dataset.accountFocus === focus)?.focus({ preventScroll: true });
+      if (focus) [...accountSection.querySelectorAll("[data-account-focus]"), ...historyPanel.querySelectorAll("[data-account-focus]")].find(element => element.dataset.accountFocus === focus)?.focus({ preventScroll: true });
     }
     function renderAccountHistory() {
       const section = node("section", undefined, "dashboard-account-history"), heading = node("header", undefined, "dashboard-section-header");
@@ -234,13 +310,14 @@
       const label = node("label", t("dashboard.filter.period")), period = node("select"); period.dataset.accountFocus = "period"; period.dataset.accountPeriod = "true";
       options(period, ["week", "month", "all"].map(key => [key, t("dashboard." + key)]), filters.accountPeriod);
       period.addEventListener("change", () => { filters.accountPeriod = period.value; save(); renderAccounts(); }); label.append(period); heading.append(label); section.append(heading);
-      const history = data.accountHistory(accounts, filters), points = history.points;
+      const history = data.accountHistory(accountsReceived ? accounts : knownProviders.map(provider => ({ provider })), filters), points = history.points;
       heading.insertBefore(node("p", t("dashboard.accountTokens", amount(history.total)), "dashboard-account-total"), providerLabel);
       section.append(tokenLegend(history.providers));
+      const plotFrame = node("div", undefined, "dashboard-plot-frame dashboard-provider-plot"); section.append(plotFrame);
       if (points.some(point => point.tokens !== null)) {
-        const width = Math.max(280, accountSection.clientWidth || 960), left = 66, plot = width - 78, height = 36, top = 8;
+        const width = Math.max(280, historyPanel.clientWidth || 960), left = 66, plot = width - 78, height = 72, top = 8;
         const peak = points.reduce((max, item) => Math.max(max, item.tokens ?? 0), 1), from = points[0].at, span = Math.max(86400000, points.at(-1).at - from + 86400000), step = plot * 86400000 / span;
-        const svg = svgNode("svg", { viewBox: "0 0 " + width + " 72", role: "img", "aria-label": t("dashboard.accountTrend"), class: "dashboard-plot" });
+        const svg = svgNode("svg", { viewBox: "0 0 " + width + " 108", role: "img", "aria-label": t("dashboard.accountTrend"), class: "dashboard-plot" });
         for (let index = 0; index <= 2; index++) {
           const y = top + height * (1 - index / 2); svg.append(svgNode("line", { x1: left, x2: left + plot, y1: y, y2: y, class: "dashboard-grid-line" }));
           svg.append(svgNode("text", { x: left - 10, y: y + 4, "text-anchor": "end", class: "dashboard-axis-label" }, (peak * index / 2).toLocaleString(language, { notation: "compact", maximumFractionDigits: 1 })));
@@ -254,13 +331,14 @@
             rect.append(svgNode("title", {}, new Date(point.at).toISOString().slice(0, 10) + " UTC · " + tokenProviderName(value.provider) + " · " + number(value.tokens))); svg.append(rect);
           }
         }
-        for (const [at, x, anchor] of [[points[0].at, left, "start"], [points.at(-1).at, left + plot, "end"]]) svg.append(svgNode("text", { x, y: 64, "text-anchor": anchor, class: "dashboard-axis-label" }, new Date(at).toISOString().slice(0, 10)));
-        section.append(svg);
-      } else section.append(node("p", t("dashboard.emptyUsage"), "dashboard-data-note"));
+        for (const [at, x, anchor] of [[points[0].at, left, "start"], [points.at(-1).at, left + plot, "end"]]) svg.append(svgNode("text", { x, y: 100, "text-anchor": anchor, class: "dashboard-axis-label" }, new Date(at).toISOString().slice(0, 10)));
+        plotFrame.append(svg);
+      } else plotFrame.append(node("p", t(!accountsReceived || accountSnapshot && accountPending ? "dashboard.loading" : "dashboard.emptyUsage"), "dashboard-data-note"));
       const scope = history.providers.map(value => tokenProviderName(value.provider) + ": " + t(value.scope === "local" ? "dashboard.localHistory" : "dashboard.providerHistory")).join(" · ");
-      section.append(node("p", "UTC" + (scope ? " · " + scope : ""), "dashboard-data-note dashboard-history-scope"));
-      if (history.providers.some(value => value.partial || value.issue || value.tokens === null) || points.some(point => point.tokens === null)) section.append(node("p", t("dashboard.historyPartial"), "dashboard-data-note dashboard-history-partial"));
-      accountSection.append(section);
+      const scopeNote = node("p", "UTC" + (scope ? " · " + scope : ""), "dashboard-data-note dashboard-history-scope dashboard-notice"); scopeNote.title = scopeNote.textContent; section.append(scopeNote);
+      const historyNote = node("p", t("dashboard.historyPartial"), "dashboard-data-note dashboard-history-partial dashboard-notice");
+      historyNote.hidden = !history.providers.some(value => value.partial || value.issue || value.tokens === null) && !points.some(point => point.tokens === null); historyNote.title = historyNote.textContent; section.append(historyNote);
+      historyPanel.replaceChildren(section);
     }
     function requestAccounts(force = false) {
       if (!visible || accountPending || (accountRequestExpired && !force)) return;
@@ -269,7 +347,7 @@
       clearTimeout(accountRequestTimer);
       // Expiry releases the refresh control without cancelling the read. Automatic
       // polls keep its identity so slow replies can still complete. Manual refresh can supersede it.
-      accountRequestTimer = setTimeout(() => { accountPending = false; accountRequestExpired = true; updateRefresh(); status.hidden = false; status.textContent = t("dashboard.response.unconfirmed"); }, 30000);
+      accountRequestTimer = setTimeout(() => { accountPending = false; accountRequestExpired = true; updateRefresh(); renderAccounts(); }, 30000);
       if (!accountsReceived) renderAccounts();
     }
     function scope(range, group) {
@@ -297,6 +375,8 @@
     }
     function render() {
       const focus = document.activeElement?.dataset.dashboardFocus, now = Date.now(), selected = data.select(runs, filters, now);
+      renderToday(); renderAnalysis(selected);
+      if (focus?.startsWith("analysis/")) [...panels[activeTab].querySelectorAll("[data-dashboard-focus]")].find(element => element.dataset.dashboardFocus === focus)?.focus({ preventScroll: true });
       body.replaceChildren(); renderedClock = Math.floor(now / (filters.unit === "hour" ? 3600000 : 86400000));
       if (selected.bounds.invalid) { body.append(node("p", t("logs.invalidTime"), "dashboard-empty")); return; }
       const totals = data.summary(selected.runs), previous = data.summary(selected.previous);
@@ -310,10 +390,11 @@
         if (metric.value !== null && metric.complete < totals.runs) notes.append(node("small", t("dashboard.coverage", metric.complete, totals.runs), "dashboard-partial"));
         const change = comparison(metric, previous.tokens[key], totals.runs, previous.runs);
         if (change) notes.append(node("small", change, "dashboard-comparison"));
-        if (notes.childNodes.length) card.append(notes);
+        notes.title = [...notes.children].map(note => note.textContent).join(" · "); card.append(notes);
         stats.append(card);
       }
       body.append(stats);
+      drawComposition(selected.runs);
       const chart = node("section", undefined, "dashboard-chart"); chart.setAttribute("aria-label", t("dashboard.trend"));
       const heading = node("header", undefined, "dashboard-section-header"); heading.append(node("h2", t("dashboard.trend")), node("p", t("dashboard.recordCount", number(selected.runs.length)), "dashboard-record-count"));
       const metricLabel = node("label", t("dashboard.chartMetric")), metric = node("select"); metric.dataset.dashboardField = "metric"; metric.dataset.dashboardFocus = "metric";
@@ -321,19 +402,21 @@
       metric.addEventListener("change", () => { filters.metric = metric.value; save(); render(); }); metricLabel.append(metric); heading.append(metricLabel); chart.append(heading); body.append(chart);
       heading.insertBefore(tokenLegend(data.providerGroups(selected.runs).map(group => ({ provider: group.provider, tokens: group.summary.tokens[filters.metric].value }))), metricLabel);
       const buckets = data.series(selected.runs, filters.unit, selected.bounds);
-      if (!buckets.length) chart.append(node("p", t(selected.runs.length ? "dashboard.noDatedRecords" : "dashboard.emptyUsage"), "dashboard-empty"));
-      else if (buckets.every(bucket => bucket.summary.tokens[filters.metric].value === null)) chart.append(node("p", t("dashboard.noMeasuredTokens"), "dashboard-empty"));
-      else drawChart(chart, buckets);
+      const plotFrame = node("div", undefined, "dashboard-plot-frame dashboard-project-plot"); chart.append(plotFrame);
+      if (!buckets.length || buckets.every(bucket => bucket.summary.tokens[filters.metric].value === null)) {
+        plotFrame.append(node("p", t(!buckets.length ? selected.runs.length ? "dashboard.noDatedRecords" : "dashboard.emptyUsage" : "dashboard.noMeasuredTokens"), "dashboard-data-note"));
+        chart.append(node("p", t("dashboard.utc"), "dashboard-data-note dashboard-chart-note dashboard-notice"));
+      } else drawChart(chart, buckets, plotFrame);
       const undated = selected.runs.filter(run => data.time(run) === null).length;
       if (undated) {
         const note = chart.querySelector(".dashboard-chart-note");
-        if (note) note.append(document.createTextNode(" · " + t("dashboard.undated", number(undated))));
+        if (note) { note.append(document.createTextNode(" · " + t("dashboard.undated", number(undated)))); note.title = note.textContent; }
         else chart.append(node("p", t("dashboard.undated", number(undated)), "dashboard-data-note"));
       }
       if (selected.runs.length) drawTable(selected.runs, selected.bounds);
       if (focus) [...body.querySelectorAll("[data-dashboard-focus]")].find(element => element.dataset.dashboardFocus === focus)?.focus({ preventScroll: true });
     }
-    function drawChart(container, buckets) {
+    function drawChart(container, buckets, plotFrame) {
       const viewport = Math.max(280, container.clientWidth || 960);
       const chart = svgNode("svg", { viewBox: "0 0 " + viewport + " 104", role: "group", "aria-label": t("dashboard.chartLabel", t("dashboard." + filters.metric)), class: "dashboard-plot" });
       const defs = svgNode("defs", {}), pattern = svgNode("pattern", { id: "dashboard-partial-pattern", width: 6, height: 6, patternUnits: "userSpaceOnUse" });
@@ -382,7 +465,8 @@
       });
       const notes = [t("dashboard.utc")];
       if (buckets.some(bucket => bucket.summary.tokens[filters.metric].value !== null && bucket.summary.tokens[filters.metric].complete < bucket.runs.length)) notes.push(t("dashboard.partialBars"));
-      container.append(chart, node("p", notes.join(" · "), "dashboard-data-note dashboard-chart-note"));
+      plotFrame.append(chart);
+      const note = node("p", notes.join(" · "), "dashboard-data-note dashboard-chart-note dashboard-notice"); note.title = note.textContent; container.append(note);
     }
     function drawTable(runs, range) {
       const section = node("section", undefined, "dashboard-breakdown"); section.setAttribute("aria-label", t("dashboard.breakdown")); section.append(node("h2", t("dashboard.breakdown")));
@@ -403,13 +487,223 @@
       }
       table.append(head, rows); wrapper.append(table); section.append(wrapper); body.append(section);
     }
-    function request(force = false) {
+    function renderToday() {
+      const today = data.select(runs, { period: "today" }).runs, totals = data.summary(today);
+      todaySummary.replaceChildren(node("h2", t("dashboard.todayProject")));
+      if (signature === undefined) { const notice = node("p", t(requestExpired || usageError ? "dashboard.dataUnavailable" : "dashboard.loading"), "dashboard-data-note dashboard-notice"); notice.title = notice.textContent; todaySummary.append(notice); return; }
+      if (!today.length) { todaySummary.append(node("p", t("dashboard.emptyToday"), "dashboard-data-note")); return; }
+      const values = node("dl", undefined, "dashboard-today-metrics");
+      for (const [key, value] of [["inputTokens", totals.tokens.inputTokens.value], ["outputTokens", totals.tokens.outputTokens.value], ["records", totals.runs]]) {
+        const entry = node("div"); entry.dataset.summaryMetric = key; entry.append(node("dt", t("dashboard." + key)), node("dd", amount(value))); values.append(entry);
+      }
+      todaySummary.append(values);
+      const note = node("p", t("dashboard.partialUsage"), "dashboard-data-note dashboard-notice"); note.hidden = totals.tokens.inputTokens.complete === totals.runs && totals.tokens.outputTokens.complete === totals.runs; todaySummary.append(note);
+      const link = node("button", t("dashboard.details"), "dashboard-model-link"); link.type = "button"; link.addEventListener("click", () => selectTab("tokens")); todaySummary.append(link);
+    }
+    function drawComposition(selected) {
+      const value = data.composition(selected), section = node("section", undefined, "dashboard-composition");
+      section.append(node("h2", t("dashboard.composition")));
+      const note = node("p", t(value.total ? "dashboard.compositionBase" : "dashboard.noComposition", number(value.total || 0), number(value.measured), number(selected.length)), "dashboard-data-note dashboard-notice"); note.title = note.textContent; section.append(note);
+      const list = node("div", undefined, "dashboard-ratio-list");
+      for (const [key, count] of Object.entries(value.parts)) {
+        const row = node("div", undefined, "dashboard-ratio-row"), percent = value.total ? count / value.total * 100 : 0;
+        row.dataset.composition = key;
+        const progress = node("progress"); progress.max = 100; progress.value = percent; progress.setAttribute("aria-label", t("dashboard.composition." + key));
+        if (!value.total) { progress.style.visibility = "hidden"; progress.setAttribute("aria-hidden", "true"); }
+        row.append(node("span", t("dashboard.composition." + key)), progress, node("span", value.total ? percent.toLocaleString(language, { maximumFractionDigits: 1 }) + "%" : "—"));
+        row.title = number(count); list.append(row);
+      }
+      section.append(list); body.append(section);
+    }
+    function runLinks(parent, references) {
+      const list = node("ul", undefined, "dashboard-analysis-runs");
+      for (const run of references) {
+        const item = node("li"), link = node("button", run.title || run.runId, "dashboard-model-link"); link.type = "button";
+        link.dataset.dashboardFocus = "analysis/run/" + run.agentId + "/" + run.runId;
+        link.addEventListener("click", () => openLogs({ agentId: run.agentId, runId: run.runId }));
+        item.append(link); if (run.at) item.append(node("small", timestamp(run.at), "dashboard-data-note")); list.append(item);
+      }
+      parent.append(list);
+    }
+    const percentage = value => value.toLocaleString(language, { maximumFractionDigits: 1 }) + "%";
+    function analysisMetrics(target, entries) {
+      const metrics = node("dl", undefined, "dashboard-today-metrics dashboard-analysis-metrics");
+      for (const [key, label, value, note] of entries) {
+        const item = node("div"); item.dataset.analysisMetric = key;
+        item.append(node("dt", label), node("dd", value));
+        if (note) item.append(node("small", note, "dashboard-data-note")); metrics.append(item);
+      }
+      target.append(metrics);
+    }
+    function analysisBar(parent, key, label, count, total, activate, previous) {
+      const button = node("button", undefined, "dashboard-analysis-bar"); button.type = "button";
+      button.dataset.analysisGroup = key; button.dataset.dashboardFocus = "analysis/" + key;
+      const line = node("span", undefined, "dashboard-ranking-label");
+      line.append(node("span", label, "dashboard-ranking-name"), node("span", t("dashboard.analysisCount", number(count)) + " · " + percentage(total ? count / total * 100 : 0), "dashboard-ranking-value"));
+      const track = node("span", undefined, "dashboard-ranking-track"); track.setAttribute("aria-hidden", "true");
+      const bar = node("span", undefined, "dashboard-ranking-fill"); bar.style.width = (total ? count / total * 100 : 0) + "%"; track.append(bar);
+      button.append(line, track);
+      if (previous) {
+        const old = node("span", undefined, "dashboard-ranking-previous"); old.style.width = previous.percent + "%"; track.append(old);
+        const change = (total ? count / total * 100 : 0) - previous.percent;
+        button.append(node("span", t("dashboard.analysisCompare", number(previous.count), percentage(previous.percent), (change > 0 ? "+" : "") + change.toLocaleString(language, { maximumFractionDigits: 1 })), "dashboard-ranking-comparison"));
+      }
+      button.addEventListener("click", activate); parent.append(button); return button;
+    }
+    function resourceTrend(target, selected, current, register) {
+      const dated = selected.runs.map(data.time).filter(value => value !== null);
+      if (!dated.length) return;
+      const from = selected.bounds.from ?? dated.reduce((a, b) => Math.min(a, b), Infinity), to = selected.bounds.to ?? dated.reduce((a, b) => Math.max(a, b), -Infinity) + 1;
+      const unit = to - from > 60 * 86400000 ? "month" : to - from <= 86400000 ? "hour" : "day";
+      const key = run => run.agentId + "/" + run.runId;
+      const complete = new Set(analysis.filter(value => value.resourceState === "observed").map(key));
+      const ids = kind => new Set(current.resources.filter(group => group.kind === kind).flatMap(group => group.runs.map(key)));
+      const skills = ids("skill"), documents = ids("document");
+      const buckets = data.series(selected.runs, unit, selected.bounds).map(bucket => ({ ...bucket,
+        skill: bucket.runs.filter(run => skills.has(key(run))), document: bucket.runs.filter(run => documents.has(key(run))),
+        known: bucket.runs.filter(run => complete.has(key(run))).length }));
+      const section = node("section", undefined, "dashboard-analysis-trend");
+      const header = node("header", undefined, "dashboard-section-header"); header.append(node("h2", t("dashboard.resourceTrend")));
+      const legend = node("div", undefined, "dashboard-analysis-legend");
+      for (const kind of ["skill", "document"]) { const label = node("span", t("dashboard.resource." + kind)); label.dataset.series = kind; legend.append(label); }
+      header.append(legend); section.append(header);
+      const width = Math.max(280, target.clientWidth || 700), left = 32, top = 12, height = 96, plot = width - left - 12, step = plot / buckets.length;
+      const peak = buckets.reduce((max, bucket) => Math.max(max, bucket.skill.length, bucket.document.length), 1);
+      const chart = svgNode("svg", { viewBox: `0 0 ${width} 140`, role: "group", "aria-label": t("dashboard.resourceTrend"), class: "dashboard-plot dashboard-activity-plot" });
+      for (const value of [...new Set([0, Math.ceil(peak / 2), peak])]) {
+        const y = top + height * (1 - value / peak);
+        chart.append(svgNode("line", { x1: left, x2: width - 12, y1: y, y2: y, class: "dashboard-grid-line" }), svgNode("text", { x: left - 8, y: y + 4, "text-anchor": "end", class: "dashboard-axis-label" }, number(value)));
+      }
+      const stride = Math.max(1, Math.ceil(buckets.length / Math.max(2, Math.floor(plot / 80))));
+      buckets.forEach((bucket, index) => {
+        const x = left + index * step, partial = bucket.known < bucket.runs.length;
+        const date = new Date(bucket.at).toISOString(), label = unit === "hour" ? date.slice(11, 16) : unit === "month" ? date.slice(0, 7) : date.slice(5, 10);
+        const description = t("dashboard.resourceTrendPoint", date.slice(0, unit === "hour" ? 16 : 10), number(bucket.skill.length), number(bucket.document.length)) + (partial ? " · " + t("dashboard.analysisPartial") : "");
+        const group = svgNode("g", { class: "dashboard-chart-bucket", "data-activity-bucket": bucket.at });
+        group.append(svgNode("title", {}, description));
+        for (const [offset, kind] of ["skill", "document"].entries()) {
+          const count = bucket[kind].length;
+          if (count) group.append(svgNode("rect", { x: x + step * (.14 + offset * .37), y: top + height * (1 - count / peak), width: Math.max(.2, Math.min(24, step * .28)), height: height * count / peak, class: "dashboard-activity-bar", "data-series": kind }));
+        }
+        if (partial) group.append(svgNode("text", { x: x + step / 2, y: top + height - 4, "text-anchor": "middle", class: "dashboard-axis-label" }, "?"));
+        group.append(svgNode("rect", { x, y: top, width: Math.max(.2, step), height, class: "dashboard-chart-hit" }));
+        const references = bucket.runs.filter(run => skills.has(key(run)) || documents.has(key(run)));
+        if (references.length) {
+          group.setAttribute("role", "button"); group.setAttribute("tabindex", "0"); group.setAttribute("aria-label", description);
+          group.dataset.dashboardFocus = "analysis/period/" + bucket.at;
+          const activate = register("period/" + bucket.at, date.slice(0, unit === "hour" ? 16 : 10) + " UTC", description, references, group);
+          group.addEventListener("click", activate); group.addEventListener("keydown", event => { if (["Enter", " "].includes(event.key)) { event.preventDefault(); activate(); } });
+        } else group.setAttribute("aria-label", description);
+        chart.append(group);
+        if (index % stride === 0) chart.append(svgNode("text", { x: x + step / 2, y: 132, "text-anchor": "middle", class: "dashboard-axis-label" }, label));
+      });
+      section.append(chart, node("p", "UTC · " + t("dashboard.unit." + unit) + " · " + t("dashboard.resourceTrendNote"), "dashboard-data-note")); target.append(section);
+    }
+    function renderAnalysis(selected) {
+      if (!["resources", "questions"].includes(activeTab)) return;
+      const tab = activeTab, target = tab === "resources" ? resourceBody : questionBody;
+      target.replaceChildren();
+      if (selected.bounds.invalid) { target.append(node("p", t("logs.invalidTime"), "dashboard-empty")); return; }
+      if (!analysis) { target.append(node("p", t(analysisError ? "dashboard.analysisUnavailable" : "dashboard.analysisLoading"), "dashboard-empty")); return; }
+      const current = data.activity(selected.runs, analysis, runs), choices = new Map();
+      const detail = node("section", undefined, "dashboard-analysis-detail"); detail.id = "dashboard-" + tab + "-detail"; detail.hidden = true;
+      const showDetail = (key, focus = true) => {
+        const choice = choices.get(key); analysisSelection[tab] = choice ? key : null;
+        for (const [id, value] of choices) value.button?.setAttribute("aria-expanded", String(id === key));
+        detail.replaceChildren(); detail.hidden = !choice;
+        if (!choice) return;
+        const header = node("header", undefined, "dashboard-section-header"), title = node("h3", t("dashboard.analysisDetails"));
+        title.id = detail.id + "-title"; title.tabIndex = -1; detail.setAttribute("aria-labelledby", title.id);
+        title.dataset.dashboardFocus = "analysis/detail";
+        const close = node("button", t("dashboard.analysisClose"), "dashboard-model-link"); close.type = "button";
+        close.dataset.dashboardFocus = "analysis/close";
+        close.addEventListener("click", () => { showDetail(null, false); choice.button?.focus({ preventScroll: true }); }); header.append(title, close);
+        detail.append(header, node("code", choice.title, "dashboard-analysis-source"), node("p", choice.description, "dashboard-data-note"));
+        runLinks(detail, choice.references);
+        if (choice.previous?.length) { detail.append(node("h3", t("dashboard.previousPeriod"))); runLinks(detail, choice.previous); }
+        if (focus) { detail.scrollIntoView({ block: "nearest" }); title.focus({ preventScroll: true }); }
+      };
+      const register = (key, title, description, references, button, previous) => {
+        choices.set(key, { title, description, references, button, previous });
+        if (button) { button.setAttribute("aria-controls", detail.id); button.setAttribute("aria-expanded", "false"); }
+        return () => showDetail(key);
+      };
+      if (tab === "resources") {
+        const tracked = current.trackedRuns.length, count = kind => current.resources.filter(value => value.kind === kind).length;
+        analysisMetrics(target, [
+          ["skills", t("dashboard.referencedSkills"), tracked ? number(count("skill")) : "—"],
+          ["documents", t("dashboard.referencedDocuments"), tracked ? number(count("document")) : "—"],
+          ["reach", t("dashboard.referenceShare"), tracked ? percentage(current.referenced.length / tracked * 100) : "—", t("dashboard.referenceBase", number(current.referenced.length), number(tracked))]
+        ]);
+        target.append(node("p", t("dashboard.resourceCoverage", number(tracked), number(selected.runs.length)) + (current.partial ? " · " + t("dashboard.partialActivities", number(current.partial)) : ""), "dashboard-data-note"));
+        const rankings = node("div", undefined, "dashboard-analysis-rankings");
+        for (const kind of ["skill", "document"]) {
+          const section = node("section", undefined, "dashboard-resource-section"); section.dataset.resourceKind = kind;
+          section.append(node("h2", t("dashboard.resource." + kind) + " · " + t("dashboard.referenceRanking")));
+          const values = current.resources.filter(group => group.kind === kind), list = node("div", undefined, "dashboard-ranking");
+          const names = new Map();
+          for (const group of values) { const basename = group.name.split(/[\\/]/).at(-1); names.set(basename, (names.get(basename) || 0) + 1); }
+          if (!values.length) section.append(node("p", t("dashboard.noResourceObservations"), "dashboard-data-note"));
+          const renderRows = () => {
+            list.replaceChildren();
+            for (const group of expandedRankings.has(kind) ? values : values.slice(0, 5)) {
+              const parts = group.name.split(/[\\/]/), basename = parts.at(-1);
+              const duplicate = names.get(basename) > 1;
+              const label = duplicate ? parts.slice(-2).join("/") : basename;
+              const button = analysisBar(list, group.key, label, group.runs.length, tracked, () => showDetail(group.key));
+              register(group.key, group.name, t("dashboard.resourceCounts", number(group.runs.length), number(group.read)) + (group.invoke ? " · " + t("dashboard.invocations", number(group.invoke)) : ""), group.runs, button);
+              button.setAttribute("aria-expanded", String(analysisSelection[tab] === group.key));
+            }
+          };
+          renderRows(); section.append(list);
+          if (values.length > 5) {
+            const more = node("button", "", "dashboard-model-link dashboard-ranking-more"); more.type = "button";
+            more.dataset.dashboardFocus = "analysis/more/" + kind;
+            const update = () => { more.textContent = t(expandedRankings.has(kind) ? "dashboard.rankingTop" : "dashboard.rankingAll", number(values.length)); more.setAttribute("aria-expanded", String(expandedRankings.has(kind))); };
+            more.addEventListener("click", () => { if (expandedRankings.has(kind)) expandedRankings.delete(kind); else expandedRankings.add(kind); renderRows(); update(); }); update(); section.append(more);
+          }
+          rankings.append(section);
+        }
+        target.append(rankings); resourceTrend(target, selected, current, register);
+        target.append(node("p", t("dashboard.resourceMethod"), "dashboard-data-note"));
+      } else {
+        const previous = data.activity(selected.previous, analysis, runs), comparable = selected.bounds.previousFrom !== undefined && previous.questionCount > 0;
+        const largest = current.questions[0], unclassified = current.questions.find(group => group.key === "unclassified")?.runs.length || 0;
+        analysisMetrics(target, [
+          ["questions", t("dashboard.questionTotal"), number(current.questionCount), comparable ? t("dashboard.previousQuestions", number(previous.questionCount)) : ""],
+          ["leading", t("dashboard.questionLeading"), largest ? t("dashboard.question." + largest.key) : "—", largest ? percentage(largest.runs.length / current.questionCount * 100) : ""],
+          ["unclassified", t("dashboard.question.unclassified"), number(unclassified), current.questionCount ? percentage(unclassified / current.questionCount * 100) : ""]
+        ]);
+        const section = node("section", undefined, "dashboard-question-distribution");
+        section.append(node("h2", t("dashboard.questionDistribution")));
+        const period = (from, to) => new Date(from).toISOString().slice(0, 10) + " – " + new Date(to - 1).toISOString().slice(0, 10);
+        if (selected.bounds.previousFrom !== undefined) section.append(node("p", t("dashboard.analysisPeriods", period(selected.bounds.from, selected.bounds.to), period(selected.bounds.previousFrom, selected.bounds.previousTo)), "dashboard-data-note"));
+        if (!comparable) section.append(node("p", t(selected.bounds.previousFrom === undefined ? "dashboard.noComparisonPeriod" : "dashboard.noPreviousQuestions"), "dashboard-data-note"));
+        if (!current.questionCount) section.append(node("p", t("dashboard.noQuestions"), "dashboard-empty"));
+        else {
+          const old = new Map(previous.questions.map(group => [group.key, group]));
+          const groups = [...current.questions, ...previous.questions.filter(group => !current.questions.some(value => value.key === group.key)).map(group => ({ key: group.key, runs: [] }))];
+          for (const group of groups) {
+            const label = t("dashboard.question." + group.key), prior = old.get(group.key)?.runs || [];
+            const button = analysisBar(section, group.key, label, group.runs.length, current.questionCount, () => showDetail(group.key), comparable ? { count: prior.length, percent: prior.length / previous.questionCount * 100 } : null);
+            register(group.key, label, t("dashboard.analysisCount", number(group.runs.length)), group.runs, button, comparable ? prior : []);
+          }
+        }
+        target.append(section, node("p", t("dashboard.questionMethod", number(current.questionCount)), "dashboard-data-note"));
+        target.append(node("p", t("dashboard.questionCoverage", number(current.questionObserved), number(current.eligible)) + (comparable ? " · " + t("dashboard.previousCoverage", number(previous.questionObserved), number(previous.eligible)) : ""), "dashboard-data-note"));
+      }
+      const checked = node("p", (analysisError ? t("dashboard.analysisRefreshFailed") + " · " : "") + t("dashboard.checked", timestamp(analysisAt)), "dashboard-data-note dashboard-analysis-checked dashboard-notice"); checked.title = checked.textContent; target.append(detail, checked);
+      showDetail(analysisSelection[tab], false);
+    }
+    function request(force = false, includeAnalysis = false) {
+      needsAnalysis ||= includeAnalysis;
       if (!visible || pending || (requestExpired && !force)) return;
       requestExpired = false;
       pending = true;
-      vscode.postMessage({ type: "usage.request", requestId: ++requestId });
+      requestedAnalysis = needsAnalysis; needsAnalysis = false;
+      vscode.postMessage({ type: "usage.request", requestId: ++requestId, ...(requestedAnalysis ? { analysis: true } : {}) });
       clearTimeout(requestTimer);
-      requestTimer = setTimeout(() => { pending = false; requestExpired = true; updateRefresh(); status.hidden = false; status.textContent = t("dashboard.response.unconfirmed"); }, 30000);
+      requestTimer = setTimeout(() => { pending = false; requestExpired = true; if (requestedAnalysis) analysisError = true; updateRefresh(); render(); updateStatus(t("dashboard.response.unconfirmed")); }, 30000);
     }
     let resizeFrame;
     window.addEventListener("resize", () => {
@@ -418,22 +712,31 @@
     const timer = setInterval(() => { if (visible && !document.hidden) request(); }, 5000);
     const accountTimer = setInterval(() => { if (visible && !document.hidden) requestAccounts(); }, 60000);
     window.addEventListener("pagehide", () => { clearInterval(timer); clearInterval(accountTimer); clearTimeout(requestTimer); clearTimeout(accountRequestTimer); cancelAnimationFrame(resizeFrame); });
+    selectTab("overview");
     return {
       setVisible(value) { visible = value; if (value) { request(); requestAccounts(); requestAnimationFrame(() => { if (visible) { if (signature !== undefined) render(); renderAccounts(); } }); } },
       receive(message) {
         if (message.type === "usage.account.report") {
           if (message.requestId !== accountRequestId) return;
+          if (message.refreshing === true) {
+            accountSnapshot = true; accounts = message.accounts || []; accountsReceived = accounts.length > 0; renderAccounts(); return;
+          }
+          accountSnapshot = false;
           clearTimeout(accountRequestTimer); accountRequestExpired = false; accountPending = false; accountsReceived = true; accounts = message.accounts || []; updateRefresh(); renderAccounts(); return;
         }
         if (message.type !== "usage.report" || message.requestId !== requestId) return;
         clearTimeout(requestTimer); requestExpired = false; pending = false; updateRefresh();
-        if (message.error) { status.hidden = false; status.textContent = t("logs.error") + " · " + message.error; return; }
+        if (message.error) { usageError = true; if (requestedAnalysis) analysisError = true; render(); updateStatus(t("logs.error") + " · " + message.error); return; }
+        usageError = false;
+        const receivedAnalysis = Array.isArray(message.analysis);
+        if (receivedAnalysis) { analysis = message.analysis; analysisAt = Date.now(); analysisError = false; }
+        else if (requestedAnalysis) analysisError = true;
         const next = data.unique(message.runs || []), nextSignature = JSON.stringify(next.map(run => [run.agentId, run.runId, run.at, run.measurement?.provider, run.measurement?.model, run.measurement?.tokens, run.measurement?.partial]));
         runs = next;
         if (signature !== nextSignature) { signature = nextSignature; populate(); render(); }
-        else if (renderedClock !== Math.floor(Date.now() / (filters.unit === "hour" ? 3600000 : 86400000))) render();
-        status.hidden = !message.issues?.length;
-        status.textContent = message.issues?.length ? t("dashboard.partialSources", message.issues.length) : "";
+        else if (receivedAnalysis || requestedAnalysis || renderedClock !== Math.floor(Date.now() / (filters.unit === "hour" ? 3600000 : 86400000))) render();
+        updateStatus(message.issues?.length ? t("dashboard.partialSources", message.issues.length) : "");
+        if (needsAnalysis) request();
       }
     };
   };

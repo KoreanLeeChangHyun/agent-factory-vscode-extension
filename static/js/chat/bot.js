@@ -424,7 +424,8 @@ globalThis.AgentFactoryChat.bot = function (host) {
     const name = botDisplayName();
     botMenu.querySelector("strong").textContent = t("bot.named.care", name);
     botMenu.setAttribute("aria-label", t("bot.named.care", name));
-    document.getElementById("settings-tab-bot").textContent = t("ui.bot");
+    const settingsTab = document.getElementById("settings-tab-bot");
+    (settingsTab.querySelector(".settings-tab-caption") || settingsTab).textContent = t("ui.bot");
     document.getElementById("bot-current-character").textContent = t("bot.current.character", name);
     botPromptEditor.setAttribute("aria-label", t("bot.named.prompt", name));
     chatShortcuts.renderShortcuts();

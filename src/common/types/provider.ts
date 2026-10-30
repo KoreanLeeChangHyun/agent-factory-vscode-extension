@@ -18,13 +18,17 @@ export interface ProviderAuthStatus {
   readonly path?: string;
 }
 
-/** What the providers tab can install: a provider CLI or the Python the plugin runtime runs on. */
-export type SetupTarget = ProviderId | "python";
-export const SETUP_TARGETS: readonly SetupTarget[] = ["codex", "claude", "antigravity", "python"];
+/**
+ * What the providers tab installs in a visible terminal: a provider CLI, or the Linux system libraries Chromium needs
+ * ("browser-libraries", installed by Playwright itself). Python, Git, Node.js and PyYAML go to the managed tools folder.
+ */
+export type SetupTarget = ProviderId | "browser-libraries";
+export const SETUP_TARGETS: readonly SetupTarget[] = ["codex", "claude", "antigravity", "browser-libraries"];
 
 /** Software and Python libraries the Agent Factory plugin runtime uses on this host. */
 export type FactoryDependencyId = "python" | "git" | "node" | "npm" | "pyyaml";
-export const FACTORY_SOFTWARE_IDS = ["python", "git", "node", "npm"] as const;
+/** Paths that can be chosen by hand when detection fails; Playwright and Chromium are the plugin's test tools. */
+export const FACTORY_SOFTWARE_IDS = ["python", "git", "node", "npm", "playwright", "chromium"] as const;
 export type FactorySoftwareId = typeof FACTORY_SOFTWARE_IDS[number];
 export type FactorySoftwarePaths = Partial<Readonly<Record<FactorySoftwareId, string>>>;
 

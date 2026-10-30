@@ -16,6 +16,25 @@ async function checkUiUxSafety(page) {
   await settle();
   const envelopeDisplay = await page.locator('.message-assistant .message-content').last().textContent();
   assert.equal(envelopeDisplay.trim(), '검토 결과 본문');
+  await page.locator('.message-assistant .answer-copy').last().click();
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'message.copy').at(-1)),
+    {type: 'message.copy', text: envelope.resultText}, 'Copy exposes the answer, not internal result metadata');
+  const untrusted = '<script>window.chatUnsafe = true</script>\n\n<img src=x onerror="window.chatUnsafe = true">\n\n[unsafe](javascript:window.chatUnsafe=true) [command](command:workbench.action.closeWindow) [data](data:text/html,test)';
+  await page.evaluate(text => window.dispatchEvent(new MessageEvent('message', {data: {type: 'chat.assistant', phase: 'final', text}})), untrusted);
+  await settle();
+  const unsafeAnswer = page.locator('.message-assistant').last();
+  assert.equal(await unsafeAnswer.locator('script, [onerror], [onclick], a[href^="javascript:"], a[href^="data:"]').count(), 0);
+  assert.equal(await page.evaluate(() => window.chatUnsafe), undefined, 'Untrusted answer markup cannot run code');
+  const { importTypeScript } = await import('../support/import-typescript.mjs');
+  const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
+  const commandLink = unsafeAnswer.locator('a[href^="command:"]');
+  await commandLink.click();
+  const rejectedLink = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'link.open').at(-1));
+  assert.equal(rejectedLink.href, 'command:workbench.action.closeWindow');
+  assert.equal(parseClientMessage(rejectedLink), undefined, 'The host rejects command links before dispatch');
+  await unsafeAnswer.locator('.answer-copy').click();
+  assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'message.copy').at(-1).text), untrusted,
+    'Copy retains source text without executing it');
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: {
     type: 'attachments.add', attachments: Array.from({ length: 101 }, (_, i) => ({
       id: 'review-file-' + i, kind: 'file', name: i + '.txt', uri: 'file:///synthetic/' + i + '.txt'
@@ -107,8 +126,8 @@ async function checkUiUxSafety(page) {
   });
   assert.equal(attachmentRendering.addedChipNodes, 100); assert.equal(attachmentRendering.retainedFiles, 101); assert.equal(attachmentRendering.focusRetainedAfterArrival, true);
 
-  await page.goto(new URL('/center', page.url()).href);
   await page.clock.install();
+  await page.goto(new URL('/center?view=dashboard', page.url()).href);
   await emit({ type: 'control.center.project', projectRoot: '/synthetic', view: 'dashboard' });
   await page.locator('.dashboard-refresh').click();
   await page.clock.fastForward(31000);
@@ -158,6 +177,7 @@ async function checkUiUxSafety(page) {
   await emit({ type: 'notes.save.result', scope: 'workspace', requestId: copy.requestId, id: copy.note.id, note: { ...copy.note, revision: 1 } });
   assert.equal(await page.locator('#notes-back').isDisabled(), false);
   const report = { host: 'browser fixture; simulated acquireVsCodeApi', envelopeDisplay, attachmentCount, stream,
+    answerSafety: { resultMetadataExcludedFromCopy: true, activeMarkupBlocked: true, sourceCopyPreserved: true },
     uriDrop: { delayedSendBlocked: true, submittedFiles: submitted.attachments.length, cancelledCompletionIgnored: true, duplicateCompletionIgnored: true, overlappingBatchesPreserved: true },
     attachmentRendering, dashboardRecovery, noteRecovery: { savedRevisionReconciled: true, newerDraftSubmitted: true, oldAcknowledgementIgnored: true, conflictDraftPreserved: true, explicitCopySaved: true } };
 

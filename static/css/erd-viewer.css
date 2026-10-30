@@ -9,3 +9,5 @@ nav { flex-wrap: wrap; }
 #viewport:active { cursor: grabbing; }
 #viewport:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 #diagram { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; }
+#problems { flex: none; margin: 0; max-height: 35vh; overflow: auto; }
+body.af-stale #diagram { opacity: 0.35; filter: grayscale(0.6); }

@@ -249,10 +249,9 @@ async function checkAgentModels(page) {
   await page.locator('#agent-default-scope').selectOption('project');
   for (const width of [795, 566, 320]) {
     await page.setViewportSize({ width, height: 740 });
-    // The scope selector and saved-set picker share the heading row with the close button.
-    const [picker, scope, close] = await Promise.all(['#agent-preset-picker', '#agent-default-scope', '.agent-settings-close'].map(s => page.locator('#model-menu ' + s).boundingBox()));
-    for (const box of [scope, close]) assert.ok(Math.abs(box.y + box.height / 2 - picker.y - picker.height / 2) < 2, JSON.stringify([width, picker, box]));
-    assert.ok(scope.x + scope.width <= picker.x && picker.x + picker.width <= close.x, JSON.stringify([width, scope, picker, close]));
+    const picker = await page.locator('#model-menu #agent-preset-picker').boundingBox();
+    assert.ok(picker.x >= 0 && picker.x + picker.width <= width, JSON.stringify([width, picker]));
+    assert.equal(await page.locator('#model-menu #chat-local-settings, #model-menu .agent-settings-close').count(), 0);
     assert.equal(await page.locator('#model-menu').getByText('우선순위', { exact: false }).count(), 0);
     for (const row of await page.locator('#agent-default-fields .agent-model-row').all()) {
       const model = await row.locator('button[data-field=model]').boundingBox();

@@ -8,13 +8,17 @@
 //      the conductor's own answers)
 //   node scripts/debug-chat.mjs snapshot [--chat 지휘자]
 //   node scripts/debug-chat.mjs clear [--chat 지휘자]
+//   node scripts/debug-chat.mjs reset-sandbox-view --authorization-reference message:<id>
+//     (development sandbox only; refuses while any runtime Main session remains)
 //   node scripts/debug-chat.mjs close [--chat 지휘자]   (closes the chat's tab; the next snapshot/capture reopens it)
 //   node scripts/debug-chat.mjs result <id>
-//   node scripts/debug-chat.mjs reload            (restarts the development host's extension host to load a new build)
+//   node scripts/debug-chat.mjs reload            (reloads the development window and restores its tabs with the new build)
 //   node scripts/debug-chat.mjs quota [claude] [codex] [antigravity]   (marks providers as used up for the automatic
 //     provider switch until cleared by `quota` without providers or a host restart; no real quota is spent)
-//   node scripts/debug-chat.mjs capture [--chat 지휘자] [--view performers|dashboard|flow|logs|docs] [--click "#model-button" ...] [--keep]
+//   node scripts/debug-chat.mjs capture [--chat 지휘자] [--view performers|dashboard|flow|chat|logs|docs] [--click "#model-button" ...] [--keep]
 //                                       [--element ".composer"] [--out shot.png]
+//   capture --keep --select "select" "value" --fill "input" "text" [--click "button"]
+//     (operate live form controls before clicks; keep also leaves the control-center screen open)
 //     (the chat serializes its live document; Playwright renders it with the extension's own CSS into a PNG. Clicks run
 //      before the capture and are undone afterwards unless --keep. --view captures that control center screen of the chat's
 //      project instead; a screen that was not open opens without focus and closes again. Playwright is found by
@@ -39,7 +43,7 @@ const candidates = [
 
 const args = process.argv.slice(2);
 const command = args.shift();
-const options = { chat: undefined, gapMs: undefined, waitSec: 1800, json: false, bridge: undefined, clicks: [], keep: false, element: undefined, out: undefined, follow: true, view: undefined };
+const options = { chat: undefined, gapMs: undefined, waitSec: 1800, json: false, bridge: undefined, clicks: [], controls: [], keep: false, element: undefined, out: undefined, follow: true, view: undefined };
 const positional = [];
 for (let index = 0; index < args.length; index++) {
   const arg = args[index];
@@ -49,9 +53,11 @@ for (let index = 0; index < args.length; index++) {
   else if (arg === "--bridge") options.bridge = args[++index];
   else if (arg === "--json") options.json = true;
   else if (arg === "--click") options.clicks.push(args[++index]);
+  else if (arg === "--select" || arg === "--fill") options.controls.push({ kind: arg.slice(2), selector: args[++index], value: args[++index] });
   else if (arg === "--keep") options.keep = true;
   else if (arg === "--no-follow") options.follow = false;
   else if (arg === "--view") options.view = args[++index];
+  else if (arg === "--authorization-reference") options.authorizationReference = args[++index];
   else if (arg === "--element") options.element = args[++index];
   else if (arg === "--out") options.out = args[++index];
   else positional.push(arg);
@@ -59,7 +65,8 @@ for (let index = 0; index < args.length; index++) {
 
 const bridge = options.bridge ?? candidates.find(path => existsSync(join(path, "bridge.json")));
 const fail = text => { console.error(text); process.exit(1); };
-if (!["status", "send", "snapshot", "clear", "result", "reload", "capture", "quota", "close"].includes(command)) fail("usage: debug-chat.mjs status|send|snapshot|clear|result|reload|capture|quota|close ... (see the header of this file)");
+if (!["status", "send", "snapshot", "clear", "result", "reload", "capture", "quota", "close", "reset-sandbox-view"].includes(command)) fail("Unknown debug action (see the header of this file)");
+if (command === "reset-sandbox-view" && !options.authorizationReference?.trim()) fail("reset-sandbox-view requires --authorization-reference");
 if (!bridge) fail(`No chat test bridge found (looked in ${candidates.join(", ")}). Build the extension and reload the sandbox development host.`);
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 
@@ -93,15 +100,16 @@ if (command === "result") {
   process.exit(guidanceLeaks(result).length ? 3 : 0);
 }
 
-if (["send", "clear", "reload"].includes(command)) await waitForLease();
+if (["send", "clear", "reload", "reset-sandbox-view"].includes(command) || command === "capture" && (options.controls.length || options.clicks.length)) await waitForLease();
 
 const id = `${new Date().toISOString().replace(/[-:.]/g, "").slice(0, 15)}-${randomBytes(3).toString("hex")}`;
 const request = { schemaVersion: 1, id, action: command,
+  ...(command === "reset-sandbox-view" ? { authorizationReference: options.authorizationReference } : {}),
   ...(options.chat ? { chat: options.chat } : {}),
   ...(command === "send" ? { messages: positional, ...(options.follow ? {} : { follow: false }) } : {}),
   ...(command === "quota" ? { exhausted: positional } : {}),
   ...(options.gapMs !== undefined ? { gapMs: options.gapMs } : {}),
-  ...(command === "capture" ? { clicks: options.clicks, ...(options.keep ? { keep: true } : {}), ...(options.view ? { view: options.view } : {}) } : {}) };
+  ...(command === "capture" ? { clicks: options.clicks, controls: options.controls, ...(options.keep ? { keep: true } : {}), ...(options.view ? { view: options.view } : {}) } : {}) };
 if (command === "send" && !positional.length) fail("send needs at least one message");
 const target = join(bridge, "requests", `${id}.json`);
 await writeFile(`${target}.tmp`, JSON.stringify(request), { mode: 0o600 });

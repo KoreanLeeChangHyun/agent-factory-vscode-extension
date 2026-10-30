@@ -169,3 +169,23 @@ test("failure to save an accepted acknowledgement cannot create another run on r
   assert.equal(event.submission.runId, "run-accepted");
   assert.equal(calls, 1);
 });
+
+test("screen masking survives protocol and outbox restore without changing model text", async () => {
+  const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
+  const input = { ...request("screen-demo"), text: "NOT_A_SECRET_DEMO_ONLY", secureInput: true };
+  const parsed = parseClientMessage(input);
+  assert.equal(parsed.secureInput, true);
+  assert.equal(parsed.text, input.text);
+  assert.equal(parseClientMessage({ ...input, secureInput: "yes" }), undefined);
+  const disk = storage(), outbox = new ChatOutbox(disk, "screen-demo");
+  await outbox.enqueue(parsed, "workspace-write", true);
+  const restored = new ChatOutbox(disk, "screen-demo");
+  assert.equal(restored.get(input.id).request.secureInput, true);
+  let observed;
+  await restored.wrap({ async send(_agent, text, execution) {
+    observed = { text, execution };
+    return { agentId: "main-demo", runId: "run-demo" };
+  } }).send("main-demo", input.text, { messageId: input.id, fast: false });
+  assert.equal(observed.text, input.text);
+  assert.equal(observed.execution.secureInput, undefined);
+});

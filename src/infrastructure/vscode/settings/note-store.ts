@@ -15,6 +15,8 @@ export interface Note {
   readonly id: string;
   readonly title: string;
   readonly body: string;
+  /** Only explicit opt-in makes a note available to AI. Missing legacy values are private. */
+  readonly shared?: boolean;
   readonly attachments?: readonly NoteAttachment[];
   readonly folder?: string;
   readonly revision: number;
@@ -46,6 +48,14 @@ export class NoteStore {
   }
   public folders(scope: NoteScope): Promise<string[]> {
     return this.enqueue(scope, async storage => storage.get<string[]>(FOLDERS) ?? []);
+  }
+  public async sharedNotes(scope: NoteScope, query = ""): Promise<Note[]> {
+    const needle = query.toLocaleLowerCase();
+    return (await this.list(scope)).filter(note => note.shared === true &&
+      (!needle || [note.title, note.body, note.folder ?? ""].some(text => text.toLocaleLowerCase().includes(needle))));
+  }
+  public async sharedNote(scope: NoteScope, id: string): Promise<Note | undefined> {
+    return (await this.sharedNotes(scope)).find(note => note.id === id);
   }
   public createFolder(scope: NoteScope, folder: string, unique = false): Promise<string> {
     return this.enqueue(scope, async storage => {
@@ -146,6 +156,7 @@ export class NoteStore {
     });
   }
   private async saveInStorage(storage: Storage, input: Omit<Note, "updatedAt">, trustedAttachments = false): Promise<Note> {
+    if (input.shared !== undefined && typeof input.shared !== "boolean") throw new Error("Invalid note sharing state");
     if (!validNoteFolder(input.folder ?? "")) throw new Error("Invalid folder name");
     if (input.folder && !(storage.get<string[]>(FOLDERS) ?? []).includes(input.folder)) throw new Error("Folder does not exist");
     const previous = storage.get<Note>(PREFIX + input.id);
@@ -167,7 +178,8 @@ export class NoteStore {
     // Retain its trusted identity before removing the note's reference.
     const removed = previous?.attachments?.filter(item => !attachments?.some(current => current.id === item.id)) ?? [];
     if (removed.length) await storage.update(ATTACHMENT_HISTORY, [...new Map([...history, ...removed].map(item => [item.id, item])).values()]);
-    const note: Note = { ...input, ...(attachments ? { attachments } : {}), revision: input.revision + 1, updatedAt: new Date().toISOString() };
+    const note: Note = { ...input, shared: input.shared ?? previous?.shared ?? false,
+      ...(attachments ? { attachments } : {}), revision: input.revision + 1, updatedAt: new Date().toISOString() };
     await storage.update(PREFIX + note.id, note);
     return note;
   }

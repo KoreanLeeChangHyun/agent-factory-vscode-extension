@@ -27,7 +27,6 @@ import type { AgentDefaults } from "../../../core/config/agent-settings";
 
 export const MAESTRO_SET_ID = "factory-maestro";
 export const MAESTRO_SET_NAME = "Maestro";
-export const MAESTRO_POLICY_RESEARCHED_AT = "2026-10-17";
 
 export type MaestroRole = "main" | "router" | "editor" | "work" | "workLight" | "verification" | "explore" | "scribe" | "designer" | "resolver";
 type Candidate = AgentModelSetting & { readonly model: string };

@@ -27,7 +27,8 @@ globalThis.AgentFactoryChat.conductorUi = function (host) {
   }
   function areaName(item) {
     const area = item?.area;
-    return area ? [area.domain || area.domainId, area.subdomain || area.subdomainId].filter(value => typeof value === "string" && value).join(" / ") : "";
+    const name = area?.domain || area?.domainId;
+    return typeof name === "string" ? name : "";
   }
   const pendingWorker = item => item.status === "awaiting-approval" ||
     item.status === "awaiting-answer" && questionClass(state.timeline.find(event => event.id === latestQuestions.get(item.id))) === "human";
@@ -264,21 +265,19 @@ globalThis.AgentFactoryChat.conductorUi = function (host) {
     const input = projection.get("input:" + event.inputId)?.payload;
     if (input?.status !== "held") return;
     const catalog = event.catalog || input.catalog;
-    if (!Array.isArray(catalog?.domains) || !Array.isArray(catalog?.subdomains)) return;
-    const domain = document.createElement("select"), child = document.createElement("select");
-    domain.setAttribute("aria-label", text("area")); child.setAttribute("aria-label", host.t("maestro.subDomain"));
+    if (!Array.isArray(catalog?.domains)) return;
+    const domain = document.createElement("select");
+    domain.setAttribute("aria-label", text("area"));
     const option = (value, label) => { const item = document.createElement("option"); item.value = value; item.textContent = label; return item; };
     domain.append(option("", text("area")), ...catalog.domains.filter(item => !item.provisional).map(item => option(item.id, item.name)));
-    const impact = document.createElement("p"); impact.className = "conductor-entry-meta";
     const send = button(text("answerAction"), () => {
       const key = "area:" + event.inputId;
-      if (!domain.value || !child.value || answerSubmissions.has(key)) return;
-      answerSubmissions.add(key); send.disabled = domain.disabled = child.disabled = true;
-      host.vscode.postMessage({ type: "conductor.control", action: "resolve-area", inputId: event.inputId, ...(canonicalQuestion(event) ? { questionId: canonicalQuestion(event).id } : {}), area: { domainId: domain.value, subdomainId: child.value } });
+      if (!domain.value || answerSubmissions.has(key)) return;
+      answerSubmissions.add(key); send.disabled = domain.disabled = true;
+      host.vscode.postMessage({ type: "conductor.control", action: "resolve-area", inputId: event.inputId, ...(canonicalQuestion(event) ? { questionId: canonicalQuestion(event).id } : {}), area: { domainId: domain.value } });
     });
-    const preview = () => { const selected = catalog.subdomains.find(item => item.id === child.value); impact.textContent = text("impact") + " · " + (Array.isArray(selected?.writeScope) ? selected.writeScope.join(", ") : text("unavailable")); };
-    const update = () => { child.replaceChildren(option("", host.t("maestro.subDomain")), ...catalog.subdomains.filter(item => item.domainId === domain.value).map(item => option(item.id, item.name))); send.disabled = true; preview(); };
-    domain.addEventListener("change", update); child.addEventListener("change", () => { send.disabled = !child.value; preview(); }); update(); body.append(domain, child, impact, send);
+    send.disabled = true;
+    domain.addEventListener("change", () => { send.disabled = !domain.value; }); body.append(domain, send);
   }
   function renderQuestionMetadata(content, event) {
     const detail = event.detail || {}, own = worker(event.delegationId);
@@ -389,7 +388,7 @@ globalThis.AgentFactoryChat.conductorUi = function (host) {
     const dialog = document.getElementById("conductor-sessions"); const list = dialog.querySelector("ul"); list.replaceChildren();
     for (const item of rows("conductor")) {
       const li = document.createElement("li"); const usage = item.usage;
-      const area = areaName(item) || [item.domain, item.subdomain].filter(value => typeof value === "string" && value).join(" / ");
+      const area = areaName(item) || (typeof item.domain === "string" ? item.domain : "");
       li.textContent = [text("area") + " · " + (area || text("unavailable")), host.t("conductorQueue.conductor", item.ordinal) + " · " + item.id,
         text("slot") + " · " + (item.slot || text("unavailable")), text("epoch") + " " + item.epoch,
         usage?.usedTokens >= 0 && usage?.contextWindowTokens > 0 ? usage.usedTokens + " / " + usage.contextWindowTokens : text("unavailable")].join(" · "); list.append(li);

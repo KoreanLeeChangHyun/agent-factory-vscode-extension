@@ -15,7 +15,7 @@ export function teamTask(value: unknown): TeamTaskRef | undefined {
 export function teamRun(value: unknown): TeamRunRef | undefined {
   const run = readRecordOrUndefined(value);
   if (!run || !textOf(run.runId)) return undefined;
-  return { ...Object.fromEntries((["runId", "role", "status", "model", "provider", "trigger", "workflowId", "taskId", "startedAt", "updatedAt", "finishedAt", "report", "receipt"] as const)
+  return { ...Object.fromEntries((["runId", "role", "status", "model", "reasoningEffort", "provider", "trigger", "workflowId", "taskId", "startedAt", "updatedAt", "finishedAt", "report", "receipt"] as const)
     .flatMap(key => textOf(run[key]) ? [[key, run[key]]] : [])),
     ...Object.fromEntries((["requestRevision", "userRevisionNumber", "attempt"] as const)
       .flatMap(key => Number.isSafeInteger(run[key]) && Number(run[key]) >= 0 ? [[key, Number(run[key])]] : [])) } as unknown as TeamRunRef;

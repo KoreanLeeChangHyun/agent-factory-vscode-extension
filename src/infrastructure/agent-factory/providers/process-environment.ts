@@ -3,7 +3,6 @@ import { access, readdir, readFile, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
-import { localize } from "../../../common/localization";
 import type { FactorySoftwarePaths } from "../../../common/types/provider";
 
 export type CodexCliSource = "configured" | "path" | "shell" | "nvm" | "local";
@@ -48,11 +47,6 @@ export function defaultPythonCommand(platform: NodeJS.Platform = process.platfor
   return platform === "win32" ? "python" : "python3";
 }
 
-export class CodexCliNotFoundError extends Error {
-  // Named so activation can recognize it across separately bundled modules and test doubles.
-  public override readonly name = "CodexCliNotFoundError";
-}
-
 /** Apply one selection to dependency setup and every subsequently spawned runtime process. */
 export function configureCodexCli(selection: CodexCliSelection | undefined): void {
   selectedCodexCli = selection;
@@ -62,22 +56,7 @@ export function codexExecutable(): string {
   return selectedCodexCli?.executable ?? "codex";
 }
 
-/**
- * Find the `codex` command a terminal on this extension host would run. Works identically on
- * Windows, macOS, Linux, WSL, SSH and container hosts; a configured path is only an override.
- */
-export async function resolveCodexCli(options: CodexCliResolutionOptions = {}): Promise<CodexCliSelection> {
-  const selection = await resolveCli("codex", options);
-  if (selection) return selection;
-  throw new CodexCliNotFoundError(localize("ui.codex.cli.was.not.found.on.the.workspace.extension.host.path.or.in.nvm.install.codex.there.or.set.agentfactory.mainchat.codexpath.then.retry"));
-}
-
 let selectedClaudeCli: string | undefined;
-
-/** Optional provider resolved exactly like Codex: the `claude` command a terminal on this host would run. */
-export async function resolveClaudeCli(options: CodexCliResolutionOptions = {}): Promise<string | undefined> {
-  return (await resolveCli("claude", options))?.executable;
-}
 
 export function configureClaudeCli(executable: string | undefined): void {
   selectedClaudeCli = executable;
@@ -99,27 +78,21 @@ export function antigravityExecutable(): string {
 
 export type ProviderCommand = "codex" | "claude" | "agy";
 
-/** One CLI resolved like Codex; undefined when this host has none. */
-export function resolveProviderCli(command: ProviderCommand, options: CodexCliResolutionOptions = {}): Promise<CodexCliSelection | undefined> {
-  return resolveCli(command, options);
-}
-
 /** The live host's terminal PATH, so several CLI lookups can share one login-shell probe. */
 export function probeTerminalPath(): Promise<readonly string[]> {
   return terminalPathOf(process.platform, process.env);
 }
 
-interface Candidate extends CodexCliSelection {}
-
-async function resolveCli(command: ProviderCommand, options: CodexCliResolutionOptions): Promise<CodexCliSelection | undefined> {
+/** Resolve the command a terminal on this host would run; undefined when it is absent. */
+export async function resolveProviderCli(command: ProviderCommand, options: CodexCliResolutionOptions = {}): Promise<CodexCliSelection | undefined> {
   const live = options.environment === undefined;
   const environment = options.environment ?? process.env;
   const platform = options.platform ?? process.platform;
   const homeDirectory = options.homeDirectory ?? homedir();
   const windows = platform === "win32";
-  const candidates: Candidate[] = [];
+  const candidates: CodexCliSelection[] = [];
   const seen = new Set<string>();
-  const add = (candidate: Candidate | undefined) => {
+  const add = (candidate: CodexCliSelection | undefined) => {
     if (!candidate) return;
     const key = windows ? candidate.executable.toLocaleLowerCase() : candidate.executable;
     if (!seen.has(key)) {
@@ -169,7 +142,7 @@ function orderForHost(directories: readonly string[], platform: NodeJS.Platform,
   return [...directories.filter(directory => !foreign(directory)), ...directories.filter(foreign)];
 }
 
-async function findInDirectory(directory: string, command: string, platform: NodeJS.Platform, source: CodexCliSource): Promise<Candidate | undefined> {
+async function findInDirectory(directory: string, command: string, platform: NodeJS.Platform, source: CodexCliSource): Promise<CodexCliSelection | undefined> {
   if (!isAbsolute(directory)) return undefined;
   if (platform !== "win32") {
     const executable = join(directory, command);
@@ -188,7 +161,7 @@ async function findInDirectory(directory: string, command: string, platform: Nod
  * Node cannot spawn .cmd/.bat/.ps1 shims without a shell, so npm, pnpm, yarn and nvm-windows shims
  * are mapped to the native executable their package ships.
  */
-async function windowsNative(path: string, command: string): Promise<Candidate | undefined> {
+async function windowsNative(path: string, command: string): Promise<CodexCliSelection | undefined> {
   if (/\.exe$/i.test(path)) return { executable: path, source: "path", binDirectory: dirname(path) };
   // Antigravity ships a native executable; its shims have no npm package to map.
   if (command === "agy") return undefined;
@@ -293,7 +266,7 @@ function knownDirectories(platform: NodeJS.Platform, environment: NodeJS.Process
 }
 
 /** nvm and fnm keep one bin directory per Node version; the npm shim needs that version's node. */
-async function findInNodeVersions(command: string, environment: NodeJS.ProcessEnv, homeDirectory: string): Promise<Candidate | undefined> {
+async function findInNodeVersions(command: string, environment: NodeJS.ProcessEnv, homeDirectory: string): Promise<CodexCliSelection | undefined> {
   const configuredNvm = environment.NVM_DIR?.trim();
   const nvm = await findInVersionDirectory(join(configuredNvm && isAbsolute(configuredNvm) ? configuredNvm : join(homeDirectory, ".nvm"), "versions", "node"), [], command);
   if (nvm) return nvm;
@@ -307,7 +280,7 @@ async function findInNodeVersions(command: string, environment: NodeJS.ProcessEn
   return undefined;
 }
 
-async function findInVersionDirectory(versionsDirectory: string, prefix: readonly string[], command: string): Promise<Candidate | undefined> {
+async function findInVersionDirectory(versionsDirectory: string, prefix: readonly string[], command: string): Promise<CodexCliSelection | undefined> {
   let versions: string[];
   try {
     versions = (await readdir(versionsDirectory, { withFileTypes: true }))
@@ -328,7 +301,7 @@ async function findInVersionDirectory(versionsDirectory: string, prefix: readonl
 }
 
 /** WinGet's Node.js packages install npm globals next to node.exe inside the package directory. */
-async function findInWingetNode(command: string, environment: NodeJS.ProcessEnv, homeDirectory: string): Promise<Candidate | undefined> {
+async function findInWingetNode(command: string, environment: NodeJS.ProcessEnv, homeDirectory: string): Promise<CodexCliSelection | undefined> {
   const local = environment.LOCALAPPDATA?.trim() || join(environment.USERPROFILE?.trim() || homeDirectory, "AppData", "Local");
   const packages = join(local, "Microsoft", "WinGet", "Packages");
   try {
@@ -385,7 +358,7 @@ function run(file: string, args: readonly string[], environment: NodeJS.ProcessE
   });
 }
 
-function probeEnvironment(candidate: Candidate, environment: NodeJS.ProcessEnv, platform: NodeJS.Platform, homeDirectory: string): NodeJS.ProcessEnv {
+function probeEnvironment(candidate: CodexCliSelection, environment: NodeJS.ProcessEnv, platform: NodeJS.Platform, homeDirectory: string): NodeJS.ProcessEnv {
   const result = baseEnvironment(environment, platform, homeDirectory);
   const key = platform === "win32" && result.PATH === undefined && result.Path !== undefined ? "Path" : "PATH";
   const separator = platform === "win32" ? ";" : delimiter;
@@ -421,6 +394,9 @@ export function runtimeEnvironment(
     factorySoftwarePaths.node, factorySoftwarePaths.npm, factorySoftwarePaths.git, factorySoftwarePaths.python
   ].filter((path): path is string => Boolean(path)).map(path => platform === "win32" ? win32.dirname(path) : dirname(path)))];
   if (selectedCodexCli) selectedDirectories.push(selectedCodexCli.binDirectory);
+  // Test tools chosen in Providers: the plugin loads this Playwright package and launches this browser.
+  if (factorySoftwarePaths.playwright) result.PLAYWRIGHT_MODULE = factorySoftwarePaths.playwright;
+  if (factorySoftwarePaths.chromium) result.AGENT_FACTORY_CHROMIUM_PATH = factorySoftwarePaths.chromium;
   if (selectedDirectories.length) {
     const paths = (result[key] ?? "").split(separator).filter(Boolean);
     result[key] = [...selectedDirectories, ...paths.filter(path => !selectedDirectories.some(directory => same(path, directory)))].join(separator);

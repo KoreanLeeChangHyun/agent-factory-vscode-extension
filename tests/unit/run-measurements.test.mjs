@@ -9,6 +9,53 @@ runInNewContext(await readFile(new URL('../../static/js/control-usage.js', impor
 const summary = context.AgentFactoryUsageSummary;
 const counters = (inputTokens = 100) => ({ inputTokens, cachedInputTokens: 20, outputTokens: 10, reasoningOutputTokens: 4 });
 
+test('composition uses input plus output once and preserves unknown cache and missing measurements', () => {
+  const measured = { agentId: 'a', runId: 'one', measurement: { tokens: counters(100) } };
+  const unknownCache = { agentId: 'a', runId: 'two', measurement: { tokens: { inputTokens: 50, outputTokens: 40, cachedInputTokens: null } } };
+  const missing = { agentId: 'a', runId: 'three', measurement: { tokens: { inputTokens: 20, outputTokens: null } } };
+  const result = context.AgentFactoryUsageData.composition([measured, measured, unknownCache, missing]);
+  assert.equal(result.total, 200); assert.equal(result.measured, 2);
+  assert.deepEqual({ ...result.parts }, { uncached: 80, cached: 20, unknownCache: 50, output: 50 });
+  assert.equal(context.AgentFactoryUsageData.composition([missing]).measured, 0);
+});
+
+test('activity rankings count distinct runs, keep reads separate from calls and exclude missing streams from the share base', () => {
+  const data = context.AgentFactoryUsageData;
+  const runs = ['a', 'b', 'c', 'd'].map(runId => ({ agentId: 'agent', runId, role: 'work' }));
+  const rows = [
+    { ...runs[0], resourceState: 'observed', resources: [{ kind: 'skill', name: 'design', action: 'read', count: 4 }, { kind: 'skill', name: 'design', action: 'invoke', count: 2 }] },
+    { ...runs[1], resourceState: 'partial', resources: [{ kind: 'skill', name: 'design', action: 'read', count: 1 }, { kind: 'document', name: 'docs/design.md', action: 'read', count: 3 }] },
+    { ...runs[2], resourceState: 'observed', resources: [] },
+    { ...runs[3], resourceState: 'missing', resources: [] }
+  ];
+  const result = data.activity([...runs, runs[0]], [...rows, rows[0]]);
+  assert.equal(result.trackedRuns.length, 3);
+  assert.equal(result.referenced.length, 2);
+  assert.equal(result.partial, 1);
+  assert.equal(result.resources[0].name, 'design');
+  assert.equal(result.resources[0].runs.length, 2);
+  assert.equal(result.resources[0].read, 5);
+  assert.equal(result.resources[0].invoke, 2);
+  assert.equal(result.resources[1].runs.length, 1);
+  assert.equal(data.activity([runs[3]], rows).trackedRuns.length, 0, 'Missing activity is not zero measured usage');
+});
+
+test('question comparison attributes duplicate messages to their first run across periods and preserves unclassified questions', () => {
+  const data = context.AgentFactoryUsageData, now = Date.parse('2026-10-18T12:00:00Z');
+  const run = (runId, at, extra = {}) => ({ agentId: 'main', runId, role: 'main', at, ...extra });
+  const runs = [run('original', '2026-10-09T12:00:00Z'), run('retry', '2026-10-18T09:00:00Z'), run('new', '2026-10-18T10:00:00Z'), run('unclassified', '2026-10-18T11:00:00Z'), run('child', '2026-10-18T10:00:00Z', { parentRunId: 'new' }), run('work', '2026-10-18T10:00:00Z', { role: 'work' })];
+  const observations = runs.map((run, index) => ({ ...run, questionState: 'observed', resources: [], question: { id: index < 2 ? 'same-message' : run.runId, category: index === 3 ? 'unclassified' : 'research' } }));
+  const selected = data.select(runs, { period: 'week' }, now);
+  const current = data.activity(selected.runs, observations, runs), previous = data.activity(selected.previous, observations, runs);
+  assert.equal(current.questionCount, 2);
+  assert.equal(previous.questionCount, 1);
+  assert.equal(current.eligible, 3);
+  assert.equal(current.questions.find(group => group.key === 'unclassified').runs.length, 1);
+  assert.equal(current.questions.find(group => group.key === 'research').runs[0].runId, 'new');
+  assert.equal(previous.questions[0].runs[0].runId, 'original');
+  assert.equal(data.activity([], observations, runs).questionCount, 0);
+});
+
 test('run totals never double count attempts or cache/reasoning subsets', () => {
   const measured = runMeasurement({ attempt: 2, tokenUsage: counters(300), usageAttempts: { 1: counters(100), 2: counters(200) } });
   assert.equal(measured.tokens.inputTokens, 300);

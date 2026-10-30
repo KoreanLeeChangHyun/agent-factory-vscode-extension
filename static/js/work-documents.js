@@ -5,11 +5,15 @@ globalThis.AgentFactoryWorkDocuments = (function () {
   "use strict";
   const KEYS = { goal: "request.goal", scope: "request.scope", done: "request.completion", references: "request.references" };
   const HEADING = /^#{1,3}\s+(Goal|Scope|Done|References)\s*$/i;
+  const REPORT_SECTIONS = [
+    ["Summary", "요약", "report.summary"], ["Results", "결과", "report.results"],
+    ["Evidence", "근거", "report.evidence"], ["Follow-up", "후속 조치", "report.followup"]
+  ];
 
   function localized(key, fallback) {
     const i18n = globalThis.AgentFactoryI18n;
     if (!i18n) return fallback;
-    const value = i18n.format(key, i18n.locale("auto", document.documentElement.dataset.hostLanguage));
+    const value = i18n.format(key, i18n.locale(document.documentElement.lang, document.documentElement.dataset.hostLanguage));
     return value && value !== key ? value : fallback;
   }
 
@@ -48,17 +52,34 @@ globalThis.AgentFactoryWorkDocuments = (function () {
   }
 
   /** Recognize the report contract using Markdown blocks, so examples inside fences stay ordinary text. */
-  function report(text, markdown) {
-    if (typeof text !== "string" || !markdown) return undefined;
-    const title = /^\s*Title:[ \t]*([^\r\n]+)\r?\n(?:[ \t]*\r?\n)+/.exec(text);
-    if (!title) return undefined;
-    const tokens = markdown.parse(text, {});
-    if (tokens[0]?.type !== "paragraph_open" || tokens[1]?.content !== title[0].trim()) return undefined;
-    const headings = tokens.flatMap((token, index) => token.type === "heading_open" && token.level === 0
-      ? [{ tag: token.tag, text: tokens[index + 1]?.content }] : []);
-    const sections = headings.filter(heading => heading.tag === headings[0]?.tag).map(heading => heading.text);
-    if (JSON.stringify(sections) !== JSON.stringify(["Summary", "Results", "Evidence", "Follow-up"])) return undefined;
-    return { title: title[1].trim(), body: text.slice(title[0].length) };
+  function report(text, markdown, environment = {}, translate = localized) {
+    if (typeof text !== "string" || !markdown || !/^[ \t]*Title:/m.test(text)) return undefined;
+    const tokens = markdown.parse(text, environment);
+    // A conductor may introduce the report before its standalone Title paragraph.
+    const titleIndex = tokens.findIndex((token, index) => token.type === "paragraph_open" && token.level === 0 && token.map
+      && /^Title:[ \t]*[^\r\n]+$/.test(tokens[index + 1]?.content || ""));
+    if (titleIndex < 0) return undefined;
+    const offset = text.split("\n").slice(0, tokens[titleIndex].map[0]).reduce((offset, line) => offset + line.length + 1, 0);
+    const title = /^\s*Title:[ \t]*([^\r\n]+)\r?\n(?:[ \t]*\r?\n)+/.exec(text.slice(offset));
+    if (!title || tokens[titleIndex + 1]?.content !== title[0].trim()) return undefined;
+    const reportTokens = tokens.slice(titleIndex);
+    const headings = reportTokens.flatMap((token, index) => token.type === "heading_open" && token.level === 0
+      ? [{ tag: token.tag, text: reportTokens[index + 1]?.content, line: token.map[0] }] : []);
+    const sections = headings.filter(heading => heading.tag === headings[0]?.tag);
+    if (sections.length !== REPORT_SECTIONS.length || sections.some((section, index) =>
+      !REPORT_SECTIONS[index].slice(0, 2).includes(section.text))) return undefined;
+    // Translate only recognized report headings. Keep the stored/copyable source, examples,
+    // subheadings and prose intact; Markdown token maps also cover setext headings.
+    const lines = text.split("\n");
+    for (const [index, section] of sections.entries()) {
+      const [fallback, , key] = REPORT_SECTIONS[index];
+      const label = translate(key, fallback);
+      lines[section.line] = lines[section.line].replace(section.text, label && label !== key ? label : fallback);
+    }
+    const bodyStart = offset + title[0].length;
+    const bodyLine = text.slice(0, bodyStart).split("\n").length - 1;
+    return { title: title[1].trim(), before: text.slice(0, offset), body: text.slice(bodyStart),
+      displayBody: lines.slice(bodyLine).join("\n") };
   }
 
   /** Label–value rows; empty values are left out rather than shown as unrecorded. */

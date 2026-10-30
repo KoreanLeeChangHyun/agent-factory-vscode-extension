@@ -99,7 +99,9 @@ test('Luna reply process uses stdin, isolated temporary files and no retained se
     }
   });
   const draft = 'Hello `$(touch nope)`\n원문';
-  assert.equal(await isolated.exports.requestLunaReply(draft, new AbortController().signal), '안녕하세요!');
+  const initialTurn = await isolated.exports.requestLunaTurn(draft, new AbortController().signal);
+  assert.equal(initialTurn.reply, '안녕하세요!');
+  assert.equal(initialTurn.emotion, 'happy');
   assert.equal(invocation.command, 'codex');
   for (const flag of ['--ephemeral', '--ignore-user-config', '--skip-git-repo-check']) assert.ok(invocation.args.includes(flag));
   assert.equal(invocation.args.at(-1), '-');
@@ -108,16 +110,16 @@ test('Luna reply process uses stdin, isolated temporary files and no retained se
   assert.equal(invocation.options.stdio[1], 'ignore');
   assert.equal(fs.existsSync(folder), false, 'Request files are removed on completion');
   assert.ok(input.startsWith(isolated.exports.DEFAULT_BOT_PROMPT));
-  await isolated.exports.requestLunaReply(draft, new AbortController().signal, '나만의 봇\n친절하게 답하세요.');
+  await isolated.exports.requestLunaTurn(draft, new AbortController().signal, '나만의 봇\n친절하게 답하세요.');
   assert.ok(input.startsWith('나만의 봇\n친절하게 답하세요.\n\n'));
   assert.ok(input.endsWith(JSON.stringify(draft)));
   assert.equal(fs.existsSync(folder), false);
-  await isolated.exports.requestLunaReply(draft, new AbortController().signal, ' \n ');
+  await isolated.exports.requestLunaTurn(draft, new AbortController().signal, ' \n ');
   assert.ok(input.startsWith(isolated.exports.DEFAULT_BOT_PROMPT));
-  await isolated.exports.requestLunaReply(draft, new AbortController().signal, '', 'gpt-6-sol');
+  await isolated.exports.requestLunaTurn(draft, new AbortController().signal, '', 'gpt-6-sol');
   assert.equal(invocation.args[invocation.args.indexOf('--model') + 1], 'gpt-6-sol');
   assert.equal(invocation.args.includes('model_reasoning_effort="none"'), false);
-  await assert.rejects(isolated.exports.requestLunaReply(draft, new AbortController().signal, '', '--bad'));
+  await assert.rejects(isolated.exports.requestLunaTurn(draft, new AbortController().signal, '', '--bad'));
   const turn = await isolated.exports.requestLunaTurn(draft, new AbortController().signal, '', '', [{ role: 'user', content: 'Remember Ada' }]);
   assert.equal(turn.emotion, 'happy');
   assert.ok(input.includes('Remember Ada'));

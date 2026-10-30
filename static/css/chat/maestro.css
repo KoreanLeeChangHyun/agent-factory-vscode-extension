@@ -577,7 +577,7 @@ state shows its short form, so every cell of the line shares one centre line. */
 .maestro-request-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 12px 0 6px; font-size: inherit; font-weight: 600; }
 /* Headings inside a section (Scope's Do / Do not) sit below the section title. */
 .maestro-request-view .maestro-block > .maestro-request-markdown :is(h1, h2, h3, h4, h5, h6) { color: var(--vscode-descriptionForeground); }
-.maestro-request-markdown blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--vscode-textBlockQuote-border, var(--vscode-panel-border)); }
+.maestro-request-markdown blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--vscode-textBlockQuote-border, var(--vscode-panel-border)); background: transparent; }
 .maestro-request-markdown code { font-family: var(--vscode-editor-font-family, monospace); background: var(--vscode-textCodeBlock-background); }
 .maestro-request-markdown pre { max-width: 100%; overflow-x: auto; padding: 8px; white-space: pre; background: var(--vscode-textCodeBlock-background); }
 .maestro-request-table { max-width: 100%; overflow-x: auto; }
@@ -625,27 +625,21 @@ state shows its short form, so every cell of the line shares one centre line. */
 .maestro-worker-status .maestro-state[data-status="running"]::before {
   transform-origin: center; }
 
-/* Whole-row activity stays behind the content; open but waiting/blocked loops stay static. */
-.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"]) {
+/* The status dot carries motion; a quiet fixed tint keeps the running row identifiable. */
+:is(.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"]), .flow-row-motion) {
   position: relative;
   isolation: isolate; }
-.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::before,
-.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::after {
+:is(.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"]), .flow-row-motion)::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   border-radius: inherit;
   pointer-events: none; }
-.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::before {
-  background: color-mix(in srgb, var(--vscode-textLink-foreground, var(--af-color-accent)) 6%, transparent); }
-.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::after {
-  background: linear-gradient(90deg, transparent 47%, color-mix(in srgb, var(--vscode-textLink-foreground, var(--af-color-accent)) 8%, transparent) 50%, transparent 53%);
-  background-size: 300% 100%; }
+:is(.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"]), .flow-row-motion)::before {
+  background: color-mix(in srgb, var(--vscode-textLink-foreground, var(--af-color-accent)) 3%, transparent); }
 @media (prefers-reduced-motion: reduce) {
   .maestro-worker-status .maestro-state[data-status="running"]::before { opacity: 1; transform: none; }
-  .maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::before { opacity: 1; }
-  .maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::after { content: none; }
 }
 
 /* Performer assignment stays fixed while only its history scrolls. Task detail keeps its own layout. */

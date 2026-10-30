@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, readFile, rm, stat, writeFile, cp } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile, cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -23,6 +24,10 @@ async function load(entry, vscode) {
   return module.exports;
 }
 
+const { storedTabIconName } = await load("tab-icons.ts", { Uri: vscodeUri });
+// The stored name of a bundled icon as the extension ships it.
+const stored = name => storedTabIconName(name, readFileSync(join(extensionRoot, "static/images", name)));
+
 async function temporary(t, beforeRemove = async () => {}) {
   const directory = await mkdtemp(join(tmpdir(), "af-tab-icons-"));
   t.after(async () => {
@@ -32,36 +37,60 @@ async function temporary(t, beforeRemove = async () => {}) {
   return directory;
 }
 
-test("tab icons are copied to version-independent storage and refreshed when the bundle changes", async t => {
-  const { prepareTabIcons, TAB_ICON_FILES } = await load("tab-icons.ts", { Uri: vscodeUri });
+test("tab icons are copied to version-independent storage under content-hashed names", async t => {
+  const { prepareTabIcons, TAB_ICON_FILES, resolveTabIcon, idleTabIcon } = await load("tab-icons.ts", { Uri: vscodeUri });
   const root = await temporary(t);
   const bundle = join(root, "agent-factory-main-chat-1.0.24");
   await cp(join(extensionRoot, "static/images"), join(bundle, "static/images"), { recursive: true, filter: source => !source.includes("companion") });
   const storage = join(root, "globalStorage");
 
-  const stable = await prepareTabIcons({ fsPath: bundle }, { fsPath: storage });
-  assert.equal(stable.fsPath, join(storage, "tab-icons"));
-  assert.deepEqual([...TAB_ICON_FILES], ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", ...[0, 1, 2, 3, 4, 5].map(frame => `loading-squares-${frame}.svg`)]);
+  const icons = await prepareTabIcons({ fsPath: bundle }, { fsPath: storage });
+  assert.equal(icons.root.fsPath, join(storage, "tab-icons"));
+  assert.deepEqual([...TAB_ICON_FILES], ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", "tab-soloist-light.svg", "control-flow-light.svg", "control-flow-dark.svg", ...[0, 1, 2, 3, 4, 5].map(frame => `loading-squares-${frame}.svg`)]);
   for (const name of TAB_ICON_FILES) {
-    assert.deepEqual(await readFile(join(stable.fsPath, name)), await readFile(join(bundle, "static/images", name)));
+    assert.equal(icons.files[name], stored(name));
+    assert.match(icons.files[name], /\.[0-9a-f]{12}\.(svg|png)$/);
+    assert.deepEqual(await readFile(join(icons.root.fsPath, icons.files[name])), await readFile(join(bundle, "static/images", name)));
   }
 
-  const before = (await stat(join(stable.fsPath, "agent-factory.png"))).mtimeMs;
+  for (const [role, light, dark] of [
+    ["conductor", "control-flow-light.svg", "control-flow-dark.svg"],
+    ["performer", "tab-soloist-light.svg", "tab-soloist.svg"]
+  ]) {
+    const icon = resolveTabIcon(icons, idleTabIcon("main", role));
+    assert.equal(icon.light.fsPath, join(icons.root.fsPath, stored(light)));
+    assert.equal(icon.dark.fsPath, join(icons.root.fsPath, stored(dark)));
+  }
+  assert.equal(resolveTabIcon(icons, "loading-squares-0.svg").fsPath, join(icons.root.fsPath, stored("loading-squares-0.svg")));
+
+  const png = join(icons.root.fsPath, stored("agent-factory.png"));
+  const before = (await stat(png)).mtimeMs;
   await new Promise(resolve => setTimeout(resolve, 20));
   await prepareTabIcons({ fsPath: bundle }, { fsPath: storage });
-  assert.equal((await stat(join(stable.fsPath, "agent-factory.png"))).mtimeMs, before);
+  assert.equal((await stat(png)).mtimeMs, before);
 
-  await writeFile(join(bundle, "static/images/loading-squares-0.svg"), "<svg/>");
-  await prepareTabIcons({ fsPath: bundle }, { fsPath: storage });
-  assert.equal(await readFile(join(stable.fsPath, "loading-squares-0.svg"), "utf8"), "<svg/>");
+  // A changed icon gets a new URI so the workbench cannot show its cached image; the previous file stays for restored tabs.
+  const previous = icons.files["tab-soloist.svg"];
+  await writeFile(join(bundle, "static/images/tab-soloist.svg"), "<svg/>");
+  const changed = await prepareTabIcons({ fsPath: bundle }, { fsPath: storage });
+  assert.notEqual(changed.files["tab-soloist.svg"], previous);
+  assert.equal(await readFile(join(changed.root.fsPath, changed.files["tab-soloist.svg"]), "utf8"), "<svg/>");
+  assert.deepEqual(await readFile(join(changed.root.fsPath, previous)), readFileSync(join(extensionRoot, "static/images/tab-soloist.svg")));
+
+  // Another build sharing the storage, such as the installed release beside the development host, keeps its own files.
+  await writeFile(join(changed.root.fsPath, "tab-soloist.svg"), "<svg id=\"other-build\"/>");
+  assert.equal((await readdir(changed.root.fsPath)).filter(name => name.endsWith(".tmp")).length, 0);
+  assert.equal(await readFile(join(changed.root.fsPath, changed.files["tab-soloist.svg"]), "utf8"), "<svg/>");
 });
 
 test("tab icons fall back to the bundled folder when storage is unavailable", async t => {
-  const { prepareTabIcons } = await load("tab-icons.ts", { Uri: vscodeUri });
+  const { prepareTabIcons, resolveTabIcon } = await load("tab-icons.ts", { Uri: vscodeUri });
   const root = await temporary(t);
-  assert.equal((await prepareTabIcons({ fsPath: extensionRoot }, undefined)).fsPath, join(extensionRoot, "static/images"));
+  assert.equal((await prepareTabIcons({ fsPath: extensionRoot }, undefined)).root.fsPath, join(extensionRoot, "static/images"));
   await writeFile(join(root, "file"), "");
-  assert.equal((await prepareTabIcons({ fsPath: extensionRoot }, { fsPath: join(root, "file") })).fsPath, join(extensionRoot, "static/images"));
+  const fallback = await prepareTabIcons({ fsPath: extensionRoot }, { fsPath: join(root, "file") });
+  assert.equal(fallback.root.fsPath, join(extensionRoot, "static/images"));
+  assert.equal(resolveTabIcon(fallback, "loading-squares-0.svg").fsPath, join(extensionRoot, "static/images/loading-squares-0.svg"));
 });
 
 test("tab loading combines the Main run with every durable active child run", async () => {
@@ -107,7 +136,7 @@ test("revived chat tabs and running frames use stable icons that survive extensi
   };
   const { ChatPanelManager } = await load("chat-panel-manager.ts", vscode);
   manager = new ChatPanelManager(
-    { extensionUri: { fsPath: extensionRoot }, globalStorageUri: { fsPath: storage }, globalState: { get: (_key, fallback) => fallback, async update() {} }, subscriptions: [] },
+    { extensionUri: { fsPath: extensionRoot }, globalStorageUri: { fsPath: storage }, workspaceState: { get: (_key, fallback) => fallback, async update() {} }, globalState: { get: (_key, fallback) => fallback, async update() {} }, subscriptions: [] },
     { localResourceRoots: [], render: async () => "<html></html>" }, () => [],
     async () => ({ available: false, diagnostic: "Runtime unavailable in fixture" })
   );
@@ -116,34 +145,34 @@ test("revived chat tabs and running frames use stable icons that survive extensi
   const restored = panel();
   await manager.revive(restored, { panelId: "restored", title: "깃", role: "main" });
   await manager.tabIconPreparation;
-  assert.equal(restored.iconPath.fsPath, join(stable, "tab-soloist.svg"), "an undesignated Main chat starts as a soloist");
+  assert.equal(restored.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "an undesignated Main chat starts as a soloist");
   assert.equal(manager.panels.get("restored").state.title, "깃", "the custom chat title is kept");
 
   const soloRestored = panel();
   await manager.revive(soloRestored, { panelId: "restored-solo", title: "수행자테스트", role: "main", orchestrateMode: false });
-  assert.equal(soloRestored.iconPath.fsPath, join(stable, "tab-soloist.svg"), "a Main chat saved in performer mode restores as a soloist");
+  assert.equal(soloRestored.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "a Main chat saved in performer mode restores as a soloist");
   const performer = panel();
   await manager.revive(performer, { panelId: "restored-work", title: "Work", role: "work", agentId: "work-one" });
-  assert.equal(performer.iconPath.fsPath, join(stable, "tab-soloist.svg"), "a performer chat is a soloist");
+  assert.equal(performer.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "a performer chat is a soloist");
 
   await manager.openDraft();
   const created = panels.at(-1);
-  assert.equal(created.iconPath.fsPath, join(stable, "tab-soloist.svg"), "+ creates a soloist");
+  assert.equal(created.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "+ creates a soloist");
   const managed = [...manager.panels.values()].find(candidate => candidate.panel === created);
   // The project's chat identity owns the icon; a stale view cannot promote a soloist.
   await manager.handleMessage(managed, { type: "chat.role", role: "performer" });
-  assert.equal(created.iconPath.fsPath, join(stable, "tab-soloist.svg"));
+  assert.equal(created.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")));
   managed.controller = { running: true, dispose() {} };
   managed.runningTitle.refresh();
-  assert.equal(created.iconPath.fsPath, join(stable, "loading-squares-0.svg"));
+  assert.equal(created.iconPath.fsPath, join(stable, stored("loading-squares-0.svg")));
   await manager.handleMessage(managed, { type: "chat.role", role: "conductor" });
-  assert.equal(created.iconPath.fsPath, join(stable, "loading-squares-0.svg"), "a running tab keeps its loading frames");
+  assert.equal(created.iconPath.fsPath, join(stable, stored("loading-squares-0.svg")), "a running tab keeps its loading frames");
   managed.controller = undefined;
   managed.runningTitle.setRunning(false);
-  assert.equal(created.iconPath.fsPath, join(stable, "tab-soloist.svg"), "the run end restores the soloist icon");
+  assert.equal(created.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "the run end restores the soloist icon");
   await manager.handleMessage(managed, { type: "chat.role", role: "soloist" });
-  assert.equal(created.iconPath.fsPath, join(stable, "tab-soloist.svg"), "an unknown role is rejected");
-  for (const name of ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", "loading-squares-0.svg"]) await stat(join(stable, name));
+  assert.equal(created.iconPath.dark.fsPath, join(stable, stored("tab-soloist.svg")), "an unknown role is rejected");
+  for (const name of ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", "loading-squares-0.svg"]) await stat(join(stable, stored(name)));
 });
 
 test("revived Main tabs restore and poll aggregate child loading from durable status", async t => {
@@ -179,30 +208,30 @@ test("revived Main tabs restore and poll aggregate child loading from durable st
   };
   const { ChatPanelManager } = await load("chat-panel-manager.ts", vscode);
   manager = new ChatPanelManager(
-    { extensionUri: { fsPath: extensionRoot }, globalStorageUri: { fsPath: storage }, globalState: { get: (_key, fallback) => fallback, async update() {} }, subscriptions: [] },
+    { extensionUri: { fsPath: extensionRoot }, globalStorageUri: { fsPath: storage }, workspaceState: { get: (_key, fallback) => fallback, async update() {} }, globalState: { get: (_key, fallback) => fallback, async update() {} }, subscriptions: [] },
     { localResourceRoots: [], render: async () => "<html></html>" }, () => [], async () => ({ available: true, client })
   );
   await manager.revive(created, { panelId: "restored-child", title: "Main", role: "main", agentId: "main-parent" });
   const managed = manager.panels.get("restored-child");
 
   await manager.sendAgentList(managed);
-  assert.match(created.iconPath.fsPath, /loading-squares-\d\.svg$/, "restore reads active child state");
+  assert.match(created.iconPath.fsPath, /loading-squares-\d(\.[0-9a-f]{12})?\.svg$/, "restore reads active child state");
 
   children = [
     { ...children[0], status: "completed" },
     children[1]
   ];
   await manager.sendAgentList(managed);
-  assert.match(created.iconPath.fsPath, /loading-squares-\d\.svg$/, "one completion preserves the other active child");
+  assert.match(created.iconPath.fsPath, /loading-squares-\d(\.[0-9a-f]{12})?\.svg$/, "one completion preserves the other active child");
 
   children = [
     { ...children[0], status: "completed" },
     { ...children[1], status: "failed" }
   ];
   await manager.sendAgentList(managed);
-  assert.match(created.iconPath.fsPath, /tab-soloist\.svg$/, "the last terminal child clears loading");
+  assert.match(created.iconPath.dark.fsPath, /tab-soloist(\.[0-9a-f]{12})?\.svg$/, "the last terminal child clears loading");
 
   children = [{ ...children[1], status: "needs-human-decision" }];
   await manager.sendAgentList(managed);
-  assert.match(created.iconPath.fsPath, /tab-soloist\.svg$/, "input waiting stays idle");
+  assert.match(created.iconPath.dark.fsPath, /tab-soloist(\.[0-9a-f]{12})?\.svg$/, "input waiting stays idle");
 });

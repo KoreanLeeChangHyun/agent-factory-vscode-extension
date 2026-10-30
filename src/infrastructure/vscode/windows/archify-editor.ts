@@ -2,11 +2,12 @@ import * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, extname, join } from "node:path";
 import { readFile } from "node:fs/promises";
-import { ArchifyClient, ArchifyPreview } from "../../agent-factory/projects/archify-client";
+import { ArchifyClient, ArchifyPreview, ArchifyRenderError } from "../../agent-factory/projects/archify-client";
+import { ArchifyHostCondition, ArchifyProblemReport, archifyProblems } from "./archify-problems";
 import { locateAgentFactoryExec } from "../../agent-factory/plugin/plugin-locator";
 import { developmentPluginRoot, runtimeExecOverride } from "../../agent-factory/plugin/development-plugin";
 import { defaultPythonCommand, runtimeEnvironment } from "../../agent-factory/providers/process-environment";
-import { configuredDevelopmentPluginRoot } from "../settings/provider-settings";
+import { configuredDevelopmentPluginRoot, effectiveFactoryPaths } from "../settings/provider-settings";
 
 export const ARCHIFY_VIEW_TYPE = "agentFactory.archify";
 
@@ -46,7 +47,7 @@ export function archifyViewState(value: unknown): ArchifyViewState | undefined {
  * script layout of Archify 3.0.1 (two inline scripts and one JSON block) is required, so markup that the renderer did
  * not produce never gains a nonce. The bridge runs first; Agent Factory's source/refresh actions join the toolbar.
  */
-export function archifyViewerHtml(official: string, page: { nonce: string; cspSource: string; bridgeUri: string; styleUri: string; config: unknown }): string {
+export function archifyViewerHtml(official: string, page: { nonce: string; cspSource: string; bridgeUri: string; problemsUri: string; styleUri: string; config: unknown }): string {
   const scripts = official.match(/<script\b[^>]*>/gi) ?? [];
   if (scripts.length !== 3 || scripts.filter(tag => tag === "<script>").length !== 2 || !scripts.includes('<script id="archify-i18n-data" type="application/json">')
     || (official.match(/<head>/gi) ?? []).length !== 1 || (official.match(/<div class="toolbar" role="toolbar"[^>]*>/g) ?? []).length !== 1) {
@@ -56,7 +57,8 @@ export function archifyViewerHtml(official: string, page: { nonce: string; cspSo
     `script-src 'nonce-${page.nonce}'`, "connect-src 'none'", "worker-src 'none'", "frame-src 'none'", "base-uri 'none'", "form-action 'none'"].join("; ");
   const config = JSON.stringify(page.config).replace(/</g, "\\u003c");
   const head = `<meta http-equiv="Content-Security-Policy" content="${csp}"><link rel="stylesheet" href="${page.styleUri}">`
-    + `<script type="application/json" id="agent-factory-archify">${config}</script><script nonce="${page.nonce}" src="${page.bridgeUri}"></script>`;
+    + `<script type="application/json" id="agent-factory-archify">${config}</script><script nonce="${page.nonce}" src="${page.problemsUri}"></script>`
+    + `<script nonce="${page.nonce}" src="${page.bridgeUri}"></script>`;
   const actions = '<div class="toolbar-group agent-factory-actions" role="group" aria-label="Agent Factory">'
     + '<button id="agent-factory-source" type="button" title="원문 JSON을 옆에 엽니다">원문 편집</button>'
     + '<button id="agent-factory-refresh" type="button" title="원문으로 도표를 다시 그립니다">새로고침</button>'
@@ -88,17 +90,18 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
   /** One pinned renderer per host, shared by the diagram editor and the control center's document viewer. */
   static renderer?: ArchifyRenderer;
 
-  constructor(private readonly extensionUri: vscode.Uri, private readonly renderer: ArchifyRenderer, private readonly states?: ArchifyViewStates) {}
+  constructor(private readonly extensionUri: vscode.Uri, private readonly renderer: ArchifyRenderer, private readonly states?: ArchifyViewStates,
+    private readonly diagnostics?: vscode.DiagnosticCollection) {}
 
   static register(context: vscode.ExtensionContext): void {
     const renderer = new ArchifyClient(async () => {
-      const settings = vscode.workspace.getConfiguration("agentFactory.mainChat");
       return { script: join(await pluginScriptsDirectory(context), "archify.py"),
-        python: settings.get<string>("pythonPath")?.trim() || defaultPythonCommand(), environment: runtimeEnvironment() };
+        python: effectiveFactoryPaths().python || defaultPythonCommand(), environment: runtimeEnvironment() };
     });
     ArchifyEditor.renderer = renderer;
-    context.subscriptions.push(renderer, vscode.window.registerCustomEditorProvider(
-      ARCHIFY_VIEW_TYPE, new ArchifyEditor(context.extensionUri, renderer, context.workspaceState),
+    const diagnostics = vscode.languages.createDiagnosticCollection("archify");
+    context.subscriptions.push(renderer, diagnostics, vscode.window.registerCustomEditorProvider(
+      ARCHIFY_VIEW_TYPE, new ArchifyEditor(context.extensionUri, renderer, context.workspaceState, diagnostics),
       { webviewOptions: { retainContextWhenHidden: true }, supportsMultipleEditorsPerDocument: true }
     ));
   }
@@ -115,6 +118,19 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
     await this.states.update(VIEW_STATES_KEY, Object.fromEntries(kept));
   }
 
+  /** The JSON's findings in the Problems panel and as squiggles in the source editor; cleared once it renders. */
+  private report(document: vscode.TextDocument, report?: ArchifyProblemReport): void {
+    if (!this.diagnostics) return;
+    if (!report?.content) { this.diagnostics.delete(document.uri); return; }
+    this.diagnostics.set(document.uri, report.problems.map(problem => {
+      const span = problem.span ?? { line: 0, character: 0, endLine: 0, endCharacter: 0 };
+      const diagnostic = new vscode.Diagnostic(new vscode.Range(span.line, span.character, span.endLine, span.endCharacter),
+        problem.message, vscode.DiagnosticSeverity.Error);
+      diagnostic.source = "Archify";
+      return diagnostic;
+    }));
+  }
+
   async resolveCustomTextEditor(document: vscode.TextDocument, panel: vscode.WebviewPanel): Promise<void> {
     panel.webview.options = {
       enableScripts: true,
@@ -129,13 +145,13 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
       page = "status";
       let html = template;
       for (const [name, value] of Object.entries({ nonce: randomUUID(), cspSource: panel.webview.cspSource,
-        styleUri: resource("css/archify.css"), scriptUri: resource("js/archify.js") })) html = html.replaceAll(`{{${name}}}`, value);
+        styleUri: resource("css/archify.css"), scriptUri: resource("js/archify.js"), problemsUri: resource("js/archify-problems.js") })) html = html.replaceAll(`{{${name}}}`, value);
       panel.webview.html = html;
     };
     const showViewer = (official: string) => {
       const theme = vscode.window.activeColorTheme.kind;
       const html = archifyViewerHtml(official, { nonce: randomUUID(), cspSource: panel.webview.cspSource,
-        bridgeUri: resource("js/archify-viewer.js"), styleUri: resource("css/archify-viewer.css"),
+        bridgeUri: resource("js/archify-viewer.js"), problemsUri: resource("js/archify-problems.js"), styleUri: resource("css/archify-viewer.css"),
         config: { theme: theme === vscode.ColorThemeKind.Light || theme === vscode.ColorThemeKind.HighContrastLight ? "light" : "dark", state: this.viewState(key) ?? null } });
       page = "viewer";
       panel.webview.html = html;
@@ -143,7 +159,8 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
     const showErd = async () => {
       let html = await readFile(vscode.Uri.joinPath(this.extensionUri, "templates", "erd.html").fsPath, "utf8");
       for (const [name, value] of Object.entries({ nonce: randomUUID(), cspSource: panel.webview.cspSource,
-        styleUri: resource("css/erd-viewer.css"), scriptUri: resource("js/erd-viewer.js"), svgScriptUri: resource("js/archify-svg.js") })) html = html.replaceAll(`{{${name}}}`, value);
+        styleUri: resource("css/erd-viewer.css"), scriptUri: resource("js/erd-viewer.js"), svgScriptUri: resource("js/archify-svg.js"),
+        problemsUri: resource("js/archify-problems.js") })) html = html.replaceAll(`{{${name}}}`, value);
       page = "erd";
       panel.webview.html = html;
     };
@@ -159,14 +176,19 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
           requested = false;
           const current = ++version;
           await panel.webview.postMessage({ type: "loading" });
+          let text = "";
           try {
-            if (!vscode.workspace.isTrusted) throw new Error("신뢰할 수 있는 작업 영역에서 도표를 열어 주십시오.");
-            if (!isArchifyFile(document.uri.fsPath)) throw new Error("도표 파일 이름은 .archify.json, .architecture.json, .sequence.json 또는 .erd.json으로 끝나야 합니다.");
-            const text = document.getText();
+            if (!vscode.workspace.isTrusted) throw new ArchifyHostCondition("신뢰할 수 있는 작업 영역에서 도표를 열어 주십시오.");
+            if (!isArchifyFile(document.uri.fsPath)) throw new ArchifyHostCondition("도표 파일 이름은 .archify.json, .architecture.json, .sequence.json 또는 .erd.json으로 끝나야 합니다.");
+            text = document.getText();
             const data = JSON.parse(text) as { diagram_type?: unknown };
-            if (!data || !["architecture", "sequence", "erd"].includes(String(data.diagram_type))) throw new Error("지원하는 diagram_type은 architecture, sequence, erd입니다. 원문 편집으로 JSON을 확인하십시오.");
+            if (!data || !["architecture", "sequence", "erd"].includes(String(data.diagram_type))) {
+              const message = "지원하는 diagram_type은 architecture, sequence, erd입니다.";
+              throw new ArchifyRenderError(message, [{ message, subject: { path: "/diagram_type" } }]);
+            }
             const preview = await this.renderer.preview(text, true);
             if (!closed && current === version) {
+              this.report(document);
               if (preview.type === "erd") {
                 if (page !== "erd") await showErd();
                 else {
@@ -177,9 +199,12 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
             }
           } catch (error) {
             if (closed || current !== version) continue;
-            // Leaving the viewer for the status page re-requests the render on load; that reply posts this error.
-            if (page !== "status") { showStatus(); requested = false; }
-            else await panel.webview.postMessage({ type: "error", message: String(error) });
+            const report = archifyProblems(error, text);
+            this.report(document, report);
+            // A drawn diagram stays, dimmed under the findings, so the author still sees what the last good JSON drew.
+            await panel.webview.postMessage({ type: "error", message: report.summary,
+              problems: report.problems.map(problem => ({ message: problem.message,
+                line: problem.span ? problem.span.line + 1 : undefined, column: problem.span ? problem.span.character + 1 : undefined })) });
           }
         }
       } finally { running = false; }
@@ -199,6 +224,11 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
     const listener = panel.webview.onDidReceiveMessage(message => {
       if (message?.type === "ready" || message?.type === "refresh") void update();
       if (message?.type === "source") void vscode.commands.executeCommand("vscode.openWith", document.uri, "default", vscode.ViewColumn.Beside);
+      if (message?.type === "reveal" && Number.isInteger(message.line) && message.line >= 1 && message.line <= document.getText().split("\n").length) {
+        const line = message.line - 1, character = Number.isInteger(message.column) && message.column >= 1 ? message.column - 1 : 0;
+        void vscode.commands.executeCommand("vscode.openWith", document.uri, "default",
+          { viewColumn: vscode.ViewColumn.Beside, selection: new vscode.Range(line, character, line, character) });
+      }
       if (message?.type === "view.state" && page === "viewer") {
         const state = archifyViewState(message.state);
         if (state) void this.saveViewState(key, state);
@@ -209,7 +239,7 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
       if (saved.uri.toString() === document.uri.toString()) void update();
     });
     const theme = vscode.window.onDidChangeActiveColorTheme(() => panel.webview.postMessage({ type: "theme" }));
-    panel.onDidDispose(() => { closed = true; version++; listener.dispose(); save.dispose(); theme.dispose(); });
+    panel.onDidDispose(() => { closed = true; version++; listener.dispose(); save.dispose(); theme.dispose(); this.report(document); });
     showStatus();
   }
 }

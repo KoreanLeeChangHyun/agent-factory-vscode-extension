@@ -14,6 +14,94 @@ const chat = (runs = [run("r1", "m1")]) => ({ chatId: "chat", title: "Main chat"
 const task = (id, status, parentRunId = "r1") => ({ id, title: id, workStatus: status, runs: [{ role: "work", agentId: "worker-" + id, runId: "run-" + id, parentRunId, status }] });
 const entry = tasks => ({ id: "workflow", mainAgentId: "main-a", status: "active", tasks });
 
+test('session labels appear on the exact conductor and are searchable without renaming queries', () => {
+  const source = chat(); source.sessionLabels = { 'main-a': '화면 개발', 'main-a-c1': '런타임' };
+  const internal = { ...run('r2', 'm2'), agentId: 'main-a-c1' };
+  source.routes[1].agentId = internal.agentId; source.outputs.push({ id: 'internal', runs: [internal] });
+  const graph = build({ chats: [source] });
+  const owners = graph.nodes.filter(node => node.kind === 'conductor');
+  assert.deepEqual(owners.map(node => [node.agentId, node.sessionLabel]), [['main-a', '화면 개발'], ['main-a-c1', '런타임']]);
+  const view = context.AgentFactoryConductorFlowView(graph, { search: '런타임' });
+  assert.deepEqual(Array.from(view.flows, flow => flow.root.title), ['m2']);
+  assert.equal(graph.nodes.find(node => node.messageId === 'm1').title, 'm1');
+});
+
+test('display grouping preserves every query identity and separates owners, constraints and code', () => {
+  const group = queries => JSON.parse(JSON.stringify(context.AgentFactoryWorkQueryGroups(queries)));
+  const query = (id, title, extra = {}) => ({ id, title, chatId: 'chat', assignedSessionId: 'main-a', ...extra });
+  const queries = [query('a', '화면  정보 확인.'), query('b', '다른 질의'), query('c', '화면 정보 확인!'),
+    query('d', '화면 정보 확인 2'), query('e', '화면 정보를 변경하지 마세요'), query('f', '화면 정보 확인.', { assignedSessionId: 'main-b' }),
+    query('g', '화면 정보 확인.', { chatId: 'another' }), query('h', 'run `A  B`'), query('i', 'run `A B`')];
+  const before = structuredClone(queries), grouped = group(queries);
+  assert.deepEqual(grouped.map(items => items.map(item => item.id)), [['b'], ['a', 'c'], ['d'], ['e'], ['f'], ['g'], ['h'], ['i']]);
+  assert.deepEqual(queries, before, 'Grouping never modifies the messages or their order in storage');
+});
+
+test('attempt history is chronological and does not replace an earlier report with a later run', () => {
+  const first = { id: 'first', agentId: 'worker', runId: 'first', startedAt: '2026-10-26T10:00:00Z', updatedAt: '2026-10-26T12:00:00Z', resultRecorded: true };
+  const second = { id: 'next', agentId: 'worker', runId: 'next', startedAt: '2026-10-26T11:00:00Z', resultRecorded: false };
+  const attempts = JSON.parse(JSON.stringify(context.AgentFactoryWorkAttempts({ attempts: [first, second, first] })));
+  assert.deepEqual(attempts.map(item => [item.runId, item.resultRecorded]), [['first', true], ['next', false]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.AgentFactoryWorkAttempts({ attempts: [{ id: 'latest' }, { id: 'earliest' }] }))).map(item => item.id), ['earliest', 'latest']);
+});
+
+test('work model labels retain exact execution settings, latest session identity and registered aliases', () => {
+  const first = { ...run('run-20261025T080000000000Z-first', 'm1'), model: 'gpt-6-astra', reasoningEffort: 'high' };
+  const second = { ...run('run-20261025T081000000000Z-second', 'm2'), model: 'claude-opus-5-5', reasoningEffort: 'medium' };
+  const snapshot = chat([first, second]);
+  // Outputs may finish out of order. A queued route's model is the router, not the conductor.
+  snapshot.routes = [route('m2'), route('m1'), { ...route('queued'), model: 'router-model' }];
+  snapshot.outputs = [{ id: 'new', runs: [second] }, { id: 'old', runs: [first] }];
+  const work = task('models', 'completed', first.runId);
+  Object.assign(work.runs[0], { model: 'gpt-6-sol', provider: 'codex', reasoningEffort: 'low' });
+  const team = { status: 'ok', workers: [{ agentId: 'worker-models', model: 'current-setting', latestRun: { runId: 'different-run', model: 'unrelated-model', reasoningEffort: 'max' } }] };
+  const input = { chats: [snapshot], entries: [entry([work])], team, modelAliases: { 'claude-opus-5-5': 'opus-5.5', 'gpt-6-sol': '6-sol' } };
+  let graph = build(input);
+  const owner = graph.nodes.find(node => node.kind === 'conductor');
+  assert.equal(owner.model, second.model); assert.equal(owner.reasoningEffort, 'medium'); assert.equal(owner.modelLabel, 'opus-5.5');
+  const queries = graph.nodes.filter(node => node.kind === 'request');
+  assert.equal(queries.find(node => node.messageId === 'm1').model, first.model);
+  assert.equal(queries.find(node => node.messageId === 'queued').model, undefined);
+  const worker = graph.nodes.find(node => node.runId === work.runs[0].runId);
+  assert.equal(worker.modelLabel, '6-sol'); assert.equal(worker.model, 'gpt-6-sol'); assert.equal(worker.reasoningEffort, 'low'); assert.equal(worker.provider, 'codex');
+  delete work.runs[0].model; delete work.runs[0].reasoningEffort;
+  graph = build(input);
+  assert.equal(graph.nodes.find(node => node.runId === work.runs[0].runId).model, undefined, 'An old run cannot take a different run or current setting');
+  assert.equal(graph.nodes.find(node => node.runId === work.runs[0].runId).reasoningEffort, undefined);
+  team.workers[0].latestRun = { runId: work.runs[0].runId, model: 'gpt-6-luna', reasoningEffort: 'low' };
+  graph = build(input);
+  assert.equal(graph.nodes.find(node => node.runId === work.runs[0].runId).model, 'gpt-6-luna', 'An exact roster run can supply captured settings');
+  delete second.model; delete second.reasoningEffort;
+  graph = build(input);
+  assert.equal(graph.nodes.find(node => node.kind === 'conductor').model, first.model, 'The session header retains its last recorded execution model');
+  assert.equal(graph.nodes.find(node => node.kind === 'conductor').modelRunId, first.runId);
+  assert.equal(graph.nodes.find(node => node.messageId === 'm2').model, undefined, 'The unknown execution does not inherit the session header model');
+  snapshot.routes = [route('m1'), { ...route('m2'), follows: first.runId }];
+  graph = build(input);
+  assert.equal(graph.nodes.find(node => node.kind === 'conductor').model, first.model, 'A follow-up without model metadata does not erase the session model');
+  assert.equal(graph.nodes.find(node => node.kind === 'request').runId, second.runId);
+  assert.equal(graph.nodes.find(node => node.kind === 'request').model, undefined, 'A followed query uses its current attempt, including unknown model metadata');
+});
+
+test('session headers select the latest known model regardless of output order and keep sessions isolated', () => {
+  const first = { ...run('run-20261025T080000000000Z-first', 'm1'), model: 'gpt-6-astra', reasoningEffort: 'high' };
+  const changed = { ...run('run-20261025T081000000000Z-changed', 'm2'), model: 'claude-opus-5-5' };
+  const unknown = run('run-20261025T082000000000Z-unknown', 'm3');
+  const other = { ...run('run-20261025T083000000000Z-other', 'm4'), agentId: 'main-a-c1' };
+  for (const ordered of [[first, changed, unknown], [unknown, changed, first], [changed, unknown, first]]) {
+    const snapshot = chat([...ordered, other]);
+    snapshot.routes = [...ordered, other].map(item => route(item.messageIds[0], item.agentId));
+    const before = JSON.stringify(snapshot);
+    const graph = build({ chats: [snapshot] });
+    const owner = graph.nodes.find(node => node.kind === 'conductor' && node.agentId === first.agentId);
+    assert.equal(owner.model, changed.model);
+    assert.equal(owner.modelRunId, changed.runId);
+    assert.equal(owner.reasoningEffort, undefined, 'A model change cannot inherit the earlier model reasoning effort');
+    assert.equal(graph.nodes.find(node => node.kind === 'conductor' && node.agentId === other.agentId).model, undefined, 'A session with no recorded model stays unknown');
+    assert.equal(JSON.stringify(snapshot), before, 'Displaying a known model never rewrites execution records');
+  }
+});
+
 test('current Main activity survives tracking and never appears live after restore or completion', () => {
   const active = { ...run('r1', 'm1', 'running'), commentary: 'Reviewing layout', activity: { id: 'tool', phase: 'started', text: 'Read timeline.css' } };
   const snapshot = chat([active]); snapshot.routes = [route('m1')];
@@ -130,7 +218,7 @@ test("the host forwards queue projections to ready conductor and performer scree
   }
   host.forwardConductor("/project", { type: "feed", cursor: 4, emittedAt: 1, entries: [{ kind: "state", id: 3 }, { kind: "chat", id: 4 }] });
   assert.equal(received["/project\0flow"].length, 1);
-  assert.equal(received["/project\0performers"].length, 1);
+  assert.equal(received["/project\0performers"].length, 0, "The legacy performer alias has no independent screen subscription");
   assert.deepEqual(JSON.parse(JSON.stringify(received["/project\0flow"][0].entries)), [{ kind: "state", id: 3 }]);
   assert.equal(received["/other\0flow"].length, 0);
   assert.equal(received["/project\0logs"].length, 0);
@@ -188,6 +276,35 @@ test("the conductor screen reads unfinished runs again and posts only recorded e
 });
 
 const view = (model, filter) => JSON.parse(JSON.stringify(context.AgentFactoryConductorFlowView(model, filter)));
+
+test("the host recovers missing execution labels for completed runs and throttles unavailable records", async () => {
+  const compiled = await bundle({ entryPoints: ["src/infrastructure/vscode/windows/control-center-window.ts"], bundle: true, write: false, platform: "node", format: "cjs", external: ["vscode"] });
+  const module = { exports: {} }, require = createRequire(import.meta.url);
+  vm.runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === "vscode" ? {} : require(name), console, process, Buffer, setTimeout, clearTimeout });
+  const host = new module.exports.ControlCenterWindows({ localResourceRoots: [], render: async () => "" }, async () => [], async () => {});
+  const reads = [], posted = [];
+  host.team = {
+    async runStatus() { throw new Error("Completed runs need no status command"); },
+    async runExecution(root, agentId, runId) { reads.push([root, agentId, runId]); if (runId === "missing") throw new Error("unavailable"); return { model: "gpt-6-astra", reasoningEffort: "medium" }; }
+  };
+  for (const runId of ["old", "missing", "known"]) host.recordFlow("/project", "chat-" + runId, "Conductor", { output: { id: "output-" + runId, producer: "chat", revision: 1,
+    runs: [{ agentId: "main-a", runId, request: "", messageIds: [], status: "completed", text: "Answer", final: true, conflicts: [],
+      ...(runId === "known" ? { model: "claude-opus-5-5", reasoningEffort: "high" } : {}) }] } });
+  const center = { ready: true, closed: false, panel: { webview: { postMessage(message) { posted.push(message); return Promise.resolve(true); } } } };
+  await host.settleFlows("/project", center);
+  assert.deepEqual(reads, [["/project", "main-a", "old"], ["/project", "main-a", "missing"]]);
+  const runs = posted.at(-1).chats.flatMap(chat => chat.outputs.flatMap(output => output.runs));
+  assert.equal(runs[0].reasoningEffort, "medium");
+  assert.equal(runs[1].model, undefined);
+  assert.equal(runs[2].model, "claude-opus-5-5");
+  reads.length = 0; posted.length = 0;
+  await host.settleFlows("/project", center);
+  assert.deepEqual(reads, []);
+  assert.equal(posted.length, 0);
+  await host.settleFlows("/project", center, true);
+  assert.deepEqual(reads, [["/project", "main-a", "missing"]], "Explicit refresh retries only missing metadata");
+  host.dispose();
+});
 
 test("flow filters retain exact ownership, task attempts and answer context without unrelated requests", () => {
   const graph = build({ chats: [chat([run("r1", "m1"), run("r2", "m2")])], entries: [entry([task("live", "running"), task("ended", "completed", "r2")])] });
@@ -292,31 +409,316 @@ test("basic status filters include every request phase without changing its reco
   assert.equal(view(skipped, { status: "cancelled" }).flows.length, 1);
 });
 
-test("a chat's internal Main sessions are drawn under their primary session, never as separate sessions", () => {
+test("a chat's actual Main sessions retain separate queries, runs and performer assignments", () => {
   const primary = "main-d8e4d06a-0000-4000-8000-000000000000", internal = primary + "-c1";
   const lane = (agentId, runId, messageId) => ({ ...run(runId, messageId), agentId });
   const graph = build({ chats: [{ chatId: "chat", title: "Main chat", routes: [route("m1", primary), route("m2", internal)],
     outputs: [{ id: "first", runs: [lane(primary, "r1", "m1")] }, { id: "second", runs: [lane(internal, "r2", "m2")] }] }],
   entries: [{ ...entry([task("lane task", "running", "r2")]), mainAgentId: internal }] });
   const conductors = graph.nodes.filter(node => node.kind === "conductor");
-  assert.deepEqual(conductors.map(node => node.agentId), [primary]);
-  assert.equal(conductors[0].runId, "r1", "The header links only the primary's own run");
+  assert.deepEqual(conductors.map(node => node.agentId), [primary, internal]);
+  assert.deepEqual(conductors.map(node => node.runId), ["r1", "r2"], "Each header links its own run");
   const groups = view(graph, { status: "all" }).groups;
-  assert.equal(groups.length, 1);
-  assert.deepEqual(groups[0].flows.map(flow => flow.root.messageId).sort(), ["m1", "m2"]);
-  // The internal session's own run and its delegated task stay on its question.
-  const second = groups[0].flows.find(flow => flow.root.messageId === "m2");
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map(group => group.flows.map(flow => flow.root.messageId)), [["m1"], ["m2"]]);
+  const second = groups[1].flows[0];
   assert.equal(second.root.agentId, internal);
   assert.ok(second.nodes.some(node => node.kind === "task" && node.taskId === "lane task"));
+  const tree = JSON.parse(JSON.stringify(context.AgentFactoryWorkTree(view(graph, { status: "all" }))));
+  assert.deepEqual(tree.map(branch => [branch.item.sessionId, branch.item.agentId, branch.item.runId]), [[primary, primary, "r1"], [internal, internal, "r2"]]);
+  assert.equal(tree[0].queries[0].workers.length, 0);
+  assert.equal(tree[1].queries[0].workers[0].agentId, "worker-lane task");
 });
 
-test("each chat's internal sessions join only their own primary, so two chats show two sessions", () => {
+test("two chats with an internal session each display four actual conductor sessions", () => {
   const ids = ["main-0df76aa5-b9d7-4e65-a9ea-7134f831c65a", "main-bfceed70-801f-4c8c-918e-bee8ac3625d7"];
   const chats = ids.map((primary, index) => ({ chatId: "chat-" + index, title: "Chat " + index,
     routes: [route("p" + index, primary), route("c" + index, primary + "-c1")],
     outputs: [{ id: "p" + index, runs: [{ ...run("rp" + index, "p" + index), agentId: primary }] },
       { id: "c" + index, runs: [{ ...run("rc" + index, "c" + index), agentId: primary + "-c1" }] }] }));
   const groups = view(build({ chats }), { status: "all" }).groups;
-  assert.deepEqual(groups.map(group => group.owner.agentId), ids);
-  assert.deepEqual(groups.map(group => group.flows.map(flow => flow.root.messageId).sort()), [["c0", "p0"], ["c1", "p1"]]);
+  assert.deepEqual(groups.map(group => group.owner.agentId), ids.flatMap(id => [id, id + "-c1"]));
+  assert.deepEqual(groups.map(group => group.flows.map(flow => flow.root.messageId)), [["p0"], ["c0"], ["p1"], ["c1"]]);
+});
+
+
+test("domain grouping splits only recorded performer assignments and preserves request ownership", () => {
+  const source = { chats: [chat()], entries: [entry([task("a", "running"), task("b", "completed")])], registry: { domains: [{id:"design",name:"Design"},{id:"code",name:"Code"},{id:"empty",name:"Empty"}], assignments: {"worker-a":{domainId:"design"},"worker-b":{domainId:"code"}} } };
+  const model = build(source);
+  const view = JSON.parse(JSON.stringify(context.AgentFactoryConductorFlowView(model, {grouping:"domain"})));
+  const design = view.groups.find(group => group.owner?.domainId === "design");
+  const code = view.groups.find(group => group.owner?.domainId === "code");
+  assert.equal(design.flows[0].root.messageId,"m1");
+  assert.deepEqual(design.flows[0].nodes.filter(node => node.kind === "performer").map(node => node.agentId),["worker-a"]);
+  assert.deepEqual(code.flows[0].nodes.filter(node => node.kind === "task").map(node => node.taskId),["b"]);
+  assert.equal(design.flows[0].owners[0].agentId,"main-a");
+  assert.equal(view.groups.find(group => group.owner?.domainId === "empty").flows.length,0);
+  assert.deepEqual(view.groups.filter(group => group.owner).map(group => group.owner.domainId), ["design", "code", "empty"]);
+  assert.ok(view.groups.find(group => !group.owner).flows.some(flow => flow.root.messageId === "m2"), "Ordinary conversation does not create a domain");
+  assert.equal(JSON.parse(JSON.stringify(context.AgentFactoryConductorFlowView(model, {}))).groups.some(group => group.flows.some(flow => flow.root.kind === "domain")),false);
+  const filtered = JSON.parse(JSON.stringify(context.AgentFactoryConductorFlowView(model, {grouping:"domain",search:"worker-a",status:"running"})));
+  assert.equal(filtered.groups.find(group=>group.owner?.domainId==="empty"),undefined);
+  assert.equal(model.nodes.find(node=>node.kind==="request" && node.messageId==="m1").resultText,"Answer");
+  source.entries[0].tasks[0].domain = "Design";
+  const named = build(source);
+  const namedView = JSON.parse(JSON.stringify(context.AgentFactoryConductorFlowView(named, {grouping:"domain"})));
+  assert.equal(namedView.groups.some(group => group.owner?.domainId === "Design"),false,"A recorded domain name does not create a duplicate domain");
+  assert.equal(named.nodes.find(node=>node.agentId==="worker-a").workDomainId,"design");
+});
+
+test("domain grouping preserves missing membership and pending failures without inventing domains", () => {
+  const source = { chats: [chat(), { chatId: "pending", routes: [{ messageId: "failed", request: "Retry me", status: "failed" }], outputs: [] }],
+    entries: [entry([task("legacy", "running")])],
+    team: { workers: [{ agentId: "worker-legacy", domain: { domainId: "missing", name: "Stale domain" } }] },
+    registry: { domains: [{ id: "real", name: "Product UI" }], assignments: {} } };
+  const view = context.AgentFactoryConductorFlowView(build(source), { grouping: "domain" });
+  assert.deepEqual(Array.from(view.groups.filter(group => group.owner), group => group.owner.domainId), ["real"]);
+  const projected = JSON.parse(JSON.stringify(context.AgentFactoryWorkTree(view)));
+  // Sessions without a recorded domain are gathered under one heading after the domains, not mixed between them.
+  assert.deepEqual(projected.map(branch => branch.item.kind), ["domain", "nodomain", "unassigned"]);
+  const session = projected.find(branch => branch.item.kind === "nodomain").children.find(branch => branch.item.kind === "conductor");
+  assert.deepEqual(session.children.map(branch => branch.item.messageId), ["m1", "m2"]);
+  assert.equal(session.queries[0].workers[0].agentId, "worker-legacy");
+  assert.equal(projected.find(branch => branch.item.kind === "unassigned").item.status, "failed");
+  source.registry.assignments["worker-legacy"] = { domainId: "real" };
+  const linked = JSON.parse(JSON.stringify(context.AgentFactoryWorkTree(context.AgentFactoryConductorFlowView(build(source), { grouping: "domain" }))));
+  const domain = linked.find(branch => branch.item.kind === "domain");
+  assert.equal(domain.item.domainId, "real");
+  assert.equal(domain.children[0].queries[0].workers[0].agentId, "worker-legacy");
+  assert.equal(linked.find(branch => branch.item.kind === "nodomain").children.find(branch => branch.item.kind === "conductor").queries[0].messageId, "m2", "Conversation stays attached to its real session");
+  assert.equal(linked.find(branch => branch.item.kind === "unassigned").children[0].item.messageId, "failed");
+});
+
+test('the session overview hides only acknowledged history and retains live descendants and unreviewed results', () => {
+  const snapshot = chat([run('r1', 'm1'), run('r2', 'm2')]);
+  snapshot.acknowledged = { m1: '2026-10-23T13:00:00Z' };
+  const graph = build({ chats: [snapshot] });
+  const active = context.AgentFactoryConductorFlowView(graph, { attentionOnly: true });
+  assert.deepEqual(Array.from(active.flows, flow => flow.root.messageId), ['m2']);
+  assert.equal(context.AgentFactoryConductorFlowView(graph, {}).flows.length, 2, 'Review does not delete history');
+  const live = build({ chats: [snapshot], entries: [entry([task('active', 'running')])] });
+  assert.equal(context.AgentFactoryConductorFlowView(live, { attentionOnly: true }).flows.length, 2, 'A live child keeps its parent visible');
+  const id = JSON.stringify(['message', 'chat', 'm1']);
+  const tracked = build({ chats: [chat()], tracked: [{ id, stage: 'completed' }] });
+  assert.ok(!context.AgentFactoryConductorFlowView(tracked, { attentionOnly: true }).flows.some(flow => flow.id === id));
+});
+
+const tree = graph => JSON.parse(JSON.stringify(context.AgentFactoryWorkTree(context.AgentFactoryConductorFlowView(graph, { attentionOnly: true }))));
+const flatten = branch => [branch.item, ...(branch.children || []).flatMap(flatten)];
+
+test('conductor roots contain chronological query rows with their exact performer assignments', () => {
+  const snapshot = chat([run('r1', 'm1'), run('r2', 'm2')]);
+  snapshot.routes[0].observedAt = '2026-10-24T03:00:00Z';
+  snapshot.routes[1].observedAt = '2026-10-24T02:00:00Z';
+  snapshot.outputs = snapshot.outputs[0].runs.map((run, i) => ({ id: 'o' + i, runs: [run] }));
+  const first = task('first', 'completed'); first.runs[0].agentId = 'shared-worker';
+  const next = task('next', 'running', 'r2'); next.runs[0].agentId = 'shared-worker';
+  const other = { chatId: 'other', title: 'Other', routes: [route('m3', 'main-b')], outputs: [] };
+  const projected = tree(build({ chats: [snapshot, other], entries: [entry([first, next])] }));
+  assert.equal(projected.length, 2); assert.ok(projected.every(branch => branch.item.kind === 'conductor'));
+  const owner = projected.find(branch => branch.item.sessionId === 'main-a');
+  assert.equal(owner.queries.length, 2, 'Queries share a single conductor row');
+  assert.deepEqual(owner.queries.map(query => query.assignedSessionId), ['main-a', 'main-a']);
+  assert.equal(owner.children.length, 2, 'Each query is one child of its conductor');
+  assert.deepEqual(owner.children.map(child => child.item.messageId), ['m1', 'm2'], 'A later status observation on an older query cannot move it below a newer query');
+  assert.deepEqual(owner.queries.map(query => query.workers.map(worker => worker.runId)), [['run-first'], ['run-next']]);
+  assert.deepEqual(owner.queries.map(query => query.workers[0].agentId), ['shared-worker', 'shared-worker'], 'A shared performer links each query to its own run');
+  assert.equal(projected.flatMap(flatten).some(item => ['user', 'router', 'output'].includes(item.kind)), false, 'User, routing and result text do not create extra relationship nodes');
+});
+
+test('unassigned queries retain their actual assignment state without a fictional conductor', () => {
+  for (const [status, restored, expected] of [['waiting', false, 'waiting'], ['running', false, 'running'], ['failed', false, 'failed'],
+    ['cancelled', false, 'cancelled'], ['running', true, 'unknown'], ['failed', true, 'failed']]) {
+    const projected = tree(build({ chats: [{ chatId: 'routing', routes: [{ messageId: 'new', request: '배정 전 요청', status, restored }], outputs: [] }] }));
+    const query = projected[0].children[0].item;
+    assert.equal(query.title, '배정 전 요청');
+    assert.equal(query.assignmentKey, 'work.routing.' + expected);
+    assert.equal(projected[0].item.titleKey, 'work.routing.' + expected);
+    assert.equal(projected[0].item.status, expected, 'failure and cancellation cannot be labelled as waiting');
+    assert.equal(flatten(projected[0]).some(item => item.kind === 'conductor'), false);
+  }
+  const projected = tree(build({ chats: [{ chatId: 'mixed', routes: ['waiting', 'failed', 'cancelled'].map(status =>
+    ({ messageId: status, request: status, status })), outputs: [] }] }));
+  assert.deepEqual(projected.map(branch => [branch.item.status, branch.children.map(child => child.item.messageId)]),
+    [['waiting', ['waiting']], ['failed', ['failed']], ['cancelled', ['cancelled']]]);
+});
+
+test('unbound task and roster records never become sibling rows or fill an unrelated query cell', () => {
+  const unbound = task('unbound', 'completed'); delete unbound.runs[0].parentRunId;
+  const snapshot = chat();
+  snapshot.outputs.push({ id: 'internal', runs: [{ ...run('internal-run'), messageIds: [], request: 'Work result report' }] });
+  const model = build({ chats: [snapshot], entries: [entry([task('linked', 'running'), unbound, task('internal', 'completed', 'internal-run')])],
+    team: { status: 'ok', workers: [{ agentId: 'roster-only', latestRun: { runId: 'roster-run', status: 'completed' } }] } });
+  const branches = tree(model);
+  assert.deepEqual(branches.flatMap(flatten).map(item => item.kind), ['conductor', 'request', 'request']);
+  assert.deepEqual(branches[0].queries.map(query => query.workers.map(worker => worker.agentId)), [['worker-linked'], []]);
+  assert.ok(model.nodes.some(item => item.agentId === 'worker-unbound' && item.runId === 'run-unbound'), 'Unbound execution records are preserved');
+  assert.ok(model.nodes.some(item => item.agentId === 'roster-only'), 'Roster history is preserved outside the query projection');
+  const domains = context.AgentFactoryWorkTree(context.AgentFactoryConductorFlowView(model, { grouping: 'domain' }));
+  assert.equal(domains.flatMap(flatten).some(item => ['performer', 'verification', 'unlinked'].includes(item.kind)), false, 'Domain grouping cannot reintroduce independent performer rows');
+});
+
+test('runs of one task link only to their recorded parent queries', () => {
+  const mixed = task('mixed', 'running');
+  mixed.runs = [{ ...mixed.runs[0], agentId: 'first-worker', runId: 'first-run' },
+    { ...mixed.runs[0], agentId: 'second-worker', runId: 'second-run', parentRunId: 'r2' },
+    { ...mixed.runs[0], agentId: 'unbound-worker', runId: 'unbound-run', parentRunId: undefined }];
+  const model = build({ chats: [chat([run('r1', 'm1'), run('r2', 'm2')])], entries: [entry([mixed])] });
+  assert.deepEqual(tree(model)[0].queries.map(query => query.workers.map(worker => worker.runId)), [['first-run'], ['second-run']]);
+  assert.equal(model.nodes.filter(item => item.kind === 'performer').length, 3, 'Projection does not delete the unbound run');
+});
+
+test('delivered follow-ups select their own query and exact attempt despite retaining the original parent', () => {
+  const snapshot = chat([run('r1', 'm1'), run('r2', 'm2'), run('r3', 'm3')]);
+  snapshot.routes = ['m1', 'm2', 'm3'].map(id => ({ ...route(id), request: 'Repeated identical request' }));
+  const shared = task('shared', 'completed');
+  shared.runs = [
+    { ...shared.runs[0], agentId: 'worker', runId: 'initial' },
+    { ...shared.runs[0], agentId: 'worker', runId: 'follow-up', sourceMessageIds: ['m2'] },
+    { ...shared.runs[0], agentId: 'verifier', runId: 'checked-follow-up', role: 'verification', sourceMessageIds: ['m2'] }
+  ];
+  const other = { chatId: 'other-chat', routes: [route('m2', 'main-b')] };
+  const branches = tree(build({ chats: [snapshot, other], entries: [entry([shared])] }));
+  assert.deepEqual(branches.find(branch => branch.item.agentId === 'main-a').queries.map(query => query.workers.map(worker => worker.runId)),
+    [['initial'], ['follow-up', 'checked-follow-up'], []]);
+  assert.deepEqual(branches.find(branch => branch.item.agentId === 'main-b').queries[0].workers, [], 'Message references are scoped to their conductor');
+  shared.runs[1].sourceMessageIds = ['not-in-snapshot']; shared.runs.pop();
+  const missing = build({ chats: [snapshot], entries: [entry([shared])] });
+  assert.deepEqual(tree(missing)[0].queries.map(query => query.workers.map(worker => worker.runId)), [['initial'], [], []],
+    'Missing follow-up evidence never falls back to an unrelated original query');
+  assert.ok(missing.nodes.some(node => node.runId === 'follow-up'), 'Unbound execution remains retained');
+});
+
+test('source messages honor explicit conversation continuations but never ambiguous duplicates', () => {
+  const snapshot = chat([run('r1', 'm1'), run('r2', 'm2')]); snapshot.routes[1].follows = 'r1';
+  const shared = task('shared', 'completed'); shared.runs[0].sourceMessageIds = ['m2'];
+  const bound = tree(build({ chats: [snapshot], entries: [entry([shared])] }));
+  assert.equal(bound[0].queries.length, 1);
+  assert.equal(bound[0].queries[0].workers[0].runId, 'run-shared');
+  delete snapshot.routes[1].follows;
+  const duplicate = { chatId: 'duplicate-chat', routes: [route('m2')] };
+  const ambiguous = tree(build({ chats: [snapshot, duplicate], entries: [entry([shared])] }));
+  assert.ok(ambiguous[0].queries.every(query => query.workers.length === 0), 'Ambiguous message identities cannot assign a performer by guess');
+});
+
+test('soloist sessions leave the tree while a conductor’s direct replies stay assigned to it', () => {
+  const snapshot = chat([{ ...run('direct', 'm1'), taskMode: 'direct' }]); snapshot.routes = [route('m1')];
+  snapshot.sessionRole = 'conductor';
+  const owner = tree(build({ chats: [snapshot] }))[0];
+  assert.equal(owner.item.taskMode, 'direct');
+  assert.equal(owner.children.length, 1);
+  assert.deepEqual(owner.children[0].item.workers, []);
+  assert.equal(owner.children[0].item.status, 'completed', 'An absent performer does not turn a direct answer into waiting or failure');
+  assert.equal(owner.queries[0].resultText, 'Answer');
+  snapshot.sessionRole = 'soloist';
+  const model = build({ chats: [snapshot] });
+  assert.deepEqual(tree(model), [], 'The same display name and execution mode cannot create a soloist layer');
+  assert.ok(model.nodes.some(node => node.resultText === 'Answer'), 'Hiding a session preserves its recorded result');
+});
+
+test('explicit continuation and ledger-linked reports refresh the original query result', () => {
+  const snapshot = chat(); snapshot.routes = [route('m1'), { ...route('continue'), follows: 'r1', followKind: 'continue' }, { ...route('report'), request: '[Engine workflow result — not a new Human request] returned result' }];
+  snapshot.outputs.push({ id: 'continued', runs: [{ ...run('r2', 'continue'), text: 'Continued result' }] });
+  snapshot.outputs.push({ id: 'report-output', runs: [{ ...run('report-run', 'report'), text: 'Integrated task result' }] });
+  const id = JSON.stringify(['message', 'chat', 'm1']);
+  const owner = tree(build({ chats: [snapshot], tracked: [{ id, stage: 'result-check', runs: [{ kind: 'report', agentId: 'main-a', runId: 'report-run' }] }] }))[0];
+  assert.equal(owner.queries.length, 1);
+  assert.equal(owner.queries[0].title, 'm1');
+  assert.equal(owner.queries[0].runId, 'report-run');
+  assert.equal(owner.queries[0].resultText, 'Integrated task result');
+});
+
+test('an execution without a recorded message stays reachable without inventing a user query', () => {
+  const snapshot = chat([{ ...run('unbound-run'), messageIds: [], request: 'Work result report' }]); snapshot.routes = [];
+  const model = build({ chats: [snapshot] }), owner = tree(model)[0];
+  assert.equal(owner.queries.length, 0);
+  assert.equal(owner.item.runId, 'unbound-run');
+  assert.ok(model.nodes.some(item => item.runId === 'unbound-run'), 'The original record remains available');
+});
+
+test("a stopped loop shows as failed, never as an unknown state under a spinning query", () => {
+  // Observed 2026-10-29: a loop at runtime-error with a still-running task showed "상태 미확인" on its conductor.
+  const stopped = { ...entry([task("stuck", "running")]), status: "runtime-error" };
+  let graph = build({ chats: [chat()], entries: [stopped] });
+  assert.equal(graph.nodes.find(node => node.kind === "task").status, "failed");
+  assert.notEqual(graph.nodes.find(node => node.kind === "conductor").status, "unknown");
+  // A run's own stop and a Verification step are named states, not unknown ones.
+  graph = build({ entries: [entry([task("run-stop", "runtime-error"), task("checking", "verifying")])] });
+  const performers = graph.nodes.filter(node => node.kind === "performer");
+  assert.deepEqual(performers.map(node => node.status).sort(), ["failed", "running"]);
+});
+
+test("a completion report is linked by the run it continues even after an earlier report became the latest run", async () => {
+  // Observed 2026-10-29: a stop report arrived first; the later completion report named the original conductor run as its
+  // parent, so asking only about the latest run left the query at "보고 대기" for good.
+  const compiled = await bundle({ entryPoints: ["src/infrastructure/vscode/windows/control-center-window.ts"], bundle: true, write: false, platform: "node", format: "cjs", external: ["vscode"] });
+  const module = { exports: {} }, require = createRequire(import.meta.url);
+  vm.runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === "vscode" ? {} : require(name), console, process, Buffer, setTimeout, clearTimeout });
+  const host = new module.exports.ControlCenterWindows({ localResourceRoots: [], render: async () => "" }, async () => [], async () => {});
+  const conductorRun = "run-20261028T173218168375Z-d100f6a3", stopReport = "run-20261028T174010121380Z-29df38a0", doneReport = "run-20261028T182627271076Z-53a4c301";
+  const marker = parent => `[Engine workflow result — not a new Human request]\n${JSON.stringify({ parentAgentId: "main-a", parentRunId: parent })}`;
+  host.recordFlow("/project", "chat", "Main", { route: { messageId: "m1", producer: "chat", revision: 1, observedAt: "2026-10-28T17:32:10Z", status: "completed", agentId: "main-a", request: "m1" } });
+  host.recordFlow("/project", "chat", "Main", { output: { id: "output-c", producer: "chat", revision: 1,
+    runs: [{ agentId: "main-a", runId: conductorRun, request: "m1", messageIds: ["m1"], status: "completed", text: "Accepted", final: true, conflicts: [] }] } });
+  host.recordFlow("/project", "chat", "Main", { output: { id: "output-stop", producer: "chat", revision: 1,
+    runs: [{ agentId: "main-a", runId: stopReport, request: marker(conductorRun), messageIds: [], status: "completed", text: "Stopped", final: true, conflicts: [] }] } });
+  host.requestEntries.set("/project", { readAt: Date.now(), entries: [{ id: "wf", mainAgentId: "main-a", status: "completed", tasks: [{ id: "task", title: "task", workStatus: "completed",
+    runs: [{ role: "work", agentId: "worker", runId: "run-20261028T173301904911Z-f629bc9e", parentRunId: conductorRun, status: "completed", finishedAt: "2026-10-28T18:25:03Z" }] }] }] });
+  const asked = [];
+  host.team = {
+    async runStatus() { return "completed"; },
+    async reportRuns(_root, _conductor, parents) { asked.push(...parents); return { [conductorRun]: { agentId: "main-a", runId: doneReport }, [stopReport]: undefined }; }
+  };
+  const center = { ready: true, closed: false, panel: { webview: { postMessage() { return Promise.resolve(true); } } } };
+  await host.settleFlows("/project", center, true);
+  assert.ok(asked.includes(conductorRun), "The dispatching run is asked about, not only the latest one");
+  const runs = host.flowStore("/project").snapshot().flatMap(chat => chat.outputs.flatMap(output => output.runs));
+  assert.ok(runs.some(run => run.runId === doneReport), "The later completion report is linked to the query");
+  host.dispose?.();
+});
+
+test("a query whose work just ended looks for its report again within seconds, an old one every few minutes", async () => {
+  const compiled = await bundle({ entryPoints: ["src/infrastructure/vscode/windows/control-center-window.ts"], bundle: true, write: false, platform: "node", format: "cjs", external: ["vscode"] });
+  const module = { exports: {} }, require = createRequire(import.meta.url);
+  vm.runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === "vscode" ? {} : require(name), console, process, Buffer, setTimeout, clearTimeout });
+  const host = new module.exports.ControlCenterWindows({ localResourceRoots: [], render: async () => "" }, async () => [], async () => {});
+  const stamp = ms => { const d = new Date(ms); const p = n => String(n).padStart(2, "0"); return `run-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}T${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}000000Z`; };
+  const now = Date.now(), entries = [];
+  for (const [name, endedAgo] of [["fresh", 60_000], ["old", 60 * 60_000]]) {
+    const conductorRun = `${stamp(now - endedAgo - 120_000)}-${name}`;
+    host.recordFlow("/project", "chat", "Main", { route: { messageId: name, producer: "chat", revision: 1, observedAt: new Date(now - endedAgo - 130_000).toISOString(), status: "completed", agentId: "main-a", request: name } });
+    host.recordFlow("/project", "chat", "Main", { output: { id: "output-" + name, producer: "chat", revision: 1,
+      runs: [{ agentId: "main-a", runId: conductorRun, request: name, messageIds: [name], status: "completed", text: "Accepted", final: true, conflicts: [] }] } });
+    entries.push({ id: "wf-" + name, mainAgentId: "main-a", status: "completed", tasks: [{ id: "task", title: "task", workStatus: "completed",
+      runs: [{ role: "work", agentId: "worker", runId: `${stamp(now - endedAgo - 60_000)}-w${name}`, parentRunId: conductorRun, status: "completed", finishedAt: new Date(now - endedAgo).toISOString() }] }] });
+  }
+  // The store stamps when it first saw a run end; a saved observation keeps that time across restarts.
+  const saved = JSON.parse(JSON.stringify(host.flowStore("/project").snapshot()));
+  for (const flow of saved) for (const output of flow.outputs) for (const item of output.runs) if (item.runId.endsWith("-old")) item.endedAt = new Date(now - 62 * 60_000).toISOString();
+  host.flows.set("/project", new (host.flowStore("/project").constructor)(saved));
+  host.requestEntries.set("/project", { readAt: now, entries });
+  host.team = { async runStatus() { return "completed"; }, async reportRuns() { return {}; } };
+  const center = { ready: true, closed: false, panel: { webview: { postMessage() { return Promise.resolve(true); } } } };
+  await host.settleFlows("/project", center, true);
+  const due = name => host.flowChecked.get(JSON.stringify(["/project", "report", JSON.stringify(["message", "chat", name])])) - Date.now();
+  assert.ok(due("fresh") <= 15_000, `fresh query rechecked within 15 s, got ${due("fresh")}`);
+  assert.ok(due("old") > 60_000, `old query keeps the slow cadence, got ${due("old")}`);
+  host.dispose?.();
+});
+
+test("a conductor header follows its query rows, not raw observations the ledger has settled", () => {
+  // A routed message without a run is a raw unknown; the ledger already knows its query was answered.
+  const source = chat([run("r1", "m1")]);
+  source.routes = [route("m1"), { ...route("m2"), restored: true }];
+  const tracked = [{ id: JSON.stringify(["message", "chat", "m1"]), chatId: "chat", messageId: "m1", stage: "result-check", runs: [] },
+    { id: JSON.stringify(["message", "chat", "m2"]), chatId: "chat", messageId: "m2", stage: "result-check", runs: [] }];
+  const owner = graph => graph.nodes.find(node => node.kind === "conductor").status;
+  assert.equal(owner(build({ chats: [source] })), "unknown", "Without the ledger the raw observation is unknown");
+  assert.equal(owner(build({ chats: [source], tracked })), "idle");
+  tracked[1].stage = "waiting-internal";
+  assert.equal(owner(build({ chats: [source], tracked })), "waiting-worker");
+  tracked[1].stage = "needs-human-decision";
+  const graph = build({ chats: [source], tracked });
+  assert.equal(owner(graph), "needs-human-decision");
+  assert.equal(graph.nodes.find(node => node.kind === "conductor").attention, true);
 });

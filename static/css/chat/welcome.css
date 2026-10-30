@@ -1,9 +1,5 @@
-/* The role icon (Human corrections 2026-10-19, messages 9cb46a27, 97a7945f and c0d9f435; colours, pose and galaxy
-   corrected 2026-10-20, messages fe2d185f, ac17c068 and caea50d3): only the galaxy and the role art are new. There is
-   no backdrop of its own; the welcome area keeps the theme's background, title, tagline and flow.
-   - ::before is the galaxy, a face-on spiral in its own colours through a mask, turning continuously;
-   - ::after is the role art, a flat full-colour SVG icon, still;
-   - the <img> keeps the role's accessible name and the icon's box, and paints nothing itself. */
+/* The role surface and orbital light share the existing primary theme token.
+   Neutral SVG textures add detail without introducing an independent colour palette. */
 
 /* Only the current role's art, tagline and flow or mode line show. */
 .empty-state:not([data-role="performer"]) [data-role-only="performer"],
@@ -11,26 +7,26 @@
   display: none; }
 
 .empty-state .hero-mark {
-  --af-icon-ink: var(--vscode-editor-foreground, var(--vscode-foreground, currentColor));
-  --af-icon-accent: var(--af-primary-background, var(--vscode-button-background, #3b8eea));
+  --af-hero-accent: var(--af-primary-background);
+  --af-hero-paper: var(--vscode-editor-background, var(--af-card-background));
+  --af-hero-ink: var(--af-foreground);
   --af-hero-size: clamp(150px, 24vw, 196px);
   position: relative;
   isolation: isolate;
   width: var(--af-hero-size);
   aspect-ratio: 1;
-  /* The people end at 80.5% of the box (the bottom arc); the title sits just under them, not under the empty box
-     (Human request 2026-10-21, message 7a6e2823). */
-  margin-bottom: calc(var(--af-hero-size) * -0.13);
+  /* The outer circles end at 87.5% of the box; the title keeps a small gap below them. */
+  margin-bottom: calc(var(--af-hero-size) * -0.125 + 8px);
   pointer-events: none; }
 
-/* The title and lines paint above the galaxy that spreads past the icon box. */
+/* The title and lines paint above the orbital light that spreads past the icon box. */
 .empty-state > :not(.hero-mark) {
   position: relative;
   z-index: 1; }
 
 /* The mode name under the tagline, in the small muted style the role flow used. */
 .empty-state .hero-mode {
-  margin: 4px 0 0;
+  margin: 12px 0 0;
   color: var(--af-muted);
   font-size: 12px;
   opacity: .8; }
@@ -47,14 +43,18 @@
   -webkit-mask-size: contain;
   mask-size: contain; }
 
-/* The galaxy: a face-on spiral, larger than the icon, turned in its own plane. */
+/* Low-contrast ambient light supports the core without competing with the command routes. */
 .empty-state .hero-mark::before {
   z-index: -1;
   top: 50%;
   left: 50%;
   width: 160%;
   aspect-ratio: 1;
-  background: radial-gradient(circle, #fff6e0 0%, #ffc9f0 10%, #b48cff 28%, #5b7bff 52%, #2b3fae 80%);
+  background: var(--af-hero-accent);
+  background: radial-gradient(ellipse at 28% 26%,
+    color-mix(in srgb, var(--af-hero-accent) 65%, var(--af-hero-ink)) 0%,
+    var(--af-hero-accent) 45%,
+    color-mix(in srgb, var(--af-hero-accent) 65%, var(--af-hero-paper)) 100%);
   opacity: 1;
   -webkit-mask-image: url("../../images/welcome-galaxy.svg");
   mask-image: url("../../images/welcome-galaxy.svg");
@@ -70,37 +70,223 @@
   .empty-state .hero-mark::before { animation: none; }
 }
 
-/* The role art: people only, as one-colour silhouettes in the theme's ink through a mask (Human corrections 2026-10-20,
-   messages bda251a0, aa19df28, f2290d61 and 6f7f49d2) — the conductor front on and largest at the centre, in a band
-   uniform (stand collar, epaulettes, buttons) and a peaked cap (Human request 2026-10-21, message 0e32565d), with four
-   performers in profile behind, or one person alone for a single performer. The bottom is a semicircle, not a straight
-   cut, and the people are centred on the galaxy as short busts, not elongated figures (Human corrections 2026-10-21,
-   messages 4bf9152c, f774724f, 3b574fca and 6184d71b). */
+/* The mask supplies the shape; the primary palette supplies its hue. The visible image
+   above it is a neutral soft-light texture, so changing theme tokens recolours every sphere. */
 .empty-state .hero-mark::after {
   inset: 0;
-  background: var(--af-icon-ink);
+  z-index: 0;
+  background: var(--af-hero-accent);
+  background: radial-gradient(ellipse at 30% 20%,
+    color-mix(in srgb, var(--af-hero-accent) 72%, var(--af-hero-ink)) 0%,
+    var(--af-hero-accent) 45%,
+    color-mix(in srgb, var(--af-hero-accent) 72%, var(--af-hero-paper)) 100%);
   -webkit-mask-image: url("../../images/role-conductor.svg");
-  mask-image: url("../../images/role-conductor.svg"); }
+  mask-image: url("../../images/role-conductor.svg");
+}
 
 .empty-state[data-role="performer"] .hero-mark::after {
   -webkit-mask-image: url("../../images/role-soloist.svg");
-  mask-image: url("../../images/role-soloist.svg"); }
+  mask-image: url("../../images/role-soloist.svg");
+}
 
-/* The baton: the one coloured prop, thin, painted over the silhouettes in its own colours. As in the Human's
-   reference icon it rises across the conductor's chest and right shoulder, past the right side of the head, at about
-   70 degrees. It is held in a round hand on the lower chest and reaches only partway up beside the head, with a dark
-   handle above the hand and a small bulb below it (Human corrections 2026-10-21, messages f774724f, 2a8c0ca1,
-   c77f7d70, 7fb646a6 and e3f422de). */
-.empty-state .role-prop {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background: url("../../images/role-baton.svg") center / contain no-repeat; }
+/* The focus arcs end at 81% of the SVG; keep the title just below the illustration. */
+.empty-state[data-role="performer"] .hero-mark {
+  --af-hero-size: clamp(176px, 24vw, 196px);
+  margin-bottom: calc(var(--af-hero-size) * -0.19 + 8px);
+}
+
+.empty-state[data-role="performer"] .hero-flow li {
+  display: flex;
+  align-items: center;
+}
+
+.empty-state[data-role="performer"] .hero-flow li + li::before {
+  content: "";
+  width: 20px;
+  height: 1px;
+  margin: 0 12px;
+  background: var(--af-muted);
+  opacity: .45;
+}
+
+.empty-state[data-role="performer"] .hero-flow li:nth-child(2) {
+  color: var(--af-foreground);
+  font-weight: 600;
+}
 
 .empty-state .role-art {
   position: relative;
   display: block;
   width: 100%;
   height: 100%;
-  opacity: 0; }
+  z-index: 1;
+  mix-blend-mode: soft-light; }
+
+/* Decorative round trip: distributor -> session -> performers -> session -> distributor.
+   These welcome signals are illustrative, not live task activity. */
+.empty-state .role-signals {
+  --af-command-duration: calc(4.4s * var(--af-motion-scale, 1));
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: color-mix(in srgb, var(--af-hero-accent) 35%, var(--af-hero-ink));
+  stroke-linecap: round;
+}
+
+.role-signals [data-signal-group="1"] { --af-signal-delay: .35s; }
+.role-signals [data-signal-group="2"] { --af-signal-delay: .7s; }
+.role-signals [data-signal-group="3"] { --af-signal-delay: 1.05s; }
+.role-signals [data-signal-group] {
+  animation-delay: calc(var(--af-signal-delay, 0s) * var(--af-motion-scale, 1));
+}
+
+.role-signal-source,
+.role-signal-session,
+.role-signal-arrival,
+.role-signal-ripple,
+.role-signal-hub-response {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.role-signal-source {
+  stroke-width: 2.8;
+  animation: af-command-source var(--af-command-duration) ease-out infinite;
+}
+
+.role-signal-dispatch,
+.role-signal-collect {
+  opacity: 0;
+  stroke-width: 3.4;
+  stroke-dasharray: 12 120;
+  animation: af-command-dispatch var(--af-command-duration) linear infinite both;
+}
+
+.role-signal-session {
+  opacity: 0;
+  stroke-width: 3;
+  fill: color-mix(in srgb, var(--af-hero-accent) 25%, transparent);
+  animation: af-command-session var(--af-command-duration) ease-out infinite both;
+}
+
+.role-signal-flow {
+  opacity: 0;
+  stroke-width: 5.5;
+  stroke-dasharray: 8 120;
+  animation: af-command-flow var(--af-command-duration) linear infinite both;
+}
+
+.role-signal-trail {
+  opacity: 0;
+  stroke-opacity: .35;
+  stroke-width: 3.5;
+  stroke-dasharray: 28 120;
+  animation: af-command-trail var(--af-command-duration) linear infinite both;
+}
+
+.role-signal-arrival {
+  opacity: 0;
+  stroke-width: 3.4;
+  fill: color-mix(in srgb, var(--af-hero-accent) 22%, transparent);
+  animation: af-command-arrival var(--af-command-duration) ease-out infinite both;
+}
+
+.role-signal-ripple {
+  opacity: 0;
+  stroke-width: 2;
+  animation: af-command-ripple var(--af-command-duration) ease-out infinite both;
+}
+
+.role-signal-return {
+  opacity: 0;
+  stroke-width: 3.5;
+  stroke-dasharray: 6 120;
+  stroke: color-mix(in srgb, var(--af-hero-accent) 60%, var(--af-hero-ink));
+  animation: af-command-return var(--af-command-duration) linear infinite both;
+}
+
+.role-signal-collect {
+  animation-name: af-command-collect;
+}
+
+.role-signal-hub-response {
+  opacity: 0;
+  stroke-width: 2.5;
+  animation: af-command-hub-response var(--af-command-duration) ease-out infinite both;
+}
+
+@keyframes af-command-source {
+  0% { opacity: 0; transform: scale(.7); }
+  3% { opacity: .95; transform: scale(1); }
+  14%, 100% { opacity: 0; transform: scale(3.2); }
+}
+
+@keyframes af-command-dispatch {
+  0%, 1% { opacity: 0; stroke-dashoffset: 12; }
+  2% { opacity: 1; stroke-dashoffset: 12; }
+  6% { opacity: 1; stroke-dashoffset: -100; }
+  7%, 100% { opacity: 0; stroke-dashoffset: -100; }
+}
+
+@keyframes af-command-session {
+  0%, 5% { opacity: 0; transform: scale(.9); }
+  8% { opacity: 1; transform: scale(1.25); }
+  14%, 55% { opacity: 0; transform: scale(1); }
+  59% { opacity: .85; transform: scale(1.16); }
+  65%, 100% { opacity: 0; transform: scale(1); }
+}
+
+@keyframes af-command-flow {
+  0%, 8% { opacity: 0; stroke-dashoffset: 8; }
+  10% { opacity: 1; stroke-dashoffset: 8; }
+  30% { opacity: 1; stroke-dashoffset: -100; }
+  34%, 100% { opacity: 0; stroke-dashoffset: -100; }
+}
+
+@keyframes af-command-trail {
+  0%, 8% { opacity: 0; stroke-dashoffset: 28; }
+  10% { opacity: 1; stroke-dashoffset: 28; }
+  30% { opacity: 1; stroke-dashoffset: -80; }
+  34%, 100% { opacity: 0; stroke-dashoffset: -80; }
+}
+
+@keyframes af-command-arrival {
+  0%, 28% { opacity: 0; transform: scale(.85); }
+  34% { opacity: 1; transform: scale(1.22); }
+  39% { opacity: .65; transform: scale(1); }
+  46%, 100% { opacity: 0; transform: scale(1); }
+}
+
+@keyframes af-command-ripple {
+  0%, 28% { opacity: 0; transform: scale(1); }
+  34% { opacity: .75; transform: scale(1.15); }
+  49%, 100% { opacity: 0; transform: scale(1.85); }
+}
+
+@keyframes af-command-return {
+  0%, 40% { opacity: 0; stroke-dashoffset: -100; }
+  42% { opacity: .85; stroke-dashoffset: -100; }
+  54% { opacity: .85; stroke-dashoffset: 8; }
+  57%, 100% { opacity: 0; stroke-dashoffset: 8; }
+}
+
+@keyframes af-command-collect {
+  0%, 60% { opacity: 0; stroke-dashoffset: -100; }
+  61% { opacity: 1; stroke-dashoffset: -100; }
+  66% { opacity: 1; stroke-dashoffset: 12; }
+  68%, 100% { opacity: 0; stroke-dashoffset: 12; }
+}
+
+@keyframes af-command-hub-response {
+  0%, 66% { opacity: 0; transform: scale(.9); }
+  68% { opacity: .85; transform: scale(1.25); }
+  72%, 100% { opacity: 0; transform: scale(2.1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .empty-state .role-signals { display: none; }
+}

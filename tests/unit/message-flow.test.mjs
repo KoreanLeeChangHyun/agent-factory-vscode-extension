@@ -2,7 +2,71 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
 const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
+
+test('session labels persist per exact conductor without changing requests, outputs or identities', () => {
+  const chat = { chatId: 'chat', title: '지휘자', sessionRole: 'conductor', routes: [
+    { messageId: 'm1', agentId: 'main-a' }, { messageId: 'm2', agentId: 'main-a-c1' }
+  ], outputs: [] };
+  const store = new MessageFlowStore([chat]);
+  assert.equal(store.setSessionLabel('chat', 'main-a', '  화면  '), true);
+  assert.equal(store.setSessionLabel('chat', 'main-a-c1', '런타임'), true);
+  assert.equal(store.sessionLabel('chat', 'main-a'), '화면');
+  assert.equal(store.sessionLabel('chat', 'main-a-c1'), '런타임');
+  assert.equal(store.setSessionLabel('chat', 'other-main', '잘못된 대상'), false);
+  assert.equal(store.setSessionLabel('other-chat', 'main-a', '잘못된 채팅'), false);
+  assert.equal(store.setSessionLabel('chat', 'main-a', '여러\n줄'), false);
+  const restored = new MessageFlowStore(JSON.parse(JSON.stringify(store.snapshot())));
+  restored.rename('chat', 'Renamed');
+  assert.equal(restored.sessionLabel('chat', 'main-a-c1'), '런타임');
+  assert.deepEqual(restored.snapshot()[0].routes.map(({ restored, ...route }) => route), chat.routes);
+  assert.deepEqual(restored.snapshot()[0].outputs, []);
+  assert.equal(restored.setSessionLabel('chat', 'main-a', ''), true);
+  assert.equal(restored.sessionLabel('chat', 'main-a'), undefined);
+  assert.equal(new MessageFlowStore(restored.snapshot()).sessionLabel('chat', 'main-a-c1'), '런타임');
+  restored.rename('chat', 'Solo', 'soloist');
+  assert.equal(restored.setSessionLabel('chat', 'main-a', '단독자 라벨'), false);
+});
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
+
+test('historical execution metadata is bound to the exact run and survives older chat replay', () => {
+  const run = { agentId: 'main-a', runId: 'run-one', status: 'completed', final: true, text: 'Answer', model: 'gpt-6-astra' };
+  const output = { id: 'out', producer: 'chat', revision: 2, runs: [run, { ...run, agentId: 'main-b', model: undefined },
+    { ...run, runId: 'run-two', model: 'claude-opus-5-5', reasoningEffort: 'high' }] };
+  const store = new MessageFlowStore([{ chatId: 'a', title: 'A', routes: [], outputs: [output] }]);
+  assert.deepEqual(store.missingExecution(), [{ agentId: 'main-a', runId: 'run-one' }, { agentId: 'main-b', runId: 'run-one' }]);
+  assert.equal(store.fillExecution('main-a', 'run-one', { model: 'gpt-6-astra', reasoningEffort: 'medium' }), true);
+  assert.equal(store.fillExecution('main-a', 'run-one', { model: 'gpt-6-astra', reasoningEffort: 'medium' }), false);
+  const restored = store.snapshot()[0].outputs[0];
+  assert.equal(restored.restored, true, 'Metadata does not claim a cached status is live');
+  assert.equal(restored.revision, 2);
+  assert.equal(restored.runs[0].reasoningEffort, 'medium');
+  assert.equal(restored.runs[1].model, undefined, 'Another agent sharing a run name receives no metadata');
+  assert.equal(store.fillExecution('main-b', 'run-one', {}), false, 'Absent runtime metadata stays unknown');
+  store.record('a', 'A', { output: { ...output, revision: 3 } });
+  assert.equal(store.snapshot()[0].outputs[0].runs[0].reasoningEffort, 'medium');
+  assert.equal(store.snapshot()[0].outputs[0].runs[0].text, 'Answer');
+  store.record('a', 'A', { output: { ...output, revision: 4, runs: [{ ...run, model: 'gpt-6.1-sol' }] } });
+  assert.equal(store.snapshot()[0].outputs[0].runs[0].reasoningEffort, undefined, 'Conflicting model observations never inherit another model effort');
+  assert.equal(store.fillExecution('main-a', 'run-one', { model: 'gpt-6-astra', reasoningEffort: 'medium' }), false);
+});
+
+test('removing one failed unassigned query persists without hiding running or accepted work', () => {
+  const store = new MessageFlowStore();
+  const route = (messageId, extra = {}) => ({ messageId, producer: 'host', revision: 1, status: 'failed', request: messageId, ...extra });
+  for (const item of [route('failed'), route('cancelled', { status: 'cancelled' }), route('running', { status: 'running' }),
+    route('assigned', { agentId: 'main-owner' }), route('accepted')]) store.record('chat', 'Chat', { route: item });
+  store.record('chat', 'Chat', { output: { id: 'out', producer: 'host', revision: 1,
+    runs: [{ runId: 'run', agentId: 'main-owner', messageIds: ['accepted'], status: 'running', final: false, text: '' }] } });
+  for (const id of ['running', 'assigned', 'accepted', 'missing']) assert.equal(store.dismissPending('chat', id), false);
+  assert.equal(store.dismissPending('other-chat', 'failed'), false);
+  assert.equal(store.dismissPending('chat', 'failed'), true);
+  assert.equal(store.dismissPending('chat', 'failed'), false);
+  const restored = new MessageFlowStore(store.snapshot());
+  restored.record('chat', 'Chat', { route: route('failed', { revision: 10 }) });
+  assert.deepEqual(restored.snapshot()[0].routes.map(item => item.messageId), ['cancelled', 'running', 'assigned', 'accepted']);
+  assert.equal(restored.snapshot()[0].outputs.length, 1);
+  assert.equal(restored.dismissPending('chat', 'cancelled'), true);
+});
 
 test('message flow keeps conversation ownership, canonical output groups and cached observation provenance', () => {
   const store = new MessageFlowStore();
@@ -22,6 +86,10 @@ test('message flow keeps conversation ownership, canonical output groups and cac
   restored.record('chat', 'Title', { route });
   assert.equal(restored.snapshot()[0].routes[0].restored, undefined);
   assert.equal(restored.snapshot()[1].routes[0].restored, true);
+  assert.equal(restored.rename('chat', 'Title', 'soloist'), true, 'A known role updates even when the title stays the same');
+  restored.record('chat', 'Renamed', { output: output('c') });
+  assert.equal(restored.snapshot()[0].sessionRole, 'soloist');
+  assert.equal(new MessageFlowStore(restored.snapshot()).snapshot()[0].sessionRole, 'soloist', 'Role survives cached restoration and later output observations');
 });
 
 test('flow navigation accepts message identity and cannot carry unrelated task or notes mutations', () => {

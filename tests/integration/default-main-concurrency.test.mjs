@@ -69,6 +69,44 @@ function semantic(select, calls = []) {
   };
 }
 
+test('routing reads edited and removed session labels without recreating the controller', async () => {
+  const runtime = gatedRuntime(), calls = [];
+  let label = '화면';
+  const chat = harness(runtime, { maxSessions: 2, sessionLabel: id => id === 'main-chat' ? label : undefined,
+    semanticInference: semantic(() => ({ agentId: 'main-chat', continuation: false }), calls) });
+  await chat.send('Initial scope');
+  for (const next of ['화면', '런타임', undefined]) {
+    label = next;
+    await chat.send('Label routing ' + String(next));
+    const call = calls.filter(call => call.schema.properties.agentId).at(-1);
+    const data = JSON.parse(call.prompt.slice(call.prompt.lastIndexOf('\n') + 1));
+    assert.equal(data.sessions.find(session => session.agentId === 'main-chat').label, next);
+  }
+});
+
+test('a labeled session without current-conversation dialogue stays selectable and an unknown named session is reported', async () => {
+  // Observed 2026-10-27: c1 "테스트2" kept its label after a conversation reset left no current dialogue, so the router never saw it.
+  const runtime = gatedRuntime({ existingAgents: ['main-chat', 'main-chat-c1'] }), calls = [];
+  runtime.listSessions = async () => [{ agentId: 'main-chat' }, { agentId: 'main-chat-c1' }];
+  runtime.history = async agentId => ({ messages: agentId === 'main-chat' ? [{ type: 'user', text: 'Earlier topic', runId: 'run-old' }] : [] });
+  let route = { agentId: 'main-chat-c1', continuation: false, routingOnly: true, unmatchedTarget: '' };
+  const chat = harness(runtime, { maxSessions: 2, sessionLabel: id => id === 'main-chat-c1' ? '테스트2' : undefined,
+    semanticInference: semantic(() => route, calls) });
+  await chat.send('테스트2에 분배해보세요');
+  const call = calls.find(call => call.schema.properties.agentId);
+  const data = JSON.parse(call.prompt.slice(call.prompt.lastIndexOf('\n') + 1));
+  assert.deepEqual(data.sessions.find(session => session.agentId === 'main-chat-c1'), { agentId: 'main-chat-c1', label: '테스트2', messages: [], busy: false });
+  assert.ok(call.schema.required.includes('unmatchedTarget'));
+  const delivered = runOf(runtime, '테스트2에 분배해보세요');
+  assert.equal(delivered.agentId, 'main-chat-c1');
+  assert.doesNotMatch(delivered.text, /was not found/);
+  route = { agentId: 'main-chat', continuation: false, routingOnly: true, unmatchedTarget: ' 테스트9 ' };
+  await chat.send('테스트9에 분배해보세요');
+  const missing = runOf(runtime, '테스트9에 분배해보세요');
+  assert.match(missing.text, /named the destination session "테스트9", but no session of this chat has that name or label/);
+  assert.doesNotMatch(missing.text, /Do not mention routing/);
+});
+
 for (const initiallyUnbound of [false, true]) {
   test(`performer messages stay on one session without routing or assignment (${initiallyUnbound ? 'new' : 'existing'} chat)`, async () => {
     const runtime = gatedRuntime({ existingAgents: initiallyUnbound ? [] : ['main-chat'] });
@@ -220,7 +258,7 @@ test('substantive work routed to another Main retains its task and is not reduce
   assert.ok(!delivered.text.includes('This request only tests or asks for message delivery'));
 });
 
-test('an unknown or ambiguous semantic owner never runs the message on a guessed session', async () => {
+test('a routing identity outside this chat never receives the message', async () => {
   const runtime = gatedRuntime();
   const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({ agentId: 'other-chat', question: '' })) });
   await chat.send('First topic');
@@ -229,6 +267,35 @@ test('an unknown or ambiguous semantic owner never runs the message on a guessed
   assert.match(failure.message, /identity/);
   assert.equal(runOf(runtime, 'Ambiguous follow-up'), undefined);
   assert.equal(chat.controller.queueLength, 0);
+});
+
+test('repeated requests reach a conductor without a router question changing their authority', async () => {
+  const runtime = gatedRuntime();
+  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({
+    agentId: 'main-chat', continuation: false, question: 'Continue or start a separate test?'
+  })) });
+  const first = chat.send('SLOW original test');
+  await until(() => runOf(runtime, 'SLOW original test'), 'original active');
+  const text = '지휘자 분배 와 수행자 실행 테스트 진행하세요 해당 요청은 여러번 요청하겠습니다.';
+  const failures = [];
+  const settings = { taskMode: 'orchestrate', executionMode: 'required', model: 'fixed-model',
+    agentPermissions: { main: 'required', work: 'workspace-write' } };
+  await Promise.all([1, 2, 3].map(index => chat.controller.send(text, [], { ...settings, messageId: 'repeat-' + index },
+    undefined, error => failures.push(error))));
+  const delivered = runtime.log.filter(item => item.text?.startsWith(text));
+  assert.equal(delivered.length, 3, 'each submission survives independently');
+  assert.deepEqual(delivered.map(item => item.execution.messageId), ['repeat-1', 'repeat-2', 'repeat-3']);
+  assert.ok(delivered.every(item => item.agentId === 'main-chat-c1'), 'the free session handles independent repetitions');
+  for (const item of delivered) {
+    assert.equal(item.execution.executionMode, 'required', 'routing cannot approve work');
+    assert.deepEqual(item.execution.agentPermissions, settings.agentPermissions);
+    assert.equal(item.execution.taskMode, 'orchestrate');
+  }
+  assert.deepEqual(failures, []);
+  assert.equal(chat.routes.some(route => route.status === 'failed'), false);
+  assert.equal(chat.controller.queueLength, 0);
+  runtime.release(runOf(runtime, 'SLOW original test').runId);
+  await first;
 });
 
 test('routing can be withdrawn during inference without dispatching or losing the next input', async () => {

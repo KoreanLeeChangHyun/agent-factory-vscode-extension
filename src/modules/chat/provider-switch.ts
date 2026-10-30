@@ -43,6 +43,16 @@ export function fallbackModel(role: string, exhausted: ReadonlySet<string>, avai
   return chosen ? { ...chosen } : undefined;
 }
 
+/** Read-only preview of the exact fallback used when each provider is exhausted. */
+export function providerFallbackModels(available: readonly string[], exhausted: ReadonlySet<string> = new Set()): Readonly<Record<string, Readonly<Record<string, AgentModelSetting>>>> {
+  return Object.fromEntries([...Object.keys(MAESTRO_CANDIDATES), "direct"].map(role => [role,
+    Object.fromEntries(["codex", "claude", "antigravity"].flatMap(provider => {
+      // Direct-mode sends use the primary session's fallback policy.
+      const setting = fallbackModel(role === "direct" ? "main" : role, new Set([...exhausted, provider]), available);
+      return setting ? [[provider, setting]] : [];
+    }))]));
+}
+
 /**
  * Role settings with every role on a used-up provider moved to its fallback. A role without a fallback keeps its model
  * (the run then reports the provider's refusal).

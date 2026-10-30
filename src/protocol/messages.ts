@@ -31,7 +31,12 @@ export interface LogRow extends LogRun {
   id: string; source: string; line: number; at?: string; timeKind?: "recorded" | "file-modified" | "run-start"; event: string; severity: string; body: string;
   kind?: LogKind; summary?: string; durationMs?: number; tokens?: LogTokens; raw?: boolean;
 }
-export interface LogCatalog { runs: LogRun[]; issues: LogIssue[] }
+export interface UsageResource { name: string; kind: "skill" | "document"; action: "read" | "invoke"; count: number }
+export interface UsageRunAnalysis {
+  agentId: string; runId: string; resources: UsageResource[]; resourceState: "observed" | "partial" | "missing";
+  question?: { id: string; category: string }; questionState?: "observed" | "missing";
+}
+export interface LogCatalog { runs: LogRun[]; issues: LogIssue[]; analysis?: UsageRunAnalysis[] }
 export interface LogPage { rows: LogRow[]; issues: LogIssue[]; /** Absent for the whole-project view, which reads newest runs only as far as the page needs. */ total?: number; next?: number }
 
 export interface RunLogQuery {
@@ -118,8 +123,10 @@ export interface ProjectTaskCommand {
 export interface ProjectTaskDetail {
   readonly id: string;
   readonly title: string;
-  /** Work area recorded in Main's allocation; absent means unclassified. */
+  /** Work area recorded in Main's allocation; current membership also comes from the project domain registry. */
   readonly domain?: string;
+  /** The domain ID linked when the task started; views follow it (and merges) before the recorded name. */
+  readonly domainId?: string;
   readonly description?: string;
   readonly completionCriteria?: string;
   readonly userRevisionCount?: number;
@@ -148,6 +155,7 @@ export type TeamActivity = {
   readonly title?: string;
 } & Omit<ActivityDetails, "summary" | "error">;
 export interface TeamRunRef { readonly runId: string; readonly role?: string; readonly status?: string; readonly model?: string; readonly provider?: string; readonly trigger?: string;
+  readonly reasoningEffort?: string;
   readonly requestRevision?: number; readonly userRevisionNumber?: number; readonly attempt?: number;
   readonly workflowId?: string; readonly taskId?: string; readonly startedAt?: string; readonly updatedAt?: string; readonly finishedAt?: string;
   /** Localizable phase from this exact running child run's recorded provider events. */
@@ -168,6 +176,38 @@ export type TeamRoster =
   | { readonly status: "ok"; readonly workers: readonly TeamWorker[] }
   | { readonly status: "unsupported" }
   | { readonly status: "error"; readonly error: string };
+/** One conductor's team room (messages.py rooms): its lead agent ID, entry count and latest activity. */
+export interface TeamRoomSummary {
+  readonly room: string; readonly entries: number; readonly lastAt?: string;
+  /** The newest entry's sender (agent id, or "human"/"runtime") and the start of its text. */
+  readonly lastFrom?: string; readonly lastText?: string;
+  /** The newest sender's domain when that sender is a conductor. */
+  readonly lastFromName?: string;
+  /** The newest entry's form (a post, claim, change notice, release, conflict or signal). */
+  readonly lastKind?: string;
+  /** The lead's chat name in this window (its session label, else the chat title), when the host knows it. */
+  readonly label?: string;
+  /** project: the conductors' room; domain: a domain's conductor and performers (named by the domain); session: a lead without a domain label. */
+  readonly kind?: "project" | "domain" | "session";
+  readonly name?: string;
+}
+/** Who a room participant is, for naming it in a conversation. */
+export interface TeamMemberProfile { readonly role?: string; readonly workProfile?: string; readonly provider?: string; readonly model?: string }
+/** A room entry: a post, a direct message kept in the room, or a project room form (claim, release, change notice, runtime conflict or boundary signal). */
+export type TeamRoomEntryKind = "room-post" | "room-direct" | "claim" | "release" | "change" | "conflict" | "signal";
+export interface TeamRoomEntry {
+  readonly id: string; readonly kind: TeamRoomEntryKind; readonly text: string; readonly createdAt?: string;
+  readonly from: { readonly agentId?: string; readonly role?: string; readonly provider?: string; readonly actor?: string };
+  readonly to?: string; readonly mentions?: readonly string[]; readonly replyTo?: string;
+  readonly domainId?: string; readonly paths?: readonly string[]; readonly claimIds?: readonly string[];
+  readonly domains?: readonly string[]; readonly sessions?: readonly string[];
+}
+/** One domain on the project room's status board, read from the records. */
+export interface TeamStatusRow {
+  readonly domainId: string; readonly name: string; readonly common: boolean; readonly conductor?: string; readonly active: boolean;
+  readonly lastActivity?: string; readonly performers: number; readonly working: readonly string[];
+  readonly claims: readonly { readonly id: string; readonly paths: readonly string[]; readonly text: string; readonly createdAt?: string }[];
+}
 /** One worker's full history (loop.py team-history): every task and every run with its trigger and document state. */
 export interface TeamHistoryTask { readonly workflowId?: string; readonly taskId?: string; readonly title?: string; readonly state?: string; readonly lastActivityAt?: string; readonly userRevisionCount?: number; readonly runs: readonly TeamRunRef[] }
 /** Read-only baseline and separate delta forms for one exact recorded execution. */
@@ -195,15 +235,28 @@ export interface ProjectDomains {
   readonly changedDomainId?: string;
   /** Workers the Human removed from the worker list; their records stay readable in task views. */
   readonly removedWorkers?: Readonly<Record<string, { readonly removedBy: ProjectDomainChange }>>;
+  /** A merged domain's ID and names, kept so a task that recorded the ID follows mergedInto to the current domain. */
+  readonly mergedDomains?: Readonly<Record<string, { readonly name: string; readonly aliases: readonly string[]; readonly mergedInto: string }>>;
   /** provisional: a legacy unnamed domain from the former placeholder "new domain"; workers in it still need a real domain. */
-  readonly domains: readonly { readonly id: string; readonly name: string; readonly provisional?: boolean; readonly maxSessions?: number; readonly operatingAgentIds?: readonly string[]; readonly aliases: readonly string[]; readonly createdBy: ProjectDomainChange; readonly nameSetBy: ProjectDomainChange }[];
+  /** proposed: Main created it and the Human has not reviewed it; archived: kept with its workers, closed to new placements. */
+  /** common: the project's one common domain for cross-cutting work; it is never deleted or merged away. */
+  readonly domains: readonly { readonly id: string; readonly name: string; readonly provisional?: boolean; readonly proposed?: boolean; readonly common?: boolean; readonly archived?: ProjectDomainChange; readonly aliases: readonly string[]; readonly createdBy: ProjectDomainChange; readonly nameSetBy: ProjectDomainChange }[];
   /** domainId null is legacy (the removed "unclassified" choice) and is read as a worker still needing a domain. */
   readonly assignments: Readonly<Record<string, { readonly domainId: string | null; readonly setBy: ProjectDomainChange }>>;
+  /** Conductor (Main) session labels: each labeled session's domain, set by the Human or by Main (domains.py label-conductor). */
+  readonly conductors?: Readonly<Record<string, { readonly domainId: string; readonly setBy: ProjectDomainChange }>>;
 }
+/** The Human's label for one conductor session, written to the shared runtime record. Host-internal, never a screen message. */
+export type ConductorLabelEdit =
+  | { readonly type: "conductor.label"; readonly agentId: string; readonly name: string }
+  | { readonly type: "conductor.label"; readonly agentId: string; readonly clear: true };
 export type ProjectDomainEdit =
-  | { readonly type: "domain.capacity"; readonly domainId: string; readonly maxSessions: number; readonly revision: number }
   | { readonly type: "domain.create"; readonly name: string; readonly revision: number }
   | { readonly type: "domain.rename"; readonly domainId: string; readonly name: string; readonly revision: number }
+  | { readonly type: "domain.accept"; readonly domainId: string; readonly revision: number }
+  | { readonly type: "domain.archive"; readonly domainId: string; readonly restore: boolean; readonly revision: number }
+  | { readonly type: "domain.merge"; readonly domainId: string; readonly targetId: string; readonly revision: number }
+  | { readonly type: "domain.delete"; readonly domainId: string; readonly revision: number }
   /** Every worker belongs to a real domain: a placement only moves it to another listed, named domain. */
   | { readonly type: "domain.assign"; readonly agentId: string; readonly domainId: string; readonly revision: number };
 export interface ProjectTaskRun {
@@ -217,10 +270,13 @@ export interface ProjectTaskRun {
   readonly role: "work" | "verification";
   readonly status: string;
   readonly model?: string;
+  readonly reasoningEffort?: string;
   /** Provider that executed the run (claude, codex, agy); identifies a run whose model is the provider default. */
   readonly provider?: string;
   readonly workProfile?: string;
   readonly parentRunId?: string;
+  /** Delivered follow-up messages that requested this attempt, overriding the original parent query. */
+  readonly sourceMessageIds?: readonly string[];
   readonly acceptedAt?: string;
   readonly startedAt?: string;
   readonly finishedAt?: string;
@@ -273,20 +329,40 @@ export interface MessageSubmission {
   readonly proposalReferences?: readonly string[];
 }
 
+export type ToolRole = "main" | "work" | "explore" | "verification";
+export type ToolEffect = "read" | "records" | "project";
+/** One entry of the plugin's tool catalog as the tools screen shows it. */
+export interface ToolCatalogEntry {
+  readonly name: string;
+  readonly script: string;
+  readonly command?: string;
+  readonly description: string;
+  readonly roles: readonly ToolRole[];
+  readonly effect: ToolEffect;
+  readonly arguments: readonly { readonly name: string; readonly kind: string; readonly required: boolean; readonly description?: string }[];
+}
+
 export type ClientMessage =
+  | import("./work-chat").WorkChatRequest
+  | import("./work-chat").SessionLabelRequest
+  | import("./test-environment").TestEnvironmentRequest
   | import("./control-home").ControlHomeMessage
   | { readonly type: "control.logs.open"; readonly agentId?: string; readonly runId?: string; readonly workflowId?: string; readonly taskId?: string;
       readonly provider?: string; readonly providers?: readonly string[]; readonly model?: string; readonly runFrom?: string; readonly runTo?: string }
   | { readonly type: "worker.chat.open"; readonly agentId: string; readonly runId: string }
-  | { readonly type: "control.view.open"; readonly view: "home" | "performers" | "dashboard" | "flow" | "logs" | "docs" | "notes" }
+  /** `secrets` opens the separate secure key management page, not a control-center screen. */
+  | { readonly type: "control.view.open"; readonly view: "home" | "performers" | "dashboard" | "flow" | "chat" | "logs" | "docs" | "notes" | "tools" | "connections" | "secrets" }
   | { readonly type: "control.tabs.order"; readonly order: readonly string[] }
   /** Project-scoped conductor session folding; display data only. */
   | { readonly type: "control.flow.collapsed"; readonly ids: readonly string[] }
+  | { readonly type: "experience.request"; readonly requestId: number; readonly action: import("../common/types/document-context").ExperienceAction | "use"; readonly input: import("../common/types/document-context").ExperienceInput }
+  | { readonly type: "docs.sync.request"; readonly requestId: number; readonly planId: string }
   | { readonly type: "docs.tree.state"; readonly expanded: readonly string[]; readonly collapsed: readonly string[]; readonly scope: "global" | "project" }
   | { readonly type: "docs.list.request"; readonly requestId: number; readonly language?: "ko" | "en" }
+  | { readonly type: "tools.request"; readonly requestId: number }
   | { readonly type: "docs.read.request" | "docs.diagram.request"; readonly requestId: number; readonly language?: "ko" | "en"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
   | { readonly type: "docs.open"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
-  | { readonly type: "usage.request"; readonly requestId: number }
+  | { readonly type: "usage.request"; readonly requestId: number; readonly analysis?: boolean }
   | { readonly type: "usage.account.request"; readonly requestId: number; readonly force?: boolean }
   | { readonly type: "logs.runs.request"; readonly requestId: number }
   | { readonly type: "logs.read.request"; readonly requestId: number; readonly query: RunLogQuery }
@@ -317,6 +393,8 @@ export type ClientMessage =
   | { readonly type: "team.run.open"; readonly agentId: string; readonly runId: string; readonly document: "request" | "result" | "receipt"; readonly raw?: true }
   /** The full result text of one run, read for display (answered with the same type, `text` or `error`). */
   | { readonly type: "team.run.result"; readonly agentId: string; readonly runId: string }
+  /** One team room's entries, read for display (answered with `team.room.result`). */
+  | { readonly type: "team.room.request"; readonly room: string }
   /** Detected models a provider handoff may target. */
   | { readonly type: "handoff.models.request" }
   /** Display order of the control center's workers, by agent ID; it changes no worker, run or domain. */
@@ -362,16 +440,21 @@ export type ClientMessage =
   | { readonly type: "message.copy"; readonly text: string }
   | { readonly type: "reference.copy"; readonly id: string }
   | { readonly type: "image.resolve"; readonly href: string }
+  | { readonly type: "image.displayed"; readonly runId: string; readonly imageId: string; readonly digest: string; readonly displayed: boolean }
   | { readonly type: "link.open"; readonly href: string }
   | {
       readonly type: "chat.send";
+      /** Legacy screen masking of an earlier message; its text is transmitted and stored as typed. */
+      readonly secureInput?: boolean;
       readonly conductorTarget?: { readonly relation: "new" | "followup"; readonly requestId?: string };
       readonly id: string;
       readonly text: string;
       readonly attachments: readonly AttachmentReference[];
       readonly execution: {
+        readonly documentContext?: import("../common/types/document-context").DocumentContext;
         /** A scheduler-generated, report-only check uses the Main runtime rather than a conversation queue. */
         readonly docsAudit?: true;
+        readonly intentAnswer?: import("../common/types/business-mode").IntentAnswerBinding;
         readonly businessMode?: import("../common/types/business-mode").BusinessMode;
       readonly taskMode?: import("../modules/chat/task-selection").TaskSelection;
         readonly model?: string;
@@ -396,6 +479,12 @@ export type ClientMessage =
   | import("./request-tracking").RequestTrackingMessage
   | { readonly type: "host.dialog.result"; readonly id: string; readonly confirmed: boolean }
   | { readonly type: "sudo.reply"; readonly id: string; readonly key?: string; readonly iv?: string; readonly data?: string; readonly cancelled?: boolean }
+  /** Secure input: the value is sealed with the host's one-time key from secret.challenge; agents only see `name`. */
+  | { readonly type: "secret.prepare"; readonly id: string }
+  | { readonly type: "secret.store"; readonly id: string; readonly name: string; readonly key: string; readonly iv: string; readonly data: string }
+  /** Secure key management page: list registered keys (names and times only) and delete one. */
+  | { readonly type: "secret.list" }
+  | { readonly type: "secret.delete"; readonly name: string }
   | { readonly type: "decision.approve"; readonly runId: string; readonly language?: "ko" | "en" }
   | { readonly type: "goal.control"; readonly action: import("../common/types/agent-runtime").GoalAction }
   | { readonly type: "workIsolation.set"; readonly value: boolean }
@@ -410,7 +499,7 @@ export type ClientMessage =
   /** Withdraw a queued message before it runs; `restore` returns its text to the composer for editing. */
   | { readonly type: "queue.remove"; readonly id: string; readonly restore?: boolean }
   | { readonly type: "conductor.control"; readonly action: "cancel" | "approve" | "resolve-input" | "answer-worker" | "answer-question" | "resolve-area" | "integrate-workspace" | "cleanup-workspace" | "revise"; readonly requestId?: string; readonly delegationId?: string;
-      readonly inputId?: string; readonly questionId?: string; readonly area?: { readonly domainId: string; readonly subdomainId: string }; readonly relation?: "new" | "followup"; readonly expectedVersion?: number; readonly chatId?: string; readonly text?: string }
+      readonly inputId?: string; readonly questionId?: string; readonly area?: { readonly domainId: string }; readonly relation?: "new" | "followup"; readonly expectedVersion?: number; readonly chatId?: string; readonly text?: string }
   | { readonly type: "conductor.resync" }
   | { readonly type: "run.cancel" }
   | { readonly type: "conversation.clear" }
@@ -427,6 +516,9 @@ export type ClientMessage =
   | { readonly type: "providers.login"; readonly provider: import("../common/types/provider").ProviderId }
   | { readonly type: "providers.setup"; readonly targets: readonly import("../common/types/provider").SetupTarget[] }
   | { readonly type: "providers.dependencies.detect" }
+  | { readonly type: "providers.testTools.detect" }
+  | { readonly type: "providers.managed.install" }
+  | { readonly type: "providers.testTools.setup" }
   | { readonly type: "providers.dependencies.configure"; readonly dependency: import("../common/types/provider").FactorySoftwareId; readonly path: string }
   | { readonly type: "providers.dependencies.pick"; readonly dependency: import("../common/types/provider").FactorySoftwareId }
   | { readonly type: "session.select"; readonly agentId: string }
@@ -498,23 +590,29 @@ export interface ProviderAccountUsage {
 }
 
 export type HostMessage =
-  | { readonly type: "control.home.state"; readonly summary?: import("./control-home").HomeSummary; readonly error?: string }
+  | { readonly type: "work.selection"; readonly agentId: string; readonly runId?: string }
+  | import("./work-chat").WorkChatResponse
+  | import("./test-environment").TestEnvironmentResponse
   | { readonly type: "control.docs.open"; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string }
   | { readonly type: "control.notes.select"; readonly scope: import("../infrastructure/vscode/settings/note-store").NoteScope; readonly id: string }
   | { readonly type: "settings.open"; readonly section: "general" | "providers" }
-  | { readonly type: "usage.account.report"; readonly requestId: number; readonly accounts: readonly ProviderAccountUsage[] }
+  | { readonly type: "usage.account.report"; readonly requestId: number; readonly accounts: readonly ProviderAccountUsage[]; readonly refreshing?: boolean }
   | ({ readonly type: "host.dialog"; readonly id: string } & import("../infrastructure/vscode/windows/host-dialog").HostDialogRequest)
-  | { readonly type: "usage.report"; readonly requestId: number; readonly runs?: readonly LogRun[]; readonly issues?: readonly LogIssue[]; readonly error?: string }
+  | { readonly type: "usage.report"; readonly requestId: number; readonly runs?: readonly LogRun[]; readonly issues?: readonly LogIssue[]; readonly analysis?: readonly UsageRunAnalysis[]; readonly error?: string }
   | { readonly type: "control.logs.selection"; readonly selection: RunLogQuery }
+  | { readonly type: "tools.catalog"; readonly requestId: number; readonly tools?: readonly ToolCatalogEntry[]; readonly error?: string }
   | { readonly type: "docs.list"; readonly requestId: number; readonly groups?: readonly import("../infrastructure/vscode/windows/document-library").DocumentGroup[]; readonly error?: string }
   | Extract<ClientMessage, { type: "docs.tree.state" }>
-  | { readonly type: "docs.read"; readonly requestId: number; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string; readonly text?: string; readonly metadata?: string; readonly error?: string }
+  | { readonly type: "docs.read"; readonly requestId: number; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string; readonly text?: string; readonly metadata?: string; readonly image?: string; readonly revision?: string; readonly evidenceError?: string; readonly error?: string }
   | { readonly type: "docs.diagram"; readonly requestId: number; readonly source: import("../infrastructure/vscode/windows/document-library").DocumentSource; readonly path: string; readonly diagram?: import("../infrastructure/agent-factory/projects/archify-client").ArchifyPreview; readonly error?: string }
   /** A watched Document folder changed; the viewer reloads its list and open document. */
   | { readonly type: "docs.changed" }
+  | { readonly type: "docs.sync.result"; readonly requestId: number; readonly data?: Record<string, unknown>; readonly error?: string }
   | { readonly type: "logs.runs"; readonly requestId: number; readonly runs?: readonly LogRun[]; readonly issues?: readonly LogIssue[]; readonly error?: string }
   | { readonly type: "logs.page"; readonly requestId: number; readonly rows?: readonly LogRow[]; readonly issues?: readonly LogIssue[]; readonly total?: number; readonly next?: number; readonly error?: string }
   | { readonly type: "worker.visibility.result"; readonly hiddenWorkers: readonly string[]; readonly error?: string }
+  | { readonly type: "experience.result"; readonly requestId: number; readonly action: import("../common/types/document-context").ExperienceAction | "use"; readonly data?: Record<string, unknown>; readonly error?: string }
+  | { readonly type: "composer.evidence"; readonly title: string; readonly documentContext: import("../common/types/document-context").DocumentContext }
   | { readonly type: "composer.reference"; readonly text: string }
   | { readonly type: "interview.question"; readonly question: InterviewQuestion; readonly runId?: string }
   | { readonly type: "usage.accounts"; readonly accounts: Readonly<Record<string, AccountUsage>> }
@@ -523,10 +621,16 @@ export type HostMessage =
   | { readonly type: "project.domains"; readonly domains?: ProjectDomains; readonly error?: string; readonly domainId?: string }
   | { readonly type: "project.tasks"; readonly entries: readonly ProjectTaskEntry[]; readonly error?: string; readonly domains?: ProjectDomains; readonly domainsError?: string; readonly workerOrder?: readonly string[]; readonly domainOrder?: readonly string[]; readonly hiddenWorkers?: readonly string[]; readonly modelAliases?: Readonly<Record<string, string>> }
   | { readonly type: "request.view"; readonly view: RequestView }
+  | { readonly type: "team.rooms"; readonly rooms: readonly TeamRoomSummary[]; readonly error?: string }
+  | { readonly type: "team.room.result"; readonly room: string; readonly members?: readonly string[]; readonly entries?: readonly TeamRoomEntry[]; readonly profiles?: Readonly<Record<string, TeamMemberProfile>>; readonly unreadable?: number; readonly status?: readonly TeamStatusRow[]; readonly error?: string }
   | { readonly type: "agent.preset.result"; readonly scope?: import("../core/config/agent-settings").AgentPresetScope; readonly name?: string; readonly settings?: import("../core/config/agent-settings").AgentDefaults; readonly error?: string }
   | { readonly type: "agent.defaults"; readonly settings: import("../core/config/agent-settings").AgentDefaultsSnapshot }
   | import("../infrastructure/vscode/chat/sudo-broker").SudoChallenge
   | { readonly type: "sudo.closed" }
+  | { readonly type: "secret.challenge"; readonly id: string; readonly publicKey: string }
+  | { readonly type: "secret.stored"; readonly id: string; readonly name: string; readonly failed?: true }
+  | { readonly type: "secret.entries"; readonly entries: readonly import("../infrastructure/vscode/chat/secret-broker").SecretEntry[] }
+  | { readonly type: "secret.deleted"; readonly name: string; readonly failed?: true }
   | { readonly type: "attachment.conversionResult"; readonly id: string; readonly path?: string; readonly error?: string }
   | { readonly type: "attachment.encode"; readonly id: string; readonly source: string; readonly mediaType: string; readonly name: string }
   | { readonly type: "worktree.created"; readonly error?: string; readonly created?: boolean }
@@ -556,7 +660,7 @@ export type HostMessage =
   | { readonly type: "conductor.feed"; readonly cursor: number; readonly entries: readonly import("../infrastructure/agent-factory/projects/conductor-queue-client").ConductorFeedEntry[]; readonly emittedAt: number }
   | { readonly type: "conductor.accepted"; readonly id: string; readonly text: string; readonly acceptedAt: string; readonly inputId: string }
   | { readonly type: "chat.pending"; readonly id: string }
-  | { readonly type: "chat.started"; readonly submission?: MessageSubmission; readonly id: string; readonly text: string; readonly attachments: readonly AttachmentReference[] }
+  | { readonly type: "chat.started"; readonly secureInput?: boolean; readonly submission?: MessageSubmission; readonly id: string; readonly text: string; readonly attachments: readonly AttachmentReference[] }
   | { readonly type: "agent.run.selected"; readonly capturedRun?: import("../modules/chat/chat-state").CapturedAgentRun }
   | { readonly type: "execution.updated"; readonly mode?: import("../common/types/agent-runtime").ExecutionMode | "read-only" }
   | { readonly type: "syntax.theme"; readonly selection: import("../infrastructure/agent-factory/providers/cli-theme").CliTheme }
@@ -568,7 +672,8 @@ export type HostMessage =
   | ({ readonly type: "docsAudit.updated" } & import("../common/types/docs-audit").DocsAuditSchedule)
   | { readonly type: "docsAudit.due" }
   | { readonly type: "capabilities.updated"; readonly capabilities: { readonly submit: import("../common/types/agent-runtime").ExecutionCapabilities; readonly send: import("../common/types/agent-runtime").ExecutionCapabilities } }
-  | { readonly type: "models.list"; readonly models: readonly string[] }
+  | { readonly type: "models.list"; readonly models: readonly string[];
+      readonly fallbacks?: Readonly<Record<string, Readonly<Record<string, import("../common/types/agent-models").AgentModelSetting>>>> }
   | {
       readonly type: "providers.status";
       readonly providers: readonly import("../infrastructure/agent-factory/providers/provider-detection").ProviderStatus[];
@@ -578,14 +683,32 @@ export type HostMessage =
       readonly versions?: Partial<Readonly<Record<import("../common/types/provider").ProviderId, import("../infrastructure/vscode/settings/provider-settings").ProviderVersions>>>;
     }
   | { readonly type: "providers.catalog"; readonly catalog: import("../infrastructure/agent-factory/providers/provider-version-catalog").ProviderVersionCatalog }
+  | { readonly type: "providers.testTools"; readonly busy: boolean; readonly error?: string;
+      readonly tools?: readonly { readonly id: "playwright" | "chromium"; readonly available: boolean; readonly version?: string; readonly path?: string; readonly error?: string;
+        /** The path chosen by hand in Providers, when one replaces detection. */
+        readonly configuredPath?: string;
+        /** Chromium is downloaded but cannot start until its Linux system libraries are installed. */
+        readonly systemLibraries?: boolean }[] }
   | ({ readonly type: "providers.auth" } & import("../infrastructure/vscode/settings/provider-authentication").ProviderAuthSnapshot)
   /** Python availability for the plugin runtime and whether an installer terminal is still running. */
   | { readonly type: "providers.setup.state"; readonly python: boolean; readonly running: boolean; readonly installable: readonly import("../common/types/provider").SetupTarget[];
       readonly dependencyErrors?: Partial<Readonly<Record<import("../common/types/provider").FactorySoftwareId, string>>>;
-      readonly dependencies?: readonly import("../common/types/provider").FactoryDependencyStatus[] }
+      readonly dependencies?: readonly import("../common/types/provider").FactoryDependencyStatus[];
+      /** The Agent Factory plugin root the runtime uses, or why none could be found. */
+      readonly runtime?: ({ readonly path: string } | { readonly error: string }) & {
+        /** Each detected provider's own copy of the plugin, at the version it reports. */
+        readonly copies?: readonly { readonly provider: "codex" | "claude" | "antigravity"; readonly version: string; readonly path?: string }[];
+        /**
+         * The agent tool server of the copy chats run (scripts/tool_server.py). Every run uses that one copy's server,
+         * so only it matters: "outdated" when this extension needs a server the copy lacks and the plugin is updated.
+         */
+        readonly toolServer?: "present" | "missing" | "outdated" };
+      /** The recommended tools folder and the install of Python, Git, Node.js and PyYAML into it. */
+      readonly managed?: { readonly root: string; readonly state: "ready" | "installing" | "failed"; readonly step?: string; readonly error?: string } }
   | { readonly type: "runtime.updated"; readonly runtimeAvailable: boolean; readonly capabilities?: { readonly submit: import("../common/types/agent-runtime").ExecutionCapabilities; readonly send: import("../common/types/agent-runtime").ExecutionCapabilities } }
   | ({
       readonly type: "host.initialize";
+      readonly secureMessageIds?: readonly string[];
       readonly conductorChat?: boolean;
       readonly agentSettingsVersion?: 1;
       readonly agentId?: string;
@@ -651,7 +774,8 @@ export type HostMessage =
   /** Development test bridge only: report the rendered timeline and composer state. */
   | { readonly type: "debug.snapshot.request"; readonly requestId: string }
   /** Development test bridge only: serialize the rendered document after optional clicks, which are undone unless restore is false. */
-  | { readonly type: "debug.capture.request"; readonly requestId: string; readonly clicks?: readonly string[]; readonly restore?: boolean }
+  | { readonly type: "debug.capture.request"; readonly requestId: string; readonly clicks?: readonly string[]; readonly restore?: boolean;
+      readonly controls?: readonly { readonly kind: "fill" | "select"; readonly selector: string; readonly value: string }[] }
   | {
       readonly type: "status.updated";
       readonly items: readonly StatusItemId[];

@@ -23,7 +23,15 @@ const { checkTaskStripRemoval } = require('./task-strip-removal.cjs');
 
 // Domain checks own their assertions; this table owns selection and common execution.
 const scenarios = [
+  ['--query-actions-only', page => require('./query-actions.cjs').checkQueryActions(page), true],
+  ['--query-history-only', page => require('./query-history.cjs').checkQueryHistory(page), true],
+  ['--secure-input-only', page => require('./secure-input.cjs').checkSecureInput(page), true],
+  ['--unified-work-controls-only', page => require('./unified-work-controls.cjs').checkUnifiedWorkControls(page), true],
+  ['--unified-work-only', page => require('./unified-work.cjs').checkUnifiedWork(page), true],
+  ['--session-labels-only', page => require('./unified-work.cjs').checkUnifiedWork(page, { labelsOnly: true }), true],
+  ['--session-models-only', page => require('./unified-work.cjs').checkSessionModels(page), true],
   ['--ui-ux-safety-only', page => require('./ui-ux-safety.cjs').checkUiUxSafety(page), false],
+  ['--answer-copy-only', page => require('./answer-copy.cjs').checkAnswerCopy(page), true],
   ['--pipeline-status-only', page => require('./pipeline-status.cjs').checkPipelineStatus(page), true],
   ['--output-presenter-only', page => require('./output-presenter.cjs').checkOutputPresenter(page), true],
   ['--message-flow-only', page => require('./output-presenter.cjs').checkMessageFlow(page), true],
@@ -42,10 +50,12 @@ const scenarios = [
   ['--control-launcher-only', page => require('./control-launcher.cjs').checkControlLauncher(page), false],
   ['--control-screens-only', page => require('./control-screens.cjs').checkControlScreens(page), false],
   ['--maestro-only --request-view-only --request-format-only --worker-display-only', page => require('./maestro.cjs').checkMaestro(page), false],
+  ['--worker-row-motion-only', page => require('./maestro.cjs').checkWorkerRowMotionView(page), true],
   ['--conductor-ui-only', page => require('./conductor-ui.cjs').checkConductorUI(page), false],
   ['--domain-request-only', page => require('./domain-resolver.cjs').checkDomainRequestRendering(page), false],
   ['--domain-palette-only', page => require('./domain-resolver.cjs').checkDomainPalette(page), true],
   ['--prompt-shortcuts-only', page => require('./prompt-shortcuts.cjs').checkPromptShortcuts(page), false],
+  ['--input-history-only', page => require('./input-history.cjs').checkInputHistory(page), true],
   ['--composer-alignment-only', page => require('./composer-alignment.cjs').checkComposerAlignment(page), false],
   ['--control-appearance-only', page => require('./appearance.cjs').checkControlCenterAppearance(page), true],
   ['--appearance-only', page => require('./appearance.cjs').checkAppearance(page), true],
@@ -62,9 +72,13 @@ const scenarios = [
   ['--companion-only --companion-care-only', page => require('./companion.cjs').checkCompanion(page, { careOnly: process.argv.includes('--companion-care-only') }), true],
   ['--contracts-only', page => require('./contracts.cjs').checkContracts(page), true],
   ['--image-conversion-only', page => require('./image-conversion.cjs').checkImageConversion(page), true],
+  ['--generated-images-only', page => require('./generated-images.cjs').checkGeneratedImages(page), true],
   ['--notes-only', page => require('./notes.cjs').checkNotes(page), true],
+  ['--note-sharing-only', page => require('./notes.cjs').checkNoteSharing(page), true],
+  ['--tab-focus-only', page => require('./tab-focus.cjs').checkTabFocus(page), true],
   ['--conversation-history-only', page => require('./conversation-history.cjs').checkConversationHistory(page), true],
   ['--streaming-parity-only', page => require('./rich-markdown.cjs').checkStreamingParity(page), true],
+  ['--report-card-only', page => require('./rich-markdown.cjs').checkReportCard(page), true],
   ['--pending-queue-header-only', page => require('./composer-rendering.cjs').checkPendingQueueHeader(page), true],
   ['--composer-status-line-only', page => require('./composer-rendering.cjs').checkComposerStatusLine(page), true],
   ['--composer-rendering-only', page => require('./composer-rendering.cjs').checkComposerRendering(page), true],
@@ -106,6 +120,7 @@ const scenarios = [
   ['--conductor-sessions-only', page => require('./conductor-sessions.cjs').checkConductorSessions(page), true],
   ['--agent-settings-consistency-only', page => require('./agent-presets.cjs').checkAgentSettingsConsistency(page), true],
   ['--mode-switch-only', page => require('./mode-switch.cjs').checkModeSwitch(page), true],
+  ['--soloist-providers-only', page => require('./mode-switch.cjs').checkSoloistProviders(page), true],
   ['--project-chat-kinds-only', page => require('./mode-switch.cjs').checkProjectChatKinds(page), true],
   ['--model-candidates-only', page => require('./model-candidates.cjs').checkModelCandidates(page), true],
   ['--role-artwork-only', page => require('./role-artwork.cjs').checkRoleArtwork(page), true],
@@ -113,15 +128,19 @@ const scenarios = [
   ['--real-performers-only', page => require('./real-performers.cjs').renderRealPerformers(page), true],
   ['--real-usage-only', page => require('./real-usage.cjs').renderRealUsage(page), true],
   ['--real-docs-only', page => require('./real-docs.cjs').renderRealDocs(page), true],
+  ['--real-agent-chat-only', page => require('./real-agent-chat.cjs').renderRealAgentChat(page), true],
+  ['--experience-only', page => require('./experience.cjs').checkExperience(page), true],
   ['--docs-tree-state-only', page => require('./real-docs.cjs').checkDocumentTreeState(page), true],
   ['--docs-artifacts-only', page => require('./real-docs.cjs').checkDocumentArtifacts(page), true],
   ['--agent-presets-only', page => require('./agent-presets.cjs').checkAgentPresets(page), true],
   ['--scrollbars-only', page => require('./scrollbars.cjs').checkScrollbars(page), true],
   ['--settings-tab-order-only', page => require('./settings-tab-order.cjs').checkSettingsTabOrder(page), true],
   ['--settings-fit-only', page => require('./settings-fit.cjs').checkSettingsFit(page), true],
+  ['--test-environment-only', page => require('./test-environment.cjs').checkTestEnvironment(page), true],
   ['--general-preferences-only', page => require('./general-preferences.cjs').checkGeneralPreferences(page), true],
   ['--performer-chat-only', page => require('./performer-chat.cjs').checkPerformerChatViewOnly(page), true],
   ['--domain-settings-only', page => require('./domain-settings.cjs').checkDomainSettings(page), true],
+  ['--real-domain-settings-only', page => require('./domain-settings.cjs').renderRealDomainSettings(page), true],
   ['--general-settings-only', page => checkGeneralSettings(page), true],
   ['--docs-audit-only', page => require('./docs-audit.cjs').checkDocsAudit(page), true],
   ['--provider-versions-only', page => require('./provider-versions.cjs').checkProviderVersions(page), true],
@@ -202,8 +221,11 @@ async function main() {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/' || url.pathname === '/gallery' || url.pathname === '/center' || url.pathname === '/archify') {
-      let html = fs.readFileSync(path.join(root, url.pathname === '/archify' ? 'templates/archify.html' : url.pathname === '/gallery' ? 'templates/loading-animation-gallery.html' : url.pathname === '/center' ? 'templates/control-center.html' : 'templates/chat.html'), 'utf8');
+      const settingsHome = url.pathname === '/center' && url.searchParams.get('view') === 'home';
+      let html = fs.readFileSync(path.join(root, settingsHome ? 'templates/chat.html' : url.pathname === '/archify' ? 'templates/archify.html' : url.pathname === '/gallery' ? 'templates/loading-animation-gallery.html' : url.pathname === '/center' ? 'templates/control-center.html' : 'templates/chat.html'), 'utf8');
       for (const [key, value] of Object.entries({
+        homeContent: url.pathname === '/center' ? fs.readFileSync(path.join(root, 'templates/control-home.html'), 'utf8') : '',
+        settingsHome: settingsHome ? 'true' : 'false',
         controlView: url.searchParams.get("view") || "performers",
         hostLanguage: ["ko", "en", "fr"].includes(url.searchParams.get("lang")) ? url.searchParams.get("lang") : "en", cspSource: "'self'", nonce: 'browser-regression', styleUri: url.pathname === '/archify' ? '/static/css/archify.css' : url.pathname === '/gallery' ? '/static/css/loading-animation-gallery.css' : '/static/css/chat.css',
         localizationScriptUri: '/static/js/localization.js', chatModuleBaseUri: '/static/js', chatStyleBaseUri: '/static/css', scriptUri: url.pathname === '/archify' ? '/static/js/archify.js' : url.pathname === '/gallery' ? '/static/js/loading-animation-gallery.js' : '/static/js/chat.js', markdownScriptUri: '/static/vendor/markdown-it.min.js',
@@ -286,12 +308,9 @@ async function main() {
 
     if (process.argv.includes(inlineScenarios.overlayState)) {
       await require('./companion.cjs').checkCompanionOverlay(page);
-      // Isolate workflow checks from position fixtures and keep their controls unobstructed.
-      await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ botVisible: false })));
-      await page.reload();
-      await require('./task-flow.cjs').checkTaskFlowStates(page);
+      // Task lifecycle now lives in the work view; queue confirmation has its own scenario.
       assert.deepEqual(errors, []);
-      console.log('Companion overlay and task flow state own checks passed');
+      console.log('Companion overlay, queue expansion and position restoration checks passed');
       return;
     }
 
@@ -497,6 +516,61 @@ async function main() {
       assert.equal(await page.locator('#question-menu').isVisible(), false);
       assert.equal(await page.locator('#question-button').evaluate(el => el === document.activeElement), true);
       assert.deepEqual(errors, []);
+      const answer = '선택해서 복사할 답변입니다.\n\n**강조**와 `코드`를 포함합니다.';
+      await page.evaluate(text => window.postMessage({ type: 'chat.assistant', phase: 'final', text }, '*'), answer);
+      const answerMessage = page.locator('.message-assistant').filter({ hasText: '선택해서 복사할 답변입니다.' });
+      const answerButton = answerMessage.locator('.answer-copy');
+      // Each answer owns the top-right action, without adding a row below its text.
+      await page.setViewportSize({ width: 795, height: 600 });
+      const answerBox = await answerMessage.locator('.answer-copy-host').boundingBox();
+      const answerCopyBox = await answerButton.boundingBox();
+      const answerText = await answerMessage.locator('p').first().boundingBox();
+      assert.ok(Math.abs(answerCopyBox.y - answerBox.y) < 1);
+      assert.ok(Math.abs(answerBox.x + answerBox.width - 6 - answerCopyBox.x - answerCopyBox.width) < 1);
+      assert.ok(answerText.x + answerText.width <= answerCopyBox.x);
+      await answerMessage.screenshot({ path: path.join(artifact, 'answer-copy-795.png') });
+      await answerButton.click();
+      assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: answer });
+      await answerButton.focus();
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: answer });
+      assert.equal(await answerButton.locator('svg').evaluate(el => getComputedStyle(el).fill), 'none');
+      const body = answerMessage.locator('.answer-copy-host');
+      assert.equal(await body.evaluate(el => getComputedStyle(el).userSelect), 'text');
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await body.locator('p').first().evaluate(el => {
+        document.activeElement?.blur();
+        const range = document.createRange(); range.selectNodeContents(el);
+        const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      });
+      await page.keyboard.press('Control+c');
+      assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: '선택해서 복사할 답변입니다.' });
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '선택해서 복사할 답변입니다.');
+      const prompt = page.locator('#prompt');
+      await prompt.fill('앞 ');
+      await prompt.press('End');
+      await prompt.press('Control+v');
+      await page.waitForFunction(() => document.getElementById('prompt').value === '앞 선택해서 복사할 답변입니다.');
+      assert.equal(await prompt.inputValue(), '앞 선택해서 복사할 답변입니다.');
+      // Copy inside an editable field must not copy the old transcript selection.
+      await prompt.selectText();
+      const sentBeforeCopy = await page.evaluate(() => window.sentMessages.filter(item => item.type === 'message.copy').length);
+      await prompt.press('Control+c');
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '앞 선택해서 복사할 답변입니다.');
+      assert.equal(await page.evaluate(() => window.sentMessages.filter(item => item.type === 'message.copy').length), sentBeforeCopy);
+      for (const width of [320, 721]) {
+        await page.setViewportSize({ width, height: 556 });
+        await answerButton.scrollIntoViewIfNeeded();
+        const bounds = await answerButton.boundingBox();
+        assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width);
+        const questionBounds = await button.boundingBox();
+        assert.ok(Math.abs(bounds.x - questionBounds.x) < 1, 'Question and answer copy buttons share the same right alignment');
+        const answerIcon = await answerButton.locator('svg').boundingBox();
+        const questionIcon = await button.locator('svg').boundingBox();
+        assert.ok(Math.abs(answerIcon.x - questionIcon.x) < 1, 'Copy icons remain centered in their buttons');
+      }
+      if (process.env.AF_COPY_SCREENSHOT) await page.screenshot({ path: process.env.AF_COPY_SCREENSHOT });
+      assert.deepEqual(errors, []);
       console.log('Question copy checks passed');
       return;
     }
@@ -665,7 +739,7 @@ async function main() {
       assert.equal(await page.locator('#shortcut-close').getAttribute('data-binding'), 'Escape');
       assert.equal(await page.locator('#shortcut-newLine').getAttribute('data-binding'), 'Shift+Enter');
       assert.deepEqual(errors, []);
-      const controlHeights = await page.evaluate(() => ['status-reset', 'shortcuts-reset', 'bot-prompt-save', 'bot-prompt-reset', 'ui-language', 'bot-character'].map(id => [id, getComputedStyle(document.getElementById(id)).height]));
+      const controlHeights = await page.evaluate(() => ['shortcuts-reset', 'bot-prompt-save', 'bot-prompt-reset', 'ui-language', 'bot-character'].map(id => [id, getComputedStyle(document.getElementById(id)).height]));
       assert.ok(controlHeights.every(([, height]) => height === '28px'), JSON.stringify(controlHeights));
       const rowHeights = await page.locator('.settings-shortcuts > div').evaluateAll(rows => rows.filter(row => !row.hidden).map(row => row.getBoundingClientRect().height));
       // Compact rows (control height plus a little) keep the whole list on screen; tall settings windows grow instead of scrolling.

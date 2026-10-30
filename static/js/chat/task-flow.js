@@ -344,17 +344,6 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     return state.childAgents.some(agent => agent.agentId === agentId && agent.runId === runId &&
       agent.status === "running" && acceptedTaskAgent(agent));
   }
-  // A loop remains the same execution across Work/Verification revisions. Direct runs do not.
-  function taskDismissKey(flow, stages) {
-    const work = stages.find(task => task.sessionRole !== "verification") || stages[0];
-    const agentId = work.sessionAgentId || work.agentId || "";
-    const runId = work.sessionRunId || work.runId || "";
-    return JSON.stringify([flow.id, work.taskId || work.id,
-      flow.loopId ? ["loop", flow.loopId, flow.workAgentId || agentId] : ["run", agentId, runId]]);
-  }
-  function visibleTaskFlows(flows) {
-    return flows;
-  }
   function createTaskDismiss(flow, stages) {
     const work = stages.find(task => task.sessionRole !== "verification") || stages[0];
     return createDismissButton(work.title, { workflowId: flow.id, taskId: work.taskId || work.id });
@@ -424,7 +413,6 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
       persist();
     }
     taskFlowSnapshot = undefined;
-    renderWorkLoopPanel();
   }
   function taskStopKey(flow, task) { return flow.id + "/" + (task.taskId || task.id); }
   // The stage a stop targets: Verification once Work completed, otherwise Work.
@@ -527,7 +515,6 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     taskStopsPending.delete(key);
     if (message.error) taskStopErrors.set(key, message.error);
     else taskStopErrors.delete(key);
-    renderWorkLoopPanel();
   }
   // Presentation only: preserve the task/loop status and use only this exact run's observed lifecycle.
   function createTaskStatus(task, flow, status, live) {
@@ -891,40 +878,14 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
   function releaseWorkflowDecisions() {
     if (!workflowDecisionsPending.size) return;
     workflowDecisionsPending.clear();
-    renderWorkLoopPanel();
-  }
-  function renderProjectHistory() {
-    renderWorkLoopPanel();
   }
   function acceptedTaskAgent(agent) {
     return Boolean(agent.runId) && ["accepted", "queued", "starting", "running", "cancelling", "needs-human-decision", "completed", "failed", "cancelled"].includes(agent.status);
-  }
-  function displayTaskFlows() {
-    const agents = state.childAgents.filter(acceptedTaskAgent);
-    const flows = currentTaskFlows().filter(flow => {
-      if (flow.engine) return true;
-      const bound = agents.filter(agent => flow.tasks.some(task => task.agentId === agent.agentId && task.runId === agent.runId));
-      if (!bound.length) return false;
-      // A cached plan is not a live workflow after its accepted runs have ended.
-      // Keep explicit terminal flow snapshots; unresolved legacy plans remain in chat.
-      return bound.some(agent => !["completed", "failed", "cancelled"].includes(agent.status)) ||
-        flow.tasks.every(task => ["completed", "failed", "cancelled"].includes(task.status));
-    });
-
-    return flows;
   }
   // Loops can retain pending stage snapshots after their driver has reached a
   // terminal state. That driver state wins: this panel is only for live workflows.
   function workflowEnded(flow) {
     return Boolean(flow.engine && ["completed", "failed", "cancelled", "runtime-error"].includes(flow.engineStatus));
-  }
-  function unfinishedFlow(flow) {
-    return flow.stopPending || flow.tasks.some(task => ["pending", "running", "verifying", "blocked"].includes(liveTaskStatus(task)));
-  }
-  function renderWorkLoopPanel() {
-    // Task data and actions remain available to the control center; Main chat no
-    // longer renders the task status, disclosure, history, or overflow controls.
-    return;
   }
   function childTaskName(agent) {
     const title = agent.taskBinding?.title;
@@ -941,8 +902,8 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
   }
 
   return {
-    renderWorkLoopPanel, renderProjectHistory, currentTaskFlows, workflowDecisionsPending, finishTaskStop, finishTaskDelete, extractTaskFlows,
-    releaseWorkflowDecisions, taskFlowParseCache, createTaskFlow, displayTaskFlows, visibleTaskFlows, taskDismissKey, unfinishedFlow,
+    currentTaskFlows, workflowDecisionsPending, finishTaskStop, finishTaskDelete, extractTaskFlows,
+    releaseWorkflowDecisions, taskFlowParseCache, createTaskFlow,
     childTaskName, updateTaskDuration, startTaskDurationTimer
   };
 };

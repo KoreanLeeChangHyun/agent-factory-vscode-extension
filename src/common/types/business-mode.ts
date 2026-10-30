@@ -8,6 +8,23 @@ export interface InterviewQuestionOption {
   readonly cons: string;
 }
 
+export interface IntentAnswerBinding {
+  readonly agentId: string;
+  readonly requestId: string;
+  readonly questionId: string;
+  readonly revision: number;
+}
+
+export function parseIntentAnswerBinding(value: unknown): IntentAnswerBinding | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).length !== 4 || !["agentId", "requestId", "questionId"].every(key =>
+    typeof record[key] === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(record[key] as string))
+    || !Number.isSafeInteger(record.revision) || Number(record.revision) < 1) return undefined;
+  return { agentId: record.agentId as string, requestId: record.requestId as string,
+    questionId: record.questionId as string, revision: Number(record.revision) };
+}
+
 export interface InterviewQuestion {
   readonly id: string;
   readonly current: number;
@@ -16,11 +33,14 @@ export interface InterviewQuestion {
   readonly options: readonly InterviewQuestionOption[];
   readonly recommendedValue?: string;
   readonly yesNo: boolean;
+  readonly intent?: IntentAnswerBinding;
 }
 
 export function parseInterviewQuestion(value: unknown): InterviewQuestion | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
+  const intent = record.intent === undefined ? undefined : parseIntentAnswerBinding(record.intent);
+  if (record.intent !== undefined && (!intent || intent.questionId !== record.id)) return undefined;
   if (typeof record.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(record.id)
       || !Number.isSafeInteger(record.current) || !Number.isSafeInteger(record.total)
       || Number(record.current) < 1 || Number(record.total) < Number(record.current)
@@ -33,14 +53,15 @@ export function parseInterviewQuestion(value: unknown): InterviewQuestion | unde
     typeof option.value !== "string" || !option.value || typeof option.label !== "string" || !option.label.trim()
     || typeof option.pros !== "string" || !option.pros.trim() || typeof option.cons !== "string" || !option.cons.trim())) return undefined;
   const values = options.map(option => option.value as string);
-  if (new Set(values).size !== values.length || (record.recommendedValue !== undefined
+  if (new Set(values).size !== values.length || (record.recommendedValue !== undefined && record.recommendedValue !== null
       && (typeof record.recommendedValue !== "string" || !values.includes(record.recommendedValue)))) return undefined;
   return {
     id: record.id, current: Number(record.current), total: Number(record.total), text: record.text.trim(),
     options: options.map(option => ({ value: option.value as string, label: (option.label as string).trim(),
       pros: (option.pros as string).trim(), cons: (option.cons as string).trim() })),
     ...(typeof record.recommendedValue === "string" ? { recommendedValue: record.recommendedValue } : {}),
-    yesNo: record.yesNo
+    yesNo: record.yesNo,
+    ...(intent ? { intent } : {})
   };
 }
 

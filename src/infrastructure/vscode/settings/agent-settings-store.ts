@@ -12,7 +12,7 @@ const section = "agentFactory.agents";
 type PresetState = Pick<vscode.Memento, "get" | "update">;
 type DetectedProviders = { codex: boolean; claude: boolean; antigravity?: boolean };
 interface StoredSet { id: string; name: string; settings: AgentDefaults }
-interface Library { sets: StoredSet[]; projectDefaults: Record<string, string>; migratedProjects: string[]; factoryVersion?: number; legacySources?: Record<string, string[]>; deletedLegacySources?: string[]; legacyTrackedProjects?: string[]; legacyGlobalTracked?: boolean }
+interface Library { maestroDefaultAligned?: boolean; sets: StoredSet[]; projectDefaults: Record<string, string>; migratedProjects: string[]; factoryVersion?: number; legacySources?: Record<string, string[]>; deletedLegacySources?: string[]; legacyTrackedProjects?: string[]; legacyGlobalTracked?: boolean }
 const libraryKey = "agentFactory.agentSets.v3";
 /**
  * Supplied sets reconciled. Releases sharing this library rerun their whole upgrade on any other version,
@@ -181,6 +181,15 @@ function upgradeFactorySets(library: Library): void {
  */
 function alignSuppliedSets(library: Library): boolean {
   let changed = false;
+  // One-time default migration; subsequent explicit default selections remain authoritative.
+  if (!library.maestroDefaultAligned) {
+    const previousDefaults = new Set(["factory-codex", "factory-claude", "factory-antigravity"]);
+    for (const key of Object.keys(library.projectDefaults)) {
+      if (previousDefaults.has(library.projectDefaults[key]!)) library.projectDefaults[key] = MAESTRO_SET_ID;
+    }
+    library.maestroDefaultAligned = true;
+    changed = true;
+  }
   for (const supplied of factoryAgentPresets()) {
     const stored = library.sets.find(set => set.id === supplied.id);
     if (!stored || supplied.id === MAESTRO_SET_ID || settingsEqual(stored.settings, supplied.settings)) continue;
@@ -244,7 +253,7 @@ function reconcileFactorySets(library: Library): void {
   });
 }
 
-async function initializeLibrary(globalState: PresetState, workspaceState?: PresetState, providers: DetectedProviders = {codex: false, claude: false}, random: () => number = Math.random): Promise<void> {
+async function initializeLibrary(globalState: PresetState, workspaceState?: PresetState, _providers: DetectedProviders = {codex: false, claude: false}, _random: () => number = Math.random): Promise<void> {
   const saved = readLibrary(globalState);
   const key = projectKey();
   if (saved?.factoryVersion === FACTORY_VERSION && (!key || saved.migratedProjects.includes(key))) {
@@ -280,12 +289,7 @@ async function initializeLibrary(globalState: PresetState, workspaceState?: Pres
         initial = importLegacySet(library, old.name, old.settings);
       } else if (hasValues(legacy.global) && (!saved || workspaceState?.get<boolean>("agentFactory.projectAgentDefaults.initialized.v3"))) initial = importLegacySet(library, "Imported settings", legacy.global);
       if (!initial) {
-        const available = (["codex", "claude", "antigravity"] as const).filter(id => providers[id]);
-        const provider = available.length ? available[Math.min(available.length - 1, Math.max(0, Math.floor(random() * available.length)))] : undefined;
-        initial = provider ? library.sets.find(set => set.id === `factory-${provider}`) : undefined;
-        // A deleted supplied set is recreated only when a new project needs it.
-        if (provider && !initial) { initial = factoryAgentPresets().find(set => set.id === `factory-${provider}`)!; library.sets.push(initial); }
-        if (!initial) initial = importSet(library, "Unconfigured", {});
+        initial = library.sets.find(set => set.id === MAESTRO_SET_ID)!;
       }
       library.projectDefaults[key] = initial.id;
       library.migratedProjects.push(key);

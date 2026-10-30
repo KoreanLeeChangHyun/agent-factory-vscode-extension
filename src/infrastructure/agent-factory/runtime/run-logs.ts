@@ -6,6 +6,7 @@ import { MANAGED_ID } from "./runtime-records";
 import { fileStep, providerStep, traceStep, wireStep, type LogStep } from "./run-log-steps";
 import { historyPresentation } from "./history-presentation";
 import { resultHighlight, resultSummaryLine } from "../projects/project-tasks";
+import { readUsageAnalysis } from "./usage-analysis";
 
 import type { LogRun, LogIssue, LogRow, LogCatalog, LogPage, RunLogQuery } from "../../../protocol/messages";
 export type { LogCatalog, LogPage } from "../../../protocol/messages";
@@ -46,7 +47,7 @@ async function runPreview(path: string, kind: "request" | "result", main: boolea
   previews.set(path, value); return value;
 }
 /** Only the host-bound runtime root is accepted; UI input never supplies paths. */
-export async function listLogRuns(agentsRoot: string): Promise<LogCatalog> {
+export async function listLogRuns(agentsRoot: string, includeAnalysis = false): Promise<LogCatalog> {
   const runs: LogRun[] = [], issues: LogIssue[] = [];
   for (const agentId of await directories(agentsRoot)) {
     let ids: string[];
@@ -82,6 +83,10 @@ export async function listLogRuns(agentsRoot: string): Promise<LogCatalog> {
     }
   }
   runs.sort((a, b) => (b.at || b.runId).localeCompare(a.at || a.runId) || a.agentId.localeCompare(b.agentId));
+  if (includeAnalysis) {
+    const analysis = await readUsageAnalysis(agentsRoot, runs);
+    return { runs, issues: [...issues, ...analysis.issues], analysis: analysis.runs };
+  }
   return { runs, issues };
 }
 

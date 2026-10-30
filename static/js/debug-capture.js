@@ -13,6 +13,24 @@ globalThis.AgentFactoryDebugCapture = async function (request, title) {
   };
   const clicks = [];
   const focused = document.activeElement;
+  // Exercise live input/change handlers; never inject application state or host responses.
+  for (const control of request.controls || []) {
+    if (request.restore !== false) throw new Error("Form controls require keep");
+    const target = document.querySelector(control.selector);
+    if (!target || target.disabled || target.readOnly || !target.getClientRects().length) throw new Error("Unavailable form control: " + control.selector);
+    if (control.kind === "select") {
+      if (!(target instanceof HTMLSelectElement) || !Array.from(target.options).some(option => option.value === control.value && !option.disabled)) {
+        throw new Error("Unavailable select option: " + control.selector);
+      }
+    } else if (control.kind !== "fill" || !(target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLInputElement && ["text", "search", "url", "email", "number"].includes(target.type))) {
+      throw new Error("Unsupported form control: " + control.selector);
+    }
+    target.focus(); target.value = control.value;
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+  }
   for (const selector of Array.isArray(request.clicks) ? request.clicks.slice(0, 10) : []) {
     let target = null;
     try { target = document.querySelector(selector); } catch { /* an invalid selector is reported as not found */ }

@@ -18,6 +18,9 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
     { id: "send", group: "composer", scope: "prompt", required: true, fallback: "Enter", label: () => t("ui.send.message") },
     { id: "bot", group: "composer", scope: "prompt", bot: true, fallback: "Mod+Shift+Enter", label: () => t("bot.named.shortcut", botDisplayName()) },
     { id: "newLine", group: "composer", scope: "prompt", fallback: "Shift+Enter", label: () => t("ui.new.line") },
+    // Unmodified Up/Down stay valid here: they recall only at the first/last line, so caret movement still works.
+    { id: "inputPrevious", group: "composer", scope: "prompt", lineEdge: true, fallback: "ArrowUp", label: () => t("ui.shortcuts.input.previous") },
+    { id: "inputNext", group: "composer", scope: "prompt", lineEdge: true, fallback: "ArrowDown", label: () => t("ui.shortcuts.input.next") },
     { id: "openContracts", group: "history", fallback: "Alt+Shift+K", history: "task-history", historyTab: "contracts", label: () => t("contracts.title") },
     { id: "openTaskHistory", group: "history", fallback: "Alt+Shift+T", history: "task-history", historyTab: "tasks", label: () => t("flow.history") },
     { id: "openConversationHistory", group: "history", fallback: "Alt+Shift+H", questionTab: "history", label: () => t("ui.conversation.history") },
@@ -74,7 +77,7 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
     // Unmodified typing and editing keys would stop working in text fields.
     if (key.length === 1 || key === "Space" || key === "Backspace" || key === "Delete") return "ui.shortcuts.needs.modifier";
     if (key === "Enter" && action.scope !== "prompt") return "ui.shortcuts.needs.modifier";
-    if (/^(Arrow|Page)|^(Home|End)$/.test(key) && action.scope !== "tabs") return "ui.shortcuts.needs.modifier";
+    if (/^(Arrow|Page)|^(Home|End)$/.test(key) && action.scope !== "tabs" && !(action.lineEdge && /^Arrow(Up|Down)$/.test(key))) return "ui.shortcuts.needs.modifier";
     return "";
   }
   // isComposing alone misses some IMEs (for example the Enter that ends a Hangul composition), so the

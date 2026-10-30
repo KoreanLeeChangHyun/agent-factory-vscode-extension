@@ -39,6 +39,46 @@ export function sudoHandoffEnvironment(): Readonly<Record<string, string>> {
   return handoffEnvironment ?? {};
 }
 
+/** A value the chat sealed for the host: RSA-OAEP wraps a one-time AES-GCM key (see chat/sudo.js sealForHost). */
+export interface SealedValue { readonly key: string; readonly iv: string; readonly data: string }
+
+export function sealingKeyPair(): { publicKey: string; privateKey: string } {
+  return generateKeyPairSync("rsa", { modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
+}
+
+export async function openSealed(privateKey: string, sealed: SealedValue): Promise<string> {
+  const aesBytes = privateDecrypt({ key: createPrivateKey(privateKey), oaepHash: "sha256" }, Buffer.from(sealed.key, "base64"));
+  try {
+    const aesKey = await webcrypto.subtle.importKey("raw", aesBytes, "AES-GCM", false, ["decrypt"]);
+    const clear = await webcrypto.subtle.decrypt({ name: "AES-GCM", iv: Buffer.from(sealed.iv, "base64") }, aesKey, Buffer.from(sealed.data, "base64"));
+    return Buffer.from(clear).toString("utf8");
+  } finally {
+    aesBytes.fill(0);
+  }
+}
+
+/** Reads the helper's single JSON request line. */
+export function readRequest(socket: Socket, timeoutMs: number): Promise<unknown> {
+  let timer: NodeJS.Timeout | undefined;
+  return new Promise<unknown>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("Request timed out")), timeoutMs);
+    let input = "";
+    const onData = (chunk: Buffer) => {
+      input += chunk.toString("utf8");
+      if (Buffer.byteLength(input) > 1024 * 1024) { reject(new Error("Request metadata is too large")); return; }
+      const newline = input.indexOf("\n");
+      if (newline >= 0) {
+        socket.off("data", onData);
+        try { resolve(JSON.parse(input.slice(0, newline))); } catch { reject(new Error("Invalid request")); }
+      }
+    };
+    socket.on("data", onData);
+    socket.once("close", () => reject(new Error("Request disconnected")));
+    socket.once("error", reject);
+  }).finally(() => clearTimeout(timer));
+}
+
 interface Pending {
   readonly id: string;
   readonly panelId: string;
@@ -111,32 +151,14 @@ export class SudoBroker {
     let panel: ReturnType<SudoBroker["selectPanel"]>;
     const abort = new AbortController();
     socket.once("close", () => abort.abort());
-    let requestTimer: NodeJS.Timeout | undefined;
     let challengeTimer: NodeJS.Timeout | undefined;
     try {
-      const request = await new Promise<unknown>((resolve, reject) => {
-        requestTimer = setTimeout(() => reject(new Error("Request timed out")), this.limits.requestMs);
-        let input = "";
-        const onData = (chunk: Buffer) => {
-          input += chunk.toString("utf8");
-          if (Buffer.byteLength(input) > 1024 * 1024) { reject(new Error("Request metadata is too large")); return; }
-          const newline = input.indexOf("\n");
-          if (newline >= 0) {
-            socket.off("data", onData);
-            try { resolve(JSON.parse(input.slice(0, newline))); } catch { reject(new Error("Invalid request")); }
-          }
-        };
-        socket.on("data", onData);
-        socket.once("close", () => reject(new Error("Request disconnected")));
-        socket.once("error", reject);
-      });
-      clearTimeout(requestTimer);
+      const request = await readRequest(socket, this.limits.requestMs);
       if (!isRequest(request)) throw new Error("Expected a command and arguments");
       if (!this.authorized(request.token)) throw new Error("Administrator request is not authorized");
       panel = this.selectPanel(request.runId, request.agentId);
       if (!panel) throw new Error("No active Main run is available for this request");
-      const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048,
-        publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
+      const { publicKey, privateKey } = sealingKeyPair();
       const id = randomUUID();
       const challenge: SudoChallenge = { type: "sudo.challenge", id, command: request.command, publicKey,
         cwd: panel.cwd, runId: request.runId, agentId: request.agentId };
@@ -152,24 +174,17 @@ export class SudoBroker {
       if (timedOut) throw new Error("Administrator request timed out");
       if (reply.cancelled) throw new Error("Administrator request cancelled");
       if (!reply.key || !reply.iv || !reply.data) throw new Error("Missing encrypted credential");
-      const encryptedKey = Buffer.from(reply.key, "base64");
-      const aesBytes = privateDecrypt({ key: createPrivateKey(privateKey), oaepHash: "sha256" }, encryptedKey);
-      let password = "";
+      let password = await openSealed(privateKey, { key: reply.key, iv: reply.iv, data: reply.data });
       try {
-        const aesKey = await webcrypto.subtle.importKey("raw", aesBytes, "AES-GCM", false, ["decrypt"]);
-        const clear = await webcrypto.subtle.decrypt({ name: "AES-GCM", iv: Buffer.from(reply.iv, "base64") }, aesKey, Buffer.from(reply.data, "base64"));
-        password = Buffer.from(clear).toString("utf8");
         if (!password || /[\r\n\0]/.test(password)) throw new Error("A valid password is required");
         const output = await this.executeCommand(request.command, password, panel.cwd, abort.signal, this.limits);
         socket.end(JSON.stringify(output) + "\n");
       } finally {
-        aesBytes.fill(0);
         password = "";
       }
     } catch (error) {
       if (!socket.destroyed) socket.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }) + "\n");
     } finally {
-      clearTimeout(requestTimer);
       clearTimeout(challengeTimer);
       this.pending = undefined;
       try { if (panel) await panel.post({ type: "sudo.closed" }); }

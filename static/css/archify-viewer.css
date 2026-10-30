@@ -1,2 +1,16 @@
 /* Agent Factory's actions inside the official Archify toolbar; the viewer's own styles stay untouched. */
 .agent-factory-actions #agent-factory-status { align-self: center; padding: 0 6px; font-size: 12px; opacity: 0.75; white-space: nowrap; }
+/* Findings of a failed save over the last drawn diagram, which stays dimmed until the JSON renders again. */
+.agent-factory-stale .diagram-container { opacity: 0.35; filter: grayscale(0.6); }
+#agent-factory-problems { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 1000; box-sizing: border-box;
+  width: min(720px, calc(100vw - 32px)); max-height: 40vh; overflow: auto; display: grid; gap: 8px; padding: 12px 14px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.4)); border-radius: 8px;
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background, #fff));
+  color: var(--vscode-editorWidget-foreground, var(--vscode-editor-foreground, #222));
+  font: 13px/1.5 var(--vscode-font-family, sans-serif); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); }
+#agent-factory-problems .af-problems-title { color: var(--vscode-errorForeground, #c42b1c); font-weight: 600; }
+#agent-factory-problems .af-problems-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+#agent-factory-problems .af-problems-list li { white-space: pre-wrap; overflow-wrap: anywhere; }
+#agent-factory-problems .af-problems-line { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px;
+  background: var(--vscode-button-secondaryBackground, #e4e4e4); color: var(--vscode-button-secondaryForeground, #222); font: inherit; font-size: 12px; cursor: pointer; }
+#agent-factory-problems .af-problems-line:focus-visible { outline: 1px solid var(--vscode-focusBorder, #007acc); outline-offset: 1px; }

@@ -17,15 +17,66 @@ globalThis.AgentFactoryChat.providers = function (host) {
   let missingProviderExpanded = false;
   let factoryInstallVersion = "";
   const providerInstallVersions = new Map();
+  // The install or update button the person pressed; it keeps its progress until that run reports it finished.
+  let installing;
   let authSnapshot = { auth: {}, checking: false, signingIn: [] };
   // Unknown until the host checks; nothing is offered for Python before then.
   let setupState = { python: true, running: false, installable: [], dependencies: [] };
-  const dependencyNames = { python: "Python", git: "Git", node: "Node.js", npm: "npm", pyyaml: "PyYAML" };
-  let dependencyEditor = "python";
+  const dependencyNames = { python: "Python", git: "Git", node: "Node.js", npm: "npm", pyyaml: "PyYAML", playwright: "Playwright", chromium: "Chromium" };
   let dependenciesChecking = false;
   let dependencyOperation;
   const dependencyDrafts = new Map();
   const authStates = ["signed-in", "signed-out", "unknown", "missing"];
+  // The plugin's test tools; unknown until the first check, which runs when the providers tab opens.
+  const testToolNames = { playwright: "Playwright", chromium: "Chromium" };
+  let testTools = { busy: false, tools: undefined, error: undefined, installing: false };
+
+  // A pressed install button shows that its install is running instead of only turning grey.
+  function showProgress(button, key) {
+    const spinner = document.createElement("span");
+    spinner.className = "provider-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = t(key);
+    button.classList.add("provider-progress");
+    button.setAttribute("aria-busy", "true");
+    button.replaceChildren(spinner, label);
+  }
+
+  function startInstall(control, message) {
+    installing = { control, started: false };
+    vscode.postMessage(message);
+    renderProviderSettings();
+  }
+
+  function isNewerVersion(latest, current) {
+    if (typeof latest !== "string" || typeof current !== "string") return false;
+    const next = latest.split("+")[0].split(".").map(Number);
+    const installed = current.split("+")[0].split(".").map(Number);
+    for (let index = 0; index < Math.max(next.length, installed.length); index++) {
+      const difference = (next[index] || 0) - (installed[index] || 0);
+      if (difference) return difference > 0;
+    }
+    return false;
+  }
+
+  // A newer release than the installed one is marked on its card; choosing the mark selects it for install.
+  function renderNewVersion(control, latest, current, choose, installControl) {
+    const mark = document.createElement("button");
+    mark.type = "button";
+    mark.className = "provider-new-version";
+    mark.dataset.providerControl = control;
+    mark.textContent = t("ui.providers.version.new", latest);
+    mark.title = t("ui.providers.version.new.label", latest, current);
+    mark.setAttribute("aria-label", mark.title);
+    mark.disabled = providerSnapshot.busy;
+    mark.addEventListener("click", function () {
+      choose(latest);
+      renderProviderSettings();
+      document.querySelector('#provider-settings [data-provider-control="' + installControl + '"]')?.focus();
+    });
+    return mark;
+  }
 
   function receiveAuth(message) {
     const auth = {};
@@ -110,7 +161,17 @@ globalThis.AgentFactoryChat.providers = function (host) {
       python: message.python !== false,
       running: message.running === true,
       dependencyErrors: message.dependencyErrors && typeof message.dependencyErrors === "object" ? message.dependencyErrors : {},
-      installable: Array.isArray(message.installable) ? message.installable.filter(id => id === "python" || Object.hasOwn(providerNames, id)) : [],
+      managed: message.managed && typeof message.managed.root === "string" ? {
+        root: message.managed.root, state: ["ready", "installing", "failed"].includes(message.managed.state) ? message.managed.state : "ready",
+        step: typeof message.managed.step === "string" ? message.managed.step : undefined,
+        error: typeof message.managed.error === "string" ? message.managed.error : undefined
+      } : undefined,
+      toolServer: ["present", "missing", "outdated"].includes(message.runtime?.toolServer) ? message.runtime.toolServer : undefined,
+      runtime: typeof message.runtime?.path === "string" ? { path: message.runtime.path }
+        : typeof message.runtime?.error === "string" ? { error: message.runtime.error } : undefined,
+      pluginCopies: Array.isArray(message.runtime?.copies) ? message.runtime.copies.filter(copy => copy && Object.hasOwn(providerNames, copy.provider)
+        && typeof copy.version === "string") : [],
+      installable: Array.isArray(message.installable) ? message.installable.filter(id => id === "browser-libraries" || Object.hasOwn(providerNames, id)) : [],
       dependencies
     };
     renderProviderSettings();
@@ -120,54 +181,52 @@ globalThis.AgentFactoryChat.providers = function (host) {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.providerControl = control;
-    button.textContent = t(setupState.running ? "ui.providers.setup.running" : label);
+    button.textContent = t(label);
+    if (setupState.running) showProgress(button, "ui.providers.setup.running");
     button.disabled = providerSnapshot.busy || setupState.running;
     button.addEventListener("click", function () { vscode.postMessage({ type: "providers.setup", targets }); });
     return button;
   }
 
-  // The plugin runtime's own software and Python libraries, each with its installed version or its absence.
-  function renderDependencies() {
-    const block = document.createElement("div");
-    block.className = "provider-dependencies";
-    for (const kind of ["software", "library"]) {
-      const items = setupState.dependencies.filter(item => item.kind === kind);
-      if (!items.length) continue;
-      const title = document.createElement("span");
-      title.className = "provider-dependencies-title";
-      title.textContent = t("ui.providers.dependencies." + kind);
-      const list = document.createElement("span");
-      list.className = "provider-dependency-list";
-      for (const item of items) {
-        const entry = document.createElement("button");
-        entry.type = "button";
-        entry.className = "provider-dependency";
-        const installed = typeof item.version === "string" && item.version !== "";
-        entry.dataset.dependency = item.id;
-        entry.dataset.state = installed ? "installed" : item.required ? "missing" : "optional-missing";
-        entry.textContent = installed ? dependencyNames[item.id] + " " + item.version : t("ui.providers.dependency.missing", dependencyNames[item.id]);
-        entry.title = t("ui.providers.path", dependencyNames[item.id === "pyyaml" ? "python" : item.id]);
-        entry.disabled = dependenciesChecking;
-        entry.addEventListener("click", function () {
-          dependencyEditor = item.id === "pyyaml" ? "python" : item.id;
-          renderProviderSettings();
-        });
-        list.append(entry);
-      }
-      if (kind === "library") {
-        const manual = document.createElement("button");
-        manual.type = "button";
-        manual.className = "provider-dependency-action";
-        manual.dataset.providerControl = "dependencies:library";
-        manual.textContent = t("ui.providers.dependencies.environment");
-        manual.disabled = dependenciesChecking;
-        manual.addEventListener("click", function () { dependencyEditor = "python"; renderProviderSettings(); });
-        list.append(manual);
-      }
-      block.append(title, list);
-    }
-    block.append(renderDependencyEditor());
-    return block;
+  function detectTestTools() {
+    vscode.postMessage({ type: "providers.testTools.detect" });
+  }
+
+  function receiveTestTools(message) {
+    const busy = message.busy === true;
+    testTools = {
+      busy,
+      tools: Array.isArray(message.tools) ? message.tools.filter(item => item && Object.hasOwn(testToolNames, item.id)) : testTools.tools,
+      error: typeof message.error === "string" ? message.error : undefined,
+      installing: busy && testTools.installing
+    };
+    renderProviderSettings();
+  }
+
+  function renderGroupHead(group, text, action) {
+    const head = document.createElement("div");
+    head.className = "provider-group-head";
+    head.dataset.group = group;
+    const title = document.createElement("h3");
+    title.className = "provider-group-title";
+    title.textContent = text;
+    head.append(title);
+    if (action) head.append(action);
+    return head;
+  }
+
+  function renderFactoryCard(kind, titleKey, ids) {
+    const card = document.createElement("div");
+    card.className = "provider-row provider-factory-card";
+    card.dataset.factoryCard = kind;
+    const head = document.createElement("div");
+    head.className = "provider-row-head";
+    const title = document.createElement("span");
+    title.className = "provider-card-title";
+    title.textContent = t(titleKey);
+    head.append(title);
+    card.append(head, renderDependencyEditor(ids));
+    return card;
   }
 
   function renderDependencyRefresh() {
@@ -180,37 +239,128 @@ globalThis.AgentFactoryChat.providers = function (host) {
     refresh.addEventListener("click", function () {
       dependenciesChecking = true;
       vscode.postMessage({ type: "providers.dependencies.detect" });
+      detectTestTools();
       renderProviderSettings();
     });
     return refresh;
   }
 
-  function renderDependencyEditor() {
+  // Every software path has its own row laid out like a provider card: its installed version as text, then the path
+  // with its actions. PyYAML belongs to the Python environment, so it is read on the Python row.
+  // Each row is found automatically and installed with one button; 찾기·저장 only replaces a detection that failed.
+  function renderDependencyEditor(ids) {
     const editor = document.createElement("div");
     editor.className = "provider-dependency-editor";
-    const select = document.createElement("select");
-    select.dataset.providerControl = "dependency:select";
-    select.setAttribute("aria-label", t("ui.providers.dependencies.software"));
-    for (const id of ["python", "git", "node", "npm"]) {
-      const option = document.createElement("option");
-      option.value = id;
-      option.textContent = dependencyNames[id];
-      select.append(option);
+    const managed = ids.includes("python") ? setupState.managed : undefined;
+    // The recommended tools folder is being filled or could not be: one line says so, with a retry after a failure.
+    if (managed?.state === "installing") {
+      const status = document.createElement("p");
+      status.className = "provider-managed-state";
+      status.dataset.managedState = "installing";
+      status.append(globalThis.AgentFactoryLoading.indicator(t("ui.providers.managed." + (managed.step || "download"), managed.root)));
+      editor.append(status);
+    } else if (managed?.state === "failed") {
+      const error = document.createElement("p");
+      error.className = "provider-error";
+      error.dataset.managedState = "failed";
+      const text = document.createElement("span");
+      text.textContent = t("ui.providers.managed.failed", managed.error || "");
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "provider-repair";
+      retry.dataset.providerControl = "managed:retry";
+      retry.textContent = t("ui.providers.managed.retry");
+      retry.addEventListener("click", function () { vscode.postMessage({ type: "providers.managed.install" }); });
+      error.append(text, retry);
+      editor.append(error);
     }
-    select.value = dependencyEditor;
-    select.disabled = dependenciesChecking;
-    select.addEventListener("change", function () { dependencyEditor = select.value; renderProviderSettings(); });
-    const item = setupState.dependencies.find(item => item.id === dependencyEditor);
+    for (const id of ids) editor.append(renderDependencyPath(id));
+    if (ids.includes("playwright") && testTools.error) {
+      const error = document.createElement("p");
+      error.className = "provider-error";
+      error.dataset.dependencyError = "testTools";
+      error.textContent = testTools.error;
+      editor.append(error);
+    }
+    return editor;
+  }
+
+  // Test tools are reported by the plugin's own check; they are optional like npm, so a missing one is not an error.
+  function dependencyStatus(id) {
+    if (!Object.hasOwn(testToolNames, id)) return setupState.dependencies.find(item => item.id === id);
+    const tool = testTools.tools?.find(item => item.id === id);
+    return tool && { id, required: false, ...(tool.available ? { version: tool.version || "" } : {}),
+      ...(tool.configuredPath ? { configuredPath: tool.configuredPath } : {}), ...(tool.path ? { detectedPath: tool.path } : {}), error: tool.error,
+      systemLibraries: tool.systemLibraries === true };
+  }
+
+  function dependencyState(item, id) {
+    const state = document.createElement("span");
+    state.className = "provider-dependency-state";
+    state.dataset.dependency = id;
+    const installed = typeof item?.version === "string" && item.version !== "";
+    state.dataset.state = !item ? "unknown" : installed ? "installed" : item.required ? "missing" : "optional-missing";
+    state.textContent = installed ? dependencyNames[id] + " " + item.version
+      : item ? t("ui.providers.dependency.missing", dependencyNames[id])
+        : Object.hasOwn(testToolNames, id) && testTools.busy ? t("ui.providers.testTools.checking", dependencyNames[id]) : dependencyNames[id];
+    if (item?.error) state.title = item.error;
+    return state;
+  }
+
+  // The install a missing row offers: the system installer for software, pip for PyYAML, the plugin's setup for test tools.
+  function renderDependencyInstall(id, item) {
+    if (Object.hasOwn(testToolNames, id)) {
+      if (!item || item.version !== undefined) return undefined;
+      // A downloaded Chromium that cannot start needs system libraries, installed in a visible terminal like other software.
+      if (item.systemLibraries) return setupState.installable.includes("browser-libraries")
+        ? renderSetupButton(["browser-libraries"], "dependency:" + id + ":install", "ui.providers.setup.one") : undefined;
+      const install = document.createElement("button");
+      install.type = "button";
+      install.dataset.providerControl = "dependency:" + id + ":install";
+      install.textContent = t("ui.providers.install");
+      if (testTools.installing) showProgress(install, "ui.providers.installing");
+      install.disabled = testTools.busy;
+      install.addEventListener("click", function () {
+        testTools = { ...testTools, busy: true, installing: true };
+        vscode.postMessage({ type: "providers.testTools.setup" });
+        renderProviderSettings();
+      });
+      return install;
+    }
+    // Python, Git, Node.js, npm and PyYAML are installed together into the recommended tools folder, without administrator rights.
+    const missing = (item && !item.version) || (id === "python" && setupState.dependencies.some(entry => entry.id === "pyyaml" && !entry.version));
+    if (!missing || !setupState.managed) return undefined;
+    const install = document.createElement("button");
+    install.type = "button";
+    install.dataset.providerControl = "dependency:" + id + ":install";
+    install.textContent = t("ui.providers.install");
+    if (setupState.managed.state === "installing") showProgress(install, "ui.providers.installing");
+    install.disabled = setupState.managed.state === "installing";
+    install.addEventListener("click", function () { vscode.postMessage({ type: "providers.managed.install" }); });
+    return install;
+  }
+
+  function renderDependencyPath(id) {
+    const item = dependencyStatus(id);
+    const row = document.createElement("div");
+    row.className = "provider-dependency-row";
+    const version = document.createElement("span");
+    version.className = "provider-version-fixed provider-dependency-version";
+    version.append(dependencyState(item, id));
+    if (id === "python") {
+      const library = setupState.dependencies.find(item => item.id === "pyyaml");
+      if (library) version.append(dependencyState(library, "pyyaml"));
+    }
     const edit = document.createElement("div");
     edit.className = "provider-path-edit";
     const input = document.createElement("input");
-    input.dataset.providerControl = "dependency:input";
+    input.dataset.providerControl = "dependency:" + id + ":input";
     input.type = "text";
-    input.value = dependencyDrafts.get(dependencyEditor) ?? item?.configuredPath ?? item?.detectedPath ?? "";
+    input.spellcheck = false;
+    input.value = dependencyDrafts.get(id) ?? item?.configuredPath ?? item?.detectedPath ?? "";
     input.placeholder = t("ui.providers.path.placeholder");
-    input.setAttribute("aria-label", t("ui.providers.path", dependencyNames[dependencyEditor]));
+    input.setAttribute("aria-label", t("ui.providers.path", dependencyNames[id]));
     input.disabled = dependenciesChecking;
-    const id = dependencyEditor;
     input.addEventListener("input", function () { dependencyDrafts.set(id, input.value); });
     const begin = action => {
       dependencyOperation = { id, action, previousPath: item?.configuredPath };
@@ -228,7 +378,7 @@ globalThis.AgentFactoryChat.providers = function (host) {
     const button = (action, key, callback) => {
       const control = document.createElement("button");
       control.type = "button";
-      control.dataset.providerControl = "dependency:" + action;
+      control.dataset.providerControl = "dependency:" + id + ":" + action;
       control.textContent = t(key);
       control.disabled = dependenciesChecking;
       control.addEventListener("click", callback);
@@ -244,17 +394,77 @@ globalThis.AgentFactoryChat.providers = function (host) {
       begin("save");
       vscode.postMessage({ type: "providers.dependencies.configure", dependency: id, path: "" });
     }));
-    editor.append(select, edit);
+    const install = renderDependencyInstall(id, item);
+    if (install) edit.append(install);
+    row.append(version, edit);
+    // Only what needs action is reported: a rejected path, missing required software or a Python without PyYAML.
     const missingLibrary = id === "python" && setupState.dependencies.some(item => item.id === "pyyaml" && !item.version);
     const validationError = setupState.dependencyErrors?.[id];
-    if (typeof validationError === "string" || (item && !item.version) || missingLibrary) {
+    if (typeof validationError === "string" || (item?.required && !item.version) || missingLibrary) {
       const error = document.createElement("p");
       error.className = "provider-error";
+      error.dataset.dependencyError = id;
       error.textContent = typeof validationError === "string" ? validationError
         : t(missingLibrary && item?.version ? "ui.providers.dependencies.library.unavailable" : "ui.providers.dependencies.unavailable", dependencyNames[id]);
-      editor.append(error);
+      row.append(error);
     }
-    return editor;
+    return row;
+  }
+
+  // Each provider keeps its own copy of the plugin where its CLI installed it; the copies are listed read-only.
+  function renderPluginCopy(copy) {
+    const row = document.createElement("div");
+    row.className = "provider-dependency-row provider-plugin-copy";
+    row.dataset.provider = copy.provider;
+    const version = document.createElement("span");
+    version.className = "provider-version-fixed provider-dependency-version";
+    const state = document.createElement("span");
+    state.className = "provider-dependency-state";
+    // The copy belongs to Agent Factory; naming it after its provider alone would read like the provider's own CLI.
+    state.textContent = t("ui.providers.factory.copy", providerNames[copy.provider], copy.version.split("+")[0]);
+    state.title = copy.version;
+    version.append(state);
+    const column = document.createElement("div");
+    column.className = "provider-path-edit";
+    const path = document.createElement("span");
+    path.className = "provider-version-fixed provider-runtime-path";
+    path.dataset.providerControl = "plugin-copy:" + copy.provider;
+    path.textContent = copy.path ?? t("ui.providers.factory.copy.missing");
+    if (!copy.path) path.dataset.state = "missing";
+    path.title = path.textContent;
+    path.setAttribute("aria-label", t("ui.providers.path", providerNames[copy.provider] + " · Agent Factory"));
+    column.append(path);
+    row.append(version, column);
+    return row;
+  }
+
+  // Agent Factory is installed once per provider; the copy chats actually run is shown read-only in the path column.
+  function renderRuntimePath(runtime) {
+    const column = document.createElement("div");
+    column.className = "provider-path-edit";
+    const path = document.createElement("span");
+    path.className = "provider-version-fixed provider-runtime-path";
+    path.dataset.providerControl = "factory-runtime-path";
+    path.textContent = runtime.path ?? runtime.error;
+    path.title = path.textContent;
+    if (runtime.error) path.dataset.state = "missing";
+    // Every run uses this copy's one tool server; its state is told here, not per provider copy.
+    const toolServer = setupState.toolServer;
+    if (toolServer) {
+      path.classList.add("provider-runtime-with-state");
+      const text = document.createElement("span");
+      text.className = "provider-runtime-text";
+      text.textContent = path.textContent;
+      const server = document.createElement("span");
+      server.className = "provider-dependency-state";
+      server.dataset.dependency = "tool-server";
+      server.dataset.state = toolServer === "present" ? "installed" : toolServer === "outdated" ? "missing" : "optional-missing";
+      server.textContent = t("ui.providers.factory.toolServer." + toolServer);
+      path.replaceChildren(text, server);
+    }
+    path.setAttribute("aria-label", t("ui.providers.path", "Agent Factory"));
+    column.append(path);
+    return column;
   }
 
   // The selected AI is asked to fix a setup error; it sees the same error, path and diagnostics the screen shows.
@@ -282,6 +492,10 @@ globalThis.AgentFactoryChat.providers = function (host) {
       versions: message.versions && typeof message.versions === "object" ? message.versions : {}
     };
     if (!providerSnapshot.busy) providerDrafts.clear();
+    if (installing) {
+      if (providerSnapshot.busy) installing.started = true;
+      else if (installing.started) installing = undefined;
+    }
     // Without any CLI the chat stays open; point once to the place where a path can be set.
     if (!providerSnapshot.busy && providers.length && !providers.some(item => item.detected) && !providerNoticeShown) {
       providerNoticeShown = true;
@@ -315,7 +529,19 @@ globalThis.AgentFactoryChat.providers = function (host) {
       select.append(option);
     }
     select.value = values.includes(selected) ? selected : current ?? "";
-    select.disabled = providerSnapshot.busy || !values.some(version => version !== current);
+    const choosable = values.some(version => version !== current);
+    select.disabled = providerSnapshot.busy || !choosable;
+    return choosable;
+  }
+
+  // A version that cannot be changed is read as text in the select's place instead of a dimmed control.
+  function fixedVersion(select) {
+    const field = document.createElement("span");
+    field.className = "provider-version-fixed";
+    field.dataset.providerControl = select.dataset.providerControl;
+    field.textContent = select.selectedOptions[0]?.textContent ?? "";
+    if (select.title) field.title = select.title;
+    return field;
   }
 
   // One plugin version is current only when every detected provider has that same base version installed.
@@ -346,8 +572,9 @@ globalThis.AgentFactoryChat.providers = function (host) {
       update.type = "button";
       update.dataset.providerControl = control;
       update.textContent = t(providerSnapshot.busy ? "ui.providers.update.updating" : "ui.providers.update.now");
-      update.disabled = providerSnapshot.busy || !hasDetected;
-      update.addEventListener("click", function () { vscode.postMessage({ type: "providers.update" }); });
+      if (installing?.control === control) showProgress(update, "ui.providers.update.updating");
+      update.disabled = providerSnapshot.busy || !hasDetected || installing !== undefined;
+      update.addEventListener("click", function () { startInstall(control, { type: "providers.update" }); });
       return update;
     };
     // The update action sits in the card that needs it; the top row keeps it only while no card reports its state.
@@ -356,31 +583,33 @@ globalThis.AgentFactoryChat.providers = function (host) {
       && typeof providerSnapshot.versions[provider.id]?.pluginError !== "string" && typeof providerSnapshot.versions[provider.id]?.pluginCurrent !== "boolean");
     const factoryTitle = document.createElement("span");
     factoryTitle.className = "provider-factory-title";
-    factoryTitle.textContent = t("ui.providers.factory.title");
+    factoryTitle.textContent = t("ui.providers.factory.plugin");
     const factoryControls = document.createElement("div");
     factoryControls.className = "provider-version-controls";
     const factoryInput = document.createElement("select");
     factoryInput.setAttribute("aria-label", t("ui.providers.factory.version.label"));
     factoryInput.dataset.providerControl = "factory-install-version-select";
     const factoryCurrent = installedFactoryVersion();
-    populateVersionSelect(factoryInput, providerCatalog?.factory, factoryInstallVersion, factoryCurrent, providerCatalog?.errors?.factory,
+    const factoryChoosable = populateVersionSelect(factoryInput, providerCatalog?.factory, factoryInstallVersion, factoryCurrent, providerCatalog?.errors?.factory,
       factoryCurrent ? undefined : factoryVersionPlaceholder());
     const factoryInstall = document.createElement("button");
     factoryInstall.type = "button";
     factoryInstall.dataset.providerControl = "factory-install-version";
     factoryInstall.textContent = t("ui.providers.install");
+    const factoryInstalling = installing?.control === "factory-install-version";
+    if (factoryInstalling) showProgress(factoryInstall, "ui.providers.installing");
     const updateFactoryButton = () => {
-      factoryInstall.hidden = !factoryInput.value || factoryInput.value === factoryCurrent;
-      factoryInstall.disabled = providerSnapshot.busy || !hasDetected || factoryInstall.hidden;
+      factoryInstall.hidden = !factoryInstalling && (!factoryInput.value || factoryInput.value === factoryCurrent);
+      factoryInstall.disabled = providerSnapshot.busy || !hasDetected || factoryInstall.hidden || installing !== undefined;
     };
     const submitFactoryVersion = () => {
       if (factoryInstall.disabled) return;
-      vscode.postMessage({ type: "providers.update", version: factoryInput.value });
+      startInstall("factory-install-version", { type: "providers.update", version: factoryInput.value });
     };
     factoryInput.addEventListener("change", function () { factoryInstallVersion = factoryInput.value; updateFactoryButton(); });
     factoryInstall.addEventListener("click", submitFactoryVersion);
     updateFactoryButton();
-    factoryControls.append(factoryInput, factoryInstall);
+    factoryControls.append(factoryChoosable ? factoryInput : fixedVersion(factoryInput), factoryInstall);
     if (updateUnknown) factoryControls.append(updateButton("update-now"));
     const missing = providerSnapshot.providers.filter(provider => !provider.detected);
     // Without any CLI, or without the Python the plugin runs on, nothing works; one button installs what is missing.
@@ -395,19 +624,30 @@ globalThis.AgentFactoryChat.providers = function (host) {
       setup.append(text, renderSetupButton(required, "setup-all", "ui.providers.setup.all"));
       section.append(setup);
     }
-    // Agent Factory is shown as one more card in the providers' format: its name, its version line, then its own dependencies.
+    // Agent Factory comes first under its own group title, split like the providers' cards: the plugin (the copy chats
+    // run and each provider's copy), the software it runs on, and its test tools. Detect again rechecks all three.
+    section.append(renderGroupHead("factory", t("ui.providers.factory.title"), renderDependencyRefresh()));
     const factoryRow = document.createElement("div");
-    factoryRow.className = "provider-row provider-factory-row";
+    factoryRow.className = "provider-row provider-factory-row provider-factory-card";
     const factoryHead = document.createElement("div");
     factoryHead.className = "provider-row-head";
     factoryHead.append(factoryTitle);
-    factoryRow.append(factoryHead, factoryControls);
-    const dependencies = renderDependencies();
-    if (dependencies) {
-      factoryHead.append(renderDependencyRefresh());
-      factoryRow.append(dependencies);
+    const factoryLatest = providerCatalog?.factory?.[0];
+    if (isNewerVersion(factoryLatest, factoryCurrent)) {
+      factoryHead.append(renderNewVersion("factory-new-version", factoryLatest, factoryCurrent,
+        version => { factoryInstallVersion = version; }, "factory-install-version"));
     }
-    section.append(factoryRow);
+    factoryRow.append(factoryHead, factoryControls);
+    if (setupState.runtime) factoryRow.append(renderRuntimePath(setupState.runtime));
+    if (setupState.pluginCopies?.length) {
+      const copies = document.createElement("div");
+      copies.className = "provider-dependency-editor provider-plugin-copies";
+      for (const copy of setupState.pluginCopies) copies.append(renderPluginCopy(copy));
+      factoryRow.append(copies);
+    }
+    section.append(factoryRow,
+      renderFactoryCard("runtime", "ui.providers.factory.runtime", ["python", "git", "node", "npm"]),
+      renderFactoryCard("testing", "ui.providers.factory.testing", ["playwright", "chromium"]));
     if (!providersReceived) section.append(globalThis.AgentFactoryLoading.skeleton(t("ui.providers.detecting"), 3, "provider-settings"));
     let missingList;
     let missingDetails;
@@ -461,24 +701,23 @@ globalThis.AgentFactoryChat.providers = function (host) {
         versionInput.setAttribute("aria-label", t("ui.providers.cli.version.label", providerNames[provider.id]));
         versionInput.dataset.providerControl = provider.id + ":install-version-select";
         const cliCurrent = typeof versions?.cli === "string" ? versions.cli : undefined;
-        populateVersionSelect(versionInput, selectable ? providerCatalog?.cli?.[provider.id] : [], selectable ? providerInstallVersions.get(provider.id) ?? "" : "",
+        const choosable = populateVersionSelect(versionInput, selectable ? providerCatalog?.cli?.[provider.id] : [], selectable ? providerInstallVersions.get(provider.id) ?? "" : "",
           cliCurrent, selectable && providerCatalog?.errors?.[provider.id]);
-        if (!selectable) {
-          versionInput.disabled = true;
-          versionInput.title = t("ui.providers.version.fixed");
-        }
+        if (!selectable) versionInput.title = t("ui.providers.version.fixed");
         const installVersion = document.createElement("button");
         installVersion.type = "button";
         installVersion.dataset.providerControl = provider.id + ":install-version";
         installVersion.textContent = t("ui.providers.install");
+        const cliInstalling = installing?.control === installVersion.dataset.providerControl;
+        if (cliInstalling) showProgress(installVersion, "ui.providers.installing");
         const updateVersionButton = () => {
-          installVersion.hidden = !versionInput.value || versionInput.value === cliCurrent;
-          installVersion.disabled = providerSnapshot.busy || installVersion.hidden;
+          installVersion.hidden = !cliInstalling && (!versionInput.value || versionInput.value === cliCurrent);
+          installVersion.disabled = providerSnapshot.busy || installVersion.hidden || installing !== undefined;
         };
         const submitVersion = () => {
           const version = versionInput.value;
           if (installVersion.disabled) return;
-          vscode.postMessage({ type: "providers.cli.install", provider: provider.id, version });
+          startInstall(installVersion.dataset.providerControl, { type: "providers.cli.install", provider: provider.id, version });
         };
         versionInput.addEventListener("change", function () {
           providerInstallVersions.set(provider.id, versionInput.value);
@@ -486,8 +725,13 @@ globalThis.AgentFactoryChat.providers = function (host) {
         });
         installVersion.addEventListener("click", submitVersion);
         updateVersionButton();
-        versionControls.append(versionInput, installVersion);
+        versionControls.append(choosable ? versionInput : fixedVersion(versionInput), installVersion);
         row.append(versionControls);
+        const cliLatest = selectable ? providerCatalog?.cli?.[provider.id]?.[0] : undefined;
+        if (isNewerVersion(cliLatest, cliCurrent)) {
+          head.append(renderNewVersion(provider.id + ":new-version", cliLatest, cliCurrent,
+            version => providerInstallVersions.set(provider.id, version), installVersion.dataset.providerControl));
+        }
       }
       const problems = [];
       if (!provider.detected && provider.configuredInvalid && typeof provider.configuredPath === "string") problems.push(t("ui.providers.configured.invalid"));
@@ -554,8 +798,11 @@ globalThis.AgentFactoryChat.providers = function (host) {
       // Sign-in stays available even when signed in, so another account can be used.
       if (provider.detected) edit.append(renderLogin(provider));
       row.append(edit);
-      if (provider.detected) section.append(row);
-      else missingList?.append(row);
+      if (provider.detected) {
+        // The CLIs are external providers; one group title separates them from Agent Factory's own card.
+        if (!section.querySelector('[data-group="external"]')) section.append(renderGroupHead("external", t("ui.providers.group.external")));
+        section.append(row);
+      } else missingList?.append(row);
     }
     if (missingDetails) section.append(missingDetails);
     root.replaceChildren(section);
@@ -570,6 +817,8 @@ globalThis.AgentFactoryChat.providers = function (host) {
     receiveProviders,
     receiveAuth,
     receiveSetup,
+    receiveTestTools,
+    detectTestTools,
     get providerCatalog() { return providerCatalog; },
     set providerCatalog(value) { providerCatalog = value; },
     get providerVersionsRequested() { return providerVersionsRequested; },

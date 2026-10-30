@@ -319,26 +319,31 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   }
   /** An answer's body: execution identifiers become their list, the rest is Markdown. Shared by the chat and performer views. */
   function renderAssistantText(container, text, phase, options) {
+    const environment = {};
     const documents = globalThis.AgentFactoryWorkDocuments;
-    const report = phase !== "commentary" && documents?.report(text, markdown);
+    const report = phase !== "commentary" && documents?.report(text, markdown, environment, t);
     if (report) {
-      text = report.body;
+      text = report.before + report.displayBody;
       if (options?.reportCard !== false) {
+        text = report.displayBody;
         let view = reportCards.get(container);
         if (!view || view.card.parentNode !== container || view.title !== report.title) {
           const body = document.createElement("div");
           body.className = "work-doc-markdown";
-          view = { title: report.title, body, card: documents.card({ kind: "report", title: report.title, body: [body] }) };
+          view = { title: report.title, before: document.createElement("div"), body, card: documents.card({ kind: "report", title: report.title, body: [body] }) };
           container.replaceChildren(view.card);
           markdownParts.delete(container);
           reportCards.set(container, view);
         }
         container.classList.remove("markdown-body");
-        for (const child of Array.from(container.childNodes)) if (child !== view.card) child.remove();
+        if (report.before.trim()) {
+          renderAssistantMarkdown(view.before, report.before, environment);
+          if (view.before.parentNode !== container) container.prepend(view.before);
+        } else view.before.remove();
+        for (const child of Array.from(container.childNodes)) if (child !== view.card && child !== view.before) child.remove();
         container = view.body;
       }
     }
-    const environment = {};
     const extracted = phase !== "commentary" && globalThis.agentFactoryExecutionReferences
       ? globalThis.agentFactoryExecutionReferences.extract(text, markdown, environment)
       : { text, references: [] };
@@ -347,7 +352,7 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       renderExecutionReferences(container, extracted.references);
       appendAssistantMarkdown(container, extracted.after, environment);
     } else {
-      renderAssistantMarkdown(container, extracted.text);
+      renderAssistantMarkdown(container, extracted.text, environment);
     }
   }
 

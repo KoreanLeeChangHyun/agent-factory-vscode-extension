@@ -5,6 +5,7 @@
  * per-request trace, and keeps a result file with each message's routing, runs and answer.
  * The extension creates it only in ExtensionMode.Development; installed releases never read requests.
  */
+import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DiagnosticEvent } from "../../../common/diagnostics";
@@ -14,12 +15,15 @@ import { CONDUCTOR_CHAT_TITLE } from "../../../modules/chat/conductor-chat";
 export const DEBUG_BRIDGE_DIRECTORY = "debug-bridge";
 export const DEFAULT_DEBUG_CHAT = CONDUCTOR_CHAT_TITLE;
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,80}$/;
-const POLL_MS = 400;
-const HEARTBEAT_MS = 5_000;
-/** The panel must stay idle this long before a send counts as settled, so a follow-up dispatch is not missed. */
-const SETTLE_MS = 1_500;
-/** How often an otherwise idle send asks whether its delegated work has finished and been reported. */
-const DELEGATION_POLL_MS = 2_000;
+export interface DebugBridgeTiming {
+  readonly pollMs: number;
+  readonly heartbeatMs: number;
+  /** The panel must stay idle this long before a send counts as settled, so a follow-up dispatch is not missed. */
+  readonly settleMs: number;
+  /** How often an otherwise idle send asks whether its delegated work has finished and been reported. */
+  readonly delegationPollMs: number;
+}
+const DEFAULT_TIMING: DebugBridgeTiming = { pollMs: 400, heartbeatMs: 5_000, settleMs: 1_500, delegationPollMs: 2_000 };
 
 export interface DebugChat {
   readonly panelId: string; readonly title: string; readonly agentId?: string; readonly open: boolean;
@@ -52,11 +56,13 @@ export interface DebugBridgeHost {
   reload?(): Promise<void>;
   /** Closes the chat's editor tab as the Human would; a later open() reopens the same chat. */
   close?(panelId: string): Promise<boolean>;
+  /** Clear only the development sandbox's UI records after its runtime Main sessions were deleted. */
+  resetSandboxView?(authorizationReference: string): Promise<Record<string, unknown>>;
   /**
    * One control center screen of the chat's project, opened without taking focus if it was not open, as a target that
    * post() accepts and whose webview reports under the same ID; `close` closes it again when it was opened for this.
    */
-  controlCenter?(panelId: string, view: string): Promise<{ readonly id: string; readonly opened: boolean; close(): void } | undefined>;
+  controlCenter?(panelId: string, view: string, interactive?: boolean): Promise<{ readonly id: string; readonly opened: boolean; close(): void } | undefined>;
   /** Marks providers as used up for the automatic provider switch (empty clears it); returns the marked providers. */
   simulateExhausted?(providers: readonly string[]): readonly string[];
 }
@@ -69,17 +75,19 @@ export interface DebugTap {
   inference(panelId: string, record: Readonly<Record<string, unknown>>): void;
 }
 
-type Action = "send" | "snapshot" | "clear" | "status" | "reload" | "capture" | "quota" | "close";
+type Action = "send" | "snapshot" | "clear" | "status" | "reload" | "capture" | "quota" | "close" | "reset-sandbox-view";
 interface Request {
   readonly id: string; readonly action: Action; readonly chat: string; readonly messages: readonly string[]; readonly gapMs: number;
   /** capture: selectors clicked in the live chat before capturing, undone afterwards unless keep is set. */
   readonly clicks?: readonly string[]; readonly keep?: boolean;
+  readonly controls?: Extract<HostMessage, { type: "debug.capture.request" }>["controls"];
   /** capture: a control center screen of the chat's project instead of the chat itself. */
   readonly view?: string;
   /** quota: providers to mark as used up for the automatic provider switch; empty clears the mark. */
   readonly exhausted?: readonly string[];
   /** send: false settles on the conductor's own answers without waiting for delegated work and its report. */
   readonly follow?: boolean;
+  readonly authorizationReference?: string;
 }
 interface TrackedRun { agentId?: string; runId: string; status?: string; final?: boolean; answer?: string }
 interface TrackedMessage {
@@ -119,17 +127,23 @@ export class DebugBridge implements DebugTap {
   private readonly sessions = new Map<string, Session>();
   private readonly taken = new Set<string>();
   private readonly timers: ReturnType<typeof setInterval>[] = [];
+  private readonly fileWrites = new Map<string, Promise<void>>();
   private disposed = false;
   private scanning = false;
 
+  private readonly timing: DebugBridgeTiming;
+
+  /** `timing` exists for tests; the extension uses the defaults. */
   constructor(private readonly directory: string, private readonly host: DebugBridgeHost,
-    private readonly now: () => Date = () => new Date()) {}
+    private readonly now: () => Date = () => new Date(), timing: Partial<DebugBridgeTiming> = {}) {
+    this.timing = { ...DEFAULT_TIMING, ...timing };
+  }
 
   async start(): Promise<void> {
     for (const name of ["requests", "traces", "results"]) await mkdir(join(this.directory, name), { recursive: true, mode: 0o700 });
     await this.interruptOrphans();
     await this.heartbeat();
-    this.timers.push(setInterval(() => { void this.scan(); }, POLL_MS), setInterval(() => { void this.heartbeat(); }, HEARTBEAT_MS));
+    this.timers.push(setInterval(() => { void this.scan(); }, this.timing.pollMs), setInterval(() => { void this.heartbeat(); }, this.timing.heartbeatMs));
     for (const timer of this.timers) timer.unref?.();
   }
 
@@ -269,6 +283,11 @@ export class DebugBridge implements DebugTap {
         await this.host.reload();
         return;
       }
+      if (request.action === "reset-sandbox-view") {
+        if (!this.host.resetSandboxView) throw new Error("This host cannot reset sandbox observations");
+        await this.finish(session, "settled", await this.host.resetSandboxView(request.authorizationReference!));
+        return;
+      }
       const matches = chats.filter(chat => chat.panelId === request.chat || chat.title === request.chat);
       const chat = matches.find(candidate => candidate.open) ?? matches[0];
       if (!chat) throw new Error(`No chat titled or identified as ${JSON.stringify(request.chat)}. Chats: ${chats.map(item => item.title).join(", ")}`);
@@ -280,10 +299,14 @@ export class DebugBridge implements DebugTap {
         await this.finish(session, "settled", { closed: await this.host.close(chat.panelId) });
         return;
       }
-      session.phase = "opening chat";
-      await this.save(session);
-      if (!await this.host.open(chat.panelId, request.action === "send")) throw new Error("The chat panel did not become ready");
-      session.chat = { ...chat, agentId: this.host.activity(chat.panelId)?.agentId ?? chat.agentId, open: true };
+      // A control-center capture needs only the saved project binding. Reviving a chat first
+      // can fail on an unrelated restored tab and also activates a conversation unnecessarily.
+      if (!(request.action === "capture" && request.view)) {
+        session.phase = "opening chat";
+        await this.save(session);
+        if (!await this.host.open(chat.panelId, request.action === "send")) throw new Error("The chat panel did not become ready");
+        session.chat = { ...chat, agentId: this.host.activity(chat.panelId)?.agentId ?? chat.agentId, open: true };
+      }
       if (request.action === "clear") {
         session.phase = "clearing conversation";
         await this.host.deliver(chat.panelId, { type: "conversation.clear" });
@@ -300,11 +323,11 @@ export class DebugBridge implements DebugTap {
         session.phase = "capturing the screen";
         let payload: Record<string, unknown>;
         if (request.view) {
-          const target = await this.host.controlCenter?.(chat.panelId, request.view);
+          const target = await this.host.controlCenter?.(chat.panelId, request.view, request.keep === true);
           if (!target) throw new Error(`No control center screen ${JSON.stringify(request.view)} is available for this chat's project`);
           session.target = target.id;
           this.trace(session, "bridge", "target", { id: target.id, opened: target.opened });
-          try { payload = await this.ask(session, "capture"); } finally { if (target.opened) target.close(); }
+          try { payload = await this.ask(session, "capture"); } finally { if (target.opened && request.keep !== true) target.close(); }
         } else {
           payload = await this.ask(session, "capture");
         }
@@ -326,7 +349,7 @@ export class DebugBridge implements DebugTap {
       session.phase = "waiting for answers";
       await this.save(session);
       while (!this.disposed && !session.finished) {
-        await delay(POLL_MS);
+        await delay(this.timing.pollMs);
         const settled = this.settledState(session);
         if (!settled) { session.idleSince = undefined; continue; }
         if (settled === "settled" && await this.delegationPending(session)) {
@@ -335,7 +358,7 @@ export class DebugBridge implements DebugTap {
           continue;
         }
         session.idleSince ??= Date.now();
-        if (Date.now() - session.idleSince < SETTLE_MS) continue;
+        if (Date.now() - session.idleSince < this.timing.settleMs) continue;
         session.phase = "capturing the chat";
         session.snapshot = await this.ask(session, "snapshot");
         await this.finish(session, settled);
@@ -348,11 +371,11 @@ export class DebugBridge implements DebugTap {
 
   /**
    * Delegated work the conductor dispatched during this test that is still running or whose report has not been
-   * delivered. Checked when the chat is otherwise idle, at most every DELEGATION_POLL_MS, and always when idling starts.
+   * delivered. Checked when the chat is otherwise idle, at most every `delegationPollMs`, and always when idling starts.
    */
   private async delegationPending(session: Session): Promise<boolean> {
     if (session.request.follow === false || !this.host.delegation || !session.chat) return false;
-    if (session.idleSince === undefined || Date.now() - (session.delegationCheckedAt ?? 0) >= DELEGATION_POLL_MS) {
+    if (session.idleSince === undefined || Date.now() - (session.delegationCheckedAt ?? 0) >= this.timing.delegationPollMs) {
       session.delegationCheckedAt = Date.now();
       const delegation = await this.host.delegation(session.chat.panelId, session.started).catch(() => undefined);
       if (JSON.stringify(delegation) !== JSON.stringify(session.delegation)) {
@@ -485,7 +508,7 @@ export class DebugBridge implements DebugTap {
     const reply = new Promise<Record<string, unknown>>(resolve => session.waiters.set(requestId, resolve));
     if (input) session.inputs.set(requestId, input);
     const posted = await this.host.post(session.target ?? session.chat!.panelId, kind === "input" ? { type: "debug.input", requestId, text: text ?? "" }
-      : kind === "capture" ? { type: "debug.capture.request", requestId, clicks: session.request.clicks ?? [], restore: session.request.keep !== true }
+      : kind === "capture" ? { type: "debug.capture.request", requestId, clicks: session.request.clicks ?? [], controls: session.request.controls, restore: session.request.keep !== true }
         : { type: "debug.snapshot.request", requestId });
     if (!posted) { session.waiters.delete(requestId); session.inputs.delete(requestId); throw new Error("The chat panel is no longer open"); }
     return reply;
@@ -600,10 +623,26 @@ export class DebugBridge implements DebugTap {
     session.writes = session.writes.then(() => appendFile(session.trace, line, { mode: 0o600 })).catch(() => undefined);
   }
 
-  private async writeJson(path: string, value: unknown): Promise<void> {
-    const temporary = `${path}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify(value, null, 1) + "\n", { mode: 0o600 });
-    await rename(temporary, path);
+  /**
+   * Writes of one file run in call order, each through its own temporary file, so a reader never sees
+   * two overlapping writes mixed together or an older state replacing a newer one.
+   */
+  private writeJson(path: string, value: unknown): Promise<void> {
+    const text = JSON.stringify(value, null, 1) + "\n";
+    const write = (this.fileWrites.get(path) ?? Promise.resolve()).then(async () => {
+      const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temporary, text, { mode: 0o600 });
+        await rename(temporary, path);
+      } catch (error) {
+        await rm(temporary, { force: true }).catch(() => undefined);
+        throw error;
+      }
+    });
+    const settled = write.catch(() => undefined);
+    this.fileWrites.set(path, settled);
+    void settled.then(() => { if (this.fileWrites.get(path) === settled) this.fileWrites.delete(path); });
+    return write;
   }
 }
 
@@ -612,7 +651,8 @@ export function parseRequest(value: unknown): Request {
   const record = value as Record<string, unknown>;
   if (record.schemaVersion !== 1) throw new Error("schemaVersion must be 1");
   if (typeof record.id !== "string" || !REQUEST_ID.test(record.id)) throw new Error("id must match [A-Za-z0-9._-]{1,80}");
-  if (!["send", "snapshot", "clear", "status", "reload", "capture", "quota", "close"].includes(String(record.action))) throw new Error("action must be send, snapshot, clear, status, reload, capture, quota or close");
+  if (!["send", "snapshot", "clear", "status", "reload", "capture", "quota", "close", "reset-sandbox-view"].includes(String(record.action))) throw new Error("Unknown debug action");
+  if (record.action === "reset-sandbox-view" && (typeof record.authorizationReference !== "string" || !record.authorizationReference.trim())) throw new Error("Sandbox reset needs an explicit authorization reference");
   const chat = record.chat === undefined ? DEFAULT_DEBUG_CHAT : record.chat;
   if (typeof chat !== "string" || !chat.trim()) throw new Error("chat must be a chat title or panel ID");
   const messages = record.messages ?? [];
@@ -622,13 +662,20 @@ export function parseRequest(value: unknown): Request {
   if (typeof gapMs !== "number" || !Number.isFinite(gapMs) || gapMs < 0) throw new Error("gapMs must be a non-negative number");
   const clicks = record.clicks ?? [];
   if (!Array.isArray(clicks) || clicks.length > 10 || !clicks.every(item => typeof item === "string" && item.trim() && item.length <= 200)) throw new Error("clicks must be up to 10 CSS selectors");
+  const controls = record.controls ?? [];
+  if (!Array.isArray(controls) || !controls.every(item => item && typeof item === "object" &&
+      ["fill", "select"].includes(item.kind) && typeof item.selector === "string" && item.selector.trim() && typeof item.value === "string" &&
+      Object.keys(item).every(key => ["kind", "selector", "value"].includes(key)))) throw new Error("controls must be fill/select values and CSS selectors");
+  if (controls.length && (record.action !== "capture" || record.keep !== true)) throw new Error("Form controls require capture --keep");
   if (record.keep !== undefined && typeof record.keep !== "boolean") throw new Error("keep must be a boolean");
   if (record.follow !== undefined && typeof record.follow !== "boolean") throw new Error("follow must be a boolean");
   if (record.view !== undefined && (typeof record.view !== "string" || !/^[a-z]{1,20}$/.test(record.view))) throw new Error("view must be a control center screen name");
   const exhausted = record.exhausted ?? [];
   if (!Array.isArray(exhausted) || !exhausted.every(item => item === "codex" || item === "claude" || item === "antigravity")) throw new Error("exhausted must list codex, claude or antigravity");
   return { id: record.id, action: record.action as Action, chat: chat.trim(), messages: messages as string[], gapMs,
+    ...(record.action === "reset-sandbox-view" ? { authorizationReference: record.authorizationReference as string } : {}),
     ...(clicks.length ? { clicks: clicks as string[] } : {}), ...(record.keep === true ? { keep: true } : {}),
+    ...(controls.length ? { controls: controls as Request["controls"] } : {}),
     ...(record.follow === false ? { follow: false } : {}), ...(typeof record.view === "string" ? { view: record.view } : {}),
     ...(record.action === "quota" ? { exhausted: exhausted as string[] } : {}) };
 }

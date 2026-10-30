@@ -2,7 +2,15 @@
   "use strict";
   const vscode = acquireVsCodeApi();
   const viewport = document.getElementById("viewport"), image = document.getElementById("diagram");
-  const status = document.getElementById("status");
+  const status = document.getElementById("status"), problems = document.getElementById("problems");
+  const reveal = (line, column) => vscode.postMessage({ type: "reveal", line, column });
+  // A failed save keeps the last drawn ERD, dimmed under its findings, until the JSON renders again.
+  function stale(message) {
+    status.textContent = "";
+    globalThis.AgentFactoryArchifyProblems.render(problems, message, reveal);
+    problems.hidden = false;
+    document.body.classList.toggle("af-stale", Boolean(preview));
+  }
   let preview, size, scale = 1, x = 0, y = 0, drag;
   function transform() { image.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; }
   function fit() {
@@ -62,9 +70,10 @@
     const message = event.data;
     if (message?.type === "diagram" && message.diagramType === "erd") {
       const first = !preview; preview = message;
-      try { draw(first); status.textContent = ""; } catch (error) { status.textContent = String(error); status.className = "error"; }
+      try { draw(first); status.textContent = ""; problems.hidden = true; document.body.classList.remove("af-stale"); }
+      catch (error) { stale({ message: "도표를 그리지 못했습니다.", problems: [{ message: String(error) }] }); }
     } else if (message?.type === "theme") draw();
-    else if (message?.type === "error") { status.textContent = message.message; status.className = "error"; }
+    else if (message?.type === "error") stale(message);
   });
   vscode.postMessage({ type: "ready" });
 })();

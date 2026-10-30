@@ -6,3 +6,9 @@ h1 { font-size: 18px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 nav { display: flex; gap: 8px; }
 #status { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--af-muted); }
 #status.error { color: var(--vscode-errorForeground); }
+.af-problems { margin-top: 12px; display: grid; gap: 8px; }
+.af-problems[hidden] { display: none; }
+.af-problems-title { color: var(--vscode-errorForeground); font-weight: 600; }
+.af-problems-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.af-problems-list li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.af-problems-line { margin-left: 8px; padding: 1px 8px; font-size: 12px; }

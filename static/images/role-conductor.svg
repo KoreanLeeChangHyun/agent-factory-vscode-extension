@@ -1,1 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs><clipPath id="arc"><ellipse cx="200" cy="194" rx="190" ry="128"/></clipPath><mask id="behind-inner" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="400"><rect width="400" height="400" fill="#fff"/><g transform="translate(120 187.76) scale(0.8624 0.8624)"><path d="M6 -42 C-14 -42 -29 -31 -31 -14 C-32 -8 -32 -4 -34 0 L-41 11 C-42 13 -40 15 -37 15 L-35 16 C-35 18 -37 20 -36 21 C-35 22 -36 24 -35 25 C-35 30 -31 33 -25 33 C-21 33 -18 34 -15 38 L-12 46 L16 46 C16 36 20 28 26 22 C33 14 36 2 35 -12 C34 -30 24 -42 6 -42 Z" fill="#000" stroke="#000" stroke-width="5.80" stroke-linejoin="round"/><path d="M-56 420 L-56 110 C-56 72 -26 52 -8 46 L18 46 C38 52 62 72 62 110 L62 420 Z" fill="#000" stroke="#000" stroke-width="5.80" stroke-linejoin="round"/></g><g transform="translate(280 187.76) scale(-0.8624 0.8624)"><path d="M6 -42 C-14 -42 -29 -31 -31 -14 C-32 -8 -32 -4 -34 0 L-41 11 C-42 13 -40 15 -37 15 L-35 16 C-35 18 -37 20 -36 21 C-35 22 -36 24 -35 25 C-35 30 -31 33 -25 33 C-21 33 -18 34 -15 38 L-12 46 L16 46 C16 36 20 28 26 22 C33 14 36 2 35 -12 C34 -30 24 -42 6 -42 Z" fill="#000" stroke="#000" stroke-width="5.80" stroke-linejoin="round"/><path d="M-56 420 L-56 110 C-56 72 -26 52 -8 46 L18 46 C38 52 62 72 62 110 L62 420 Z" fill="#000" stroke="#000" stroke-width="5.80" stroke-linejoin="round"/></g></mask><mask id="behind-front" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="400"><rect width="400" height="400" fill="#fff"/><g transform="translate(200 145.2) scale(1.12)"><ellipse cx="0" cy="0" rx="34" ry="42" fill="#000" stroke="#000" stroke-width="4.46" stroke-linejoin="round"/><ellipse cx="-33" cy="5" rx="6" ry="10" fill="#000" stroke="#000" stroke-width="4.46" stroke-linejoin="round"/><ellipse cx="33" cy="5" rx="6" ry="10" fill="#000" stroke="#000" stroke-width="4.46" stroke-linejoin="round"/><path d="M-17 28 L17 28 L20 62 L-20 62 Z" fill="#000" stroke="#000" stroke-width="4.46" stroke-linejoin="round"/><path d="M-20 52 C-32 56 -46 61 -58 63 C-67 65 -70 74 -70 88 L-73 420 L73 420 L70 88 C70 74 67 65 58 63 C46 61 32 56 20 52 Z" fill="#000" stroke="#000" stroke-width="4.46" stroke-linejoin="round"/><path d="M-33 -22 L-36 -34 C-44 -40 -47 -48 -44 -54 C-36 -60 -18 -60 0 -60 C18 -60 36 -60 44 -54 C47 -48 44 -40 36 -34 L33 -22 C24 -18 12 -16 0 -16 C-12 -16 -24 -18 -33 -22 Z" fill="#000" stroke="#000" stroke-width="4.46" stroke-linejoin="round"/><path transform="scale(1 1)" d="M30 60 C40 57 54 57 62 60 C70 62 73 68 72 74 L70 80 L34 72 Z" fill="#000" stroke="#000" stroke-width="4.46" stroke-linejoin="round"/><path transform="scale(-1 1)" d="M30 60 C40 57 54 57 62 60 C70 62 73 68 72 74 L70 80 L34 72 Z" fill="#000" stroke="#000" stroke-width="4.46" stroke-linejoin="round"/></g></mask><mask id="cuts" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="400"><rect width="400" height="400" fill="#fff"/><g transform="translate(200 145.2) scale(1.12)"><path d="M-35 -32 C-20 -35 20 -35 35 -32" fill="none" stroke="#000" stroke-width="3.57" stroke-linecap="round"/><path d="M-33 -23 C-20 -19 20 -19 33 -23" fill="none" stroke="#000" stroke-width="3.57" stroke-linecap="round"/><circle cx="0" cy="-42" r="4.2" fill="none" stroke="#000" stroke-width="2.86"/><path d="M-20 50 C-10 53 10 53 20 50" fill="none" stroke="#000" stroke-width="3.57" stroke-linecap="round"/><path d="M-20 62 C-10 64 10 64 20 62" fill="none" stroke="#000" stroke-width="3.57" stroke-linecap="round"/><path d="M0 62 L0 420" fill="none" stroke="#000" stroke-width="3.57" stroke-linecap="round"/><circle cx="-9" cy="78" r="2.6" fill="#000"/><circle cx="9" cy="78" r="2.6" fill="#000"/><circle cx="-9" cy="96" r="2.6" fill="#000"/><circle cx="9" cy="96" r="2.6" fill="#000"/><path d="M34 72 L70 80" fill="none" stroke="#000" stroke-width="3.57" stroke-linecap="round"/><path d="M-34 72 L-70 80" fill="none" stroke="#000" stroke-width="3.57" stroke-linecap="round"/></g><line x1="212.6" y1="263.1" x2="263.2" y2="120.4" stroke="#000" stroke-width="8" stroke-linecap="round"/><line x1="212.6" y1="263.1" x2="223.3" y2="232.9" stroke="#000" stroke-width="11" stroke-linecap="round"/><circle cx="207.6" cy="277.2" r="8.0" fill="#000"/><circle cx="212.6" cy="263.1" r="17" fill="#000"/></mask></defs><g fill="#000" clip-path="url(#arc)"><g mask="url(#cuts)"><g mask="url(#behind-front)"><g mask="url(#behind-inner)"><g transform="translate(52 221.36) scale(0.7392000000000001 0.7392000000000001)"><path d="M6 -42 C-14 -42 -29 -31 -31 -14 C-32 -8 -32 -4 -34 0 L-41 11 C-42 13 -40 15 -37 15 L-35 16 C-35 18 -37 20 -36 21 C-35 22 -36 24 -35 25 C-35 30 -31 33 -25 33 C-21 33 -18 34 -15 38 L-12 46 L16 46 C16 36 20 28 26 22 C33 14 36 2 35 -12 C34 -30 24 -42 6 -42 Z"/><path d="M-56 420 L-56 110 C-56 72 -26 52 -8 46 L18 46 C38 52 62 72 62 110 L62 420 Z"/></g><g transform="translate(348 221.36) scale(-0.7392000000000001 0.7392000000000001)"><path d="M6 -42 C-14 -42 -29 -31 -31 -14 C-32 -8 -32 -4 -34 0 L-41 11 C-42 13 -40 15 -37 15 L-35 16 C-35 18 -37 20 -36 21 C-35 22 -36 24 -35 25 C-35 30 -31 33 -25 33 C-21 33 -18 34 -15 38 L-12 46 L16 46 C16 36 20 28 26 22 C33 14 36 2 35 -12 C34 -30 24 -42 6 -42 Z"/><path d="M-56 420 L-56 110 C-56 72 -26 52 -8 46 L18 46 C38 52 62 72 62 110 L62 420 Z"/></g></g><g transform="translate(120 187.76) scale(0.8624 0.8624)"><path d="M6 -42 C-14 -42 -29 -31 -31 -14 C-32 -8 -32 -4 -34 0 L-41 11 C-42 13 -40 15 -37 15 L-35 16 C-35 18 -37 20 -36 21 C-35 22 -36 24 -35 25 C-35 30 -31 33 -25 33 C-21 33 -18 34 -15 38 L-12 46 L16 46 C16 36 20 28 26 22 C33 14 36 2 35 -12 C34 -30 24 -42 6 -42 Z"/><path d="M-56 420 L-56 110 C-56 72 -26 52 -8 46 L18 46 C38 52 62 72 62 110 L62 420 Z"/></g><g transform="translate(280 187.76) scale(-0.8624 0.8624)"><path d="M6 -42 C-14 -42 -29 -31 -31 -14 C-32 -8 -32 -4 -34 0 L-41 11 C-42 13 -40 15 -37 15 L-35 16 C-35 18 -37 20 -36 21 C-35 22 -36 24 -35 25 C-35 30 -31 33 -25 33 C-21 33 -18 34 -15 38 L-12 46 L16 46 C16 36 20 28 26 22 C33 14 36 2 35 -12 C34 -30 24 -42 6 -42 Z"/><path d="M-56 420 L-56 110 C-56 72 -26 52 -8 46 L18 46 C38 52 62 72 62 110 L62 420 Z"/></g></g><g transform="translate(200 145.2) scale(1.12)"><ellipse cx="0" cy="0" rx="34" ry="42"/><ellipse cx="-33" cy="5" rx="6" ry="10"/><ellipse cx="33" cy="5" rx="6" ry="10"/><path d="M-17 28 L17 28 L20 62 L-20 62 Z"/><path d="M-20 52 C-32 56 -46 61 -58 63 C-67 65 -70 74 -70 88 L-73 420 L73 420 L70 88 C70 74 67 65 58 63 C46 61 32 56 20 52 Z"/><path d="M-33 -22 L-36 -34 C-44 -40 -47 -48 -44 -54 C-36 -60 -18 -60 0 -60 C18 -60 36 -60 44 -54 C47 -48 44 -40 36 -34 L33 -22 C24 -18 12 -16 0 -16 C-12 -16 -24 -18 -33 -22 Z"/><path transform="scale(1 1)" d="M30 60 C40 57 54 57 62 60 C70 62 73 68 72 74 L70 80 L34 72 Z"/><path transform="scale(-1 1)" d="M30 60 C40 57 54 57 62 60 C70 62 73 68 72 74 L70 80 L34 72 Z"/></g></g><circle cx="212.6" cy="263.1" r="14"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+  <defs>
+    <!-- Neutral shading keeps the illustration bound to the current theme accent. -->
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c8c8c8"/>
+      <stop offset="1" stop-color="#909090"/>
+    </linearGradient>
+    <g id="core">
+      <circle r="57" fill="none" stroke="#b8b8b8" stroke-opacity="0.65" stroke-width="2"/>
+      <!-- One distributor feeds distinct sessions; each session owns an outward branch. -->
+      <g id="session-routes" fill="none" stroke="#bdbdbd" stroke-width="2.4" stroke-linecap="round">
+        <path d="M9.79 2.03 L22.52 4.68"/>
+        <path d="M47.97 9.97 L55.81 11.6"/>
+        <path d="M-1.63 9.87 L-3.76 22.69"/>
+        <path d="M-8 48.34 L-9.31 56.23"/>
+        <path d="M-9.94 -1.1 L-22.86 -2.53"/>
+        <path d="M-48.7 -5.4 L-56.65 -6.28"/>
+        <path d="M1.93 -9.81 L4.43 -22.57"/>
+        <path d="M9.45 -48.08 L10.99 -55.93"/>
+      </g>
+      <circle id="distributor" r="8" fill="#ececec" stroke="#fff" stroke-width="1.5"/>
+      <g id="conductor-sessions" fill="url(#surface)" stroke="#dedede" stroke-width="2.4">
+        <circle cx="35.25" cy="7.33" r="13"/>
+        <circle cx="-5.88" cy="35.52" r="13"/>
+        <circle cx="-35.78" cy="-3.97" r="13"/>
+        <circle cx="6.94" cy="-35.32" r="13"/>
+      </g>
+    </g>
+    <g id="performer">
+      <circle r="16" fill="#aaa" fill-opacity="0.12" stroke="#bdbdbd" stroke-width="2.8"/>
+      <circle r="5" fill="#d0d0d0"/>
+    </g>
+  </defs>
+  <!-- Paired curves share a source port: the central conductor distributes each cue. -->
+  <g fill="none" stroke="#b0b0b0" stroke-opacity="0.6" stroke-width="2.4" stroke-linecap="round">
+    <path d="M255.81 211.6 C292.03 219.14 297.87 207.8 322.33 190.42"/>
+    <path d="M255.81 211.6 C292.03 219.14 283.94 216.77 293.98 245.04"/>
+    <path d="M190.69 256.23 C184.65 292.74 199.46 298.67 220.42 320.12"/>
+    <path d="M190.69 256.23 C184.65 292.74 171.47 291.63 144.3 304.36"/>
+    <path d="M143.35 193.72 C106.57 189.65 99.34 203.64 76.63 223.24"/>
+    <path d="M143.35 193.72 C106.57 189.65 111.39 184.92 96.77 158.72"/>
+    <path d="M210.99 144.07 C218.13 107.77 197.9 97.96 176.09 77.36"/>
+    <path d="M210.99 144.07 C218.13 107.77 234.14 110.18 262.8 101.32"/>
+  </g>
+  <g fill="none" stroke="#c4c4c4" stroke-opacity="0.8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M313.28 201.47 L316.79 194.47 L309.09 195.87"/>
+    <path d="M286.42 233.22 L291.88 238.82 L293.09 231.09"/>
+    <path d="M208.05 312.89 L215.52 315.25 L212.92 307.86"/>
+    <path d="M155.58 295.55 L150.55 301.55 L158.37 301.97"/>
+    <path d="M84.63 211.35 L81.8 218.65 L89.34 216.54"/>
+    <path d="M106.27 169.2 L99.94 164.6 L100.06 172.43"/>
+    <path d="M188.83 84.17 L181.28 82.12 L184.17 89.39"/>
+    <path d="M250.35 108.5 L256.17 103.26 L248.49 101.75"/>
+  </g>
+  <use href="#performer" transform="translate(337 180)"/>
+  <use href="#performer" transform="translate(300 262)"/>
+  <use href="#performer" transform="translate(233 333)"/>
+  <use href="#performer" transform="translate(128 312)"/>
+  <use href="#performer" transform="translate(63 235)"/>
+  <use href="#performer" transform="translate(88 143)"/>
+  <use href="#performer" transform="translate(163 65)"/>
+  <use href="#performer" transform="translate(280 96)"/>
+  <use href="#core" transform="translate(200 200)"/>
+  <g fill="#ddd">
+    <circle cx="255.81" cy="211.6" r="3"/>
+    <circle cx="190.69" cy="256.23" r="3"/>
+    <circle cx="143.35" cy="193.72" r="3"/>
+    <circle cx="210.99" cy="144.07" r="3"/>
+  </g>
+</svg>

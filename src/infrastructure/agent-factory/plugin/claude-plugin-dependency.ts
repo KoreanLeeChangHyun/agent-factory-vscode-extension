@@ -50,16 +50,7 @@ async function ensure(requiredBase: string, runner: ProcessRunner): Promise<void
   }
 }
 
-/** Read-only: the installed Agent Factory Claude Code plugin's version, without installing or updating anything. */
-export async function installedClaudePluginVersion(runner: ProcessRunner = runProcess): Promise<string | undefined> {
-  try {
-    return await readInstalledClaudePluginVersion(runner);
-  } catch {
-    return undefined;
-  }
-}
-
-/** Like `installedClaudePluginVersion`, but a failed plugin list is thrown so it is not mistaken for an outdated install. */
+/** Read-only: the installed Agent Factory Claude Code plugin's version. A failed plugin list is thrown so it is not mistaken for an outdated install. */
 export async function readInstalledClaudePluginVersion(runner: ProcessRunner = runProcess): Promise<string | undefined> {
   return (await installed(runner))?.version;
 }

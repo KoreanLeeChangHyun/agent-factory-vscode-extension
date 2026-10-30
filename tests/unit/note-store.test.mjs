@@ -10,6 +10,32 @@ function storage() {
   const data = new Map();
   return { keys: () => [...data.keys()], get: key => data.get(key), async update(key, value) { data.set(key, value); } };
 }
+test('AI access is opt-in, searches only shared notes, and rechecks revocation', async () => {
+  const global = storage(), workspace = storage();
+  await workspace.update('agentFactory.notes.v1.legacy', { id: 'legacy', title: 'Private legacy', body: 'hidden', revision: 1, updatedAt: '2026-01-01' });
+  const store = new NoteStore(global, workspace);
+  const privateNote = await store.save('workspace', { id: 'private', title: 'Private title', body: 'hidden', revision: 0 });
+  let shared = await store.save('workspace', { id: 'shared', title: 'Shared title', body: 'Relevant 한국어', revision: 0, shared: true });
+  assert.equal(privateNote.shared, false);
+  assert.deepEqual((await store.sharedNotes('workspace')).map(note => note.id), ['shared']);
+  assert.deepEqual(await store.sharedNotes('workspace', 'hidden'), []);
+  assert.equal((await store.sharedNotes('workspace', '한국어'))[0].id, 'shared');
+  assert.equal(await store.sharedNote('workspace', 'legacy'), undefined);
+  assert.equal(await store.sharedNote('global', 'shared'), undefined);
+  const { shared: omitted, ...oldEditor } = shared;
+  assert.equal(omitted, true);
+  shared = await store.save('workspace', { ...oldEditor, body: 'Updated' });
+  assert.equal(shared.shared, true, 'An older editor does not silently change sharing.');
+  await store.save('workspace', { ...shared, shared: false });
+  assert.equal(await store.sharedNote('workspace', 'shared'), undefined);
+  await assert.rejects(store.save('workspace', { ...shared, shared: true }), /changed in another chat/);
+  assert.equal(await store.sharedNote('workspace', 'shared'), undefined);
+});
+test('note sharing protocol accepts only booleans and preserves explicit unsharing', () => {
+  const message = { type: 'notes.save', scope: 'workspace', note: { id: 'one', title: '', body: '', revision: 0 } };
+  for (const shared of [true, false]) assert.equal(parseClientMessage({ ...message, note: { ...message.note, shared } }).note.shared, shared);
+  for (const shared of ['true', 1, null, {}]) assert.equal(parseClientMessage({ ...message, note: { ...message.note, shared } }), undefined);
+});
 test('notes center navigation accepts recoverable drafts and rejects malformed or mixed routes', () => {
   const draft = { scope: 'workspace', id: 'draft-one', title: 'Draft', body: 'Unsaved text', revision: 2, folder: 'Notes' };
   const open = { type: 'control.center.open', view: 'notes', draft };
@@ -236,10 +262,14 @@ test('note insertion uses the originating chat or an explicit project-local choi
     panels.set(panelId, panel); return panel;
   };
   const a = makePanel('chat-a', '/projects/A'), b = makePanel('chat-b', '/projects/A'), other = makePanel('chat-other', '/projects/B');
-  const context = { NoteStore, NoteAttachmentStore: class {}, localize: key => key, modelAliasReader: () => async () => ({}), ControlCenterWindows: class { constructor(...args) { access = args.at(-3); } }, DocumentLibrary: class {}, ArchifyEditor: {}, pluginScriptsDirectory: async () => '', dirname: path => path,
+  const context = { NoteStore, NoteAttachmentStore: class {}, localize: key => key, modelAliasReader: () => async () => ({}), ControlCenterWindows: class { constructor(...args) { access = args.find(arg => typeof arg?.insert === 'function');
+      // Bridges wired after construction (work chat, request tracking, ...) are not under test here.
+      return new Proxy(this, { get: (target, key) => key in target ? target[key] : () => undefined }); } }, DocumentLibrary: class {}, ArchifyEditor: {}, pluginScriptsDirectory: async () => '', dirname: path => path,
     vscode: { workspace: { workspaceFolders: [{ uri: { fsPath: '/projects/A' } }] }, window: { async showQuickPick(items) { pickerCalls++; assert.deepEqual([...items.map(item => item.label)], ['chat-a', 'chat-b']); return items.find(item => item.label === choice); } } } };
   runInNewContext(ts.transpileModule('class Manager { ' + method + ' } globalThis.manager = new Manager();', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
-  Object.assign(context.manager, { panels, context: { globalState: storage(), workspaceState: storage(), globalStorageUri: { fsPath: '/test-storage' } }, async post(panel, message) { await panel.webview.postMessage(message); } });
+  Object.assign(context.manager, { panels, context: { globalState: storage(), workspaceState: storage(), globalStorageUri: { fsPath: '/test-storage' } }, async post(panel, message) { await panel.webview.postMessage(message); },
+    // Creating the windows names each chat's flow; these chats have no saved state to rename.
+    savedAgents: () => [], renameFlowChat() {} });
   context.manager.controlCenterWindows();
   await access.insert('/projects/A', 'Keep all text\n한글', 'chat-a');
   assert.equal(a.messages[0].type, 'composer.reference');

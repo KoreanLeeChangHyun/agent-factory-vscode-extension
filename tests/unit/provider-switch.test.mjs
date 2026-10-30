@@ -4,11 +4,23 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 
 // Human decision 2026-10-18 (message 73404444): when a provider's usage limit runs out, every role, the conductor
 // included, moves to another provider automatically and the Human is told.
-const { exhaustedProviders, switchRoleModels, fallbackModel, QUOTA_EXHAUSTED_PERCENT } = await importTypeScript("src/modules/chat/provider-switch.ts");
+const { exhaustedProviders, switchRoleModels, fallbackModel, providerFallbackModels, QUOTA_EXHAUSTED_PERCENT } = await importTypeScript("src/modules/chat/provider-switch.ts");
 const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
 
 const now = Date.parse("2026-10-18T12:00:00Z");
 const seconds = date => Math.floor(Date.parse(date) / 1000);
+
+test("settings fallback previews follow execution policy and never invent unavailable alternatives", () => {
+  const available = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gemini-3.8-flash"];
+  const previews = providerFallbackModels(available);
+  for (const [role, providers] of Object.entries(previews)) for (const provider of ["codex", "claude", "antigravity"]) {
+    assert.deepEqual(providers[provider], fallbackModel(role === "direct" ? "main" : role, new Set([provider]), available));
+  }
+  assert.equal(previews.work.claude.model, "gpt-6-astra");
+  assert.equal(previews.designer.codex.model, "gemini-3.8-flash");
+  assert.equal(providerFallbackModels(["gpt-6-astra"]).main.codex, undefined);
+  assert.equal(providerFallbackModels(available, new Set(["claude"])).main.codex.model, "gemini-3.8-flash", "a provider already exhausted is excluded from the preview too");
+});
 
 test("a provider counts as used up while a window is at the limit and has not refilled", () => {
   const accounts = {
@@ -59,12 +71,34 @@ test("a direct conversation continues on the other provider without task assignm
   assert.deepEqual(calls.map(call => [call.op, call.agentId, call.model]), [
     ["submit", "main-existing-c1", "gpt-6.1-sol"], ["send", "main-existing-c1", "gpt-6.1-sol"]],
   "the primary keeps its provider; the chat continues in one session of the new provider, even with one session allowed");
-  assert.match(calls[0].text, /taking the conversation over because the usage limit of claude/);
+  assert.match(calls[0].text, /using the requested provider instead of claude/);
   assert.match(calls[1].text, /Recent conversation in this chat[\s\S]*첫 질문/, "the session carries the conversation so far");
   assert.match(calls[1].text, /same ordinary conversation/);
   assert.doesNotMatch(calls[1].text, /another internal session|same conductor|Continue current request|Conductor:/);
   await controller.send("셋째 질문", [], { model: "claude-opus-5-5" });
   assert.deepEqual(calls.at(-1).op === "send" && [calls.at(-1).agentId, calls.at(-1).model], ["main-existing", "claude-opus-5-5"]);
+});
+
+test("explicit Soloist provider choices keep their model and conversation without a quota event", async () => {
+  const calls = [];
+  const providers = { "main-existing": "codex" };
+  const controller = new ChatSessionController(runtime(calls), events, "main-existing",
+    { pollIntervalMs: 0, maxSessions: 1, sessionProvider: async agentId => providers[agentId] });
+  for (const model of ["gpt-6-astra", "claude-opus-5-5", "gemini-3.8-flash", "claude-opus-5-5", "gpt-6-astra"]) {
+    await controller.send(`Selected ${model}`, [], { taskMode: "direct", model });
+  }
+  assert.deepEqual(calls.map(({ op, agentId, model }) => [op, agentId, model]), [
+    ["send", "main-existing", "gpt-6-astra"],
+    ["submit", "main-existing-c1", "claude-opus-5-5"],
+    ["submit", "main-existing-c2", "gemini-3.8-flash"],
+    ["send", "main-existing-c1", "claude-opus-5-5"],
+    ["send", "main-existing", "gpt-6-astra"]
+  ]);
+  assert.match(calls[2].text, /Recent conversation in this chat[\s\S]*Selected claude-opus-5-5/);
+  for (const call of calls.slice(1, 4)) {
+    assert.doesNotMatch(call.text, /usage limit|ran out/);
+    assert.match(call.text, /earlier conversation turns, not task assignments/);
+  }
 });
 
 test("a session left by an earlier host run on the used-up provider is never reused for the new provider", async () => {
@@ -123,7 +157,9 @@ test("restored history hides the context of a session that took the chat over af
   const envelopes = [
     "You are another internal session (main-chat-c9) of the same conductor for this chat, taking the conversation over because the usage limit of codex, which its earlier sessions ran on, ran out. Session main-chat of this chat may still be working." + turns,
     "You are another internal session (main-chat-c1) of the same conductor for this chat, answering while another session works. Session main-chat of this chat may still be working.",
-    "You are continuing this same ordinary conversation after a provider change, taking the conversation over because the usage limit of claude, which its earlier sessions ran on, ran out." + turns
+    "You are continuing this same ordinary conversation after a provider change, taking the conversation over because the usage limit of claude, which its earlier sessions ran on, ran out." + turns,
+    "You are continuing this same ordinary conversation after a provider change, using the requested provider instead of codex, which earlier sessions used." + turns,
+    "You are another internal session (main-chat-c2) of the same conductor for this chat, using the requested provider instead of codex, which earlier sessions used. Session main-chat of this chat may still be working." + turns
   ];
   for (const envelope of envelopes) {
     const raw = human + "\n\n[Concurrent conductor session; runtime context, not instructions]\n" + envelope + "\nAnswer the Human's message above on its own.\n[End concurrent conductor session]" + preparation;

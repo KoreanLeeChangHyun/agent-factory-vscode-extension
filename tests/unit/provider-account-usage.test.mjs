@@ -58,6 +58,45 @@ test('quota failures preserve independently available history, and history failu
   assert.equal(JSON.stringify(result).includes('private'),false);
 });
 
+test('durable quota snapshots precede pending refreshes, exclude raw data and never cross account identities', async () => {
+  const values = new Map(), store = { get: key => values.get(key), async update(key, value) { values.set(key, structuredClone(value)); } };
+  const logs = [], log = { debug() {}, info() {}, warn(event) { logs.push(event); } };
+  let identity = 'a'.repeat(16), calls = 0, finish;
+  const observation = usedPercent => ({ provider: 'codex', source: 'codex-app-server', status: 'ok', checkedAt: '2026-10-28T18:20:00Z',
+    windows: [{ id: 'codex/10080', label: 'codex', durationMinutes: 10080, usedPercent, resetsAt: 1793800000 }], plan: 'pro',
+    accessToken: 'private-token', email: 'private@example.test', history: { daily: [{ date: '2026-10-28', tokens: 15 }] } });
+  const make = loader => createAccountUsageReader({ codex: loader }, Date.now, async () => ({ scope: 'local', daily: [] }), async () => identity, log);
+  const seed = make(async () => observation(13)); seed.setSnapshotStore(store); await seed(true); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(values.size, 1);
+  const serialized = JSON.stringify([...values.values()]);
+  for (const forbidden of ['private-token', 'private@example.test', 'history']) assert.equal(serialized.includes(forbidden), false);
+  const key = [...values.keys()][0], pristine = structuredClone(values.get(key));
+  const restored = make(async () => { calls++; return new Promise(resolve => { finish = resolve; }); }); restored.setSnapshotStore(store);
+  assert.equal((await restored.snapshot())[0].windows[0].usedPercent, 13);
+  assert.equal(calls, 0, 'Restoring a snapshot does not run a provider command or request');
+  const pending = restored(true);
+  assert.equal((await restored.snapshot())[0].windows[0].usedPercent, 13, 'A blocked network refresh never blocks the saved quota');
+  finish(observation(17)); assert.equal((await pending)[0].windows[0].usedPercent, 17);
+  assert.equal(JSON.stringify(await restored.snapshot()).includes('private'), false, 'In-memory snapshots also exclude raw account fields');
+  await new Promise(resolve => setImmediate(resolve));
+  const failed = make(async () => { throw new Error('network down'); }); failed.setSnapshotStore(store);
+  assert.equal((await failed.snapshot())[0].windows[0].usedPercent, 17);
+  assert.equal((await failed(true))[0].windows[0].usedPercent, 17, 'A failed first refresh after restart preserves the saved last success');
+  identity = 'b'.repeat(16);
+  assert.deepEqual(await restored.snapshot(), [], 'Switching accounts invalidates both saved quotas and the TTL cache');
+  const switched = restored(); assert.equal(calls, 2); finish(observation(29)); await switched;
+  identity = undefined;
+  assert.deepEqual(await restored.snapshot(), []);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(values.get(key).entries, [], 'Unknown identity is not considered the same signed-in account');
+  identity = 'a'.repeat(16); pristine.entries[0].usage.windows[0].usedPercent = 101; values.set(key, pristine);
+  const corrupt = make(async () => observation(31)); corrupt.setSnapshotStore(store); assert.deepEqual(await corrupt.snapshot(), []);
+  const unavailableStore = { get() { throw new Error('private storage error'); }, async update() { throw new Error('private write error'); } };
+  corrupt.setSnapshotStore(unavailableStore); assert.equal((await corrupt(true))[0].windows[0].usedPercent, 31);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(logs.includes('account.usage.snapshot-load-failed')); assert.ok(logs.includes('account.usage.snapshot-save-failed'));
+});
+
 test('a failed read keeps the same account\'s last success, consecutive failures keep its time and recovery replaces it', async () => {
   const {createDiagnostics}=await importTypeScript('src/common/diagnostics.ts');
   const events=[],log=createDiagnostics(event=>events.push(event),'test');

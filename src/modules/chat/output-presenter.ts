@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LocalizedMessage } from "../../common/localization";
 import type { ExecutionOptions, TaskMode } from "../../common/types/agent-runtime";
+import type { GeneratedImage, ImageDelivery } from "../../common/types/generated-image";
 import { outputSourceKey, semanticExecution, synthesizeOutput, type SemanticInference } from "./semantic-dialogue";
 
 /** Observed routing only; never a scheduling or execution authority. */
@@ -38,6 +39,7 @@ export interface PresentedRun {
   readonly messageIds: readonly string[];
   readonly status: string;
   readonly model?: string;
+  readonly reasoningEffort?: string;
   readonly taskMode?: TaskMode;
   readonly text: string;
   readonly commentary?: string;
@@ -45,6 +47,9 @@ export interface PresentedRun {
   readonly activity?: { readonly id: string; readonly phase: string; readonly text: string };
   readonly localization?: LocalizedMessage;
   readonly final: boolean;
+  readonly images?: readonly (GeneratedImage & { readonly delivery?: ImageDelivery })[];
+  /** Completion of delivery, separate from the provider's execution status. */
+  readonly imageDelivery?: ImageDelivery;
   readonly conflicts: readonly string[];
 }
 
@@ -130,7 +135,7 @@ export class ChatOutputPresenter {
     group.execution = execution ?? group.execution ?? group.context.map(other => this.groups.get(other)?.execution).find(Boolean);
     this.groups.set(id, group);
     this.membership.set(runId, id);
-    group.runs.set(runId, { agentId, runId, request, messageIds: [...messageIds], model: execution?.model,
+    group.runs.set(runId, { agentId, runId, request, messageIds: [...messageIds], model: execution?.model, reasoningEffort: execution?.reasoningEffort,
       taskMode: execution ? execution.taskMode ?? "direct" : undefined, status: "running", text: "", final: false, conflicts: [] });
     this.emit(id);
   }
@@ -170,6 +175,33 @@ export class ChatOutputPresenter {
     this.update(runId, { ...run, status, text, localization, final: true });
   }
 
+  public image(runId: string, image: GeneratedImage): void {
+    const run = this.get(runId);
+    if (!run) return;
+    const images = [...run.images ?? []];
+    const index = images.findIndex(previous => previous.id === image.id);
+    const old = images[index];
+    // Replayed starts cannot erase a completed generation or an acknowledged image.
+    if (old && (image.phase === "generating" || (old.digest === image.digest && old.phase === image.phase))) return;
+    const next = { ...image, delivery: image.phase === "failed" ? "failed" as const : "pending" as const };
+    if (index < 0) images.push(next); else images[index] = next;
+    this.update(runId, { ...run, images, imageDelivery: this.delivery(images) });
+  }
+
+  public imageDisplayed(runId: string, imageId: string, digest: string, displayed: boolean): void {
+    const run = this.get(runId);
+    const image = run?.images?.find(value => value.id === imageId && value.digest === digest && value.phase === "ready");
+    const delivery: ImageDelivery = displayed ? "displayed" : "failed";
+    if (!run || !image || image.delivery === delivery) return;
+    const images = run.images!.map(value => value === image ? { ...value, delivery } : value);
+    this.update(runId, { ...run, images, imageDelivery: this.delivery(images) });
+  }
+
+  private delivery(images: readonly (GeneratedImage & { readonly delivery?: ImageDelivery })[]): ImageDelivery {
+    if (images.some(image => image.phase === "failed" || image.delivery === "failed")) return "failed";
+    return images.every(image => image.delivery === "displayed") ? "displayed" : "pending";
+  }
+
   public uncertain(runId: string): void {
     const run = this.get(runId);
     if (run && !run.final && run.status !== "unknown") this.update(runId, { ...run, status: "unknown" });
@@ -188,6 +220,12 @@ export class ChatOutputPresenter {
 
   /** Reattach a webview to current observations without starting inference or execution. */
   public replay(): void {
+    // A new webview must confirm its own image load; a previous page's ack is not evidence.
+    for (const group of this.groups.values()) for (const [id, run] of group.runs) {
+      if (!run.images?.length) continue;
+      const images = run.images.map(image => ({ ...image, delivery: image.phase === "failed" ? "failed" as const : "pending" as const }));
+      group.runs.set(id, { ...run, images, imageDelivery: this.delivery(images) });
+    }
     for (const id of this.groups.keys()) this.emit(id);
   }
 
@@ -281,7 +319,10 @@ export class ChatOutputPresenter {
       ...(this.editing?.id === id ? { startedAt: this.editing.startedAt } : {})
     } : !this.infer || group.editorUnavailable || !group.context.length ? { status: "skipped", reason: !this.infer || group.editorUnavailable ? "unavailable" : "single-source" }
       : { status: "waiting" };
+    const hasImages = runs.some(run => run.images?.length);
+    const imagesDisplayed = runs.every(run => !run.images?.length || run.imageDelivery === "displayed");
     this.publish({ id, producer: this.producer, revision: ++group.revision, runs, synthesis, editor,
-      ...(group.execution?.taskMode === "orchestrate" ? { delivery: group.delivered ? "ready" : "pending" } : {}) });
+      ...(group.execution?.taskMode === "orchestrate" || hasImages
+        ? { delivery: group.delivered && imagesDisplayed ? "ready" : "pending" } : {}) });
   }
 }

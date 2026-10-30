@@ -7,6 +7,8 @@ export type RequestTrackingMessage =
   | { readonly type: "requests.request" }
   /** The Human confirmed the delivered result of this request. */
   | { readonly type: "requests.acknowledge"; readonly chatId: string; readonly messageId: string }
+  /** The target chat reports whether the original message could be shown. */
+  | { readonly type: "requests.reveal.result"; readonly chatId: string; readonly messageId: string; readonly found: boolean }
   /** Show this request's original message (or its decision) in its chat. */
   | { readonly type: "requests.reveal"; readonly chatId: string; readonly messageId: string; readonly runIds: readonly string[]; readonly focus?: "decision" };
 
@@ -18,6 +20,10 @@ export function parseRequestTrackingMessage(value: unknown): RequestTrackingMess
   if (v.type === "requests.request") return Object.keys(v).length === 1 ? { type: "requests.request" } : undefined;
   if (v.type === "requests.acknowledge") {
     return id(v.chatId) && id(v.messageId) && Object.keys(v).length === 3 ? { type: v.type, chatId: v.chatId, messageId: v.messageId } : undefined;
+  }
+  if (v.type === "requests.reveal.result") {
+    return id(v.chatId) && id(v.messageId) && typeof v.found === "boolean" && Object.keys(v).length === 4
+      ? { type: v.type, chatId: v.chatId, messageId: v.messageId, found: v.found } : undefined;
   }
   if (v.type === "requests.reveal") {
     if (!id(v.chatId) || !id(v.messageId) || !Array.isArray(v.runIds) || v.runIds.length > 50 || !v.runIds.every(id)) return undefined;

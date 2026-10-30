@@ -61,6 +61,11 @@ test('a delivered answer or a finished performer alone never completes a request
     assert.deepEqual([result.build.stage, result.build.reason], [stage, reason], status);
     assert.ok(result.build.runs.some(item => item.runId === r10 && item.kind === 'report'));
   }
+  // A report restored from the conversation history has no message reference; its text still names the delegating run.
+  const restoredReport = run(r10, [], 'completed', { request: '[Engine workflow result — not a new Human request]\n' + JSON.stringify({ parentAgentId: 'main-a', parentRunId: r2 }) });
+  result = byMessage(trackRequests({ flows: [{ ...flows[0], outputs: [...flows[0].outputs, output(restoredReport, { restored: true }), output(restoredReport, { id: 'again', restored: true })] }], entries: finished }));
+  assert.deepEqual([result.build.stage, result.build.reason], ['result-check', 'result-reported'], 'A restored report without a message ID still settles its request');
+  assert.equal(result.build.runs.filter(item => item.runId === r10).length, 1, 'The same restored report counts once');
   const confirmed = [{ ...flows[0], acknowledged: { ask: at(20) } }];
   assert.deepEqual([byMessage(trackRequests({ flows: confirmed })).ask.stage, byMessage(trackRequests({ flows: confirmed })).ask.next], ['completed', 'none'], 'Only the Human confirmation completes it');
 });
@@ -122,6 +127,24 @@ test('the store recovers message links, records absence and confirmation, and ke
   assert.equal(byMessage(trackRequests({ flows: new MessageFlowStore(restored.snapshot()).snapshot() })).m3.stage, 'completed');
 });
 
+test('a report run found in the runtime settles the request it continues, once', () => {
+  const r1 = runId(1, 'one'), r9 = runId(9, 'report');
+  const entries = [{ id: 'wf', mainAgentId: 'main-a', status: 'completed', tasks: [task('impl', r1, 'completed', 8)] }];
+  for (const history of [false, true]) {
+    const store = new MessageFlowStore();
+    store.record('chat', 'Main', { route: route('build', 1) });
+    store.record('chat', 'Main', { output: output(run(r1, ['build'], 'completed')) });
+    // The conversation history restores the report with neither its text nor a message reference.
+    if (history) store.record('chat', 'Main', { output: output(run(r9, [], 'completed', { request: 'Displayed report text' })) });
+    assert.equal(trackRequests({ flows: store.snapshot(), entries })[0].reason, 'awaiting-report');
+    assert.equal(store.linkReport('chat', { agentId: 'main-a', runId: r9, status: 'completed' }, { agentId: 'main-a', runId: r1 }), true);
+    assert.equal(store.linkReport('chat', { agentId: 'main-a', runId: r9, status: 'completed' }, { agentId: 'main-a', runId: r1 }), false, 'A linked report is not added twice');
+    const tracked = trackRequests({ flows: new MessageFlowStore(store.snapshot()).snapshot(), entries });
+    assert.equal(tracked.length, 1, 'A report is not a Human request');
+    assert.deepEqual([tracked[0].stage, tracked[0].reason], ['result-check', 'result-reported'], history ? 'restored' : 'missing');
+  }
+});
+
 test('run IDs order runs by their creation time', () => {
   assert.equal(runStartedAt('run-20261019T135155339099Z-ef9ebfaa'), Date.UTC(2026, 9, 19, 13, 51, 55, 339));
   assert.equal(runStartedAt('dispatch-x'), undefined);
@@ -145,4 +168,15 @@ test('interview and planning requests are pre-start phases until work is delegat
   // The Human can close an interview that waits on them; that is not an approval and starts nothing.
   result = byMessage(trackRequests({ flows: [{ ...flows[0], acknowledged: { interview: at(9) } }] }));
   assert.equal(result.interview.stage, 'completed');
+});
+
+test('a task whose loop stopped at runtime-error no longer waits for a performer', () => {
+  // Observed 2026-10-29: the query kept a "수행 중" spinner while its loop had stopped with the task still `running`.
+  const r2 = runId(2, 'two');
+  const flows = [{ chatId: 'chat', title: 'Main', routes: [route('build', 2)], outputs: [output(run(r2, ['build'], 'completed'))] }];
+  const stopped = [{ id: 'wf', mainAgentId: 'main-a', status: 'runtime-error', updatedAt: at(9), tasks: [task('impl', r2, 'running', 9)] }];
+  const tracked = trackRequests({ flows, entries: stopped })[0];
+  assert.notEqual(tracked.reason, 'performer-queued');
+  assert.notEqual(tracked.reason, 'performer-running');
+  assert.deepEqual([tracked.stage, tracked.next], ['waiting-internal', 'conductor'], 'The stop is reported to the conductor like any ended task');
 });

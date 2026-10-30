@@ -17,6 +17,8 @@ export function executionPolicyArguments(mode: ExecutionMode = "cli-default"): s
 
 export function executionArguments(execution: ExecutionOptions, roleModels = false): string[] {
   const arguments_: string[] = [];
+  if (execution.documentContext) arguments_.push("--document-context-json", JSON.stringify(execution.documentContext));
+  if (execution.intentAnswer) arguments_.push("--intent-answer", JSON.stringify(execution.intentAnswer));
   if (execution.taskMode) arguments_.push("--task-mode", execution.taskMode);
   if (execution.agentPermissions) arguments_.push("--agent-permissions", JSON.stringify(execution.agentPermissions));
   // The delegated roles' settings, with any registered candidates, are captured with the Main run so loop.py start can

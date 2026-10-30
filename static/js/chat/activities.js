@@ -3,7 +3,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
   "use strict";
 
   const {
-    state, t, uiLocale, vscode, activityPhaseAccessibleLabel, chatTerminal, taskModeNames, chatAgents
+    state, t, uiLocale, vscode, chatTerminal, taskModeNames, chatAgents
   } = host;
 
   function renderDecisionActions(content, runId) {
@@ -56,28 +56,6 @@ globalThis.AgentFactoryChat.activities = function (host) {
     });
     actions.append(approve);
     content.append(actions);
-  }
-
-  function renderSkillDocuments(container, documents, event) {
-    container.classList.add("skill-read-card");
-    const details = document.createElement("details");
-    details.className = "skill-read-details";
-    const summary = document.createElement("summary");
-    summary.className = "skill-read-document";
-    summary.title = activityPhaseAccessibleLabel(event.phase);
-    for (const documentInfo of documents) {
-      if (summary.childNodes.length) summary.append(document.createTextNode(" · "));
-      const name = document.createElement("strong");
-      name.textContent = documentInfo.skill;
-      const file = document.createElement("span");
-      file.textContent = documentInfo.document;
-      file.title = documentInfo.path;
-      summary.append(name, document.createTextNode(" "), file);
-    }
-    details.append(summary);
-    chatTerminal.renderTerminalCommand(details, event.text, event.phase);
-    chatTerminal.renderCommandOutput(details, event.output, false);
-    container.append(details);
   }
 
   function renderCommandError(container, outcome) {
@@ -186,6 +164,60 @@ globalThis.AgentFactoryChat.activities = function (host) {
     container.append(details);
   }
 
+  // A task's label is its domain: the shared resolver names it, and changing it moves the task's worker to another
+  // listed domain (or one the Human creates here). Archived domains are not offered.
+  const labelDrafts = new Map();
+  function domainLabel(task) {
+    const references = globalThis.agentFactoryExecutionReferences;
+    const agentId = task.work?.agentId;
+    const label = references.domainLabel(state.projectDomains, { domainId: task.domainId, agentId, recorded: task.domain });
+    const wrap = document.createElement("span");
+    wrap.className = "domain-label";
+    const title = [label.recorded ? t("card.domainRecorded", label.recorded) : "", label.proposed ? t("ui.domains.proposedHint") : ""].filter(Boolean).join("\n");
+    const open = (state.projectDomains?.domains || []).filter(domain => !domain.provisional && !domain.archived);
+    if (!agentId || !state.projectDomains || !label.domainId) {
+      wrap.append(Object.assign(document.createElement("span"), { className: "domain-label-chip", textContent: label.name || t("card.unrecorded"), title }));
+      return wrap;
+    }
+    const draft = labelDrafts.get(agentId);
+    if (draft !== undefined) {
+      const input = Object.assign(document.createElement("input"), { type: "text", maxLength: 80, value: draft.value, placeholder: t("ui.domains.newName"), className: "domain-label-input" });
+      input.setAttribute("aria-label", t("ui.domains.newName"));
+      input.addEventListener("input", () => { draft.value = input.value; });
+      const submit = () => {
+        const name = input.value.trim();
+        if (!name) return;
+        state.domainLabelPending = { name, agentId };
+        labelDrafts.delete(agentId);
+        vscode.postMessage({ type: "domain.create", name, revision: state.projectDomains.revision ?? 0 });
+      };
+      input.addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); submit(); } if (event.key === "Escape") { labelDrafts.delete(agentId); wrap.replaceWith(domainLabel(task)); } });
+      const add = Object.assign(document.createElement("button"), { type: "button", className: "secondary", textContent: t("ui.domains.create") });
+      add.addEventListener("click", submit);
+      wrap.append(input, add);
+      if (draft.focused) requestAnimationFrame(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
+      input.addEventListener("focus", () => { draft.focused = true; });
+      input.addEventListener("blur", () => { draft.focused = false; });
+      return wrap;
+    }
+    const select = document.createElement("select");
+    select.className = "domain-label-chip" + (label.proposed ? " is-proposed" : "");
+    select.title = title;
+    select.setAttribute("aria-label", t("card.domainChange"));
+    const option = (value, text) => Object.assign(document.createElement("option"), { value, textContent: text });
+    select.append(...open.map(domain => option(domain.id, domain.name + (domain.proposed ? " · " + t("ui.domains.proposed") : ""))), option("new", t("card.domainNew")));
+    if (!open.some(domain => domain.id === label.domainId)) select.prepend(option(label.domainId, label.name));
+    select.value = label.domainId;
+    select.addEventListener("change", () => {
+      if (select.value === "new") { labelDrafts.set(agentId, { value: "", focused: true }); wrap.replaceWith(domainLabel(task)); return; }
+      if (select.value === label.domainId) return;
+      select.disabled = true;
+      vscode.postMessage({ type: "domain.assign", agentId, domainId: select.value, revision: state.projectDomains.revision ?? 0 });
+    });
+    wrap.append(select);
+    return wrap;
+  }
+
   function renderManagedInformation(container, view) {
     const info = view.details || {}, current = info.current;
     const tasks = info.tasks || [];
@@ -226,7 +258,19 @@ globalThis.AgentFactoryChat.activities = function (host) {
     if (selected) {
       row(summary, "card.verification", verificationLabel(selected));
     }
+    const checksReceipt = selected?.work?.card?.receipt || (!selected ? evidence?.receipt : undefined);
+    row(summary, "card.checks", checksReceipt?.checksRun === true ? t("maestro.checksPerformed") :
+      checksReceipt?.checksRun === false ? t("maestro.checksNotRun") : t("card.unrecorded"));
     const date = value => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString(uiLocale()) : undefined;
+    const phaseKey = "card.phase." + info.phase;
+    if (info.phase && t(phaseKey) !== phaseKey) row(summary, "card.stage", t(phaseKey));
+    if (date(current?.runUpdatedAt || current?.updatedAt)) row(summary, "card.updated", date(current.runUpdatedAt || current.updatedAt));
+    const integrationKey = "flow.integration." + info.completion?.integration;
+    if (info.completion?.integration && t(integrationKey) !== integrationKey) row(summary, "card.integration", t(integrationKey));
+    if (info.completion?.cleanupPending === true) row(summary, "card.remaining", t("card.cleanupPending"));
+    if (["active", "running", "verifying", "needs-human-decision"].includes(view.status) && (current?.activity || current?.progressKey)) {
+      row(summary, "card.activity", managedExcerpt(current.activity || t(current.progressKey), 180));
+    }
     const start = Date.parse(current?.startedAt), finish = Date.parse(current?.finishedAt);
     const running = ["running", "verifying", "cancelling"].includes(current?.status) && ["active", "running", "verifying", "cancelling"].includes(view.status);
     if (Number.isFinite(start) && (running || Number.isFinite(finish) && finish >= start)) {
@@ -257,12 +301,11 @@ globalThis.AgentFactoryChat.activities = function (host) {
     const metadata = element("dl", undefined, "managed-agent-facts");
     if (view.title) markdownRow(metadata, "card.title", view.title);
     if (reason && (failed || evidence?.error)) row(metadata, "card.reason", reason);
-    if (selected?.domain) row(metadata, "card.domain", selected.domain);
-    const phaseKey = "card.phase." + info.phase;
-    if (info.phase && t(phaseKey) !== phaseKey) row(metadata, "card.stage", t(phaseKey));
+    if (selected?.domain || selected?.domainId) row(metadata, "card.domain", "").replaceChildren(domainLabel(selected));
+
     if (current?.activity || current?.progressKey) markdownRow(metadata, "card.activity", current.activity || t(current.progressKey));
     if (date(current?.startedAt)) row(metadata, "card.started", date(current.startedAt));
-    if (date(current?.runUpdatedAt || current?.updatedAt)) row(metadata, "card.updated", date(current.runUpdatedAt || current.updatedAt));
+
     if (!tasks.length && evidence?.result) markdownRow(metadata, "card.result", evidence.result.summary || t("card.result." + evidence.result.availability));
     if (!tasks.length && evidence?.receipt?.changedPaths?.length) row(metadata, "card.files", evidence.receipt.changedPaths.join("\n"));
     detail.append(metadata);
@@ -338,7 +381,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
   }
 
   return {
-    renderDecisionActions, renderManagedAgent, renderSkillDocuments,
+    renderDecisionActions, renderManagedAgent,
     renderCommandError
   };
 };

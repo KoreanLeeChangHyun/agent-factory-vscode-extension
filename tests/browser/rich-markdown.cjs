@@ -32,17 +32,20 @@ async function checkRichMarkdown(page) {
 }
 
 async function checkReportCard(page) {
+  await page.selectOption('#ui-language', 'ko', { force: true });
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   const title = '6d63 expert 한 줄 파일 생성';
   const report = 'Title: ' + title + '\n\n## Summary\n\n요청 조건을 모두 충족했습니다.\n\n## Results\n\n| 완료 기준 | 상태 | 결과·근거 | 다음 조치 |\n|---|---|---|---|\n| 지정 파일 생성 | 완료 | `docs/artifact/evidence/scenario-example-expert.md` 신규 생성 | 없음 |\n\n## Evidence\n\n[생성 파일](/workspace/result.md), 자체 점검 통과.\n\n## Follow-up\n\n없음';
+  const introduction = '수행자가 작업을 완료했습니다. 아래는 [수행자 결과 원문](/workspace/report.md)입니다.\n\n';
   const split = report.indexOf('## Follow-up');
-  await emit({ type: 'chat.delta', runId: 'report-card', stream: 'final', id: 'report-card', text: report.slice(0, split) });
+  await emit({ type: 'chat.delta', runId: 'report-card', stream: 'final', id: 'report-card', text: introduction + report.slice(0, split) });
   await page.locator('#timeline .message-assistant').last().locator('h2').first().waitFor();
   await emit({ type: 'chat.delta', runId: 'report-card', stream: 'final', id: 'report-card', text: report.slice(split) });
   const card = page.locator('#timeline .message-assistant .work-doc-card[data-kind="report"]').last();
   await card.locator('table').waitFor();
   assert.equal(await card.locator('.work-doc-title').innerText(), title);
-  assert.deepEqual(await card.locator('.work-doc-body h2').allTextContents(), ['Summary', 'Results', 'Evidence', 'Follow-up']);
+  assert.equal(await card.locator('.work-doc-kind').innerText(), '수행보고서');
+  assert.deepEqual(await card.locator('.work-doc-body h2').allTextContents(), ['요약', '결과', '근거', '후속 조치']);
   assert.equal(await card.locator('.work-doc-card, details').count(), 0, 'one report is one unfolded card');
   assert.ok(!(await card.locator('.work-doc-body').innerText()).includes('Title:'));
   assert.equal(await card.locator('a').getAttribute('href'), '/workspace/result.md');
@@ -61,7 +64,63 @@ async function checkReportCard(page) {
     await card.screenshot({ path: path.join(directory, 'report-card-' + width + '.png') });
   }
   await page.setViewportSize({ width: 795, height: 900 });
-  await emit({ type: 'chat.assistant', runId: 'report-card', phase: 'final', text: report + '\n\n추가 근거' });
+  await emit({ type: 'chat.assistant', runId: 'report-card', phase: 'final', text: introduction + report + '\n\n추가 근거' });
+  // The same recorded report follows the selected UI language, including after restoration.
+  await page.selectOption('#ui-language', 'en', { force: true });
+  await page.waitForFunction(() => document.querySelector('.work-doc-body h2')?.textContent === 'Summary');
+  assert.deepEqual(await card.locator('.work-doc-body h2').allTextContents(), ['Summary', 'Results', 'Evidence', 'Follow-up']);
+  assert.equal(await card.locator('.work-doc-kind').innerText(), 'Work report');
+  await page.selectOption('#ui-language', 'ko', { force: true });
+  await page.waitForFunction(() => document.querySelector('.work-doc-body h2')?.textContent === '요약');
+  let revision = 0;
+  const relay = (text, final = false) => emit({ type: 'chat.output', output: { id: 'relayed-report', producer: 'host', revision: ++revision,
+    runs: [{ agentId: 'main-relay', runId: 'relay-run', messageIds: ['relay-message'], request: '수행 결과 확인',
+      status: final ? 'completed' : 'running', final, text }] } });
+  await relay(introduction + report);
+  const relayed = page.locator('[data-id="relayed-report"]');
+  const relayedCard = relayed.locator('.work-doc-card[data-kind="report"]');
+  await relayedCard.locator('table').waitFor();
+  assert.equal(await relayedCard.count(), 1, 'The complete relayed report forms one card');
+  assert.deepEqual(await relayedCard.locator('h2').allTextContents(), ['요약', '결과', '근거', '후속 조치']);
+  assert.equal(await relayedCard.locator('.work-doc-card, details').count(), 0);
+  assert.ok(!(await relayedCard.innerText()).includes('수행자가 작업을 완료했습니다'), 'Relay prose stays outside the report');
+  assert.equal(await relayed.locator('a[href="/workspace/report.md"]').count(), 1, 'The introduction keeps its original link');
+  assert.equal(await relayedCard.locator('a[href="/workspace/report.md"]').count(), 0);
+  await relay(introduction + report + '\n\n추가 근거');
+  await page.waitForFunction(() => document.querySelector('[data-id="relayed-report"] .work-doc-body')?.textContent.includes('추가 근거'));
+  assert.equal(await relayedCard.count(), 1, 'An updated output snapshot still shows one report');
+  assert.match(await relayedCard.locator('table').innerText(), /지정 파일 생성/, 'An updated snapshot keeps the report table content');
+  await relay(introduction + report + '\n\n추가 근거', true);
+  assert.equal(await relayedCard.count(), 1, 'Completion keeps the single report card');
+  await page.waitForFunction(() => window.saved.timeline.some(item => item.id === 'relayed-report'));
+  await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
+  await page.reload();
+  await relayedCard.locator('table').waitFor();
+  assert.equal(await relayedCard.count(), 1, 'Restored history keeps the same report grouping');
+  assert.deepEqual(await relayedCard.locator('h2').allTextContents(), ['요약', '결과', '근거', '후속 조치']);
+  assert.equal(await relayed.locator('a[href="/workspace/report.md"]').count(), 1);
+  for (const width of [795, 465]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await relayedCard.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, 'The relayed report fits the chat width');
+    await relayed.screenshot({ path: path.join(directory, 'relayed-report-' + width + '.png'), animations: 'disabled' });
+  }
+  const nested = await page.evaluate(text => {
+    const container = document.createElement('div');
+    const renderer = globalThis.AgentFactoryChat.markdown({ t: key => globalThis.AgentFactoryI18n.format(key, 'ko'), vscode: { postMessage() {} }, applySyntaxHighlighting: async () => {} });
+    renderer.renderAssistantText(container, text, 'final', { reportCard: false });
+    return { text: container.textContent, cards: container.querySelectorAll('.work-doc-card').length };
+  }, introduction + report);
+  assert.equal(nested.cards, 0, 'An existing outer report card does not gain a nested card');
+  assert.match(nested.text, /수행자가 작업을 완료했습니다/);
+  assert.match(nested.text, /후속 조치/);
+  const referenced = await page.evaluate(text => {
+    const container = document.createElement('div');
+    const renderer = globalThis.AgentFactoryChat.markdown({ t: key => key, vscode: { postMessage() {} }, applySyntaxHighlighting: async () => {} });
+    renderer.renderAssistantText(container, '[수행자 원문][source]\n\n' + text + '\n\n[source]: /workspace/report.md', 'final');
+    return container.querySelector('a[href="/workspace/report.md"]')?.getAttribute('href');
+  }, report);
+  assert.equal(referenced, '/workspace/report.md', 'A reference-style link can use a definition inside the report');
   for (const text of ['Title: A normal answer\n\n## Summary\n\nSome text.', '```markdown\n' + report + '\n```', 'Title: Example\n\n```markdown\n' + report.slice(report.indexOf('## Summary')) + '\n```']) {
     await emit({ type: 'chat.assistant', phase: 'final', text });
     const firstLine = text.replace(/^```markdown\n/, '').split('\n')[0];
@@ -187,4 +246,4 @@ async function checkStreamingParity(page) {
   assert.equal(await page.evaluate(() => window.sentMessages.filter(item => item.type === 'chat.send').at(-1)?.text), '2');
 }
 
-module.exports = { checkRichMarkdown, checkSafeMarkup, checkManagedEnvelope, checkStreamingParity };
+module.exports = { checkRichMarkdown, checkReportCard, checkSafeMarkup, checkManagedEnvelope, checkStreamingParity };

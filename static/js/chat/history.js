@@ -188,8 +188,11 @@ globalThis.AgentFactoryChat.history = function (host) {
       const role = document.createElement("strong");
       role.textContent = item.type === "user" ? t("ui.conversation.user") : "Agent";
       const content = document.createElement("div");
-      if (item.type === "assistant") renderAssistantMarkdown(content, assistantDisplayText(item.text));
-      else { content.className = "history-user-text"; content.textContent = item.text; }
+      if (item.type === "assistant") {
+        renderAssistantMarkdown(content, assistantDisplayText(item.text));
+        if (item.images?.length) host.renderImages?.(content, { ...item, final: true });
+      }
+      else { content.className = "history-user-text"; content.textContent = host.displayUserText?.(item) ?? item.text; }
       article.append(role, content);
       fragment.append(article);
       applied++;

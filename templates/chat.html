@@ -25,21 +25,82 @@
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/conductor-ui.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/topic-references.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/loading.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-home.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/settings-home.css" />
     <title>Conductor</title>
   </head>
-  <body>
+  <body data-settings-home="{{settingsHome}}">
+    {{homeContent}}
     <svg id="boot-loader" class="boot-loader" width="100%" height="2" visibility="visible" role="progressbar" aria-label="Loading" focusable="false"><rect width="30%" height="2" fill="currentColor" opacity="0.7"><animate attributeName="x" values="-30%;100%" dur="1.2s" repeatCount="indefinite"></animate></rect></svg>
     <main class="chat-shell" aria-label="Conductor chat" data-i18n-aria-label="ui.main.agent.chat">
       <div class="timeline-region">
         <nav id="conductor-filters" class="conductor-filters" aria-label="Task filters" hidden></nav>
         <section id="timeline" class="timeline" aria-live="polite" aria-label="Conversation" data-i18n-aria-label="ui.conversation">
-          <!-- The welcome stage names the chat's role under a galaxy sky: the Conductor before the orchestra, or a soloist.
+          <!-- The welcome stage shows connected circles for the Conductor, or one circle for a soloist.
                chat.js sets data-role; welcome.css draws the stage. -->
           <div id="empty-state" class="empty-state" data-role="conductor">
             <div class="hero-mark">
-              <img class="role-art" data-role-only="conductor" src="{{conductorArtUri}}" alt="A conductor in a band uniform and peaked cap holding a glowing baton in a round hand at the chest, pointing up past the head, at the centre of a turning galaxy, with four performers in profile behind" aria-label="A conductor in a band uniform and peaked cap holding a glowing baton in a round hand at the chest, pointing up past the head, at the centre of a turning galaxy, with four performers in profile behind" data-i18n-aria-label="ui.hero.art.conductor" />
-              <img class="role-art" data-role-only="performer" src="{{performerArtUri}}" alt="The silhouette of a single performer at the centre of a turning galaxy" aria-label="The silhouette of a single performer at the centre of a turning galaxy" data-i18n-aria-label="ui.hero.art.performer" />
-              <span class="role-prop" data-role-only="conductor" aria-hidden="true"></span>
+              <img class="role-art" data-role-only="conductor" src="{{conductorArtUri}}" alt="A distributor hub routing through multiple conductor sessions to eight performer nodes" aria-label="A distributor hub routing through multiple conductor sessions to eight performer nodes" data-i18n-aria-label="ui.hero.art.conductor" />
+              <img class="role-art" data-role-only="performer" src="{{performerArtUri}}" alt="A single circle framed by softly glowing orbits" aria-label="A single circle framed by softly glowing orbits" data-i18n-aria-label="ui.hero.art.performer" />
+              <svg class="role-signals" data-role-only="conductor" viewBox="0 0 400 400" aria-hidden="true" focusable="false">
+                <circle class="role-signal-source" cx="200" cy="200" r="11" />
+                <path class="role-signal-dispatch" data-signal-group="0" pathLength="100" d="M209.79 202.03 L222.52 204.68" />
+                <path class="role-signal-dispatch" data-signal-group="1" pathLength="100" d="M198.37 209.87 L196.24 222.69" />
+                <path class="role-signal-dispatch" data-signal-group="2" pathLength="100" d="M190.06 198.9 L177.14 197.47" />
+                <path class="role-signal-dispatch" data-signal-group="3" pathLength="100" d="M201.93 190.19 L204.43 177.43" />
+                <circle class="role-signal-session" data-signal-group="0" cx="235.25" cy="207.33" r="13" />
+                <circle class="role-signal-session" data-signal-group="1" cx="194.12" cy="235.52" r="13" />
+                <circle class="role-signal-session" data-signal-group="2" cx="164.22" cy="196.03" r="13" />
+                <circle class="role-signal-session" data-signal-group="3" cx="206.94" cy="164.68" r="13" />
+                <path class="role-signal-trail" data-signal-group="0" pathLength="100" d="M255.81 211.6 C292.03 219.14 297.87 207.8 322.33 190.42" />
+                <path class="role-signal-trail" data-signal-group="0" pathLength="100" d="M255.81 211.6 C292.03 219.14 283.94 216.77 293.98 245.04" />
+                <path class="role-signal-trail" data-signal-group="1" pathLength="100" d="M190.69 256.23 C184.65 292.74 199.46 298.67 220.42 320.12" />
+                <path class="role-signal-trail" data-signal-group="1" pathLength="100" d="M190.69 256.23 C184.65 292.74 171.47 291.63 144.3 304.36" />
+                <path class="role-signal-trail" data-signal-group="2" pathLength="100" d="M143.35 193.72 C106.57 189.65 99.34 203.64 76.63 223.24" />
+                <path class="role-signal-trail" data-signal-group="2" pathLength="100" d="M143.35 193.72 C106.57 189.65 111.39 184.92 96.77 158.72" />
+                <path class="role-signal-trail" data-signal-group="3" pathLength="100" d="M210.99 144.07 C218.13 107.77 197.9 97.96 176.09 77.36" />
+                <path class="role-signal-trail" data-signal-group="3" pathLength="100" d="M210.99 144.07 C218.13 107.77 234.14 110.18 262.8 101.32" />
+                <path class="role-signal-flow" data-signal-group="0" pathLength="100" d="M255.81 211.6 C292.03 219.14 297.87 207.8 322.33 190.42" />
+                <path class="role-signal-flow" data-signal-group="0" pathLength="100" d="M255.81 211.6 C292.03 219.14 283.94 216.77 293.98 245.04" />
+                <path class="role-signal-flow" data-signal-group="1" pathLength="100" d="M190.69 256.23 C184.65 292.74 199.46 298.67 220.42 320.12" />
+                <path class="role-signal-flow" data-signal-group="1" pathLength="100" d="M190.69 256.23 C184.65 292.74 171.47 291.63 144.3 304.36" />
+                <path class="role-signal-flow" data-signal-group="2" pathLength="100" d="M143.35 193.72 C106.57 189.65 99.34 203.64 76.63 223.24" />
+                <path class="role-signal-flow" data-signal-group="2" pathLength="100" d="M143.35 193.72 C106.57 189.65 111.39 184.92 96.77 158.72" />
+                <path class="role-signal-flow" data-signal-group="3" pathLength="100" d="M210.99 144.07 C218.13 107.77 197.9 97.96 176.09 77.36" />
+                <path class="role-signal-flow" data-signal-group="3" pathLength="100" d="M210.99 144.07 C218.13 107.77 234.14 110.18 262.8 101.32" />
+                <circle class="role-signal-arrival" data-signal-group="0" cx="337" cy="180" r="16" />
+                <circle class="role-signal-arrival" data-signal-group="0" cx="300" cy="262" r="16" />
+                <circle class="role-signal-arrival" data-signal-group="1" cx="233" cy="333" r="16" />
+                <circle class="role-signal-arrival" data-signal-group="1" cx="128" cy="312" r="16" />
+                <circle class="role-signal-arrival" data-signal-group="2" cx="63" cy="235" r="16" />
+                <circle class="role-signal-arrival" data-signal-group="2" cx="88" cy="143" r="16" />
+                <circle class="role-signal-arrival" data-signal-group="3" cx="163" cy="65" r="16" />
+                <circle class="role-signal-arrival" data-signal-group="3" cx="280" cy="96" r="16" />
+                <path class="role-signal-return" data-signal-group="0" pathLength="100" d="M255.81 211.6 C292.03 219.14 297.87 207.8 322.33 190.42" />
+                <path class="role-signal-return" data-signal-group="0" pathLength="100" d="M255.81 211.6 C292.03 219.14 283.94 216.77 293.98 245.04" />
+                <path class="role-signal-return" data-signal-group="1" pathLength="100" d="M190.69 256.23 C184.65 292.74 199.46 298.67 220.42 320.12" />
+                <path class="role-signal-return" data-signal-group="1" pathLength="100" d="M190.69 256.23 C184.65 292.74 171.47 291.63 144.3 304.36" />
+                <path class="role-signal-return" data-signal-group="2" pathLength="100" d="M143.35 193.72 C106.57 189.65 99.34 203.64 76.63 223.24" />
+                <path class="role-signal-return" data-signal-group="2" pathLength="100" d="M143.35 193.72 C106.57 189.65 111.39 184.92 96.77 158.72" />
+                <path class="role-signal-return" data-signal-group="3" pathLength="100" d="M210.99 144.07 C218.13 107.77 197.9 97.96 176.09 77.36" />
+                <path class="role-signal-return" data-signal-group="3" pathLength="100" d="M210.99 144.07 C218.13 107.77 234.14 110.18 262.8 101.32" />
+                <path class="role-signal-collect" data-signal-group="0" pathLength="100" d="M209.79 202.03 L222.52 204.68" />
+                <path class="role-signal-collect" data-signal-group="1" pathLength="100" d="M198.37 209.87 L196.24 222.69" />
+                <path class="role-signal-collect" data-signal-group="2" pathLength="100" d="M190.06 198.9 L177.14 197.47" />
+                <path class="role-signal-collect" data-signal-group="3" pathLength="100" d="M201.93 190.19 L204.43 177.43" />
+                <circle class="role-signal-ripple" data-signal-group="0" cx="337" cy="180" r="16" />
+                <circle class="role-signal-ripple" data-signal-group="0" cx="300" cy="262" r="16" />
+                <circle class="role-signal-ripple" data-signal-group="1" cx="233" cy="333" r="16" />
+                <circle class="role-signal-ripple" data-signal-group="1" cx="128" cy="312" r="16" />
+                <circle class="role-signal-ripple" data-signal-group="2" cx="63" cy="235" r="16" />
+                <circle class="role-signal-ripple" data-signal-group="2" cx="88" cy="143" r="16" />
+                <circle class="role-signal-ripple" data-signal-group="3" cx="163" cy="65" r="16" />
+                <circle class="role-signal-ripple" data-signal-group="3" cx="280" cy="96" r="16" />
+                <circle class="role-signal-hub-response" data-signal-group="0" cx="200" cy="200" r="11" />
+                <circle class="role-signal-hub-response" data-signal-group="1" cx="200" cy="200" r="11" />
+                <circle class="role-signal-hub-response" data-signal-group="2" cx="200" cy="200" r="11" />
+                <circle class="role-signal-hub-response" data-signal-group="3" cx="200" cy="200" r="11" />
+              </svg>
             </div>
             <h1 class="hero-title">Agent Factory</h1>
             <p class="hero-tagline" data-role-only="conductor" data-i18n="ui.hero.tagline">Conduct your agents to reach your goals.</p>
@@ -97,6 +158,7 @@
         <section id="pending-message-queue" aria-label="Queued messages" hidden data-i18n-aria-label="ui.queued.messages"></section>
 
         </div>
+        <div id="composer-evidence" class="composer-evidence" aria-label="Selected evidence" data-i18n-aria-label="experience.selected" hidden></div>
         <div class="composer">
           <div id="prompt-shortcut-menu" class="prompt-shortcut-menu" hidden></div>
           <div id="drop-overlay" class="drop-overlay" hidden>
@@ -104,6 +166,7 @@
           </div>
 
 
+          <div id="secure-key-attachments" class="attachment-list" aria-label="Secure keys" data-i18n-aria-label="secureInput.keys" hidden></div>
           <div id="attachment-list" class="attachment-list" aria-label="Attachments" data-i18n-aria-label="ui.attachments"></div>
           <div class="prompt-surface">
             <div class="astra-stars" aria-hidden="true">
@@ -139,6 +202,16 @@
               placeholder="Ask Agent Factory"
               aria-label="Message to Conductor"
              data-i18n-aria-label="ui.message.to.main.agent" data-i18n-placeholder="ui.ask.agent.factory"></textarea>
+          </div>
+          <div id="secure-input-fields" class="secure-input-fields" hidden>
+            <div class="secure-input-row">
+              <svg class="secure-input-lock" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V6a4 4 0 0 1 8 0v4"></path></svg>
+              <input class="secure-input-key" type="text" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Secure key" aria-label="Secure value key" data-i18n-placeholder="secureInput.key" data-i18n-aria-label="secureInput.key.label">
+              <input class="secure-input-value" type="password" autocomplete="off" spellcheck="false" placeholder="Secure value" aria-label="Secure value" data-i18n-placeholder="secureInput.value" data-i18n-aria-label="secureInput.value.label">
+              <button class="secure-input-remove" type="button" title="Remove secure value" aria-label="Remove secure value" data-i18n-title="secureInput.remove" data-i18n-aria-label="secureInput.remove">
+                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4.5 4.5 7 7m0-7-7 7"></path></svg>
+              </button>
+            </div>
           </div>
           <div class="composer-actions">
             <div class="composer-actions-start">
@@ -198,6 +271,8 @@
                 <span data-i18n="ui.scroll">Scroll</span><svg class="toggle-icon" viewBox="0 0 28 18" aria-hidden="true" focusable="false"><rect x="1" y="1" width="26" height="16" rx="8"></rect><circle class="toggle-thumb" cx="9" cy="9" r="4"></circle></svg>
                 <svg id="auto-scroll-state" class="scroll-state-icon" viewBox="0 0 24 24" role="img" aria-label="Following latest messages" focusable="false" data-i18n-aria-label="ui.following.latest.messages"><path d="m6 5 6 6 6-6m-12 8 6 6 6-6"></path></svg>
               </button>
+            </div>
+            <div class="composer-actions-end setting-control">
               <button id="conversation-clear-button" class="icon-button circular-action" type="button" title="Clear conversation" aria-label="Clear conversation" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12a8 8 0 1 1 8 8M4 6v6h6"></path></svg>
               </button>
@@ -218,8 +293,9 @@
                   </div>
                 </div>
               </div>
-            </div>
-            <div class="composer-actions-end setting-control">
+              <button id="secure-input-toggle" class="icon-button circular-action" type="button" title="Add secure value" aria-label="Add secure value" aria-controls="secure-input-fields" data-i18n-title="secureInput.add" data-i18n-aria-label="secureInput.add">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path id="secure-input-shackle" d="M8 10V6a4 4 0 0 1 8 0"></path><path d="M12 14v3"></path></svg>
+              </button>
               <button id="send-button" class="send-button circular-action" type="button" title="Send (Enter)" aria-label="Send message" data-i18n-title="ui.send.enter" data-i18n-aria-label="ui.send.message">
                 <svg id="send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"></path></svg>
                 <svg id="goal-send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" hidden><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><circle cx="12" cy="12" r="1"></circle></svg>
@@ -270,8 +346,8 @@
           <button id="settings-tab-general" type="button" role="tab" aria-selected="true" aria-controls="settings-panel-general" data-settings-tab="general" data-i18n="ui.general">General</button>
           <button id="settings-tab-agents" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-agents" data-settings-tab="agents" data-i18n="ui.global.agent.settings.tab">Agents</button>
           <button id="settings-tab-providers" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-providers" data-settings-tab="providers" data-i18n="ui.providers.tab">Providers</button>
+          <button id="settings-tab-testing" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-testing" data-settings-tab="testing" data-i18n="ui.testing.tab">Testing</button>
           <button id="settings-tab-status" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-status" data-settings-tab="status" data-i18n="ui.status.bar">Status bar</button>
-          <button id="settings-tab-usage" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-usage" data-settings-tab="usage" data-i18n="ui.usage">Usage</button>
           <button id="settings-tab-domains" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-domains" data-settings-tab="domains" data-i18n="ui.domains.tab">Domains</button>
           <button id="settings-tab-bot" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-bot" data-settings-tab="bot" tabindex="-1" data-i18n="ui.bot">Bot</button>
           <button id="settings-tab-keyboard" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-keyboard" data-settings-tab="keyboard" tabindex="-1" data-i18n="ui.keyboard.shortcuts">Keyboard shortcuts</button>
@@ -300,17 +376,11 @@
         <div id="settings-panel-providers" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-providers" hidden>
           <div id="provider-settings"></div>
         </div>
+        <div id="settings-panel-testing" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-testing" hidden>
+          <div id="test-environment-settings"></div>
+        </div>
         <div id="settings-panel-status" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-status" hidden>
         <div id="status-catalog" class="status-catalog"></div>
-        <div class="status-settings-footer">
-          <button id="status-reset" type="button">
-            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 6a5 5 0 1 1 .5 5M3 2.5V6h3.5"/></svg>
-            <span data-i18n="ui.restore.defaults">Restore defaults</span>
-          </button>
-        </div>
-        </div>
-        <div id="settings-panel-usage" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-usage" tabindex="0" hidden>
-          <div id="account-usage"></div>
         </div>
         <div id="settings-panel-domains" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-domains" hidden>
           <section id="domain-settings" class="aligned-settings" aria-label="Domains" data-i18n-aria-label="ui.domains.tab"></section>
@@ -345,12 +415,6 @@
       </section>
       <div class="status-footer">
         <div id="status-bar" class="status-bar" aria-label="Agent status" data-i18n-aria-label="ui.agent.status"></div>
-        <button id="status-settings-button" class="status-settings-button" type="button" aria-controls="status-settings" aria-expanded="false" aria-label="Settings" title="Settings" data-i18n-title="ui.settings" data-i18n-aria-label="ui.settings">
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
-            <path d="m9 3-.5 3-2 1.2L3.7 6l-3 5 2.3 2v2l-2.3 2 3 5 2.8-1.2 2 1.2.5 3h6l.5-3 2-1.2 2.8 1.2 3-5-2.3-2v-2l2.3-2-3-5-2.8 1.2-2-1.2L15 3Z" transform="translate(2 0) scale(.83)" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
-        </button>
       </div>
       <dialog id="image-converter" aria-labelledby="image-converter-title">
         <header>
@@ -483,6 +547,7 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/general-settings.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/agents.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/attachments.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/evidence.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/bot.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/desktop-bot.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/output-presenter.js"></script>
@@ -491,19 +556,23 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor-ui.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/history.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/image-converter.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/input-history.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/interview.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/markdown.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/navigation.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/pending-queue.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/prompt-shortcuts.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/providers.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/test-environment.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/shortcuts.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/status-bar.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/settings-tab-order.js"></script>
     <dialog id="conductor-sessions" class="conductor-sessions" aria-labelledby="conductor-sessions-title">
       <h3 id="conductor-sessions-title">Conductor instances and handoff slots</h3><ul></ul><button type="button">Close</button>
     </dialog>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/seal-for-host.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/sudo.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/secure-input.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/host-dialog.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/syntax.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/task-flow.js"></script>
@@ -512,6 +581,8 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/request-tracker.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/work-units.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/debug-capture.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-home.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/settings-home.js"></script>
     <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
   </body>
 </html>

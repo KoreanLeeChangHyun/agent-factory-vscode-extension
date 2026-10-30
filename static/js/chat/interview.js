@@ -25,6 +25,17 @@ globalThis.AgentFactoryChat.interview = function (host) {
     return indexedTimeline().latestTurn === event && !event.choiceAnswer && !state.running && !state.pendingRequests?.length && state.runtimeAvailable;
   }
 
+  function pendingIntentAnswer() {
+    for (let index = state.timeline.length - 1; index >= 0; index--) {
+      const event = state.timeline[index];
+      if (event.type === "user") return undefined;
+      if (event.type === "interview" && event.question?.intent) {
+        return canAnswerInterview(event) ? event.question.intent : undefined;
+      }
+    }
+    return undefined;
+  }
+
   function renderStructuredInterview(content, event) {
     const question = event.question;
     if (!question || !Array.isArray(question.options)) return;
@@ -59,7 +70,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
       button.disabled = !canAnswerInterview(event);
       button.addEventListener("click", function () {
         if (!canAnswerInterview(event)) return;
-        if (submit("direct", "normal", false, option.value)) {
+        if (submit("direct", "normal", false, option.value, false, question.intent)) {
           event.choiceAnswer = option.value;
           renderAll();
           persist();
@@ -130,6 +141,6 @@ globalThis.AgentFactoryChat.interview = function (host) {
   }
 
   return {
-    canAnswerInterview, renderStructuredInterview, renderInterviewChoices
+    canAnswerInterview, pendingIntentAnswer, renderStructuredInterview, renderInterviewChoices
   };
 };

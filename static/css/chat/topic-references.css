@@ -108,6 +108,10 @@
 .proposal-reference-remove:hover { color: var(--af-foreground); background: var(--af-hover-background); }
 
 .proposal-reference-trail { display: flex; margin-top: 4px; gap: 4px; flex-wrap: wrap; }
+/* Secure keys a message registered: the key name only, with the same lock as the composer. */
+.secure-key-trail { display: flex; margin-top: 4px; gap: 4px; flex-wrap: wrap; }
+.secure-key-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; color: var(--af-foreground); background: color-mix(in srgb, var(--vscode-textLink-foreground) 12%, transparent); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; line-height: 18px; }
+.secure-key-chip svg { flex: none; width: 12px; height: 12px; fill: none; stroke: var(--vscode-textLink-foreground); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .proposal-reference-trail .proposal-reference-chip { border-color: transparent; background: transparent; }
 .proposal-reference-trail .proposal-reference-open { padding: 0 4px; font-size: 11px; }
 .proposal-source-list { display: flex; margin-top: 8px; gap: 4px 10px; flex-wrap: wrap; align-items: center; font-size: 12px; }

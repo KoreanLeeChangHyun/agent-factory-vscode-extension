@@ -10,6 +10,9 @@ export function projectTaskEntry(state: Record<string, unknown>, workAgentId?: s
   const parentPath = typeof state.parentStatePath === "string" ? state.parentStatePath.split(sep) : [];
   const mainAgentId = parentPath.at(-4);
   const contract = readRecordOrUndefined(state.contract);
+  // The domain ID linked at start applies to the tasks that recorded the same allocation domain name.
+  const linked = readRecordOrUndefined(readRecordOrUndefined(state.domainLinks)?.work);
+  const fold = (value: unknown) => String(value ?? "").split(/\s+/).filter(Boolean).join(" ").toLocaleLowerCase();
   const tasks = workflow.tasks.flatMap(value => {
     const task = readRecordOrUndefined(value);
     if (!task || typeof task.id !== "string" || typeof task.title !== "string") return [];
@@ -20,6 +23,8 @@ export function projectTaskEntry(state: Record<string, unknown>, workAgentId?: s
     return [{ id: task.id, title: task.title,
       // The work area Main recorded at assignment; absent means none was recorded, and it is never inferred.
       ...(typeof allocation?.domain === "string" ? { domain: allocation.domain } : {}),
+      ...(typeof linked?.domainId === "string" && /^domain-[0-9a-f]{12}$/.test(linked.domainId) && typeof allocation?.domain === "string"
+        && fold(linked.allocationDomain) === fold(allocation.domain) ? { domainId: linked.domainId } : {}),
       ...(typeof task.description === "string" ? { description: task.description } : {}),
       ...(typeof task.completionCriteria === "string" ? { completionCriteria: task.completionCriteria } : {}),
       ...(Number.isSafeInteger(task.userRevisionCount) ? { userRevisionCount: Number(task.userRevisionCount) } : {}),
@@ -144,8 +149,9 @@ export function projectDomains(value: Record<string, unknown>): ProjectDomains {
     const domain = readRecordOrUndefined(item);
     if (!domain || typeof domain.id !== "string" || !/^domain-[0-9a-f]{12}$/.test(domain.id) || typeof domain.name !== "string") return [];
     return [{ id: domain.id, name: domain.name,
-      ...(Number.isSafeInteger(domain.maxSessions) && Number(domain.maxSessions) > 0 ? { maxSessions: domain.maxSessions as number } : {}),
-      ...(Array.isArray(domain.operatingAgentIds) ? { operatingAgentIds: domain.operatingAgentIds.filter((id): id is string => typeof id === "string" && MANAGED_ID.test(id)) } : {}), ...(domain.provisional === true ? { provisional: true } : {}), aliases: Array.isArray(domain.aliases) ? domain.aliases.filter((alias): alias is string => typeof alias === "string") : [],
+      ...(domain.provisional === true ? { provisional: true } : {}), ...(domain.proposed === true ? { proposed: true } : {}),
+      ...(domain.common === true ? { common: true } : {}),
+      ...(readRecordOrUndefined(domain.archived) ? { archived: change(domain.archived) } : {}), aliases: Array.isArray(domain.aliases) ? domain.aliases.filter((alias): alias is string => typeof alias === "string") : [],
       createdBy: change(domain.createdBy), nameSetBy: change(domain.nameSetBy) }];
   });
   const assignments = Object.fromEntries(Object.entries(readRecordOrUndefined(value.assignments) ?? {}).flatMap(([agentId, item]) => {
@@ -155,7 +161,19 @@ export function projectDomains(value: Record<string, unknown>): ProjectDomains {
   }));
   const removedWorkers = Object.fromEntries(Object.entries(readRecordOrUndefined(value.removedWorkers) ?? {}).flatMap(([agentId, item]) =>
     MANAGED_ID.test(agentId) && readRecordOrUndefined(item) ? [[agentId, { removedBy: change(readRecordOrUndefined(item)!.removedBy) }]] : []));
-  return { revision: Number.isSafeInteger(value.revision) ? value.revision as number : 0, domains, assignments, removedWorkers };
+  // Merged IDs stay resolvable so tasks that recorded them follow the merge.
+  const mergedDomains = Object.fromEntries(Object.entries(readRecordOrUndefined(value.mergedDomains) ?? {}).flatMap(([domainId, item]) => {
+    const merged = readRecordOrUndefined(item);
+    return /^domain-[0-9a-f]{12}$/.test(domainId) && merged && typeof merged.name === "string" && typeof merged.mergedInto === "string"
+      ? [[domainId, { name: merged.name, aliases: Array.isArray(merged.aliases) ? merged.aliases.filter((alias): alias is string => typeof alias === "string") : [], mergedInto: merged.mergedInto }]] : [];
+  }));
+  const conductors = Object.fromEntries(Object.entries(readRecordOrUndefined(value.conductors) ?? {}).flatMap(([agentId, item]) => {
+    const label = readRecordOrUndefined(item);
+    return MANAGED_ID.test(agentId) && label && typeof label.domainId === "string" && /^domain-[0-9a-f]{12}$/.test(label.domainId)
+      ? [[agentId, { domainId: label.domainId, setBy: change(label.setBy) }]] : [];
+  }));
+  return { revision: Number.isSafeInteger(value.revision) ? value.revision as number : 0, domains, assignments, removedWorkers,
+    ...(Object.keys(mergedDomains).length ? { mergedDomains } : {}), ...(Object.keys(conductors).length ? { conductors } : {}) };
 }
 
 /**
@@ -226,6 +244,7 @@ export function projectTaskRun(run: Record<string, unknown>, receipt?: Record<st
     && (receipt?.decision === "pass" ? findings.length === 0 : receipt?.decision === "fail" && findings.length > 0);
   return { agentId: String(run.agentId), runId: String(run.runId), role: run.role === "verification" ? "verification" : "work", status: typeof run.status === "string" ? run.status : "unknown",
     ...fields, ...(typeof options?.model === "string" ? { model: options.model } : {}),
+    ...(typeof options?.reasoningEffort === "string" ? { reasoningEffort: options.reasoningEffort } : {}),
     ...(typeof binding?.description === "string" ? { instruction: binding.description } : {}),
     // Without a recorded model the run used its provider's default; the provider still identifies it.
     ...(typeof run.provider === "string" && run.provider ? { provider: run.provider } : {}),

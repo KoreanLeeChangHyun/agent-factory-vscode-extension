@@ -1,8 +1,8 @@
 (function () {
   "use strict";
   // Model-bearing performer lines grouped by domain above complete session history. Line/session
-  // selections filter the detail; domain activation restores all sessions. Only capacity settings
-  // are edited here; execution records and provider identities remain immutable.
+  // selections filter the detail; domain activation restores all sessions. Execution records and
+  // provider identities remain immutable.
   globalThis.AgentFactoryDomainCenter = function ({ container, vscode, language, detailWidth, saveDetailWidth, hiddenToggle }) {
     const ko = language.startsWith("ko");
     const label = (k, e) => ko ? k : e;
@@ -140,9 +140,8 @@
             currentTasks: availability !== "idle" ? [{ workflowId: entry.id, taskId: task.id, title: task.title }] : [], latestRun: { ...run, workflowId: entry.id, taskId: task.id } };
           if (known) Object.assign(known, value); else historyMembers.push(value);
         }
-        const settings = registry?.domains?.find(d => d.id === id);
-        const operating = settings?.operatingAgentIds ? new Set(settings.operatingAgentIds) : null;
-        const members = historyMembers.filter(worker => !worker.removed && (!operating || operating.has(worker.agentId)));
+        // Lines known only from run records (no roster entry) stay in the history and are not counted as members.
+        const members = historyMembers.filter(worker => !worker.removed && !worker.projected);
         const acting = members.filter(active);
         const running = acting.filter(worker => worker.availability === "busy");
         const current = acting.length === 1 ? acting[0] : acting.length ? null : members[0] || null;
@@ -152,7 +151,7 @@
         for (const worker of members) { const state = workerState(worker); counts[state] = (counts[state] || 0) + 1; }
         const status = !members.length ? "unhired" : Object.keys(counts).sort((a, b) => statuses[a].rank - statuses[b].rank)[0];
         const task = (focus?.currentTasks || [])[0] || (focus?.queuedTasks || [])[0] || null;
-        return { id, name, maxSessions: settings?.maxSessions, members, historyMembers, acting, running, current, earlier, status, counts, task, recent: focus?.latestRun || null, focus };
+        return { id, name, members, historyMembers, acting, running, current, earlier, status, counts, task, recent: focus?.latestRun || null, focus };
       });
     }
     const workerModel = worker => worker.model || worker.lastModel || worker.latestRun?.model || "";
@@ -171,8 +170,7 @@
     const modelAlias = model => Object.hasOwn(modelAliases, model) ? modelAliases[model] : model;
     /** How many performers are assigned to the domain and how many of them are working now. */
     function staffing(domain) {
-      return domain.maxSessions ? `${label("운영 세션", "Operating sessions")} ${domain.members.length} / ${domain.maxSessions} · ${label("진행 중", "running")} ${domain.running.length}`
-        : `${label("배치", "Assigned")} ${domain.members.length}${label("명", "")} · ${label("진행 중", "running")} ${domain.running.length}${label("명", "")}`;
+      return `${label("배치", "Assigned")} ${domain.members.length}${label("명", "")} · ${label("진행 중", "running")} ${domain.running.length}${label("명", "")}`;
     }
     function stateSummary(domain) {
       return Object.keys(domain.counts).sort((a, b) => statuses[a].rank - statuses[b].rank)

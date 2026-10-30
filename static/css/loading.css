@@ -159,16 +159,10 @@ html[data-af-hidden="true"] [data-af-refresh-bar="true"] { animation-play-state:
   30% { background-position: 0 5px, 5px 1px, 10px 5px; }
   45% { background-position: 0 5px, 5px 5px, 10px 1px; }
 }
-.flow-node[data-status="running"] .flow-node-state {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: af-loading-breathe calc(1.6s * var(--af-motion-scale, 1)) ease-in-out infinite;
-}
 html[data-af-hidden="true"] :is(.agent-progress .run-status-label, .flow-request-stage)::after,
-html[data-af-hidden="true"] .flow-node-state { animation-play-state: paused; }
+html[data-af-hidden="true"] .flow-node-state-dot { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .flow-request-stage[data-stage="running"]::after,
-  .flow-node[data-status="running"] .flow-node-state { animation: none; }
+  .flow-request-stage[data-stage="running"]::after { animation: none; }
 }
 @media (forced-colors: active) {
   .flow-request-stage[data-stage="running"]::after { forced-color-adjust: none; color: CanvasText; }

@@ -247,6 +247,31 @@ test("the client reports the advertised capability and each run's recorded profi
   }
 });
 
+test("a referenced agent without a session file does not re-read the full list on every refresh", async t => {
+  const home = await mkdtemp(join(tmpdir(), "af-absent-home-"));
+  const root = await mkdtemp(join(tmpdir(), "af-absent-"));
+  const previousHome = process.env.AGENT_FACTORY_HOME;
+  process.env.AGENT_FACTORY_HOME = home;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.AGENT_FACTORY_HOME; else process.env.AGENT_FACTORY_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
+  });
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const agents = join(home, "projects", "project-" + createHash("sha256").update(root).digest("hex").slice(0, 32), "agents");
+  const events = join(agents, "main-parent/runs/run-current/events.jsonl");
+  await mkdir(dirname(events), { recursive: true });
+  // Observed: Mains naming deleted agents ran the 1.2 MB `list` about once a second.
+  await writeFile(events, JSON.stringify({ type: "item.completed", item: { type: "command_execution",
+    command: `python3 skills/agent/scripts/exec.py result --project-root '${root}' --agent work-gone --run-id run-gone` } }));
+  const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
+  const command = client.command.bind(client);
+  let lists = 0;
+  client.command = async args => { if (args[0] === "list") lists++; return command(args); };
+  for (let index = 0; index < 3; index++) assert.deepEqual(await client.listChildSessions("main-parent", "run-current"), []);
+  assert.equal(lists, 1);
+});
+
 test("the task panel shows the recorded profile and never infers one for unrecorded runs", async () => {
   const script = await readChatSource();
   const between = (start, end) => script.slice(script.indexOf(start), script.indexOf(end));
@@ -529,9 +554,11 @@ test("allocation evidence guidance requires an explicit installed runtime capabi
   assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true), /--allocation-file/);
 });
 
-test("Main is told about the optional allocation domain only when the runtime accepts it", async () => {
+test("Main requires a real allocation domain only when the runtime accepts it", async () => {
   const { ChatSessionController, orchestratorModeGuidance } = await importTypeScript("src/modules/chat/session-controller.ts");
-  assert.match(orchestratorModeGuidance(true, true, true, true, true, true), /optional allocation domain/);
+  assert.match(orchestratorModeGuidance(true, true, true, true, true, true), /Every worker must belong to a real domain before dispatch/);
+  assert.match(orchestratorModeGuidance(true, true, true, true, true, true), /only when the worker already has a valid domain membership/);
+  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, true, true), /Omit it when the area is unclear/);
   assert.match(orchestratorModeGuidance(true, true, true, true, true, true), /not a profile, role or model/);
   assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, true, false), /allocation domain/);
   assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, false, true), /allocation domain/, "No domain without allocation support");
@@ -544,7 +571,7 @@ test("Main is told about the optional allocation domain only when the runtime ac
       async result() { return { status: "completed", text: "done" }; } };
     const controller = new ChatSessionController(runtime, events, "main-existing", { pollIntervalMs: 0 });
     await controller.send("Implement assigned change", [], { taskMode: "orchestrate" });
-    assert.equal(sent[0].includes("optional allocation domain"), expected);
+    assert.equal(sent[0].includes("Every worker must belong to a real domain before dispatch"), expected);
   }
 });
 

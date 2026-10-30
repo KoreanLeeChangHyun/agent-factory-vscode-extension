@@ -14,9 +14,9 @@ const importActivation = createTypeScriptImporter({ plugins: [{
     buildApi.onLoad({ filter: /.*/, namespace: "mock" }, (args) => {
       if (args.path === "vscode") return { contents: "export const ExtensionMode = { Production: 1, Development: 2, Test: 3 }; export const ProgressLocation = { Notification: 15 }; export const window = {};" };
       if (args.path === "bootstrap") return { contents: "export function bootstrap() {}" };
-      if (args.path === "claude-dependency") return { contents: "export async function ensureAgentFactoryClaudePlugin() {} export async function installedClaudePluginVersion() { return undefined; } export async function readInstalledClaudePluginVersion() { return undefined; }" };
-      if (args.path === "antigravity-dependency") return { contents: "export async function ensureAgentFactoryAntigravityPlugin() {} export async function isAntigravityAvailable() { return false; } export async function installedAntigravityPluginVersion() { return undefined; }" };
-      return { contents: "export async function ensureAgentFactoryPlugin() {} export function semanticBase(value) { return String(value).split('+')[0]; } export async function installedCodexPluginVersion() { return undefined; } export async function readInstalledCodexPluginVersion() { return undefined; }" };
+      if (args.path === "claude-dependency") return { contents: "export async function ensureAgentFactoryClaudePlugin() {} export async function readInstalledClaudePluginVersion() { return undefined; }" };
+      if (args.path === "antigravity-dependency") return { contents: "export async function ensureAgentFactoryAntigravityPlugin() {} export async function installedAntigravityPluginVersion() { return undefined; }" };
+      return { contents: "export async function ensureAgentFactoryPlugin() {} export function semanticBase(value) { return String(value).split('+')[0]; } export async function readInstalledCodexPluginVersion() { return undefined; }" };
     });
   }
 }] });
@@ -206,17 +206,17 @@ test("version status prefers the compatible active copy over local or newer mark
     const process = queuedRunner([json(currentList(records)), json(currentList(records))]);
     // Update and display must agree even when CLI list ordering changes.
     await dependency.ensureAgentFactoryPlugin("1.0.2+extension.build", process.runner);
-    assert.equal(await dependency.installedCodexPluginVersion(process.runner, "1.0.2+extension.build"), matching.version);
+    assert.equal(await dependency.readInstalledCodexPluginVersion(process.runner, "1.0.2+extension.build"), matching.version);
     assert.ok(process.calls.every(call => JSON.stringify(call.args) === JSON.stringify(["plugin", "list", "--json"])));
   }
   for (const records of [[local], [local, { ...matching, enabled: false }], [local, { ...matching, installed: false }]]) {
     const process = queuedRunner([json(currentList(records))]);
-    assert.equal(await dependency.installedCodexPluginVersion(process.runner, "1.0.2"), "local");
+    assert.equal(await dependency.readInstalledCodexPluginVersion(process.runner, "1.0.2"), "local");
   }
   const missing = queuedRunner([json(currentList([]))]);
-  assert.equal(await dependency.installedCodexPluginVersion(missing.runner, "1.0.2"), undefined);
+  assert.equal(await dependency.readInstalledCodexPluginVersion(missing.runner, "1.0.2"), undefined);
   const unspecified = queuedRunner([json(currentList([local, matching]))]);
-  assert.equal(await dependency.installedCodexPluginVersion(unspecified.runner), "local");
+  assert.equal(await dependency.readInstalledCodexPluginVersion(unspecified.runner), "local");
 });
 
 test("matching older installed versions work even when a newer release is available", async () => {
@@ -749,5 +749,4 @@ test("a failed Codex plugin list is reported by the strict reader instead of loo
   const failure = async () => { throw Object.assign(new Error("Command failed"), { code: 1, stderr: stale }); };
   await assert.rejects(dependency.readInstalledCodexPluginVersion(failure, "1.0.2"),
     /failed\. Codex reported: Error: failed to load configured marketplace snapshot\(s\): - `agent-factory-local` at \/gone\/codex/);
-  assert.equal(await dependency.installedCodexPluginVersion(failure, "1.0.2"), undefined);
 });

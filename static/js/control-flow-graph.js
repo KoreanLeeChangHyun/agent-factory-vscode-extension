@@ -4,6 +4,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   const { t, vscode } = host;
   const root = document.createElement("section"); root.className = "conductor-flow";
   const toolbar = document.createElement("div"); toolbar.className = "flow-toolbar";
+  const grouping = "conductor";
   let openFilter;
   // Compact filter buttons open the same multi-selection groups without adding header rows.
   function field(key, element, quiet = false) {
@@ -71,10 +72,10 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   const status = filterButtons("conductorFlow.filter.status", ["all", "running", "waiting", "failed", "completed", "cancelled", "unknown"], "all");
   const period = filterButtons("conductorFlow.filter.period", ["all", "today", "week", "custom"], "all");
   const questionLimit = document.createElement("input"); questionLimit.type = "number"; questionLimit.min = "1"; questionLimit.step = "1";
-  questionLimit.value = "5"; questionLimit.dataset.flowFocus = "session-question-limit";
+  let perSession = Number.isSafeInteger(host.perSession) && host.perSession > 0 ? host.perSession : 5;
+  questionLimit.value = String(perSession); questionLimit.dataset.flowFocus = "session-question-limit";
   const limitField = field("conductorFlow.filter.perSession", questionLimit); limitField.className = "flow-question-limit";
   toolbar.append(limitField);
-  let perSession = 5;
   const dates = document.createElement("span"); dates.className = "flow-dates"; dates.hidden = true;
   const from = document.createElement("input"), to = document.createElement("input"); from.type = to.type = "date";
   dates.append(field("conductorFlow.filter.from", from), field("conductorFlow.filter.to", to)); period.menu.append(dates);
@@ -130,14 +131,25 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     element.textContent = text; element.dataset.flowFocus = "graph-action:" + text; element.addEventListener("click", action); return element;
   }
   const displayStatus = globalThis.AgentFactoryConductorFlowStatus;
-  const statusText = item => t("conductorFlow.status." + displayStatus(item));
-  const symbolOf = item => ({ running: "◌", completed: "✓", failed: "!", waiting: "◔" })[displayStatus(item)] || "·";
-  // A session's short name: the conductor ID's first block and its lane (main-0d8a7afb, main-0d8a7afb-c2).
-  const sessionLabel = id => String(id || "").replace(/^(.*?-[0-9a-f]{8})(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=$|-)/, "$1");
-  const sessionIdentity = item => item.kind === "conductor" ? item.agentId || item.identity : "";
-  const sessionTitle = item => [t("conductorFlow.conductorName"), sessionIdentity(item)].filter(Boolean).join(" · ");
+  function stateOf(item) {
+    const stage = item.tracked?.stage || item.recordedStatus || item.status;
+    if (stage === "needs-human-decision" || item.tracked?.next === "user" && ["interviewing", "planning"].includes(stage)) {
+      return { label: t("conductorFlow.phase.input"), tone: "input", symbol: "?" };
+    }
+    if (stage === "result-check") return { label: t("conductorFlow.phase.delivered"), tone: "completed", symbol: "✓" };
+    if (stage === "not-started") return { label: t("conductorFlow.phase.queued"), tone: "waiting", symbol: "◔" };
+    if (stage === "waiting-internal" && item.tracked?.next === "conductor") return { label: t("conductorFlow.phase.report"), tone: "waiting", symbol: "◔" };
+    if (["waiting-internal", "waiting-worker"].includes(stage)) return { label: t("conductorFlow.phase.performers"), tone: "running", symbol: "◌" };
+    const tone = displayStatus(item);
+    return { label: t("conductorFlow.status." + tone), tone, symbol: ({ running: "◌", completed: "✓", failed: "!", waiting: "◔" })[tone] || "·" };
+  }
+  const statusText = item => stateOf(item).label;
+  const symbolOf = item => stateOf(item).symbol;
+  const sessionIdentity = item => item.kind === "conductor" ? item.agentId || item.identity : item.title || item.identity || item.id;
+  const sessionTitle = item => item.kind === "domain" ? [sessionIdentity(item), t("work.domainCount", item.workCount || 0)].join(" · ") : [t("conductorFlow.conductorName"), sessionIdentity(item)].filter(Boolean).join(" · ");
   // Folded session headers, by header identity (display state only).
   const collapsed = new Set(Array.isArray(host.saved) ? host.saved.filter(id => typeof id === "string") : []);
+  const expandedDomains = new Set();
   function foldControl(item, box) {
     const label = t(item.folded ? "conductorFlow.unfold" : "conductorFlow.fold", sessionTitle(item.session));
     const control = svgNode("g", { transform: `translate(${box.x} ${box.y})`, class: "flow-node flow-fold", role: "button", tabindex: 0,
@@ -146,7 +158,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     control.append(svgNode("title", {}, label), svgNode("rect", { width: box.width, height: box.height, rx: 4 }),
       svgNode("text", { x: box.width / 2, y: box.height / 2 + 4, "text-anchor": "middle", class: "flow-fold-mark" }, item.folded ? "▸" : "▾"));
     const toggle = () => {
-      if (item.folded) collapsed.delete(item.target); else collapsed.add(item.target);
+      if (item.folded) { collapsed.delete(item.target); expandedDomains.add(item.target); } else { collapsed.add(item.target); expandedDomains.delete(item.target); }
       host.persist?.([...collapsed]); paint();
     };
     control.addEventListener("click", toggle);
@@ -180,9 +192,10 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       answer.classList.add("flow-primary"); controls.push(answer);
     }
     if (tracked.stage === "result-check" || (["interviewing", "planning"].includes(tracked.stage) && tracked.next === "user")) {
-      controls.push(button(t(tracked.stage === "result-check" ? "requests.action.acknowledge" : "requests.action.close"), event => {
+      const confirm = button(t(tracked.stage === "result-check" ? "requests.action.acknowledge" : "requests.action.close"), event => {
         event.currentTarget.disabled = true; vscode.postMessage({ type: "requests.acknowledge", chatId: tracked.chatId, messageId: tracked.messageId });
-      }));
+      });
+      confirm.dataset.requestAction = "acknowledge"; controls.push(confirm);
     }
     controls.push(button(t("requests.action.chat"), () => vscode.postMessage({ type: "requests.reveal", chatId: tracked.chatId, messageId: tracked.messageId,
       runIds: tracked.runs.filter(run => ["conductor", "report"].includes(run.kind)).map(run => run.runId) })));
@@ -226,7 +239,14 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     }
     return result;
   }
-  function filters() { return { status: status.values, period: period.values, from: from.value, to: to.value, search: search.value, perSession }; }
+  let showHidden = false;
+  const reviewed = document.createElement("input"); reviewed.type = "checkbox";
+  if (host.openDetail) {
+    const label = document.createElement("label"); label.className = "work-reviewed";
+    label.append(reviewed, document.createTextNode(t("work.showReviewed"))); toolbar.append(label);
+    reviewed.addEventListener("change", () => paint());
+  }
+  function filters() { return { status: status.values, period: period.values, from: from.value, to: to.value, search: search.value, perSession, showHidden, grouping, attentionOnly: Boolean(host.openDetail) && !reviewed.checked }; }
   // The list state a path was entered from: back restores it instead of resetting it.
   function snapshot(focusId) {
     return { focusId, scroll: { left: viewport.scrollLeft, top: viewport.scrollTop },
@@ -256,7 +276,29 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     request = flow.id; selected = undefined; detailOpen = false; paint(); showDetail(); viewport.scrollLeft = viewport.scrollTop = 0;
     viewport.querySelector("[data-node-id]")?.focus({ preventScroll: true });
   }
+  const workList = host.openDetail && globalThis.AgentFactoryWorkList({ t, stateOf, requestActions, vscode, teamRooms: host.teamRooms, registry: host.registry,
+    pendingLimit: host.pendingLimit, persistPendingLimit: host.persistPendingLimit,
+    openDetail(item, tab) { selected = item.id; host.openDetail(item, tab); },
+    isFolded(id, empty) { return collapsed.has(id) || grouping === "domain" && empty && !expandedDomains.has(id); },
+    toggleGroup(id, folded) { if (folded) { collapsed.delete(id); expandedDomains.add(id); } else { collapsed.add(id); expandedDomains.delete(id); } host.persist?.([...collapsed]); paint(); },
+    showMore() { perSession += 10; questionLimit.value = String(perSession); paint(); }
+  });
+  if (workList) root.append(workList.pending, workList.footer);
   function paint() {
+    if (workList) {
+      overviewWidth = viewport.clientWidth;
+      const view = globalThis.AgentFactoryConductorFlowView(model, filters());
+      if (workList.element.parentElement !== viewport) viewport.replaceChildren(workList.element);
+      workList.render(view, { grouping, perSession, selected });
+      observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("conductorFlow.invalidPeriod") : "");
+      return;
+    }
+    // Refreshing observations must not restart the same run's dot or row activity.
+    const motion = new Map();
+    for (const row of viewport.querySelectorAll("[data-motion-key]")) {
+      motion.set(row.dataset.motionKey, new Map(row.getAnimations({ subtree: true }).map(animation =>
+        [animation.animationName, { time: animation.currentTime, at: document.timeline.currentTime, running: animation.playState === "running" }])));
+    }
     const scroll = { left: viewport.scrollLeft, top: viewport.scrollTop };
     const focused = viewport.querySelector("[data-node-id]:focus")?.dataset.nodeId, focusedFold = viewport.querySelector("[data-fold-id]:focus")?.dataset.foldId;
     overviewWidth = viewport.clientWidth;
@@ -265,66 +307,74 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     // A path whose request vanished returns to the list the same way as the back button.
     if (request && !flow) { const vanished = leavePath(); queueMicrotask(() => { if (!request) restoreOrigin(vanished); }); }
     pathbar.hidden = !request; paintRequests(flow);
-    const located = new Map(), displayed = [], overviewEdges = [];
+    const located = new Map(), displayed = [], overviewEdges = [], overviewRows = [];
+    let overviewColumns;
     // The overview lists every request, so its cards are compact; path views keep roomy cards.
     const compact = !flow;
-    // The overview lists requests at the performer list's density (Human request 77af0600): a request is one line,
-    // or two when the screen is narrow; a conductor card is two lines. Path views keep a kind line and two title lines.
+    // A request and its first performer share one line; additional performers follow beneath that request.
+    // Narrow screens stack the two cells, preserving readable titles and complete, scrollable identities.
     const overviewWide = Math.max(320, viewport.clientWidth) >= 700;
-    const width = 218, height = 76, rowGap = compact ? 4 : 24, margin = compact ? 12 : 24, gap = compact ? 40 : 72;
-    // Session headers and questions are one line (two when narrow); a question's task rows are one short line.
-    const cardHeight = item => item.kind === "assignment" ? (overviewWide ? 22 : 38) : (overviewWide ? 26 : 42) + (item.activity && !item.sessionHeader ? 18 : 0);
+    const width = 218, height = 76, rowGap = compact ? 2 : 24, margin = compact ? 8 : 24, gap = compact ? 40 : 72;
     const place = (item, x, y, nodeWidth = width, summary) => {
-      const cardTall = compact ? cardHeight(item) : height;
+      const cardTall = compact ? 22 : height;
       displayed.push(item); located.set(item.id, { x, y, width: nodeWidth, height: cardTall, summary });
       return cardTall;
     };
     if (!flow) {
-      // The Human's questions grouped by the conductor session that took them (Human request f702d635), each question
-      // followed by the tasks that session delegated and the performers that ran them, from recorded runs only.
-      graphWidth = Math.max(320, viewport.clientWidth); let top = margin;
+      // Keep recorded ownership and every execution attempt, without repeating the task title in another overview row.
+      graphWidth = Math.max(320, viewport.clientWidth); let top = margin + (overviewWide ? 18 : 0);
       // Each session header has its own fold control at its left; folding hides only that session's question and task
       // rows. The choice is kept by session for data updates and filter changes; counts are computed regardless.
-      const toggleWidth = 20, headerX = margin + toggleWidth + 4, questionX = headerX + 16, assignX = headerX + 32;
+      const toggleWidth = 20, headerX = margin + toggleWidth + 4, questionX = headerX + 16;
+      const available = graphWidth - questionX - margin;
+      const performerWidth = Math.min(380, available * 0.47), requestWidth = available - performerWidth - 24;
+      if (overviewWide) overviewColumns = { request: questionX + 10, performer: questionX + requestWidth + 34, state: graphWidth - margin - 10 };
       for (const group of view.groups) {
         const tasksOf = item => item.nodes.filter(node => node.kind === "task");
         const questions = group.flows.filter(item => item.root.kind === "request").length;
         const delegated = new Set(group.flows.flatMap(item => tasksOf(item).map(node => node.id))).size;
-        const header = group.owner ? { ...group.owner, sessionHeader: true, detail: t("conductorFlow.sessionCounts", questions, delegated) } : undefined;
+        const header = group.owner ? { ...group.owner, workCount: group.flows.length, sessionHeader: true, detail: t("conductorFlow.sessionCounts", questions, delegated) } : undefined;
         let row = top;
-        const folded = header ? collapsed.has(header.id) : false;
+        const folded = header ? collapsed.has(header.id) || header.kind === "domain" && !group.flows.length && !expandedDomains.has(header.id) : false;
         if (header) {
           const headerHeight = place(header, headerX, top, graphWidth - headerX - margin);
           const toggle = { id: "fold:" + header.id, kind: "session-toggle", target: header.id, folded, session: header };
           displayed.push(toggle); located.set(toggle.id, { x: margin, y: top, width: toggleWidth, height: headerHeight });
           row += headerHeight + rowGap;
         }
-        if (folded) { top = row + 8; continue; }
+        if (folded) { top = row + 4; continue; }
         // Limit only the overview, independently per session, after the other filters. Paths and recorded data stay complete.
-        const recent = [...group.flows].sort((a, b) => (b.updatedAt ?? -Infinity) - (a.updatedAt ?? -Infinity)).slice(0, perSession);
+        const recent = [...group.flows.filter(flow => flow.root.kind !== "domain").sort((a, b) => (b.updatedAt ?? -Infinity) - (a.updatedAt ?? -Infinity)).slice(0, perSession), ...group.flows.filter(flow => flow.root.kind === "domain")];
         // Keep the existing attention order among the selected recent requests.
         const first = status => ["not-started", "interviewing", "planning"].includes(status) ? 0 : status === "needs-human-decision" ? 1 : status === "failed" ? 2 : 3;
         for (const item of recent.sort((a, b) => first(a.root.status) - first(b.root.status))) {
           const tracked = item.root.tracked;
-          // Where the question went: delegated tasks, a direct answer, a session that has not started it, or no record.
-          // The shared ledger's next actor and reason stay first; the distribution follows.
-          const taskCount = tasksOf(item).length, runCount = item.nodes.filter(node => ["performer", "verification"].includes(node.kind)).length;
-          const summary = { ...item.root, status: item.status, detail: (tracked
+          // Full reasons stay in the tooltip and selected path; the overview names the request and the performer.
+          const workers = item.nodes.filter(node => ["performer", "verification"].includes(node.kind)).sort((a, b) => (a.order ?? -1) - (b.order ?? -1));
+          const taskCount = tasksOf(item).length, runCount = workers.length;
+          const summary = { ...item.root, ...(item.root.relationship === "unconfirmed" ? { title: t("work.unlinked") } : {}), status: item.status, detail: (tracked
             ? [t("requests.next." + tracked.next), t("requests.reason." + tracked.reason), taskCount || runCount ? t("conductorFlow.pathCount", taskCount, runCount) : distribution(item)]
             : [distribution(item)]).join(" · ") };
           // A rare multi-owner request is drawn once under each recorded owner, with unique DOM identities.
-          const placed = { ...summary, id: item.root.id + (item.owners.length > 1 ? "@" + (group.owner?.id || "") : ""), sourceId: item.root.id };
-          row += place(placed, questionX, row, graphWidth - questionX - margin, item) + rowGap;
+          const origin = grouping === "domain" ? item.owners.map(owner => owner.agentId || owner.identity).filter(Boolean).join(", ") : "";
+          const placed = { ...summary, ...(origin ? { origin, detail: [summary.detail, t("work.requestedBy", origin)].filter(Boolean).join(" · ") } : {}), id: item.root.id + (grouping === "domain" || item.owners.length > 1 ? "@" + (group.owner?.id || "") : ""), sourceId: item.root.id, hasPerformers: workers.length > 0,
+            recordedStatus: item.root.status, titleWidth: overviewWide ? requestWidth : available,
+            performerPlaceholder: overviewWide && !workers.length ? requestWidth + 34 : undefined };
+          const paired = overviewWide && workers.length > 0;
+          const firstRow = row;
+          row += place(placed, questionX, row, paired ? requestWidth : available, item) + rowGap;
           if (header) overviewEdges.push({ from: header.id, to: placed.id });
-          for (const task of tasksOf(item)) {
-            const workers = item.edges.filter(edge => edge.from === task.id).map(edge => item.nodes.find(node => node.id === edge.to))
-              .filter(node => node && ["performer", "verification"].includes(node.kind));
-            const assignment = { id: "assignment:" + placed.id + ":" + task.id, kind: "assignment", status: task.status, title: task.title, workers, identity: task.identity };
-            row += place(assignment, assignX, row, graphWidth - assignX - margin, item) + rowGap;
-            overviewEdges.push({ from: placed.id, to: assignment.id });
+          for (const [index, worker] of workers.entries()) {
+            const link = { ...worker, id: "performer-link:" + placed.id + ":" + worker.id, sourceId: worker.id, performerLink: true, parentRequestId: item.root.id };
+            const x = paired ? questionX + requestWidth + 24 : questionX + 16;
+            const y = paired ? firstRow + index * (22 + rowGap) : row;
+            const tall = place(link, x, y, graphWidth - x - margin);
+            row = Math.max(row, y + tall + rowGap);
+            overviewEdges.push({ from: placed.id, to: link.id, performer: true });
           }
+          overviewRows.push({ x: questionX, y: firstRow, width: available, height: row - firstRow - rowGap });
         }
-        top = row + 8;
+        top = row + 4;
       }
       graphHeight = Math.max(160, top);
     } else {
@@ -353,6 +403,14 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     const marker = svgNode("marker", { id: "conductor-flow-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" });
     marker.append(svgNode("path", { d: "M 0 0 L 10 5 L 0 10 z" }));
     const defs = svgNode("defs"); defs.append(marker); svg.append(defs);
+    if (overviewColumns) {
+      const columns = svgNode("g", { class: "flow-column-headings", "aria-hidden": "true" });
+      for (const [column, key] of [["request", "conductorFlow.kind.request"], ["performer", "conductorFlow.kind.performer"], ["state", "conductorFlow.state"]]) {
+        columns.append(svgNode("text", { x: overviewColumns[column], y: margin + 10, ...(column === "state" ? { "text-anchor": "end" } : {}) }, t(key)));
+      }
+      svg.append(columns);
+    }
+    for (const row of overviewRows) svg.append(svgNode("line", { x1: row.x, x2: row.x + row.width, y1: row.y + row.height + 1, y2: row.y + row.height + 1, class: "flow-row-divider" }));
     for (const edge of flow ? flow.edges : overviewEdges) {
       const from = located.get(edge.from), to = located.get(edge.to); if (!from || !to) continue;
       const backwards = from.x >= to.x;
@@ -370,8 +428,8 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
         // Bypass only this path's intermediate nodes, using a local top gutter.
         path = `M ${x1} ${y1} H ${x1 + 20} V 14 H ${x2 - 20} V ${y2} H ${x2}`; labelY = 11;
       }
-      const group = svgNode("g", { class: "flow-edge" + (edge.label === "result" ? " flow-return" : ""), "data-status": edge.status || "", "data-edge-id": edge.id || "" });
-      group.append(svgNode("path", { d: path, ...(flow ? { "marker-end": "url(#conductor-flow-arrow)" } : {}) }));
+      const group = svgNode("g", { class: "flow-edge" + (edge.label === "result" ? " flow-return" : "") + (edge.performer ? " flow-edge-performer" : ""), "data-status": edge.status || "", "data-edge-id": edge.id || "" });
+      group.append(svgNode("path", { d: path, ...(flow || edge.performer ? { "marker-end": "url(#conductor-flow-arrow)" } : {}) }));
       if (flow) group.append(svgNode("text", { x: labelX, y: labelY, "text-anchor": "middle" }, t("conductorFlow.edge." + edge.label)));
       svg.append(group);
     }
@@ -379,80 +437,111 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       if (item.kind === "session-toggle") { svg.append(foldControl(item, located.get(item.id))); continue; }
       const { x, y, width: nodeWidth, height: nodeHeight, summary } = located.get(item.id);
       const id = item.sourceId || item.id;
-      const group = svgNode("g", { transform: `translate(${x} ${y})`, class: "flow-node" + (selected === id ? " flow-node-selected" : ""),
+      const isSelected = selected === id || Boolean(item.sourceId && selected === item.sourceId);
+      const group = svgNode("g", { transform: `translate(${x} ${y})`, class: "flow-node" + (item.sessionHeader ? " flow-session-header" : "") + (isSelected ? " flow-node-selected" : ""),
         role: "button", tabindex: 0, "data-node-id": id, "data-kind": item.kind, "data-status": displayStatus(item), "data-flow-focus": "graph:" + id,
-        "aria-label": item.sessionHeader ? sessionTitle(item) : [kindText(item), titleText(item), statusText(item), item.detail, item.activity].filter(Boolean).join(" · "), "aria-pressed": String(selected === id),
-        "aria-controls": summary ? viewport.id : detail.id, "aria-expanded": String(!summary && selected === id && detailOpen) });
+        "data-state-tone": stateOf(item).tone, ...(item.domainId ? { "data-domain-id": item.domainId } : {}),
+        ...(item.performerLink ? { "data-performer-link": "true", "data-parent-request": item.parentRequestId } : {}),
+        ...(item.hasPerformers ? { "data-has-performers": "true" } : {}),
+        "aria-label": item.sessionHeader ? sessionTitle(item) : [kindText(item), titleText(item), ...(item.performerLink ? [item.agentId || item.identity, item.runId] : []), item.kind === "domain" ? "" : statusText(item), item.detail, item.activity].filter(Boolean).join(" · "), "aria-pressed": String(isSelected),
+        "aria-controls": host.openDetail ? "work-detail" : summary ? viewport.id : detail.id, "aria-expanded": String(host.openDetail ? selected === id : !summary && selected === id && detailOpen) });
       group.append(svgNode("title", {}, item.sessionHeader ? sessionTitle(item) : [...new Set([titleText(item), item.identity, item.detail, item.activity].filter(Boolean))].join("\n")), svgNode("rect", { width: nodeWidth, height: nodeHeight, rx: 4 }));
+      if (displayStatus(item) === "running" && !item.sessionHeader) {
+        group.dataset.motionKey = JSON.stringify([id, item.agentId, item.runId, compact]);
+        const layer = svgNode("foreignObject", { width: nodeWidth, height: nodeHeight, class: "flow-node-motion", "aria-hidden": "true" });
+        const surface = document.createElement("div"); surface.className = "flow-row-motion";
+        layer.append(surface); group.append(layer);
+      }
       const stateText = stageText(item);
+      const stateLabel = statusText(item) + (item.tracked?.stalled ? " · " + t("requests.stalled") : "");
+      const running = displayStatus(item) === "running";
+      const stateWidth = running ? 13 + measure(stateLabel, "600") : measure(stateText, "600");
       const activity = item.progressKey ? t(item.progressKey) : item.waitReason ? waitText(item.waitReason) : item.detail;
       const attention = item.attention && item.status !== "needs-human-decision" ? t("conductorFlow.attention") : "";
-      // Activity text is 11px: its width is the 13px measure scaled down. Each part keeps the width the others leave.
-      const small = value => value ? measure(value) * 11 / 13 : 0;
       const text = (value, x, y, className, anchor) => group.append(svgNode("text", { x, y, class: className, ...(anchor ? { "text-anchor": anchor } : {}) }, value));
+      const state = (x, y) => {
+        group.append(svgNode("rect", { x: x - 5, y: y - 12, width: stateWidth + 10, height: 18, rx: 9, class: "flow-state-badge", "aria-hidden": "true" }));
+        if (running) group.append(svgNode("circle", { cx: x + 3.5, cy: y - 4, r: 3.5, class: "flow-node-state-dot", "aria-hidden": "true" }));
+        text(running ? stateLabel : stateText, running ? x + 13 : x, y, "flow-node-state");
+      };
       const trailing = (value, y, room) => { if (value && room > 30) text(lines(value, room * 13 / 11, 1)[0], nodeWidth - 10, y, "flow-node-activity", "end"); };
-      if (item.kind === "assignment") {
-        // Task | performers that ran it, each with its state (retries included).
-        const performers = item.workers.length ? item.workers.map(worker => sessionLabel(worker.agentId || worker.identity) + " " + stageText(worker)).join(" · ") : t("conductorFlow.assignment.none");
-        const taskText = "↳ " + item.title;
-        if (nodeHeight <= 22) {
-          const taskWidth = Math.min(measure(taskText, "600"), nodeWidth * 0.45);
-          text(lines(taskText, taskWidth + 1, 1, "600")[0], 10, 15, "flow-node-title");
-          trailing(performers, 15, nodeWidth - taskWidth - 36);
-        } else {
-          // Narrow: the task above, its performers below, so every performer and state stays readable.
-          text(lines(taskText, nodeWidth - 20, 1, "600")[0], 10, 15, "flow-node-title");
-          text(lines(performers, (nodeWidth - 20) * 13 / 11, 1)[0], 10, 31, "flow-node-activity");
-        }
+      if (item.performerLink) {
+        const label = kindText(item), offset = 10 + measure(label, "600") + 10;
+        text(label, 10, 15, "flow-node-title");
+        const area = svgNode("foreignObject", { x: offset, y: 1, width: Math.max(1, nodeWidth - offset - stateWidth - 24), height: 20 });
+        const identity = document.createElement("div"); identity.className = "flow-session-id";
+        identity.textContent = item.agentId || item.identity; identity.title = [identity.textContent, item.runId].filter(Boolean).join(" · "); identity.tabIndex = 0;
+        identity.addEventListener("click", event => { if (!host.openDetail || !window.getSelection()?.isCollapsed) event.stopPropagation(); });
+        identity.addEventListener("keydown", event => { if (!host.openDetail) event.stopPropagation(); });
+        area.append(identity); group.append(area);
+        state(nodeWidth - stateWidth - 10, 15);
       } else if (item.sessionHeader) {
+        group.append(svgNode("line", { x1: 2, x2: 2, y1: 4, y2: nodeHeight - 4, class: "flow-session-accent", "aria-hidden": "true" }));
         // Preserve the complete recorded ID; only its own area scrolls on narrow screens.
-        text(t("conductorFlow.conductorName"), 10, 17, "flow-node-title");
+        const kindLabel = t(item.kind === "domain" ? "conductorFlow.kind.domain" : "conductorFlow.conductorName");
+        text(kindLabel, 10, 15, "flow-node-title");
         const identity = sessionIdentity(item);
         if (identity) {
-          const offset = 10 + measure(t("conductorFlow.conductorName"), "600") + 12;
-          const area = svgNode("foreignObject", { x: offset, y: 2, width: Math.max(1, nodeWidth - offset - 10), height: nodeHeight - 4 });
-          const value = document.createElement("div"); value.className = "flow-session-id"; value.textContent = identity; value.title = identity; value.tabIndex = 0;
+          const offset = 10 + measure(kindLabel, "600") + 12;
+          const area = svgNode("foreignObject", { x: offset, y: 1, width: Math.max(1, nodeWidth - offset - 10), height: 20 });
+          const value = document.createElement("div"); value.className = "flow-session-id"; value.textContent = item.kind === "domain" ? sessionTitle(item) : identity; value.title = value.textContent; value.tabIndex = 0;
           // Selecting or scrolling an ID must not open the header's detail panel.
-          value.addEventListener("click", event => event.stopPropagation());
-          value.addEventListener("keydown", event => event.stopPropagation());
+          if (item.kind === "domain") {
+            value.removeAttribute("tabindex");
+            value.addEventListener("click", event => { if (!window.getSelection()?.isCollapsed) event.stopPropagation(); });
+          } else {
+            value.addEventListener("click", event => event.stopPropagation());
+            value.addEventListener("keydown", event => event.stopPropagation());
+          }
           area.append(value); group.append(area);
         }
-      } else if (compact && overviewWide) {
-        // One line: state | title | counts.
-        const stateWidth = measure(stateText, "600"), countWidth = Math.min(small(activity), nodeWidth * (item.tracked ? 0.45 : 0.3));
-        text(stateText, 10, 17, "flow-node-state");
-        text(lines(titleText(item), Math.max(40, nodeWidth - stateWidth - countWidth - 44), 1, "600")[0], 10 + stateWidth + 12, 17, "flow-node-title");
-        trailing(activity, 17, countWidth);
       } else if (compact) {
-        // Two lines: title (and attention) above, state and counts below. The left column itself names the conductors;
-        // the kind stays in the accessible name.
-        if (attention) text(attention, nodeWidth - 10, 17, "flow-attention", "end");
-        text(lines(titleText(item), Math.max(40, nodeWidth - 20 - (attention ? small(attention) + 8 : 0)), 1, "600")[0], 10, 17, "flow-node-title");
-        text(stateText, 10, 35, "flow-node-state");
-        trailing(activity, 35, nodeWidth - 30 - measure(stateText, "600"));
+        // One title and one state. A delegated request uses its linked performers' states instead of repeating them.
+        // A decision or failed request still needs attention even when its performer has finished.
+        const showState = item.kind !== "domain" && (!item.hasPerformers || item.tracked?.next === "user" || ["failed", "cancelled", "needs-human-decision"].includes(item.status));
+        const titleWidth = Math.min(item.titleWidth || nodeWidth, nodeWidth - (showState ? stateWidth + 12 : 0));
+        const originWidth = item.origin ? Math.min(160, Math.max(0, titleWidth - 100) * .4) : 0;
+        text(lines(titleText(item), Math.max(40, titleWidth - 20 - originWidth), 1, "600")[0], 10, 15, "flow-node-title");
+        if (originWidth) text(lines(item.origin, originWidth, 1)[0], titleWidth - 10, 15, "flow-node-activity", "end");
+        if (item.performerPlaceholder != null) text("—", item.performerPlaceholder, 15, "flow-performer-placeholder");
+        if (showState) state(nodeWidth - stateWidth - 10, 15);
       } else {
         text(kindText(item), 12, 15, "flow-node-kind");
         if (attention) text(attention, nodeWidth - 12, 15, "flow-attention", "end");
         lines(titleText(item), nodeWidth - 24, 2, "600").forEach((line, index) => text(line, 12, 33 + index * 16, "flow-node-title"));
-        text(stateText, 12, 68, "flow-node-state");
-        trailing(activity, 68, nodeWidth - 32 - measure(stateText, "600"));
-      }
-      if (compact && item.activity && !item.sessionHeader) {
-        const label = (item.activityPhase ? t("messageFlow.state." + (item.activityPhase === "started" ? "running" : item.activityPhase)) + " · " : "") + item.activity;
-        text(lines(label.replace(/\s+/g, " "), (nodeWidth - 20) * 13 / 11, 1)[0], 10, nodeHeight - 7, "flow-node-activity flow-node-current-activity");
+        state(12, 68);
+        trailing(activity, 68, nodeWidth - 32 - stateWidth);
       }
       const choose = () => {
+        if (host.openDetail) { selected = item.sourceId || id; paint(); host.openDetail(model.nodes.find(node => node.id === item.sourceId) || item); return; }
         if (summary) { openPath(summary); return; }
         if (selected === id && detailOpen) { closeDetail(); return; }
         selected = id; detailOpen = true; detailBody.scrollTop = 0; paint(); showDetail(); detail.focus({ preventScroll: true });
       };
       group.addEventListener("click", choose);
-      group.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(); } });
+      group.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(); }
+        else if (host.openDetail && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+          const cards = [...svg.querySelectorAll("[data-node-id]")], index = cards.indexOf(group);
+          const next = event.key === "Home" ? 0 : event.key === "End" ? cards.length - 1 : Math.max(0, Math.min(cards.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)));
+          event.preventDefault(); cards[next]?.focus({ preventScroll: true }); cards[next]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      });
       svg.append(group);
     }
     if (!displayed.length) svg.append(svgNode("text", { x: margin, y: margin + 18 }, t("conductorFlow.noMatches")));
     observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("conductorFlow.invalidPeriod") : "");
     viewport.replaceChildren(svg); viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top;
+    for (const row of svg.querySelectorAll("[data-motion-key]")) {
+      const previous = motion.get(row.dataset.motionKey);
+      if (!previous) continue;
+      for (const animation of row.getAnimations({ subtree: true })) {
+        const saved = previous.get(animation.animationName);
+        if (saved && typeof saved.time === "number") {
+          animation.currentTime = saved.time + (saved.running ? document.timeline.currentTime - saved.at : 0);
+        }
+      }
+    }
     if (focused) [...svg.querySelectorAll("[data-node-id]")].find(element => element.dataset.nodeId === focused)?.focus({ preventScroll: true });
     if (focusedFold) [...svg.querySelectorAll("[data-fold-id]")].find(element => element.dataset.foldId === focusedFold)?.focus({ preventScroll: true });
   }
@@ -483,7 +572,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       field(t("conductorFlow.original"), item.tracked.text);
       field(t("conductorFlow.correction"), item.tracked.corrections.at(-1)?.text);
     }
-    if (!["output", "task"].includes(item.kind)) field(t("conductorFlow.activity"), item.progressKey ? t(item.progressKey) : item.detail);
+    if (!["output", "task"].includes(item.kind)) field(t("conductorFlow.activity"), [...new Set([item.progressKey ? t(item.progressKey) : item.detail, item.activity].filter(Boolean))].join("\n"));
     field(t("conductorFlow.wait"), item.waitReason ? waitText(item.waitReason) : item.status === "waiting-worker" ? t("conductorFlow.status.waiting-worker") : "");
     field(t("conductorFlow.identity"), item.identity, true);
     if (item.agentId && item.agentId !== item.identity) field(t("messageFlow.agent"), item.agentId, true);
@@ -522,10 +611,11 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   search.addEventListener("input", filterChanged);
   questionLimit.addEventListener("input", () => {
     if (!questionLimit.validity.valid || !Number.isSafeInteger(questionLimit.valueAsNumber) || questionLimit.valueAsNumber < 1) return;
-    perSession = questionLimit.valueAsNumber; filterChanged();
+    perSession = questionLimit.valueAsNumber; host.persistPerSession?.(perSession); filterChanged();
   });
   questionLimit.addEventListener("blur", () => { questionLimit.value = String(perSession); });
   return {
+    setShowHidden(value) { showHidden = Boolean(value); paint(); },
     /** The filters; the control center shows them in its header tool area. */
     toolbar,
     restoreCollapsed(ids) {
@@ -537,14 +627,17 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     select(selection) {
       const item = model.nodes.find(item => item.chatId === selection.chatId && (!selection.messageId || item.messageId === selection.messageId) && ["request", "report"].includes(item.kind));
       if (!item) return false;
+      if (host.openDetail) { selected = item.id; paint(); host.openDetail(item); return true; }
       status.setValues(["all"]); period.setValues(["all"]); search.value = ""; dates.hidden = true;
       origin = { focusId: item.id, scroll: { left: 0, top: 0 }, filters: filters() };
       request = item.id; selected = item.id; detailOpen = true; paint(); showDetail();
       viewport.scrollLeft = viewport.scrollTop = 0; detail.focus({ preventScroll: true }); return true;
     },
+    pendingResult(message) { workList?.pendingResult(message); },
+    labelResult(message) { workList?.labelResult(message); },
     render(next, error) {
       model = next; sourceError = error || "";
-      root.hidden = !model.nodes.length && !sourceError;
+      root.hidden = !model.nodes.length && !sourceError && !workList;
       paint(); showDetail(); return root;
     }
   };

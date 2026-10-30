@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; connect-src {{cspSource}}; img-src {{cspSource}} data: blob:; font-src {{cspSource}}; style-src {{cspSource}}; script-src 'nonce-{{nonce}}' 'wasm-unsafe-eval';"
+      content="default-src 'none'; frame-src 'self'; connect-src {{cspSource}}; img-src {{cspSource}} data: blob:; font-src {{cspSource}}; style-src {{cspSource}}; script-src 'nonce-{{nonce}}' 'wasm-unsafe-eval';"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="{{styleUri}}" />
@@ -14,10 +14,13 @@
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-logs.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-dashboard.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-docs.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-chat.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-tools.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-flow.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-home.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/controls.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/panels.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/status.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/settings.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/maestro.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline.css" />
@@ -31,14 +34,6 @@
     <main id="maestro-center" class="maestro-center" aria-label="Control center" data-i18n-aria-label="maestro.center">
       <header class="maestro-header">
         <div id="control-tools" class="control-tools" role="toolbar" aria-label="Screen tools" data-i18n-aria-label="controlTools.label">
-          <button id="domain-center-back" class="maestro-button" type="button" hidden>Back to domains</button>
-          <div id="domain-tools" class="domain-tools">
-            <div class="maestro-search domain-tools-search" role="search"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.5 10.5L14 14" /></svg><input id="domain-search" type="search" aria-label="Search performers" placeholder="Search performers" data-i18n-aria-label="domainTools.search" data-i18n-placeholder="domainTools.search" /></div>
-            <div id="domain-status" class="maestro-scope-switch domain-tools-status" role="group" aria-label="Status" data-i18n-aria-label="domainTools.status">
-              <button type="button" data-status="all" aria-pressed="true" data-i18n="domainTools.all">All</button><button type="button" data-status="running" aria-pressed="false" data-i18n="domainTools.running">Running</button><button type="button" data-status="attention" aria-pressed="false" data-i18n="domainTools.attention">Needs attention</button><button type="button" data-status="waiting" aria-pressed="false" data-i18n="domainTools.waiting">Waiting</button><button type="button" data-status="done" aria-pressed="false" data-i18n="domainTools.done">Done</button>
-            </div>
-            <button id="domain-hidden" class="maestro-icon-button" type="button" aria-label="Hidden performers" title="Hidden performers" aria-pressed="false" aria-controls="domain-center" hidden></button>
-          </div>
           <button id="maestro-refresh" class="maestro-icon-button" type="button" aria-label="Refresh" title="Refresh" data-i18n-aria-label="maestro.refresh" data-i18n-title="maestro.refresh"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" /></svg></button>
         </div>
         <div id="maestro-scope-switch" class="maestro-scope-switch" role="group" aria-label="Workers shown" data-i18n-aria-label="maestro.scopeLabel" hidden>
@@ -59,44 +54,7 @@
         </div>
         <button id="maestro-domain-add" class="maestro-button maestro-add" type="button" hidden><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10" /></svg><span data-i18n="maestro.domainAdd">New domain</span></button>
       </header>
-      <section id="control-launcher" class="control-home" aria-labelledby="control-home-title" hidden>
-        <div class="control-home-content">
-          <header class="control-home-header">
-            <div><h1 id="control-home-title" data-i18n="control.home">Control Center</h1><p id="control-home-project" class="control-home-project"></p></div>
-            <div class="control-home-tools">
-              <button class="maestro-icon-button" type="button" data-home-settings="providers" aria-label="Accounts and connections" title="Accounts and connections" data-i18n-aria-label="control.home.connections" data-i18n-title="control.home.connections"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 5-2-2-2 2 3 3m5 3 2 2 2-2-3-3M5 11l6-6M4 9l3 3M9 4l3 3"/></svg></button>
-              <button class="maestro-icon-button" type="button" data-home-settings="general" aria-label="Settings" title="Settings" data-i18n-aria-label="control.home.settings" data-i18n-title="control.home.settings"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12M5 2v4M11 6v4M6 10v4"/></svg></button>
-            <button id="control-home-refresh" class="maestro-icon-button" type="button" aria-label="Refresh" title="Refresh" data-i18n-aria-label="maestro.refresh" data-i18n-title="maestro.refresh"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" /></svg></button>
-            </div>
-          </header>
-          <nav class="control-home-shortcuts" aria-label="Open a screen" data-i18n-aria-label="control.home.shortcuts">
-            <section class="control-home-group" aria-labelledby="control-home-work">
-              <h2 id="control-home-work" data-i18n="control.home.work">Work</h2>
-              <button id="control-flow-view" class="maestro-button control-home-link" type="button" data-control-open="flow"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M4 21v-5a5.5 5.5 0 0 1 9-4.2M13 11.8 20 4M2.5 21h12"/></g></svg><span data-i18n="messageFlow.tab">Conductor</span></button>
-              <button id="domain-center-view" class="maestro-button control-home-link" type="button" data-control-open="performers"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.25"/><path d="M1.75 13.5c.4-2.4 2.1-3.75 4.25-3.75s3.85 1.35 4.25 3.75"/><circle cx="11.25" cy="5.5" r="1.75"/><path d="M11.5 9.25c1.55.2 2.6 1.4 2.9 3.25"/></g></svg><span data-i18n="domainCenter.tab">Performers</span></button>
-            </section>
-            <section class="control-home-group" aria-labelledby="control-home-overview">
-              <h2 id="control-home-overview" data-i18n="control.home.overview">Overview</h2>
-              <button id="control-dashboard-view" class="maestro-button control-home-link" type="button" data-control-open="dashboard"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 11.5a5.75 5.75 0 1 1 11.5 0"/><path d="M8 11.5l2.75-3.75"/><circle cx="8" cy="11.5" r=".75"/><path d="M2.25 13.75h11.5"/></g></svg><span data-i18n="dashboard.tab">Dashboard</span></button>
-              <button id="control-logs-view" class="maestro-button control-home-link" type="button" data-control-open="logs"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2.75h12v10.5H2z"/><path d="M4.5 6l2 1.75-2 1.75M8 10.25h3.5"/></g></svg><span data-i18n="logs.tab">Logs</span></button>
-            </section>
-            <section class="control-home-group" aria-labelledby="control-home-resources">
-              <h2 id="control-home-resources" data-i18n="control.home.resources">Resources</h2>
-              <button id="control-docs-view" class="maestro-button control-home-link" type="button" data-control-open="docs"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.75h6l3 3v9.5h-9z"/><path d="M9.5 1.75v3h3M5.75 8h4.5M5.75 10.75h3"/></g></svg><span data-i18n="docs.tab">Documents</span></button>
-              <button id="control-notes-view" class="maestro-button control-home-link" type="button" data-control-open="notes"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M4 1.5h6l3 3v10H4zM10 1.5v3h3M6 7h5M6 9.5h5M6 12h3"/></svg><span data-i18n="notes.title">Notes</span></button>
-            </section>
-          </nav>
-          <p id="control-home-status" class="control-home-status" role="status" aria-live="polite"></p>
-          <section id="control-home-summary" class="control-home-summary" aria-labelledby="control-home-summary-title">
-            <h2 id="control-home-summary-title" data-i18n="control.home.summary">Current overview</h2>
-            <div class="control-home-summary-values">
-              <button type="button" class="control-home-metric" data-home-summary="running" data-control-open="flow"><span data-i18n="control.home.running">Running</span><strong>—</strong></button>
-              <button type="button" class="control-home-metric" data-home-summary="waiting" data-control-open="flow"><span data-i18n="control.home.waiting">Awaiting response</span><strong>—</strong></button>
-              <button type="button" class="control-home-metric" data-home-summary="failed" data-control-open="logs"><span data-i18n="control.home.failed">Errors</span><strong>—</strong></button>
-            </div>
-          </section>
-        </div>
-      </section>
+      {{homeContent}}
         <section id="notes-panel" class="notes-panel" aria-label="Notes" data-i18n-aria-label="notes.title" hidden>
           <header class="notes-header">
             <strong data-i18n="notes.title">Notes</strong>
@@ -105,28 +63,44 @@
               <button id="notes-tab-workspace" type="button" role="tab" aria-selected="false" aria-controls="notes-content" tabindex="-1" data-notes-scope="workspace" data-i18n="notes.workspace">Workspace</button>
             </div>
             <input id="notes-search" type="search" aria-label="Search folders and note titles" data-i18n-aria-label="notes.search" title="Search folders and note titles" data-i18n-title="notes.search" placeholder="Search…" data-i18n-placeholder="notes.search.placeholder" aria-controls="notes-list" />
-            <button id="notes-folder-add" type="button" data-i18n="notes.folder.add">New folder</button>
-            <div class="notes-header-actions"><button id="notes-explorer-toggle" type="button" aria-controls="notes-list-view" aria-expanded="true" data-i18n="notes.explorer">Explorer</button><button id="notes-new" type="button" data-i18n="notes.new">New note</button></div>
           </header>
           <div id="notes-content" role="tabpanel" aria-labelledby="notes-tab-global">
-          <nav id="notes-list-view" aria-label="Note explorer" data-i18n-aria-label="notes.explorer"><div id="notes-list"></div></nav>
+          <div class="notes-explorer">
+            <div class="notes-explorer-tools" role="group" aria-label="Note explorer" data-i18n-aria-label="notes.explorer">
+              <button id="notes-explorer-toggle" class="notes-icon-button" type="button" aria-controls="notes-list-view" aria-expanded="true" aria-label="Explorer" title="Explorer" data-i18n-aria-label="notes.explorer" data-i18n-title="notes.explorer"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M6 3v10"/></svg></button>
+              <button id="notes-new" class="notes-icon-button" type="button" aria-label="New note" title="New note" data-i18n-aria-label="notes.new" data-i18n-title="notes.new"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2H3v12h10V6L9 2v4h4M5 10h6M8 7v6"/></svg></button>
+              <button id="notes-folder-add" class="notes-icon-button" type="button" aria-label="New folder" title="New folder" data-i18n-aria-label="notes.folder.add" data-i18n-title="notes.folder.add"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13V3h5l2 2h5v8H2zM5 9h6M8 6v6"/></svg></button>
+            </div>
+            <nav id="notes-list-view" aria-label="Note explorer" data-i18n-aria-label="notes.explorer"><div id="notes-list"></div></nav>
+          </div>
           <div id="notes-explorer-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="notes-list-view" aria-label="Resize explorer" data-i18n-aria-label="notes.explorer.resize" aria-valuemin="120" aria-valuemax="480" aria-valuenow="230"></div>
           <div id="notes-placeholder" data-i18n="notes.select">Select a note</div>
           <div id="notes-editor" hidden>
-            <button id="notes-back" type="button" data-i18n="notes.close.note">Close note</button>
+            <div class="notes-editor-tools" role="group" aria-label="Note actions" data-i18n-aria-label="notes.actions">
+              <button id="notes-share" type="button" aria-pressed="false">Share with AI</button>
+              <button id="notes-attach" class="notes-icon-button" type="button" aria-label="Attach files" title="Attach files" data-i18n-aria-label="notes.attach" data-i18n-title="notes.attach"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 8 4-4a2 2 0 0 1 3 3l-6 6a3 3 0 0 1-4-4l6-6M5 10l5-5"/></svg></button>
+              <button id="notes-insert" type="button" aria-label="Insert into input" title="Insert into input" data-i18n-aria-label="notes.insert" data-i18n-title="notes.insert"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M5 7l3 3 3-3M2 10v4h12v-4"/></svg><span data-i18n="notes.insert">Insert into input</span></button>
+              <button id="notes-more" class="notes-icon-button" type="button" popovertarget="notes-more-menu" aria-expanded="false" aria-controls="notes-more-menu" aria-label="More note actions" title="More note actions" data-i18n-aria-label="notes.more" data-i18n-title="notes.more"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h.5M7.75 8h.5M12.5 8h.5"/></svg></button>
+              <div id="notes-more-menu" class="af-menu" popover>
+                <button id="notes-copy" type="button" data-i18n="notes.copy">Copy text</button>
+                <button id="notes-save-copy" type="button" hidden data-i18n="notes.save.copy">Save a copy</button>
+              </div>
+              <button id="notes-back" class="notes-icon-button" type="button" aria-label="Close note" title="Close note" data-i18n-aria-label="notes.close.note" data-i18n-title="notes.close.note"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+            </div>
             <input id="notes-title" type="text" aria-label="Title" placeholder="Title" data-i18n-aria-label="notes.note.title" data-i18n-placeholder="notes.note.title" />
             <textarea id="notes-body" aria-label="Note" placeholder="Write freely…" data-i18n-aria-label="notes.body" data-i18n-placeholder="notes.placeholder"></textarea>
             <div id="notes-attachments" role="list" aria-label="Attachments" data-i18n-aria-label="notes.attachments" hidden></div>
-            <div class="notes-actions"><button id="notes-attach" type="button" data-i18n="notes.attach">Attach files</button><button id="notes-copy" type="button" data-i18n="notes.copy">Copy text</button><button id="notes-insert" type="button" data-i18n="notes.insert">Insert into input</button><button id="notes-save-copy" type="button" hidden data-i18n="notes.save.copy">Save a copy</button></div>
           </div>
           </div>
           <p id="notes-status" role="status" aria-live="polite"></p>
         </section>
       <section id="control-dashboard" class="control-dashboard" aria-label="Dashboard" data-i18n-aria-label="dashboard.tab" hidden></section>
-      <section id="control-flow" class="control-flow" aria-label="Conductor" data-i18n-aria-label="messageFlow.tab" hidden></section>
+      <section id="control-flow" class="control-flow" aria-label="Work" data-i18n-aria-label="work.title" hidden></section>
+      <section id="control-chat" class="control-chat" aria-label="Chat" data-i18n-aria-label="agentChat.title" hidden></section>
       <section id="control-logs" class="control-logs" aria-label="Logs" data-i18n-aria-label="logs.tab" hidden></section>
       <section id="control-docs" class="control-docs" aria-label="Documents" data-i18n-aria-label="docs.tab" hidden></section>
-      <section id="domain-center" class="domain-center" aria-label="Domains" data-i18n-aria-label="domainCenter.tab" hidden></section>
+      <section id="control-tools-panel" class="control-tools" aria-label="Tools" data-i18n-aria-label="tools.title" hidden></section>
+      <section id="control-connections-panel" class="control-placeholder" aria-label="Connections" data-i18n-aria-label="connections.title" hidden><p data-i18n="connections.empty">Sign in to external services here so the conductor and performers can use them.</p><ul class="control-placeholder-list"><li><span>Google Workspace</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Microsoft 365</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Slack</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Jira</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Notion</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li></ul></section>
       <section id="conductor-queue-workers" class="conductor-queue-board conductor-queue-workers" aria-label="Conductor queue" data-i18n-aria-label="conductorQueue.board" hidden></section>
       <section id="performers" class="role-pools performers" aria-label="Domain performers" hidden></section>
       <section id="role-pools" class="role-pools" aria-label="Areas and roles" hidden></section>
@@ -147,9 +121,9 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor-queue.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/role-pools.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/performers.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/domain-center.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-logs.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/archify-svg.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-experience.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-docs.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/attachments.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/notes.js"></script>
@@ -158,10 +132,15 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-dashboard.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/output-presenter.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-flow-model.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/team-room.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-chat.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-tools.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-list.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-flow-graph.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-flow.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/debug-capture.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-home.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-detail.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-center.js"></script>
   </body>
 </html>

@@ -55,7 +55,7 @@ async function checkLocalization(page) {
   await page.locator('#model-menu .agent-model-row[data-agent-role="main"] .model-picker-option[data-value="gpt-6-astra"]').click();
   assert.equal(await model.textContent(), 'gpt-6-astra');
   assert.match(await page.locator('#model-menu input[data-role="main"]').getAttribute('aria-label'), /지휘자 추론/);
-  await page.locator('#model-menu .agent-settings-close').click();
+  await page.keyboard.press('Escape');
   await page.locator('#prompt').fill('Default Settings 원문 {0}');
   await emit({ type: 'chat.assistant', text: 'Settings Runtime online Default', phase: 'final', runId: 'source-run' });
   await emit({ type: 'decision.pending', runId: 'source-run' });

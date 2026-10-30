@@ -16,11 +16,24 @@
   border: 1px solid var(--af-button-border); border-radius: var(--af-control-radius); cursor: pointer;
 }
 :is(.af-button, .maestro-button):hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-button-hover); }
+.af-button--neutral {
+  color: var(--af-foreground);
+  background: color-mix(in srgb, var(--af-foreground) 7%, var(--af-card-background));
+  border-color: var(--vscode-contrastBorder, color-mix(in srgb, var(--af-foreground) 18%, transparent));
+}
+.af-button--neutral:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--af-foreground) 12%, var(--af-card-background));
+}
 .af-button--primary, .maestro-button.is-primary {
   color: var(--af-primary-foreground); background: var(--af-primary-background); border-color: transparent;
 }
 :is(.af-button--primary, .maestro-button.is-primary):hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-primary-hover); }
 .af-button--danger, .maestro-button.maestro-danger { color: var(--vscode-errorForeground, #f85149); }
+/* One compact action size for toolbars and settings rows (Human request 2026-10-28, message 84fbb1ae): document
+   actions, domain management and status bar settings share it instead of feature-sized buttons. */
+:is(.af-button, .maestro-button).af-button--small, .docs-actions .maestro-button {
+  min-height: 24px; padding: 2px 10px; font: inherit; font-size: 12px; font-weight: 400; line-height: 18px; border-radius: 4px;
+}
 
 .af-tab, [role="tab"], .maestro-views button, .model-vendor-tab,
 .notes-scope-tabs button, .question-tabs button, .settings-tabs button {
@@ -35,6 +48,12 @@
   color: var(--af-tab-selected-foreground); background-color: var(--af-tab-selected-background);
   border-bottom-color: var(--af-tab-indicator); box-shadow: none;
 }
+/* Tabs show selection with the underline and surface; keyboard focus is a thin neutral inner line, not the 2px accent
+   box, so a clicked tab never looks selected twice (Human request 2026-10-28, message 8bdd03fd). */
+:is(.af-tab, [role="tab"], .maestro-views button, .model-vendor-tab, .notes-scope-tabs button, .question-tabs button, .settings-tabs button):focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--af-foreground) 55%, transparent) !important; outline-offset: -2px !important;
+}
+:is(.af-tab, [role="tab"], .maestro-views button, .model-vendor-tab, .notes-scope-tabs button, .question-tabs button, .settings-tabs button):focus:not(:focus-visible) { outline: none !important; }
 
 .af-icon-button, .utility-button, .maestro-icon-button, .agent-settings-close {
   color: var(--af-muted); background: transparent;
@@ -96,6 +115,7 @@
 .act-icon,
 .jump-to-bottom svg,
 .message-user .message-copy svg,
+.answer-copy svg,
 .message-user .message-guidance summary svg,
 .agent-settings-close-icon,
 .agent-role-icon,

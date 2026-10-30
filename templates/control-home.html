@@ -1,0 +1,39 @@
+      <section id="control-launcher" class="control-home" aria-labelledby="control-home-title" hidden>
+        <div class="control-home-content">
+          <header class="control-home-header">
+            <div><p id="control-home-title" class="control-home-eyebrow" data-i18n="control.home">Settings</p><h1 id="control-home-project" class="control-home-project"></h1></div>
+            <div class="control-home-tools">
+              <button class="maestro-icon-button" type="button" data-home-settings="providers" aria-label="Accounts and connections" title="Accounts and connections" data-i18n-aria-label="control.home.connections" data-i18n-title="control.home.connections"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 5-2-2-2 2 3 3m5 3 2 2 2-2-3-3M5 11l6-6M4 9l3 3M9 4l3 3"/></svg></button>
+              <button class="maestro-icon-button" type="button" data-home-settings="general" aria-label="Settings" title="Settings" data-i18n-aria-label="control.home.settings" data-i18n-title="control.home.settings"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12M5 2v4M11 6v4M6 10v4"/></svg></button>
+            </div>
+          </header>
+          <nav class="control-home-shortcuts" aria-label="Open a screen" data-i18n-aria-label="control.home.shortcuts">
+            <div class="control-home-primary">
+              <section class="af-card control-home-session" aria-labelledby="control-home-main-title">
+                <header class="control-home-session-header">
+                  <h2 id="control-home-main-title"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M4 21v-5a5.5 5.5 0 0 1 9-4.2M13 11.8 20 4M2.5 21h12"/></g></svg><span data-i18n="work.title">Work</span></h2>
+                  <button id="control-flow-view" class="maestro-button control-home-link control-home-session-open" type="button" data-control-open="flow" aria-label="Open Conductor" data-i18n-aria-label="work.title"><span data-i18n="control.home.openPanel">Open</span><svg class="control-home-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m6 4 4 4-4 4"/></svg></button>
+
+                </header>
+                <p class="control-home-description" data-i18n="work.description">Requests and work flow</p>
+
+              </section>
+
+            </div>
+            <section class="control-home-group" aria-labelledby="control-home-tools-title">
+              <h2 id="control-home-tools-title" data-i18n="control.home.tools">Tools and resources</h2>
+              <div class="control-home-secondary">
+                <button id="control-chat-view" class="maestro-button control-home-link control-home-secondary-link" type="button" data-control-open="chat"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.25h8.5v5.5H5.5L3 10.75V8.75H2z"/><path d="M10.5 5.75H14v5.5h-1v2l-2.5-2H7v-2.5"/></g></svg><span data-i18n="agentChat.title">Chat</span></button>
+                <button id="control-dashboard-view" class="maestro-button control-home-link control-home-secondary-link" type="button" data-control-open="dashboard"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 11.5a5.75 5.75 0 1 1 11.5 0"/><path d="M8 11.5l2.75-3.75"/><circle cx="8" cy="11.5" r=".75"/><path d="M2.25 13.75h11.5"/></g></svg><span data-i18n="dashboard.tab">Dashboard</span></button>
+                <button id="control-logs-view" class="maestro-button control-home-link control-home-secondary-link" type="button" data-control-open="logs"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2.75h12v10.5H2z"/><path d="M4.5 6l2 1.75-2 1.75M8 10.25h3.5"/></g></svg><span data-i18n="logs.tab">Logs</span></button>
+                <button id="control-docs-view" class="maestro-button control-home-link control-home-secondary-link" type="button" data-control-open="docs"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.75h6l3 3v9.5h-9z"/><path d="M9.5 1.75v3h3M5.75 8h4.5M5.75 10.75h3"/></g></svg><span data-i18n="docs.tab">Documents</span></button>
+                <button id="control-notes-view" class="maestro-button control-home-link control-home-secondary-link" type="button" data-control-open="notes"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M4 1.5h6l3 3v10H4zM10 1.5v3h3M6 7h5M6 9.5h5M6 12h3"/></svg><span data-i18n="notes.title">Notes</span></button>
+                <button id="control-tools-view" class="maestro-button control-home-link control-home-secondary-link" type="button" data-control-open="tools"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M10.25 2.25a3 3 0 0 0-3 3.9L2.6 10.8a1.3 1.3 0 0 0 1.85 1.85l4.65-4.65a3 3 0 0 0 3.9-3.9l-1.8 1.8-1.6-.25-.25-1.6z"/></svg><span data-i18n="tools.title">Tools</span></button>
+                <button id="control-connections-view" class="maestro-button control-home-link control-home-secondary-link" type="button" data-control-open="connections"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.75v3M10 1.75v3M4.25 4.75h7.5v2.5a3.75 3.75 0 0 1-7.5 0zM8 11v3.25"/></svg><span data-i18n="connections.title">Connections</span></button>
+                <button id="control-secrets-view" class="maestro-button control-home-link control-home-secondary-link" type="button" data-control-open="secrets"><svg xmlns="http://www.w3.org/2000/svg" class="control-home-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="10" height="7.25" rx="1.5"/><path d="M5.25 7V4.75a2.75 2.75 0 0 1 5.5 0V7M8 9.75v2"/></svg><span data-i18n="secretManager.title">Secure keys</span></button>
+              </div>
+            </section>
+          </nav>
+          <div id="control-home-settings"></div>
+        </div>
+      </section>

@@ -53,8 +53,8 @@ async function checkPipelineStatus(page) {
   await post(route('completed', 2));
   current = await state();
   assert.equal(await page.locator('[data-id="new-message"]').count(), 0);
-  assert.equal(current['agent-progress'].flow, 'dispatch', 'assignment keeps Router animating until the user message appears');
-  assert.equal(current['agent-progress'].hidden, false);
+  assert.equal(current['agent-progress'].flow, 'settled', 'completed assignment stops routing before provider acceptance or message rendering');
+  assert.equal(current['agent-progress'].hidden, true);
   assert.equal(current['output-progress'].hidden, false, 'Output remains visible independently');
   assert.equal(current['output-progress'].flow, 'collect', 'Output continues independently');
   await page.locator('.composer-region').screenshot({ path: path.join(artifacts, 'assigned-awaiting-message.png'), animations: 'allow' });
@@ -65,28 +65,29 @@ async function checkPipelineStatus(page) {
     await new Promise(resolve => requestAnimationFrame(resolve));
     return { beforePaint, firstFrame: document.getElementById('agent-progress').dataset.flow };
   }, started('new-message'));
-  assert.deepEqual(mounted, { beforePaint: { bubble: true, flow: 'dispatch' }, firstFrame: 'dispatch' },
-    'mounting the user message keeps Router visible for its first paint');
+  assert.deepEqual(mounted, { beforePaint: { bubble: true, flow: 'settled' }, firstFrame: 'settled' },
+    'mounting the user message cannot restart completed routing');
   await page.waitForFunction(() => document.getElementById('agent-progress').hidden);
   assert.equal((await state())['agent-progress'].flow, 'settled');
   assert.equal((await state())['output-progress'].flow, 'collect');
   await page.locator('.composer-region').screenshot({ path: path.join(artifacts, 'message-painted.png') });
   await page.locator('[data-id="new-message"].message-user').screenshot({ path: path.join(artifacts, 'accepted-user-message.png') });
-  // One painted message cannot settle another request still awaiting acceptance.
+  // One completed assignment cannot settle another request still being routed.
   await post(route('running', 1, 'concurrent-a'));
   await post(route('running', 1, 'concurrent-b'));
   await post(route('completed', 2, 'concurrent-a'));
-  await post(route('completed', 2, 'concurrent-b'));
   await post(started('concurrent-a'));
   assert.equal((await state())['agent-progress'].flow, 'dispatch');
+  await post(route('completed', 2, 'concurrent-b'));
+  assert.equal((await state())['agent-progress'].hidden, true, 'No running routes remain even before the second message renders');
   await post(started('concurrent-b'));
   assert.equal((await state())['agent-progress'].hidden, true);
-  // A skipped model call still has to wait for its assigned request to be shown.
+  // A skipped model call is never reported as active routing.
   await page.locator('#prompt').fill('First-topic distribution');
   await page.locator('#prompt').press('Enter');
   const skippedId = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send').at(-1).id);
   await post(route('skipped', 1, skippedId));
-  assert.equal((await state())['agent-progress'].flow, 'dispatch');
+  assert.equal((await state())['agent-progress'].hidden, true);
   await post(started(skippedId));
   assert.equal((await state())['agent-progress'].hidden, true);
   for (const status of ['failed', 'cancelled']) {
@@ -98,19 +99,20 @@ async function checkPipelineStatus(page) {
   await page.locator('#prompt').press('Enter');
   const rejectedId = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send').at(-1).id);
   await post(route('completed', 1, rejectedId));
-  assert.equal((await state())['agent-progress'].hidden, false);
+  assert.equal((await state())['agent-progress'].hidden, true);
   await post({ type: 'chat.rejected', id: rejectedId, retryable: true });
   assert.equal((await state())['agent-progress'].hidden, true, 'a rejected assigned request cannot leave distribution spinning');
-  // Acceptance received in a hidden tab cannot settle feedback before that tab renders the message.
+  // A hidden tab settles assignment without waiting for its message to paint.
   await post(route('running', 1, 'hidden-message'));
-  await post(route('completed', 2, 'hidden-message'));
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
+  await post(route('completed', 2, 'hidden-message'));
   await post(started('hidden-message'));
   assert.equal(await page.locator('[data-id="hidden-message"]').count(), 0);
-  assert.equal((await state())['agent-progress'].flow, 'dispatch');
+  assert.equal((await state())['agent-progress'].flow, 'settled');
+  assert.equal((await state())['agent-progress'].hidden, true);
   await page.evaluate(() => {
     delete document.hidden;
     document.dispatchEvent(new Event('visibilitychange'));

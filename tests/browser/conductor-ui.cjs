@@ -161,7 +161,7 @@ async function checkConductorUI(page) {
   await nativeCard.locator('input').fill('Compact style');
   await post({ type: 'conductor.feed', entries: [
     { id: 41, ...row('request', 'r2', { ...state.find(item => item.key === 'request:r2').payload, version: 2, ownerEpoch: 2 }, 2), kind: 'state' },
-    { id: 42, ...row('conductor', 'c2', { ...state.find(item => item.key === 'conductor:c2').payload, slot: 'A', epoch: 3, area: { domain: 'UI', subdomain: 'Chat' } }, 2), kind: 'state' },
+    { id: 42, ...row('conductor', 'c2', { ...state.find(item => item.key === 'conductor:c2').payload, slot: 'A', epoch: 3, area: { domain: 'UI' } }, 2), kind: 'state' },
     { id: 43, ...row('question', 'q-native', { ...nativeQuestion, slot: 'A', epoch: 3 }, 2), kind: 'state' }
   ] });
   assert.equal(await nativeCard.locator('input').inputValue(), 'Compact style', 'the same question draft survives handoff');
@@ -172,7 +172,7 @@ async function checkConductorUI(page) {
   assert.equal(await nativeCard.count(), 0);
   await post({ type: 'conductor.feed', entries: [{ id: 45, ...row('question', 'q-native', nativeQuestion, 2), kind: 'state' }] });
   assert.equal(await nativeCard.count(), 0, 'replay cannot reopen an answered question');
-  const catalog = { domains: [{ id: 'domain-ui', name: 'Main UI' }], subdomains: [{ id: 'sub-chat', domainId: 'domain-ui', name: 'Chat' }] };
+  const catalog = { domains: [{ id: 'domain-ui', name: 'Main UI' }] };
   const areaQuestion = { id: 'q-area', kind: 'area', state: 'pending', input_id: 'input-area', text: 'Choose the assigned area' };
   await post({ type: 'conductor.feed', entries: [
     { id: 46, ...row('input', 'input-area', { inputId: 'input-area', status: 'held', waitReason: 'area-required', catalog }), kind: 'state' },
@@ -181,12 +181,13 @@ async function checkConductorUI(page) {
   const areaCard = page.locator('.message[data-id="cq-question-q-area"]');
   await areaCard.scrollIntoViewIfNeeded();
   assert.match(await areaCard.locator('select').nth(0).innerText(), /Main UI/, 'user domain names are preserved');
-  await areaCard.locator('select').nth(0).selectOption('domain-ui'); await areaCard.locator('select').nth(1).selectOption('sub-chat');
+  assert.equal(await areaCard.locator('select').count(), 1, 'one domain selector, no child area');
+  await areaCard.locator('select').nth(0).selectOption('domain-ui');
   await areaCard.locator('button').filter({ hasText: '답변' }).click();
   const areaAnswer = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'conductor.control' && message.action === 'resolve-area').at(-1));
-  assert.equal(areaAnswer.inputId, 'input-area'); assert.deepEqual(areaAnswer.area, { domainId: 'domain-ui', subdomainId: 'sub-chat' });
+  assert.equal(areaAnswer.inputId, 'input-area'); assert.deepEqual(areaAnswer.area, { domainId: 'domain-ui' });
   await page.locator('[data-item-id="context"]').click();
-  assert.match(await page.locator('#conductor-sessions li').nth(1).innerText(), /UI \/ Chat.*교대 슬롯.*A/s);
+  assert.match(await page.locator('#conductor-sessions li').nth(1).innerText(), /UI.*교대 슬롯.*A/s);
   await page.locator('#conductor-sessions button').click();
 }
 module.exports = { checkConductorUI };

@@ -5,9 +5,27 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   const {
     state, t, fastModeButton, currentCapabilities, settingOptions, reasoningDisplayLabel, createId,
     uiLocale, normalizeAgentFastModes, persist, saveComposerSettings, updateModeControls, vscode,
-    modelMenu, createModeIcon, fastModeSetting, closeSettingMenu, executionModeName,
+    modelMenu, createModeIcon, executionModeName,
     executionModeExplanation, renderStatusBar
   } = host;
+
+  // Preset and scope controls are persistent nodes that move between menus. Keep a reference to each, so one detached
+  // by another re-render is re-attached on the next render instead of becoming null (observed: renderAgentPresets
+  // failed on a null #agent-preset-select). The first fallback is logged so the detaching path can be found.
+  const PERSISTENT_IDS = ["agent-scope-parts", "agent-scope-row", "agent-defaults-content", "agent-preset-content", "agent-preset-picker", "agent-preset-select", "agent-preset-create", "agent-preset-rename", "agent-preset-delete", "agent-preset-default", "agent-default-scope", "agent-default-fields", "agent-preset-status", "agent-preset-name", "agent-preset-rename-name"];
+  const persistentNodes = new Map();
+  let detachedLogged = false;
+  function presetNode(id) {
+    const attached = document.getElementById(id);
+    if (attached) { persistentNodes.set(id, attached); return attached; }
+    const kept = persistentNodes.get(id) || null;
+    if (kept && !detachedLogged) {
+      detachedLogged = true;
+      try { vscode.postMessage({ type: "client.log", level: "warn", event: "settings.node.detached", detail: id }); } catch {}
+    }
+    return kept;
+  }
+  for (const id of PERSISTENT_IDS) presetNode(id);
 
   function agentSettingRole(role) {
     return role === "main" ? state.role || "main" : role;
@@ -85,25 +103,21 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   }
   /**
    * The Conductor and performer (direct) mode keep separate settings, independent of every delegated profile
-   * (Human requests 2026-10-19, messages d161092a and 82b9a0a9). The chat keeps one provider, so the direct settings
-   * apply only on the provider the chat already uses (or its Conductor model's); otherwise the Conductor's apply
-   * and the mode button says so.
+   * (Human requests 2026-10-19, messages d161092a and 82b9a0a9). Direct settings can select any offered provider;
+   * the host continues the conversation on that provider when the existing session uses another one.
    */
-  function chatProvider() {
-    return currentCapabilities().sessionProvider || (state.model ? modelRoute(state.model) : "");
-  }
-  function performerSettingsUsable() {
-    const model = effectiveAgentValue("direct", "model");
-    const provider = chatProvider();
-    return Boolean(model) && (!provider || modelRoute(model) === provider);
-  }
   function sessionAgentValue(field, performer) {
-    if (performer && state.role === "main" && performerSettingsUsable()) return effectiveAgentValue("direct", field);
+    if (performer && state.role === "main") return effectiveAgentValue("direct", field);
     return field === "fast" ? state.fastMode : effectiveAgentValue("main", field);
+  }
+  // Capabilities of the bound Conductor session must not strip another provider's direct settings.
+  function sessionSupports(field, performer) {
+    if (performer && state.role === "main") return field !== "fast" || modelRoute(sessionAgentValue("model", true)) === "codex";
+    return currentCapabilities()[field] === true;
   }
   /** The composer's Fast switch edits the settings of the mode the next message runs with, never the other mode's. */
   function setSessionFast(performer, enabled) {
-    if (performer && state.role === "main" && performerSettingsUsable()) {
+    if (performer && state.role === "main") {
       setDirectRow();
       setAgentFastMode("direct", effectiveAgentValue("direct", "model"), enabled === true);
     } else state.fastMode = enabled === true;
@@ -184,7 +198,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       event.stopPropagation();
       candidateDrafts[role] = (candidateDrafts[role] || 0) + 1;
       if (host.openSettingId === "model") renderModelSettings(modelMenu, true);
-      modelMenu.querySelector(`.agent-model-candidate[data-agent-role="${role}"]:last-of-type button[data-field="model"]`)?.focus();
+      [...modelMenu.querySelectorAll(`.agent-model-candidate[data-agent-role="${role}"]`)].at(-1)?.querySelector('button[data-field="model"]')?.focus();
     });
     return add;
   }
@@ -357,8 +371,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     } else {
       control.type = "button";
       control.id = "agent-model-" + role + "-" + createId();
-      renderModelPicker(wrapper, control, values, current || "", !lockRoute ? undefined : role === "main" ? currentCapabilities().sessionProvider
-        : role === "direct" ? chatProvider() || undefined : undefined);
+      renderModelPicker(wrapper, control, values, current || "", lockRoute && role === "main" ? currentCapabilities().sessionProvider : undefined);
     }
     const selectedValue = () => isReasoning ? values[Number(control.value)] : control.value;
     const showEffort = () => {
@@ -423,7 +436,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       state.startedMessageIds?.length || state.timeline?.some(item => item.type === "user" || item.type === "assistant"));
   }
 
-  // `locked` is the only provider the row may choose: a bound chat's, or for the direct row the Conductor's before binding.
+  // Only the bound Conductor row is provider-locked; the direct row selects its provider independently.
   function renderModelPicker(wrapper, control, values, current, locked) {
     const models = values.filter(Boolean);
     wrapper.classList.add("agent-model-picker");
@@ -490,8 +503,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
           control.textContent = modelOptionLabel(model);
           control.title = modelOptionLabel(model);
           active = modelVendor(model);
-          control.dispatchEvent(new Event("change"));
           close(true);
+          control.dispatchEvent(new Event("change"));
         });
         list.append(option);
       }
@@ -569,7 +582,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
 
   function applyAgentSettingsToChat(values, scope, name) {
     const error = agentSettingsApplyError(values);
-    const status = document.getElementById("agent-preset-status");
+    const status = presetNode("agent-preset-status");
     if (error) { status.hidden = false; status.textContent = error; return false; }
     const nextOwn = values?.[state.role === "main" ? "main" : state.role] || {};
     state.model = nextOwn.model || state.model || settingOptions.model.find(Boolean);
@@ -606,9 +619,26 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     return true;
   }
 
+  let fallbackModels;
+  function setFallbackModels(models) { fallbackModels = models; }
+  function createFallbackModel(role, primary) {
+    const cell = document.createElement("span");
+    cell.className = "agent-fallback-model"; cell.dataset.agentRole = role;
+    cell.setAttribute("aria-label", t("ui.role." + role) + " " + t("ui.model.fallback"));
+    const setting = fallbackModels?.[role]?.[modelRoute(primary)];
+    const caption = document.createElement("span"); caption.className = "agent-fallback-caption"; caption.textContent = t("ui.model.fallback");
+    const value = document.createElement("span"); value.className = "agent-fallback-value";
+    value.textContent = setting?.model || (fallbackModels && primary ? t("ui.model.fallback.none") : "—");
+    cell.append(caption, value);
+    cell.title = setting?.model
+      ? t("ui.model.fallback.hint") + " · " + setting.model + (setting.reasoningEffort ? " · " + reasoningDisplayLabel(setting.reasoningEffort) : "") + (setting.fast ? " · " + t("ui.fast") : "")
+      : t("ui.model.fallback.hint");
+    return cell;
+  }
+
   function renderAgentDefaults() {
-    const container = document.getElementById("agent-default-fields");
-    const scopeControl = document.getElementById("agent-default-scope");
+    const container = presetNode("agent-default-fields");
+    const scopeControl = presetNode("agent-default-scope");
     if (!container || !scopeControl) return;
     const settings = state.agentDefaults || {};
     if (!settings.projectAvailable && scopeControl.value === "project") scopeControl.value = "chat";
@@ -619,8 +649,17 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     container.replaceChildren();
     container.classList.add("aligned-settings");
     renderAgentPresets();
-    const selected = (settings.presets || []).find(preset => preset.scope === scope && preset.name === document.getElementById("agent-preset-select").value);
+    const selected = (settings.presets || []).find(preset => preset.scope === scope && preset.name === presetNode("agent-preset-select").value);
     const values = selected?.settings || {};
+    if (host.settingsHome) {
+      const columns = document.createElement("div");
+      columns.className = "agent-settings-columns";
+      columns.setAttribute("aria-hidden", "true");
+      for (const key of ["ui.agent", "ui.model", "ui.model.fallback", "ui.reasoning", "ui.fast"]) {
+        const column = document.createElement("span"); column.textContent = t(key); columns.append(column);
+      }
+      container.append(columns);
+    }
     let section = container;
     for (const role of ROLE_GROUPS.flatMap(([, , members]) => members)) {
       const group = ROLE_GROUPS.find(([, , members]) => members[0] === role);
@@ -654,6 +693,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
           }
           renderAgentDefaults();
         }, false));
+        if (host.settingsHome && field === "model") row.append(createFallbackModel(role, selectedModel));
       }
       section.append(row);
     }
@@ -662,15 +702,15 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
 
   function autoSavePresetField(role, field, value) {
     if (!settingsEditor) return;
-    const name = document.getElementById("agent-preset-select").value;
+    const name = presetNode("agent-preset-select").value;
     if (!name) return;
-    vscode.postMessage({type: "agent.preset.field", scope: document.getElementById("agent-default-scope").value, name, role, field, value});
+    vscode.postMessage({type: "agent.preset.field", scope: presetNode("agent-default-scope").value, name, role, field, value});
   }
   function autoSavePresetFast(role, model, value) {
     if (!settingsEditor) return;
-    const name = document.getElementById("agent-preset-select").value;
+    const name = presetNode("agent-preset-select").value;
     if (!name || !model) return;
-    vscode.postMessage({type: "agent.preset.fast", scope: document.getElementById("agent-default-scope").value, name, role: agentSettingRole(role), model, value});
+    vscode.postMessage({type: "agent.preset.fast", scope: presetNode("agent-default-scope").value, name, role: agentSettingRole(role), model, value});
   }
   function modelFastModeFromSettings(settings, role, model, fallback = false) {
     return model && typeof settings?.fastByRoleModel?.[role]?.[model] === "boolean" ? settings.fastByRoleModel[role][model] : fallback === true;
@@ -686,7 +726,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   let pendingPresetName = "";
   let pendingPresetAction = "";
   function renderAgentPresets() {
-    const select = document.getElementById("agent-preset-select");
+    const select = presetNode("agent-preset-select");
     const scope = "global"; // Single set library; scope is retained only for wire compatibility.
     const presets = (state.agentDefaults?.presets || []).filter(preset => preset.scope === scope);
     const desired = pendingPresetName || (!settingsEditor ? (state.agentSettingsScope === "global" ? state.agentSettingsSet : "") : select.value);
@@ -704,22 +744,22 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     if (select.value === pendingPresetName) pendingPresetName = "";
     select.disabled = agentPresetBusy;
     const selectedPreset = presets.find(preset => preset.name === select.value);
-    document.getElementById("agent-preset-delete").disabled = agentPresetBusy || !select.value || selectedPreset?.builtIn === true;
-    const defaultButton = document.getElementById("agent-preset-default");
+    presetNode("agent-preset-delete").disabled = agentPresetBusy || !select.value || selectedPreset?.builtIn === true;
+    const defaultButton = presetNode("agent-preset-default");
     defaultButton.disabled = agentPresetBusy || !select.value || !state.agentDefaults?.projectAvailable || selectedPreset?.isDefault === true;
     defaultButton.setAttribute("aria-pressed", String(selectedPreset?.isDefault === true));
-    const rename = document.getElementById("agent-preset-rename");
+    const rename = presetNode("agent-preset-rename");
     rename.querySelector("summary").setAttribute("aria-disabled", String(agentPresetBusy || !select.value || selectedPreset?.builtIn === true));
-    document.getElementById("agent-preset-rename-name").disabled = agentPresetBusy || !select.value || selectedPreset?.builtIn === true;
-    document.getElementById("agent-preset-rename-save").disabled = agentPresetBusy || !select.value || selectedPreset?.builtIn === true || !document.getElementById("agent-preset-rename-name").value.trim();
-    document.getElementById("agent-preset-save").disabled = agentPresetBusy || !select.value || !document.getElementById("agent-preset-name").value.trim();
-    document.getElementById("agent-preset-name").disabled = agentPresetBusy;
-    document.getElementById("agent-default-scope").disabled = agentPresetBusy;
+    presetNode("agent-preset-rename-name").disabled = agentPresetBusy || !select.value || selectedPreset?.builtIn === true;
+    document.getElementById("agent-preset-rename-save").disabled = agentPresetBusy || !select.value || selectedPreset?.builtIn === true || !presetNode("agent-preset-rename-name").value.trim();
+    document.getElementById("agent-preset-save").disabled = agentPresetBusy || !select.value || !presetNode("agent-preset-name").value.trim();
+    presetNode("agent-preset-name").disabled = agentPresetBusy;
+    presetNode("agent-default-scope").disabled = agentPresetBusy;
   }
   function performPresetAction(action) {
     if (agentPresetBusy) return;
     if (!settingsEditor && action !== "apply") return;
-    const name = document.getElementById(action === "save" ? "agent-preset-name" : "agent-preset-select").value.trim();
+    const name = presetNode(action === "save" ? "agent-preset-name" : "agent-preset-select").value.trim();
     if (!name && !settingsEditor && action === "apply") {
       state.agentSettingsScope = "chat";
       state.agentSettingsSet = "Chat";
@@ -728,7 +768,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       return;
     }
     if (!name) return;
-    const sourceName = document.getElementById("agent-preset-select").value;
+    const sourceName = presetNode("agent-preset-select").value;
     const selectedPreset = state.agentDefaults?.presets?.find(item => item.name === sourceName);
     if (settingsEditor && ["rename", "delete", "update"].includes(action) && selectedPreset?.builtIn) return;
     const scope = "global"; // Single set library; scope is retained only for wire compatibility.
@@ -738,37 +778,37 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       if (!preset) return;
       const error = !settingsEditor ? presetApplyError(preset) : "";
       if (error) {
-        const status = document.getElementById("agent-preset-status"); status.hidden = false; status.textContent = error;
+        const status = presetNode("agent-preset-status"); status.hidden = false; status.textContent = error;
         return;
       }
     }
-    const newName = action === "rename" ? document.getElementById("agent-preset-rename-name").value.trim() : "";
+    const newName = action === "rename" ? presetNode("agent-preset-rename-name").value.trim() : "";
     if (action === "rename" && !newName) return;
     if (action === "save" || action === "update" || action === "apply" || action === "rename") pendingPresetName = newName || name;
     pendingPresetAction = action;
     agentPresetBusy = true;
-    const status = document.getElementById("agent-preset-status"); status.hidden = true; status.textContent = "";
+    const status = presetNode("agent-preset-status"); status.hidden = true; status.textContent = "";
     renderAgentDefaults();
     renderAgentPresets();
     if (!settingsEditor) saveComposerSettings();
     vscode.postMessage({type: "agent.preset", action: settingsEditor ? action : "copy", scope, name, ...(newName ? {newName} : {}), ...(action === "save" ? {sourceName} : {})});
   }
   for (const action of ["save", "delete", "default"]) document.getElementById("agent-preset-" + action).addEventListener("click", () => performPresetAction(action));
-  document.getElementById("agent-preset-name").addEventListener("input", renderAgentPresets);
-  document.getElementById("agent-preset-rename-name").addEventListener("input", renderAgentPresets);
-  document.getElementById("agent-preset-rename").addEventListener("toggle", event => {
+  presetNode("agent-preset-name").addEventListener("input", renderAgentPresets);
+  presetNode("agent-preset-rename-name").addEventListener("input", renderAgentPresets);
+  presetNode("agent-preset-rename").addEventListener("toggle", event => {
     if (!event.currentTarget.open) return;
-    const select = document.getElementById("agent-preset-select");
-    const preset = (state.agentDefaults?.presets || []).find(item => item.scope === document.getElementById("agent-default-scope").value && item.name === select.value);
+    const select = presetNode("agent-preset-select");
+    const preset = (state.agentDefaults?.presets || []).find(item => item.scope === presetNode("agent-default-scope").value && item.name === select.value);
     if (!preset || preset.builtIn || agentPresetBusy) { event.currentTarget.open = false; return; }
-    if (!document.getElementById("agent-preset-rename-name").value.trim()) document.getElementById("agent-preset-rename-name").value = preset.name;
+    if (!presetNode("agent-preset-rename-name").value.trim()) presetNode("agent-preset-rename-name").value = preset.name;
     renderAgentPresets();
   });
   document.getElementById("agent-preset-rename-save").addEventListener("click", () => performPresetAction("rename"));
-  document.getElementById("agent-preset-select").addEventListener("change", () => performPresetAction("apply"));
+  presetNode("agent-preset-select").addEventListener("change", () => performPresetAction("apply"));
 
-  document.getElementById("agent-default-scope")?.addEventListener("change", event => {
-    document.getElementById("agent-preset-select").value = "";
+  presetNode("agent-default-scope")?.addEventListener("change", event => {
+    presetNode("agent-preset-select").value = "";
     if (host.openSettingId !== "model") { renderAgentDefaults(); return; }
     renderModelSettings(modelMenu, true);
     event.currentTarget.focus(); // Re-rendering moves the select; keep keyboard focus on it.
@@ -795,11 +835,26 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     return createModeIcon(paths[role] || paths.main, "agent-role-icon");
   }
 
-  // Conductor-side roles and performer roles are listed apart, each in its own titled section (Human requests
-  // 2026-10-18, messages 50aa05d8 and 73112043). The chat's two modes sit side by side: the Conductor, then the
-  // performer (direct) mode (Human request 2026-10-19, message 82b9a0a9).
+  // Global presets contain every role. A chat shows only the roles used by its Conductor or Soloist identity.
   const ROLE_GROUPS = [["conductor", "conductorGroup", ["main", "direct", "router", "editor"]],
     ["performer", "performerGroup", ["work", "workLight", "explore", "scribe", "designer", "verification", "resolver"]]];
+
+  function positionModelMenu() {
+    if (modelMenu.hidden) return;
+    const anchor = host.modelButton.closest(".composer-actions").getBoundingClientRect();
+    const frame = document.querySelector(".composer").getBoundingClientRect();
+    const margin = 12, gap = 8;
+    modelMenu.style.width = frame.width + "px";
+    modelMenu.style.left = frame.left + "px";
+    modelMenu.style.bottom = (window.innerHeight - anchor.top + gap) + "px";
+    modelMenu.style.maxHeight = Math.max(0, anchor.top - gap - margin) + "px";
+  }
+  window.addEventListener("resize", positionModelMenu);
+  const modelPositionObserver = new ResizeObserver(positionModelMenu);
+  modelPositionObserver.observe(host.modelButton);
+  modelPositionObserver.observe(document.querySelector(".composer-region"));
+  modelPositionObserver.observe(document.getElementById("status-bar"));
+
   function createRoleSection(group, icon) {
     const section = document.createElement("section");
     section.className = "agent-role-section";
@@ -822,43 +877,64 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   }
   let roleSectionCount = 0;
 
-  // eslint-disable-next-line no-unused-vars -- tests/unit/structure.test.mjs asserts this source text.
-  function appendFastSetting(menu) {
-    menu.append(fastModeSetting);
-  }
-
   function renderModelSettings(menu, _preserveScope = false, globalEditor = false) {
+    const active = menu.contains(document.activeElement) ? document.activeElement : undefined;
+    const popup = active?.closest(".model-picker-popup");
+    const picker = popup?.closest(".agent-model-picker");
+    const focused = picker?.querySelector(".model-picker-button") || active;
+    const vendor = picker?.querySelector('.model-vendor-tab[aria-selected="true"]')?.dataset.vendor;
+    const pickerScroll = popup?.querySelector(".model-picker-list")?.scrollTop;
+    const candidate = focused?.closest("[data-candidate]")?.dataset.candidate;
+    const restoreFocus = () => {
+      if (!focused) return;
+      const target = menu.contains(focused) ? focused : focused.dataset.role && focused.dataset.field
+        ? [...menu.querySelectorAll("[data-role][data-field]")].find(control => control.dataset.role === focused.dataset.role &&
+          control.dataset.field === focused.dataset.field && control.closest("[data-candidate]")?.dataset.candidate === candidate)
+        : undefined;
+      if (!target || target.disabled) return;
+      target.focus({ preventScroll: true });
+      if (popup) {
+        // Restore an already-open choice list as well as its trigger's focus.
+        target.click();
+        const nextPicker = target.closest(".agent-model-picker");
+        const tab = [...nextPicker.querySelectorAll(".model-vendor-tab")].find(item => item.dataset.vendor === vendor);
+        if (tab && !tab.disabled && tab.getAttribute("aria-selected") !== "true") tab.click();
+        const option = [...nextPicker.querySelectorAll(".model-picker-option")].find(item => item.dataset.value === active.dataset.value);
+        (active.dataset.vendor ? tab : option)?.focus({ preventScroll: true });
+        nextPicker.querySelector(".model-picker-list").scrollTop = pickerScroll;
+      }
+    };
     if (state.role === "main") state.agentModels = {...state.agentModels, ...currentSemanticModels()};
     const changedEditor = settingsEditor !== globalEditor;
     settingsEditor = globalEditor;
-    if (changedEditor) document.getElementById("agent-preset-select").value = "";
+    const conductor = state.conductorChat ?? state.orchestrateMode;
+    const soloist = state.role === "main" && !conductor;
+    if (changedEditor) presetNode("agent-preset-select").value = "";
     // Scope and default controls are persistent nodes; park them so they stay in the document.
-    document.getElementById("agent-scope-parts").append(document.getElementById("agent-scope-row"), document.getElementById("agent-defaults-content"));
-    document.getElementById("agent-defaults-content").append(document.getElementById("agent-preset-content"));
-    document.getElementById("agent-scope-parts").append(document.getElementById("agent-preset-picker"), document.getElementById("agent-preset-create"), document.getElementById("agent-preset-rename"), document.getElementById("agent-preset-delete"), document.getElementById("agent-preset-default"));
+    presetNode("agent-scope-parts").append(presetNode("agent-scope-row"), presetNode("agent-defaults-content"));
+    presetNode("agent-defaults-content").append(presetNode("agent-preset-content"));
+    presetNode("agent-scope-parts").append(presetNode("agent-preset-picker"), presetNode("agent-preset-create"), presetNode("agent-preset-rename"), presetNode("agent-preset-delete"), presetNode("agent-preset-default"));
     menu.replaceChildren();
     menu.setAttribute("role", "dialog");
     menu.setAttribute("aria-label", t("ui.models.and.reasoning"));
     const header = document.createElement("div");
     header.className = "agent-settings-heading";
-    const close = document.createElement("button");
-    close.type = "button";
-    close.className = "agent-settings-close";
-    close.setAttribute("aria-label", t("ui.close.agent.settings"));
-    close.append(createModeIcon("m6 6 12 12M18 6 6 18", "agent-settings-close-icon"));
-    close.addEventListener("click", function () { closeSettingMenu(true); });
-    const scopeControl = document.getElementById("agent-default-scope");
+    const scopeControl = presetNode("agent-default-scope");
     scopeControl.replaceChildren();
     const option = document.createElement("option"); option.value = globalEditor ? "global" : "chat";
     scopeControl.append(option);
     scopeControl.value = option.value;
-    document.getElementById("agent-scope-row").hidden = true;
-    close.hidden = globalEditor;
-    header.append(document.getElementById("agent-preset-picker"));
-    if (globalEditor) header.append(document.getElementById("agent-preset-create"), document.getElementById("agent-preset-rename"), document.getElementById("agent-preset-delete"), document.getElementById("agent-preset-default"));
-    header.append(close);
+    presetNode("agent-scope-row").hidden = true;
+    if (globalEditor || !soloist) header.append(presetNode("agent-preset-picker"));
+    if (globalEditor) header.append(presetNode("agent-preset-create"), presetNode("agent-preset-rename"), presetNode("agent-preset-delete"), presetNode("agent-preset-default"));
+    if (globalEditor && host.settingsHome) {
+      const duplicate = header.querySelector("#agent-preset-create > summary");
+      let caption = duplicate.querySelector(".agent-preset-caption");
+      if (!caption) { caption = document.createElement("span"); caption.className = "agent-preset-caption"; duplicate.append(caption); }
+      caption.textContent = t("preset.new");
+    }
     menu.classList.add("aligned-settings");
-    menu.append(header);
+    if (globalEditor || !soloist) menu.append(header);
     if (state.role !== "main" && state.capturedRun) {
       const captured = document.createElement("div");
       captured.className = "agent-captured-run";
@@ -867,12 +943,15 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     }
     renderAgentPresets();
     if (scopeControl.value !== "chat") {
-      menu.append(document.getElementById("agent-defaults-content"));
+      menu.append(presetNode("agent-defaults-content"));
       renderAgentDefaults();
+      restoreFocus();
       return;
     }
     let section = menu;
-    const roles = state.role === "main" ? ROLE_GROUPS.flatMap(([, , members]) => members.map(role => [role, t("ui.role." + role)])) : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
+    menu.dataset.chatRole = state.role === "main" ? (conductor ? "conductor" : "direct") : state.role;
+    const chatRoles = conductor ? ROLE_GROUPS.flatMap(([, , members]) => members).filter(role => role !== "direct") : ["direct"];
+    const roles = state.role === "main" ? chatRoles.map(role => [role, t("ui.role." + role)]) : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
     for (const [role, originalLabel] of roles) {
       const group = state.role === "main" ? ROLE_GROUPS.find(([, , members]) => members[0] === role) : undefined;
       if (group) menu.append(section = createRoleSection(group[0], group[1]));
@@ -911,9 +990,9 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
           persist();
           saveComposerSettings();
           if ((field === "model" || field === "fast") && host.openSettingId === "model") renderModelSettings(modelMenu, true);
-        }, !SEMANTIC_ROLES.includes(role)));
+        }, role !== "direct" && !SEMANTIC_ROLES.includes(role)));
       }
-      const locked = state.agentSettingsScope === "global" && Boolean(state.agentSettingsSet);
+      const locked = !soloist && state.agentSettingsScope === "global" && Boolean(state.agentSettingsSet);
       if (locked) {
         for (const control of row.querySelectorAll("input, button, select")) control.disabled = true;
       }
@@ -924,7 +1003,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
         renderCandidateRows(section, role, label, locked);
       }
     }
-    menu.append(document.getElementById("agent-preset-content"));
+    menu.append(presetNode("agent-preset-content"));
+    restoreFocus();
   }
 
   // The Human's per-project periodic documents check; each check is a read-only Explorer report.
@@ -1050,8 +1130,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     set pendingPresetName(value) { pendingPresetName = value; },
     get pendingPresetAction() { return pendingPresetAction; },
     set pendingPresetAction(value) { pendingPresetAction = value; },
-    applyAgentSettingsToChat, renderAgentDefaults, renderAgentPresets, renderModelSettings,
+    applyAgentSettingsToChat, renderAgentDefaults, renderAgentPresets, renderModelSettings, positionModelMenu, setFallbackModels,
     effectiveDelegatedModels, effectiveChatModels, effectiveAgentValue, renderGeneralSettings, modelOptionLabel,
-    sessionAgentValue, performerSettingsUsable, setSessionFast
+    sessionAgentValue, sessionSupports, setSessionFast, presetNode
   };
 };

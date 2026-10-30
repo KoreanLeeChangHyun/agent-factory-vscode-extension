@@ -6,7 +6,8 @@ import { readChatSource } from "../support/chat-source.mjs";
 const script = await readChatSource();
 const submitSource = script.slice(script.indexOf('  function submit('), script.indexOf('  function cancelRun('))
   // submit() resolves delegated model settings through these helpers.
-  + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function createAgentSettingControl('));
+  + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function createAgentSettingControl('))
+  + script.slice(script.indexOf('  function agentFastMode('), script.indexOf('  function modelVendor('));
 const actions = ['work', 'plan', 'verification', 'plan-work', 'work-verification', 'plan-work-verification'];
 
 for (const action of actions) for (const goalEnabled of [false, true]) {
@@ -17,7 +18,8 @@ for (const action of actions) for (const goalEnabled of [false, true]) {
       taskModeNames: Object.fromEntries(['direct', ...actions].map(value => [value, value])),
       inputFeedback: {}, prompt: { value: 'Current draft', focus() {} }, timeline: {}, followLatest: false,
       conversationClearing: false, conversationWorktree: undefined,
-      currentCapabilities: () => ({ goal: true }), createId: () => String(sent.length),
+      chatEvidence: { context: () => undefined, clear() {} },
+      currentCapabilities: () => ({ goal: true }), createId: () => String(sent.length), pendingIntentAnswer: () => undefined,
       appendNotice() { throw Error('Unexpected notice'); }, saveComposerSettings() {}, renderAll() {}, resizePrompt() {}, persist() {},
       vscode: { postMessage(message) { sent.push(message); } }
     };
@@ -55,7 +57,8 @@ for (const action of ['direct', ...actions]) {
       taskModeNames: Object.fromEntries(['direct', ...actions].map(value => [value, value])),
       inputFeedback: {}, prompt: { value: '   ', focus() {} }, timeline: {}, followLatest: false,
       conversationClearing: false, conversationWorktree: undefined,
-      currentCapabilities: () => ({ goal: true }), createId: () => 'attachment-only',
+      chatEvidence: { context: () => undefined, clear() {} },
+      currentCapabilities: () => ({ goal: true }), createId: () => 'attachment-only', pendingIntentAnswer: () => undefined,
       appendNotice() { throw Error('Unexpected notice'); }, saveComposerSettings() {}, renderAll() {}, resizePrompt() {}, persist() {},
       vscode: { postMessage(message) { sent.push(message); } }
     };

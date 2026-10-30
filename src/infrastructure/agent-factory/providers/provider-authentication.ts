@@ -18,6 +18,14 @@ export const PROVIDER_AUTH_COMMANDS: Readonly<Record<ProviderId, { readonly stat
 
 export const AUTH_STATUS_TIMEOUT_MS = 15_000;
 
+/**
+ * Whether the CLI has its own sign-in command that ends once sign-in finishes. Without one (agy), the
+ * sign-in terminal is an ordinary session that stays open, so its lifetime says nothing about sign-in.
+ */
+export function hasLoginCommand(id: ProviderId): boolean {
+  return PROVIDER_AUTH_COMMANDS[id].login.length > 0;
+}
+
 export interface AuthProbeResult {
   readonly exitCode: number | null;
   readonly stdout: string;

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { setupLaunch, findPackageManager, readFactoryDependencies, findFactoryExecutable } = await importTypeScript("src/infrastructure/agent-factory/providers/provider-setup.ts");
+const { setupLaunch, readFactoryDependencies, findFactoryExecutable } = await importTypeScript("src/infrastructure/agent-factory/providers/provider-setup.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
 
 test("one visible terminal runs each vendor's own installer in a fixed order and waits before closing", () => {
@@ -21,22 +21,22 @@ test("one visible terminal runs each vendor's own installer in a fixed order and
   assert.match(windows.args.at(-1), /irm https:\/\/claude\.ai\/install\.ps1 \| iex/);
 });
 
-test("Python uses the package manager found on the machine and is skipped when none is known", () => {
-  assert.match(setupLaunch(["python"], { platform: "linux", packageManager: "apt-get" }).args[1], /sudo apt-get install -y python3/);
-  assert.match(setupLaunch(["python"], { platform: "darwin", packageManager: "brew" }).args[1], /brew install python/);
-  assert.match(setupLaunch(["python"], { platform: "darwin" }).args[1], /xcode-select --install/);
-  assert.match(setupLaunch(["python"], { platform: "win32" }).args.at(-1), /winget install -e --id Python\.Python\.3\.13/);
-  assert.equal(setupLaunch(["python"], { platform: "linux" }), undefined);
-  assert.doesNotMatch(setupLaunch(["codex", "python"], { platform: "linux" }).args[1], /python/);
+test("Python, Git, Node.js and PyYAML have no system installer; they go to the recommended tools folder", () => {
+  for (const target of ["python", "git", "node", "pyyaml"]) assert.equal(setupLaunch([target], { platform: "linux" }), undefined);
+  assert.doesNotMatch(setupLaunch(["codex"], { platform: "linux" }).args[1], /apt-get|python/);
 });
 
-test("the package manager search reads PATH only", async () => {
-  assert.equal(await findPackageManager("linux", { PATH: "" }), undefined);
-  assert.equal(await findPackageManager("win32", { PATH: "/usr/bin" }), undefined);
+test("Chromium's Linux system libraries come from the Playwright the test tools use", () => {
+  const playwright = { node: "/home/u/.agent-factory/tools/testing/node/bin/node", module: "/home/u/.agent-factory/tools/testing/node_modules/playwright" };
+  assert.match(setupLaunch(["browser-libraries"], { platform: "linux", playwright }).args[1],
+    /^sudo '\/home\/u\/\.agent-factory\/tools\/testing\/node\/bin\/node' '\/home\/u\/\.agent-factory\/tools\/testing\/node_modules\/playwright\/cli\.js' install-deps chromium \|\| echo/);
+  assert.equal(setupLaunch(["browser-libraries"], { platform: "linux" }), undefined, "nothing to run before Playwright is known");
+  assert.equal(setupLaunch(["browser-libraries"], { platform: "darwin", playwright }), undefined, "only Linux lacks the libraries");
 });
 
 test("setup requests carry only known targets, without duplicates", () => {
-  assert.deepEqual(parseClientMessage({ type: "providers.setup", targets: ["codex", "python", "codex"] }), { type: "providers.setup", targets: ["codex", "python"] });
+  assert.deepEqual(parseClientMessage({ type: "providers.setup", targets: ["codex", "browser-libraries", "codex"] }), { type: "providers.setup", targets: ["codex", "browser-libraries"] });
+  assert.equal(parseClientMessage({ type: "providers.setup", targets: ["python"] }), undefined, "managed software is not a terminal install");
   assert.equal(parseClientMessage({ type: "providers.setup", targets: [] }), undefined);
   assert.equal(parseClientMessage({ type: "providers.setup", targets: ["rm -rf /"] }), undefined);
   assert.equal(parseClientMessage({ type: "providers.setup" }), undefined);

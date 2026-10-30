@@ -122,5 +122,60 @@
     const sum = points.filter(point => point.tokens !== null).reduce((sum, point) => sum + point.tokens, 0);
     return { providers, points, total: points.length && points.every(point => point.tokens !== null) && valid(sum) ? sum : null };
   }
-  root.AgentFactoryUsageData = { fields, valid, unique, summary, time, bounds, select, groups, series, providerKey, matchesProviders, providerGroups, accountHistory, UNKNOWN };
+  function composition(runs) {
+    const parts = { uncached: 0, cached: 0, unknownCache: 0, output: 0 };
+    let measured = 0;
+    for (const run of unique(runs)) {
+      const tokens = run.measurement?.tokens || {};
+      if (!valid(tokens.inputTokens) || !valid(tokens.outputTokens)) continue;
+      measured++; parts.output += tokens.outputTokens;
+      if (valid(tokens.cachedInputTokens) && tokens.cachedInputTokens <= tokens.inputTokens) {
+        parts.cached += tokens.cachedInputTokens; parts.uncached += tokens.inputTokens - tokens.cachedInputTokens;
+      } else parts.unknownCache += tokens.inputTokens;
+    }
+    const total = Object.values(parts).reduce((sum, value) => sum + value, 0);
+    return { parts, total: valid(total) ? total : null, measured };
+  }
+  function activity(selected, analysis, allRuns = selected) {
+    const key = run => run.agentId + "/" + run.runId;
+    const byRun = new Map(unique(selected).map(run => [key(run), run]));
+    const observations = new Map(analysis.map(value => [key(value), value]));
+    const resources = new Map(), trackedRuns = [], referenced = new Map();
+    let partial = 0, eligible = 0, questionObserved = 0;
+    for (const [id, run] of byRun) {
+      const observation = observations.get(id);
+      if (run.role === "main" && !run.parentRunId) {
+        eligible++; if (observation?.questionState === "observed") questionObserved++;
+      }
+      if (!["observed", "partial"].includes(observation?.resourceState)) continue;
+      trackedRuns.push(run); if (observation.resourceState === "partial") partial++;
+      for (const resource of observation.resources || []) {
+        if (!["skill", "document"].includes(resource.kind) || !["read", "invoke"].includes(resource.action) || !valid(resource.count) || !resource.count) continue;
+        const id = JSON.stringify([resource.kind, resource.name]);
+        const group = resources.get(id) || { key: id, name: resource.name, kind: resource.kind, read: 0, invoke: 0, runs: new Map() };
+        group[resource.action] += resource.count; group.runs.set(key(run), run);
+        resources.set(id, group); referenced.set(key(run), run);
+      }
+    }
+    // Attribute a repeated user message to its first recorded run, including across
+    // comparison windows. A retry must not become a second question next week.
+    const messages = new Map();
+    for (const run of unique(allRuns).sort((a, b) => (time(a) ?? Infinity) - (time(b) ?? Infinity) || key(a).localeCompare(key(b)))) {
+      const observation = observations.get(key(run)), question = observation?.question;
+      if (run.role === "main" && !run.parentRunId && observation?.questionState === "observed" && question && !messages.has(question.id)) messages.set(question.id, { category: question.category, run });
+    }
+    const questions = new Map();
+    for (const { category, run } of messages.values()) if (byRun.has(key(run))) {
+      const group = questions.get(category) || { key: category, runs: [] };
+      group.runs.push(run); questions.set(category, group);
+    }
+    const questionGroups = [...questions.values()].sort((a, b) => b.runs.length - a.runs.length || a.key.localeCompare(b.key));
+    return {
+      resources: [...resources.values()].map(group => ({ ...group, runs: [...group.runs.values()] }))
+        .sort((a, b) => b.runs.length - a.runs.length || b.read + b.invoke - a.read - a.invoke || a.name.localeCompare(b.name)),
+      trackedRuns, referenced: [...referenced.values()], partial, eligible, questionObserved,
+      questions: questionGroups, questionCount: questionGroups.reduce((sum, group) => sum + group.runs.length, 0)
+    };
+  }
+  root.AgentFactoryUsageData = { fields, valid, unique, summary, time, bounds, select, groups, series, providerKey, matchesProviders, providerGroups, accountHistory, composition, activity, UNKNOWN };
 })(globalThis);

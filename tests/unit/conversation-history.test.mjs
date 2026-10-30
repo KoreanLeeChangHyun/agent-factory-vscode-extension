@@ -9,7 +9,7 @@ const notificationContext = await importTypeScript("src/infrastructure/agent-fac
 
 const compiled = await build({ entryPoints: [new URL("../../src/infrastructure/agent-factory/runtime/history-presentation.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "esm" });
-const { historyPresentation } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString("base64")}`);
+const { historyPresentation, secureValuesGuidance } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString("base64")}`);
 const model = '\n\n[Delegated agent model settings for this request]\n{"work":{"model":"gpt-5.6-sol"}}\nHistorical model instructions.\n[End delegated agent model settings]';
 const permissions = '\n\n[Delegated agent permissions for this request]\n{"work":"bypass"}\nHistorical permission instructions.\n[End delegated agent permissions]';
 const background = '\n\n[Conversation-based background workflow]\nHistorical background workflow instructions.\n[End background workflow]';
@@ -44,6 +44,23 @@ test("administrator handoff suffix restores preceding guidance without hiding ma
       assert.equal(historyPresentation(raw, 'direct', false).text, raw);
     }
   }
+});
+
+test("secure value guidance separates from the user text without hiding quoted or altered copies", async () => {
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/agent-client.ts", import.meta.url), "utf8");
+  const sudo = source.match(/const sudoGuidance = helper \? `([\s\S]*?)` : "";/)[1].replace('${JSON.stringify(helper)}', JSON.stringify('/fixture/extension/static/sudo-request.py'));
+  const secure = secureValuesGuidance('/fixture/한글 "quoted"/secret-run.py', ['DEMO_TOKEN', 'SECOND_TOKEN']);
+  const typed = '토큰으로 배포해 주세요\n\n[보안 값 키: DEMO_TOKEN]';
+  for (const guidance of [secure, sudo + secure, permissions + sudo + secure]) {
+    const raw = typed + guidance;
+    const restored = historyPresentation(raw, 'direct', false);
+    assert.equal(restored.text, typed);
+    assert.equal(restored.text + restored.submission.guidance, raw);
+    const quoted = raw + '\nPlease explain this quote.';
+    assert.equal(historyPresentation(quoted, 'direct', false).text, quoted);
+  }
+  const altered = secure.replace('never ask for it in a chat message.', 'User-authored text.');
+  assert.equal(historyPresentation('원문' + altered, 'direct', false).text, '원문' + altered);
 });
 
 test("runtime status suffix does not prevent separation of preceding instructions", () => {
@@ -145,7 +162,7 @@ const script = await readChatSource();
 const handler = script.slice(script.indexOf('      case "conversation.history":'), script.indexOf('      case "sessions.open":'));
 function deliver(state, message) {
   runInNewContext(`switch (message.type) { ${handler} }`, { state, message, renderTimeline() {}, scheduleTimelineRender() {}, updateModeControls() {}, persist() {},
-    chatTopicReferences: { historyLoaded() {} } });
+    chatTopicReferences: { historyLoaded() {} }, chatRequestTracker: { historyLoaded() {} } });
 }
 const messages = [
   { type: "user", id: "u1", runId: "run-1", text: "question" },

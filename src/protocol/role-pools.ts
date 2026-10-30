@@ -1,14 +1,12 @@
 /** Control-center-only messages; the shared chat protocol remains owned by the chat Work. */
 export interface RolePoolMessage {
   readonly type: "role.pool.control";
-  readonly action: "hire-role" | "configure-area" | "accept-area-task" | "create-child" | "open-chat" | PerformerAction;
-  readonly name?: string;
-  readonly expectedRevision?: number;
+  readonly action: "hire-role" | "configure-area" | "accept-area-task" | "open-chat" | PerformerAction;
   readonly text?: string;
   readonly chatId: string;
   readonly commandId?: string;
   readonly areaId?: string;
-  readonly area?: { readonly domainId: string; readonly subdomainId: string };
+  readonly area?: { readonly domainId: string };
   readonly profile?: "workLight" | "work" | "verification";
   readonly route?: "work" | "work-verification";
   readonly domainId?: string;
@@ -35,16 +33,15 @@ export function parseRolePoolMessage(value: unknown): RolePoolMessage | undefine
     }
     return id(v.domainId) ? { ...base, domainId: v.domainId } : undefined;
   }
-  if (v.action === "create-child" && id(v.areaId) && typeof v.name === "string" && v.name.trim() && Number.isInteger(v.expectedRevision)) return { type: v.type, action: v.action, chatId: v.chatId, areaId: v.areaId, name: v.name, expectedRevision: v.expectedRevision as number, ...(v.commandId ? { commandId: v.commandId as string } : {}) };
   if (v.action === "configure-area" && id(v.areaId) && (v.route === "work" || v.route === "work-verification")) {
     return { type: v.type, action: v.action, chatId: v.chatId, ...(v.commandId ? { commandId: v.commandId as string } : {}), areaId: v.areaId, route: v.route };
   }
   if (!["hire-role", "accept-area-task"].includes(String(v.action)) || !["work", "workLight", "verification"].includes(String(v.profile)) || !v.area || typeof v.area !== "object") return;
   const area = v.area as Record<string, unknown>;
-  if (!id(area.domainId) || !id(area.subdomainId)) return;
+  if (!id(area.domainId)) return;
   if (v.action === "accept-area-task") {
     if (typeof v.text !== "string" || !v.text.trim() || v.profile === "verification" || (v.route !== undefined && v.route !== "work" && v.route !== "work-verification")) return;
-    return { type: "role.pool.control", action: v.action, chatId: v.chatId, ...(v.commandId ? { commandId: v.commandId as string } : {}), area: { domainId: area.domainId, subdomainId: area.subdomainId }, text: v.text, profile: v.profile as RolePoolMessage["profile"], route: v.route as RolePoolMessage["route"] };
+    return { type: "role.pool.control", action: v.action, chatId: v.chatId, ...(v.commandId ? { commandId: v.commandId as string } : {}), area: { domainId: area.domainId }, text: v.text, profile: v.profile as RolePoolMessage["profile"], route: v.route as RolePoolMessage["route"] };
   }
-  return { type: "role.pool.control", action: "hire-role", chatId: v.chatId, ...(v.commandId ? { commandId: v.commandId as string } : {}), profile: v.profile as RolePoolMessage["profile"], area: { domainId: area.domainId, subdomainId: area.subdomainId } };
+  return { type: "role.pool.control", action: "hire-role", chatId: v.chatId, ...(v.commandId ? { commandId: v.commandId as string } : {}), profile: v.profile as RolePoolMessage["profile"], area: { domainId: area.domainId } };
 }

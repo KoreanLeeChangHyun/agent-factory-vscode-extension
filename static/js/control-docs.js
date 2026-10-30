@@ -1,6 +1,8 @@
 (function () {
   "use strict";
   const ARCHIFY = /\.(?:archify|architecture|sequence|erd)\.json$/i;
+  /** Images and CSV datasets a Document links (from docs/artifact/) are shown where they are linked. */
+  const IMAGE = /\.(?:png|jpe?g|gif|webp|svg)$/i, CSV = /\.csv$/i;
   const ANCHOR = "#__af_anchor__:";
   /** Global holds installed skills; Project holds Documents and every artifact format under docs/. */
   const SCOPES = ["global", "project"];
@@ -20,6 +22,36 @@
   }
   /** Heading anchors as GitHub writes them: lower case, punctuation dropped, spaces to hyphens; Hangul is kept. */
   const slug = text => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+  /** Top-level YAML fields in order; nested lines stay with their field as dedented text. Nothing else is interpreted. */
+  function fields(yaml) {
+    const found = [];
+    for (const line of yaml.split(/\r?\n/)) {
+      const top = /^([A-Za-z0-9_.-]+):[ \t]*(.*)$/.exec(line);
+      if (top) found.push({ key: top[1], value: top[2].trim(), block: [] });
+      else if (found.length && (line.trim() || found.at(-1).block.length)) found.at(-1).block.push(line);
+    }
+    return found.map(({ key, value, block }) => {
+      const indent = Math.min(...block.filter(line => line.trim()).map(line => /^[ \t]*/.exec(line)[0].length));
+      const lines = block.map(line => line.slice(Number.isFinite(indent) ? indent : 0)).join("\n").trimEnd();
+      if (/^[>|][+-]?$/.test(value)) return { key, value: value.startsWith(">") ? lines.replace(/\s*\n\s*/g, " ") : lines };
+      const scalar = value.replace(/^(["'])(.*)\1$/, "$2");
+      return { key, value: lines ? (scalar ? scalar + "\n" : "") + lines : scalar, block: Boolean(lines) };
+    });
+  }
+  /** RFC 4180 rows: quoted cells may hold commas, doubled quotes and line breaks. */
+  function csvRows(text) {
+    const rows = []; let row = [], cell = "", quoted = false;
+    for (let index = 0; index < text.length; index++) {
+      const char = text[index];
+      if (quoted) { if (char === '"' && text[index + 1] === '"') { cell += '"'; index++; } else if (char === '"') quoted = false; else cell += char; }
+      else if (char === '"') quoted = true;
+      else if (char === ",") { row.push(cell); cell = ""; }
+      else if (char === "\n" || char === "\r") { if (char === "\r" && text[index + 1] === "\n") index++; row.push(cell); rows.push(row); row = []; cell = ""; }
+      else cell += char;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
 
   /**
    * Read-only Document viewer: a grouped list on the left, the rendered document on the right. Relative links move
@@ -43,6 +75,7 @@
     let current = saved?.current && typeof saved.current.path === "string" ? saved.current : undefined;
     let query = typeof saved?.query === "string" ? saved.query : "";
     let scope = SCOPES.includes(saved?.scope) ? saved.scope : "project";
+    let mode = "documents";
     // Folders the reader unfolded or folded; others follow the default (roots open unless they hold only records).
     const expanded = new Set(Array.isArray(saved?.expanded) ? saved.expanded : []);
     const collapsed = new Set(Array.isArray(saved?.collapsed) ? saved.collapsed : []);
@@ -50,6 +83,8 @@
     let width = Number.isFinite(saved?.width) ? saved.width : undefined;
     const trail = [];
     const diagrams = new Map();
+    /** Linked images and CSV files of the open document, each requested once and drawn at every link. */
+    const assets = new Map();
 
     const toolbar = node("div", undefined, "logs-toolbar docs-toolbar");
     const search = node("input"); search.type = "search"; search.placeholder = t("docs.search");
@@ -81,6 +116,84 @@
     sash.setAttribute("role", "separator"); sash.setAttribute("aria-orientation", "vertical"); sash.setAttribute("aria-label", t("docs.resize"));
     const view = node("article", undefined, "docs-view"); view.tabIndex = -1;
     container.append(toolbar, pane, sash, view);
+    const experience = globalThis.AgentFactoryControlExperience?.({ list, view, vscode, t, nextId: () => ++sequence });
+    let syncData, syncReadId, syncWriteId, syncRefreshAgain = false, syncError = "";
+    const syncTools = node("div", undefined, "docs-sync-tools"); syncTools.hidden = !experience;
+    const syncStatus = node("button", t("sync.checking"), "maestro-button docs-sync-status"); syncStatus.type = "button";
+    syncStatus.dataset.syncStatus = "true"; syncStatus.setAttribute("aria-expanded", "false");
+    syncStatus.setAttribute("aria-live", "polite");
+    const syncButton = node("button", t("sync.run"), "maestro-button"); syncButton.type = "button";
+    syncButton.dataset.syncRun = "true"; syncButton.disabled = true;
+    syncTools.append(syncStatus, syncButton);
+    let switchMode;
+    if (experience) {
+      const modes = node("select"); modes.setAttribute("aria-label", t("experience.browse")); modes.dataset.experienceMode = "true";
+      for (const id of ["documents", "runs", "lessons"]) { const option = node("option", t("experience." + id)); option.value = id; modes.append(option); }
+      toolbar.prepend(modes);
+      const find = node("button", t("experience.search"), "maestro-button"); find.type = "button"; find.hidden = true;
+      find.addEventListener("click", () => experience.search(search.value)); toolbar.append(find);
+      switchMode = next => {
+        mode = next; modes.value = mode === "sync-status" ? "documents" : mode;
+        tabs.hidden = mode !== "documents"; find.hidden = mode === "documents" || mode === "sync-status";
+        search.hidden = mode === "sync-status";
+        search.placeholder = t(mode === "documents" ? "docs.search" : "experience.search");
+        search.setAttribute("aria-label", search.placeholder);
+        syncStatus.setAttribute("aria-expanded", String(mode === "sync-status"));
+        if (mode === "sync-status") {
+          experience.showSync(syncData || { hosts: [] }, syncError);
+          if (!syncData) refreshSync();
+        } else if (mode !== "documents") experience.activate(mode, search.value);
+        else { experience.deactivate(); listPending = readPending = false; rendered = undefined; reload(); renderList(); if (!current) renderHome(); }
+      };
+      modes.addEventListener("change", () => switchMode(modes.value));
+      search.addEventListener("keydown", event => { if (mode !== "documents" && event.key === "Enter") { event.preventDefault(); experience.search(search.value); } });
+    }
+    toolbar.append(syncTools);
+    syncStatus.addEventListener("click", () => switchMode?.(mode === "sync-status" ? "documents" : "sync-status"));
+    syncButton.addEventListener("click", () => {
+      if (syncWriteId !== undefined || syncReadId !== undefined || !syncData?.syncPlanId || !syncData.syncHosts?.length) return;
+      syncWriteId = ++sequence; syncError = ""; renderSyncHeader();
+      vscode.postMessage({ type: "docs.sync.request", requestId: syncWriteId, planId: syncData.syncPlanId });
+    });
+    function renderSyncHeader() {
+      const states = (syncData?.hosts || []).filter(host => syncData?.syncHosts?.includes(host.host)).map(host => host.state);
+      const conflict = states.some(state => ["conflict", "recovery-required", "partial"].includes(state));
+      const state = syncWriteId !== undefined ? "syncing" : syncReadId !== undefined ? "checking" : conflict ? "conflict"
+        : syncError || states.includes("error") ? "failed" : states.includes("source-missing") ? "sourceMissing"
+          : !syncData?.syncHosts?.length ? "noTargets" : states.includes("outdated") ? "outdated" : "current";
+      syncStatus.textContent = t("sync.header." + state);
+      syncStatus.title = syncError || t("sync.details");
+      syncStatus.dataset.state = state;
+      syncButton.textContent = t(syncWriteId === undefined ? "sync.run" : "sync.running");
+      syncButton.disabled = syncWriteId !== undefined || syncReadId !== undefined || !syncData?.syncPlanId || !syncData.syncHosts?.length;
+      syncTools.setAttribute("aria-busy", String(syncWriteId !== undefined || syncReadId !== undefined));
+    }
+    function refreshSync() {
+      if (!experience) return;
+      if (syncWriteId !== undefined || syncReadId !== undefined) { syncRefreshAgain = true; return; }
+      syncReadId = ++sequence; renderSyncHeader();
+      vscode.postMessage({ type: "experience.request", requestId: syncReadId, action: "sync-status", input: {} });
+    }
+    function receiveSync(message) {
+      if (message.type === "experience.result" && message.requestId === syncReadId) {
+        syncReadId = undefined; syncError = message.error || "";
+        syncData = message.error ? undefined : message.data;
+        renderSyncHeader();
+        if (mode === "sync-status") experience.showSync(syncData || { hosts: [] }, syncError);
+        if (syncRefreshAgain) { syncRefreshAgain = false; refreshSync(); }
+        return true;
+      }
+      if (message.type === "docs.sync.result" && message.requestId === syncWriteId) {
+        syncWriteId = undefined; syncError = message.error || "";
+        syncData = message.data; renderSyncHeader();
+        if (syncError) switchMode("sync-status");
+        else if (mode === "sync-status") experience.showSync(syncData || { hosts: [] });
+        else if (requested) reload(true);
+        if (syncRefreshAgain || !syncData) { syncRefreshAgain = false; refreshSync(); }
+        return true;
+      }
+      return false;
+    }
     function markScope() {
       for (const tab of scopeTabs) { const on = tab.dataset.scope === scope; tab.setAttribute("aria-selected", String(on)); tab.tabIndex = on ? 0 : -1; }
     }
@@ -135,6 +248,8 @@
       vscode.postMessage({ type: "docs.list.request", requestId: listRequest, language });
     }
     function reload(background = false) {
+      if (!background) refreshSync();
+      if (mode !== "documents") { if (!background && mode !== "sync-status") experience.search(search.value); return; }
       requestList();
       if (!current) return;
       if (readPending) { reread = true; return; }
@@ -156,21 +271,21 @@
       }
       if (remember && current && (current.source !== target.source || current.path !== target.path)) trail.push(current);
       current = { source: target.source, path: target.path, anchor };
-      rendered = undefined; keepScroll = undefined; diagrams.clear();
+      rendered = undefined; keepScroll = undefined; diagrams.clear(); assets.clear();
       globalThis.AgentFactoryLoading.refreshing(view, false);
       readRequest = ++sequence; readStarted = readPending = true; reread = false; save(); renderList();
       view.replaceChildren(globalThis.AgentFactoryLoading.indicator(t("docs.reading"), "docs-status"));
       vscode.postMessage({ type: "docs.read.request", requestId: readRequest, source: target.source, path: target.path, language });
     }
-    search.addEventListener("input", () => { query = search.value; save(); renderList(); });
+    search.addEventListener("input", () => { query = search.value; save(); if (mode === "documents") renderList(); });
     function close() {
-      current = rendered = keepScroll = undefined; diagrams.clear(); trail.length = 0; readRequest = ++sequence;
+      current = rendered = keepScroll = undefined; diagrams.clear(); assets.clear(); trail.length = 0; readRequest = ++sequence;
       readStarted = readPending = reread = false;
       globalThis.AgentFactoryLoading.refreshing(view, false);
       save(); renderList(); renderHome();
     }
 
-    const same = item => current && current.source === item.source && current.path === item.path;
+    const same = item => current && current.source === item.source && (item.members ? item.members.includes(current.path) : current.path === item.path);
     /** With no document open, the viewer lists the current documents changed most recently. */
     function renderHome() {
       if (current) return;
@@ -209,19 +324,27 @@
           const hit = !needle || root.label.toLowerCase().includes(needle) || group.base.toLowerCase().includes(needle) || [entry.title, entry.description, entry.path, ...entry.files].some(value => value && value.toLowerCase().includes(needle));
           if (!hit) continue;
           root.count++;
-          const packageDir = entry.path.slice(0, entry.path.lastIndexOf("/"));
-          for (const path of [entry.path, ...entry.files]) {
-            if (needle && path !== entry.path && !path.toLowerCase().includes(needle) && ![entry.title, entry.description].some(value => value && value.toLowerCase().includes(needle))) continue;
-            const parts = (path.startsWith(prefix) ? path.slice(prefix.length) : path).split("/");
+          const below = path => path === group.base ? [] : (path.startsWith(prefix) ? path.slice(prefix.length) : path).split("/");
+          const place = folders => {
             let folder = root, dir = prefix.slice(0, -1);
-            for (const part of parts.slice(0, -1)) {
+            for (const part of folders) {
               dir = dir ? dir + "/" + part : part;
               let next = folder.folders.get(part);
               if (!next) { next = { key: entry.source + ":" + dir, dir, label: part, folders: new Map(), files: [] }; folder.folders.set(part, next); }
-              // The package folder carries the package's name and description for its tooltip.
-              if (dir === packageDir && /(?:^|\/)SKILL\.md$/.test(entry.path)) next.entry = entry;
               folder = next;
             }
+            return folder;
+          };
+          // A package is one document: its folder is a single row that opens SKILL.md, and its references open inside it.
+          if (/(?:^|\/)SKILL\.md$/.test(entry.path)) {
+            const parts = below(entry.path.slice(0, entry.path.lastIndexOf("/")));
+            place(parts.slice(0, -1)).files.push({ key: entry.source + ":" + entry.path, label: parts.at(-1) || entry.title, source: entry.source, path: entry.path, entry, members: [entry.path, ...entry.files] });
+            continue;
+          }
+          for (const path of [entry.path, ...entry.files]) {
+            if (needle && path !== entry.path && !path.toLowerCase().includes(needle) && ![entry.title, entry.description].some(value => value && value.toLowerCase().includes(needle))) continue;
+            const parts = below(path);
+            const folder = place(parts.slice(0, -1));
             folder.files.push({ key: entry.source + ":" + path, label: group.id === "docs-audit" ? entry.title : parts.at(-1), source: entry.source, path, entry,
               modified: entry.record && path === entry.path ? entry.modified : undefined });
             if (entry.record) folder.records = true;
@@ -324,8 +447,8 @@
         for (let open = index - 1; open >= 0; open--) if (tokens[open].type === "link_open") return (tokens[open].attrGet("href") || "").startsWith(ANCHOR) ? "</span>" : "</a>";
         return "</a>";
       };
-      // Images are shown as links to their file; the viewer loads no project images.
-      md.renderer.rules.image = (tokens, index) => `<a href="#" class="docs-link" data-href="${escape(tokens[index].attrGet("src") || "")}">${escape(tokens[index].content || tokens[index].attrGet("src") || "")}</a>`;
+      // An image becomes a link to its file; a linked image inside the document source is then drawn in its place.
+      md.renderer.rules.image = (tokens, index) => `<a href="#" class="docs-link" data-image="true" data-href="${escape(tokens[index].attrGet("src") || "")}">${escape(tokens[index].content || tokens[index].attrGet("src") || "")}</a>`;
       body.innerHTML = md.render(prepared);
       for (const heading of body.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
         if (!heading.id) heading.id = slug(heading.textContent);
@@ -357,9 +480,88 @@
           let entry = diagrams.get(key);
           if (!entry) { entry = { source, path: target.path, figures: [] }; diagrams.set(key, entry); }
           entry.figures.push(figure);
+        } else if (IMAGE.test(target.path) || CSV.test(target.path)) {
+          // An image replaces its own link; a dataset is drawn as a table after the block that links it.
+          const block = link.closest("p, li, td") || link;
+          const figure = node("figure", undefined, "docs-asset"); figure.dataset.path = target.path;
+          figure.append(globalThis.AgentFactoryLoading.indicator(t("docs.asset.loading"), "docs-status"));
+          if (link.dataset.image) { figure.dataset.alt = link.textContent; link.replaceWith(figure); }
+          else if (block.tagName === "TD") block.append(figure); else block.after(figure);
+          const key = source + "\0" + target.path;
+          let entry = assets.get(key);
+          if (!entry) { entry = { source, path: target.path, figures: [] }; assets.set(key, entry); }
+          entry.figures.push(figure);
         }
       }
       return body;
+    }
+    function requestAsset(entry) {
+      entry.requestId = ++sequence;
+      vscode.postMessage({ type: "docs.read.request", requestId: entry.requestId, source: entry.source, path: entry.path, language });
+    }
+    function renderAsset(entry, message) {
+      const signature = JSON.stringify([message.error, message.text, message.image]);
+      if (entry.signature === signature) return;
+      entry.signature = signature;
+      for (const figure of entry.figures) {
+        const open = node("button", undefined, "docs-asset-open"); open.type = "button"; open.title = entry.path;
+        open.addEventListener("click", () => vscode.postMessage({ type: "docs.open", source: entry.source, path: entry.path }));
+        if (message.error) figure.replaceChildren(node("p", t("docs.asset.error", message.error), "docs-status docs-error"));
+        else if (message.image) {
+          const image = node("img"); image.src = message.image; image.alt = figure.dataset.alt || entry.path.split("/").pop();
+          open.append(image); figure.replaceChildren(open);
+        } else {
+          const rows = csvRows(message.text || "");
+          const table = node("table"), head = node("thead"), body = node("tbody");
+          rows.forEach((cells, index) => {
+            const row = node("tr");
+            for (const cell of cells) row.append(node(index ? "td" : "th", cell));
+            (index ? body : head).append(row);
+          });
+          table.append(head, body);
+          const scroll = node("div", undefined, "docs-table"); scroll.tabIndex = 0; scroll.append(table);
+          open.textContent = entry.path.split("/").pop();
+          const caption = node("figcaption"); caption.append(open);
+          figure.replaceChildren(scroll, caption);
+        }
+      }
+    }
+    /** The package holding a document: the entry whose SKILL.md or reference list contains it. */
+    function packageOf(source, path) {
+      for (const group of groups || []) {
+        for (const entry of group.entries) {
+          if (entry.source === source && /(?:^|\/)SKILL\.md$/.test(entry.path) && (entry.path === path || entry.files.includes(path))) return entry;
+        }
+      }
+      return undefined;
+    }
+    /** A package reads as one document: its overview and references are switched in place from one row of tabs. */
+    function packageTabs(message) {
+      const entry = packageOf(message.source, message.path);
+      if (!entry || !entry.files.length) return undefined;
+      const dir = entry.path.slice(0, entry.path.lastIndexOf("/") + 1);
+      const nav = node("nav", undefined, "docs-scopes docs-package"); nav.setAttribute("aria-label", t("docs.package"));
+      for (const path of [entry.path, ...[...entry.files].sort((a, b) => a.localeCompare(b))]) {
+        const name = path === entry.path ? t("docs.package.entry") : path.slice(dir.length).replace(/^references\//, "").replace(/\.(?:md|markdown)$/i, "");
+        const tab = node("button", name, "docs-scope docs-package-tab"); tab.type = "button"; tab.title = path;
+        if (path === message.path) tab.setAttribute("aria-current", "page");
+        tab.addEventListener("click", () => { if (path !== message.path) open({ source: message.source, path }); });
+        nav.append(tab);
+      }
+      return nav;
+    }
+    /** Front matter and metadata.yaml as one list of fields; a field both repeat with the same value is shown once. */
+    function metadataList(front, metadata) {
+      const list = [...fields(front || ""), ...fields(metadata || "")]
+        .filter((field, index, all) => all.findIndex(other => other.key === field.key && other.value === field.value) === index);
+      if (!list.length) return undefined;
+      const grid = node("dl", undefined, "docs-metadata"); grid.setAttribute("aria-label", t("docs.metadata"));
+      for (const field of list) {
+        grid.append(node("dt", field.key));
+        const value = node("dd", field.value); if (field.block) value.classList.add("docs-metadata-block");
+        grid.append(value);
+      }
+      return grid;
     }
     function scrollTo(anchor) {
       if (!anchor) { view.scrollTop = 0; return; }
@@ -369,7 +571,7 @@
     }
     function renderDocument(message) {
       rendered = message;
-      diagrams.clear();
+      diagrams.clear(); assets.clear();
       const header = node("header", undefined, "docs-head");
       // Only the file name is shown; the explorer already shows where it lives and the tooltip holds the full path.
       const path = node("span", message.path.startsWith("@docs-audit/") ? t("docs.audit.history") : message.path.split("/").pop(), "docs-path");
@@ -385,18 +587,23 @@
       const shut = node("button", t("docs.close"), "maestro-button"); shut.type = "button";
       shut.addEventListener("click", close);
       actions.append(original, shut);
+      if (experience && message.source === "project" && message.revision) {
+        actions.prepend(experience.useButton({ kind: "document", path: message.path, revision: message.revision }));
+      } else if (experience && message.evidenceError) {
+        const unavailable = node("button", t("experience.use"), "maestro-button"); unavailable.type = "button";
+        unavailable.disabled = true; unavailable.title = message.evidenceError; actions.prepend(unavailable);
+      }
       header.append(path, actions);
       view.replaceChildren(header);
+      const members = packageTabs(message);
+      if (members) view.append(members);
       const head = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(message.text);
-      // Front matter and metadata.yaml are records about the document; they stay folded below its title line.
-      const meta = [head?.[1], message.metadata].filter(Boolean).join("\n---\n");
-      if (meta) {
-        const fold = node("details", undefined, "docs-metadata");
-        fold.append(node("summary", t("docs.metadata")), node("pre", meta));
-        view.append(fold);
-      }
+      // Front matter and metadata.yaml describe the document; they are listed as fields above its body.
+      const meta = metadataList(head?.[1], message.metadata);
+      if (meta) view.append(meta);
       view.append(markdown(message.source, message.path, head ? message.text.slice(head[0].length) : message.text));
       for (const entry of diagrams.values()) requestDiagram(entry);
+      for (const entry of assets.values()) requestAsset(entry);
       if (keepScroll !== undefined) { view.scrollTop = keepScroll; keepScroll = undefined; } else scrollTo(current?.anchor);
     }
 
@@ -404,12 +611,18 @@
       setVisible(next) {
         visible = next;
         if (!visible) return;
+        refreshSync();
+        if (mode !== "documents") return;
         if (!requested) requestList();
         if (current && !readStarted) open(current, current.anchor, false);
         else if (!current) renderHome();
       },
       receive(message) {
-        if (message.type === "control.docs.open") { open(message);
+        if (receiveSync(message)) return;
+        if (message.type === "experience.result") { experience?.receive(message); return; }
+        if (message.type === "docs.changed" && visible) refreshSync();
+        if (mode !== "documents" && message.type !== "control.docs.open") return;
+        if (message.type === "control.docs.open") { if (mode !== "documents") switchMode("documents"); open(message);
         } else if (message.type === "docs.tree.state") {
           expanded.clear(); collapsed.clear();
           for (const key of message.expanded) expanded.add(key);
@@ -422,20 +635,32 @@
           listPending = false;
           const changed = listError !== (message.error || "") || !groups || (!message.error && JSON.stringify(groups) !== JSON.stringify(message.groups || []));
           listError = message.error || ""; if (!message.error) groups = message.groups || [];
-          if (changed) { renderList(); renderHome(); }
+          if (changed) {
+            renderList(); renderHome();
+            // The package tabs need the list; a document read before it arrived gains them now.
+            if (rendered) {
+              const old = view.querySelector(".docs-package"), members = packageTabs(rendered);
+              if (old && members) old.replaceWith(members); else if (old) old.remove(); else if (members) view.querySelector(".docs-head")?.after(members);
+            }
+          }
           if (relist) { relist = false; requestList(); }
         } else if (message.type === "docs.read") {
-          if (message.requestId !== readRequest) return;
+          if (message.requestId !== readRequest) {
+            const entry = [...assets.values()].find(item => item.requestId === message.requestId);
+            if (entry) renderAsset(entry, message);
+            return;
+          }
           readPending = false;
           globalThis.AgentFactoryLoading.refreshing(view, false);
           if (message.error) {
-            keepScroll = rendered = undefined; diagrams.clear();
+            keepScroll = rendered = undefined; diagrams.clear(); assets.clear();
             view.replaceChildren(node("p", t("docs.readError", message.error), "docs-status docs-error"));
-          } else if (rendered && rendered.source === message.source && rendered.path === message.path && rendered.text === message.text && rendered.metadata === message.metadata) {
+          } else if (rendered && rendered.source === message.source && rendered.path === message.path && rendered.text === message.text && rendered.metadata === message.metadata && rendered.revision === message.revision) {
             // A save anywhere in the watched roots is only an invalidation, not evidence this document changed.
             // Keep selection, expanded metadata and images; linked diagrams can have changed independently.
             keepScroll = undefined;
             for (const entry of diagrams.values()) requestDiagram(entry);
+            for (const entry of assets.values()) requestAsset(entry);
           } else {
             if (keepScroll !== undefined) keepScroll = view.scrollTop;
             renderDocument(message);

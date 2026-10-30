@@ -256,3 +256,19 @@ test('wrapped Skill reads include local canonical docs and owned prompts', () =>
   assert.equal(docs('command cat skills/agent/SKILL.md skills/convention/references/testing.md').length, 2);
   assert.deepEqual(docs('bash -lc "echo skills/agent/SKILL.md"'), []);
 });
+
+test("a task's domain label follows its recorded ID through merges, then placement, then recorded names", () => {
+  const label = (...args) => JSON.parse(JSON.stringify(context.agentFactoryExecutionReferences.domainLabel(...args)));
+  const registry = {
+    domains: [{ id: "domain-aaaaaaaaaaaa", name: "확장 UI", aliases: ["UI"] }, { id: "domain-bbbbbbbbbbbb", name: "플러그인 런타임", aliases: [], proposed: true }],
+    assignments: { "work-a": { domainId: "domain-bbbbbbbbbbbb" } },
+    mergedDomains: { "domain-cccccccccccc": { name: "통제 화면", aliases: [], mergedInto: "domain-dddddddddddd" }, "domain-dddddddddddd": { name: "Main 채팅", aliases: [], mergedInto: "domain-aaaaaaaaaaaa" } }
+  };
+  assert.deepEqual(label(registry, { domainId: "domain-cccccccccccc", recorded: "통제 화면" }), { domainId: "domain-aaaaaaaaaaaa", name: "확장 UI", basis: "record", recorded: "통제 화면" });
+  assert.equal(label(registry, { domainId: "domain-cccccccccccc", agentId: "work-a" }).name, "확장 UI", "a task's record wins over a later placement");
+  assert.deepEqual(label(registry, { domainId: "domain-cccccccccccc", agentId: "work-a" }, "membership"), { domainId: "domain-bbbbbbbbbbbb", name: "플러그인 런타임", basis: "membership", proposed: true });
+  assert.equal(label(registry, { recorded: "ui" }).domainId, "domain-aaaaaaaaaaaa", "former names match");
+  assert.equal(label(registry, { recorded: "통제 화면" }).domainId, "domain-aaaaaaaaaaaa", "merged names match");
+  assert.deepEqual(label(registry, { recorded: "문서" }), { name: "문서", basis: "unmatched" });
+  assert.deepEqual(label(undefined, {}), { name: "", basis: "none" });
+});

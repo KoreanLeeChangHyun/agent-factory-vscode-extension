@@ -35,20 +35,20 @@ globalThis.AgentFactoryChat.settingsTabOrder = function (host) {
   }
   function isAfter(event, tab) {
     const rect = tab.getBoundingClientRect();
-    return event.clientX > rect.left + rect.width / 2;
+    return tablist.getAttribute("aria-orientation") === "vertical" ? event.clientY > rect.top + rect.height / 2 : event.clientX > rect.left + rect.width / 2;
   }
 
   for (const tab of tabs) {
     tab.draggable = true;
     tab.dataset.i18nTitle = "ui.settings.tabs.reorder";
     tab.title = t("ui.settings.tabs.reorder");
-    tab.setAttribute("aria-keyshortcuts", "Alt+ArrowLeft Alt+ArrowRight");
+    tab.setAttribute("aria-keyshortcuts", "Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown");
     tab.addEventListener("keydown", function (event) {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !(["ArrowLeft", "ArrowRight"].includes(event.key) || tablist.getAttribute("aria-orientation") === "vertical" && ["ArrowUp", "ArrowDown"].includes(event.key))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const visible = visibleTabs();
-      const offset = event.key === "ArrowRight" ? 1 : -1;
+      const offset = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : -1;
       const target = visible[visible.indexOf(tab) + offset];
       if (target) move(tab, target, offset > 0);
     });

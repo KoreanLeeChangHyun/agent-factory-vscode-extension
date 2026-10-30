@@ -201,12 +201,12 @@
 }
 
 /* Provider identity colours for the model name; role colours stay on the role text. */
-.domain-performer-model[data-provider="codex"] { color: color-mix(in srgb, #10a37f 45%, var(--af-muted)); }
-.domain-performer-model[data-provider="claude"] { color: color-mix(in srgb, #d97757 45%, var(--af-muted)); }
-.domain-performer-model[data-provider="antigravity"] { color: color-mix(in srgb, #4c8df6 45%, var(--af-muted)); }
-.vscode-light .domain-performer-model[data-provider="codex"] { color: #0b6e56; }
-.vscode-light .domain-performer-model[data-provider="claude"] { color: #a4472a; }
-.vscode-light .domain-performer-model[data-provider="antigravity"] { color: #1f5fc4; }
+:is(.domain-performer-model, .work-run-model)[data-provider="codex"] { color: color-mix(in srgb, #10a37f 45%, var(--af-muted)); }
+:is(.domain-performer-model, .work-run-model)[data-provider="claude"] { color: color-mix(in srgb, #d97757 45%, var(--af-muted)); }
+:is(.domain-performer-model, .work-run-model)[data-provider="antigravity"] { color: color-mix(in srgb, #4c8df6 45%, var(--af-muted)); }
+.vscode-light :is(.domain-performer-model, .work-run-model)[data-provider="codex"] { color: #0b6e56; }
+.vscode-light :is(.domain-performer-model, .work-run-model)[data-provider="claude"] { color: #a4472a; }
+.vscode-light :is(.domain-performer-model, .work-run-model)[data-provider="antigravity"] { color: #1f5fc4; }
 .domain-performer-model { color: var(--af-foreground); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .domain-history-controls, .domain-capacity { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 0; min-width: 0; margin: 0; }
 .domain-history-controls select { flex: 1 1 140px; min-width: 0; max-width: 100%; height: auto; padding-block: 3px; }
@@ -215,7 +215,7 @@
 .domain-capacity input { width: 65px; padding: 3px 5px; }
 .domain-capacity-error { flex-basis: 100%; color: var(--vscode-errorForeground); }
 /* High-contrast themes retain the host's text and edge colors. */
-:is(.vscode-high-contrast, .vscode-high-contrast-light) .domain-performer-model[data-provider] { color: var(--vscode-foreground); }
+:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.domain-performer-model, .work-run-model)[data-provider] { color: var(--vscode-foreground); }
 :is(.vscode-high-contrast, .vscode-high-contrast-light) .domain-tag {
   color: var(--vscode-foreground); border-color: var(--vscode-contrastBorder, var(--vscode-foreground));
 }
@@ -224,7 +224,7 @@
   .domain-tag { color: CanvasText; background: Canvas; border-color: CanvasText; }
   .domain-row-toggle { color: CanvasText; }
   .domain-model-lines { --domain-guide: CanvasText; }
-  .domain-performer-model[data-provider] { color: CanvasText; }
+  :is(.domain-performer-model, .work-run-model)[data-provider] { color: CanvasText; }
   .domain-task-preview[aria-current="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
 }
 

@@ -24,8 +24,6 @@ export type RequestReason = "routing" | "queued" | "no-run-recorded" | "routing-
   | "performer-running" | "performer-queued" | "awaiting-report" | "report-running" | "report-failed" | "run-failed"
   | "answer-delivered" | "result-reported" | "confirmed" | "cancelled" | "output-queued" | "output-processing"
   | "interview-preparing" | "interview-answer" | "planning-organizing" | "planning-input" | "planning-run";
-/** Stages before any work starts; both screens list them first. */
-export const PRE_START_STAGES: readonly RequestStage[] = ["not-started", "interviewing", "planning"];
 
 export interface TrackedRun { readonly agentId: string; readonly runId: string; readonly status: string; readonly kind: "conductor" | "report" | "work" | "verification" }
 export interface TrackedCorrection { readonly messageId: string; readonly text: string; readonly kind: "answer" | "continue"; readonly at?: string }
@@ -102,9 +100,13 @@ function taskStates(entries: readonly ProjectTaskEntry[]): Map<string, TaskState
       const runs = (task.runs ?? []).map(run => ({ agentId: run.agentId, runId: run.runId, role: run.role, status: run.status,
         parentRunId: run.parentRunId, at: latest(time(run.finishedAt), time(run.updatedAt), time(run.startedAt), time(run.acceptedAt)) }));
       // The task's current state governs earlier attempts; a closed workflow has no pending steps.
-      const status = TERMINAL.has(entry.status) ? entry.status : task.verificationStatus === "running" ? "running" : task.workStatus ?? runs.at(-1)?.status ?? "unknown";
+      // A loop at runtime-error has stopped: its task is not still queued for a performer.
+      const status = TERMINAL.has(entry.status) ? entry.status : entry.status === "runtime-error" ? "failed"
+        : task.verificationStatus === "running" ? "running" : task.workStatus ?? runs.at(-1)?.status ?? "unknown";
       const ended = runs.filter(run => TERMINAL.has(run.status)).map(run => run.at);
-      const state: TaskState = { status, runs, endedAt: TERMINAL.has(status) ? latest(...ended) : undefined, updatedAt: latest(...runs.map(run => run.at), time(entry.updatedAt)) };
+      // A stopped loop can stop while its run is still recorded as running: the stop itself is the end.
+      const endedAt = !TERMINAL.has(status) ? undefined : entry.status === "runtime-error" ? latest(...ended, time(entry.updatedAt)) : latest(...ended);
+      const state: TaskState = { status, runs, endedAt, updatedAt: latest(...runs.map(run => run.at), time(entry.updatedAt)) };
       for (const parent of new Set(runs.map(run => run.parentRunId).filter((id): id is string => Boolean(id)))) {
         const key = JSON.stringify([entry.mainAgentId, parent]);
         byParent.set(key, [...byParent.get(key) ?? [], state]);
@@ -155,6 +157,14 @@ export function trackRequests(input: LedgerInput): TrackedRequest[] {
       const own = runs.filter(item => !ownerOfRun.has(item.run.runId) || ownerOfRun.get(item.run.runId) === messageId);
       requests.set(messageId, { messageId, corrections: [], runs: [...runs], reports: [] });
       for (const item of own) ownerOfRun.set(item.run.runId, messageId);
+    }
+    // An engine report carries no message reference, so a report restored from the conversation history has no
+    // message ID. Its recorded text still names the delegating run; without it the request waits for a report forever.
+    const reported = new Set(reports.flatMap(report => report.runs.map(item => item.run.runId)));
+    for (const item of allRuns) {
+      if (item.run.messageIds?.length || !item.run.request?.startsWith(REPORT_MARKER) || reported.has(item.run.runId)) continue;
+      reported.add(item.run.runId);
+      reports.push({ text: item.run.request, runs: [item] });
     }
     // An engine report continues the conductor run that delegated the reported work.
     let attached = true;

@@ -228,7 +228,7 @@ test('editor tab is singleton per project under concurrent opening; close/reopen
   // One restorable view type; each tab carries its own project binding.
   assert.ok(f.panels.every(panel=>panel.type==='agentFactory.controlCenter'));
   f.panels[2].send({type:'client.ready'});await settle();
-  assert.equal(JSON.stringify(f.panels[2].messages.find(value=>value.type==='control.center.project')),JSON.stringify({type:'control.center.project',projectRoot:'/projects/B',view:'performers',tabOrder:[]}));
+  assert.equal(JSON.stringify(f.panels[2].messages.find(value=>value.type==='control.center.project')),JSON.stringify({type:'control.center.project',projectRoot:'/projects/B',view:'flow',tabOrder:[]}));
   assert.equal(f.reads.at(-1),'/projects/B');
   f.windows.dispose();assert.ok(f.panels.every(panel=>panel.disposed));
 });
@@ -389,9 +389,9 @@ test('restored tabs rebind their project; duplicates and races with manual openi
   const a=restored(2);await f.windows.revive('/projects/A',a);
   assert.equal(a.disposed,false);assert.equal(a.webview.html,'<html>Center</html>');assert.equal(a.webview.options.enableScripts,true);
   // The only open project needs no name in its tab title.
-  assert.equal(a.title,'Performers');assert.equal(a.viewColumn,2,'Restored tab keeps the position VS Code restored');
+  assert.equal(a.title,'Work');assert.equal(a.viewColumn,2,'Restored tab keeps the position VS Code restored');
   a.send({type:'client.ready'});await settle();
-  assert.equal(JSON.stringify(a.messages.find(value=>value.type==='control.center.project')),JSON.stringify({type:'control.center.project',projectRoot:'/projects/A',view:'performers',tabOrder:[]}));
+  assert.equal(JSON.stringify(a.messages.find(value=>value.type==='control.center.project')),JSON.stringify({type:'control.center.project',projectRoot:'/projects/A',view:'flow',tabOrder:[]}));
   assert.ok(a.messages.some(value=>value.type==='project.tasks'));
   assert.equal(f.timers.length,1,'One poller for the restored tab');
   // A manual open focuses the restored tab instead of creating another.
@@ -423,6 +423,7 @@ test('hiding a tab is not closing it; only dispose ends polling', async()=>{
 test('each screen opens as its own editor tab and a restored tab keeps its screen', async()=>{
   const module={exports:{}};runInNewContext(centerBundle.outputFiles[0].text,{module,exports:module.exports,Buffer,require:name=>name==='vscode'?{}:nodeRequire(name)});
   const view=module.exports.restoredControlCenterView;
+  assert.equal(view({controlView:'performers'}),'flow','legacy performer editors restore to the unified work screen');
   assert.equal(view({controlView:'logs'}),'logs');
   assert.equal(view({controlView:'usage'}),'dashboard','legacy usage editors restore to the dashboard');
   assert.equal(view({controlView:'dashboard'}),'dashboard');
@@ -430,8 +431,8 @@ test('each screen opens as its own editor tab and a restored tab keeps its scree
   assert.equal(view({usageVisible:true}),'dashboard','tabs saved before separate editors keep their visible screen');
   assert.equal(view({flowsVisible:true}),'flow');
   assert.equal(view({logsVisible:true}),'logs');
-  assert.equal(view({controlView:'bogus'}),'performers');
-  assert.equal(view(undefined),'performers');
+  assert.equal(view({controlView:'bogus'}),'flow');
+  assert.equal(view(undefined),'flow');
   const f=editorFixture();
   await f.windows.open('/projects/A');await f.windows.open('/projects/A',undefined,'logs');await f.windows.open('/projects/A',undefined,'logs');
   assert.equal(f.panels.length,2,'the logs screen gets one editor of its own, reused on the next open');
@@ -572,12 +573,16 @@ test('each periodic read follows running workers\' latest action without re-read
   action={category:'tool',phase:'completed',text:'Reasoning',kind:'think'};f.timers.at(-1).callback();for(let i=0;i<4;i++)await settle();
   assert.deepEqual(json(lists().at(-1).team.workers[0].latestRun.liveActivity),json(action));
   liveFails=true;f.timers.at(-1).callback();for(let i=0;i<4;i++)await settle();
-  assert.equal(panel.messages.at(-1).type,'project.tasks.unchanged','A failed live read keeps the last roster');
+  assert.equal(panel.messages.at(-1).type,'project.tasks','The unified work screen surfaces failed live reads');
+  assert.equal(panel.messages.at(-1).team.status,'error');
   windows.dispose();f.windows.dispose();
 });
 
 test('display domains prefer the editable membership, then the recorded allocation name through former names', async()=>{
-  const context={Intl,Date};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={Intl,Date};
+  // The shared domain label resolver loads before maestro.js in the control center.
+  runInNewContext(await readFile(new URL('../../static/js/execution-references.js',import.meta.url),'utf8'),context);
+  runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
   const resolve=context.AgentFactoryChat.maestroDomain;
   const registry={revision:3,domains:[{id:'domain-aaaaaaaaaaaa',name:'Extension UI',aliases:['Extension']},{id:'domain-bbbbbbbbbbbb',name:'Docs',aliases:[]}],
     assignments:{'work-moved':{domainId:'domain-bbbbbbbbbbbb',setBy:{actor:'human'}},'work-unset':{domainId:null,setBy:{actor:'human'}}}};
@@ -592,6 +597,10 @@ test('display domains prefer the editable membership, then the recorded allocati
   const withNew={...registry,domains:[...registry.domains,{id:'domain-cccccccccccc',name:'미분류',provisional:true,aliases:[]}],assignments:{'work-placed':{domainId:'domain-cccccccccccc',setBy:{actor:'human'}}}};
   assert.deepEqual(plain(resolve(withNew,'work-new',{domain:'미분류'})),{key:'name:미분류',name:'미분류',basis:'allocation',recorded:'미분류'});
   assert.equal(resolve(withNew,'work-placed',{}).key,'domain-cccccccccccc');
+  // A task's recorded domain ID follows a merge to the domain that holds it now.
+  const merged={...registry,mergedDomains:{'domain-dddddddddddd':{name:'Control screen',aliases:[],mergedInto:'domain-aaaaaaaaaaaa'}}};
+  assert.equal(resolve(merged,'work-new',{domainId:'domain-dddddddddddd',domain:'Control screen'}).name,'Extension UI');
+  assert.equal(resolve(merged,'work-new',{domain:'control screen'}).domainId,'domain-aaaaaaaaaaaa','merged names keep linking');
 });
 
 
@@ -888,6 +897,20 @@ test('dashboard account reads use host-owned authentication and preserve request
   const report=panel.messages.find(value=>value.type==='usage.account.report');
   assert.equal(report.requestId,71);assert.deepEqual(report.accounts,[observation]);
   windows.dispose();
+  let complete;
+  const cachedReader=async()=>new Promise(resolve=>{complete=resolve;});
+  cachedReader.snapshot=async()=>[observation];
+  const restored=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(9).fill(undefined),cachedReader);
+  await restored.open('/projects/account',undefined,'dashboard');
+  const reopened=f.panels.at(-1);reopened.send({type:'client.ready'});reopened.send({type:'usage.account.request',requestId:72});
+  for(let i=0;i<4;i++)await settle();
+  const interim=reopened.messages.filter(value=>value.type==='usage.account.report');
+  assert.equal(interim.length,1);assert.equal(interim[0].refreshing,true);assert.equal(interim[0].requestId,72);assert.deepEqual(interim[0].accounts,[observation]);
+  complete([{...observation,windows:[{...observation.windows[0],usedPercent:7}]}]);
+  for(let i=0;i<4;i++)await settle();
+  const final=reopened.messages.filter(value=>value.type==='usage.account.report').at(-1);
+  assert.notEqual(final.refreshing,true);assert.equal(final.requestId,72);assert.equal(final.accounts[0].windows[0].usedPercent,7);
+  restored.dispose();
 });
 
 test('notes center reuses stored notes, preserves revisions and binds insertion and draft handoff to the source chat', async () => {
@@ -923,12 +946,13 @@ test('notes center reuses stored notes, preserves revisions and binds insertion 
   assert.equal((await store.list('workspace'))[0].body, 'Updated');
   assert.equal((await store.list('global')).length, 0);
   panel.send({ type: 'notes.insert', text: 'To composer only', requestId: 'insert-one' }); await settle();
-  assert.deepEqual(inserted[0], ['/projects/A', 'To composer only', 'chat-a']);
+  assert.deepEqual(JSON.parse(JSON.stringify(inserted[0])), ['/projects/A', 'To composer only', 'chat-a', []]);
   panel.send({ type: 'notes.insert', text: 'fail', requestId: 'insert-two' }); await settle();
   assert.match(panel.messages.findLast(message => message.type === 'notes.insert.result').error, /Chat closed/);
   assert.equal(f.actions.length, 0);
   await f.windows.open('/projects/B');
   f.panels[1].send({ type: 'notes.insert', text: 'Choose a chat', requestId: 'insert-three' }); await settle();
-  assert.deepEqual(inserted[2], ['/projects/B', 'Choose a chat', undefined]);
+  assert.deepEqual(inserted[2].slice(0, 3), ['/projects/B', 'Choose a chat', undefined]);
+  assert.equal(inserted[2][3].length, 0);
   f.windows.dispose();
 });

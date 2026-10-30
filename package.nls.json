@@ -11,6 +11,7 @@
   "agentFactory.mainChat.resume.title": "Agent Factory: Resume Conductor",
   "agentFactory.mainChat.rename.title": "Rename Conductor",
   "agentFactory.mainChat.clearConversation.title": "Clear Conversation",
+  "agentFactory.secureValues.manage.title": "Manage Secure Keys",
   "agentFactory.loadingAnimations.preview.title": "Preview Loading Animations",
   "agentFactory.diagnostics.open.title": "Open Diagnostics Log",
   "agentFactory.desktopBot.show.title": "Show Desktop Bot",
@@ -62,8 +63,15 @@
   "agentFactory.conductorQueue.enabled.description": "Experimental development harness: route chat through the multi-conductor queue with fake conductor and worker drivers.",
   "agentFactory.conductorQueue.drivers.description": "Conductor queue drivers: fake (development, no model calls) or managed (conductor and workers run through the plugin with this chat's Conductor and Work models and permissions).",
   "agentFactory.conductorQueue.approval.description": "Worker delegations created by a conductor in the queue harness wait for approval (required) or start immediately (bypass).",
-  "agentFactory.sidebar.center.title": "Control Center",
+  "agentFactory.sidebar.center.title": "Settings",
   "agentFactory.mainChat.gitPath.description": "Absolute path to the Git executable. Leave empty for automatic detection.",
   "agentFactory.mainChat.nodePath.description": "Absolute path to the Node.js executable. Leave empty for automatic detection.",
-  "agentFactory.mainChat.npmPath.description": "Absolute path to the npm executable. Leave empty for automatic detection."
+  "agentFactory.mainChat.npmPath.description": "Absolute path to the npm executable. Leave empty for automatic detection.",
+  "agentFactory.mainChat.playwrightPath.description": "Absolute path to the installed node_modules/playwright folder the test tools load. Leave empty for automatic detection.",
+  "agentFactory.mainChat.chromiumPath.description": "Absolute path to the Chromium or Chrome executable the test tools launch. Leave empty to use the browser Playwright installed.",
+  "agentFactory.account.signIn.title": "Sign in with social account",
+  "agentFactory.account.signOut.title": "Sign out",
+  "work.pending.unavailable": "This query is no longer an unsent failed message. Refresh its status before trying again.",
+  "work.pending.missing": "The original send data is unavailable. Check this message in its original conversation.",
+  "work.pending.retryFailed": "The message could not be resent. Check the conversation error and try again."
 }

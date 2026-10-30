@@ -68,6 +68,26 @@ except BaseException:
     raise
 `;
 
+// Retention for published bundles: each topic keeps its newest few plus every bundle from the last week.
+const KEEP_PER_TOPIC = 5, KEEP_DAYS = 7, BUNDLE = /^([a-zA-Z0-9][a-zA-Z0-9._-]*)__(\d{13})-[0-9a-f-]{36}\.zip$/;
+function pruneBundles(directory, now = Date.now()) {
+  const topics = new Map(), removed = [];
+  for (const name of fs.readdirSync(directory)) {
+    const match = BUNDLE.exec(name);
+    if (!match || !fs.lstatSync(path.join(directory, name)).isFile()) continue;
+    if (!topics.has(match[1])) topics.set(match[1], []);
+    topics.get(match[1]).push({ name, at: Number(match[2]) });
+  }
+  for (const bundles of topics.values()) {
+    bundles.sort((a, b) => b.at - a.at);
+    for (const bundle of bundles.slice(KEEP_PER_TOPIC)) {
+      if (now - bundle.at < KEEP_DAYS * 86400000) continue;
+      fs.unlinkSync(path.join(directory, bundle.name)); removed.push(bundle.name);
+    }
+  }
+  return removed;
+}
+
 function createArtifactOutput(workspace = path.resolve(__dirname, '../../..')) {
   const pending = new Map();
   function artifactDirectory(topic, explicit) {
@@ -88,6 +108,7 @@ function createArtifactOutput(workspace = path.resolve(__dirname, '../../..')) {
       fs.rmSync(item.scratch, { recursive: true });
       pending.delete(key);
       outputs.push(filename);
+      pruneBundles(item.directory);
     }
     return outputs;
   }
@@ -109,4 +130,4 @@ process.once('exit', () => {
     process.exitCode = 1;
   }
 });
-module.exports = { ...output, createArtifactOutput, prepareArtifactEnvironment, validateArtifactPath, domains };
+module.exports = { ...output, createArtifactOutput, prepareArtifactEnvironment, validateArtifactPath, pruneBundles, domains };

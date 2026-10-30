@@ -1,90 +1,143 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { artifactDirectory } = require('../support/artifact-output.cjs');
+const { revealSetting, settleSettings } = require('./settings-fit.cjs');
 
-// Settings → Domains lists each domain's maximum operating sessions and saves it through the host.
+// Settings → Domains exposes actions directly; editing stays in the selected row.
 async function checkDomainSettings(page) {
   const emit = message => page.evaluate(message => new Promise(resolve => { window.postMessage(message, '*'); requestAnimationFrame(() => requestAnimationFrame(resolve)); }), message);
   const sent = type => page.evaluate(type => (window.sentMessages || []).filter(m => m.type === type), type);
-  await page.locator('#status-settings-button').click();
+  await page.goto(new URL('/center?view=home&lang=ko', page.url()).href);
   await page.locator('#settings-tab-domains').click();
   const panel = page.locator('#settings-panel-domains');
   assert.equal(await panel.isVisible(), true);
   assert.equal((await sent('domains.request')).length, 1, 'opening the tab asks for the domains');
   assert.match(await panel.innerText(), /(Loading domains|도메인을 불러오는 중)/);
-  const domains = { revision: 3, domains: [{ id: 'docs', name: '문서 관리', maxSessions: 5 }, { id: 'ui', name: '확장 UI', maxSessions: 2 }, { id: 'old', name: '', provisional: true }], assignments: {} };
-  await emit({ type: 'project.domains', domains });
-  assert.equal(await panel.locator('.domain-setting').count(), 2, 'provisional domains are not listed');
-  const docs = panel.locator('.domain-setting[data-domain-id="docs"]');
-  assert.equal(await docs.locator('input').inputValue(), '5');
-  await docs.locator('input').fill('3');
-  await emit({ type: 'project.domains', domains });
-  assert.equal(await docs.locator('input').inputValue(), '3', 'a refresh keeps an unsaved edit');
-  await docs.locator('button').click();
-  assert.deepEqual((await sent('domain.capacity')).at(-1), { type: 'domain.capacity', domainId: 'docs', maxSessions: 3, revision: 3 });
-  assert.equal(await docs.locator('button').isDisabled(), true, 'one save at a time');
-  await emit({ type: 'project.domains', domainId: 'docs', error: 'revision conflict' });
-  assert.match(await docs.getByRole('alert').innerText(), /revision conflict/);
-  await docs.locator('button').click();
-  await emit({ type: 'project.domains', domainId: 'docs', domains: { ...domains, revision: 4, domains: [{ ...domains.domains[0], maxSessions: 3 }, domains.domains[1]] } });
-  assert.equal(await docs.getByRole('alert').count(), 0);
-  assert.equal(await docs.locator('input').inputValue(), '3');
-  assert.equal(await docs.locator('button').isDisabled(), false);
+  // Review actions: a domain Main proposed is accepted, merged into another, archived, restored or deleted when empty.
+  const managed = { revision: 5, domains: [{ id: 'domain-aaaaaaaaaaaa', name: '통제 화면', proposed: true, maxSessions: 5, aliases: [] },
+    { id: 'domain-bbbbbbbbbbbb', name: '확장 UI', maxSessions: 5, aliases: ['UI'] }, { id: 'domain-cccccccccccc', name: '분류', maxSessions: 5, aliases: [] },
+    { id: 'domain-dddddddddddd', name: '옛 영역', maxSessions: 5, aliases: [], archived: { actor: 'human', at: '', source: 'control-center' } },
+    { id: 'provisional', name: '', provisional: true }],
+    assignments: { 'work-a': { domainId: 'domain-aaaaaaaaaaaa' }, 'work-b': { domainId: 'domain-bbbbbbbbbbbb' }, 'work-c': { domainId: 'domain-dddddddddddd' } } };
+  await emit({ type: 'project.domains', domains: managed });
+  assert.equal(await panel.locator('.domain-setting').count(), 4, 'provisional domains stay hidden');
+  const control = panel.locator('.domain-setting[data-domain-id="domain-aaaaaaaaaaaa"]');
+  assert.match(await control.innerText(), /제안/);
+  assert.match(await control.innerText(), /수행자 1/);
+  assert.equal(await control.getByRole('button', { name: '이름 변경', exact: true }).count(), 1, 'rename is available without Manage');
+  assert.equal(await panel.getByRole('button', { name: '관리', exact: true }).count(), 0);
+  const actions = control;
+  await actions.getByRole('button', { name: '이름 변경', exact: true }).click();
+  const rename = control.getByRole('textbox', { name: '통제 화면 · 도메인 이름' });
+  assert.equal(await rename.evaluate(n => n === document.activeElement), true);
+  await rename.fill('새 통제 화면');
+  await emit({ type: 'project.domains', domains: managed });
+  assert.equal(await rename.inputValue(), '새 통제 화면', 'refresh keeps unsaved rename');
+  assert.equal(await rename.evaluate(n => n === document.activeElement), true, 'refresh keeps typing focus');
+  await rename.press('Enter');
+  assert.deepEqual((await sent('domain.rename')).at(-1), { type: 'domain.rename', domainId: 'domain-aaaaaaaaaaaa', name: '새 통제 화면', revision: 5 });
+  assert.equal(await actions.getByRole('button', { name: '승인', exact: true }).isDisabled(), true, 'one mutation at a time');
+  await emit({ type: 'project.domains', domainId: 'domain-aaaaaaaaaaaa', error: 'revision conflict' });
+  assert.match(await control.getByRole('alert').innerText(), /revision conflict/);
+  assert.equal(await rename.inputValue(), '새 통제 화면', 'failure preserves the edit');
+  await rename.press('Escape');
+  assert.equal(await control.getByRole('textbox').count(), 0);
+  assert.equal(await actions.getByRole('button', { name: '이름 변경', exact: true }).evaluate(n => n === document.activeElement), true);
+  await actions.getByRole('button', { name: '이름 변경', exact: true }).click();
+  await rename.fill('새 통제 화면');
+  await control.getByRole('button', { name: '저장', exact: true }).click();
+  await emit({ type: 'project.domains', domainId: 'domain-aaaaaaaaaaaa', domains: { ...managed, domains: managed.domains.map(domain => domain.id === 'domain-aaaaaaaaaaaa' ? { ...domain, name: '새 통제 화면' } : domain) } });
+  assert.equal(await control.getByRole('textbox').count(), 0, 'successful rename closes the editor');
+  assert.match(await control.innerText(), /새 통제 화면/);
+  await emit({ type: 'project.domains', domains: managed });
+  await actions.getByRole('button', { name: '승인', exact: true }).click();
+  assert.deepEqual((await sent('domain.accept')).at(-1), { type: 'domain.accept', domainId: 'domain-aaaaaaaaaaaa', revision: 5 });
+  await emit({ type: 'project.domains', domainId: 'domain-aaaaaaaaaaaa', domains: managed });
+  await actions.getByRole('button', { name: '병합', exact: true }).click();
+  const editor = control.locator('.domain-setting-editor');
+  const merge = editor.getByRole('button', { name: '병합', exact: true });
+  assert.equal(await merge.isDisabled(), true, 'merge needs a target');
+  assert.deepEqual(await editor.locator('option').evaluateAll(nodes => nodes.map(n => n.value)), ['', 'domain-bbbbbbbbbbbb', 'domain-cccccccccccc'], 'self and archived domains are excluded');
+  await editor.locator('select').selectOption('domain-bbbbbbbbbbbb');
+  await emit({ type: 'project.domains', domains: managed });
+  assert.equal(await editor.locator('select').inputValue(), 'domain-bbbbbbbbbbbb', 'refresh keeps the merge target');
+  await merge.click();
+  assert.deepEqual((await sent('domain.merge')).at(-1), { type: 'domain.merge', domainId: 'domain-aaaaaaaaaaaa', targetId: 'domain-bbbbbbbbbbbb', revision: 5 });
+  await emit({ type: 'project.domains', domainId: 'domain-aaaaaaaaaaaa', domains: managed });
+  assert.equal(await actions.getByRole('button', { name: '삭제', exact: true }).isDisabled(), true, 'a domain with performers is not deleted');
+  const spare = panel.locator('.domain-setting[data-domain-id="domain-cccccccccccc"]');
+  await spare.getByRole('button', { name: '삭제', exact: true }).click();
+  assert.deepEqual((await sent('domain.delete')).at(-1), { type: 'domain.delete', domainId: 'domain-cccccccccccc', revision: 5 });
+  await emit({ type: 'project.domains', domainId: 'domain-cccccccccccc', domains: managed });
+  await spare.getByRole('button', { name: '보관', exact: true }).click();
+  assert.deepEqual((await sent('domain.archive')).at(-1), { type: 'domain.archive', domainId: 'domain-cccccccccccc', restore: false, revision: 5 });
+  await emit({ type: 'project.domains', domainId: 'domain-cccccccccccc', domains: managed });
+  const archived = panel.locator('.domain-setting.is-archived[data-domain-id="domain-dddddddddddd"]');
+  assert.match(await panel.innerText(), /보관된 도메인/);
+  assert.equal(await archived.getByRole('button', { name: '삭제', exact: true }).isDisabled(), true);
+  await archived.getByRole('button', { name: '복원', exact: true }).click();
+  assert.deepEqual((await sent('domain.archive')).at(-1), { type: 'domain.archive', domainId: 'domain-dddddddddddd', restore: true, revision: 5 });
+  await emit({ type: 'project.domains', domainId: 'domain-dddddddddddd', domains: managed });
+  await panel.getByLabel('새 도메인 이름').fill('릴리스');
+  await panel.getByRole('button', { name: '추가', exact: true }).click();
+  assert.deepEqual((await sent('domain.create')).at(-1), { type: 'domain.create', name: '릴리스', revision: 5 });
+  await emit({ type: 'project.domains', domainId: 'new', error: 'domain_name_taken' });
+  assert.match(await panel.locator('.domain-create').getByRole('alert').innerText(), /domain_name_taken/);
+  await emit({ type: 'project.domains', domainId: 'new', domains: managed });
+  const out = artifactDirectory('domain-settings');
   for (const width of [360, 800]) {
     await page.setViewportSize({ width, height: 700 });
+    await settleSettings(page);
     assert.ok(await panel.evaluate(n => n.scrollWidth <= n.clientWidth + 1), 'domain settings fit ' + width);
+    await panel.screenshot({ path: path.join(out, `domain-settings-${width}.png`) });
+    await control.getByRole('button', { name: '병합', exact: true }).click();
+    assert.ok(await panel.evaluate(n => n.scrollWidth <= n.clientWidth + 1), 'merge editor fits ' + width);
+    await panel.screenshot({ path: path.join(out, `domain-settings-merge-${width}.png`) });
+    await control.locator('select').press('Escape');
+    await control.getByRole('button', { name: '이름 변경', exact: true }).click();
+    assert.ok(await panel.evaluate(n => n.scrollWidth <= n.clientWidth + 1), 'rename editor fits ' + width);
+    await control.getByRole('textbox').fill('   ');
+    assert.equal(await control.getByRole('button', { name: '저장', exact: true }).isDisabled(), true);
+    await panel.screenshot({ path: path.join(out, `domain-settings-rename-${width}.png`) });
+    await control.getByRole('textbox').press('Escape');
   }
-  const fit = () => panel.evaluate(node => {
-    const bounds = node.getBoundingClientRect(), buttons = [...node.querySelectorAll('.domain-setting button')];
-    return { overflowY: node.scrollHeight - node.clientHeight, overflowX: node.scrollWidth - node.clientWidth, rows: buttons.length,
-      clipped: buttons.filter(button => { const box = button.getBoundingClientRect(); return box.top < bounds.top - 1 || box.bottom > bounds.bottom + 1 || box.right > bounds.right + 1; }).length,
-      windowHeight: node.parentElement.getBoundingClientRect().height };
-  });
-  // The attached screen: nine real domains in a ~564x640 viewport show every row and its save button without scrolling,
-  // switching tabs keeps that, a save still goes to the host, and the close button closes and reopens the window.
-  const attached = ['작업 조율', '확장 UI', '플러그인 런타임', '문서 관리', '테스트 도구', '외부 도구 연동', 'Python 웹 프레임워크', 'JavaScript 런타임', '프런트엔드 빌드 도구'];
-  await emit({ type: 'project.domains', domains: { revision: 6, domains: attached.map((name, index) => ({ id: 'a' + index, name, maxSessions: 5 })), assignments: {} } });
-  await page.setViewportSize({ width: 564, height: 640 });
-  const attachedFit = await fit();
-  assert.deepEqual([attachedFit.rows, attachedFit.clipped, attachedFit.overflowX], [9, 0, 0], JSON.stringify(attachedFit));
-  assert.ok(attachedFit.overflowY <= 1, 'Nine domains show without scrolling: ' + JSON.stringify(attachedFit));
-  if (process.env.DOMAIN_RESOLVER_ARTIFACT_DIR) { fs.mkdirSync(process.env.DOMAIN_RESOLVER_ARTIFACT_DIR, { recursive: true }); await page.locator('#status-settings').screenshot({ path: path.join(process.env.DOMAIN_RESOLVER_ARTIFACT_DIR, 'settings-domains-564x640-nine.png') }); }
-  const lastSave = panel.locator('.domain-setting').last().locator('button');
-  assert.equal(await lastSave.isVisible(), true);
-  await lastSave.click();
-  assert.deepEqual((await sent('domain.capacity')).at(-1), { type: 'domain.capacity', domainId: 'a8', maxSessions: 5, revision: 6 });
-  await page.locator('#settings-tab-bot').click();
-  assert.equal(await page.locator('#settings-panel-domains').isHidden(), true);
-  assert.equal(await page.locator('#settings-panel-bot').isVisible(), true);
-  await page.locator('#settings-tab-domains').click();
-  assert.equal(await panel.isVisible(), true);
-  assert.ok((await fit()).overflowY <= 1, 'Returning to the tab keeps the list unscrolled');
-  await page.locator('#status-settings-close').click();
-  assert.equal(await page.locator('#status-settings').isHidden(), true, 'the close button hides the settings window');
-  assert.equal(await page.locator('#status-settings-button').getAttribute('aria-expanded'), 'false');
-  await page.locator('#status-settings-button').click();
-  assert.equal(await page.locator('#status-settings').isVisible(), true, 'the settings window reopens');
-  await page.locator('#settings-tab-domains').click();
-  // Many domains: the settings window keeps its fixed size for every tab, so a long list scrolls inside the panel and
-  // every row and its save button stay reachable.
-  const names = ['작업 조율', '확장 UI', '플러그인 런타임', '문서 관리', '테스트 도구', '외부 도구 연동', 'Python 웹 프레임워크', 'JavaScript 런타임', '프런트엔드 빌드 도구', '배포 도구', '보안 점검', '성능 측정'];
-  await emit({ type: 'project.domains', domains: { revision: 5, domains: [...names, ...names.map(name => name + ' 2')].map((name, index) => ({ id: 'd' + index, name, maxSessions: 5 })), assignments: {} } });
-  await page.setViewportSize({ width: 622, height: 1400 });
-  const tall = await fit();
-  assert.deepEqual([tall.rows, tall.overflowX], [names.length * 2, 0], JSON.stringify(tall));
-  assert.ok(Math.abs(tall.windowHeight - 600) <= 1, 'The window keeps its fixed height for a long list: ' + JSON.stringify(tall));
-  assert.ok(tall.overflowY > 0 && await panel.evaluate(node => /auto|scroll/.test(getComputedStyle(node).overflowY)), 'A long list scrolls in the panel: ' + JSON.stringify(tall));
-  if (process.env.DOMAIN_RESOLVER_ARTIFACT_DIR) { fs.mkdirSync(process.env.DOMAIN_RESOLVER_ARTIFACT_DIR, { recursive: true }); await page.locator('#status-settings').screenshot({ path: path.join(process.env.DOMAIN_RESOLVER_ARTIFACT_DIR, 'settings-domains-tall.png') }); }
-  await page.setViewportSize({ width: 622, height: 420 });
-  const short = await fit();
-  assert.equal(short.overflowX, 0, JSON.stringify(short));
-  assert.ok(short.overflowY > 0 && await panel.evaluate(node => /auto|scroll/.test(getComputedStyle(node).overflowY)), 'A viewport too short for the list scrolls it: ' + JSON.stringify(short));
-  await panel.locator('.domain-setting').last().scrollIntoViewIfNeeded();
-  assert.ok(await panel.locator('.domain-setting').last().locator('button').evaluate((button, host) => {
-    const box = button.getBoundingClientRect(), bounds = host.getBoundingClientRect(); return box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1;
-  }, await panel.elementHandle()), 'the last row and its save button are reachable by scrolling');
-  await page.setViewportSize({ width: 800, height: 700 });
-  const artifact = process.env.DOMAIN_RESOLVER_ARTIFACT_DIR;
-  if (artifact) { fs.mkdirSync(artifact, { recursive: true }); await page.locator('#status-settings').screenshot({ path: path.join(artifact, 'settings-domains-800.png') }); }
+  for (const input of await panel.locator('input').all()) { await revealSetting(page, input); assert.equal(await input.isVisible(), true); }
+  // The common domain stays in every project: renamed or archived, never merged away or deleted.
+  const common = { id: 'domain-000000000000', name: '공통', common: true, aliases: [] };
+  await emit({ type: 'project.domains', domains: { ...managed, domains: [common, ...managed.domains] } });
+  const commonRow = panel.locator('.domain-setting[data-domain-id="domain-000000000000"]');
+  assert.equal(await commonRow.getByRole('button', { name: '이름 변경', exact: true }).count(), 1);
+  assert.equal(await commonRow.getByRole('button', { name: '보관', exact: true }).count(), 1);
+  assert.equal(await commonRow.getByRole('button', { name: '병합', exact: true }).count(), 0, 'the common domain is never merged away');
+  assert.equal(await commonRow.getByRole('button', { name: '삭제', exact: true }).count(), 0, 'the common domain is never deleted');
+  await emit({ type: 'project.domains', domains: { ...managed, domains: [{ ...common, archived: { actor: 'human', at: '', source: 'control-center' } }, ...managed.domains] } });
+  assert.equal(await commonRow.getByRole('button', { name: '복원', exact: true }).count(), 1);
+  assert.equal(await commonRow.getByRole('button', { name: '삭제', exact: true }).count(), 0, 'an archived common domain is restored, not deleted');
 }
-module.exports = { checkDomainSettings };
+
+// Renders Settings → Domains from a real `domains.py list` result (AF_REAL_DOMAINS), with inline rename and merge editors.
+async function renderRealDomainSettings(page) {
+  const file = process.env.AF_REAL_DOMAINS;
+  if (!file) throw new Error('Set AF_REAL_DOMAINS to a domains.py list JSON file');
+  const listed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const out = artifactDirectory('domain-settings', process.env.AF_REAL_ARTIFACT_DIR);
+  fs.mkdirSync(out, { recursive: true });
+  await page.goto(new URL('/center?view=home&lang=ko', page.url()).href);
+  await page.setViewportSize({ width: 880, height: 900 });
+  await page.locator('#settings-tab-domains').click();
+  await page.evaluate(message => new Promise(resolve => { window.postMessage(message, '*'); requestAnimationFrame(() => requestAnimationFrame(resolve)); }), { type: 'project.domains', domains: listed.domains });
+  const panel = page.locator('#settings-panel-domains');
+  await settleSettings(page);
+  await panel.screenshot({ path: path.join(out, 'domain-settings.png') });
+  const focus = process.env.AF_REAL_FOCUS ? panel.locator(`.domain-setting[data-domain-id="${process.env.AF_REAL_FOCUS}"]`) : panel.locator('.domain-setting').first();
+  await focus.getByRole('button', { name: '이름 변경', exact: true }).click();
+  await settleSettings(page);
+  await panel.screenshot({ path: path.join(out, 'domain-settings-rename.png') });
+  await page.setViewportSize({ width: 360, height: 900 });
+  await settleSettings(page);
+  assert.ok(await panel.evaluate(n => n.scrollWidth <= n.clientWidth + 1), 'real domain settings fit 360');
+  await panel.screenshot({ path: path.join(out, 'domain-settings-narrow.png') });
+  console.log('Rendered real domain settings to ' + out);
+}
+module.exports = { checkDomainSettings, renderRealDomainSettings };

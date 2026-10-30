@@ -2,15 +2,28 @@
 .control-docs { --docs-list-width: 280px; display: grid; grid-template-columns: var(--docs-list-width) 0 minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; background: var(--af-chat-background); }
 .control-docs[hidden] { display: none; }
 .control-tools > .docs-toolbar input[type="search"] { width: 220px; }
+.control-tools > .docs-toolbar { flex: 1 1 auto; }
+.docs-sync-tools { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.docs-sync-tools button { white-space: nowrap; }
+.docs-sync-status[data-state="failed"], .docs-sync-status[data-state="conflict"] { color: var(--vscode-errorForeground, #f48771); }
+.docs-sync-tools[aria-busy="true"] { cursor: progress; }
 
 .docs-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-end: 1px solid var(--maestro-separator); }
+.docs-scopes[hidden] { display: none; }
+.experience-entry { border-radius: 0; border-bottom: 1px solid var(--maestro-separator); }
+.experience-paging { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; }
+.experience-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; }
+.experience-summary dd { margin: 0; overflow-wrap: anywhere; }
+.experience-lifecycle h3 { margin: 18px 0 6px; font-size: inherit; }
+.experience-revision { color: var(--af-muted); font: 11px var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
+.experience-original pre { white-space: pre-wrap; }
 .docs-list { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; padding: 4px 0 12px; }
 
 /* Global | Project: the explorer's two tabs, underlined like the control center's own tabs. */
 .docs-scopes { display: flex; flex: none; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--maestro-separator); }
-.docs-scope { min-height: 28px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--af-muted); font: inherit; cursor: pointer; }
+.docs-scope { min-height: 28px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--af-muted); font: inherit; cursor: pointer; }
 .docs-scope:hover { color: var(--af-foreground); }
-.docs-scope[aria-selected="true"] { border-bottom-color: var(--vscode-focusBorder, #007fd4); color: var(--af-foreground); }
+.docs-scope[aria-selected="true"], .docs-scope[aria-current="page"] { border-bottom-color: var(--vscode-focusBorder, #007fd4); color: var(--af-foreground); }
 .docs-scope:focus-visible { outline: 1px solid var(--vscode-focusBorder, #007fd4); outline-offset: -1px; }
 
 /* Explorer tree: one line per folder or file, indented by level with a guide line per level, as in the editor's explorer. */
@@ -52,10 +65,12 @@
 .docs-head { display: flex; align-items: center; gap: 4px 8px; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--maestro-separator); }
 .docs-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); font-size: 11px; }
 .docs-actions { display: flex; flex: none; gap: 4px; }
-.docs-actions .maestro-button { min-height: 22px; padding: 1px 8px; font-size: 11px; }
-.docs-metadata { margin: 2px 0 8px; color: var(--af-muted); font-size: 11px; }
-.docs-metadata > summary { cursor: pointer; padding: 2px 0; }
-.docs-metadata pre { margin: 4px 0 0; padding: 6px 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--vscode-textCodeBlock-background, #ffffff0a); font-family: var(--vscode-editor-font-family, monospace); user-select: text; }
+/* A package's overview and references use the explorer's scope tabs; long reference lists wrap. */
+.docs-package { flex-wrap: wrap; padding: 0; margin: -2px 0 8px; }
+.docs-metadata { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 2px 0 10px; padding: 6px 8px; border-radius: 3px; background: var(--vscode-textCodeBlock-background, #ffffff0a); color: var(--af-muted); font-size: 11px; user-select: text; }
+.docs-metadata dt { font-family: var(--vscode-editor-font-family, monospace); }
+.docs-metadata dd { margin: 0; min-width: 0; color: var(--vscode-foreground); overflow-wrap: anywhere; }
+.docs-metadata-block { white-space: pre-wrap; font-family: var(--vscode-editor-font-family, monospace); color: var(--af-muted); }
 
 /* The document body reads at the control center's size; the panel's zero-margin reset is undone for prose. */
 .docs-body { max-width: 900px; font-size: 13px; line-height: 1.6; user-select: text; }
@@ -84,6 +99,11 @@
 .docs-diagram-open:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .docs-diagram img { display: block; width: 100%; height: auto; border: 1px solid var(--maestro-separator); border-radius: 3px; }
 .docs-diagram figcaption { margin-top: 4px; color: var(--af-muted); font-size: 11px; }
+.docs-asset { margin: 0.6em 0 1em; }
+.docs-asset-open { padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; cursor: pointer; }
+.docs-asset-open:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.docs-asset img { display: block; max-width: 100%; height: auto; border: 1px solid var(--maestro-separator); border-radius: 3px; }
+.docs-asset figcaption { margin-top: 2px; font-size: 11px; }
 
 /* Narrow panes stack the list above the document. */
 @media (max-width: 620px) {

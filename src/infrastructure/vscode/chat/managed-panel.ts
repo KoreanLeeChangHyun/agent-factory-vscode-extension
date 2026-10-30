@@ -22,6 +22,7 @@ export interface ManagedPanel {
   /** The provider switch last told to the Human in this chat (role → model), so each change is told once. */
   providerSwitchSignature?: string;
   composerReady?: boolean;
+  requestReveal?: Extract<import("../../../protocol/request-tracking").RequestTrackingMessage, { type: "requests.reveal" }>;
   composerReferences?: string[];
   notificationKeys?: Set<string>;
   notificationRunId?: string;

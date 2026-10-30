@@ -11,30 +11,51 @@ const root = "/projects/A";
 const saved = { panelId: "chat-one", title: "Main Agent", role: "main", projectRoot: root, agentId: "main-one" };
 
 // A window with a restored layout: `tabs` mirrors VS Code tab groups, and panels fire their dispose listeners like VS Code.
-async function fixture({ tabs = [], connect = async () => ({ available: false }), saved: savedChats = [saved], existingState } = {}) {
-  const created = [], closed = [];
-  const group = { tabs, viewColumn: 1 };
+async function fixture({ tabs = [], connect = async () => ({ available: false }), saved: savedChats = [saved], existingState, activate, development = false } = {}) {
+  const created = [], closed = [], notices = [];
+  const group = { tabs, viewColumn: 1, get activeTab() { return this.tabs.find(tab => tab.isActive); } };
   for (const tab of tabs) tab.group ??= group;
   const event = list => listener => { list.push(listener); return { dispose() {} }; };
-  const panel = () => {
-    const disposeListeners = [];
+  const panel = (tab) => {
+    const disposeListeners = [], viewListeners = [];
     const value = {
       active: false, visible: false, viewColumn: 1, title: "", reveals: [], disposed: false,
       webview: { onDidReceiveMessage: () => ({ dispose() {} }), async postMessage() { return true; } },
-      onDidDispose: event(disposeListeners), onDidChangeViewState: () => ({ dispose() {} }),
+      onDidDispose: event(disposeListeners), onDidChangeViewState: event(viewListeners),
+      changeViewState() { for (const listener of viewListeners) listener({ webviewPanel: value }); },
       reveal(...args) { value.reveals.push(args); },
       dispose() { if (value.disposed) return; value.disposed = true; for (const listener of disposeListeners) listener(); }
     };
+    if (tab) Object.defineProperties(value, {
+      title: { get: () => tab.label, set: title => { tab.label = title; } },
+      active: { get: () => tab.isActive, set: active => { tab.isActive = active; } }
+    });
     return value;
   };
   const listeners = () => ({ dispose() {} });
   const vscode = {
+    ExtensionMode: { Development: 2, Production: 1 },
     Disposable: class { constructor(fn) { this.fn = fn; } dispose() { this.fn?.(); } },
     RelativePattern: class { constructor(base, pattern) { this.baseUri = base; this.pattern = pattern; } },
     Uri: { file: fsPath => ({ fsPath }), joinPath: (base, ...parts) => ({ fsPath: [base.fsPath, ...parts].join("/") }) },
-    ViewColumn: { Active: 1 },
+    ViewColumn: { Active: 1, One: 1 },
+    commands: { async executeCommand(command, index) {
+      if (command === "setContext") return;
+      assert.equal(command, "workbench.action.openEditorAtIndex");
+      const tab = group.tabs[index];
+      for (const other of group.tabs) {
+        other.isActive = other === tab;
+        if (other.panel) other.panel.active = other.isActive;
+      }
+      if (activate) await activate(tab);
+      else if (tab.input?.viewType?.endsWith("agentFactory.mainChat") && !tab.panel) {
+        tab.panel = panel(tab); tab.panel.active = true;
+        await manager.revive(tab.panel, tab.state ?? saved);
+      }
+    } },
     window: {
-      tabGroups: { all: [group], async close(list) { closed.push(...list); group.tabs = group.tabs.filter(tab => !list.includes(tab)); return true; } },
+      showInformationMessage(text) { notices.push(text); return Promise.resolve(undefined); },
+      tabGroups: { all: [group], activeTabGroup: group, async close(list) { closed.push(...list); group.tabs = group.tabs.filter(tab => !list.includes(tab)); return true; } },
       createWebviewPanel: (_type, _title, options) => { const value = panel(); value.options = options; created.push(value); return value; }
     },
     workspace: {
@@ -50,13 +71,62 @@ async function fixture({ tabs = [], connect = async () => ({ available: false })
   const store = (map = new Map()) => ({ get: (key, fallback) => map.has(key) ? map.get(key) : fallback, async update(key, value) { map.set(key, value); } });
   const workspaceState = existingState ?? store(new Map([["agentFactory.sidebar.agents", savedChats], ["agentFactory.mainChat.lastPanel", saved.panelId]]));
   const manager = new module.exports.ChatPanelManager(
-    { extensionUri: { fsPath: extensionRoot }, globalState: store(), workspaceState, subscriptions: [] },
+    { extensionUri: { fsPath: extensionRoot }, extensionMode: development ? 2 : 1, globalState: store(), workspaceState, subscriptions: [] },
     { localResourceRoots: [], render: async () => "<html></html>" }, () => [], connect
   );
   manager.tabIcon = () => ({ fsPath: "icon" });
   manager.webviewOptions = () => ({});
-  return { manager, created, closed, group, panel, vscode, workspaceState, live: () => [...manager.panels.values()].filter(managed => !managed.disposed) };
+  return { manager, created, closed, group, panel, vscode, workspaceState, notices, live: () => [...manager.panels.values()].filter(managed => !managed.disposed) };
 }
+
+test("the control screen registers query navigation immediately and targets the exact live chat", async t => {
+  const f = await fixture(); t.after(() => f.manager.dispose());
+  f.manager.context.globalStorageUri = { fsPath: '/tmp' };
+  const panel = f.panel(), messages = [];
+  panel.webview.postMessage = async message => { messages.push(message); return true; };
+  const managed = { panel, state: { ...saved }, composerReady: true, subscriptions: [] };
+  f.manager.panels.set(saved.panelId, managed);
+  const centers = f.manager.controlCenterWindows();
+  const request = { type: 'requests.reveal', chatId: saved.panelId, messageId: 'q1', runIds: ['old-run'] };
+  assert.ok(centers.requestBridge, 'Navigation works before any chat-side requests.request message');
+  assert.equal(await centers.requestBridge.reveal(root, request), true);
+  assert.deepEqual(messages.at(-1), request);
+  assert.deepEqual(panel.reveals.at(-1), [undefined, false]);
+  assert.equal(await centers.requestBridge.reveal('/projects/B', request), false);
+  await f.manager.requestTracking(managed, { type: 'requests.reveal.result', chatId: 'wrong-chat', messageId: 'q1', found: false });
+  assert.equal(f.notices.length, 0, 'A foreign chat cannot report failure for this navigation');
+  await f.manager.requestTracking(managed, { type: 'requests.reveal.result', chatId: saved.panelId, messageId: 'q1', found: false });
+  assert.equal(f.notices.length, 1, 'Cleared original messages produce a native toast');
+  assert.equal(managed.requestReveal, undefined);
+  await f.manager.requestTracking(managed, { type: 'requests.reveal.result', chatId: saved.panelId, messageId: 'q1', found: false });
+  assert.equal(f.notices.length, 1, 'A repeated response produces no duplicate toast');
+});
+
+test("query navigation reopens a saved chat and waits for history; deleted chats are never recreated", async t => {
+  const f = await fixture(); t.after(() => f.manager.dispose());
+  const request = { type: 'requests.reveal', chatId: saved.panelId, messageId: 'q1', runIds: ['old-run'] };
+  assert.equal(await f.manager.revealTrackedRequest(root, request), true);
+  assert.equal(f.created.length, 1);
+  assert.deepEqual(f.live()[0].requestReveal, request, 'The request is retained until initialization restores the timeline');
+  assert.notEqual(f.live()[0].composerReady, true);
+  const deleted = await fixture(); t.after(() => deleted.manager.dispose());
+  deleted.manager.deletedPanels.add(saved.panelId);
+  assert.equal(await deleted.manager.revealTrackedRequest(root, request), false);
+  assert.equal(deleted.created.length, 0);
+  assert.equal(await f.manager.revealTrackedRequest(root, { ...request, chatId: 'missing-chat' }), false);
+});
+
+test("closed chats publish their role through the saved project binding without reviving a tab", async () => {
+  const f = await fixture(), calls = [];
+  await f.workspaceState.update('agentFactory.panel.project.chat-one', root);
+  f.manager.controlCenters = { renameFlowChat(...args) { calls.push(args); } };
+  f.manager.renameFlowChat({ ...saved, projectRoot: undefined });
+  assert.deepEqual(calls[0], [root, saved.panelId, saved.title, 'soloist']);
+  await f.workspaceState.update('agentFactory.mainChat.conductorChats', { [root]: saved.panelId });
+  f.manager.renameFlowChat({ ...saved, projectRoot: undefined, taskMode: 'direct' });
+  assert.deepEqual(calls[1], [root, saved.panelId, saved.title, 'conductor'], 'Direct execution does not make the designated conductor a soloist');
+  assert.equal(f.created.length, 0);
+});
 
 test("startup leaves a restored but not yet revived chat tab to VS Code instead of opening it again", async () => {
   const f = await fixture({ tabs: [{ label: "Main Agent", input: { viewType: "mainThreadWebview-agentFactory.mainChat" } }] });
@@ -70,6 +140,38 @@ test("startup leaves a restored but not yet revived chat tab to VS Code instead 
   assert.equal(restored.title, "단독자");
   assert.equal((await f.manager.sidebarAgents())[0].state.title, "단독자");
   assert.deepEqual(f.live().map(managed => managed.panel), [restored]);
+});
+
+test("inline work conversations reuse the exact owner and require its compose capability plus explicit registration", async () => {
+  const f = await fixture();
+  const board = f.panel(), owner = f.panel(), calls = [], replies = [];
+  board.webview.html = '<script nonce="owner-nonce"></script>';
+  board.webview.postMessage = async message => { replies.push(message); return true; };
+  const managed = { panel: owner, state: { ...saved }, subscriptions: [] };
+  f.manager.panels.set(saved.panelId, managed);
+  f.manager.dispatchMessage = async (target, message) => { calls.push({ target, message }); };
+  await f.manager.workChatMessage(root, board, { type: "work.chat.open", requestId: "read", agentId: saved.agentId, runId: "attempt-a" });
+  assert.equal(replies.at(-1).canWrite, true); assert.equal(replies.at(-1).writable, false);
+  assert.equal(f.created.length, 0, "No native editor is created");
+  const send = message => f.manager.workChatMessage(root, board, { type: "work.chat.message", chatId: saved.panelId, message });
+  await send({ type: "client.ready" });
+  await send({ type: "chat.send", id: "send-read", text: "read-only message", attachments: [], execution: { fast: false, goal: false } });
+  assert.equal(calls.length, 1); assert.equal(calls[0].target, managed);
+  await f.manager.workChatMessage(root, board, { type: "work.chat.open", requestId: "write", agentId: saved.agentId, runId: "attempt-a", writable: true });
+  await send({ type: "chat.send", id: "send-write", text: "explicit message", attachments: [], execution: { fast: false, goal: false } });
+  assert.equal(calls.at(-1).message.text, "explicit message");
+  assert.equal(calls.at(-1).target, managed);
+  managed.state = { ...saved, role: "work", capturedRun: { agentId: saved.agentId, runId: "attempt-a" } };
+  await f.manager.workChatMessage(root, board, { type: "work.chat.open", requestId: "performer", agentId: saved.agentId, runId: "attempt-a", writable: true });
+  assert.equal(replies.at(-1).canWrite, false); assert.equal(replies.at(-1).writable, false);
+  await send({ type: "chat.send", id: "performer-write", text: "unavailable composer", attachments: [], execution: { fast: false, goal: false } });
+  assert.equal(calls.length, 2, "A requested writable view cannot enable a read-only performer");
+  await send({ type: "work.chat.open", requestId: "nested", agentId: saved.agentId, writable: true });
+  await f.manager.workChatMessage("/another-project", board, { type: "work.chat.message", chatId: saved.panelId, message: { type: "chat.send", id: "send-cross", text: "wrong project", attachments: [], execution: { fast: false, goal: false } } });
+  assert.equal(calls.length, 2, "Nested and cross-project dispatches are rejected");
+  board.dispose();
+  assert.equal(f.manager.workChatPeers.has(board), false);
+  assert.equal(managed.disposed, undefined, "Closing the view does not cancel its session owner");
 });
 
 test("startup still opens the last chat when the layout holds no unrevived chat tab", async () => {
@@ -172,15 +274,84 @@ test("closing a stale duplicate never unregisters the tab that owns the chat", a
 // again while VS Code still held its restored tab, leaving two "디버그센터" tabs.
 const restoredTab = (isActive) => ({ label: "Main Agent", isActive, input: { viewType: "mainThreadWebview-agentFactory.mainChat" } });
 
-test("opening a chat whose restored tab is hidden reopens it in that tab's place instead of adding a tab", async () => {
+test("background recovery revives the original chat and retains its order and selected neighbor", async () => {
   const stale = restoredTab(false);
-  const f = await fixture({ tabs: [stale] });
+  const before = { label: "before.txt", input: {}, isActive: true }, after = { label: "after.txt", input: {} };
+  const f = await fixture({ tabs: [before, stale, after] });
   await f.manager.openSidebarAgent(saved, true);
-  assert.deepEqual(f.closed, [stale], "the unrevived copy is closed");
-  assert.equal(f.created.length, 1);
-  assert.deepEqual({ ...f.created[0].options }, { viewColumn: 1, preserveFocus: true }, "the chat reopens in the same group without taking focus");
-  assert.deepEqual(f.live().map(managed => managed.panel), [f.created[0]]);
+  assert.deepEqual(f.closed, []);
+  assert.equal(f.created.length, 0);
+  assert.deepEqual(f.group.tabs, [before, stale, after]);
+  assert.equal(before.isActive, true);
+  assert.equal(stale.isActive, false);
+  assert.deepEqual(f.live().map(managed => managed.panel), [stale.panel]);
 });
+
+test("concurrent sidebar opens create only one chat", async () => {
+  const f = await fixture();
+  await Promise.all(Array.from({ length: 5 }, () => f.manager.openSidebarAgent(saved)));
+  assert.equal(f.created.length, 1);
+  assert.equal(f.live().length, 1);
+});
+
+test("same-title restored chats are identified by their saved identity without replacements", async () => {
+  const twin = { ...saved, panelId: "chat-two", agentId: "main-two" };
+  const first = { ...restoredTab(false), state: saved }, second = { ...restoredTab(false), state: twin };
+  const f = await fixture({ tabs: [first, second], saved: [saved, twin] });
+  await f.manager.openSidebarAgent(twin, true);
+  assert.equal(f.created.length, 0);
+  assert.deepEqual(f.closed, []);
+  assert.deepEqual(f.group.tabs, [first, second]);
+  assert.equal(f.manager.panels.get(twin.panelId)?.panel, second.panel);
+  assert.equal(f.manager.panels.get(saved.panelId)?.panel, first.panel);
+});
+
+for (const background of [false, true]) {
+  test(`same-title recovery waits for the selected serializer despite stale panel activation (background=${background})`, { timeout: 3000 }, async t => {
+    const firstState = { ...saved, title: "단독자" };
+    const secondState = { ...firstState, panelId: "chat-two", agentId: "main-two" };
+    const first = { ...restoredTab(true), label: firstState.title }, second = { ...restoredTab(false), label: secondState.title };
+    const f = await fixture({ tabs: [first, second], saved: [firstState, secondState] });
+    t.after(() => f.manager.dispose());
+    // Unlike Tab.isActive, WebviewPanel.active is delivered in a separate native notification.
+    const owner = f.panel(); owner.active = true;
+    await f.manager.revive(owner, firstState);
+    let selected;
+    const selection = new Promise(resolve => { selected = resolve; });
+    f.vscode.commands.executeCommand = async (command, index) => {
+      if (command === "setContext") return;
+      assert.equal(command, "workbench.action.openEditorAtIndex");
+      for (const tab of f.group.tabs) tab.isActive = tab === f.group.tabs[index];
+      owner.changeViewState(); // An older activation must not rebind owner to second.
+      selected();
+    };
+    let finished = false;
+    const opening = f.manager.openSidebarAgent(secondState, background).then(() => { finished = true; });
+    await selection;
+    // Returning from the editor command is not evidence that its serializer has completed.
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(finished, false);
+    assert.equal(f.created.length, 0);
+    owner.active = false;
+    const original = f.panel(); original.active = true;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    f.manager.connectRuntime = async () => { await gate; return { available: false }; };
+    const reviving = f.manager.revive(original, secondState);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      assert.equal(finished, false, "serializer entry alone does not make the panel ready");
+      assert.equal(f.created.length, 0);
+    } finally { release(); }
+    await Promise.all([reviving, opening]);
+    assert.equal(original.disposed, false);
+    assert.equal(f.created.length, 0);
+    assert.equal(f.manager.panels.get(secondState.panelId)?.panel, original);
+    assert.deepEqual(f.group.tabs, [first, second]);
+    assert.equal(first.isActive, background);
+    assert.deepEqual(f.closed, []);
+  });
+}
 
 test("opening a chat whose restored tab is shown waits for VS Code to revive it and adds no tab", async () => {
   const shown = restoredTab(true);
@@ -365,4 +536,68 @@ test("an opening failure restores OFF and a later ON retries successfully", asyn
   assert.equal(f.live().length, 1);
   assert.equal(f.live()[0].state.title, "지휘자");
   f.manager.dispose();
+});
+
+test("screen masking metadata survives a new panel and marks history without changing originals", async () => {
+  const first = await fixture();
+  const panel = first.panel(), managed = { state: { ...saved }, panel };
+  first.manager.panels.set(saved.panelId, managed);
+  const outbound = [];
+  panel.webview.postMessage = async message => { outbound.push(message); return true; };
+  await Promise.all(['secure-demo', 'another-secure-demo'].map(id => first.manager.rememberSecureInput(managed, id)));
+  await first.manager.post(panel, { type: 'chat.started', id: 'secure-demo', text: 'DEMO_ORIGINAL_ONLY', attachments: [],
+    submission: { taskMode: 'direct', businessMode: 'normal', goal: false, runId: 'run-screen-demo' } });
+  assert.equal(outbound.at(-1).secureInput, true);
+  assert.equal(outbound.at(-1).text, 'DEMO_ORIGINAL_ONLY');
+  const reopened = await fixture({ existingState: first.workspaceState });
+  const next = { state: { ...saved, panelId: 'different-panel' }, panel: reopened.panel() };
+  reopened.manager.panels.set(next.state.panelId, next);
+  const restored = [];
+  next.panel.webview.postMessage = async message => { restored.push(message); return true; };
+  await reopened.manager.post(next.panel, { type: 'host.initialize', panelId: next.state.panelId, title: 'demo', role: 'main', runtimeAvailable: false });
+  assert.ok(restored.at(-1).secureMessageIds.includes('secure-demo'));
+  assert.ok(restored.at(-1).secureMessageIds.includes('another-secure-demo'), 'concurrent metadata writes are retained');
+  const history = { messages: [
+    { type: 'user', id: 'history-user-run-screen-demo', runId: 'run-screen-demo', text: 'DEMO_ORIGINAL_ONLY' },
+    { type: 'user', id: 'history-public', runId: 'run-public', text: 'public demo' }
+  ] };
+  for (const type of ['conversation.history', 'conversation.read.result']) {
+    await reopened.manager.post(next.panel, { type, agentId: saved.agentId, requestId: 'read-demo', history });
+    const messages = restored.at(-1).history.messages;
+    assert.equal(messages[0].secureInput, true);
+    assert.equal(messages[0].text, 'DEMO_ORIGINAL_ONLY');
+    assert.equal(messages[1].secureInput, undefined);
+  }
+  assert.equal(history.messages[0].secureInput, undefined, 'presentation does not mutate runtime history');
+});
+
+test("sandbox UI reset clears only deleted sandbox chats and prevents their restoration", async () => {
+  const sandbox = extensionRoot.replace(/\/extension$/, "/sandbox");
+  const old = { ...saved, panelId: "sandbox-chat", projectRoot: sandbox };
+  const f = await fixture({ development: true, saved: [old, saved], connect: async () => ({ available: true, client: { listSessions: async () => [] } }) });
+  f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: sandbox } }];
+  const resets = [], opened = [];
+  f.manager.controlCenterWindows = () => ({ async resetObservations(project) { resets.push(project); return 6; } });
+  f.manager.createDraftChat = async (project, conductor, column) => { assert.equal(conductor, true); assert.equal(column, 1); opened.push(project); };
+  const result = await f.manager.debugHost().resetSandboxView("message:reset");
+  assert.equal(result.clearedChats, 1);
+  assert.equal(result.clearedFlows, 6);
+  assert.deepEqual(resets, [sandbox]);
+  assert.deepEqual(opened, [sandbox]);
+  assert.deepEqual(f.workspaceState.get("agentFactory.sidebar.agents").map(state => state.panelId), [saved.panelId]);
+  assert.ok(f.workspaceState.get("agentFactory.mainChat.deletedPanels").includes(old.panelId));
+  assert.equal(f.manager.removedChat(old), true);
+  assert.equal(f.manager.removedChat(saved), false);
+});
+
+test("sandbox UI reset rejects production hosts, other workspaces, absent authorization and surviving sessions", async () => {
+  const sandbox = extensionRoot.replace(/\/extension$/, "/sandbox");
+  for (const variant of ["production", "workspace", "authority", "sessions"]) {
+    const f = await fixture({ development: variant !== "production", connect: async () => ({ available: true,
+      client: { listSessions: async () => variant === "sessions" ? [{ agentId: "main-live" }] : [] } }) });
+    if (variant !== "workspace") f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: sandbox } }];
+    await assert.rejects(f.manager.debugHost().resetSandboxView(variant === "authority" ? "" : "message:reset"), /Sandbox view reset|Delete the sandbox runtime/);
+    assert.equal(f.workspaceState.get("agentFactory.sidebar.agents").length, 1);
+    assert.equal(f.created.length, 0);
+  }
 });

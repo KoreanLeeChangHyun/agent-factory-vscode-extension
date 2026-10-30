@@ -99,21 +99,7 @@ async function checkStatusCustomizationLayout(page) {
       }), true, 'Settings tabs must stay clickable while the content scrolls');
       await settings.locator('[data-item-id="goalBudget"] input').check();
       assert.ok(await page.evaluate(() => window.saved.statusItems.includes('goalBudget')));
-      await settings.locator('#settings-tab-usage').click();
-      assert.equal(await settings.locator('.usage-group').count(), 5);
-      assert.equal(await settings.locator('.usage-group[data-provider="antigravity-gemini-argon"]').getAttribute('data-state'), 'empty');
-      assert.ok(await page.evaluate(() => window.sentMessages.some(message => message.type === 'usage.refresh')),
-        'Opening settings asks the host for fresh Antigravity quota');
-      assert.deepEqual(await settings.locator('.usage-meter').evaluateAll(elements => elements.map(element => element.value)), [40, 28, 75]);
-      assert.equal(await settings.locator('.usage-limit[data-level="medium"]').count(), 2);
-      assert.equal(await settings.locator('.usage-limit[data-level="healthy"]').count(), 1);
-      assert.equal(await settings.locator('#account-usage').evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length), 1,
-        'Providers stay in one scan-friendly column');
-      const limitColumns = await settings.locator('.usage-group[data-provider="claude"] .usage-limits').evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
-      // Two limit columns at every width keep the fixed-height settings window free of scrolling (settings-fit).
-      assert.equal(limitColumns, 2, 'Limits stay side by side inside each provider card');
-      assert.equal(await settings.locator('.usage-group[data-provider="claude"] .usage-group-heading > .usage-reported').count(), 1,
-        'Last report time stays with the provider heading');
+      assert.equal(await settings.locator('#settings-tab-usage, #account-usage').count(), 0, 'usage is available in the separate dashboard');
       await page.keyboard.press('Escape');
       assert.equal(await settings.isHidden(), true);
       assert.equal(await button.evaluate(element => document.activeElement === element), true);
@@ -181,120 +167,104 @@ async function checkStatusAccountWindows(page) {
   await bar.screenshot({ path: path.join(artifactDir, 'status-bar-account-windows.png') });
 }
 
-// Either chat edits both status bars from the settings' status tab (Human request 2026-10-19, message 5a31f38b): the
-// common select picks the edited list only, the other list and the chat's role and mode stay, and the shown status bar
-// follows the chat's own role.
+// The control screen's status settings show the conductor and performer status bars side by side (Human request
+// 2026-10-28, message 6b9c1eda): each column numbers its items in status bar order and the shared list below adds an
+// item to either bar. The lists and usage are the Human's own, as shown in that message's screenshots.
 async function checkStatusRoleSettings(page) {
   const fs = require('node:fs'), path = require('node:path');
   const artifactDir = artifactDirectory('status-role-settings', process.env.AF_STATUS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
-  const log = [];
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
-  const capabilities = { model: true, reasoning: true, goal: true, taskModes: ['direct', 'orchestrate'] };
-  const conductorItems = ['status', 'agents', 'project', 'queue'];
-  const performerItems = ['status', 'model', 'elapsed'];
-  const initialize = (extra = {}) => emit({ type: 'host.initialize', panelId: 'status-roles', role: 'main', locale: 'ko', runtimeAvailable: true,
-    running: false, model: 'gpt-6-astra', reasoning: 'medium', projectName: 'factory', branch: 'main', queueCount: 0,
-    statusItems: conductorItems, performerStatusItems: performerItems, capabilities: { submit: capabilities, send: capabilities }, ...extra });
-  await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'bots.updated', enabled: false } })));
+  const conductorItems = ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue'];
+  const performerItems = ['status', 'project', 'branch', 'elapsed', 'context', 'fiveHourRemaining', 'weeklyRemaining'];
+  // The Human's control screen size (message 54b4ae50 screenshot).
+  await page.setViewportSize({ width: 893, height: 943 });
+  await page.goto(new URL('/center?lang=ko&view=home', page.url()).href);
   await page.evaluate(() => { document.documentElement.dataset.hostLanguage = 'ko'; });
-  await page.setViewportSize({ width: 795, height: 760 });
-  await initialize();
-  await emit({ type: 'workUnits.summary', activeUnits: 0, totalCalled: 0 });
-  const mode = page.locator('#orchestrate-mode-button');
-  if (await mode.getAttribute('data-mode') !== 'conductor') await mode.click();
+  await emit({ type: 'host.initialize', panelId: 'configuration', title: 'Settings', projectName: 'agent-factory', role: 'main', locale: 'ko',
+    runtimeAvailable: false, running: false, queueCount: 0, branch: 'main', statusItems: conductorItems, performerStatusItems: performerItems,
+    capabilities: { submit: {}, send: {} } });
+  await emit({ type: 'usage.accounts', accounts: { codex: { weeklyUsedPercent: 5, weeklyResetsAt: Date.parse('2026-11-04T15:23:00Z') / 1000, reportedAt: Date.now() } } });
+  await emit({ type: 'control.center.project', projectRoot: '/home/deus/workspace/agent-factory', view: 'home' });
+  await emit({ type: 'settings.open', section: 'status' });
   const settings = page.locator('#status-settings');
-  const picker = settings.locator('.status-scope-picker select');
-  const bar = () => page.locator('#status-bar [data-item-id]').evaluateAll(nodes => nodes.map(node => node.dataset.itemId));
-  const rows = () => settings.locator('#status-catalog .status-catalog-row[data-selected="true"]').evaluateAll(nodes => nodes.map(node => node.dataset.itemId));
+  const column = scope => settings.locator(`.status-scope-column[data-scope="${scope}"]`);
+  const shown = scope => column(scope).locator('.status-catalog-row').evaluateAll(nodes => nodes.map(node => node.dataset.itemId));
+  const numbers = scope => column(scope).locator('.status-order-number').allTextContents();
   const reorders = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'status.reorder'));
-  const open = async () => {
-    await page.locator('#status-settings-button').click();
-    await page.locator('#settings-tab-status').click();
-  };
-  const shot = name => settings.screenshot({ path: path.join(artifactDir, name) });
-  const step = async (name, data) => { log.push({ step: name, ...data, shownBar: await bar(), mode: await mode.getAttribute('data-mode') }); };
+  const shot = name => page.locator('#settings-panel-status').screenshot({ path: path.join(artifactDir, name) });
 
-  // Conductor chat: opens on the conductor list, switches to the performer list and back.
-  const shownBefore = await bar();
-  await open();
-  assert.equal(await picker.inputValue(), 'conductor', 'opening starts with the status bar this chat shows');
-  assert.deepEqual(await rows(), conductorItems);
-  assert.deepEqual(await picker.locator('option').allTextContents(), ['지휘자 상태바', '수행자 상태바']);
-  await shot('conductor-chat-conductor.png');
-  // Keyboard: the common select opens its list with ArrowDown (customizable select) or changes at once (classic).
-  await picker.focus();
-  await page.keyboard.press('ArrowDown');
-  const openedList = await picker.evaluate(element => CSS.supports('selector(select:open)') && element.matches(':open'));
-  if (openedList) { await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); }
-  log.push({ step: 'keyboard picker', openedList });
-  assert.equal(await picker.inputValue(), 'performer', 'the keyboard switches the edited status bar');
-  assert.deepEqual(await rows(), performerItems);
-  assert.equal(await mode.getAttribute('data-mode'), 'conductor', 'choosing the performer list does not switch the chat mode');
-  assert.deepEqual(await bar(), shownBefore, 'the shown bar stays the conductor list');
-  const previews = await settings.locator('#status-catalog .status-preview').evaluateAll(nodes => [...new Set(nodes.map(node => node.textContent))]);
-  assert.deepEqual(previews, ['다른 역할 상태바'], 'another role\'s previews never show this chat\'s values');
-  // Check, reorder with the keyboard and confirm only the performer list changes.
-  await settings.locator('[data-item-id="project"] input').check();
-  await settings.locator('[data-item-id="project"] .status-order-actions button').first().focus();
-  await page.keyboard.press('Enter');
-  assert.deepEqual(await rows(), ['status', 'model', 'project', 'elapsed']);
-  assert.deepEqual((await reorders()).at(-1), { type: 'status.reorder', items: ['status', 'model', 'project', 'elapsed'], scope: 'performer' });
-  assert.deepEqual(await page.evaluate(() => window.saved.statusItems), conductorItems, 'the conductor list is kept');
-  await step('conductor chat edits performer list', { performer: await rows() });
-  await shot('conductor-chat-performer.png');
-  await picker.selectOption('conductor');
-  assert.deepEqual(await rows(), conductorItems, 'the conductor list is unchanged');
-  await settings.locator('[data-item-id="queue"] input').uncheck();
-  assert.equal((await bar()).includes('queue'), false, 'editing the shown list updates the status bar at once');
-  assert.deepEqual((await reorders()).at(-1), { type: 'status.reorder', items: ['status', 'agents', 'project'] });
-  await step('conductor chat edits conductor list', { conductor: await rows() });
-  // Close and reopen: starts again on the shown list; the performer edit is kept.
-  await page.keyboard.press('Escape');
-  await open();
-  assert.equal(await picker.inputValue(), 'conductor');
-  await picker.selectOption('performer');
-  assert.deepEqual(await rows(), ['status', 'model', 'project', 'elapsed'], 'the performer edit is kept across reopening');
-  await page.keyboard.press('Escape');
-  // The performer list appears on the performer side: the chat's own performer mode shows it.
-  await mode.click();
-  assert.equal(await mode.getAttribute('data-mode'), 'performer');
-  assert.deepEqual(await bar(), ['status', 'model', 'project'], 'performer mode shows the edited performer list (elapsed only while running)');
-  await page.locator('.status-footer').screenshot({ path: path.join(artifactDir, 'performer-mode-status-bar.png') });
-  await step('performer mode shows performer list', {});
-  await mode.click();
+  assert.equal(await settings.locator('.status-scope-picker').count(), 0, 'no picker hides one of the two lists');
+  assert.deepEqual(await shown('conductor'), conductorItems);
+  assert.deepEqual(await shown('performer'), performerItems);
+  assert.deepEqual(await numbers('performer'), ['1', '2', '3', '4', '5', '6', '7']);
+  assert.deepEqual(await settings.locator('.status-scope-column .status-catalog-heading').allTextContents(), ['지휘자 상태바 · 6', '수행자 상태바 · 7']);
+  const [left, right] = await Promise.all(['conductor', 'performer'].map(scope => column(scope).boundingBox()));
+  assert.ok(left.x + left.width <= right.x && Math.abs(left.y - right.y) <= 1, 'conductor on the left, performer on the right');
+  assert.equal(await settings.locator('.status-preview').filter({ hasText: '다른 역할 상태바' }).count(), 0);
+  await shot('status-settings-split.png');
+  // The frame fills the window, so the whole tab, Restore defaults included, fits without scrolling (message 8f900df9).
+  const panelScroll = () => page.locator('#settings-panel-status').evaluate(panel => panel.scrollHeight - panel.clientHeight);
+  assert.ok(await panelScroll() <= 1, 'status settings must not scroll at the Human\'s window size: ' + await panelScroll());
+  assert.deepEqual(await settings.locator('.status-available-column').evaluateAll(nodes => nodes.map(node => node.dataset.scope)), ['conductor', 'performer']);
+  const [availableLeft, availableRight] = await Promise.all(['conductor', 'performer'].map(scope => settings.locator(`.status-available-column[data-scope="${scope}"]`).boundingBox()));
+  assert.ok(Math.abs(availableLeft.y - availableRight.y) <= 1 && availableLeft.x + availableLeft.width <= availableRight.x, 'available lists sit side by side');
+  // The available lists show names only; a value appears once the item is chosen (message 4e1464e1).
+  assert.equal(await settings.locator('.status-available-column .status-preview').count(), 0);
+  // Only unselected items are offered, so no checkbox below is checked.
+  assert.equal(await settings.locator('.status-available-list input:checked').count(), 0);
+  await page.screenshot({ path: path.join(artifactDir, 'status-settings-split-window.png') });
+  // The roomy layout separates the sides and their lists and gives each side its own actions (message dd014674).
+  assert.equal(await column('performer').evaluate(node => getComputedStyle(node).borderLeftStyle), 'solid');
+  assert.equal(await settings.locator('.status-available-column').first().evaluate(node => getComputedStyle(node).borderTopStyle), 'solid');
+  assert.ok(await column('conductor').locator('.status-catalog-row').first().evaluate(node => node.getBoundingClientRect().height >= 30));
+  const sideActions = scope => settings.locator(`.status-side-actions[data-scope="${scope}"] button`);
+  assert.deepEqual(await sideActions('conductor').allTextContents(), ['기본값으로', '모두 해제', '수행자 상태바에 복사']);
+  assert.deepEqual(await sideActions('performer').allTextContents(), ['기본값으로', '모두 해제', '지휘자 상태바에 복사']);
+  assert.equal(await sideActions('conductor').first().isDisabled(), true, 'a list at its defaults has nothing to restore');
 
-  // A restart: the host sends back the saved lists (VS Code settings) and each status bar shows its own.
-  const saved = await reorders();
-  const savedConductor = saved.filter(message => !message.scope).at(-1).items;
-  const savedPerformer = saved.filter(message => message.scope === 'performer').at(-1).items;
-  await initialize({ statusItems: savedConductor, performerStatusItems: savedPerformer });
-  if (await mode.getAttribute('data-mode') !== 'conductor') await mode.click();
-  assert.deepEqual(await bar(), ['status', 'agents', 'project']);
-  await step('restart restores conductor list', { savedConductor, savedPerformer });
+  // Reordering in one column renumbers it and saves only that list.
+  await column('performer').locator('[data-item-id="weeklyRemaining"] .status-order-actions button').first().click();
+  assert.deepEqual((await reorders()).at(-1), { type: 'status.reorder', scope: 'performer',
+    items: ['status', 'project', 'branch', 'elapsed', 'context', 'weeklyRemaining', 'fiveHourRemaining'] });
+  assert.deepEqual(await column('performer').locator('[data-item-id="weeklyRemaining"] .status-order-number').textContent(), '6');
+  assert.deepEqual(await shown('conductor'), conductorItems, 'the conductor list is kept');
+  // Checking an item below moves it to the end of that side's shown list and out of its available list.
+  const available = scope => settings.locator(`.status-available-column[data-scope="${scope}"]`);
+  assert.equal(await available('conductor').locator('[data-item-id="queue"]').count(), 0);
+  // The checked row moves up at once, so click instead of check(), which would wait for this input to stay checked.
+  await available('conductor').locator('[data-item-id="model"] input').click();
+  assert.deepEqual((await reorders()).at(-1), { type: 'status.reorder', items: [...conductorItems, 'model'] });
+  assert.deepEqual(await numbers('conductor'), ['1', '2', '3', '4', '5', '6', '7']);
+  assert.equal(await available('conductor').locator('[data-item-id="model"]').count(), 0);
+  assert.equal(await available('performer').locator('[data-item-id="model"]').count(), 1, 'the other side is unchanged');
+  assert.equal(await available('performer').locator('[data-item-id="agents"]').count(), 0, 'conductor-only items are not offered to the performer');
+  // Dragging stays inside one column.
+  await column('conductor').locator('[data-item-id="model"]').dragTo(column('conductor').locator('[data-item-id="status"]'), { targetPosition: { x: 12, y: 4 } });
+  assert.deepEqual((await reorders()).at(-1).items.slice(0, 2), ['model', 'status']);
+  await shot('status-settings-split-edited.png');
+  // Copying the performer list to the conductor's and clearing it act on one side each.
+  await sideActions('performer').nth(2).click();
+  assert.deepEqual(await shown('conductor'), await shown('performer'));
+  await sideActions('performer').nth(1).click();
+  assert.deepEqual(await shown('performer'), []);
+  assert.equal(await settings.locator('.status-available-column[data-scope="performer"] .status-catalog-row').count() > 20, true);
+  // Each side restores its own defaults; there is no second, combined restore button (message 9f9e2327).
+  assert.equal(await settings.locator('#status-reset').count(), 0);
+  await sideActions('conductor').first().click();
+  await sideActions('performer').first().click();
+  assert.deepEqual(await shown('conductor'), ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue']);
+  assert.deepEqual(await shown('performer'), performerItems);
 
-  // A performer chat opens on the performer list and can edit the conductor's, which it never shows.
-  await initialize({ role: 'work', panelId: 'status-roles-performer', title: '수행자테스트', statusItems: savedConductor, performerStatusItems: savedPerformer });
-  await open();
-  assert.equal(await picker.inputValue(), 'performer');
-  await picker.selectOption('conductor');
-  assert.ok(await settings.locator('[data-item-id="agents"]').count(), 'conductor-only items are offered when editing the conductor list');
-  await settings.locator('[data-item-id="queue"] input').check();
-  assert.deepEqual((await reorders()).at(-1), { type: 'status.reorder', items: ['status', 'agents', 'project', 'queue'] });
-  assert.equal((await bar()).includes('agents'), false, 'the performer chat still shows its performer list');
-  await step('performer chat edits conductor list', { conductor: await rows() });
-  await shot('performer-chat-conductor.png');
-  // Narrow window: the picker and rows stay inside the settings without horizontal overflow.
-  await page.setViewportSize({ width: 320, height: 640 });
-  const fit = await settings.evaluate(element => {
-    const panel = element.querySelector('#settings-panel-status');
-    const select = element.querySelector('.status-scope-picker select').getBoundingClientRect();
-    const box = element.getBoundingClientRect();
-    return { overflow: panel.scrollWidth - panel.clientWidth, selectInside: select.left >= box.left && select.right <= box.right };
-  });
-  assert.ok(fit.overflow <= 1 && fit.selectInside, JSON.stringify(fit));
-  await shot('performer-chat-conductor-320.png');
-  await page.keyboard.press('Escape');
-  fs.writeFileSync(path.join(artifactDir, 'status-role-settings.json'), JSON.stringify({ steps: log, reorders: await reorders() }, null, 2));
+  // A narrow screen stacks the columns and keeps every row inside the panel.
+  await page.setViewportSize({ width: 420, height: 760 });
+  const fit = await page.locator('#settings-panel-status').evaluate(panel => ({ overflow: panel.scrollWidth - panel.clientWidth }));
+  assert.ok(fit.overflow <= 1, JSON.stringify(fit));
+  const [top, bottom] = await Promise.all(['conductor', 'performer'].map(scope => column(scope).boundingBox()));
+  assert.ok(top.y + top.height <= bottom.y + 1, 'columns stack on a narrow screen');
+  await shot('status-settings-split-420.png');
+  assert.deepEqual(errors, []);
 }
 module.exports.checkStatusRoleSettings = checkStatusRoleSettings;

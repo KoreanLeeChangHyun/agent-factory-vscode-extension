@@ -113,13 +113,13 @@
   letter-spacing: -0.025em; }
 
 .empty-state p {
-  margin: 10px 0 15px;
+  margin: 6px 0 0;
   color: var(--af-muted); }
 
 .hero-flow {
   display: flex;
   align-items: center;
-  margin: 4px 0 0;
+  margin: 12px 0 0;
   padding: 0;
   list-style: none;
   color: var(--af-muted);
@@ -580,16 +580,20 @@ button.act-row { cursor: pointer; }
 
 .message-final .transcript-marker { top: 0.25em; }
 
+/* Keep the gap after an answer compact when the next question starts. */
+.timeline > article.message-assistant:has(+ article.message-user) {
+  margin-bottom: 0.5em; }
+
 /* A separator opens a new session group, keeping each question with its activity and answer. */
 .timeline > article.message-user:not(:first-of-type) {
-  margin-top: 1.25em;
+  margin-top: 0.625em;
   /* .message paints with containment; let the line drawn above the box stay visible. */
   overflow-clip-margin: 1em; }
 
 .timeline > article.message-user:not(:first-of-type)::before {
   content: "";
   position: absolute;
-  top: calc(-0.75em - 1px);
+  top: calc(-0.375em - 1px);
   left: 0;
   right: 0;
   border-top: 1px solid var(--vscode-panel-border);
@@ -600,7 +604,7 @@ button.act-row { cursor: pointer; }
 .timeline > article.message-user + article.message-user::before { content: none; }
 
 /* Consecutive turns in the exact same session share one visual group. */
-.timeline > article.message-user.message-session-continuation { margin-top: 0.5em; }
+.timeline > article.message-user.message-session-continuation { margin-top: 0.25em; }
 .timeline > article.message-user.message-session-continuation::before { content: none; }
 
 .vscode-light .timeline,
@@ -783,12 +787,9 @@ button.act-row { cursor: pointer; }
 .managed-agent-disclosure::before { content: "▸"; display: inline-block; width: 1em; }
 .managed-agent-details[open] > summary > .managed-agent-disclosure::before { content: "▾"; }
 .managed-agent-details > summary:focus-visible {--af-focus-offset: 2px; }
-.managed-agent-details > summary,
-.managed-agent-card .skill-read-details > summary { cursor: pointer; color: var(--af-muted); font-size: 12px; }
-.managed-agent-details > summary:hover,
-.skill-read-details > summary:hover { color: var(--af-foreground); }
+.managed-agent-details > summary { cursor: pointer; color: var(--af-muted); font-size: 12px; }
+.managed-agent-details > summary:hover { color: var(--af-foreground); }
 .managed-agent-details > div { margin-top: 8px; }
-.managed-agent-card .skill-read-details { margin-top: 4px; }
 .command-error-summary {
   margin-top: 6px;
   padding: 5px 8px;
@@ -799,11 +800,6 @@ button.act-row { cursor: pointer; }
   font-size: 12px;
   overflow-wrap: anywhere;
   white-space: pre-wrap; }
-
-.skill-read-document { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; list-style-position: inside; }
-.skill-read-document strong { color: var(--af-cli-strong, var(--af-foreground)); }
-.skill-read-document span { color: var(--af-cli-muted); }
-.skill-read-details > summary { cursor: pointer; color: var(--af-cli-muted); }
 
 #execution-mode-menu .setting-option span {
   white-space: normal;
@@ -935,3 +931,25 @@ button.act-row { cursor: pointer; }
 /* A revealed original message (asked for from the conductor graph) is marked briefly so the eye finds it after the jump. */
 .request-revealed { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; border-radius: 4px; }
 @media (forced-colors: active) { .request-revealed { outline-color: Highlight; } }
+
+/* Transcript text remains selectable; action labels stay outside copied selections. */
+.timeline .message-content { user-select: text; }
+.timeline .message-content button { user-select: none; }
+/* Each answer owns its copy gutter, including separate answers in a grouped response. */
+.answer-copy-host { position: relative; min-height: 26px; padding-right: 40px; }
+.answer-copy-rail { position: absolute; top: 0; bottom: 0; right: 6px; width: 26px; pointer-events: none; }
+.answer-copy.setting-button { position: sticky; top: 0; display: grid; place-items: center; place-content: center; gap: 0; width: 26px; height: 26px; min-width: 0; padding: 0; margin: 0; color: var(--af-muted); pointer-events: auto; }
+.answer-copy svg { display: block; width: 15px; height: 15px; }
+.answer-copy:hover { color: var(--af-foreground); background: var(--af-hover-background); }
+/* Provider image artifacts are independent of assistant Markdown/report cards. */
+.generated-image { margin: 8px 0; }
+.generated-image img { display: block; max-width: 100%; height: auto; }
+.generated-image figcaption { margin-top: 4px; color: var(--vscode-descriptionForeground); font-size: 12px; }
+.generated-image[data-delivery="failed"] figcaption { color: var(--vscode-errorForeground); }
+
+/* A task's domain label: one chip; choosing another domain moves the task's performer, "New domain…" names one here. */
+.domain-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; }
+.domain-label-chip { max-width: 100%; padding: 0 6px; border: 1px solid var(--af-border); border-radius: 9px; background: transparent; color: inherit; font: inherit; font-size: 11px; line-height: 17px; }
+select.domain-label-chip { cursor: pointer; }
+.domain-label-chip.is-proposed { border-style: dashed; }
+.domain-label-input { min-width: 0; flex: 1 1 120px; font-size: 11px; }

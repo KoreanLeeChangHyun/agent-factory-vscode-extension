@@ -94,6 +94,38 @@ test('log protocol rejects path traversal, nonfinite cursors and invalid time wi
   assert.equal(parseClientMessage({ ...link, runId: '../../x' }), undefined);
   assert.deepEqual(parseClientMessage({ type: 'usage.request', requestId: 5 }), { type: 'usage.request', requestId: 5 });
   assert.equal(parseClientMessage({ type: 'usage.request', requestId: -1 }), undefined);
+  assert.deepEqual(parseClientMessage({ type: 'usage.request', requestId: 5, analysis: true }), { type: 'usage.request', requestId: 5, analysis: true });
+  assert.equal(parseClientMessage({ type: 'usage.request', requestId: 5, analysis: 'yes' }), undefined);
+});
+test('analysis is opt-in, distinguishes reads from invocation, deduplicates events and refreshes changed sources', async t => {
+  const { root, run } = await fixture(t);
+  await writeFile(join(run, 'state.json'), JSON.stringify({ agentId: 'worker-one', runId: 'run-old', role: 'main', status: 'completed' }));
+  await writeFile(join(run, 'request.md'), '자료조사를 해 주세요.\n\n[Message reference: request-one; receivedAt: 2026-10-28T00:00:00Z]\n');
+  const read = { type: 'item.completed', item: { id: 'read', type: 'command_execution', exit_code: 0, command: '/bin/zsh -lc \'cat /project/skills/design/SKILL.md "docs/design notes.md"\'' } };
+  const invoke = { type: 'item.completed', item: { id: 'invoke', type: 'mcp_tool_call', tool: 'Skill', arguments: { skill: 'design' } } };
+  await writeFile(join(run, 'events.jsonl'), [read, { ...read, type: 'item.started' }, read, invoke,
+    { type: 'item.completed', item: { ...read.item, id: 'failed', exit_code: 1 } }].map(JSON.stringify).join('\n') + '\n');
+  assert.equal((await listLogRuns(root)).analysis, undefined, 'Opening the overview does not scan activity streams');
+  let catalog = await listLogRuns(root, true), analysis = catalog.analysis[0];
+  assert.equal(analysis.resourceState, 'observed');
+  assert.deepEqual(analysis.resources, [
+    { name: 'design', kind: 'skill', action: 'read', count: 1 },
+    { name: 'docs/design notes.md', kind: 'document', action: 'read', count: 1 },
+    { name: 'design', kind: 'skill', action: 'invoke', count: 1 }
+  ]);
+  assert.deepEqual(analysis.question, { id: 'request-one', category: 'research' });
+  await appendFile(join(run, 'events.jsonl'), JSON.stringify({ type: 'item.completed', item: { id: 'read-two', type: 'mcp_tool_call', tool: 'Read', arguments: { file_path: 'docs/design notes.md' } } }) + '\n{partial');
+  await writeFile(join(run, 'request.md'), '감사합니다.');
+  analysis = (await listLogRuns(root, true)).analysis[0];
+  assert.equal(analysis.resources.find(item => item.kind === 'document').count, 2);
+  assert.equal(analysis.resourceState, 'partial');
+  assert.equal(analysis.question.category, 'unclassified');
+  await rm(join(run, 'events.jsonl'));
+  const privateFile = join(root, 'private.jsonl'); await writeFile(privateFile, JSON.stringify(invoke)); await symlink(privateFile, join(run, 'events.jsonl'));
+  analysis = (await listLogRuns(root, true)).analysis[0];
+  assert.equal(analysis.resourceState, 'missing'); assert.deepEqual(analysis.resources, [], 'An unsafe replacement never reuses cached observations');
+  await writeFile(join(run, 'state.json'), JSON.stringify({ agentId: 'worker-one', runId: 'run-old', role: 'work' }));
+  assert.equal((await listLogRuns(root, true)).analysis[0].question, undefined, 'Delegated requests are not counted as user questions');
 });
 test('usage catalogue observes updated attempts without adding the run total twice', async t => {
   const { root, run } = await fixture(t);

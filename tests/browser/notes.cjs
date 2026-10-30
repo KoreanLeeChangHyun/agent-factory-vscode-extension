@@ -465,6 +465,7 @@ async function checkAttachmentInputs(page, artifactDir, before) {
   assert.equal((await note()).attachments.some(item => item.name === '<project> plan.pdf'), false, 'Removing detaches only that file.');
 
   // Copy copies the body text; Insert carries the body and every attachment without sending.
+  await page.locator('#notes-more').click();
   await page.locator('#notes-copy').click();
   const copy = await page.evaluate(() => window.sentMessages.findLast(m => m.type === 'message.copy'));
   assert.equal(copy.text, before);
@@ -529,7 +530,7 @@ async function checkNotes(page) {
   async function checkHeaderLayout(singleRow = false) {
     const layout = await page.locator('.notes-header').evaluate(header => ({
       header: header.getBoundingClientRect().toJSON(),
-      controls: ['strong', '#notes-tab-global', '#notes-tab-workspace', '#notes-search', '#notes-folder-add', '#notes-explorer-toggle', '#notes-new'].map(selector => ({ selector, ...header.querySelector(selector).getBoundingClientRect().toJSON() })),
+      controls: ['strong', '#notes-tab-global', '#notes-tab-workspace', '#notes-search'].map(selector => ({ selector, ...header.querySelector(selector).getBoundingClientRect().toJSON() })),
       overflow: header.parentElement.scrollWidth - header.parentElement.clientWidth
     }));
     assert.ok(layout.overflow <= 1, 'The notes panel has no horizontal overflow.');
@@ -689,6 +690,17 @@ async function checkNotes(page) {
   await page.locator('#notes-title').fill('Reusable prompt');
   await page.locator('#notes-body').fill('My note\n두 번째 줄');
   await waitNoteSaved(page);
+  const share = page.locator('#notes-share');
+  assert.equal(await share.getAttribute('aria-pressed'), 'false', 'New notes default to private.');
+  await share.click();
+  await page.waitForFunction(() => document.querySelector('#notes-share').getAttribute('aria-pressed') === 'true' && !document.querySelector('#notes-share').disabled);
+  assert.equal(await share.textContent(), 'Stop sharing');
+  await page.locator('#notes-back').click();
+  await page.locator('#notes-list button').click();
+  assert.equal(await share.getAttribute('aria-pressed'), 'true', 'Sharing persists when reopening a note.');
+  await share.click();
+  await page.waitForFunction(() => document.querySelector('#notes-share').getAttribute('aria-pressed') === 'false' && !document.querySelector('#notes-share').disabled);
+  await page.locator('#notes-panel').screenshot({ path: path.join(artifactDir, 'note-sharing.png') });
   await checkExplorerAndAttachments(page, artifactDir);
   await page.locator('#notes-back').click();
   assert.equal(await page.locator('#notes-folder-add').isVisible(), true);
@@ -696,6 +708,7 @@ async function checkNotes(page) {
   assert.equal(await page.locator('#notes-body').inputValue(), 'My note\n두 번째 줄');
   await page.locator('#notes-insert').click();
   await page.waitForFunction(() => window.insertedNote === 'My note\n두 번째 줄');
+  assert.equal(await share.getAttribute('aria-pressed'), 'false', 'Explicit insertion does not share the note.');
   assert.equal(await page.locator('#notes-body').inputValue(), 'My note\n두 번째 줄');
   await page.locator('#notes-back').click();
   await page.getByRole('tab', { name: 'Workspace', exact: true }).click();
@@ -714,6 +727,7 @@ async function checkNotes(page) {
   await page.waitForFunction(() => !document.querySelector('#notes-save-copy').hidden);
   assert.equal(await page.locator('#notes-new').isDisabled(), true);
   assert.equal(await page.locator('#notes-body').inputValue(), 'Preserve conflicting edits');
+  await page.locator('#notes-more').click();
   await page.locator('#notes-save-copy').click();
   await waitNoteSaved(page);
   assert.equal(await page.evaluate(() => Object.values(window.noteRecords.workspace).length), 2);
@@ -944,4 +958,130 @@ async function checkNotes(page) {
   await page.evaluate(() => sessionStorage.removeItem('submission-restoration-fixture'));
   console.log('Control center notes: folder subtree DnD, collision/cycle rejection, hover expansion, edge scrolling, failure/retry, pending state and expansion preservation; DnD onto folder contents/space, nested folders and root rows; cancellation, move failure/retry and marker cleanup; independent Notes editor, view/draft preservation, responsive layout, chat shortcut, folder/title search and existing note flows passed.');
 }
-module.exports = { checkNotes };
+async function checkNoteToolbar(page, artifactDir) {
+  const originalViewport = page.viewportSize();
+  const controls = ['notes-share', 'notes-attach', 'notes-insert', 'notes-more', 'notes-back'];
+  for (const size of [{ width: 1000, height: 820 }, { width: 721, height: 402 }, { width: 465, height: 556 }]) {
+    await page.setViewportSize(size);
+    for (const collapsed of [false, true]) {
+      if ((await page.locator('#notes-explorer-toggle').getAttribute('aria-expanded') === 'false') !== collapsed) {
+        await page.locator('#notes-explorer-toggle').click();
+      }
+      const geometry = await page.evaluate(ids => {
+        const panel = document.querySelector('#notes-panel');
+        const editor = document.querySelector('#notes-editor');
+        return {
+          overflow: panel.scrollWidth - panel.clientWidth,
+          editorOverflow: editor.scrollWidth - editor.clientWidth,
+          editor: editor.getBoundingClientRect().toJSON(),
+          body: document.querySelector('#notes-body').getBoundingClientRect().toJSON(),
+          buttons: [...ids, 'notes-explorer-toggle', 'notes-new', 'notes-folder-add'].map(id => ({ id, ...document.getElementById(id).getBoundingClientRect().toJSON() }))
+        };
+      }, controls);
+      assert.ok(geometry.overflow <= 1 && geometry.editorOverflow <= 1, 'The toolbar fits without horizontal scrolling.');
+      for (const button of geometry.buttons) {
+        assert.ok(button.width > 0 && button.height > 0 && button.x >= 0 && button.y >= 0 && button.right <= size.width && button.bottom <= size.height, button.id + ' stays visible.');
+        if (controls.includes(button.id)) {
+          assert.ok(button.bottom < geometry.body.top, button.id + ' is above the body.');
+          assert.ok(button.left >= geometry.editor.left && button.right <= geometry.editor.right, button.id + ' stays inside the editor.');
+        }
+      }
+      for (const [index, button] of geometry.buttons.entries()) for (const other of geometry.buttons.slice(index + 1)) {
+        assert.ok(button.right <= other.left + 1 || other.right <= button.left + 1 || button.bottom <= other.top + 1 || other.bottom <= button.top + 1, button.id + ' does not overlap ' + other.id);
+      }
+      await page.locator('#notes-more').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.activeElement.id === 'notes-copy');
+      const menu = await page.locator('#notes-more-menu').boundingBox();
+      assert.ok(menu.x >= 0 && menu.y >= 0 && menu.x + menu.width <= size.width && menu.y + menu.height <= size.height, 'Open menu remains inside the viewport.');
+      if (!collapsed && size.width === 465) await page.locator('#notes-panel').screenshot({ path: path.join(artifactDir, 'menu-narrow.png') });
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#notes-more').evaluate(el => el === document.activeElement), true, 'Escape restores focus to More.');
+    }
+  }
+  await page.locator('#notes-more').click();
+  await page.locator('#notes-copy').click();
+  assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'message.copy').at(-1).text), '참고 자료입니다.');
+  assert.equal(await page.locator('#notes-more-menu').isVisible(), false);
+  await page.locator('#notes-more').click();
+  await page.locator('#notes-body').click();
+  assert.equal(await page.locator('#notes-more-menu').isVisible(), false, 'Outside click dismisses More.');
+  await page.locator('#notes-more').click();
+  assert.equal(await page.locator('#notes-more-menu').evaluate(el => getComputedStyle(el, '::backdrop').backgroundColor), 'rgba(0, 0, 0, 0)', 'More does not dim the editor.');
+  await openControlView(page, 'performers');
+  await page.waitForFunction(() => !document.querySelector('#notes-more-menu').matches(':popover-open'));
+  await openControlView(page, 'notes');
+  await page.locator('#notes-attach').click();
+  await page.waitForFunction(() => window.sentMessages.some(message => message.type === 'notes.attachment.add'));
+  await page.evaluate(() => {
+    const request = window.sentMessages.filter(message => message.type === 'notes.attachment.add').at(-1);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'notes.attachment.result', scope: request.scope, id: request.id, requestId: request.requestId, cancelled: true } }));
+  });
+  await page.locator('#notes-panel').screenshot({ path: path.join(artifactDir, 'toolbar-narrow.png') });
+  await page.locator('#notes-explorer-toggle').click();
+  await page.setViewportSize(originalViewport);
+}
+
+async function checkNoteSharing(page, language = 'en') {
+  const artifactDir = artifactDirectory('note-toolbar-' + language);
+  await page.goto(new URL('/center?lang=' + language, page.url()).href);
+  await page.evaluate(() => {
+    window.noteRecords = { global: {}, workspace: {} };
+    const original = window.sentMessages.push.bind(window.sentMessages);
+    window.sentMessages.push = message => {
+      original(message);
+      const emit = data => setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data })), 0);
+      if (message.type === 'notes.list') emit({ type: 'notes.list.result', scope: message.scope, notes: Object.values(window.noteRecords[message.scope]), folders: [] });
+      if (message.type === 'notes.save') {
+        const result = { type: 'notes.save.result', scope: message.scope, id: message.note.id, requestId: message.requestId };
+        if (window.rejectSharing) { window.rejectSharing = false; emit({ ...result, error: 'Save failed' }); return; }
+        const note = { ...message.note, revision: message.note.revision + 1, updatedAt: new Date().toISOString() };
+        window.noteRecords[message.scope][note.id] = note;
+        emit({ ...result, note });
+      }
+      if (message.type === 'notes.insert') { window.insertedNote = message; emit({ type: 'notes.insert.result', requestId: message.requestId }); }
+    };
+  });
+  await openControlView(page, 'notes');
+  await page.locator('#notes-new').click();
+  await page.locator('#notes-title').fill('Project background');
+  await page.locator('#notes-body').fill('참고 자료입니다.');
+  await waitNoteSaved(page);
+  const share = page.locator('#notes-share');
+  const settled = state => page.waitForFunction(expected => {
+    const button = document.querySelector('#notes-share');
+    return !button.disabled && button.getAttribute('aria-pressed') === expected;
+  }, String(state));
+  await settled(false);
+  await checkNoteToolbar(page, artifactDir);
+  await share.focus(); await page.keyboard.press('Space');
+  await settled(true);
+  assert.equal(await share.textContent(), language === 'ko' ? '공유 해제' : 'Stop sharing');
+  await page.locator('#notes-back').click();
+  await page.locator('[data-note-id]').click();
+  await settled(true);
+  await page.locator('#notes-body').fill('수정한 참고 자료입니다.');
+  await waitNoteSaved(page); await settled(true);
+  await page.locator('#notes-panel').screenshot({ path: path.join(artifactDir, 'shared.png') });
+  await share.click(); await settled(false);
+  await page.locator('#notes-insert').click();
+  await page.waitForFunction(() => Boolean(window.insertedNote));
+  assert.equal(await page.evaluate(() => window.insertedNote.text), '수정한 참고 자료입니다.');
+  await settled(false);
+  assert.equal(await page.evaluate(() => window.sentMessages.some(message => message.type === 'chat.send')), false);
+  await page.setViewportSize({ width: 465, height: 556 });
+  const bounds = await share.boundingBox();
+  assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 465 && bounds.y + bounds.height <= 556);
+  await page.locator('#notes-panel').screenshot({ path: path.join(artifactDir, 'private-narrow.png') });
+  await page.evaluate(() => { window.rejectSharing = true; });
+  await share.click();
+  await page.waitForFunction(() => document.querySelector('#notes-status').textContent.includes('Save failed'));
+  assert.equal(await share.getAttribute('aria-pressed'), 'false', 'A failed sharing save never claims that a note is shared.');
+  assert.equal(await page.evaluate(() => Object.values(window.noteRecords.workspace).some(note => note.shared === true)), false);
+  await page.locator('#notes-more').click();
+  await page.locator('#notes-save-copy').click(); await settled(false);
+  console.log('Notes: toolbar separation, three viewport sizes, expanded/collapsed explorer, menu keyboard focus/Escape/outside dismissal, copy, attachment action, private default, sharing persistence, revocation, explicit insertion and failed-save state passed.');
+  if (language === 'en') await checkNoteSharing(page, 'ko');
+}
+
+module.exports = { checkNotes, checkNoteSharing };

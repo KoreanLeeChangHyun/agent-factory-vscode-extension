@@ -28,6 +28,30 @@ globalThis.AgentFactoryChat.notes = function (host) {
   const attachButton = document.getElementById("notes-attach");
   const notesEditor = document.getElementById("notes-editor");
   const insertButton = document.getElementById("notes-insert");
+  const shareButton = document.getElementById("notes-share");
+  const moreButton = document.getElementById("notes-more");
+  const moreMenu = document.getElementById("notes-more-menu");
+  function positionMoreMenu() {
+    if (!moreMenu.matches(":popover-open")) return;
+    if (!moreButton.getClientRects().length) { moreMenu.hidePopover(); return; }
+    const anchor = moreButton.getBoundingClientRect();
+    moreMenu.style.left = Math.max(8, Math.min(anchor.right - moreMenu.offsetWidth, innerWidth - moreMenu.offsetWidth - 8)) + "px";
+    moreMenu.style.top = Math.max(8, Math.min(anchor.bottom + 4, innerHeight - moreMenu.offsetHeight - 8)) + "px";
+  }
+  moreMenu.addEventListener("toggle", event => {
+    const open = event.newState === "open";
+    moreButton.setAttribute("aria-expanded", String(open));
+    if (open) {
+      positionMoreMenu();
+      moreMenu.querySelector("button:not([hidden])").focus();
+    }
+  });
+  moreMenu.addEventListener("click", event => {
+    if (!event.target.closest("button")) return;
+    moreMenu.hidePopover();
+    moreButton.focus();
+  });
+  new ResizeObserver(positionMoreMenu).observe(notesEditor);
   // The composer's clipboard, drop and image helpers; the note keeps its own list and storage.
   const { attachments: composerAttachments } = globalThis.AgentFactoryChat;
   const browserAttachments = composerAttachments({ vscode, t, state: { attachments: [] } });
@@ -67,7 +91,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
   if (noteDraft) selectedNotesScope = noteDraft.scope;
   renderNotesScope();
   function explorerLimits() {
-    const max = Math.max(60, Math.min(notesContent.clientWidth * 0.65, notesContent.clientWidth - 230));
+    const max = Math.max(60, Math.min(notesContent.clientWidth * 0.65, notesContent.clientWidth - 260));
     return { min: Math.min(120, max), max };
   }
   function renderExplorer() {
@@ -173,6 +197,13 @@ globalThis.AgentFactoryChat.notes = function (host) {
     notesStatus.textContent = "";
   });
   let insertRequest;
+  shareButton.addEventListener("click", function () {
+    if (!noteDraft || noteSending || noteDirty || noteMoving || attachmentBusy() || folderOperation || folderEdit) return;
+    noteDraft.shared = noteDraft.shared !== true;
+    noteDirty = true;
+    persist();
+    saveNote();
+  });
   insertButton.addEventListener("click", function () {
     if (insertRequest || uploadsBusy()) return;
     insertRequest = crypto.randomUUID();
@@ -187,6 +218,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     noteSending = null; noteSaveRequest = null; noteReconcileRequest = null;
     noteDraft.id = crypto.randomUUID();
     noteDraft.revision = 0;
+    noteDraft.shared = false;
     noteDirty = true;
     noteFailed = false;
     saveNote();
@@ -523,11 +555,17 @@ globalThis.AgentFactoryChat.notes = function (host) {
     notesBody.disabled = Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
     attachButton.disabled = !noteDraft || Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
     insertButton.disabled = Boolean(insertRequest || uploadsBusy());
+    shareButton.disabled = !noteDraft || pending;
+    // Display the acknowledged state, including when a sharing write fails.
+    const shared = noteRecords.find(note => note.id === noteDraft?.id)?.shared === true;
+    shareButton.setAttribute("aria-pressed", String(shared));
+    shareButton.textContent = t(shared ? "notes.unshare" : "notes.share");
     for (const button of notesList.querySelectorAll("[data-note-id]")) button.disabled = pending;
     document.getElementById("notes-save-copy").hidden = !noteFailed;
   }
   let editorOwner = "";
   function renderNoteEditor() {
+    moreMenu.hidePopover();
     const owner = noteDraft ? noteDraft.scope + ":" + noteDraft.id : "";
     // Failed copies belong to the note that received them. Pending copies block note changes.
     if (owner !== editorOwner) resetUploads();
@@ -908,6 +946,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
         if (message.error) { notesStatus.textContent = t("notes.save.unconfirmed"); return; }
         const stored = message.notes.find(note => note.id === noteSending.id);
         const sameContent = stored && ["title", "body", "folder"].every(key => (stored[key] || "") === (noteSending[key] || "")) &&
+          (stored.shared === true) === (noteSending.shared === true) &&
           JSON.stringify(stored.attachments || []) === JSON.stringify(noteSending.attachments || []);
         if (sameContent && stored.revision === noteSending.revision + 1) {
           receiveNotes({ type: "notes.save.result", scope: message.scope, id: stored.id, note: stored, requestId: noteSaveRequest });

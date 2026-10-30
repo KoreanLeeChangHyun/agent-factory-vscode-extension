@@ -509,7 +509,8 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 .maestro-worker-activity.is-active::before { animation: none; }
 }
 
-.maestro-worker-status .maestro-state[data-status="running"]::before { animation: maestro-status-dot-pulse calc(1.5s * var(--af-motion-scale)) ease-in-out infinite; }
+.maestro-worker-status .maestro-state[data-status="running"]::before,
+.flow-node-state-dot { animation: maestro-status-dot-pulse calc(1.5s * var(--af-motion-scale)) ease-in-out infinite; }
 
 
 @keyframes maestro-status-dot-pulse {
@@ -517,32 +518,52 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
   50% { opacity: 1; transform: scale(1.45); }
 }
 
-.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::before { animation: maestro-row-breathe calc(3.6s * var(--af-motion-scale)) ease-in-out infinite; }
-
-.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::after { animation: maestro-row-scan calc(4.8s * var(--af-motion-scale)) linear infinite; }
-
-
-@keyframes maestro-row-breathe {
-  0%, 100% { opacity: .35; }
-  50% { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+.maestro-worker-status .maestro-state[data-status="running"]::before,
+.flow-node-state-dot { animation: none; }
 }
 
+/* Work list: rows rise in when they first appear (staggered), a recorded state change flashes once,
+   running states spin and the inline detail unfolds below its row. Geometry is never animated. */
+:is(.work-tree, .work-pending) .flow-node { transition: background-color calc(100ms * var(--af-motion-scale)) ease; }
 
-@keyframes maestro-row-scan {
-  from { background-position: 100% 0; }
-  to { background-position: 0% 0; }
-}
+:is(.work-tree, .work-pending) .flow-node[data-enter] { animation: work-row-enter calc(200ms * var(--af-motion-scale)) ease-out both; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)); }
+
+.work-tree .flow-node[data-enter] > .work-session-head { animation: work-row-rise calc(200ms * var(--af-motion-scale)) ease-out both; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)); }
+
+:is(.work-tree, .work-pending) .flow-node[data-changed] { animation: work-row-changed calc(1.4s * var(--af-motion-scale)) ease-out; }
+
+:is(.work-tree, .work-pending) .flow-node[data-changed]:not([data-state-tone="running"]) .work-state-symbol { animation: work-state-pop calc(420ms * var(--af-motion-scale)) cubic-bezier(.3, 1.6, .5, 1); }
+
+:is(.work-tree, .work-pending) .flow-node[data-state-tone="running"] .work-state-symbol { animation: orbit-spin calc(1s * var(--af-motion-scale)) linear infinite; }
+
+.work-tree .flow-node[data-kind="request"][data-state-tone="running"] { animation: work-row-scan calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+/* The sweep keeps running while the one-off enter and change animations play. */
+.work-tree .flow-node[data-kind="request"][data-state-tone="running"][data-enter] { animation: work-row-enter calc(200ms * var(--af-motion-scale)) ease-out both, work-row-scan calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)), 0s; }
+
+.work-tree .flow-node[data-kind="request"][data-state-tone="running"][data-changed] { animation: work-row-changed calc(1.4s * var(--af-motion-scale)) ease-out, work-row-scan calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; }
+
+html[data-af-hidden="true"] .work-tree .flow-node[data-kind="request"][data-state-tone="running"] { animation-play-state: paused; }
+
+.work-tree > .work-inline-slot:not([hidden]) { animation: work-detail-reveal calc(220ms * var(--af-motion-scale)) ease-out; }
+
+@keyframes work-row-enter { from { opacity: 0; } }
+
+@keyframes work-row-rise { from { transform: translateY(-4px); } }
+
+@keyframes work-row-scan { from { background-position: -70% 0; } to { background-position: 170% 0; } }
+
+@keyframes work-row-changed { from { background-color: color-mix(in srgb, var(--flow-state-color) 22%, transparent); } }
+
+@keyframes work-state-pop { from { transform: scale(1.7); opacity: .3; } }
+
+@keyframes work-detail-reveal { from { clip-path: inset(0 0 100% 0); opacity: .3; } }
 
 @media (prefers-reduced-motion: reduce) {
-.maestro-worker-status .maestro-state[data-status="running"]::before { animation: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::before { animation: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"])::after { animation: none; }
+:is(.work-tree, .work-pending) .flow-node[data-enter], .work-tree .flow-node[data-enter] > .work-session-head,
+:is(.work-tree, .work-pending) .flow-node[data-changed], :is(.work-tree, .work-pending) .work-state-symbol,
+.work-tree > .work-inline-slot, .work-tree .flow-node[data-kind="request"][data-state-tone="running"] { animation: none !important; }
 }
 
 

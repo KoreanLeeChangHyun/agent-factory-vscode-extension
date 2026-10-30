@@ -15,10 +15,10 @@ test("canonical question and area controls preserve exact identities and reject 
   assert.equal(parseClientMessage({ ...message, questionId: undefined }), undefined);
   assert.equal(parseClientMessage({ ...message, expectedVersion: 0 }), undefined);
   assert.equal(parseClientMessage({ ...message, text: " " }), undefined);
-  const area = { type: "conductor.control", action: "resolve-area", inputId: "input-one", area: { domainId: "domain-one", subdomainId: "sub-one" } };
+  const area = { type: "conductor.control", action: "resolve-area", inputId: "input-one", area: { domainId: "domain-one" } };
   assert.deepEqual(parseClientMessage(area), area);
-  assert.equal(parseClientMessage({ ...area, area: { domainId: "domain-one" } }), undefined);
-  assert.equal(parseClientMessage({ ...area, area: { domainId: "../bad", subdomainId: "sub-one" } }), undefined);
+  assert.equal(parseClientMessage({ ...area, area: {} }), undefined);
+  assert.equal(parseClientMessage({ ...area, area: { domainId: "../bad" } }), undefined);
 });
 
 // A stand-in for conductor_queue.py serve: replies by id, streams one feed line, exits on "crash".

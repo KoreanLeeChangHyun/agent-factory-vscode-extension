@@ -8,11 +8,15 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
   } = host;
 
   let confirmationTimer;
-  const removing = new Set();
+  const removing = new Map();
+  let focusVersion = 0;
+  // A delayed Host reply must not undo navigation that happened after the action.
+  document.addEventListener("focusin", () => { focusVersion++; });
+  document.addEventListener("pointerdown", () => { focusVersion++; });
 
   // Persisted rows contain UI state; transport snapshots always use the chat.send contract.
   function requestSnapshots(items = state.pendingRequests || []) {
-    return items.map(item => ({ type: "chat.send", id: item.id, text: item.text,
+    return items.map(item => ({ type: "chat.send", id: item.id, text: item.text, ...(item.secureInput ? { secureInput: true } : {}),
       attachments: item.attachments.map(({ previewUri, pending, ...reference }) => reference),
       execution: item.execution, ...(item.conductorTarget ? { conductorTarget: item.conductorTarget } : {}) }));
   }
@@ -37,6 +41,8 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     state.pendingRequests = state.pendingRequests.filter(function (pending) { return pending.id !== id; });
     state.chatFeedback = "restored";
     state.recoveredRequest = { id: request.id, execution: request.execution };
+    host.restoreEvidence?.(request.execution.documentContext);
+    state.secureInput = request.secureInput === true;
     state.draft = request.text;
     prompt.value = request.text;
     state.attachments = request.attachments;
@@ -63,18 +69,23 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
   }
   function withdraw(id, restore) {
     if (removing.has(id) || (restore && hasComposerContent())) return;
-    removing.add(id);
+    const focused = document.activeElement;
+    const ownsFocus = focused?.dataset.queueRemove === id || focused?.dataset.queueEdit === id;
+    removing.set(id, undefined);
     vscode.postMessage({ type: "queue.remove", id, ...(restore ? { restore: true } : {}) });
     renderPendingQueue();
+    removing.set(id, ownsFocus ? focusVersion : undefined);
   }
-  /** The host withdrew the message, or it had already started; focus moves to the next queued item. */
+  /** Move focus after withdrawal only while the user is still completing that action. */
   function handleRemoved(message) {
+    const restoreFocus = removing.has(message.id) && removing.get(message.id) === focusVersion && document.hasFocus();
     removing.delete(message.id);
     const ids = (state.pendingRequests || []).map(function (item) { return item.id; });
     const next = ids[ids.indexOf(message.id) + 1] || ids[ids.indexOf(message.id) - 1];
     if (!message.removed) {
       state.chatFeedback = "removeLate";
       renderPendingQueue();
+      if (restoreFocus) document.querySelector('[data-queue-remove="' + message.id + '"]')?.focus({ preventScroll: true });
       return;
     }
     if (message.restore && !hasComposerContent()) restoreToComposer(message.id);
@@ -82,6 +93,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     state.chatFeedback = message.restore ? "restored" : "removed";
     renderAll();
     persist();
+    if (!restoreFocus) return;
     const focusTarget = message.restore ? prompt
       : document.querySelector('[data-queue-remove="' + (next || "") + '"]') || document.getElementById("pending-queue-toggle");
     if (focusTarget && !focusTarget.hidden) focusTarget.focus({ preventScroll: true });
@@ -189,7 +201,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
         heading.textContent = recoveryText;
         nodes.push(heading, ...recoveryNodes);
       }
-      const key = JSON.stringify([uiLocale(), item.text, item.attachments.map(function (attachment) { return attachment.name; }), Boolean(item.rejected), Boolean(item.retryable), Boolean(item.confirming), Boolean(item.hostAcknowledged)]);
+      const key = JSON.stringify([uiLocale(), item.secureInput, item.text, item.attachments.map(function (attachment) { return attachment.name; }), Boolean(item.rejected), Boolean(item.retryable), Boolean(item.confirming), Boolean(item.hostAcknowledged)]);
       const cached = pendingQueueRows.get(item.id);
       if (cached?.key === key) {
         const recover = cached.nodes[1];
@@ -201,7 +213,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       const rowNodes = [];
       const entry = document.createElement("div");
       entry.className = "pending-queue-item";
-      entry.textContent = item.text + (item.attachments.length ? " · " + item.attachments.map(function (attachment) { return attachment.name; }).join(", ") : "");
+      entry.textContent = (item.secureInput ? t("secureInput.masked") : item.text) + (item.attachments.length ? " · " + item.attachments.map(function (attachment) { return attachment.name; }).join(", ") : "");
       const status = document.createElement("span");
       status.className = "pending-request-feedback";
       status.textContent = t(item.rejected ? item.retryable ? "queue.failedShort" : "queue.unknownShort" : item.hostAcknowledged ? "queue.waitingShort" : item.confirming ? "queue.checkingShort" : "queue.sendingShort");
@@ -247,6 +259,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
 
   return {
     renderPendingQueue,
+    restoreToComposer,
     handleRemoved,
     requestSnapshots,
     confirmationFailed

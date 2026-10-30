@@ -11,6 +11,7 @@
   "agentFactory.mainChat.resume.title": "Agent Factory: 지휘자 재개",
   "agentFactory.mainChat.rename.title": "지휘자 이름 변경",
   "agentFactory.mainChat.clearConversation.title": "대화 초기화",
+  "agentFactory.secureValues.manage.title": "보안 키 관리",
   "agentFactory.loadingAnimations.preview.title": "로딩 애니메이션 미리보기",
   "agentFactory.diagnostics.open.title": "진단 로그 열기",
   "agentFactory.desktopBot.show.title": "데스크톱 봇 표시",
@@ -62,8 +63,15 @@
   "agentFactory.conductorQueue.enabled.description": "실험용 개발 하네스: 채팅을 가짜 지휘자·수행자 드라이버를 쓰는 다중 지휘자 큐로 보냅니다.",
   "agentFactory.conductorQueue.drivers.description": "지휘자 큐 드라이버: fake(개발용, 모델 호출 없음) 또는 managed(지휘자와 수행자가 이 채팅의 Conductor·Work 모델과 권한으로 플러그인을 통해 실행).",
   "agentFactory.conductorQueue.approval.description": "큐 하네스에서 지휘자가 만든 수행자 위임을 승인 후 시작(required)하거나 바로 시작(bypass)합니다.",
-  "agentFactory.sidebar.center.title": "제어화면",
+  "agentFactory.sidebar.center.title": "설정",
   "agentFactory.mainChat.gitPath.description": "Git 실행 파일의 절대 경로입니다. 비워 두면 자동 감지합니다.",
   "agentFactory.mainChat.nodePath.description": "Node.js 실행 파일의 절대 경로입니다. 비워 두면 자동 감지합니다.",
-  "agentFactory.mainChat.npmPath.description": "npm 실행 파일의 절대 경로입니다. 비워 두면 자동 감지합니다."
+  "agentFactory.mainChat.npmPath.description": "npm 실행 파일의 절대 경로입니다. 비워 두면 자동 감지합니다.",
+  "agentFactory.mainChat.playwrightPath.description": "테스트 도구가 불러올 node_modules/playwright 폴더의 절대 경로입니다. 비워 두면 자동 감지합니다.",
+  "agentFactory.mainChat.chromiumPath.description": "테스트 도구가 실행할 Chromium 또는 Chrome 실행 파일의 절대 경로입니다. 비워 두면 Playwright가 설치한 브라우저를 사용합니다.",
+  "agentFactory.account.signIn.title": "SNS 계정으로 로그인",
+  "agentFactory.account.signOut.title": "로그아웃",
+  "work.pending.unavailable": "현재 다시 보내거나 삭제할 수 있는 미전송 항목이 아닙니다. 상태를 새로고침해 주세요.",
+  "work.pending.missing": "원래 전송 정보를 찾을 수 없습니다. 원본 대화에서 메시지 상태를 확인해 주세요.",
+  "work.pending.retryFailed": "다시 보내지 못했습니다. 대화의 오류를 확인한 후 다시 시도해 주세요."
 }

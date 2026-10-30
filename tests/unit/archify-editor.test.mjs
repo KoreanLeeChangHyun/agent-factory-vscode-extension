@@ -5,7 +5,8 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
 import { fixture, waitFor } from '../support/archify-editor-fixture.mjs';
-const { ArchifyClient } = await importTypeScript('src/infrastructure/agent-factory/projects/archify-client.ts');
+const { ArchifyClient, ArchifyRenderError } = await importTypeScript('src/infrastructure/agent-factory/projects/archify-client.ts');
+const { archifyProblems, jsonPointerOffset, jsonSyntaxOffset } = await importTypeScript('src/infrastructure/vscode/windows/archify-problems.ts');
 
 /** The pinned viewer's script layout: one JSON block and two inline scripts, around a toolbar. */
 const official=title=>`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${title}</title><style>body{}</style><script>/*theme*/</script></head><body>`
@@ -40,17 +41,18 @@ test('manifest opts in only dedicated suffixes and provider keeps source/CSP bou
   const html=host.panel.webview.html, nonce=/script-src 'nonce-([^']+)'/.exec(html)[1];
   for(const policy of ["default-src 'none'","connect-src 'none'","frame-src 'none'","font-src data:","img-src data: blob:"]) assert.ok(html.includes(policy),policy);
   assert.doesNotMatch(html,/'unsafe-eval'|script-src[^;]*'unsafe-inline'/);
-  assert.equal((html.match(new RegExp(`<script nonce="${nonce}"`,'g'))||[]).length,3);
+  assert.equal((html.match(new RegExp(`<script nonce="${nonce}"`,'g'))||[]).length,4);
   assert.match(html,/<script id="archify-i18n-data" type="application\/json">/);
   assert.match(html,/<div class="toolbar" role="toolbar"[^>]*><div class="toolbar-group agent-factory-actions"/);
   assert.match(html,/src="https:\/\/resources\.test[^"]*static\/js\/archify-viewer\.js"/);
+  assert.match(html,/src="https:\/\/resources\.test[^"]*static\/js\/archify-problems\.js"/);
   assert.deepEqual(viewerConfig(html),{theme:'light',state:null});
   host.dispose();assert.equal(host.listenerCount(),0);
 });
 
 test('viewer document refuses renderer output whose script layout is not the pinned one', async()=>{
   const host=fixture({preview:async()=>diagram('x')});
-  const page={nonce:'n',cspSource:'c',bridgeUri:'b.js',styleUri:'s.css',config:{note:'</script><script>alert(1)</script>'}};
+  const page={nonce:'n',cspSource:'c',bridgeUri:'b.js',problemsUri:'p.js',styleUri:'s.css',config:{note:'</script><script>alert(1)</script>'}};
   const html=host.exports.archifyViewerHtml(official('ok'),page);
   // Config text cannot close its JSON block.
   assert.doesNotMatch(html,/<\/script><script>alert/);
@@ -79,10 +81,12 @@ test('ERD uses the bundled validator and viewer, refreshes on save, and keeps so
     await waitFor(()=>host.messages.some(m=>m.type==='diagram'&&m.title===data.meta.title));
     host.send({type:'source'});await waitFor(()=>host.commands.length);
     assert.deepEqual(host.commands[0],['vscode.openWith',document.uri,'default',2]);
+    // A failed save keeps the drawn ERD page and posts the findings to it.
     data.relationships[0].to='missing';host.save(document);
-    await waitFor(()=>host.panel.webview.html.includes('id="status"')&&!host.panel.webview.html.includes('data-erd-viewer'));
-    host.send({type:'ready'});await waitFor(()=>host.messages.some(m=>m.type==='error'));
-    assert.match(host.messages.at(-1).message,/Unknown entity/);
+    await waitFor(()=>host.messages.some(m=>m.type==='error'));
+    assert.ok(host.panel.webview.html.includes('data-erd-viewer'));
+    assert.match(host.messages.at(-1).problems[0].message,/Unknown entity/);
+    assert.match(host.problems.get(document.uri.toString())[0].message,/Unknown entity/);
   } finally {host.dispose();client.dispose();}
 });
 
@@ -98,14 +102,26 @@ test('save coalescing discards stale preview, skips unrelated files, and retains
   const viewers=host.htmls.filter(html=>html.includes('agent-factory-archify'));
   assert.equal(viewers.length,1);assert.ok(viewers[0].includes(`<title>${text}</title>`));
   const count=renders.length;host.save({uri:host.uri('/tmp/ordinary.json')});assert.equal(renders.length,count);
-  // An error leaves the viewer for the status page; its ready message then receives the error.
-  text='{';host.save(document);await waitFor(()=>host.panel.webview.html.includes('id="status"'));
-  host.send({type:'ready'});await waitFor(()=>host.messages.at(-1).type==='error');
+  // An error keeps the drawn viewer and posts the findings to it; the JSON's own faults reach the Problems panel.
+  const pages=host.htmls.length;
+  text='{\n  "diagram_type": ,\n}';host.save(document);await waitFor(()=>host.messages.at(-1).type==='error');
+  assert.equal(host.htmls.length,pages);assert.ok(host.panel.webview.html.includes('agent-factory-archify'));
+  assert.equal(host.messages.at(-1).problems[0].line,2);
+  assert.equal(host.problems.get(document.uri.toString())[0].range.start.line,1);
   host.send({type:'source'});assert.equal(host.commands.length,1);
-  text='{"diagram_type":"workflow"}';host.save(document);await waitFor(()=>host.messages.at(-1).message?.includes('diagram_type'));
+  text='{\n  "diagram_type": "workflow"\n}';host.save(document);await waitFor(()=>host.messages.at(-1).problems?.[0]?.message.includes('diagram_type'));
+  assert.equal(host.messages.at(-1).problems[0].line,2);
+  // The finding's line opens the JSON there; lines outside the document are ignored.
+  host.send({type:'reveal',line:2,column:3});host.send({type:'reveal',line:99});await waitFor(()=>host.commands.length===2);
+  assert.deepEqual(host.commands[1].slice(0,3),['vscode.openWith',document.uri,'default']);
+  assert.deepEqual(host.commands[1][3].selection.start,{line:1,character:2});assert.equal(host.commands[1][3].viewColumn,2);
   assert.equal(renders.length,count);
-  host.vscode.workspace.isTrusted=false;host.send({type:'refresh'});await waitFor(()=>host.messages.at(-1).message?.includes('신뢰'));
-  assert.equal(renders.length,count);host.dispose();
+  // Workspace trust is a host condition, not a fault in the JSON: the Problems entry is withdrawn.
+  host.vscode.workspace.isTrusted=false;host.send({type:'refresh'});await waitFor(()=>host.messages.at(-1).problems?.[0]?.message.includes('신뢰'));
+  assert.equal(host.problems.has(document.uri.toString()),false);
+  assert.equal(renders.length,count);
+  host.vscode.workspace.isTrusted=true;text='{"diagram_type":"architecture"}';host.send({type:'refresh'});await waitFor(()=>host.htmls.length>pages);
+  assert.equal(host.problems.has(document.uri.toString()),false);host.dispose();
 });
 
 test('view state is validated, kept per diagram, bounded, and seeded into the next viewer', async()=>{
@@ -205,4 +221,43 @@ test('file-open lifecycle auto-installs pinned renderer and opens the official v
     assert.equal(await readFile(file,'utf8'),original);host.dispose();
   }
   assert.equal((await readdir(root)).length,2);
+  // The pinned renderer leaves system temp as soon as the client is disposed, before the host can exit.
+  const installed=[...client.roots];assert.equal(installed.length,1);
+  client.dispose();await assert.rejects(readdir(installed[0]),{code:'ENOENT'});
+});
+
+test('render findings point at the JSON: pointer paths, collection entries, quoted names and syntax positions', ()=>{
+  const text=JSON.stringify({diagram_type:'architecture',meta:{title:'a/b'},components:[{id:'user',label:'사용자님과 대화 창구'},{id:'v',type:'backend'}],
+    connections:[{id:'c',from:'user',to:'nobody'}],'a/b':{'~x':1}},null,2);
+  const at=(pointer)=>{const found=jsonPointerOffset(text,pointer);return found&&text.slice(found.offset,found.offset+found.length);};
+  assert.equal(at('/components/1/type'),'"backend"');
+  assert.equal(at('/components/0'),'{');
+  assert.equal(at('/a~1b/~0x'),'1');
+  assert.equal(at('/components/5'),undefined);assert.equal(at('/missing'),undefined);
+  const line=needle=>text.split('\n').findIndex(row=>row.includes(needle));
+  const report=archifyProblems(new ArchifyRenderError('x',[
+    {code:'schema/enum',message:'/components/1/type must be equal to one of the allowed values',subject:{path:'/components/1/type'}},
+    {code:'clean-flow/edge-through-node',message:'connections[0] crosses',subject:{collection:'connections',index:0}},
+    {code:'layout/constraint',message:'Label "사용자님과 대화 창구" (~132px) is wider than component "user" (120px)',subject:{}},
+    {code:'layout/constraint',message:'Connection "nobody" references unknown target "nobody".',subject:{}},
+    {code:'layout/constraint',message:'Nothing to point at.'}]),text);
+  assert.equal(report.content,true);
+  assert.deepEqual(report.problems.map(problem=>problem.span?.line),[line('"backend"'),line('"connections"')+1,line('대화 창구'),line('"nobody"'),undefined]);
+  const label=report.problems[2].span;assert.equal(text.split('\n')[label.line].slice(label.character,label.endCharacter),'"사용자님과 대화 창구"');
+  let syntax;try{JSON.parse('{\n  "a": ,\n}');}catch(error){syntax=error;}
+  const parsed=archifyProblems(syntax,'{\n  "a": ,\n}');
+  assert.equal(parsed.problems[0].span.line,1);assert.match(parsed.summary,/JSON 문법/);
+  assert.equal(archifyProblems(new Error('plain'),'').problems[0].span,undefined);
+  // The bundled ERD validator names paths such as relationships[0].to in plain messages.
+  const erd=JSON.stringify({relationships:[{id:'r',to:'missing'}]},null,2);
+  const plain=archifyProblems(new Error('Unknown entity at relationships[0].to: missing'),erd).problems[0];
+  assert.equal(erd.split('\n')[plain.span.line].trim(),'"to": "missing"');
+  for(const [source,offset] of [['{"a":1}',undefined],['{"a":1,}',7],['[1,2',4],['{"a":"x\\q"}',8],['{"a":1} x',8]]) assert.equal(jsonSyntaxOffset(source),offset,source);
+});
+
+test('the source editor validates architecture and sequence JSON against the schemas of the pinned renderer', async()=>{
+  const meta=JSON.parse(await readFile('package.json','utf8'));
+  const lock=JSON.parse(await readFile('../plugin/runtime/system/archify-lock.json','utf8'));
+  assert.deepEqual(meta.contributes.jsonValidation.map(item=>[item.fileMatch,item.url]),['architecture','sequence'].map(type=>[`*.${type}.json`,
+    `https://raw.githubusercontent.com/tt-a1i/archify/${lock.commit}/archify/schemas/${type}.schema.json`]));
 });

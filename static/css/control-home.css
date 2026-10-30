@@ -1,45 +1,55 @@
-/* The project's entry screen shares neutral controls and focus treatment with the feature editors. */
+/* Current project and the feature panels it opens. */
 .control-home { grid-area: 1 / 1 / -1 / -1; display: flex; min-height: 0; min-width: 0; overflow: auto; padding: 32px; }
-.control-home-content { display: grid; gap: 28px; width: 100%; max-width: 880px; min-width: 0; margin: auto; }
+.control-home-content { display: grid; gap: 24px; width: 100%; max-width: 1040px; min-width: 0; margin: 0 auto; align-content: start; }
 .control-home-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; }
 .control-home-header > div { min-width: 0; }
-.control-home h1 { font-size: 22px; font-weight: 600; line-height: 1.3; }
-.control-home-project { margin-top: 6px !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); font-size: 12px; }
-.control-home-header .maestro-icon-button { color: var(--af-muted); }
+.control-home-eyebrow { color: var(--vscode-descriptionForeground, var(--af-foreground)); font-size: 13px; margin-bottom: 6px !important; }
+.control-home .control-home-project { font-size: 28px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
 .control-home-tools { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .control-home-tools svg { fill: none; stroke: currentColor; stroke-width: 1.2; }
-.control-home-shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; min-width: 0; }
-.control-home-group { display: grid; align-content: start; gap: 8px; min-width: 0; }
-.control-home h2 { font-size: 12px; line-height: 18px; font-weight: 600; }
-.control-home-group h2 { margin-bottom: 4px; color: var(--af-muted); }
-.control-home .control-home-link { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 76px; padding: 16px; font: inherit; font-size: 14px; text-align: start; }
+.control-home h2 { font-size: 14px; line-height: 20px; font-weight: 600; }
+.control-home-arrow { flex: 0 0 14px; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.control-home-shortcuts { display: grid; gap: 28px; min-width: 0; }
+.control-home-primary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.control-home-session { min-width: 0; padding: 24px; }
+.control-home-session-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.control-home .control-home-session h2 { display: flex; align-items: center; gap: 10px; font-size: 20px; line-height: 28px; }
 .control-home-icon { flex: 0 0 22px; width: 22px; height: 22px; }
-.control-home-status { color: var(--af-muted); overflow-wrap: anywhere; }
-.control-home-status[role="alert"] { color: var(--vscode-errorForeground); }
-.control-home-summary h2 { margin-bottom: 12px; }
-.control-home-summary-values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--maestro-separator); }
-.control-home .control-home-metric { display: grid; gap: 8px; min-width: 0; padding: 16px; border: 0; border-radius: 0; background: transparent; color: var(--af-foreground); font: inherit; text-align: start; cursor: pointer; }
-.control-home-metric + .control-home-metric { border-left: 1px solid var(--maestro-separator); }
-.control-home-metric span { color: var(--af-muted); font-size: 12px; }
-.control-home-metric strong { font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.control-home-metric:hover { background: var(--af-hover-background); }
-@media (max-width: 560px) {
-  .control-home { padding: 16px; }
-  .control-home-content { gap: 20px; }
-  .control-home h1 { font-size: 20px; }
-  .control-home-shortcuts { gap: 8px; }
-  .control-home-group { gap: 6px; }
-  .control-home-group h2 { margin-bottom: 0; }
-  .control-home .control-home-link { min-height: 44px; gap: 6px; padding: 8px 6px; font-size: 11px; }
-  .control-home-icon { flex-basis: 16px; width: 16px; height: 16px; }
-  .control-home .control-home-metric { padding: 12px 8px; }
-  .control-home-metric span { font-size: 11px; }
+.control-home .control-home-link { display: flex; align-items: center; gap: 8px; min-width: 0; font: inherit; text-align: start; }
+.control-home .control-home-session-open { border: 0; padding: 6px 0 6px 8px; background: transparent; font-size: 14px; }
+.control-home-session-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+.control-home-description { margin-top: 8px !important; color: var(--vscode-descriptionForeground, var(--af-foreground)); font-size: 14px; line-height: 1.5; }
+.control-home-group { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.control-home-secondary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.control-home .control-home-secondary-link { min-height: 46px; padding: 12px; font-size: 14px; background: transparent; }
+.control-home-secondary-link .control-home-icon { flex-basis: 18px; width: 18px; height: 18px; }
+.control-home .control-home-secondary-link:hover { background: var(--af-hover-background); }
+@media (max-width: 700px) {
+  .control-home { padding: 20px; }
+  .control-home-primary { gap: 12px; }
+  .control-home-session { padding: 16px; }
+  .control-home .control-home-session h2 { font-size: 18px; gap: 6px; }
+  .control-home-secondary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .control-home-primary { grid-template-columns: minmax(0, 1fr); }
+  .control-home .control-home-project { font-size: 24px; }
 }
 @media (max-height: 560px) {
-  .control-home { padding: 12px 16px; }
+  .control-home { padding: 16px; }
   .control-home-content { gap: 14px; }
-  .control-home .control-home-link { min-height: 36px; padding: 6px; font-size: 11px; gap: 6px; }
-  .control-home-icon { flex-basis: 16px; width: 16px; height: 16px; }
-  .control-home .control-home-metric { padding: 10px 8px; gap: 4px; }
-  .control-home-metric strong { font-size: 18px; }
+  .control-home .control-home-project { font-size: 24px; }
+  .control-home-shortcuts { gap: 16px; }
+  .control-home-session { padding: 14px; }
+  .control-home-description { margin-top: 4px !important; font-size: 12px; }
+  .control-home .control-home-secondary-link { min-height: 38px; padding: 8px; }
+  .control-home-group { gap: 8px; }
 }
+
+.control-home-primary { grid-template-columns: minmax(0, 1fr); }
+.control-home-session-header h2 { flex: 1; }
+/* Tools and connections screens before their features exist. */
+.control-placeholder { min-width: 0; min-height: 0; overflow: auto; padding: 16px; color: var(--vscode-descriptionForeground, var(--af-foreground)); font-size: 13px; line-height: 1.5; }
+.control-placeholder-list { display: grid; gap: 0; max-width: 480px; margin: 12px 0 0; padding: 0; list-style: none; }
+.control-placeholder-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--af-border); color: var(--af-foreground); }
+.control-placeholder-state { color: var(--af-muted); font-size: 12px; }

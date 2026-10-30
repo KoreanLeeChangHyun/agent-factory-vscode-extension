@@ -2,10 +2,12 @@
   "use strict";
   // Domain → one logical performer → current task, as a list with a selected detail, read from the queue ledger.
   // Sessions, models, attempts and Resolver handoffs are details of that performer; they never count as performers.
-  globalThis.AgentFactoryPerformers = function ({ container, vscode, language }) {
+  globalThis.AgentFactoryPerformers = function ({ container, vscode, language, contextual = false }) {
+    let context, enabled = true;
     let projection, chats = [], cursor = -1, version = -1, noticeText = "", syncedAt, connection = "loading", connectionError = "";
     let selectedId, view = "list", order = [], query = "", statusFilter = "all", sort = "attention", listScroll = 0;
     const commands = new Set(), drafts = new Map(), armed = new Set(), announced = new Set();
+    const commandDomains = new Map(), notices = new Map();
     const ko = language.startsWith("ko");
     const label = (k, e) => ko ? k : e;
     const tiers = { expert: label("전문가", "Expert"), resolver: label("해결사", "Resolver") };
@@ -26,7 +28,7 @@
     function el(tag, text, cls) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; }
     function time(seconds) { return seconds ? new Date(seconds * 1000).toLocaleTimeString() : "—"; }
     function wait(reason) { return reason ? waits[reason] || (reason.startsWith("dependency") ? label("선행 작업 대기", "Waiting for a dependency") : reason.startsWith("employment-limit") ? label("고용 한도 대기", "Waiting for capacity") : reason) : ""; }
-    function send(fields) { const commandId = crypto.randomUUID(); commands.add(commandId); vscode.postMessage({ type: "role.pool.control", commandId, ...fields }); }
+    function send(fields) { const commandId = crypto.randomUUID(); commands.add(commandId); commandDomains.set(commandId, fields.domainId || context?.domainId); vscode.postMessage({ type: "role.pool.control", commandId, ...fields }); }
     function button(text, onClick, disabled, name) { const b = el("button", text, "maestro-button"); b.type = "button"; b.disabled = Boolean(disabled); if (name) b.setAttribute("aria-label", name); b.addEventListener("click", onClick); return b; }
     /** A second click confirms an employment change; the first only arms it. */
     function confirmed(key, text, confirmText, run, disabled, name) {
@@ -88,7 +90,7 @@
       block.append(el("p", task.title, "performer-task-title"));
       if (task.goal && task.goal !== task.title) block.append(el("p", `${label("목적", "Goal")}: ${task.goal}`));
       block.append(el("p", [`${label("단계", "Stage")}: ${task.status}${task.stage && task.stage !== task.status ? " / " + task.stage : ""}`, `${label("등급", "Tier")}: ${tiers[task.tier] || task.tier}`,
-        `${label("시도", "Attempts")}: ${task.attemptCount}`, `${label("최근 갱신", "Updated")}: ${time(task.updatedAt)}`].join(" · ")));
+        `${label("시도", "Attempts")}: ${task.attemptCount ?? "—"}`, `${label("최근 갱신", "Updated")}: ${time(task.updatedAt)}`].join(" · ")));
       if (task.waitReason) block.append(el("p", `${label("대기 이유", "Waiting because")}: ${wait(task.waitReason)}`, "performer-wait"));
       const finished = ["completed", "failed", "cancelled"].includes(task.status);
       if (task.progress?.step && !finished) block.append(el("p", `${label("진행", "Progress")}: ${task.progress.step}${Number.isInteger(task.progress.total) ? ` (${task.progress.completed}/${task.progress.total})` : ""}`));
@@ -128,7 +130,8 @@
       const back = button(label("← 도메인 목록", "← Domain list"), () => { view = "list"; render(); focusRow(domain.domainId); }, false);
       back.className += " performers-back";
       const s = status(domain);
-      pane.append(back, el("h3", `${statuses[s].symbol} ${domain.domainName} · ${statuses[s].text}`));
+      if (!contextual) pane.append(back);
+      pane.append(el("h3", `${statuses[s].symbol} ${domain.domainName} · ${statuses[s].text}`));
       pane.append(el("p", domain.performer ? `${label("수행자", "Performer")}: ${domain.performer.name}` : label("미고용 — 고용 합의 필요", "Not hired — employment agreement needed")));
       const employment = el("div", undefined, "performer-actions");
       if (domain.employment) {
@@ -217,6 +220,24 @@
       return bar;
     }
     function render() {
+      if (contextual) {
+        if (!enabled) { container.hidden = true; return; }
+        if (!statusRegion) {
+          statusRegion = el("p", undefined, "performers-live"); statusRegion.setAttribute("role", "status"); statusRegion.setAttribute("aria-live", "polite");
+          alertRegion = el("p", undefined, "performers-live"); alertRegion.setAttribute("role", "alert");
+        }
+        const domain = context?.domainId && projection?.domains.find(item => item.domainId === context.domainId);
+        container.hidden = !domain;
+        if (!domain) return;
+        const focused = document.activeElement?.dataset.performerField, start = document.activeElement?.selectionStart, end = document.activeElement?.selectionEnd;
+        container.replaceChildren();
+        container.append(statusRegion, alertRegion);
+        const notice = el("p", noticeText, "performers-notice"); notice.setAttribute("role", "status"); container.append(notice);
+        if (connection === "error") container.append(el("p", connectionError || label("상태 동기화에 연결할 수 없습니다.", "Cannot connect to state sync."), "performers-state"));
+        container.append(detail(domain));
+        if (focused) { const field = container.querySelector(`[data-performer-field="${CSS.escape(focused)}"]`); field?.focus({ preventScroll: true }); if (typeof start === "number") field?.setSelectionRange(start, end); }
+        return;
+      }
       const focusKey = document.activeElement?.dataset?.performerField;
       const focusRowId = document.activeElement?.dataset?.domainId;
       if (listNode) listScroll = listNode.scrollTop;
@@ -282,7 +303,11 @@
       node.focus();
       if (node.type === "search" || node.tagName === "TEXTAREA") node.setSelectionRange(node.value.length, node.value.length);
     }
-    function result(value) { noticeText = value.error || label("반영되었습니다.", "Applied."); render(); }
+    function result(value) {
+      const key = commandDomains.get(value.commandId), text = value.error || label("반영되었습니다.", "Applied.");
+      if (contextual) { notices.set(key, text); if (key !== context?.domainId) return; }
+      noticeText = text; render();
+    }
     function apply(next) {
       const previous = projection; projection = next; syncedAt = Date.now(); connection = "connected";
       if (statusRegion) { statusRegion.textContent = ""; alertRegion.textContent = ""; }
@@ -291,7 +316,8 @@
     }
     return { receive(message) {
       if (message.type === "conductor.state") {
-        if (message.enabled === false) { container.hidden = true; return; }
+        if (message.enabled === false) { enabled = false; container.hidden = true; return; }
+        if (message.enabled === true) enabled = true;
         if (message.role === "disconnected" || message.error) { connection = "error"; connectionError = message.error || ""; render(); }
         else if (!projection) render(); // Connected but not yet loaded: say so instead of an empty section.
         return;
@@ -300,18 +326,18 @@
       for (const r of rows) {
         const payload = r.payload || {};
         if (!commands.has(payload.commandId)) continue;
-        if (r.kind === "role-control" || r.key?.startsWith("role-control:")) result(payload.outcome ? {} : payload);
-        else if (payload.status === "rejected") result({ error: payload.code || label("처리가 거부되었습니다.", "Control rejected.") });
+        if (r.kind === "role-control" || r.key?.startsWith("role-control:")) result(payload.outcome ? { commandId: payload.commandId } : payload);
+        else if (payload.status === "rejected") result({ commandId: payload.commandId, error: payload.code || label("처리가 거부되었습니다.", "Control rejected.") });
       }
       if (message.type === "role.pool.result" && commands.has(message.commandId)) {
         if (message.error) result(message);
-        else if (!message.opened) { noticeText = label("처리 중입니다.", "Processing."); render(); }
+        else if (!message.opened) { const key = commandDomains.get(message.commandId); if (contextual) { notices.set(key, label("처리 중입니다.", "Processing.")); if (key !== context?.domainId) return; } noticeText = label("처리 중입니다.", "Processing."); render(); }
         return;
       }
       if (message.type === "conductor.snapshot" && message.snapshot.performers && message.snapshot.cursor >= cursor) {
         chats = message.snapshot.rolePools?.chats || chats; cursor = message.snapshot.cursor; apply(message.snapshot.performers);
       }
       if (message.type === "conductor.feed") for (const r of message.entries || []) if (r.key === "performers" && r.id > cursor && r.version > version) { cursor = r.id; version = r.version; apply(r.payload); }
-    }, render };
+    }, render, setContext(value) { context = value; if (contextual) noticeText = notices.get(value?.domainId) || ""; render(); } };
   };
 })();

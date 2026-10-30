@@ -138,7 +138,11 @@ test("every artifact format is listed and resolves for its editor without readin
   await writeFile(join(root, "docs/artifact/diagram/flow.archify.json"), '{"diagram_type":"sequence"}');
   assert.equal(await library.diagram(root, "project", "docs/artifact/diagram/flow.archify.json"), '{"diagram_type":"sequence"}', "Document previews re-read the shared original after save");
   for (const path of Object.keys(files)) assert.equal(await library.resolve(root, "project", path), join(root, path));
-  await assert.rejects(library.read(root, "project", "docs/artifact/media/image.png"), /Unsupported document text/);
+  // Documents link images and datasets from docs/artifact/; the viewer draws them where they are linked.
+  assert.deepEqual(await library.read(root, "project", "docs/artifact/media/image.png"),
+    { source: "project", path: "docs/artifact/media/image.png", text: "", image: "data:image/png;base64," + Buffer.from([137, 80, 78, 71, 0, 255]).toString("base64") });
+  assert.equal((await library.read(root, "project", "docs/artifact/data/values.csv")).text, "name,value\na,1");
+  await assert.rejects(library.read(root, "project", "docs/artifact/software/program.bin"), /Unsupported document text/);
   for (const path of ["secret.bin", "docs/artifact/../../secret.bin", "docs/artifact/other/escape.bin", "docs/unlisted.html"]) {
     await assert.rejects(library.resolve(root, "project", path), undefined, path);
   }

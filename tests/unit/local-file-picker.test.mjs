@@ -17,7 +17,7 @@ test('local file upload validates size, encoding and path-free names', async () 
 
 test('selected file bytes are stored on the host and acknowledged only after storage succeeds', async () => {
   const source = await readFile('src/infrastructure/vscode/chat/chat-attachments.ts', 'utf8');
-  const method = source.slice(source.indexOf('  private async createFileAttachment('), source.indexOf('  private async createTextAttachment('));
+  const method = source.slice(source.indexOf('  private async createFileAttachment('), source.indexOf('  private async postAttachments('));
   const { code } = await transform(method.replace('private async createFileAttachment(', 'async function createFileAttachment('), { loader: 'ts' });
   const writes = [], messages = [];
   let fail = false;
@@ -25,7 +25,9 @@ test('selected file bytes are stored on the host and acknowledged only after sto
     async createDirectory() {}, async writeFile(uri, bytes) { if (fail) throw Error('write failed'); writes.push({ uri, bytes }); }
   } } };
   const create = runInNewContext(code + '\ncreateFileAttachment', { vscode, randomUUID: () => 'unique-upload', Buffer, localize: key => key });
-  const owner = { context: { globalStorageUri: '/remote/storage' }, storageRoot() { return this.context.globalStorageUri; }, async post(panel, message) { messages.push(message); } };
+  const owner = { context: { globalStorageUri: '/remote/storage' }, storageRoot() { return this.context.globalStorageUri; }, async post(panel, message) { messages.push(message); },
+    // The shared acknowledgement path pins the stored file before posting it.
+    async postAttachments(managed, attachments) { await this.post(managed.panel, { type: 'attachments.add', attachments }); } };
   const managed = { state: { panelId: 'panel-one' }, panel: {} };
   const input = { type: 'attachments.createFile', id: 'file-one', name: 'notes.txt', size: 3, data: 'YWJj' };
   await create.call(owner, managed, input);

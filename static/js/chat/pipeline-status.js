@@ -3,8 +3,6 @@ globalThis.AgentFactoryChat.pipelineStatus = function (host) {
   "use strict";
   const { state, t, formatElapsed } = host;
   const starts = new Map();
-  const paintedMessages = new Set();
-  let paintFrame;
   let timer, enabled = false;
 
   function routeKey(route) {
@@ -12,30 +10,8 @@ globalThis.AgentFactoryChat.pipelineStatus = function (host) {
   }
 
   function isRouting(route) {
-    if (route.restored || state.pendingRequests?.some(item => item.id === route.messageId && item.rejected)) return false;
-    if (route.status === "running") return true;
-    // Assignment can precede provider acceptance. Keep its feedback until the user's bubble has painted.
-    return ["completed", "skipped"].includes(route.status) && Boolean(route.agentId) && !paintedMessages.has(route.messageId)
-      && (starts.has(routeKey(route)) || state.pendingRequests?.some(item => item.id === route.messageId)
-        || state.timeline.some(item => item.type === "user" && item.id === route.messageId));
-  }
-
-  function timelineRendered() {
-    if (paintFrame !== undefined || document.hidden || !Object.values(state.messageRoutes || {}).some(route =>
-      !paintedMessages.has(route.messageId) && host.isUserMessageRendered(route.messageId))) return;
-    // Two frames leave a paint between mounting the message and settling its distribution indicator.
-    paintFrame = requestAnimationFrame(() => {
-      const rendered = Object.values(state.messageRoutes || {}).filter(route => host.isUserMessageRendered(route.messageId));
-      paintFrame = requestAnimationFrame(() => {
-        paintFrame = undefined;
-        if (document.hidden) return;
-        for (const route of rendered) {
-          if (host.isUserMessageRendered(route.messageId)) paintedMessages.add(route.messageId);
-        }
-        if (enabled) { renderPipelineStatus(true); host.renderStatusBar(); }
-        timelineRendered();
-      });
-    });
+    return route.status === "running" && !route.restored
+      && !state.pendingRequests?.some(item => item.id === route.messageId && item.rejected);
   }
 
   function pipelineStatusLabel(itemId) {
@@ -83,7 +59,6 @@ globalThis.AgentFactoryChat.pipelineStatus = function (host) {
       return false;
     }
     const routes = Object.values(state.messageRoutes || {});
-    for (const id of paintedMessages) if (!state.messageRoutes[id]) paintedMessages.delete(id);
     const outputs = state.timeline.filter(item => item.presentation).map(item => item.presentation);
     const routingRoutes = routes.filter(isRouting);
     for (const item of routingRoutes) {
@@ -102,5 +77,5 @@ globalThis.AgentFactoryChat.pipelineStatus = function (host) {
     return true;
   }
   document.addEventListener("visibilitychange", () => { if (enabled) renderPipelineStatus(true); });
-  return { render: renderPipelineStatus, statusLabel: pipelineStatusLabel, timelineRendered };
+  return { render: renderPipelineStatus, statusLabel: pipelineStatusLabel };
 };

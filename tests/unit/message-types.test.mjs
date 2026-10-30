@@ -15,10 +15,13 @@ const panelManagerPath = "src/infrastructure/vscode/chat/chat-panel-manager.ts";
 const contractPanelPath = "src/infrastructure/vscode/windows/contract-panel.ts";
 
 /** The chat webview: chat.js and its feature modules. Its requests go through parseClientMessage. */
-const isChatSource = path => path === "static/js/chat.js" || /^static\/js\/chat\/[^/]+\.js$/.test(path);
+const isChatSource = path => ["static/js/chat.js", "static/js/control-home.js", "static/js/settings-home.js"].includes(path) || /^static\/js\/chat\/[^/]+\.js$/.test(path);
 /** The contract panel is a second webview whose host reads its requests without parseClientMessage. */
 const contractSource = "static/js/contracts.js";
+const secretManagerSource = "static/js/secret-manager.js";
+const secretManagerPath = "src/infrastructure/vscode/windows/secret-manager.ts";
 const centerSource = "static/js/control-center.js";
+const workSources = ["static/js/work-detail.js", "static/js/work-chat-api.js", "static/js/work-list.js", "static/js/team-room.js"];
 // Archify is a custom editor with its own host message handler: its status page and the official viewer's bridge.
 const archifySources = ["static/js/archify.js", "static/js/archify-viewer.js", "static/js/erd-viewer.js"];
 
@@ -30,28 +33,48 @@ const sentButNotValidated = [];
 /** Named in the validator's allow-list or in its switch, but not in both. */
 const validatorListDisagreements = [];
 /** Accepted by parseClientMessage, without a case in handleMessage. */
-const validatedButNotHandled = [];
+const validatedButNotHandled = [
+  {type:"work.pending.action", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Explicit recovery of a failed unassigned message is owned by the unified work screen and its source chat."},
+  {type:"work.chat.open", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The unified work window binds an inline view to its exact session owner."},
+  {type:"work.chat.message", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The unified work window forwards the registered session's messages to the same chat controller."},
+  {type:"work.session.label", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Session labels are stored by the unified work window's flow store, not by a chat."},
+  {type:"secret.list", source:secretManagerPath, reason:"Only the separate secure key management page lists registered keys."},
+  {type:"secret.delete", source:secretManagerPath, reason:"Only the separate secure key management page deletes a key; chats never do."},
+];
 /** Accepted by parseClientMessage but absent from ClientMessage, or declared there and never accepted. */
 const clientDeclarationDisagreements = [];
 /** Handled by the chat webview, absent from HostMessage. */
-const handledButNotDeclared = [];
+const handledButNotDeclared = [
+  {type:"control.center.project", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The home presenter also receives the control center's private project initialization message."},
+];
 /** Declared in HostMessage and deliberately ignored by the chat webview. */
 const intentionallyUnhandled = [
+  {type:"secret.entries", source:secretManagerSource, reason:"Registered key names and times are shown by the secure key management page."},
+  {type:"secret.deleted", source:secretManagerSource, reason:"Deletion failures are shown by the secure key management page."},
+  {type:"work.pending.result", source:"static/js/control-flow.js", reason:"The work screen settles its pending recovery buttons; the source chat receives normal queue events."},
+  {type:"work.session.label.result", source:"static/js/control-flow.js", reason:"Only the work screen edits session labels and settles their save result."},
+  {type:"work.chat.view", source:"static/js/work-detail.js", reason:"The unified work screen owns the embedded session channel."},
+  {type:"work.selection", source:centerSource, reason:"Legacy session links select a record in the unified work screen."},
   {type:"requests.state", source:"static/js/control-flow.js", reason:"Tracked requests are rendered by the control center's flow graph."},
   {type:"control.flow.snapshot", source:"static/js/control-flow.js", reason:"Message flow observations belong to the control center."},
   {type:"control.flow.selection", source:"static/js/control-flow.js", reason:"Message navigation belongs to the control center."},
   {type:"usage.report", source:"static/js/control-dashboard.js", reason:"Project usage is rendered in the control center."},
   {type:"usage.account.report", source:"static/js/control-dashboard.js", reason:"Account usage is rendered in the dashboard."},
   {type:"control.notes.open", source:centerSource, reason:"Notes navigation and draft recovery belong to the control center."},
+  {type:"control.notes.select", source:centerSource, reason:"Stored note selection belongs to the independent notes panel."},
+  {type:"control.docs.open", source:centerSource, reason:"Document selection belongs to the independent documents panel."},
   {type:"control.logs.selection", source:centerSource, reason:"Exact log selection belongs to the project control center."},
   {type:"logs.runs", source:"static/js/control-logs.js", reason:"The log catalogue is only rendered in the project control center."},
   {type:"logs.page", source:"static/js/control-logs.js", reason:"Log pages are only rendered in the project control center."},
+  {type:"tools.catalog", source:"static/js/control-tools.js", reason:"The tool catalog is only rendered in the project control center."},
   {type:"docs.list", source:"static/js/control-docs.js", reason:"The Document list is only rendered in the project control center."},
   {type:"docs.tree.state", source:"static/js/control-docs.js", reason:"Document explorer preferences belong to the control center."},
   {type:"docs.read", source:"static/js/control-docs.js", reason:"Documents are only rendered in the project control center."},
   {type:"docs.changed", source:"static/js/control-docs.js", reason:"Document folder changes only reload the project control center's Document viewer."},
   {type:"docs.diagram", source:"static/js/control-docs.js", reason:"Linked diagrams are only rendered in the project control center's Document viewer."},
   {type:"request.view", source:centerSource, reason:"Readonly requests are displayed in the control center."},
+  {type:"team.rooms", source:"static/js/team-room.js", reason:"Team rooms are listed only in the control center's work list and chat screen."},
+  {type:"team.room.result", source:"static/js/team-room.js", reason:"A team room's conversation is shown only in the control center's work list and chat screen."},
   {type:"worker.visibility.result", source:centerSource, reason:"Project visibility preferences belong to the control center."},
 ];
 
@@ -61,8 +84,16 @@ const intentionallyUnhandled = [
  * Key: "<file> <argument source>"; value: every type that call can send.
  */
 const dynamicSends = {
+  // Relay of the already audited maestro, queue, performer and role-pool send sites; navigation is consumed locally.
+  'static/js/control-center.js message': [],
+  // A private iframe transport wraps HostMessage; it is not a ClientMessage send.
+  'static/js/work-detail.js { channel: "agent-factory-work-host", chatId, action: data.message ? "message" : "mode", ...data }': [],
+  // The configuration-only API forwards the already-checked call sites below through canPost.
+  'static/js/chat.js message': [],
   // chat.js submitMessage: `message` holds id, text and settings and no `type`, so the spread cannot rename the request.
   'static/js/chat.js { type: "chat.send", ...message }': ["chat.send"],
+  // providers.js startInstall: its three callers pass literal provider update or CLI install requests.
+  'static/js/chat/providers.js message': ["providers.update", "providers.cli.install"],
   // bot.js saveBotPrompt: botPromptPending is assigned { requestId, prompt, character } on the preceding lines.
   'static/js/chat/bot.js { type: "bot.prompt.save", ...botPromptPending }': ["bot.prompt.save"],
   // work-units.js: the click handlers of a loop over ["create", "merge", "refresh"].
@@ -230,8 +261,8 @@ test("every chat request type is sent, validated, handled and declared under the
   // A new script that posts messages must be assigned to a channel before its types can be checked.
   // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
   // domain-center.js posts control-center messages, checked with the center's own types.
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, contractSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
-  const sent = unique([...chatScripts, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js"].flatMap(sentTypes));
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
+  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");
 
@@ -269,12 +300,23 @@ test("every host message type is declared and handled by its chat or control-cen
     && literals(node.arguments[0])?.[0] === "message", "the chat message listener");
   const dispatched = switchCases("chat message listener", listener, "message.type");
   // Feature modules branch again on the message they were handed.
-  const compared = staticScripts().filter(isChatSource).flatMap(path => comparedTypes(parse(path), /^message\??\.type$/));
+  const compared = staticScripts().filter(isChatSource).flatMap(path => {
+    // canPost compares outbound requests; only mount handles inbound configuration messages.
+    const source = path === "static/js/settings-home.js" ? find(parse(path), node => ts.isMethodDeclaration(node) && node.name.getText() === "mount", "settings home mount") : parse(path);
+    return comparedTypes(source, /^(?:message|data)\??\.type$/);
+  });
   const handled = unique([...dispatched, ...compared]);
   const declared = declaredTypes("HostMessage");
 
   assertOnly("handled by the chat webview but absent from HostMessage", difference(handled, declared), handledButNotDeclared);
   assertOnly("declared in HostMessage but not handled by the chat webview", difference(declared, handled), intentionallyUnhandled);
+});
+
+test("the secure key management page and its window use the same message types", function () {
+  const window = parse(secretManagerPath);
+  const requested = unique(sentTypes(secretManagerSource));
+  assert.deepEqual(requested, ["secret.delete", "secret.list", "secret.prepare", "secret.store"]);
+  assert.deepEqual(unique(switchCases("secret manager", window, "message?.type")), requested);
 });
 
 test("the contract panel and its webview use the same message types", function () {

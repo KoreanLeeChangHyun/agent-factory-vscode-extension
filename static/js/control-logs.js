@@ -91,7 +91,8 @@
       globalThis.AgentFactoryLoading.unmark(status);
       if (message.error) { status.textContent = t("logs.error") + " · " + message.error; issues.hidden = true; list.replaceChildren(); signature = ""; previous.disabled = more.disabled = true; return; }
       const rows = Array.isArray(message.rows) ? message.rows : [];
-      status.textContent = !rows.length ? t("logs.empty") : message.total !== undefined ? t("logs.count", (query.offset || 0) + 1, (query.offset || 0) + rows.length, message.total)
+      const missingRun = !rows.length && query.agentId && query.runId && message.issues?.some(issue => issue.agentId === query.agentId && issue.runId === query.runId && issue.status === "missing");
+      status.textContent = !rows.length ? t(missingRun ? "work.missingLogs" : "logs.empty") : message.total !== undefined ? t("logs.count", (query.offset || 0) + 1, (query.offset || 0) + rows.length, message.total)
         : t("logs.range", (query.offset || 0) + 1, (query.offset || 0) + rows.length);
       next = message.next; previous.disabled = !(query.offset > 0); more.disabled = next === undefined;
       showIssues(message.issues || []);

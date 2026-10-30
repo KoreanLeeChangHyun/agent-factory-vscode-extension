@@ -1,4 +1,6 @@
 import { validGeneralSetting } from "../common/types/general-settings";
+import { parseDocumentContext, parseExperienceInput, type ExperienceAction } from "../common/types/document-context";
+import { parseTestEnvironmentRequest } from "./test-environment";
 import { parseDocsAuditSchedule } from "../common/types/docs-audit";
 import { isBotModel } from "../modules/chat/bot-model";
 import { parseControlHomeMessage } from "./control-home";
@@ -9,7 +11,7 @@ import { DOCUMENT_SOURCES, type DocumentSource } from "../infrastructure/vscode/
 import { AGENT_ROLES, validAgentValue } from "../core/config/agent-settings";
 import { parseAgentPermissions } from "../common/types/agent-permissions";
 import { parseAgentFastModes, parseAgentModels, parseModelFastModes } from "../common/types/agent-models";
-import { BUSINESS_MODES, type BusinessMode } from "../common/types/business-mode";
+import { BUSINESS_MODES, parseIntentAnswerBinding, type BusinessMode } from "../common/types/business-mode";
 export { parseInterviewQuestion } from "../common/types/business-mode";
 import { TASK_SELECTIONS, type TaskSelection } from "../modules/chat/task-selection";
 import { parseProposalClaims } from "../modules/chat/topic-references";
@@ -53,13 +55,18 @@ const clientMessageTypes = new Set([
   "reference.copy",
   "message.copy",
   "topicReferences.claim", "topicReferences.request",
-  "requests.request", "requests.acknowledge", "requests.reveal",
+  "requests.request", "requests.acknowledge", "requests.reveal", "requests.reveal.result",
   "link.open",
   "image.resolve",
+  "image.displayed",
   "chat.send",
   "chat.status",
   "decision.approve",
   "sudo.reply",
+  "secret.prepare",
+  "secret.store",
+  "secret.list",
+  "secret.delete",
   "host.dialog.result",
   "run.cancel",
   "queue.resume",
@@ -83,7 +90,11 @@ const clientMessageTypes = new Set([
   "providers.auth.request",
   "providers.login",
   "providers.setup",
+  "testing.request",
   "providers.dependencies.detect",
+  "providers.testTools.detect",
+  "providers.managed.install",
+  "providers.testTools.setup",
   "providers.dependencies.configure",
   "providers.dependencies.pick",
   "session.select",
@@ -93,9 +104,12 @@ const clientMessageTypes = new Set([
   "contracts.request",
   "project.tasks.request",
   "domains.request",
-  "domain.capacity",
   "domain.create",
   "domain.rename",
+  "domain.accept",
+  "domain.archive",
+  "domain.merge",
+  "domain.delete",
   "domain.assign",
   "worker.command",
   "worker.stop",
@@ -105,6 +119,7 @@ const clientMessageTypes = new Set([
   "team.history.request",
   "team.run.open",
   "team.run.result",
+  "team.room.request",
   "handoff.models.request",
   "worker.order",
   "domain.order",
@@ -115,15 +130,22 @@ const clientMessageTypes = new Set([
   "control.center.open",
   "control.logs.open",
   "control.view.open",
-  "control.home.request", "control.home.settings",
+  "control.home.settings",
   "control.tabs.order",
   "control.flow.collapsed",
   "docs.tree.state",
+  "experience.request",
+  "docs.sync.request",
   "docs.list.request",
+  "tools.request",
   "docs.read.request",
   "docs.diagram.request",
   "docs.open",
   "worker.chat.open",
+  "work.chat.open",
+  "work.chat.message",
+  "work.pending.action",
+  "work.session.label",
   "logs.runs.request",
   "usage.request",
   "usage.account.request",
@@ -166,6 +188,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
   }
 
   switch (value.type) {
+    case "testing.request": return parseTestEnvironmentRequest(value);
     case "host.dialog.result":
       if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id) || typeof value.confirmed !== "boolean") return undefined;
       return { type: "host.dialog.result", id: value.id, confirmed: value.confirmed };
@@ -175,6 +198,20 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if ([value.key, value.iv, value.data].every(part => typeof part === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(part)))
         return { type: "sudo.reply", id: value.id, key: value.key as string, iv: value.iv as string, data: value.data as string };
       return undefined;
+    case "secret.prepare":
+      if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id)) return undefined;
+      return { type: "secret.prepare", id: value.id };
+    case "secret.store":
+      if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id) ||
+          typeof value.name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(value.name)) return undefined;
+      if ([value.key, value.iv, value.data].every(part => typeof part === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(part)))
+        return { type: "secret.store", id: value.id, name: value.name, key: value.key as string, iv: value.iv as string, data: value.data as string };
+      return undefined;
+    case "secret.list":
+      return { type: "secret.list" };
+    case "secret.delete":
+      if (typeof value.name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(value.name)) return undefined;
+      return { type: "secret.delete", name: value.name };
     case "worktree.create":
       if (![value.repository, value.name, value.base].every(v => typeof v === "string")) return undefined;
       if (![value.repository, value.name, value.base].every(v => (v as string).trim())) return undefined;
@@ -195,6 +232,9 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "worktree.refresh":
       return { type: value.type };
     case "providers.dependencies.detect":
+    case "providers.testTools.detect":
+    case "providers.testTools.setup":
+    case "providers.managed.install":
       return { type: value.type };
     case "providers.dependencies.configure":
       if (!FACTORY_SOFTWARE_IDS.includes(value.dependency as FactorySoftwareId) || typeof value.path !== "string"
@@ -238,6 +278,10 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return typeof value.requestId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value.requestId) &&
         typeof value.text === "string" && value.text.trim().length > 0
         ? { type: value.type, requestId: value.requestId, text: value.text } : undefined;
+    case "image.displayed":
+      return isRuntimeId(value.runId) && typeof value.imageId === "string" && value.imageId.length > 0 && value.imageId.length <= 512 &&
+        typeof value.digest === "string" && /^[a-f0-9]{64}$/.test(value.digest) && typeof value.displayed === "boolean"
+        ? { type: value.type, runId: value.runId, imageId: value.imageId, digest: value.digest, displayed: value.displayed } : undefined;
     case "image.resolve":
     case "link.open":
       if (typeof value.href !== "string" || value.href.length < 1 || value.href.length > 8192 || /[\u0000-\u001f]/.test(value.href)) return undefined;
@@ -251,6 +295,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "requests.request":
     case "requests.acknowledge":
     case "requests.reveal":
+    case "requests.reveal.result":
       return parseRequestTrackingMessage(value);
     case "topicReferences.claim": {
       const claims = parseProposalClaims(value.claims);
@@ -388,9 +433,11 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       const note = value.note as Record<string, unknown> | undefined;
       if (!note || typeof note.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(note.id) || typeof note.title !== "string" || typeof note.body !== "string" || !Number.isSafeInteger(note.revision) || Number(note.revision) < 0) return undefined;
       if (!validNoteFolder(note.folder ?? "")) return undefined;
+      if (note.shared !== undefined && typeof note.shared !== "boolean") return undefined;
       if (note.attachments !== undefined && (!Array.isArray(note.attachments) || !note.attachments.every(validNoteAttachment)
         || new Set(note.attachments.map(item => item.id)).size !== note.attachments.length)) return undefined;
       return { type: value.type, scope: value.scope, ...(value.requestId === undefined ? {} : { requestId: value.requestId as string }), note: { folder: (note.folder as string) || "", id: note.id, title: note.title, body: note.body, revision: Number(note.revision),
+        ...(note.shared === undefined ? {} : { shared: note.shared }),
         ...(note.attachments === undefined ? {} : { attachments: (note.attachments as import("../infrastructure/vscode/settings/note-store").NoteAttachment[]).map(({ id, name, size, mediaType }) => ({ id, name, size, mediaType })) }) } };
     }
     case "promptShortcuts.list":
@@ -458,7 +505,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (value.relation !== undefined && value.relation !== "new" && value.relation !== "followup") return undefined;
       if (value.expectedVersion !== undefined && (!Number.isSafeInteger(value.expectedVersion) || Number(value.expectedVersion) < 1)) return undefined;
       if (value.action === "resolve-input" ? !value.inputId || !value.relation : value.action === "resolve-area" ? !value.inputId : value.expectedVersion === undefined || (!value.requestId && !value.delegationId)) return undefined;
-      if (value.area !== undefined && (!isRecord(value.area) || !isRuntimeId(value.area.domainId) || !isRuntimeId(value.area.subdomainId))) return undefined;
+      if (value.area !== undefined && (!isRecord(value.area) || !isRuntimeId(value.area.domainId))) return undefined;
       if (value.action === "resolve-area" && !isRecord(value.area)) return undefined;
       // The control center names the chat of the row it acts on; a chat panel always uses its own chat.
       if (value.chatId !== undefined && (typeof value.chatId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value.chatId))) return undefined;
@@ -468,7 +515,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       // An explicit change of direction names the original request and the version the Human saw.
       if (value.action === "revise" && (!value.requestId || value.delegationId !== undefined || typeof value.text !== "string" || !value.text.trim())) return undefined;
       return { type: value.type, ...(["answer-worker", "answer-question", "revise"].includes(String(value.action)) ? { text: value.text as string } : {}), action: value.action as "cancel" | "approve" | "resolve-input" | "answer-worker" | "answer-question" | "resolve-area" | "integrate-workspace" | "cleanup-workspace" | "revise", ...Object.assign({}, ...ids),
-        ...(isRecord(value.area) ? { area: { domainId: value.area.domainId as string, subdomainId: value.area.subdomainId as string } } : {}),
+        ...(isRecord(value.area) ? { area: { domainId: value.area.domainId as string } } : {}),
         ...(value.chatId !== undefined ? { chatId: value.chatId as string } : {}),
         ...(value.relation ? { relation: value.relation as "new" | "followup" } : {}),
         ...(value.expectedVersion !== undefined ? { expectedVersion: Number(value.expectedVersion) } : {}) };
@@ -555,14 +602,41 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         ...(value.type === "agent.open" && typeof value.runId === "string" ? { runId: value.runId } : {}) };
     case "worker.chat.open":
       return isRuntimeId(value.agentId) && isRuntimeId(value.runId) ? { type: value.type, agentId: value.agentId as string, runId: value.runId as string } : undefined;
-    case "control.home.request":
+    case "work.pending.action":
+      return isRuntimeId(value.chatId) && isRuntimeId(value.messageId) && (value.action === "retry" || value.action === "remove")
+        ? { type: value.type, chatId: value.chatId, messageId: value.messageId, action: value.action } : undefined;
+    case "work.session.label":
+      return isRuntimeId(value.chatId) && isRuntimeId(value.agentId) && typeof value.label === "string" && !/[\r\n\0]/.test(value.label)
+        ? { type: value.type, chatId: value.chatId, agentId: value.agentId, label: value.label.trim() } : undefined;
+    case "work.chat.open":
+      if (!isRuntimeId(value.requestId) || (!isRuntimeId(value.agentId) && !isRuntimeId(value.chatId))
+        || value.agentId !== undefined && !isRuntimeId(value.agentId) || value.chatId !== undefined && !isRuntimeId(value.chatId)
+        || value.runId !== undefined && !isRuntimeId(value.runId) || value.writable !== undefined && typeof value.writable !== "boolean") return undefined;
+      return { type: value.type, requestId: value.requestId as string,
+        ...(isRuntimeId(value.agentId) ? { agentId: value.agentId as string } : {}), ...(isRuntimeId(value.chatId) ? { chatId: value.chatId as string } : {}),
+        ...(isRuntimeId(value.runId) ? { runId: value.runId as string } : {}), ...(typeof value.writable === "boolean" ? { writable: value.writable } : {}) };
+    case "work.chat.message":
+      return isRuntimeId(value.chatId) && value.message && typeof value.message === "object"
+        ? { type: value.type, chatId: value.chatId as string, message: value.message } : undefined;
     case "control.home.settings":
       return parseControlHomeMessage(value);
     case "control.view.open":
-      return ["home", "performers", "dashboard", "flow", "logs", "docs", "notes"].includes(value.view as string) ? { type: value.type, view: value.view as "home" | "performers" | "dashboard" | "flow" | "logs" | "docs" | "notes" } : undefined;
+      return ["home", "performers", "dashboard", "flow", "chat", "logs", "docs", "notes", "tools", "connections", "secrets"].includes(value.view as string) ? { type: value.type, view: value.view as "home" | "performers" | "dashboard" | "flow" | "chat" | "logs" | "docs" | "notes" | "tools" | "connections" | "secrets" } : undefined;
     case "control.flow.collapsed":
       return Array.isArray(value.ids) && value.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 4096 && !id.includes("\0")) && new Set(value.ids).size === value.ids.length
         ? { type: value.type, ids: [...value.ids] } : undefined;
+    case "docs.sync.request":
+      return Object.keys(value).every(key => ["type", "requestId", "planId"].includes(key)) &&
+        Number.isSafeInteger(value.requestId) && Number(value.requestId) >= 0 &&
+        typeof value.planId === "string" && /^[a-f0-9]{64}$/.test(value.planId)
+        ? { type: value.type, requestId: value.requestId as number, planId: value.planId } : undefined;
+    case "experience.request": {
+      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 ||
+          !["runs", "lessons", "read", "select", "use", "sync-status"].includes(String(value.action))) return undefined;
+      const action = value.action as ExperienceAction | "use";
+      const input = parseExperienceInput(action, value.input);
+      return input ? { type: "experience.request", requestId: value.requestId as number, action, input } : undefined;
+    }
     case "docs.tree.state": {
       const keys = (items: unknown): items is string[] => Array.isArray(items) && items.every(id => typeof id === "string" && id.length > 0 && id.length <= 4096 && !id.includes("\0")) && new Set(items).size === items.length;
       return keys(value.expanded) && keys(value.collapsed) && !value.expanded.some(id => (value.collapsed as string[]).includes(id)) && (value.scope === "global" || value.scope === "project")
@@ -598,10 +672,14 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "usage.account.request":
       if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || (value.force !== undefined && typeof value.force !== "boolean")) return undefined;
       return { type: value.type, requestId: Number(value.requestId), ...(value.force === true ? { force: true } : {}) };
+    case "tools.request":
+      return Number.isSafeInteger(value.requestId) && Number(value.requestId) >= 0 ? { type: value.type, requestId: Number(value.requestId) } : undefined;
     case "docs.list.request":
       if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || (value.language !== undefined && value.language !== "ko" && value.language !== "en")) return undefined;
       return { type: value.type, requestId: Number(value.requestId), ...(value.language ? { language: value.language } : {}) };
     case "usage.request":
+      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || (value.analysis !== undefined && typeof value.analysis !== "boolean")) return undefined;
+      return { type: value.type, requestId: Number(value.requestId), ...(value.analysis === true ? { analysis: true } : {}) };
     case "logs.runs.request":
       if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0) return undefined;
       return { type: value.type, requestId: Number(value.requestId) };
@@ -648,9 +726,12 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (typeof value.workflowId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.workflowId)
           || typeof value.taskId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.taskId)) return undefined;
       return { type: value.type, workflowId: value.workflowId, taskId: value.taskId };
-    case "domain.capacity":
     case "domain.create":
     case "domain.rename":
+    case "domain.accept":
+    case "domain.archive":
+    case "domain.merge":
+    case "domain.delete":
     case "domain.assign": {
       // The plugin validates again under its lock; this rejects malformed edits before they leave the webview.
       const revision = value.revision;
@@ -659,11 +740,14 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         && !/[\u0000-\u001f\u007f]/.test(candidate);
       const domainId = (candidate: unknown) => typeof candidate === "string" && /^domain-[0-9a-f]{12}$/.test(candidate);
       // A new domain always has a real name, and a worker is only ever placed in a domain (no unclassified choice).
-      if (value.type === "domain.capacity") return domainId(value.domainId) && Number.isSafeInteger(value.maxSessions) && Number(value.maxSessions) > 0
-        ? { type: value.type, domainId: value.domainId as string, maxSessions: value.maxSessions as number, revision } : undefined;
       if (value.type === "domain.create") return name(value.name) && value.placeholder === undefined ? { type: value.type, name: value.name as string, revision } : undefined;
       if (value.type === "domain.rename") return domainId(value.domainId) && name(value.name)
         ? { type: value.type, domainId: value.domainId as string, name: value.name as string, revision } : undefined;
+      if (value.type === "domain.accept" || value.type === "domain.delete") return domainId(value.domainId) ? { type: value.type, domainId: value.domainId as string, revision } : undefined;
+      if (value.type === "domain.archive") return domainId(value.domainId) && typeof value.restore === "boolean"
+        ? { type: value.type, domainId: value.domainId as string, restore: value.restore, revision } : undefined;
+      if (value.type === "domain.merge") return domainId(value.domainId) && domainId(value.targetId) && value.domainId !== value.targetId
+        ? { type: value.type, domainId: value.domainId as string, targetId: value.targetId as string, revision } : undefined;
       if (!isRuntimeId(value.agentId) || !domainId(value.domainId)) return undefined;
       return { type: value.type, agentId: value.agentId as string, domainId: value.domainId as string, revision };
     }
@@ -703,6 +787,8 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return { type: value.type, agentId: value.agentId, runId: value.runId, document: value.document as "request" | "result" | "receipt", ...(value.raw ? { raw: true as const } : {}) };
     case "team.run.result":
       return isRuntimeId(value.agentId) && isRuntimeId(value.runId) ? { type: value.type, agentId: value.agentId, runId: value.runId } : undefined;
+    case "team.room.request":
+      return isRuntimeId(value.room) ? { type: value.type, room: value.room } : undefined;
     case "worker.visibility":
       if (!isRuntimeId(value.agentId) || typeof value.hidden !== "boolean") return undefined;
       return { type: value.type, agentId: value.agentId, hidden: value.hidden };
@@ -775,8 +861,11 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         typeof value.id !== "string" ||
         !value.id ||
         typeof value.text !== "string" ||
+        (value.secureInput !== undefined && typeof value.secureInput !== "boolean") ||
         !Array.isArray(value.attachments) ||
         !isRecord(value.execution) ||
+        (value.execution.documentContext !== undefined && !parseDocumentContext(value.execution.documentContext)) ||
+        (value.execution.intentAnswer !== undefined && !parseIntentAnswerBinding(value.execution.intentAnswer)) ||
         (value.execution.docsAudit !== undefined && value.execution.docsAudit !== true) ||
         (value.execution.businessMode !== undefined && !BUSINESS_MODES.includes(value.execution.businessMode as BusinessMode)) ||
         (value.execution.taskMode !== undefined && !TASK_SELECTIONS.includes(value.execution.taskMode as TaskSelection)) ||
@@ -812,10 +901,13 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         type: value.type,
         id: value.id,
         text: value.text,
+        ...(value.secureInput === true ? { secureInput: true } : {}),
         ...(isRecord(target) ? { conductorTarget: { relation: target.relation as "new" | "followup", ...(target.requestId ? { requestId: target.requestId as string } : {}) } } : {}),
         attachments,
         execution: {
+          ...(value.execution.documentContext !== undefined ? { documentContext: parseDocumentContext(value.execution.documentContext) } : {}),
           ...(value.execution.docsAudit === true ? { docsAudit: true as const } : {}),
+          ...(value.execution.intentAnswer !== undefined ? { intentAnswer: parseIntentAnswerBinding(value.execution.intentAnswer) } : {}),
           ...(value.execution.businessMode !== undefined ? { businessMode: value.execution.businessMode as BusinessMode } : {}),
           ...(value.execution.taskMode !== undefined ? { taskMode: value.execution.taskMode as TaskSelection } : {}),
           ...(value.execution.agentModels !== undefined ? { agentModels: parseAgentModels(value.execution.agentModels) } : {}),

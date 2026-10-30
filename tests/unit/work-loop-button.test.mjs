@@ -8,7 +8,7 @@ const script = await readChatSource();
 const submit = script.slice(script.indexOf("  function submit("), script.indexOf("  function cancelRun("))
   // submit() resolves delegated model settings through these helpers.
   + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function createAgentSettingControl('))
-  + script.slice(script.indexOf('  function modelRoute('), script.indexOf('  function modelVendor('));
+  + script.slice(script.indexOf('  function agentFastMode('), script.indexOf('  function modelVendor('));
 const controls = script.slice(script.indexOf("  function updateSendButton()"), script.indexOf("  function updateRunControls()"));
 
 function harness(overrides = {}, text = "오류 수정") {
@@ -21,6 +21,8 @@ function harness(overrides = {}, text = "오류 수정") {
     inputFeedback: {}, prompt: { value: text, focus() {} }, nativeGoal: null,
     conversationClearing: false, conversationWorktree: undefined,
     currentCapabilities: () => ({ model: true, reasoning: true, fast: true, goal: true }),
+    // No structured interview question is waiting for an intent answer.
+    pendingIntentAnswer: () => undefined,
     createId: () => "message-id", renderAll() {}, resizePrompt() {}, persist() {}, saveComposerSettings() {},
     summarizeChildAgents: () => ({ activeUnits: 0, workActive: 0, verificationActive: 0, totalCalled: 0 }),
     appendNotice: (level, text) => notices.push({ level, text }), vscode: { postMessage: message => sent.push(message) },
@@ -114,10 +116,10 @@ test("attachment-only loop requests show attachment names without injected instr
 });
 
 test("former action menu entries are built-in prompt shortcuts, not sending actions", () => {
-  // The composer has no separate action menu or send-with-mode keys; the nine request phrases are "/" shortcuts.
+  // The composer has no separate action menu or send-with-mode keys; the ten request phrases are "/" shortcuts.
   assert.doesNotMatch(script, /function renderSubmissionMenu\(|submissionOptionDisabled|submitShortcut\(|action\.submit\b/);
   const keys = JSON.parse(script.slice(script.indexOf("  const BUILT_INS = ") + "  const BUILT_INS = ".length, script.indexOf(";", script.indexOf("  const BUILT_INS = "))));
-  assert.deepEqual(keys, ["planning", "interview", "migration", "lessons", "contract", "work", "workVerification", "pipeline", "goal"]);
+  assert.deepEqual(keys, ["planning", "interview", "migration", "lessons", "contract", "work", "workVerification", "pipeline", "goal", "testing"]);
   const insert = script.slice(script.indexOf("  function insert(item) {"), script.indexOf("  function render() {"));
   assert.doesNotMatch(insert, /submit|postMessage|taskMode|goal|executionMode/, "choosing a shortcut only edits the draft");
 });

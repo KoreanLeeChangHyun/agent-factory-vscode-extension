@@ -62,11 +62,13 @@ test('agent navigation only accepts actual identities from the bound contract', 
  assert.equal(contractAgentIds('missing',snapshots).size,0);
 });
 
-test("client.ready carries at most 50 unfinished runs with runtime identities", () => {
+test("client.ready carries every unfinished run with runtime identities", () => {
   const run = { agentId: "main-18b27239-53fb-4699-8937-8adc298edd02-c1", runId: "run-20261017T183116256277Z-c6f86a67" };
   assert.deepEqual(JSON.parse(JSON.stringify(parseClientMessage({ type: "client.ready", unfinishedRuns: [{ ...run, extra: true }] }))), { type: "client.ready", unfinishedRuns: [run] });
   assert.deepEqual(JSON.parse(JSON.stringify(parseClientMessage({ type: "client.ready", unfinishedRuns: [] }))), { type: "client.ready" });
-  for (const unfinishedRuns of [[{ ...run, runId: "../escape" }], [{ agentId: run.agentId }], "run", Array.from({ length: 51 }, () => run)]) {
+  for (const unfinishedRuns of [[{ ...run, runId: "../escape" }], [{ agentId: run.agentId }], "run"]) {
     assert.equal(parseClientMessage({ type: "client.ready", unfinishedRuns }), undefined);
   }
+  // No arbitrary count limit: a long transcript reconnects every run it still shows as unfinished.
+  assert.equal(parseClientMessage({ type: "client.ready", unfinishedRuns: Array.from({ length: 51 }, () => run) }).unfinishedRuns.length, 51);
 });

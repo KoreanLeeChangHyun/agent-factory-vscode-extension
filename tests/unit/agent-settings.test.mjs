@@ -57,6 +57,7 @@ test('active chat settings allow same-CLI changes and distinguish route from cap
     capabilities:{model:true,reasoning:true,sessionProvider:'claude'},
     t:key=>key,
     document:{getElementById:id=>id==='agent-preset-status'?status:id==='agent-default-scope'?scope:null},
+    presetNode:id=>id==='agent-preset-status'?status:id==='agent-default-scope'?scope:null,
     normalizeAgentFastModes:()=>({}),persist(){},saveComposerSettings(){},updateModeControls(){}
   };
   ctx.currentCapabilities=()=>ctx.capabilities;

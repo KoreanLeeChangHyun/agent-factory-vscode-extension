@@ -78,7 +78,7 @@
   background: var(--vscode-editorError-foreground, #f14c4c); }
 
 
-/* Keep customization reachable when all fields are hidden or the bar overflows. */
+/* Let status fields use the full footer width. */
 .status-footer {
   display: flex;
   flex: 0 0 auto;
@@ -87,22 +87,12 @@
   color: var(--vscode-statusBar-foreground);
   background: var(--vscode-statusBar-background); }
 .status-footer .status-bar { flex: 1; min-width: 0; width: auto; margin-top: 0; }
-.status-settings-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  min-width: 24px;
-  height: 22px;
-  color: inherit;
-  flex: 0 0 auto;
-  border: 1px solid var(--vscode-statusBar-border, transparent);
-  background: transparent;
-  padding: 3px;
-  cursor: pointer; }
-.status-settings-button svg { width: 16px; height: 16px; }
-.status-settings-button:hover { background: var(--af-hover-background); }
 .status-settings {
+  /* Buttons take the control center's neutral edge and surface, not the theme's accent border. */
+  --af-button-border: var(--vscode-contrastBorder, var(--af-border));
+  --af-button-background: color-mix(in srgb, var(--af-foreground) 4%, var(--af-chat-background));
+  --af-button-foreground: var(--af-foreground);
+  --af-button-hover: var(--af-hover-background);
   /* One control height for every settings tab. */
   --settings-control-height: 28px;
   --settings-row-height: 54px;
@@ -129,17 +119,19 @@
   background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
   font-size: 12px; }
 .status-settings[hidden] { display: none; }
-/* Both settings surfaces share one viewport-bounded window height. */
-.status-settings, .agent-model-menu {
+.status-settings {
   height: min(600px, calc(100dvh - 38px));
+  max-height: calc(100dvh - 38px);
+}
+/* Composer popups share a compact frame; their action row bounds the available space. */
+.agent-model-menu, .question-menu {
+  height: min(420px, calc(100dvh - 38px));
   max-height: calc(100dvh - 38px);
 }
 .status-settings-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .status-settings p { color: var(--af-muted); }
 .status-settings-hint { margin: 6px 4px 10px; font-size: 11px; }
 .status-catalog-heading { margin: 10px 4px 4px; font-size: 11px; font-weight: 600; color: var(--af-muted); }
-.status-settings-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
-.status-settings-footer button { margin-left: auto; }
 .status-catalog-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, .8fr);
@@ -203,10 +195,40 @@
 
 .status-catalog-row[data-available="false"] .status-preview { opacity: 0.6; font-style: italic; }
 .status-preview { grid-column: 2; grid-row: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); font-size: 11px; line-height: 1.4; }
-.status-order-actions { display: flex; align-self: center; grid-column: 3; grid-row: 1; gap: 2px; }
-.status-order-actions[hidden] { display: none; }
-/* Tabs keep the shared component's selected, hover and contrast states. */
-.status-settings button:where(:not([role="tab"])) {
+.status-order-actions { display: flex; align-self: center; grid-column: 4; grid-row: 1; gap: 2px; }
+/* Conductor and performer status bars side by side (Human request 2026-10-28, message 6b9c1eda). Each side lists its
+   shown items numbered in status bar order and, below, only the items it can still add. */
+#status-catalog { container-type: inline-size; }
+/* The two sides are split by a vertical rule; shown and available lists by a horizontal one. */
+.status-scope-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 0; align-items: start; }
+.status-scope-columns > [data-scope] { box-sizing: border-box; min-width: 0; padding-inline: 4px 14px; }
+.status-scope-columns > [data-scope="performer"] { padding-inline: 14px 4px; border-left: 1px solid var(--af-border); }
+.status-scope-columns > [data-scope] { align-self: stretch; }
+.status-scope-column, .status-available-column { display: flex; flex-direction: column; gap: 3px; }
+.status-scope-column { padding-bottom: 12px; }
+.status-available-column { padding-top: 4px; border-top: 1px solid var(--af-border); }
+.status-available-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; }
+.status-catalog-row[data-selected="true"] { grid-template-columns: 16px fit-content(55%) minmax(0, 1fr) auto; }
+.status-order-number { grid-column: 1; grid-row: 1; color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; }
+.status-catalog-row[data-selected="true"] > label { grid-column: 2; }
+.status-catalog-row[data-selected="true"] .status-preview { grid-column: 3; }
+.status-catalog-row[data-selected="false"] { grid-template-columns: minmax(0, 1fr); }
+#settings-panel-status #status-catalog .status-scope-column .status-catalog-row { min-height: 30px; }
+#settings-panel-status #status-catalog .status-available-list .status-catalog-row { min-height: 26px; }
+#status-catalog .status-catalog-heading { margin-block: 8px 4px; }
+.status-side-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 10px 4px; border-top: 1px solid var(--af-border); }
+/* A narrow screen keeps each bar together: conductor lists and actions, then the performer's. */
+@container (max-width: 640px) {
+  .status-scope-columns { grid-template-columns: minmax(0, 1fr); }
+  .status-scope-columns > [data-scope] { padding-inline: 4px; }
+  .status-scope-columns > [data-scope="performer"] { order: 1; border-left: 0; }
+  .status-scope-column[data-scope="performer"] { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--af-border); }
+}
+@container (max-width: 420px) {
+  .status-available-list { grid-template-columns: minmax(0, 1fr); }
+}
+/* Tabs and explicit button components keep their shared state styles. */
+.status-settings button:where(:not([role="tab"], .af-button, .maestro-button)) {
   border: 1px solid var(--af-button-border);
   color: var(--af-button-foreground);
   background: var(--af-button-background);
@@ -215,8 +237,8 @@
 .status-settings .status-order-actions button,
 #status-settings-close { display: grid; place-items: center; width: 24px; height: 24px; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--af-foreground); }
 .status-settings button svg {width: var(--af-icon-size);height: var(--af-icon-size); }
-.status-settings button:where(:not([role="tab"])):hover { background: var(--af-button-hover); }
-.status-settings :is(#status-reset, #shortcuts-reset) {
+.status-settings button:where(:not([role="tab"], .af-button, .maestro-button)):hover { background: var(--af-button-hover); }
+.status-settings :is(#shortcuts-reset) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -230,14 +252,14 @@
   font-size: 12px;
   padding: 5px 10px;
   white-space: nowrap; }
-.status-settings :is(#status-reset, #shortcuts-reset):hover {
+.status-settings :is(#shortcuts-reset):hover {
   background: var(--af-button-hover);
   color: var(--af-foreground); }
-.status-settings :is(#status-reset, #shortcuts-reset):active { background: var(--vscode-toolbar-activeBackground, #ffffff20); }
-.status-settings :is(#status-reset, #shortcuts-reset):focus-visible {--af-focus-offset: 2px; }
-.status-settings :is(#status-reset, #shortcuts-reset) svg { width: 14px; height: 14px; flex: 0 0 14px; }
+.status-settings :is(#shortcuts-reset):active { background: var(--vscode-toolbar-activeBackground, #ffffff20); }
+.status-settings :is(#shortcuts-reset):focus-visible {--af-focus-offset: 2px; }
+.status-settings :is(#shortcuts-reset) svg { width: 14px; height: 14px; flex: 0 0 14px; }
 .status-settings button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
-.status-settings :focus-visible, .status-settings-button:focus-visible {--af-focus-offset: -1px; }
+.status-settings :focus-visible {--af-focus-offset: -1px; }
 .status-item.status-drop-before { box-shadow: inset 3px 0 var(--vscode-focusBorder); }
 .status-item.status-drop-after { box-shadow: inset -3px 0 var(--vscode-focusBorder); }
 .status-catalog-row.status-drop-before { border-top-color: var(--vscode-focusBorder); }
@@ -252,7 +274,7 @@
 
 /* Full-size settings actions use the same height as selectors. Navigation icons
    and multiline editors retain their own geometry. */
-.status-settings :is(#status-reset, #shortcuts-reset, #bot-prompt-save, #bot-prompt-reset) {
+.status-settings :is(#shortcuts-reset, #bot-prompt-save, #bot-prompt-reset) {
   box-sizing: border-box;
   min-height: var(--settings-control-height);
   height: var(--settings-control-height);
@@ -263,36 +285,6 @@
 .notes-panel :focus-visible {--af-focus-offset: 1px; }
 
 /* Account limits prioritize the remaining share, then the refill and report timestamps. */
-#account-usage { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 6px; padding: 2px; }
-.usage-group { min-width: 0; padding: 6px 9px; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, #ffffff20)); border-radius: 8px; background: color-mix(in srgb, var(--vscode-editorWidget-background, var(--vscode-editor-background)) 92%, var(--af-foreground) 8%); }
-.usage-group-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 18px; margin-bottom: 4px; }
-.usage-group-heading h3 { margin: 0; color: var(--af-foreground); font-size: 13px; font-weight: 650; letter-spacing: .01em; }
-.usage-limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
-.usage-limits > :only-child { grid-column: 1 / -1; }
-.usage-limit { min-width: 0; padding: 0 2px; }
-.usage-limit-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; margin-bottom: 3px; color: var(--af-muted); }
-.usage-limit-value { color: var(--af-foreground); font-size: 14px; font-variant-numeric: tabular-nums; }
-.usage-limit[data-level="medium"] .usage-limit-value { color: var(--vscode-editorWarning-foreground, #cca700); }
-.usage-limit[data-level="low"] .usage-limit-value { color: var(--vscode-errorForeground, #f48771); }
-.usage-meter { display: block; width: 100%; height: 7px; overflow: hidden; border: 0; border-radius: 999px; color: var(--vscode-progressBar-background, var(--af-color-accent)); background: color-mix(in srgb, var(--af-foreground) 12%, transparent); }
-.usage-meter::-webkit-progress-bar { border-radius: inherit; background: color-mix(in srgb, var(--af-foreground) 12%, transparent); }
-.usage-meter::-webkit-progress-value { border-radius: inherit; background: var(--vscode-progressBar-background, var(--af-color-accent)); }
-.usage-limit[data-level="medium"] .usage-meter::-webkit-progress-value { background: var(--vscode-editorWarning-foreground, #cca700); }
-.usage-limit[data-level="low"] .usage-meter::-webkit-progress-value { background: var(--vscode-errorForeground, #f48771); }
-.usage-reset, .usage-reported, #account-usage .usage-note { color: var(--af-muted); font-size: 11px; line-height: 1.45; }
-.usage-reset { margin: 3px 0 0 !important; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.usage-reported { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-#account-usage .usage-note { margin: 0 !important; }
-.usage-group[data-state="empty"], .usage-group[data-state="unavailable"] { background: transparent; }
-@media (max-width: 380px) {
-  .usage-group-heading { align-items: flex-start; flex-direction: column; gap: 0; }
-}
-@media (max-height: 480px) and (min-width: 465px) {
-  #account-usage { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .usage-group-heading { align-items: flex-start; flex-direction: column; gap: 0; }
-  .usage-limits { gap: 6px; }
-}
-
 .status-settings #shortcut-bindings dd > button { display: inline-flex; align-items: center; justify-content: center; min-height: var(--settings-control-height); padding: 3px 9px; border: 1px solid var(--vscode-contrastBorder, color-mix(in srgb, var(--af-foreground) 16%, transparent)); border-radius: 6px; background: var(--af-button-background); color: var(--af-button-foreground); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .status-settings #shortcut-bindings dd > .shortcut-confirm:not(:disabled) { border-color: transparent; background: var(--af-primary-background); color: var(--af-primary-foreground); }
 .status-settings #shortcut-bindings dd > .shortcut-confirm:hover:not(:disabled) { background: var(--af-primary-hover); }

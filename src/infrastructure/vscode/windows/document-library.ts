@@ -46,11 +46,15 @@ export interface DocumentText {
   readonly source: DocumentSource;
   readonly path: string;
   readonly text: string;
-  /** A package's metadata.yaml beside its SKILL.md, shown folded. */
+  /** A package's metadata.yaml beside its SKILL.md, shown with the front matter as the document's metadata. */
   readonly metadata?: string;
+  /** A linked image as a data URI; the text is then empty. */
+  readonly image?: string;
 }
 
-const READABLE = /\.(?:md|markdown|ya?ml|json)$/i;
+const READABLE = /\.(?:md|markdown|ya?ml|json|csv)$/i;
+/** Images a Document links from docs/artifact/; the viewer shows them where they are linked. */
+const IMAGES: Readonly<Record<string, string>> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
 const ARCHIFY = /\.(?:archify|architecture|sequence|erd)\.json$/i;
 const SKIPPED = new Set([".git", "node_modules", "out", "dist", ".vscode-test"]);
 const posix = (path: string) => path.split(sep).join("/");
@@ -177,6 +181,8 @@ export class DocumentLibrary {
   }
 
   async read(projectRoot: string, source: DocumentSource, path: string): Promise<DocumentText> {
+    const mime = IMAGES[/\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ""];
+    if (mime) return { source, path, text: "", image: `data:${mime};base64,` + (await readFile(await this.resolve(projectRoot, source, path))).toString("base64") };
     if (!READABLE.test(path)) throw new Error(`Unsupported document text: ${path}`);
     const file = await this.resolve(projectRoot, source, path);
     const text = await readFile(file, "utf8");

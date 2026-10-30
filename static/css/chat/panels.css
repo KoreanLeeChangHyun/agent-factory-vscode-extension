@@ -124,51 +124,64 @@
 .notes-panel { flex: 1; min-height: 0; min-width: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; padding: 12px; color: var(--af-foreground); background: var(--vscode-editor-background); overflow: auto; }
 .notes-panel[hidden], .notes-panel [hidden] { display: none !important; }
 .notes-panel { container: notes-panel / inline-size; }
-.notes-header { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "title scope search folder actions"; align-items: center; gap: 8px; flex: none; padding-bottom: 8px; border-bottom: 1px solid var(--vscode-panel-border); }
+.notes-header { display: grid; grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "title scope search"; align-items: center; gap: 8px; flex: none; padding-bottom: 8px; border-bottom: 1px solid var(--vscode-panel-border); }
 .notes-header > strong { grid-area: title; }
 #notes-search { grid-area: search; min-width: 0; }
-.notes-header-actions { grid-area: actions; display: flex; align-items: center; justify-self: end; gap: 6px; white-space: nowrap; }
-.notes-panel button:not([role="tab"]) { cursor: pointer; color: var(--af-primary-foreground); background: var(--af-primary-background); border: 0; border-radius: 4px; padding: 5px 8px; }
+.notes-panel button:not([role="tab"]) { cursor: pointer; color: var(--af-foreground); background: transparent; border: 0; border-radius: 4px; padding: 5px 8px; }
+.notes-panel button:not([role="tab"]):hover:not(:disabled) { background: var(--af-list-hover); }
+.notes-panel button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .notes-panel button:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
 .notes-panel :is(input, textarea, select), .maestro-filters input { width: 100%; }
 
-#notes-list-view { min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 2px 2px 24px; }
+.notes-explorer { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.notes-explorer-tools, .notes-editor-tools { display: flex; align-items: center; gap: 4px; min-height: 28px; flex: none; padding-bottom: 6px; }
+.notes-editor-tools { justify-content: flex-end; white-space: nowrap; }
+.notes-panel .notes-icon-button { width: 28px; height: 28px; padding: 6px; flex: none; }
+.notes-panel :is(.notes-explorer-tools, .notes-editor-tools) svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#notes-insert { display: flex; align-items: center; gap: 5px; color: var(--af-primary-foreground); background: var(--af-primary-background); }
+#notes-insert:hover:not(:disabled) { background: var(--vscode-button-hoverBackground, var(--af-primary-background)); }
+#notes-share[aria-pressed="true"] { box-shadow: inset 0 -2px var(--vscode-focusBorder); }
+#notes-more-menu { padding: 4px; margin: 0; min-width: 140px; max-width: calc(100vw - 16px); }
+#notes-more-menu::backdrop { background: transparent; }
+#notes-more-menu button { display: block; width: 100%; text-align: left; color: var(--af-menu-foreground); }
+#notes-more-menu button:is(:hover, :focus-visible) { color: var(--af-menu-selection-foreground); background: var(--af-menu-selection); }
+#notes-list-view { flex: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 2px 2px 24px; }
 /* The drag controller scrolls this viewport; suppress the browser's competing auto-scroll. */
 #notes-list-view.notes-dragging { overflow: hidden; }
 #notes-list { display: grid; gap: 6px; }
 #notes-list button { text-align: left; overflow-wrap: anywhere; background: transparent; color: var(--af-foreground); border: 1px solid var(--vscode-panel-border); }
 #notes-list button[aria-current="true"] { background: var(--af-inactive-selection); }
-#notes-editor { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow: auto; padding-left: 8px; }
+#notes-editor { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow: auto; padding-left: 8px; container: notes-editor / inline-size; }
 #notes-body { flex: 1 1 100px; min-height: 60px; resize: vertical; }
-#notes-back { align-self: flex-start; }
 #notes-placeholder { padding: 12px; color: var(--af-muted); }
 #notes-explorer-resize { cursor: col-resize; touch-action: none; border-left: 1px solid var(--vscode-panel-border); }
 #notes-explorer-resize:is(:hover, :focus-visible) { border-left-color: var(--vscode-focusBorder); background: var(--af-list-hover); }
 #notes-attachments { display: grid; gap: 8px; flex: 0 1 auto; min-height: 0; max-height: 35%; overflow: auto; }
-.notes-actions { flex: none; }
 .notes-attachment { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .notes-attachment img { display: block; max-width: 100%; max-height: 180px; object-fit: contain; object-position: left; }
 .notes-attachment-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .notes-attachment-name { min-width: 0; overflow-wrap: anywhere; }
 .notes-attachment-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
-.notes-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 #notes-status { margin: 0; font-size: 11px; overflow-wrap: anywhere; color: var(--af-muted); }
 #notes-status:empty { display: none; }
 
 .notes-scope-tabs { grid-area: scope; display: flex; min-width: 0; }
-.notes-panel .notes-scope-tabs button { flex: 1 0 auto; min-width: max-content; padding: 6px 8px; font: inherit; white-space: nowrap; }
+.notes-panel .notes-scope-tabs button { flex: 1 0 auto; min-width: max-content; height: 28px; padding: 4px 7px; font: inherit; font-size: 12px; white-space: nowrap; }
 #notes-content { display: grid; flex: 1; grid-template-columns: minmax(0, var(--notes-explorer-width, 230px)) 6px minmax(0, 1fr); min-height: 0; min-width: 0; overflow: hidden; }
-#notes-content.notes-explorer-hidden { grid-template-columns: minmax(0, 1fr); }
-#notes-content.notes-explorer-hidden #notes-editor { padding-left: 0; }
+#notes-content.notes-explorer-hidden { grid-template-columns: 28px minmax(0, 1fr); }
+.notes-explorer-hidden .notes-explorer-tools { flex-direction: column; }
+
+@container notes-editor (max-width: 380px) {
+  #notes-insert span { display: none; }
+  #notes-insert { width: 28px; height: 28px; padding: 6px; }
+  .notes-editor-tools { gap: 2px; }
+}
 
 @container notes-panel (max-width: 620px) {
-  .notes-header { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: "title scope scope actions" "search search folder folder"; }
-}
-@container notes-panel (max-width: 440px) {
-  .notes-header { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "scope scope" "search search" "folder folder"; }
+  .notes-header { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "title scope" "search search"; }
 }
 @container notes-panel (max-width: 260px) {
-  .notes-header { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "scope" "search" "folder" "actions"; }
+  .notes-header { grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "scope" "search"; }
 }
 
 .sudo-panel { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 12px; border: 1px solid var(--vscode-focusBorder); border-radius: 8px; background: var(--vscode-editorWidget-background); }
@@ -196,11 +209,14 @@
 .worktree-repository-action { font-size: 11px; color: var(--vscode-textLink-foreground, #3794ff); margin-top: 3px; }
 .worktree-repository + .worktree-repository { margin-top: 4px; }
 
-.question-menu { position: fixed; box-sizing: border-box; right: auto; height: 320px; min-width: 0; max-width: none; padding: 6px; display: flex; flex-direction: column; overflow: hidden; }
+.question-menu { position: fixed; box-sizing: border-box; right: auto; min-width: 0; max-width: none; padding: 6px; border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
 .question-tabs { display: flex; flex: none; min-width: 0; overflow-x: auto; border-bottom: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border)); }
 .question-tabs button { flex: 1 0 max-content; min-width: max-content; padding: 8px 12px; font: inherit; white-space: nowrap; }
 .question-tabs button:focus-visible {--af-focus-offset: -2px; }
 .question-tab-panel { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; padding-top: 4px; scrollbar-gutter: stable; }
+.chat-list-search { width: 100%; min-width: 0; box-sizing: border-box; margin-bottom: 4px; }
+.chat-list-filters { display: flex; flex-wrap: wrap; gap: 4px; flex: none; padding-bottom: 4px; }
+.chat-list-filters button[aria-pressed="true"] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
 
 .conversation-history-list { display: grid; gap: 2px; }
 .question-menu .question-row { grid-template-columns: minmax(0, 1fr) 30px; gap: 8px; padding-right: 4px; }
@@ -232,7 +248,6 @@
 }
 
 /* Notes folders retain the compact panel layout with drag-and-drop movement. */
-#notes-folder-add { grid-area: folder; white-space: nowrap; }
 .notes-panel .notes-folder-name-editor { width: calc(100% - 20px); min-width: 0; }
 .notes-entry { display: flex; gap: 6px; align-items: center; }
 .notes-entry > button { min-width: 0; flex: 1; overflow-wrap: anywhere; }
@@ -280,3 +295,8 @@
 .host-dialog button { padding: 7px 16px; border-radius: 6px; cursor: pointer; border: 1px solid var(--af-button-border); background: var(--af-button-background); color: var(--af-button-foreground); }
 .host-dialog .host-dialog-confirm { background: var(--af-primary-background); color: var(--af-primary-foreground); }
 .host-dialog button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+
+.question-search-count, .question-match-source { color: var(--vscode-descriptionForeground); font-size: 11px; overflow-wrap: anywhere; }
+.question-search-count { padding: 2px 0 6px; }
+.question-item:has(.question-match-source) { display: flex; flex-direction: column; align-items: stretch; }
+.question-item mark { color: inherit; background: var(--vscode-editor-findMatchHighlightBackground, #875d1466); }

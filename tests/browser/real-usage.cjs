@@ -22,7 +22,7 @@ exports.renderRealUsage = async function (page) {
     assert.equal(await page.locator('.dashboard-account-table [data-account-window]').count(),data.accounts.reduce((sum,item)=>sum+item.windows.length,0));
     for(const account of data.accounts) for(const window of account.windows) {
       const cell=page.locator(`[data-account-window=${JSON.stringify(window.id)}]`);
-      assert.equal(await cell.locator('progress').getAttribute('value'),String(window.usedPercent));
+      assert.equal(await cell.locator('progress').getAttribute('value'),String(100-window.usedPercent));
       if(window.durationMinutes===300||window.durationMinutes===10080) {
         const row=cell.locator('..');
         assert.equal(await row.locator('[data-account-period="fiveHour"]').count(),1);

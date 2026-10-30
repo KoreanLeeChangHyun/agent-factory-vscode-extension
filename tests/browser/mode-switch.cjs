@@ -67,22 +67,22 @@ async function checkModeSwitch(page) {
   assert.equal(await page.locator('#status-bar [data-item-id="elapsed"] > svg.status-icon').count(), 1, 'The elapsed tick keeps the status icon');
   await emit({ type: 'run.state', running: false });
 
+  await button.click();
   await page.locator('#model-button').click();
   // Each side is its own titled section with a one-line role note; no column header row (message 73112043).
   const groups = await page.locator('#model-menu .agent-role-section').evaluateAll(nodes => nodes.map(node =>
     [node.dataset.group, node.querySelector('.agent-role-group > span').textContent, node.querySelectorAll('.agent-model-row').length]));
-  assert.deepEqual(groups, [['conductor', '지휘자', 4], ['performer', '수행자', 7]]);
+  assert.deepEqual(groups, [['conductor', '지휘자', 3], ['performer', '수행자', 7]]);
   assert.equal(await page.locator('#model-menu .agent-settings-columns').count(), 0);
   const fastLabels = await page.locator('#model-menu .agent-fast-toggle > span').allTextContents();
   assert.ok(fastLabels.length > 0 && fastLabels.every(text => text === '빠른 모드'), 'every Fast switch names itself: ' + fastLabels);
   const order = await page.locator('#model-menu').evaluate(menu => [...menu.querySelectorAll('.agent-role-group, .agent-model-row')].map(node => node.dataset.group ? '#' + node.dataset.group : node.dataset.agentRole));
-  assert.deepEqual(order, ['#conductor', 'main', 'direct', 'router', 'editor', '#performer', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification', 'resolver']);
-  assert.equal(await page.locator('#model-menu [data-agent-role="direct"] .agent-model-name').textContent(), '단독자');
+  assert.deepEqual(order, ['#conductor', 'main', 'router', 'editor', '#performer', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification', 'resolver']);
+  assert.equal(await page.locator('#model-menu [data-agent-role="direct"]').count(), 0, 'The Conductor menu excludes the Soloist');
   const rowValues = role => page.locator('#model-menu [data-agent-role="' + role + '"]').evaluate(row => [
     row.querySelector('[data-field="model"]')?.value, row.querySelector('[data-field="reasoningEffort"]')?.getAttribute('aria-valuetext'),
     row.querySelector('[data-field="fast"]')?.getAttribute('aria-pressed')]);
   assert.deepEqual(await rowValues('main'), ['gpt-6-astra', '보통', 'false'], 'The settings show the Conductor row as saved');
-  assert.deepEqual(await rowValues('direct'), ['gpt-6.1-sol', '높음', 'false'], 'The settings show the direct row as saved');
   await page.locator('#model-menu').screenshot({ path: path.join(artifactDir, 'settings-groups.png') });
   // Every effort label, "매우 높음" included, stays on one line, so every row keeps one height (Human report 2026-10-21,
   // message 964b3a83).
@@ -108,6 +108,12 @@ async function checkModeSwitch(page) {
   assert.ok(designerOptions.length > 0 && designerOptions.every(model => !model.startsWith('claude-')), 'Designer options: ' + designerOptions);
   await page.locator('#model-menu').screenshot({ path: path.join(artifactDir, 'settings-designer-picker.png') });
   await page.keyboard.press('Escape');
+  await page.locator('#model-button').click();
+  await button.click();
+  await page.locator('#model-button').click();
+  assert.deepEqual(await page.locator('#model-menu .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), ['direct']);
+  assert.equal(await page.locator('#model-menu [data-agent-role="direct"] .agent-model-name').textContent(), '단독자');
+  assert.deepEqual(await rowValues('direct'), ['gpt-6.1-sol', '높음', 'false'], 'The settings show the direct row as saved');
   // Editing the direct row changes the direct settings only; the composer label follows the current (performer) mode.
   await page.locator('#model-menu [data-agent-role="direct"] [data-field="fast"]').click();
   let saved = (await messages('composer.settings')).at(-1);
@@ -117,7 +123,7 @@ async function checkModeSwitch(page) {
   await directEffort.evaluate(input => { input.value = String(Number(input.value) - 1); input.dispatchEvent(new Event('change', { bubbles: true })); });
   saved = (await messages('composer.settings')).at(-1);
   assert.deepEqual([saved.agentModels.direct.reasoningEffort, saved.reasoning, saved.model, saved.fastMode], ['medium', 'medium', 'gpt-6-astra', false], 'The Conductor keeps its settings');
-  assert.deepEqual(await rowValues('main'), ['gpt-6-astra', '보통', 'false']);
+  assert.equal(await page.locator('#model-menu [data-agent-role="main"]').count(), 0, 'The Soloist menu excludes the Conductor');
   assert.deepEqual(await rowValues('direct'), ['gpt-6.1-sol', '보통', 'true']);
   await page.locator('#model-menu').screenshot({ path: path.join(artifactDir, 'settings-direct-edited.png') });
   assert.match(await page.locator('#model-label').textContent(), /gpt-6\.1-sol · 보통/);
@@ -141,15 +147,78 @@ async function checkModeSwitch(page) {
   assert.match(await page.locator('#model-label').textContent(), /gpt-6\.1-sol · 보통/, 'Switching to performer mode again shows the saved direct settings');
   await button.click();
 
-  // A chat bound to Codex cannot run a Claude direct model: performer mode then works with the Conductor settings and says so.
-  await initialize({ agentModels: { direct: { model: 'claude-opus-5-5', reasoningEffort: 'high' } } });
-  await emit({ type: 'session.bound', agentId: 'mode-bound' });
-  await emit({ type: 'capabilities.updated', capabilities: { submit: capability, send: { ...capability, sessionProvider: 'codex' } } });
-  if (await button.getAttribute('data-mode') !== 'performer') await button.click();
-  assert.match(await page.locator('#model-label').textContent(), /gpt-6-astra/);
-  assert.match(await button.getAttribute('title'), /단독자 모델이 이 채팅과 다른 공급자라 지휘자 설정으로 직접 작업/);
-  await button.click();
+  await checkSoloistProviders(page);
+}
 
+async function checkSoloistProviders(page) {
+  const fs = require('node:fs'), path = require('node:path');
+  const artifactDir = artifactDirectory('soloist-providers');
+  fs.mkdirSync(artifactDir, { recursive: true });
+  const emit = async data => { await page.evaluate(data => window.postMessage(data, '*'), data); await page.evaluate(() => new Promise(requestAnimationFrame)); };
+  const messages = type => page.evaluate(type => window.sentMessages.filter(m => m.type === type), type);
+  const capability = { model: true, reasoning: true, fast: true, taskModes: ['direct', 'orchestrate'] };
+  const initialize = extra => emit({ type: 'host.initialize', panelId: 'soloist-providers', role: 'main', locale: 'ko', runtimeAvailable: true, running: false,
+    statusItems: [], queueCount: 0, reasoning: 'medium', fastMode: false,
+    agentModels: { direct: { model: 'gpt-6.1-sol', reasoningEffort: 'high', fast: false } }, ...extra });
+  await page.setViewportSize({ width: 795, height: 900 });
+  await page.evaluate(() => { document.documentElement.dataset.hostLanguage = 'ko'; });
+  const button = page.locator('#orchestrate-mode-button');
+  // Soloist models are independent both before binding and in an existing provider's conversation.
+  for (const provider of [undefined, 'codex', 'claude']) {
+    const mainModel = provider === 'claude' ? 'claude-opus-5-5' : 'gpt-6-astra';
+    await initialize({ resetConversation: true, model: mainModel, agentSettingsScope: 'chat',
+      capabilities: { submit: capability, send: { ...capability, fast: provider !== 'claude', sessionProvider: provider } } });
+    if (provider) await emit({ type: 'session.bound', agentId: 'mode-bound-' + provider });
+    await emit({ type: 'models.list', models: ['gpt-6-astra', 'gpt-6.1-sol', 'claude-opus-5-5', 'gemini-3.8-flash'] });
+    if (await button.getAttribute('data-mode') !== 'performer') await button.click();
+    for (const [vendor, model] of [['anthropic', 'claude-opus-5-5'], ['google', 'gemini-3.8-flash'], ['openai', 'gpt-6.1-sol']]) {
+      if (!await page.locator('#model-menu').isVisible()) await page.locator('#model-button').click();
+      assert.equal(await page.locator('#agent-preset-picker').isVisible(), false, 'Soloist settings have no set picker');
+      const row = page.locator('#model-menu [data-agent-role="direct"]');
+      await row.locator('[data-field="model"]').click();
+      assert.deepEqual(await row.locator('.model-vendor-tab').evaluateAll(tabs => tabs.map(tab => tab.disabled)), [false, false, false], 'All offered providers remain selectable: ' + provider);
+      await row.locator('.model-vendor-tab[data-vendor="' + vendor + '"]').click();
+      if (provider === 'codex') await page.screenshot({ path: path.join(artifactDir, 'soloist-picker-' + vendor + '.png') });
+      await row.locator('.model-picker-option[data-value="' + model + '"]').click();
+      const fast = row.locator('[data-field="fast"]');
+      if (vendor === 'openai' && await fast.getAttribute('aria-pressed') !== 'true') await fast.click();
+      const edited = (await messages('composer.settings')).at(-1);
+      assert.equal(edited.agentModels.direct.model, model);
+      assert.equal(edited.model, mainModel, 'Selecting a Soloist model preserves the Conductor model');
+      assert.ok((await page.locator('#model-label').textContent()).includes(model));
+      assert.match(await button.getAttribute('title'), /단독자 설정으로 직접 작업/);
+      await page.keyboard.press('Escape');
+      await page.locator('#prompt').fill('단독자 공급자 선택 ' + model);
+      const summary = await page.locator('#send-button').getAttribute('data-capture-summary');
+      assert.equal(summary.includes('Fast 켜짐'), vendor === 'openai', 'The send preview uses the selected provider capabilities');
+      await page.locator('#prompt').press('Enter');
+      const execution = (await messages('chat.send')).at(-1).execution;
+      assert.deepEqual([execution.taskMode, execution.model, execution.reasoningEffort, execution.fast], ['direct', model, 'high', vendor === 'openai']);
+      await button.click();
+      assert.ok((await page.locator('#model-label').textContent()).includes(mainModel));
+      await button.click();
+    }
+  }
+
+  // A restored Soloist chat can edit a previously applied set without a now-hidden unlock step.
+  await initialize({ conductorChat: false, model: 'gpt-6-astra', agentSettingsScope: 'global', agentSettingsSet: 'Codex',
+    capabilities: { submit: capability, send: capability } });
+  await page.locator('#model-button').click();
+  const row = page.locator('#model-menu [data-agent-role="direct"]');
+  assert.equal(await page.locator('#agent-preset-picker').isVisible(), false);
+  assert.equal(await row.locator('[data-field="model"]').isEnabled(), true, 'A saved set does not lock the Soloist model');
+  const effort = row.locator('[data-field="reasoningEffort"]');
+  await effort.focus();
+  await effort.press('ArrowLeft');
+  const saved = (await messages('composer.settings')).at(-1);
+  assert.deepEqual([saved.agentSettingsScope, saved.agentSettingsSet, saved.agentModels.direct.reasoningEffort], ['chat', 'Chat', 'medium']);
+  assert.equal(saved.model, 'gpt-6-astra', 'Editing the Soloist preserves other model settings');
+  await page.keyboard.press('Escape');
+  await page.locator('#model-button').click();
+  assert.equal(await effort.getAttribute('aria-valuetext'), '보통', 'Reopening keeps the edited effort');
+  assert.equal(await page.locator('#agent-preset-picker').isVisible(), false);
+  await page.locator('#model-menu').screenshot({ path: path.join(artifactDir, 'soloist-restored-set.png') });
+  await page.keyboard.press('Escape');
 }
 
 async function checkProjectChatKinds(page) {
@@ -176,10 +245,39 @@ async function checkProjectChatKinds(page) {
     await page.locator('#prompt').fill(conductorChat ? '지휘자 채팅 확인' : '단독자 채팅 확인');
     await page.locator('#prompt').press('Enter');
     assert.equal((await messages('chat.send')).at(-1).execution.taskMode, conductorChat ? 'orchestrate' : 'direct');
-    for (const [width, height] of [[465, 556], [721, 402]]) {
+    for (const [width, height] of [[795, 900], [465, 556], [721, 402], [320, 640]]) {
       await page.setViewportSize({ width, height });
+      await page.locator('#model-button').click();
+      const menu = page.locator('#model-menu');
+      const layout = await menu.evaluate(element => {
+        const popup = element.getBoundingClientRect(), trigger = document.getElementById('model-button').getBoundingClientRect();
+        return { top: popup.top, bottom: popup.bottom, left: popup.left, right: popup.right, triggerTop: trigger.top,
+          triggerVisible: Boolean(document.elementFromPoint(trigger.x + trigger.width / 2, trigger.y + trigger.height / 2)?.closest('#model-button')) };
+      });
+      assert.ok(layout.bottom <= layout.triggerTop - 7 && layout.top >= 11, 'The popup opens above the trigger: ' + JSON.stringify(layout));
+      assert.ok(layout.left >= 11 && layout.right <= width - 11 && layout.triggerVisible, 'The trigger stays reachable: ' + JSON.stringify(layout));
+      assert.deepEqual(await menu.locator('.agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), conductorChat
+        ? ['main', 'router', 'editor', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification', 'resolver'] : ['direct']);
+      assert.equal(await menu.locator('[data-agent-role="' + (conductorChat ? 'main' : 'direct') + '"] .agent-model-name').textContent(), conductorChat ? '지휘자' : '단독자');
       await page.screenshot({ path: path.join(artifactDir, (conductorChat ? 'conductor' : 'soloist') + '-' + width + '.png') });
+      await page.locator('#model-button').click();
+      assert.equal(await menu.isVisible(), false, 'The same button closes the popup');
+      assert.equal(await page.locator('#model-button').getAttribute('aria-expanded'), 'false');
     }
   }
+  await page.locator('#model-button').click();
+  for (const conductorChat of [true, false]) {
+    await initialize({ conductorChat });
+    assert.deepEqual(await page.locator('#model-menu .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), conductorChat
+      ? ['main', 'router', 'editor', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification', 'resolver'] : ['direct'],
+    'An open menu follows the restored chat identity');
+  }
+  await page.setViewportSize({ width: 465, height: 556 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const moved = await page.locator('#model-menu').boundingBox(), trigger = await page.locator('#model-button').boundingBox();
+  assert.ok(Math.abs(moved.y + moved.height - trigger.y + 8) < 1, 'An open popup stays anchored after resizing');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#model-menu').isVisible(), false);
+  assert.equal(await page.locator('#model-button').evaluate(element => element === document.activeElement), true, 'Escape restores focus to the trigger');
 }
-module.exports = { checkModeSwitch, checkProjectChatKinds };
+module.exports = { checkModeSwitch, checkProjectChatKinds, checkSoloistProviders };

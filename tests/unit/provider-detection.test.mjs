@@ -67,9 +67,6 @@ test("each provider is detected independently with its path, source and manual o
   await mkdir(bin); await mkdir(manual);
   await executable(join(bin, "codex"));
   await executable(join(manual, "agy-custom"));
-  const changes = [];
-  const subscription = detection.onProvidersChanged(statuses => changes.push(statuses));
-  t.after(() => subscription.dispose());
   const statuses = await detection.detectProviders(
     { codex: join(root, "missing-codex"), antigravity: join(manual, "agy-custom") },
     { environment: { PATH: bin }, platform: "linux", homeDirectory: root, terminalPath: async () => [], probe: async () => true });
@@ -78,13 +75,14 @@ test("each provider is detected independently with its path, source and manual o
   assert.equal(byId.codex.detected, true);
   assert.equal(byId.codex.path, join(bin, "codex"));
   assert.equal(byId.codex.source, "path");
+  assert.equal(byId.claude.detected, false);
   // An unusable manual path is reported while automatic detection keeps the provider usable.
   assert.equal(byId.codex.configuredInvalid, true);
   assert.equal(byId.antigravity.path, join(manual, "agy-custom"));
   assert.equal(byId.antigravity.source, "configured");
   assert.equal(byId.antigravity.configuredInvalid, false);
   assert.equal(detection.isProviderDetected("antigravity"), true);
-  assert.deepEqual(changes.at(-1), statuses);
+  assert.deepEqual(detection.providerStatuses(), statuses);
 });
 
 test("provider path messages accept a bounded path or an empty reset only for known providers", async () => {

@@ -72,3 +72,15 @@ test('file overrides reject nested artifact output and boolean screenshot flags 
   assert.equal(output.validateArtifactPath(path.join(root, 'docs/artifact/evidence/report.json'), true), path.join(root, 'docs/artifact/evidence/report.json'));
   assert.equal(output.validateArtifactPath(path.join(root, 'docs/artifact/output/report.pdf'), true), path.join(root, 'docs/artifact/output/report.pdf'));
 });
+
+test('published bundles keep the newest five per topic plus the last week and leave other files alone', t => {
+  const root = fixture(t), evidence = path.join(root, 'docs/artifact/evidence'), now = Date.UTC(2026, 9, 28), day = 86400000;
+  const name = (topic, at) => `${topic}__${at}-00000000-0000-4000-8000-000000000000.zip`.replace('000000000000.zip', String(at).slice(-12) + '.zip');
+  const old = Array.from({ length: 8 }, (_, index) => name('old', now - (30 + index) * day));
+  const recent = Array.from({ length: 8 }, (_, index) => name('recent', now - index * 3600000));
+  for (const file of [...old, ...recent, 'note.png', 'other__1.zip']) writeFileSync(path.join(evidence, file), '');
+  const removed = output.pruneBundles(evidence, now);
+  assert.deepEqual(removed.sort(), old.slice(5).sort());
+  const left = readdirSync(evidence);
+  for (const file of [...old.slice(0, 5), ...recent, 'note.png', 'other__1.zip']) assert.ok(left.includes(file), file);
+});

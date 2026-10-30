@@ -4,8 +4,8 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
 
   const {
     chatBot, statusBar, statusCatalog, state, uiLocale, agentsMenu, t, renderContextStatus, renderRemainingMeter, accountLimits,
-    normalizeStatusItems, persist, vscode, statusSettings, statusCatalogList, defaultPerformerStatusItems,
-    statusSettingsButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
+    normalizeStatusItems, persist, vscode, statusSettings, statusCatalogList, defaultStatusItems, defaultPerformerStatusItems,
+    modelButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
     formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction
@@ -149,8 +149,8 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   }
 
 
-  // Settings edit the chosen status bar; the shown one follows the chat's role and mode. Each list is saved apart.
-  function setStatusItems(items, scope = editingScope()) {
+  // Settings edit either status bar; the shown one follows the chat's role and mode. Each list is saved apart.
+  function setStatusItems(items, scope = statusScope()) {
     const performer = scope === "performer";
     const normalized = normalizeStatusItems(items);
     if (performer) state.performerStatusItems = normalized.filter(id => offered(id, scope));
@@ -162,7 +162,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     else vscode.postMessage({ type: "status.reorder", items: state.statusItems });
   }
 
-  function reorderStatus(sourceId, targetId, after = false, scope = editingScope()) {
+  function reorderStatus(sourceId, targetId, after = false, scope = statusScope()) {
     const items = activeStatusItems(scope).slice();
     if (sourceId === targetId || !items.includes(sourceId) || !items.includes(targetId)) return;
     items.splice(items.indexOf(sourceId), 1);
@@ -170,7 +170,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     setStatusItems(items, scope);
   }
 
-  function moveStatus(itemId, offset, order, scope = editingScope()) {
+  function moveStatus(itemId, offset, order, scope = statusScope()) {
     const visible = order || activeStatusItems(scope).filter(statusItemAvailable);
     const index = visible.indexOf(itemId);
     const target = visible[index + offset];
@@ -184,8 +184,9 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   }
 
   let dragScope;
-  function bindStatusDrag(element, itemId, vertical) {
-    const scope = () => vertical ? editingScope() : statusScope();
+  // Settings rows pass the column's own list; status bar items reorder the shown one.
+  function bindStatusDrag(element, itemId, vertical, listScope) {
+    const scope = () => listScope ?? statusScope();
     element.draggable = true;
     element.addEventListener("dragstart", function (event) {
       if (!activeStatusItems(scope()).includes(itemId)) { event.preventDefault(); return; }
@@ -231,162 +232,196 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     });
   }
 
+  // Both status bars are edited side by side (Human request 2026-10-28, message 6b9c1eda): each side lists its shown
+  // items numbered in status bar order, left to right, and below them only the items it can still add (message
+  // bde65cac), so a selected item is never listed twice.
   function renderStatusCatalog() {
     if (host.statusDragId) { host.statusRenderPending = true; return; }
-    // Opening the settings starts with the status bar this chat shows (following its mode); once the picker chooses,
-    // that choice is edited until the settings close.
-    if (statusSettings.hidden) { editScope = undefined; return; }
+    if (statusSettings.hidden) return;
     const focusKey = statusCatalogList.contains(document.activeElement) ? document.activeElement.dataset.focusKey : undefined;
     statusCatalogList.replaceChildren();
     // The catalog is fixed: every item stays listed so settings do not shift with model or run state.
     // Availability only decides whether a selected item currently appears in the status bar.
-    const scope = editingScope();
-    const live = scope === statusScope();
-    const visible = activeStatusItems(scope).slice();
-    const ids = [...visible, ...Object.keys(statusCatalog()).filter(id => offered(id, scope) && !visible.includes(id))];
     statusCatalogList.dataset.available = availabilityKey();
-    statusCatalogList.dataset.scope = scope;
-    statusCatalogList.dataset.live = String(live);
-    statusCatalogList.append(createScopePicker(scope));
-    let previousGroup;
-    for (const id of ids) {
-      const selected = visible.includes(id);
-      if (previousGroup !== selected) {
+    const columns = document.createElement("div");
+    columns.className = "status-scope-columns";
+    // Shown lists form the first grid row and available lists the second, so both "Available" headings line up.
+    for (const shown of [true, false]) {
+      for (const scope of statusScopes) {
+        const visible = activeStatusItems(scope).slice();
+        const column = document.createElement("section");
+        column.className = shown ? "status-scope-column" : "status-available-column";
+        column.dataset.scope = scope;
+        column.setAttribute("aria-label", t("ui.status.scope." + scope) + (shown ? "" : " · " + t("ui.available")));
         const heading = document.createElement("h3");
         heading.className = "status-catalog-heading";
-        // The picker above names whose status bar is being edited.
-        heading.textContent = selected ? t("ui.visible") + visible.length : t("ui.available");
-        statusCatalogList.append(heading);
-        previousGroup = selected;
+        heading.textContent = shown ? t("ui.status.scope." + scope) + " · " + visible.length : t("ui.available");
+        column.append(heading);
+        if (shown) visible.forEach((id, index) => column.append(createShownRow(id, index, visible, scope)));
+        else {
+          const list = document.createElement("div");
+          list.className = "status-available-list";
+          for (const id of Object.keys(statusCatalog())) {
+            if (offered(id, scope) && !visible.includes(id)) list.append(createAvailableRow(id, scope));
+          }
+          column.append(list);
+        }
+        columns.append(column);
       }
-      const row = document.createElement("div");
-      row.className = "status-catalog-row";
-      row.dataset.itemId = id;
-      row.dataset.selected = String(selected);
-      // Another role's status bar has no live values in this chat, so its previews never show this chat's values.
-      const available = live && statusItemAvailable(id);
-      row.dataset.available = String(available);
-      const label = document.createElement("label");
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = selected;
-      checkbox.dataset.focusKey = id + "-select";
-      checkbox.addEventListener("change", function () {
-        setStatusItems(checkbox.checked ? [...activeStatusItems(scope), id] : activeStatusItems(scope).filter(item => item !== id), scope);
-      });
-      const name = document.createElement("span");
-      name.textContent = statusCatalog()[id][0];
-      const checkboxControl = document.createElement("span");
-      checkboxControl.className = "status-checkbox";
-      const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      check.setAttribute("viewBox", "0 0 16 16");
-      check.setAttribute("aria-hidden", "true");
-      check.setAttribute("focusable", "false");
-      const checkPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      checkPath.setAttribute("d", "m3 8 3 3 7-7");
-      check.append(checkPath);
-      checkboxControl.append(checkbox, check);
-      label.append(checkboxControl, name);
-      label.title = statusCatalog()[id][1];
-      checkbox.setAttribute("aria-description", statusCatalog()[id][1]);
-      const preview = document.createElement("span");
-      preview.className = "status-preview";
-      preview.dataset.previewId = id;
-      preview.textContent = !live ? t("ui.status.preview.other.scope") : available ? statusLabel(id) : t("ui.status.item.unavailable");
-      if (!live) preview.title = t("ui.status.preview.other.scope.hint", t("ui.status.scope." + scope));
-      else if (!available) preview.title = t("ui.status.item.unavailable.hint");
+    }
+    // Each side's own actions (Human request 2026-10-28, message dd014674): its defaults, clearing it, and copying it to
+    // the other bar, which drops items that bar never offers.
+    for (const scope of statusScopes) {
+      const other = scope === "conductor" ? "performer" : "conductor";
       const actions = document.createElement("div");
-      actions.className = "status-order-actions";
-      for (const [offset, title] of [[-1, t("ui.earlier")], [1, t("ui.later")]]) {
+      actions.className = "status-side-actions";
+      actions.dataset.scope = scope;
+      const visible = activeStatusItems(scope);
+      const defaults = scope === "conductor" ? defaultStatusItems : defaultPerformerStatusItems;
+      for (const [action, label, items, disabled] of [
+        ["defaults", t("ui.status.side.defaults"), defaults, JSON.stringify(visible) === JSON.stringify(defaults)],
+        ["clear", t("ui.status.side.clear"), [], visible.length === 0],
+        ["copy", t("ui.status.side.copy." + other), visible, JSON.stringify(visible.filter(id => offered(id, other))) === JSON.stringify(activeStatusItems(other))]
+      ]) {
         const button = document.createElement("button");
         button.type = "button";
-        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        icon.setAttribute("viewBox", "0 0 16 16");
-        icon.setAttribute("aria-hidden", "true");
-        icon.setAttribute("focusable", "false");
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", offset < 0 ? "m4 10 4-4 4 4" : "m4 6 4 4 4-4");
-        icon.append(path);
-        button.append(icon);
-        button.title = title + t("ui.move");
-        button.dataset.focusKey = id + "-" + offset;
-        button.setAttribute("aria-label", statusCatalog()[id][0] + " " + title + t("ui.move"));
-        const index = visible.indexOf(id);
-        button.disabled = !selected || index + offset < 0 || index + offset >= visible.length;
-        button.addEventListener("click", function () { moveStatus(id, offset, visible, scope); });
+        button.className = "status-side-action maestro-button af-button--small";
+        button.dataset.action = action;
+        button.dataset.focusKey = scope + "-" + action;
+        button.textContent = label;
+        button.setAttribute("aria-label", t("ui.status.scope." + scope) + ": " + label);
+        button.disabled = disabled;
+        button.addEventListener("click", function () { setStatusItems(items.slice(), action === "copy" ? other : scope); });
         actions.append(button);
       }
-      actions.hidden = !selected;
-      row.append(label, actions, preview);
-      if (selected) bindStatusDrag(row, id, true);
-      statusCatalogList.append(row);
+      columns.append(actions);
     }
+    statusCatalogList.append(columns);
     if (focusKey) {
       const target = statusCatalogList.querySelector('[data-focus-key="' + focusKey + '"]');
-      (target?.disabled ? target.closest(".status-catalog-row").querySelector("input") : target)?.focus();
+      // A disabled order button hands focus to its row's checkbox; a disabled side action to its first enabled sibling.
+      (target?.disabled ? target.closest(".status-catalog-row")?.querySelector("input") ?? target.parentElement.querySelector("button:not(:disabled)") : target)?.focus();
     }
   }
 
-  function refreshStatusPreview() {
-    if (statusSettings.hidden) { editScope = undefined; return; }
-    if (statusCatalogList.dataset.available !== availabilityKey() || statusCatalogList.dataset.live !== String(editingScope() === statusScope())) {
-      renderStatusCatalog();
+  function createStatusCheckbox(id, scope, checked, label) {
+    const control = document.createElement("span");
+    control.className = "status-checkbox";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = checked;
+    checkbox.dataset.scope = scope;
+    checkbox.dataset.focusKey = scope + "-" + id + "-select";
+    checkbox.setAttribute("aria-label", label);
+    checkbox.setAttribute("aria-description", statusCatalog()[id][1]);
+    checkbox.addEventListener("change", function () {
+      setStatusItems(checkbox.checked ? [...activeStatusItems(scope), id] : activeStatusItems(scope).filter(item => item !== id), scope);
+    });
+    const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    check.setAttribute("viewBox", "0 0 16 16");
+    check.setAttribute("aria-hidden", "true");
+    check.setAttribute("focusable", "false");
+    const checkPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    checkPath.setAttribute("d", "m3 8 3 3 7-7");
+    check.append(checkPath);
+    control.append(checkbox, check);
+    return control;
+  }
+
+  function createStatusPreview(id) {
+    const available = statusItemAvailable(id);
+    const preview = document.createElement("span");
+    preview.className = "status-preview";
+    preview.dataset.previewId = id;
+    preview.textContent = available ? statusLabel(id) : t("ui.status.item.unavailable");
+    if (!available) preview.title = t("ui.status.item.unavailable.hint");
+    return preview;
+  }
+
+  function createShownRow(id, index, visible, scope) {
+    const row = document.createElement("div");
+    row.className = "status-catalog-row";
+    row.dataset.itemId = id;
+    row.dataset.scope = scope;
+    row.dataset.selected = "true";
+    row.dataset.available = String(statusItemAvailable(id));
+    // The number is the item's place in the status bar, counted from the left.
+    const order = document.createElement("span");
+    order.className = "status-order-number";
+    order.textContent = String(index + 1);
+    const label = document.createElement("label");
+    const name = document.createElement("span");
+    name.textContent = statusCatalog()[id][0];
+    label.append(createStatusCheckbox(id, scope, true, t("ui.status.scope." + scope) + " " + (index + 1) + ": " + statusCatalog()[id][0]), name);
+    label.title = statusCatalog()[id][1];
+    const actions = document.createElement("div");
+    actions.className = "status-order-actions";
+    for (const [offset, title] of [[-1, t("ui.earlier")], [1, t("ui.later")]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("viewBox", "0 0 16 16");
+      icon.setAttribute("aria-hidden", "true");
+      icon.setAttribute("focusable", "false");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", offset < 0 ? "m4 10 4-4 4 4" : "m4 6 4 4 4-4");
+      icon.append(path);
+      button.append(icon);
+      button.title = title + t("ui.move");
+      button.dataset.focusKey = scope + "-" + id + "-" + offset;
+      button.setAttribute("aria-label", statusCatalog()[id][0] + " " + title + t("ui.move"));
+      button.disabled = index + offset < 0 || index + offset >= visible.length;
+      button.addEventListener("click", function () { moveStatus(id, offset, visible, scope); });
+      actions.append(button);
     }
-    if (editingScope() !== statusScope()) return;
+    row.append(order, label, createStatusPreview(id), actions);
+    bindStatusDrag(row, id, true, scope);
+    return row;
+  }
+
+  function createAvailableRow(id, scope) {
+    const row = document.createElement("div");
+    row.className = "status-catalog-row";
+    row.dataset.itemId = id;
+    row.dataset.scope = scope;
+    row.dataset.selected = "false";
+    row.dataset.available = String(statusItemAvailable(id));
+    const label = document.createElement("label");
+    const name = document.createElement("span");
+    name.textContent = statusCatalog()[id][0];
+    label.append(createStatusCheckbox(id, scope, false, t("ui.status.scope." + scope) + ": " + statusCatalog()[id][0]), name);
+    label.title = statusCatalog()[id][1];
+    // No preview here: the value shows in the list above once the item is chosen (message 4e1464e1).
+    row.append(label);
+    return row;
+  }
+
+  function refreshStatusPreview() {
+    if (statusSettings.hidden) return;
+    if (statusCatalogList.dataset.available !== availabilityKey()) renderStatusCatalog();
     for (const preview of statusCatalogList.querySelectorAll("[data-preview-id]")) {
       if (statusItemAvailable(preview.dataset.previewId)) preview.textContent = statusLabel(preview.dataset.previewId);
     }
   }
   function availabilityKey() {
-    const scope = editingScope();
-    return Object.keys(statusCatalog()).filter(id => offered(id, scope) && statusItemAvailable(id)).join(",");
+    return Object.keys(statusCatalog()).filter(statusItemAvailable).join(",");
   }
-
-  // Either chat edits both status bars (Human request 2026-10-19, message 5a31f38b). The common settings select
-  // chooses the target only; the chat's role and mode stay as they are.
-  function createScopePicker(scope) {
-    const picker = document.createElement("label");
-    picker.className = "general-language status-scope-picker";
-    const name = document.createElement("span");
-    name.textContent = t("ui.status.bar");
-    const select = document.createElement("select");
-    select.dataset.focusKey = "status-scope";
-    select.setAttribute("aria-label", t("ui.status.bar"));
-    for (const value of ["conductor", "performer"]) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = t("ui.status.scope." + value);
-      select.append(option);
-    }
-    select.value = scope;
-    select.addEventListener("change", function () {
-      editScope = select.value === "conductor" ? "conductor" : "performer";
-      renderStatusCatalog();
-    });
-    picker.append(name, select);
-    return picker;
-  }
-
   function closeStatusSettings() {
-    // Other menus close this one before opening; focus returns to the status button only when this menu was open.
+    if (host.settingsHome) return;
+    // Chat-local preferences are opened from the model menu; return to its visible trigger.
     if (statusSettings.hidden) return;
     statusSettings.hidden = true;
-    editScope = undefined;
-    statusSettingsButton.setAttribute("aria-expanded", "false");
-    statusSettingsButton.focus();
+    modelButton.focus();
   }
   // The conductor and performer status bars are kept apart (Human request 2026-10-18, message 97810a9c). A performer
-  // chat, or a Main chat in performer mode, shows and edits the performer list; it never offers conductor-only items.
+  // chat, or a Main chat in performer mode, shows the performer list; that list never offers conductor-only items.
+  // Either chat edits both lists (Human request 2026-10-19, message 5a31f38b).
+  const statusScopes = ["conductor", "performer"];
   const conductorOnly = ["agents", "agentsTotal"];
   const mainChatOnly = ["task", "goal", "goalTokens", "goalTime", "goalBudget", "queue"];
   // The status bar this chat shows.
   function statusScope() {
     return state.role !== "main" || enterAction() !== "orchestrate" ? "performer" : "conductor";
-  }
-  // The status bar the open settings edit: the picker's choice, else the shown one.
-  let editScope;
-  function editingScope() {
-    return statusSettings.hidden ? statusScope() : editScope ?? statusScope();
   }
   function offered(id, scope = statusScope()) {
     return scope === "conductor" || (!conductorOnly.includes(id) && (state.role === "main" || !mainChatOnly.includes(id)));
@@ -443,7 +478,9 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       agent: state.title,
       status: state.cancellationRequested ? t("ui.cancellation.requested") : state.pendingDecisionRunId ? t("ui.awaiting.input") : state.running ? t("ui.running.73989d") : state.runtimeAvailable ? t("ui.idle") : t("ui.offline"),
       role: { main: t("ui.main"), work: t("ui.work"), verification: t("ui.verify") }[state.role],
-      agents: main ? state.workUnitsKnown ? t("status.agents", state.workUnits.workActive, state.workUnits.verificationActive) : t("ui.agents") : t("ui.agents.main.only"),
+      agents: main ? state.workUnitsKnown ? [t("status.agents", state.workUnits.workActive, state.workUnits.verificationActive),
+        state.childAgents.some(agent => agent.status === "needs-human-decision") ? t("ui.agents.decisions", state.childAgents.filter(agent => agent.status === "needs-human-decision").length) : "",
+        state.childAgents.some(agent => agent.status === "failed") ? t("ui.agents.failures", state.childAgents.filter(agent => agent.status === "failed").length) : ""].filter(Boolean).join(" · ") : t("ui.agents") : t("ui.agents.main.only"),
       agentsTotal: main ? t("ui.calls") + (state.workUnitsKnown ? count(state.workUnits.totalCalled) : "—") : t("ui.calls.main.only"),
       project: t(chatWorkUnits.conversationWorktree?.worktree && chatWorkUnits.conversationWorktree.worktree.phase !== "merged" ? "worktree.status.tree" : "worktree.status.home"),
       branch: state.branch || "—",
@@ -463,7 +500,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       runtime: state.runtimeAvailable ? t("ui.runtime.online") : t("ui.runtime.offline"),
       model: t("ui.model.b32422") + (state.role !== "main" ? state.capturedRun?.model || t("flow.model.unavailable") : supported.model ? host.chatAgentSettings.sessionAgentValue("model", enterAction() === "direct") || t("ui.default") : t("ui.unknown")),
       reasoning: t("ui.reasoning.529e9c") + (supported.reasoning ? reasoningDisplayLabel(host.chatAgentSettings.sessionAgentValue("reasoningEffort", enterAction() === "direct")) : t("ui.unknown")),
-      fast: t("ui.fast.314aef") + (supported.fast ? host.chatAgentSettings.sessionAgentValue("fast", enterAction() === "direct") === true ? t("ui.on") : t("ui.off") : t("ui.unknown")),
+      fast: t("ui.fast.314aef") + (host.chatAgentSettings.sessionSupports("fast", enterAction() === "direct") ? host.chatAgentSettings.sessionAgentValue("fast", enterAction() === "direct") === true ? t("ui.on") : t("ui.off") : t("ui.unknown")),
       task: main ? t("ui.task") + taskModeNames()[enterAction()]?.replaceAll(t("ui.verification"), t("ui.verify")) : t("ui.task.main.only"),
       execution: t("ui.perms") + (executionLabels[state.executionMode] || "—"),
       goal: !main ? t("ui.goal.main.only") : host.goalError ? t("ui.goal.0c4444") : host.nativeGoal ? t("ui.goal.8c9d70") + (goalLabels[host.nativeGoal.status] || "—") : t("ui.goal.8c9d70") + t("ui.off"),
@@ -476,7 +513,6 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
 
   return {
     renderStatusBar, closeStatusSettings, renderStatusCatalog, statusLabel, refreshStatusPreview,
-    // Callers outside (Restore defaults) act on the status bar being edited, which is the shown one while closed.
-    setStatusItems, statusScope: editingScope
+    setStatusItems
   };
 };

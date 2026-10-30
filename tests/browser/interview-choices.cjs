@@ -53,7 +53,8 @@ async function checkInterviewChoices(page) {
     options: [
       { value: 'home', label: '집', pros: '조용함', cons: '고립' },
       { value: 'office', label: '사무실', pros: '협업', cons: '소음' }
-    ], recommendedValue: 'office', yesNo: false
+    ], recommendedValue: 'office', yesNo: false,
+    intent: { agentId: 'interview', requestId: 'request-location', questionId: 'location-1-of-1', revision: 2 }
   } });
   assert.equal(await page.locator('table.interview-options').count(), 1);
   assert.equal(await page.locator('.interview-choice').count(), 2);
@@ -68,6 +69,24 @@ async function checkInterviewChoices(page) {
   assert.ok(structuredCells.choice.width < structuredCells.cell.width + 80, JSON.stringify(structuredCells));
   await page.locator('.interview-choice').nth(1).click();
   assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1).text), 'office');
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1).execution.intentAnswer),
+    { agentId: 'interview', requestId: 'request-location', questionId: 'location-1-of-1', revision: 2 });
+  const selected = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
+  await emit({ ...selected, type: 'chat.started' });
+  await emit({ type: 'session.bound', agentId: 'interview', conversationId: 'free-text', reset: true });
+  await emit({ type: 'interview.question', runId: 'free-text-run', question: {
+    id: 'audience', current: 1, total: 1, text: '사용 대상을 선택해 주세요.', yesNo: false,
+    intent: { agentId: 'interview', requestId: 'request-audience', questionId: 'audience', revision: 5 },
+    options: [{ value: 'team', label: '팀 내부', pros: '제한된 접근', cons: '범위 제한' },
+      { value: 'public', label: '전체 공개', pros: '넓은 접근', cons: '외부 공개' }]
+  } });
+  await page.locator('#prompt').fill('팀 내부에서만 사용해 주세요.');
+  await page.locator('#prompt').press('Enter');
+  const typed = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
+  assert.equal(typed.text, '팀 내부에서만 사용해 주세요.');
+  assert.deepEqual(typed.execution.intentAnswer,
+    { agentId: 'interview', requestId: 'request-audience', questionId: 'audience', revision: 5 });
+  assert.equal(typed.execution.taskMode, 'direct');
 }
 
 module.exports = { checkInterviewChoices };

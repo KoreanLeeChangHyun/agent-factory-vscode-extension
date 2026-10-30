@@ -112,6 +112,25 @@ exports.checkManagedState = async function (page) {
   assert.match(await richCard.innerText(), /확장 UI|Finished the card regression checks/);
   assert.match(await richCard.innerText(), /Pass \(recorded\)/);
   assert.match(await richCard.innerText(), /12 regression checks passed/);
+  // The task's domain label: the shared resolver names it from the project list and changing it moves the worker.
+  await emit({ type: 'project.domains', domains: { revision: 7, assignments: { 'worker-rich': { domainId: 'domain-aaaaaaaaaaaa' } }, domains: [
+    { id: 'domain-aaaaaaaaaaaa', name: 'Extension surfaces', aliases: ['확장 UI'] }, { id: 'domain-bbbbbbbbbbbb', name: '플러그인 런타임', aliases: [], proposed: true },
+    { id: 'domain-cccccccccccc', name: '옛 영역', aliases: [], archived: { actor: 'human' } }] } });
+  const chip = richCard.locator('select.domain-label-chip');
+  assert.equal(await chip.inputValue(), 'domain-aaaaaaaaaaaa');
+  assert.deepEqual(await chip.locator('option').allTextContents(), ['Extension surfaces', '플러그인 런타임 · Proposed', 'New domain…'], 'archived domains are not offered');
+  assert.match(await chip.getAttribute('title'), /확장 UI/, 'the recorded name stays visible on the label');
+  await chip.selectOption('domain-bbbbbbbbbbbb');
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'domain.assign', agentId: 'worker-rich', domainId: 'domain-bbbbbbbbbbbb', revision: 7 });
+  await emit({ type: 'project.domains', domainId: 'domain-bbbbbbbbbbbb', domains: { revision: 7, assignments: { 'worker-rich': { domainId: 'domain-aaaaaaaaaaaa' } }, domains: [
+    { id: 'domain-aaaaaaaaaaaa', name: 'Extension surfaces', aliases: ['확장 UI'] }] } });
+  await richCard.locator('select.domain-label-chip').selectOption('new');
+  const newName = richCard.locator('.domain-label-input');
+  await newName.fill('릴리스'); await newName.press('Enter');
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'domain.create', name: '릴리스', revision: 7 });
+  await emit({ type: 'project.domains', domainId: 'new', domains: { revision: 8, assignments: { 'worker-rich': { domainId: 'domain-aaaaaaaaaaaa' } }, domains: [
+    { id: 'domain-aaaaaaaaaaaa', name: 'Extension surfaces', aliases: ['확장 UI'] }, { id: 'domain-dddddddddddd', name: '릴리스', aliases: [] }] } });
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'domain.assign', agentId: 'worker-rich', domainId: 'domain-dddddddddddd', revision: 8 }, 'a domain created from the label is attached to the worker');
   assert.match(await richCard.innerText(), /Exact run evidence and no false verification pass/);
   // Message 6c7de5cf: the opened task shows its work request and work report as cards; the request opens from its card.
   assert.deepEqual(await richCard.locator('.managed-agent-evidence .work-doc-card .work-doc-kind').allInnerTexts(), ['Work request', 'Work report']);
@@ -225,5 +244,62 @@ exports.checkManagedState = async function (page) {
   work.card.receipt.changedPaths = ['file-one.js', 'file-two.js'];
   await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
   assert.match(await richCard.innerText(), /2개 파일 변경 보고됨/);
-  console.log('Managed cards: exact workflow states, titles, session reuse, restoration, compact details and Markdown passed');
+  const facts = richCard.locator(':scope > .managed-agent-facts');
+  for (const [value, label] of [[true, '실행함'], [false, '실행하지 않음'], [undefined, '미기록']]) {
+    if (value === undefined) delete work.card.receipt.checksRun;
+    else work.card.receipt.checksRun = value;
+    await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
+    assert.equal(await facts.locator('.managed-agent-field').filter({ has: page.locator('dt', { hasText: /^수행자 자체 검사$/ }) }).locator('dd').innerText(), label);
+  }
+  rich.status = 'active'; rich.phase = 'work-running';
+  rich.completion = { work: 'completed', integration: 'preserved', cleanupPending: true };
+  work.status = 'running'; work.activity = '현재 변경 검사 중';
+  work.updatedAt = '2026-10-22T15:00:00Z';
+  await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
+  assert.match(await facts.innerText(), /현재 변경 검사 중/);
+  assert.match(await facts.innerText(), /통합 보류/);
+  assert.match(await facts.innerText(), /정리 대기/);
+  assert.match(await facts.innerText(), /2026/);
+  if (process.env.AF_CHAT_SUMMARY_SCREENSHOT) await richCard.screenshot({ path: process.env.AF_CHAT_SUMMARY_SCREENSHOT });
+  rich.completion = { work: 'completed', integration: 'merged', cleanupPending: false };
+  rich.status = 'completed'; work.status = 'completed';
+  await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
+  assert.match(await facts.innerText(), /통합 완료/);
+  assert.doesNotMatch(await facts.innerText(), /정리 대기|현재 변경 검사 중/);
+  const filterAgents = [
+    { agentId: 'filter-running', role: 'work', status: 'running' },
+    { agentId: 'filter-decision', role: 'work', status: 'needs-human-decision' },
+    { agentId: 'filter-failed', role: 'verification', status: 'failed' },
+    { agentId: 'filter-completed', role: 'work', status: 'completed' }
+  ];
+  await emit({ type: 'host.initialize', role: 'main', runtimeAvailable: true, statusItems: ['agents'],
+    capabilities: { submit: { taskModes: ['direct', 'orchestrate'] }, send: { taskModes: ['direct', 'orchestrate'] } } });
+  const mode = page.locator('#orchestrate-mode-button');
+  if (await mode.getAttribute('data-mode') !== 'conductor') await mode.click();
+  await emit({ type: 'agents.list', agents: filterAgents, workflows: [], workflowsComplete: true });
+  assert.match(await page.locator('[data-item-id="agents"]').innerText(), /결정 대기 1.*실패 1/);
+  await page.locator('[data-item-id="agents"]').click();
+  assert.equal(await page.locator('#agents-list .agent-item').count(), 1);
+  assert.match(await page.locator('#agents-list .agent-item').getAttribute('title'), /filter-decision/);
+  const filters = page.locator('#agents-menu .chat-list-filters');
+  assert.match(await filters.innerText(), /전체 4/);
+  await filters.getByRole('button', { name: '실패 1', exact: true }).click();
+  assert.equal(await page.locator('#agents-list .agent-item').count(), 1);
+  assert.match(await page.locator('#agents-list .agent-item').getAttribute('title'), /filter-failed/);
+  await filters.getByRole('button', { name: '결정 대기·실패 2', exact: true }).click();
+  assert.equal(await page.locator('#agents-list .agent-item').count(), 2);
+  for (const size of [{ width: 465, height: 556 }, { width: 721, height: 402 }]) {
+    await page.setViewportSize(size);
+    const bounds = await filters.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= size.width && bounds.y + bounds.height <= size.height);
+  }
+  if (process.env.AF_CHAT_AGENTS_SCREENSHOT) await page.screenshot({ path: process.env.AF_CHAT_AGENTS_SCREENSHOT });
+  await emit({ type: 'agents.list', agents: filterAgents.map(agent => ({ ...agent, status: 'completed' })), workflows: [], workflowsComplete: true });
+  assert.equal(await page.locator('#agents-list .agent-item').count(), 0);
+  assert.match(await page.locator('#agents-list').innerText(), /수행자 없음/);
+  await filters.getByRole('button', { name: '전체 4', exact: true }).click();
+  assert.equal(await page.locator('#agents-list .agent-item').count(), 4);
+  await page.locator('#agents-list .agent-item').first().click();
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'agent.open', agentId: 'filter-running' });
+  console.log('Managed cards and performer attention filter passed');
 };

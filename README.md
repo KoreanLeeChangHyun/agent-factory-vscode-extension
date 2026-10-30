@@ -58,6 +58,9 @@ what you asked for, and tells you what actually happened.
   official interactive [Archify](https://github.com/tt-a1i/archify) viewer: zoom, pan,
   node focus, relations and export. Each diagram reopens where you left it, and a diagram
   in the Documents view opens there when chosen. Every diagram on this page is one of them.
+  When a saved change cannot be drawn, the last diagram stays dimmed under the renderer's
+  findings; each links to its JSON line and appears in the Problems panel. Architecture and
+  sequence JSON get completion and validation from the pinned official schemas.
 
 ### 2. Contracts → Work–Verification loop
 
@@ -95,21 +98,20 @@ what you asked for, and tells you what actually happened.
 - On request, supported lessons are consolidated into project rules. Lessons never
   become rules on their own.
 
-## Control Center
+## Settings and feature screens
 
-![Control Center, Performers tab: performers grouped by domain with their live activity, and the detail of one execution with the user request and the work report](static/images/readme-control-center.png)
+Open **Settings** from the chat title bar or the **Agents** view. It contains general,
+agent, provider, status-bar, domain and bot configuration. Its shortcuts open each
+feature in a separate editor beside the chat:
 
-Open **Control Center** from the chat title bar or the **Agents** view. Each tab opens
-beside the chat:
-
-| Tab | What it shows |
+| Screen | What it shows |
 | --- | --- |
-| **Performers** | Performers by domain with role, model, live activity and elapsed time. Open one to read each execution's user request, work report and work request, open the originals, stop it, hide it or hand its task to another model. |
-| **Dashboard** | Token use by provider and model over time, and the remaining 5-hour and weekly quota of each signed-in account. |
-| **Conductor** | How each message was routed to a Conductor session and what it produced. |
+| **Work** | Requests, performers, execution records and results, with controls for the selected work. |
+| **Dashboard** | Account quota remaining by default, provider token trends, and collapsible project usage with provider, model and period filters. Switch between used and remaining quota without changing the project totals. |
 | **Logs** | Searchable run logs of every Conductor and performer session. |
 | **Documents** | The project's and your global documents, with recently changed ones first. |
 | **Notes** | Global and workspace notes. |
+| **Secure keys** | Stored credentials and secure references. |
 
 ## Agents, models and providers
 

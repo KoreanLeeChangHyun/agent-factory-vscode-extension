@@ -1,7 +1,7 @@
 import { localize } from "../../../common/localization";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 
 import { semanticBase } from "./plugin-dependency";
 
@@ -108,6 +108,53 @@ export async function locateAgentFactoryExec(
     available: false,
     diagnostic: localize("ui.unable.to.find.0.in.the.agent.factory.plugin.1.installed.from.the.marketplace", RELATIVE_EXEC_PATHS[0], options.requiredVersion ? localize("ui.matching.extension.version.0", semanticBase(options.requiredVersion)) : "")
   };
+}
+
+/**
+ * Where a provider keeps its own copy of the plugin at the version it reports: Claude Code and Codex under their
+ * plugin caches (any marketplace), Antigravity in one unversioned folder. Undefined when that folder is missing.
+ */
+export async function providerPluginRoot(provider: "codex" | "claude" | "antigravity", version: string,
+  environment: NodeJS.ProcessEnv = process.env, home: string = homedir()): Promise<string | undefined> {
+  if (provider === "antigravity") {
+    const root = join(home, ".gemini", "config", "plugins", "agent-factory");
+    return await lstat(join(root, "plugin.json")).then(() => root, () => undefined);
+  }
+  const base = provider === "codex"
+    ? (environment.CODEX_HOME?.trim() ? resolve(environment.CODEX_HOME) : join(home, ".codex"))
+    : (environment.CLAUDE_CONFIG_DIR?.trim() ? resolve(environment.CLAUDE_CONFIG_DIR) : join(home, ".claude"));
+  const cache = join(base, "plugins", "cache");
+  const marketplaces = await readdir(cache, { withFileTypes: true }).catch(() => []);
+  // The official marketplace first, so a leftover local copy of the same version is not shown instead.
+  const names = marketplaces.filter(entry => entry.isDirectory()).map(entry => entry.name)
+    .sort((left, right) => Number(right === "agent-factory") - Number(left === "agent-factory") || left.localeCompare(right));
+  for (const name of names) {
+    const root = join(cache, name, "agent-factory", version);
+    if (await lstat(root).then(info => info.isDirectory(), () => false)) return root;
+  }
+  return undefined;
+}
+
+/** The first release whose plugin carries the agent tool server (scripts/tool_server.py). */
+const TOOL_SERVER_SINCE = [1, 0, 32];
+
+/** Whether this extension version requires the plugin's tool server. */
+export function expectsToolServer(version: unknown): boolean {
+  if (typeof version !== "string") return false;
+  const parts = (version.split("+", 1)[0] ?? "").split(".").map(Number);
+  for (let index = 0; index < TOOL_SERVER_SINCE.length; index++) {
+    const difference = (parts[index] || 0) - (TOOL_SERVER_SINCE[index] ?? 0);
+    if (difference) return difference > 0;
+  }
+  return true;
+}
+
+/** The plugin root an exec.py belongs to, for either plugin layout. */
+export function pluginRootOf(execPath: string): string {
+  for (const relative of RELATIVE_EXEC_PATHS) {
+    if (execPath.endsWith(sep + relative)) return execPath.slice(0, -(relative.length + 1));
+  }
+  return dirname(execPath);
 }
 
 async function isRegularFile(path: string): Promise<boolean> {

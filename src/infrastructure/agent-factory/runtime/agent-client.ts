@@ -1,8 +1,23 @@
+import { readProjectSessions } from "./project-sessions";
+import { parseExperienceInput, type ExperienceAction, type ExperienceInput } from "../../../common/types/document-context";
+import type { HomeRun } from "../../../protocol/control-home";
 import { listLogRuns, readRunLogs, type LogCatalog, type LogPage, type LogQuery } from "./run-logs";
 import { codexConnectionEnvironment } from "./codex-connection-host";
 import { diagnostics, describeError } from "../../../common/diagnostics";
 
 const log = diagnostics("runtime");
+/** How often observers ask the plugin to heal one loop; a live driver advances it every 2 s on its own. */
+export const LOOP_HEAL_INTERVAL_MS = 15_000;
+
+/**
+ * A loop the plugin's `heal` may advance: active (its driver can be gone), or stopped only because no driver could
+ * start (plugin loop.py DRIVER_ONLY_ERRORS). The plugin rechecks this under the loop lock and skips a live driver.
+ */
+export function driverlessCandidate(state: Record<string, unknown>): boolean {
+  if (state.status === "active") return true;
+  const error = state.controlPlaneError;
+  return state.status === "runtime-error" && error !== null && typeof error === "object" && (error as Record<string, unknown>).code === "driver_launch_failed";
+}
 
 /** Identifiers of a runtime invocation; flag values other than ids are never recorded. */
 function commandSummary(arguments_: readonly string[]): Record<string, unknown> {
@@ -14,11 +29,13 @@ import { randomUUID } from "node:crypto";
 import { ObservedRunCache } from "./observed-run-cache";
 import { localize } from "../../../common/localization";
 import { submissionContext } from "./submission-context";
-import { historyPresentation } from "./history-presentation";
+import { historyPresentation, secureValuesGuidance, sharedNotesGuidance } from "./history-presentation";
 import { parseWorkProfile, type WorkProfile } from "../../../common/types/agent-models";
 import { constants as fsConstants, type Dirent } from "node:fs";
 import { antigravityExecutable, claudeExecutable, codexExecutable, defaultPythonCommand, runtimeEnvironment, runtimePythonCommand } from "../providers/process-environment";
 import { sudoHandoffEnvironment } from "../../vscode/chat/sudo-broker";
+import { secretHandoffEnvironment, secretHandoffKeys } from "../../vscode/chat/secret-broker";
+import { noteHandoffEnvironment } from "../../vscode/chat/note-broker";
 import { pluginRuntimeEnvironment } from "../plugin/development-plugin";
 import type { ConductorQueueCommand } from "../projects/conductor-queue-client";
 import { lstat, mkdtemp, open as openFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -26,8 +43,10 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { AsyncCache } from "../../../common/async-cache";
 import { parseInterviewQuestion } from "../../../common/types/business-mode";
-import type { ProjectDomainEdit, ProjectDomains, ProjectTaskEntry, TeamHistory, TeamActivity, TeamRoster, TeamWorker } from "../../../protocol/messages";
-import type { RequestView } from "../../../protocol/messages";
+import type { ConductorLabelEdit, ProjectDomainEdit, ProjectDomains, ProjectTaskEntry, TeamHistory, TeamActivity, TeamMemberProfile, TeamRoomEntry, TeamRoomEntryKind, TeamRoomSummary, TeamRoster, TeamStatusRow, TeamWorker } from "../../../protocol/messages";
+import type { RequestView, ToolCatalogEntry } from "../../../protocol/messages";
+import { readToolCatalog } from "../plugin/tool-catalog";
+import { pluginRootOf } from "../plugin/plugin-locator";
 import { changeRequestFields, requestFields } from "./request-presentation";
 import {
   DISPATCH_ID,
@@ -48,6 +67,8 @@ import { MANAGED_ID, parsePlanProgress, readAcceptance, readLoopOutput, readReco
 import { type ProcessOutput, executionArguments, executionPolicyArguments, expectedRuntimeHome, runBoundedProcess } from "./runtime-process";
 import { TEAM_PAGE_LENGTH, teamFailure, teamHistoryTasks, teamWorkers } from "../projects/team-presentation";
 import { accountLimits, findSessionRollout, isTurnCompletedLine, progressUpdates, readLatestTokenCount, readNativeGoal, readResetsAt, readTokenCount, readUsedPercent, truncate, usageWindow } from "./run-events";
+import { generatedImages } from "./generated-images";
+import type { GeneratedImage } from "../../../common/types/generated-image";
 import { checkManagedComponents, isMissingFile, readManagedBytes, realProjectRoot } from "./managed-files";
 import { projectDomains, projectSupervision, projectTaskCommands, projectTaskEntry, projectTaskRun, resultHighlight, resultSummaryLine } from "../projects/project-tasks";
 
@@ -59,10 +80,42 @@ export { readLoopOutput } from "./runtime-records";
 export { teamHistoryTasks, teamWorkers } from "../projects/team-presentation";
 
 const MAX_PROCESS_OUTPUT_BYTES = Infinity;
+const ROOM_ENTRY_KINDS = ["room-post", "room-direct", "claim", "release", "change", "conflict", "signal"] as const;
+/** A room as messages.py room returns it; the project room adds its status board. */
+export interface TeamRoomContent {
+  readonly members: readonly string[]; readonly entries: readonly TeamRoomEntry[]; readonly profiles: Readonly<Record<string, TeamMemberProfile>>;
+  readonly unreadable?: number; readonly status?: readonly TeamStatusRow[];
+}
+function statusRow(item: unknown): TeamStatusRow[] {
+  const row = readRecordOrUndefined(item);
+  if (!row || typeof row.domainId !== "string" || typeof row.name !== "string") return [];
+  const strings = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
+  const claims = (Array.isArray(row.claims) ? row.claims : []).flatMap(claim => {
+    const value = readRecordOrUndefined(claim);
+    return value && typeof value.id === "string" && typeof value.text === "string"
+      ? [{ id: value.id, text: value.text, paths: strings(value.paths), ...(typeof value.createdAt === "string" ? { createdAt: value.createdAt } : {}) }] : [];
+  });
+  return [{ domainId: row.domainId, name: row.name, common: row.common === true, active: row.active === true,
+    performers: Number.isSafeInteger(row.performers) ? row.performers as number : 0, working: strings(row.working), claims,
+    ...(typeof row.conductor === "string" ? { conductor: row.conductor } : {}), ...(typeof row.lastActivity === "string" ? { lastActivity: row.lastActivity } : {}) }];
+}
 const MAX_RESULT_BYTES = Infinity;
 const MAX_EVENTS_BYTES = Infinity;
 const COMMAND_TIMEOUT_MS = 0;
 const CONTEXT_USAGE_REFRESH_INTERVAL_MS = 1_000;
+// A referenced agent with no session file is looked up in the full list again after this long.
+const ABSENT_SESSION_RECHECK_MS = 60_000;
+
+export interface DocsGitStatus {
+  readonly repository: boolean;
+  readonly docsRepository: boolean;
+  readonly mode: "project" | "separate" | "local" | null;
+  readonly suggestedMode: "project" | "separate" | "local";
+  readonly managed: boolean;
+  readonly trackedIgnored: readonly string[];
+  /** In project mode, a rule outside Agent Factory's block that still ignores all of docs/. */
+  readonly conflict: { readonly file: string; readonly line: number; readonly pattern: string; readonly removable: boolean } | null;
+}
 
 export interface PreparedComposerDispatch {
   readonly agentId: string;
@@ -73,6 +126,12 @@ export interface PreparedComposerDispatch {
 }
 
 export interface AgentRuntimeClient {
+  experience?(action: ExperienceAction, input: ExperienceInput): Promise<Record<string, unknown>>;
+  syncDocuments?(planId: string): Promise<Record<string, unknown>>;
+  testing?(command: string, options?: { profile?: string; session?: string; input?: Record<string, unknown> }): Promise<Record<string, unknown>>;
+  /** Git handling of the managed docs/ tree (`exec.py docs-git`); never creates a repository or changes the index. */
+  docsGit?(action: "status" | "apply" | "unignore", mode?: "project" | "separate" | "local"): Promise<DocsGitStatus>;
+  projectSessions?(): Promise<readonly HomeRun[]>;
   handoff?(agentId: string, action: "status" | "configure" | "ready" | "switch" | "event", payload?: Record<string, unknown>): Promise<HandoffStatus>;
   worktreeRepositories?(): Promise<readonly WorktreeRepository[]>;
   worktree?(agentId: string, action: "status" | "create" | "merge", options?: WorktreeOptions): Promise<ConversationWorktree>;
@@ -82,9 +141,11 @@ export interface AgentRuntimeClient {
   submit(agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<RunAcceptance>;
   send(agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<RunAcceptance>;
   status(agentId: string, runId: string): Promise<RunStatus>;
+  runExecution?(agentId: string, runId: string): Promise<{ readonly model?: string; readonly reasoningEffort?: string }>;
   /** Resolve a durable dispatch. Only an explicit not-found response proves absence. */
   dispatchAcceptance?(agentId: string, dispatchId: string): Promise<RunAcceptance | undefined>;
   messageAcceptances?(ids: readonly string[], mainAgentId?: string): Promise<Record<string, RunAcceptance>>;
+  reportRuns?(parentRunIds: readonly string[], mainAgentId: string): Promise<Record<string, RunAcceptance>>;
   prepareComposerDispatch?(method: "submit" | "send", agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<PreparedComposerDispatch>;
   dispatchPreparedComposer?(prepared: PreparedComposerDispatch): Promise<RunAcceptance>;
   updates(agentId: string, runId: string, cursor: number): Promise<RunUpdates>;
@@ -111,12 +172,12 @@ export interface AgentRuntimeClient {
   decideRevisionLimit?(mainAgentId: string, workAgentId: string, loopId: string, decision: RevisionLimitDecision): Promise<Record<string, unknown>>;
   answerWorkflow?(mainAgentId: string, workAgentId: string, loopId: string, decisionId: string, questionHash: string, answer: string): Promise<Record<string, unknown>>;
   advanceWorkflows?(mainAgentId: string, agents: readonly ChildAgentSession[], drive?: boolean): Promise<readonly Record<string, unknown>[]>;
-  logRuns?(): Promise<LogCatalog>;
+  logRuns?(includeAnalysis?: boolean): Promise<LogCatalog>;
   runLogs?(query: LogQuery): Promise<LogPage>;
   runRecordLines?(agentId: string, runId: string): Promise<{ readonly trace: readonly string[]; readonly events: readonly string[] }>;
   listProjectTasks?(): Promise<readonly ProjectTaskEntry[]>;
   listProjectDomains?(): Promise<ProjectDomains | undefined>;
-  editProjectDomains?(edit: ProjectDomainEdit): Promise<ProjectDomains>;
+  editProjectDomains?(edit: ProjectDomainEdit | ConductorLabelEdit): Promise<ProjectDomains>;
   sendWorkerCommand?(agentId: string, text: string, commandId: string, expected?: WorkerCommandTarget): Promise<WorkerCommandResult>;
   stopWorkerTask?(agentId: string, loopId: string, workflowId: string, taskId: string): Promise<Record<string, unknown>>;
   removeWorker?(agentId: string, revision: number): Promise<ProjectDomains>;
@@ -131,6 +192,11 @@ export interface AgentRuntimeClient {
   teamHistory?(agentId: string): Promise<TeamHistory>;
   teamRunDocument?(agentId: string, runId: string, document: "request" | "result" | "receipt"): Promise<string | undefined>;
   requestView?(agentId: string, runId: string): Promise<RequestView>;
+  /** The project's team rooms (messages.py rooms); empty when the installed plugin has no team messages. */
+  teamRooms?(): Promise<readonly TeamRoomSummary[]>;
+  /** One team room's members and entries, read for display (messages.py room). */
+  teamRoom?(room: string): Promise<TeamRoomContent>;
+  toolCatalog?(): Promise<readonly ToolCatalogEntry[]>;
 }
 
 export class AgentFactoryClient implements AgentRuntimeClient {
@@ -140,8 +206,12 @@ export class AgentFactoryClient implements AgentRuntimeClient {
   private readonly statusCache = new AsyncCache<RunStatus>(0, 64);
   private readonly agentListCache = new AsyncCache<Record<string, unknown>>(1_000, 1);
   private readonly childSessionCache = new AsyncCache<readonly ChildAgentSession[]>(0, 64);
+  /** Referenced agent IDs the full list also lacked, until the given time; they no longer trigger a list per refresh. */
+  private readonly absentSessions = new Map<string, number>();
   private readonly workflowRefreshCache = new AsyncCache<readonly Record<string, unknown>[]>(0, 32);
   private readonly projectTaskCache = new AsyncCache<readonly ProjectTaskEntry[]>(2_000, 1);
+  /** Last `loop.py heal` per loop state path, so every observer together asks at most once per interval. */
+  private readonly healAttempts = new Map<string, number>();
   private readonly contextUsageSnapshots = new Map<string, ContextUsageSnapshot>();
   private readonly observedChildRuns = new ObservedRunCache<ReadonlyMap<string, ChildAgentReference>>(() => this.now());
   private readonly childEventSnapshots = new Map<string, { readonly signature: string; readonly references: readonly ChildAgentReference[] }>();
@@ -223,6 +293,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
         providerHandoff: record.providerHandoff === true,
         conductorGuidance: record.conductorGuidance === true,
         roleModelCandidates: record.roleModelCandidates === true,
+        ...(record.intentUnderstanding === true ? { intentUnderstanding: true } : {}),
         // Missing image metadata means an older runtime contract; an explicit
         // false is a provider limitation (or an unavailable provider CLI).
         images: typeof record.images === "boolean" ? record.images : undefined,
@@ -321,6 +392,10 @@ export class AgentFactoryClient implements AgentRuntimeClient {
 
   private async checkedExecution(command: "submit" | "send", execution: ExecutionOptions, agentId?: string, hasImages = false): Promise<string[]> {
     const supported = (await this.capabilities(agentId, execution.model))[command];
+    if (execution.documentContext && supported.documentContext !== true) throw new Error(localize("experience.unavailable"));
+    if (execution.intentAnswer && supported.intentUnderstanding !== true) {
+      throw new Error("This runtime does not support linked clarification answers");
+    }
     if (agentId && supported.worktrees === true) this.worktreeAgents.add(agentId);
     else if (agentId) this.worktreeAgents.delete(agentId);
     if (execution.taskMode && !supported.taskModes?.includes(execution.taskMode)) {
@@ -361,6 +436,75 @@ export class AgentFactoryClient implements AgentRuntimeClient {
 
   private get pythonCommand(): string {
     return runtimePythonCommand(this.initialPythonCommand);
+  }
+
+  public async docsGit(action: "status" | "apply" | "unignore", mode?: "project" | "separate" | "local"): Promise<DocsGitStatus> {
+    if (action === "apply" && !mode) throw new Error("docs-git apply needs a mode");
+    const value = await this.command(["docs-git", action, "--project-root", this.projectRoot, ...(mode ? ["--mode", mode] : [])]);
+    const modes = ["project", "separate", "local"];
+    if (value.kind !== "docs-git" || typeof value.repository !== "boolean" || !modes.includes(String(value.suggestedMode))
+        || !(value.mode === null || modes.includes(String(value.mode))) || !Array.isArray(value.trackedIgnored)
+        || !value.trackedIgnored.every(item => typeof item === "string")) throw new Error("Invalid docs Git status");
+    const found = readRecordOrUndefined(value.conflict);
+    const conflict = found && typeof found.file === "string" && typeof found.pattern === "string" && Number.isSafeInteger(found.line)
+      ? { file: found.file, line: found.line as number, pattern: found.pattern, removable: found.removable === true } : null;
+    return { repository: value.repository, docsRepository: value.docsRepository === true, mode: value.mode as DocsGitStatus["mode"],
+      suggestedMode: value.suggestedMode as DocsGitStatus["suggestedMode"], managed: value.managed === true, trackedIgnored: value.trackedIgnored as string[], conflict };
+  }
+
+  public async experience(action: ExperienceAction, input: ExperienceInput): Promise<Record<string, unknown>> {
+    if (!["runs", "lessons", "read", "select", "sync-status"].includes(action) || !parseExperienceInput(action, input)) throw new Error("Invalid experience request");
+    const location = await this.location();
+    const script = join(dirname(this.execPath), "experience.py");
+    if (!await lstat(script).then(info => info.isFile() && !info.isSymbolicLink(), () => false)) throw new Error(localize("experience.unavailable"));
+    const output = await runBoundedProcess(this.pythonCommand, [script, action, "--project-root", this.projectRoot,
+      "--runtime-home", location.home, "--project-id", location.projectId, "--input-json", JSON.stringify(input)],
+    0, Infinity, pluginRuntimeEnvironment(this.developmentRoot));
+    const value = readRecord(JSON.parse(output.stdout || "{}"), "project experience");
+    const failure = readRecordOrUndefined(value.error);
+    if (output.exitCode !== 0 || failure) throw new Error(typeof failure?.message === "string" ? failure.message : output.stderr || "Experience request failed");
+    if (value.kind !== "project-experience" || value.schemaVersion !== 1 || value.action !== action) throw new Error("Invalid experience response");
+    return value;
+  }
+
+  public async syncDocuments(planId: string): Promise<Record<string, unknown>> {
+    if (!/^[a-f0-9]{64}$/.test(planId)) throw new Error("Invalid document sync plan");
+    // Re-read managed targets in this bound project; webview input supplies no paths or recovery flags.
+    const current = await this.experience("sync-status", {});
+    const hosts = current.syncHosts;
+    if (current.syncPlanId !== planId) throw new Error(localize("sync.stale"));
+    if (!Array.isArray(hosts) || !hosts.length || !hosts.every(host => ["codex", "claude", "antigravity"].includes(String(host))) ||
+        new Set(hosts).size !== hosts.length) throw new Error(localize("sync.noTargets"));
+    const script = join(dirname(this.execPath), "sync_documents.py");
+    if (!await lstat(script).then(info => info.isFile() && !info.isSymbolicLink(), () => false)) throw new Error(localize("experience.unavailable"));
+    const output = await runBoundedProcess(this.pythonCommand, [script, "--project-root", this.projectRoot,
+      ...hosts.flatMap(host => ["--host", String(host)]), "--expect-plan", planId],
+    0, Infinity, pluginRuntimeEnvironment(this.developmentRoot));
+    if (output.exitCode !== 0) {
+      let message = output.stderr || output.stdout;
+      try { const failure = JSON.parse(message); if (typeof failure.error === "string") message = failure.error; } catch { /* Preserve the process diagnostic. */ }
+      throw new Error(message || localize("sync.failed"));
+    }
+    return this.experience("sync-status", {});
+  }
+
+  public async testing(command: string, options: { profile?: string; session?: string; input?: Record<string, unknown> } = {}): Promise<Record<string, unknown>> {
+    const commands = ["doctor", "setup", "catalog", "environments", "configure", "start", "status", "reset", "review", "finish", "check"];
+    if (!commands.includes(command)) throw new Error("Unsupported test settings command");
+    const location = await this.location();
+    const args = [join(dirname(this.execPath), "testing.py"), command,
+      ...(command === "catalog" ? [] : ["--project-root", this.projectRoot, "--runtime-home", location.home, "--project-id", location.projectId]),
+      ...(options.profile ? ["--profile", options.profile] : []), ...(options.session ? ["--session", options.session] : []),
+      ...(options.input ? ["--input-json", JSON.stringify(options.input)] : [])];
+    const output = await runBoundedProcess(this.pythonCommand, args, command === "setup" ? 1_800_000 : 180_000,
+      8 * 1024 * 1024, pluginRuntimeEnvironment(this.developmentRoot));
+    const value = readRecord(JSON.parse(output.stdout || "{}"), "test environment");
+    const failure = readRecordOrUndefined(value.error);
+    // A failed environment is still an owned session with evidence and a finish
+    // action. Keep its ID and cause available to the settings screen.
+    if (!failure && typeof value.session === "string" && ["failed", "interrupted"].includes(String(value.executionStatus))) return value;
+    if (failure || ![0, 2].includes(output.exitCode)) throw new Error(typeof failure?.message === "string" ? failure.message : output.stderr.trim() || `Test command exited ${output.exitCode}`);
+    return value;
   }
 
   public async diagnose(): Promise<{ readonly available: true } | { readonly available: false; readonly diagnostic: string }> {
@@ -440,7 +584,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
     return { document: await this.rawInputCommand(arguments_, prepared.message, images), preparationGuidance: prepared.preparationGuidance };
   }
 
-  private async prepareInput(arguments_: string[], message: string, includeSudo = !arguments_.includes("--dispatch-id")): Promise<{ message: string; preparationGuidance?: string }> {
+  private async prepareInput(arguments_: string[], message: string, includeHandoffs = !arguments_.includes("--dispatch-id")): Promise<{ message: string; preparationGuidance?: string }> {
     let preparationGuidance: string | undefined;
     const modeIndex = arguments_.indexOf("--task-mode");
     if (modeIndex >= 0 && arguments_[modeIndex + 1] !== "direct") {
@@ -449,23 +593,35 @@ export class AgentFactoryClient implements AgentRuntimeClient {
       const directory = arguments_[0] === "send" && this.worktreeAgents.has(agent) ? await this.workingDirectory(agent) : this.projectRoot;
       preparationGuidance = await submissionContext(directory, this.execPath);
     }
-    const helper = includeSudo ? sudoHandoffEnvironment().AGENT_FACTORY_SUDO_HELPER : undefined;
+    const helper = includeHandoffs ? sudoHandoffEnvironment().AGENT_FACTORY_SUDO_HELPER : undefined;
     const sudoGuidance = helper ? `
 [Agent Factory administrator command handoff]
 When a command needs sudo and the Human has requested it, use python3 ${JSON.stringify(helper)} -- <executable> <arguments...>. This opens a protected password form in the current Main chat. Pass exact argument tokens, never a shell command string. Wait for the command result before reporting completion. Never ask for the password in a normal chat message.
 ` : "";
-    preparationGuidance = (preparationGuidance ?? "") + sudoGuidance;
+    const secretHelper = includeHandoffs ? secretHandoffEnvironment().AGENT_FACTORY_SECRET_HELPER : undefined;
+    const secretKeys = secretHelper ? secretHandoffKeys() : [];
+    const secretGuidance = secretHelper && secretKeys.length ? secureValuesGuidance(secretHelper, secretKeys) : "";
+    const noteHelper = includeHandoffs ? noteHandoffEnvironment().AGENT_FACTORY_NOTES_HELPER : undefined;
+    preparationGuidance = (preparationGuidance ?? "") + sudoGuidance + secretGuidance + (noteHelper ? sharedNotesGuidance(noteHelper) : "");
     return { message: message + preparationGuidance, preparationGuidance };
   }
 
   private async rawInputCommand(arguments_: string[], message: string, images: readonly RuntimeImageInput[]): Promise<Record<string, unknown>> {
-    if (images.length === 0 && Buffer.byteLength(message, "utf8") <= 64 * 1024) return this.command([...arguments_, "--message", message]);
+    const contextIndex = arguments_.indexOf("--document-context-json");
+    if (contextIndex < 0 && images.length === 0 && Buffer.byteLength(message, "utf8") <= 64 * 1024) return this.command([...arguments_, "--message", message]);
     if (images.length > 8) throw new Error(localize("ui.you.can.attach.up.to.8.images"));
     // macOS /var and redirected Windows TEMP roots can be filesystem aliases.
     // The runtime rejects symlinks in caller paths; canonicalize our staging
     // root without weakening its validation of the contract or sibling images.
     const directory = await mkdtemp(join(await realpath(tmpdir()), "agent-factory-input-"));
     try {
+      if (contextIndex >= 0) {
+        // Selection counts are not limited by OS command-line length. Reuse the existing private input staging.
+        const contextPath = join(directory, "document-context.json");
+        await writeFile(contextPath, arguments_[contextIndex + 1]!, { mode: 0o600, flag: "wx" });
+        arguments_ = [...arguments_];
+        arguments_.splice(contextIndex, 2, "--document-context-file", contextPath);
+      }
       if (images.length === 0) {
         const requestPath = join(directory, "request.md");
         await writeFile(requestPath, message, { mode: 0o600, flag: "wx" });
@@ -500,6 +656,18 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return this.statusCache.get(JSON.stringify([agentId, runId]), () => this.readStatus(agentId, runId));
   }
 
+  /** Exact recorded execution options, including completed runs absent from the current session roster. */
+  public async runExecution(agentId: string, runId: string): Promise<{ readonly model?: string; readonly reasoningEffort?: string }> {
+    const path = await this.managedPath(agentId, "runs", runId, "state.json");
+    const state = await this.cachedRunState(path, Infinity);
+    if (!state || state.agentId !== agentId || state.runId !== runId) throw new Error("Invalid execution metadata binding");
+    const execution = readRecordOrUndefined(state.executionOptions);
+    return {
+      ...(typeof execution?.model === "string" && execution.model ? { model: execution.model } : {}),
+      ...(typeof execution?.reasoningEffort === "string" && execution.reasoningEffort ? { reasoningEffort: execution.reasoningEffort } : {})
+    };
+  }
+
   /** Migration for queues saved by older Webviews, before durable dispatch keys existed.
    * Include active runs; history() deliberately omits them. A read failure is not absence.
    */
@@ -518,6 +686,34 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         for (const id of ids) if (request.includes(`[Message reference: ${id}; receivedAt:`)) {
           found[id] ??= { agentId: session.agentId, runId: run.name };
         }
+      }
+    }
+    return found;
+  }
+
+  /**
+   * The engine report runs that continue the given conductor runs, keyed by the delegating run ID. A report carries no
+   * message reference; its request's first lines are the report marker and a JSON index naming the parent run.
+   */
+  public async reportRuns(parentRunIds: readonly string[], mainAgentId: string): Promise<Record<string, RunAcceptance>> {
+    const found: Record<string, RunAcceptance> = {};
+    const wanted = new Set(parentRunIds);
+    // A report starts after the run it continues, and run IDs begin with their UTC start time: older runs are skipped
+    // without reading their requests.
+    const earliest = [...wanted].every(id => /^run-\d{8}T\d+/.test(id)) ? [...wanted].sort()[0] : undefined;
+    for (const session of await this.listSessions()) {
+      if (session.agentId !== mainAgentId && !session.agentId.startsWith(`${mainAgentId}-c`)) continue;
+      const runsPath = await this.managedPath(session.agentId, "runs");
+      const runs = await this.managedDirectoryEntries(runsPath).catch(error => { if (isMissingFile(error)) return []; throw error; });
+      for (const run of runs.filter(item => item.isDirectory() && !item.isSymbolicLink() && MANAGED_ID.test(item.name)).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (earliest && run.name.localeCompare(earliest) <= 0) continue;
+        const path = await this.managedPath(session.agentId, "runs", run.name, "request.md");
+        const request = await readManagedBytes(path, 8 * 1024 * 1024).then(bytes => bytes.toString("utf8"), error => { if (isMissingFile(error)) return ""; throw error; });
+        const [marker, index] = request.split("\n", 2);
+        if (marker !== "[Engine workflow result — not a new Human request]") continue;
+        let parent: unknown;
+        try { parent = (JSON.parse(index ?? "") as Record<string, unknown>).parentRunId; } catch { continue; }
+        if (typeof parent === "string" && wanted.has(parent)) found[parent] = { agentId: session.agentId, runId: run.name };
       }
     }
     return found;
@@ -703,7 +899,8 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         try { response = await this.readManagedResult(resultPath, agentId, entry.name); }
         catch (error) { if (!isMissingFile(error)) throw error; }
 
-        if (response) messages.push({ type: "assistant", id: `history-assistant-${entry.name}`, runId: entry.name, text: response, phase: "final" });
+        const images = await this.readGeneratedImages(agentId, entry.name);
+        if (response || images.length) messages.push({ type: "assistant", id: `history-assistant-${entry.name}`, runId: entry.name, text: response, phase: "final", ...(images.length ? { images } : {}) });
       }
     }
     if (((await readSession()).conversationId ?? undefined) !== currentConversationId) {
@@ -933,12 +1130,34 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       const message = await this.readFailureMessage(agentId, runId);
       if (message) diagnostics = { ...diagnostics, error: { ...diagnostics.error, message } };
     }
+    const images = resultPath ? await this.readGeneratedImages(agentId, runId) : [];
     return {
       ...diagnostics,
       status,
       ...(status === "needs-human-decision" && (run.decisionKind === "approval" || run.decisionKind === "clarification") ? { decisionKind: run.decisionKind } : {}),
-      text
+      text,
+      ...(images.length ? { images } : {})
     };
+  }
+
+  /** Rebuild artifacts from durable provider events, including final events beyond a live polling page. */
+  private async readGeneratedImages(agentId: string, runId: string): Promise<GeneratedImage[]> {
+    const images = new Map<string, GeneratedImage>();
+    const path = await this.managedPath(agentId, "runs", runId, "events.jsonl");
+    try {
+      const state = await this.cachedRunState(join(dirname(path), "state.json"));
+      const root = typeof state?.workingDirectory === "string" ? state.workingDirectory : this.projectRoot;
+      const content = (await readManagedBytes(path, MAX_EVENTS_BYTES)).toString("utf8");
+      for (const line of content.split("\n")) {
+        let event: Record<string, unknown> | undefined;
+        try { event = readRecordOrUndefined(JSON.parse(line)); } catch { continue; }
+        if (!event) continue;
+        for (const image of await generatedImages(event, root, join(dirname(path), "result.md"))) {
+          if (image.phase !== "generating" || !images.has(image.id)) images.set(image.id, image);
+        }
+      }
+    } catch (error) { if (!isMissingFile(error)) throw error; }
+    return [...images.values()].map(image => image.phase === "generating" ? { ...image, phase: "failed" } : image);
   }
 
   private async readFailureMessage(agentId: string, runId: string): Promise<string | undefined> {
@@ -974,6 +1193,22 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       "--run-id",
       runId
     ]);
+  }
+
+  public async projectSessions(): Promise<readonly HomeRun[]> {
+    const document = await this.listAgentsDocument();
+    return readProjectSessions(document.agents, {
+      runs: async agentId => {
+        try { return (await this.managedDirectoryEntries(await this.managedPath(agentId, "runs")))
+          .filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && MANAGED_ID.test(entry.name)).map(entry => entry.name); }
+        catch (error) { if (isMissingFile(error)) return []; throw error; }
+      },
+      state: async (agentId, runId) => {
+        const state = await this.cachedRunState(await this.managedPath(agentId, "runs", runId, "state.json"), Infinity);
+        if (!state) throw new Error("Current session state unavailable");
+        return state;
+      }
+    });
   }
 
   public async listSessions(): Promise<readonly MainAgentSession[]> {
@@ -1222,7 +1457,9 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         if (!parentRun || !MANAGED_ID.test(parentRun) || state.parentStatePath !== await this.managedPath(mainAgentId, "runs", parentRun, "state.json")) continue;
         const parentInfo = await lstat(state.parentStatePath);
         const signature = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}|${parentInfo.dev}:${parentInfo.ino}:${parentInfo.size}:${parentInfo.mtimeMs}:${parentInfo.ctimeMs}`;
-        if (cached?.signature === signature && (state.status !== "active" ||
+        // A loop stopped only for lack of a driver is observed like an active one, so `heal` can resume it.
+        const advancing = driverlessCandidate(state);
+        if (cached?.signature === signature && (!advancing ||
           (!drive && Date.now() - cached.observedAt < 1000))) {
           snapshots.push(cached.snapshot);
           continue;
@@ -1231,14 +1468,24 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         const policy = readRecord(parent.executionPolicy, "workflow parent execution policy");
         // Bind both values to the same captured run. The runtime validates the
         // snapshot against that run and its session before advancing any work.
-        const output = await runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), "loop.py"),
-          "status", "--project-root", this.projectRoot,
+        // `heal` returns the same snapshot as `status` after advancing a loop that lost its driver.
+        const parentStatePath = state.parentStatePath;
+        const observe = (command: "heal" | "status") => runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), "loop.py"),
+          command, "--project-root", this.projectRoot,
           "--runtime-home", location.home, "--project-id", location.projectId,
           "--work-agent", agentId, "--loop-id", entry.name], COMMAND_TIMEOUT_MS, MAX_PROCESS_OUTPUT_BYTES,
           { ...pluginRuntimeEnvironment(this.developmentRoot),
-            AGENT_FACTORY_PARENT_STATE: state.parentStatePath,
+            AGENT_FACTORY_PARENT_STATE: parentStatePath,
             AGENT_FACTORY_EXECUTION_POLICY: JSON.stringify(policy) });
-        const snapshot = readLoopOutput(output, "Workflow reconciliation failed");
+        let snapshot: Record<string, unknown>;
+        if (advancing && this.healDue(path)) {
+          try { snapshot = readLoopOutput(await observe("heal"), "Workflow heal failed"); }
+          catch (error) {
+            log.warn("loop.heal.failed", { loopId: entry.name, error: describeError(error) });
+            snapshot = readLoopOutput(await observe("status"), "Workflow reconciliation failed");
+          }
+          if (snapshot.status !== state.status) log.info("loop.healed", { loopId: entry.name, from: state.status, to: snapshot.status });
+        } else snapshot = readLoopOutput(await observe("status"), "Workflow reconciliation failed");
         snapshot.parentConversationId = parent.conversationId ?? null;
         await this.presentWorkflow(snapshot, state, mainAgentId, parentRun);
         this.workflowSnapshots.set(path, { signature, observedAt: Date.now(), state, snapshot });
@@ -1249,7 +1496,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return snapshots;
   }
 
-  /** Every task brief of this project, read from the loop states of every conversation. Read-only: no loop is driven. */
+  /**
+   * Every task brief of this project, read from the loop states of every conversation. The listing itself is read-only;
+   * a loop that may have lost its driver is handed to the plugin's `heal` in the background, and the next read shows it.
+   */
   public listProjectTasks(): Promise<readonly ProjectTaskEntry[]> {
     return this.projectTaskCache.get("project", () => this.readProjectTasks());
   }
@@ -1282,12 +1532,28 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       for (const loop of await this.managedDirectoryEntries(await this.managedPath(agent.name, "loops"))) {
         if (!loop.isDirectory() || !MANAGED_ID.test(loop.name)) continue;
         let state: Record<string, unknown> | undefined;
-        try { state = await this.cachedRunState(await this.managedPath(agent.name, "loops", loop.name, "state.json"), Infinity); }
+        const statePath = await this.managedPath(agent.name, "loops", loop.name, "state.json");
+        try { state = await this.cachedRunState(statePath, Infinity); }
         catch (error) { if (isMissingFile(error)) continue; throw error; }
+        if (state && driverlessCandidate(state) && this.healDue(statePath)) {
+          const loopState = state;
+          void this.controlLoopCommand(agent.name, loop.name, loopState, "heal", []).then(
+            healed => { if (healed.status !== loopState.status) log.info("loop.healed", { loopId: loop.name, from: loopState.status, to: healed.status }); },
+            error => log.warn("loop.heal.failed", { loopId: loop.name, error: describeError(error) }));
+        }
         const entry = state && projectTaskEntry(state, agent.name, loop.name);
         if (entry) for (const task of entry.tasks) {
           const original = (readRecordOrUndefined(state?.workflow)?.tasks as Record<string, unknown>[]).find(value => value.id === task.id);
           const runs: import("../../../protocol/messages").ProjectTaskRun[] = [];
+          const messageSources = new Map<string, Set<string>>();
+          for (const value of [...(Array.isArray(state?.steering) ? state.steering : []), ...(Array.isArray(state?.userRevisions) ? state.userRevisions : [])]) {
+            const change = readRecordOrUndefined(value);
+            const messageId = textOf(change?.authorizationReference)?.match(/^message:([A-Za-z0-9][A-Za-z0-9_-]*)$/)?.[1];
+            const continuationRunId = textOf(change?.continuationRunId);
+            if (change?.taskId !== task.id || change.status !== "delivered" || !continuationRunId || !messageId) continue;
+            if (!messageSources.has(continuationRunId)) messageSources.set(continuationRunId, new Set());
+            messageSources.get(continuationRunId)!.add(messageId);
+          }
           const references = new Map<string, { role: "work" | "verification"; agentId: unknown; runId: unknown }>();
           for (const role of ["work", "verification"] as const) {
             const agentId = original?.[role + "AgentId"] ?? state?.[role + "AgentId"];
@@ -1332,7 +1598,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
               throw error;
             });
             const origin = await humanRequest(run);
-            runs.push({ ...projected, ...(origin ? { humanRequest: origin } : {}), ...(result ? { result } : {}), request });
+            const sourceRunId = role === "verification" ? textOf(run.verifiedWorkRunId) : runId;
+            const sourceMessageIds = sourceRunId ? [...messageSources.get(sourceRunId) ?? []] : [];
+            runs.push({ ...projected, ...(sourceMessageIds.length ? { sourceMessageIds } : {}),
+              ...(origin ? { humanRequest: origin } : {}), ...(result ? { result } : {}), request });
           }
           runs.sort((left, right) => (left.acceptedAt ?? left.startedAt ?? "").localeCompare(right.acceptedAt ?? right.startedAt ?? "") || left.runId.localeCompare(right.runId));
           const workspace = readRecordOrUndefined(readRecordOrUndefined(state?.taskWorkspaces)?.[task.id]);
@@ -1417,7 +1686,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   }
 
   /** The exact run file inside this project's managed records, or undefined when it was never written. */
-  public async logRuns(): Promise<LogCatalog> { return listLogRuns((await this.location()).agentsRoot); }
+  public async logRuns(includeAnalysis = false): Promise<LogCatalog> { return listLogRuns((await this.location()).agentsRoot, includeAnalysis); }
   public async runLogs(query: LogQuery): Promise<LogPage> { return readRunLogs((await this.location()).agentsRoot, query); }
   /** The raw lines of one run's timestamped runtime trace and its provider event contents (development test bridge). */
   public async runRecordLines(agentId: string, runId: string): Promise<{ readonly trace: readonly string[]; readonly events: readonly string[] }> {
@@ -1525,12 +1794,22 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   }
 
   /** Control-center edits are the Human's (actor human); the plugin protects them from later Main writes. */
-  public async editProjectDomains(edit: ProjectDomainEdit): Promise<ProjectDomains> {
+  public async editProjectDomains(edit: ProjectDomainEdit | ConductorLabelEdit): Promise<ProjectDomains> {
+    if (edit.type === "conductor.label") {
+      // A session label names a domain; the plugin reuses the domain of that name or creates it, and keeps it the Human's.
+      if (!MANAGED_ID.test(edit.agentId)) throw new Error("Invalid conductor identity");
+      const result = await this.domainsCommand(["label-conductor", "--actor", "human", "--source", "control-center", "--agent", edit.agentId,
+        ...("clear" in edit ? ["--clear"] : ["--name", edit.name])]);
+      return projectDomains(readRecord(result.domains, "project domains"));
+    }
     const write = ["--actor", "human", "--source", "control-center", "--expected-revision", String(edit.revision)];
     // Only the real-domain calls: create with a name, rename, assign to a listed domain (no --placeholder/--unclassified).
-    const command = edit.type === "domain.capacity" ? ["capacity", ...write, "--domain-id", edit.domainId, "--max-sessions", String(edit.maxSessions)]
-      : edit.type === "domain.create" ? ["create", ...write, "--name", edit.name]
+    const command = edit.type === "domain.create" ? ["create", ...write, "--name", edit.name]
       : edit.type === "domain.rename" ? ["rename", ...write, "--domain-id", edit.domainId, "--name", edit.name]
+      : edit.type === "domain.accept" ? ["accept", ...write, "--domain-id", edit.domainId]
+      : edit.type === "domain.archive" ? ["archive", ...write, "--domain-id", edit.domainId, ...(edit.restore ? ["--restore"] : [])]
+      : edit.type === "domain.merge" ? ["merge", ...write, "--domain-id", edit.domainId, "--target-id", edit.targetId]
+      : edit.type === "domain.delete" ? ["delete", ...write, "--domain-id", edit.domainId]
         : ["assign", ...write, "--agent", edit.agentId, "--domain-id", edit.domainId];
     const result = await this.domainsCommand(command);
     const changed = typeof result.domainId === "string" && /^domain-[0-9a-f]{12}$/.test(result.domainId) ? { changedDomainId: result.domainId } : {};
@@ -1645,8 +1924,18 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return loops;
   }
 
+  /** Whether this loop's heal is due; claims the slot so concurrent observers do not repeat it. */
+  private healDue(statePath: string): boolean {
+    const now = this.now(), last = this.healAttempts.get(statePath);
+    if (last !== undefined && now - last < LOOP_HEAL_INTERVAL_MS) return false;
+    this.healAttempts.delete(statePath);
+    this.healAttempts.set(statePath, now);
+    while (this.healAttempts.size > 512) this.healAttempts.delete(this.healAttempts.keys().next().value!);
+    return true;
+  }
+
   /** Run loop.py for a worker with the loop's own parent Main run and policy, verified to lie inside this project's records. */
-  private async controlLoopCommand(agentId: string, loopId: string | undefined, state: Record<string, unknown>, command: "steer" | "revise" | "stop-task" | "start" | "handoff", extra: readonly string[]): Promise<Record<string, unknown>> {
+  private async controlLoopCommand(agentId: string, loopId: string | undefined, state: Record<string, unknown>, command: "steer" | "revise" | "stop-task" | "start" | "handoff" | "heal", extra: readonly string[]): Promise<Record<string, unknown>> {
     const location = await this.location();
     const environment: Record<string, string | undefined> = { ...pluginRuntimeEnvironment(this.developmentRoot) };
     // Only this loop's own parent and policy apply; never ones inherited from the extension host's environment.
@@ -1716,11 +2005,65 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return projectSupervision(value);
   }
 
+  /** The tools agents may call, from the bound plugin's generated catalog. */
+  public async toolCatalog(): Promise<readonly ToolCatalogEntry[]> {
+    return readToolCatalog(pluginRootOf(this.execPath));
+  }
+
+  public async teamRooms(): Promise<readonly TeamRoomSummary[]> {
+    const script = join(dirname(this.execPath), "messages.py");
+    try { await lstat(script); } catch (error) { if (isMissingFile(error)) return []; throw error; }
+    const rooms = (await this.pluginCommand("messages.py", ["rooms"])).rooms;
+    return (Array.isArray(rooms) ? rooms : []).flatMap(item => {
+      const value = readRecordOrUndefined(item);
+      const text = (key: "lastAt" | "lastFrom" | "lastFromName" | "lastKind" | "lastText" | "name") => value && typeof value[key] === "string" ? { [key]: value[key] as string } : {};
+      const kind = value && ["project", "domain", "session"].includes(value.kind as string) ? { kind: value.kind as "project" | "domain" | "session" } : {};
+      return value && typeof value.room === "string" && typeof value.entries === "number"
+        ? [{ room: value.room, entries: value.entries, ...kind, ...text("name"), ...text("lastAt"), ...text("lastFrom"), ...text("lastFromName"), ...text("lastKind"), ...text("lastText") }] : [];
+    });
+  }
+
+  public async teamRoom(room: string): Promise<TeamRoomContent> {
+    const value = await this.pluginCommand("messages.py", ["room", "--room", room, "--limit", "0"]);
+    const members = Array.isArray(value.members) ? value.members.filter((item): item is string => typeof item === "string") : [];
+    const entries = (Array.isArray(value.entries) ? value.entries : []).flatMap((item): TeamRoomEntry[] => {
+      const entry = readRecordOrUndefined(item), from = readRecordOrUndefined(entry?.from);
+      if (!entry || typeof entry.id !== "string" || typeof entry.text !== "string" || !from) return [];
+      const text = (key: string, source: Record<string, unknown>) => typeof source[key] === "string" ? { [key]: source[key] as string } : {};
+      const list = (key: "mentions" | "paths" | "claimIds" | "domains" | "sessions") =>
+        Array.isArray(entry[key]) ? { [key]: (entry[key] as unknown[]).filter((name): name is string => typeof name === "string") } : {};
+      const kind = (ROOM_ENTRY_KINDS as readonly string[]).includes(entry.kind as string) ? entry.kind as TeamRoomEntryKind : "room-post";
+      return [{ id: entry.id, kind, text: entry.text,
+        from: { ...text("agentId", from), ...text("role", from), ...text("provider", from), ...text("actor", from) },
+        ...text("createdAt", entry), ...text("to", entry), ...text("replyTo", entry), ...text("domainId", entry),
+        ...list("mentions"), ...list("paths"), ...list("claimIds"), ...list("domains"), ...list("sessions") }];
+    });
+    const profiles: Record<string, TeamMemberProfile> = {};
+    for (const [agentId, item] of Object.entries(readRecordOrUndefined(value.profiles) ?? {})) {
+      const profile = readRecordOrUndefined(item);
+      if (!profile || !MANAGED_ID.test(agentId)) continue;
+      const field = (key: keyof TeamMemberProfile) => typeof profile[key] === "string" ? { [key]: profile[key] as string } : {};
+      profiles[agentId] = { ...field("role"), ...field("workProfile"), ...field("provider"), ...field("model") };
+    }
+    // Files the plugin could not read are counted, never silently dropped.
+    const unreadable = Number.isSafeInteger(value.unreadable) && Number(value.unreadable) > 0 ? { unreadable: value.unreadable as number } : {};
+    const status = Array.isArray(value.status) ? { status: value.status.flatMap(statusRow) } : {};
+    return { members, entries, profiles, ...unreadable, ...status };
+  }
+
   private async domainsCommand(command: readonly string[]): Promise<Record<string, unknown>> {
+    return this.pluginCommand("domains.py", command);
+  }
+
+  /** Run a plugin script whose first argument is its subcommand; a failure reports the script's own error. */
+  private async pluginCommand(script: string, command: readonly string[]): Promise<Record<string, unknown>> {
     const location = await this.location();
-    const output = await runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), "domains.py"), ...command.slice(0, 1),
+    // The extension reads as the user, never as an agent run, whatever environment the host inherited.
+    const environment = pluginRuntimeEnvironment(this.developmentRoot);
+    delete environment.AGENT_FACTORY_PARENT_STATE;
+    const output = await runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), script), ...command.slice(0, 1),
       "--project-root", this.projectRoot, "--runtime-home", location.home, "--project-id", location.projectId, ...command.slice(1)],
-    COMMAND_TIMEOUT_MS, MAX_PROCESS_OUTPUT_BYTES, pluginRuntimeEnvironment(this.developmentRoot));
+    COMMAND_TIMEOUT_MS, MAX_PROCESS_OUTPUT_BYTES, environment);
     let value: Record<string, unknown> | undefined;
     try { value = readRecordOrUndefined(JSON.parse(output.stdout)); } catch { value = undefined; }
     const failure = readRecordOrUndefined(value?.error);
@@ -1807,7 +2150,16 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       try { return await this.cachedRunState(await this.managedPath(agentId, "session.json")); }
       catch (error) { if (isMissingFile(error)) return undefined; throw error; }
     }));
-    const document = sessions.every(Boolean) ? { agents: sessions } : await this.listAgentsDocument();
+    // A referenced ID without session.json (deleted, or never created) is usually absent from `list` too. Remember
+    // such IDs briefly: falling back to the full list for them re-read every agent about once a second.
+    const now = Date.now();
+    const missing = [...referenced.keys()].filter((agentId, index) => !sessions[index] && (this.absentSessions.get(agentId) ?? 0) <= now);
+    const document = missing.length ? await this.listAgentsDocument() : { agents: sessions.filter(Boolean) };
+    if (missing.length && Array.isArray(document.agents)) {
+      const listed = new Set(document.agents.map(agent => readRecordOrUndefined(agent)?.agentId));
+      for (const agentId of missing) if (!listed.has(agentId)) this.absentSessions.set(agentId, now + ABSENT_SESSION_RECHECK_MS);
+      while (this.absentSessions.size > 256) this.absentSessions.delete(this.absentSessions.keys().next().value!);
+    }
     if (!Array.isArray(document.agents)) {
       throw new Error(localize("ui.invalid.agent.factory.session.list.response"));
     }
@@ -2292,7 +2644,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   }
 
   private async connectionEnvironment(arguments_: readonly string[]): Promise<NodeJS.ProcessEnv> {
-    const environment = pluginRuntimeEnvironment(this.developmentRoot, { ...process.env, ...sudoHandoffEnvironment() });
+    const environment = pluginRuntimeEnvironment(this.developmentRoot, { ...process.env, ...sudoHandoffEnvironment(), ...secretHandoffEnvironment(), ...noteHandoffEnvironment() });
     return ["submit", "send"].includes(arguments_[0] ?? "")
       ? codexConnectionEnvironment(this.pythonCommand, this.execPath, environment)
       : environment;

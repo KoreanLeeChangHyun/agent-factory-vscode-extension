@@ -15,13 +15,13 @@ function harness() {
   const context = {
     state: { timeline: [] }, renders: 0, frames: [],
     timelineIndexes: new WeakMap(), nextTimelineIndex: 0, pendingPreviews: new Set(), previewFrame: undefined, previewTimer: undefined, previewRenderAfter: 0, performance: { now: () => 0 }, setTimeout, clearTimeout, taskFlowParseCache: new WeakMap(),
-    document: { hidden: false }, requestAnimationFrame(callback) { context.frames.push(callback); return context.frames.length; },
+    document: { hidden: false, createElement: () => fakeElement() }, createModeIcon: () => fakeElement(), requestAnimationFrame(callback) { context.frames.push(callback); return context.frames.length; },
     messageElements: new Map(), messageRenderKeys: new Map(), eventVersion: () => 1, followLatest: false,
     assistantDisplayText: value => value, localizedText: value => value,
     chatInterview: { renderInterviewChoices() {} }, chatActivities: { renderDecisionActions() {} },
     chatTopicReferences: { prepare: (_event, text) => ({ text, finish() {} }) },
     createId: () => "id-" + (id += 1), scheduleTimelineRender() { context.renders += 1; }, renderRunStatus() {}, renderWorkLoopPanel() {},
-    extractTaskFlows: text => ({ text, flows: [] }), currentTaskFlows: () => [], chatMarkdown: { renderAssistantMarkdown() {}, assistantDisplayText: text => text, renderAssistantText(content, text) { this.renderAssistantMarkdown(content, text); } }, persist() {}
+    extractTaskFlows: text => ({ text, flows: [] }), currentTaskFlows: () => [], hasTranscriptSelection: () => false, chatMarkdown: { renderAssistantMarkdown() {}, assistantDisplayText: text => text, renderAssistantText(content, text) { this.renderAssistantMarkdown(content, text); } }, persist() {}
   };
   runInNewContext(helpers + "\nfunction handle(message) { switch (message.type) {\n" + handlers + "\n} }", context);
   return { context, send: message => runInNewContext("handle(" + JSON.stringify(message) + ")", context) };
@@ -85,9 +85,11 @@ test("missing or mismatched latest final previews append completion without movi
 });
 
 function fakeElement() {
-  const element = { children: [], className: "", classList: { add() {} }, innerHTML: "",
+  const element = { children: [], className: "", classList: { add() {}, toggle() {} }, innerHTML: "",
     append(...nodes) { element.children.push(...nodes); }, replaceChildren(...nodes) { element.children = nodes; },
-    get childNodes() { return element.innerHTML ? [element.innerHTML] : []; }, querySelectorAll: () => [] };
+    get childNodes() { return element.innerHTML ? [element.innerHTML] : []; }, querySelectorAll: () => [], querySelector: () => null,
+    // Every rendered answer carries a copy button.
+    setAttribute() {}, addEventListener() {} };
   return element;
 }
 

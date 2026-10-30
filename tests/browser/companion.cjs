@@ -339,18 +339,16 @@ exports.checkCompanionOverlay = async function (page) {
     await matchesOrigin(origin);
     await page.locator('#send-button').click(); // fixture postMessage records only; no live work
     await page.locator('#pending-queue-toggle').waitFor({ state: 'visible' });
-    await page.locator('#pending-queue-toggle').click();
+    // A floating companion may cover the toggle; keyboard activation tests layout without moving its saved origin.
+    await page.locator('#pending-queue-toggle').focus();
+    await page.keyboard.press('Enter');
     await page.locator('#pending-message-queue').waitFor({ state: 'visible' });
     await matchesOrigin(origin);
-    await page.locator('#pending-queue-toggle').click();
-    await page.evaluate(() => window.postMessage({ type: 'agents.list', agents: [], workflows: [{
-      loopId: 'position-fixture-loop', status: 'active', workflow: { id: 'position-fixture-flow', title: 'Position fixture',
-        tasks: [{ id: 'position-fixture-task', title: 'Owned fixture', workStatus: 'completed' }] }
-    }] }, '*'));
-    await page.locator('#run-status-toggle').click();
-    await page.locator('#run-details').waitFor({ state: 'visible' });
-    await matchesOrigin(origin);
-    await page.locator('#run-status-toggle').click();
+    await page.locator('#pending-queue-toggle').focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#pending-message-queue').isVisible(), false);
+    // The legacy task-status panel moved out of chat. The pending queue above exercises
+    // the current expanding composer surface while preserving the floating origin.
     await page.evaluate(() => {
       const filler = document.createElement('div'); filler.id = 'position-scroll-fixture'; filler.style.height = '2000px'; filler.style.flexShrink = '0';
       document.querySelector('#timeline').append(filler);

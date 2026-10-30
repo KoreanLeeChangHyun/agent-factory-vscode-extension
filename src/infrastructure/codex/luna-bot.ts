@@ -63,10 +63,6 @@ export function parseBotReply(text: string): string {
 /** Conversation history is supplied by the host; provider processes remain isolated. */
 export const DEFAULT_BOT_PROMPT = "You are a friendly companion robot. Reply politely in the user's language. Prefer a brief conversational reply.";
 
-export async function requestLunaReply(text: string, signal: AbortSignal, prompt = "", model = ""): Promise<string> {
-  return (await requestLunaTurn(text, signal, prompt, model)).reply;
-}
-
 export async function requestLunaTurn(text: string, signal: AbortSignal, prompt = "", model = "", history: readonly BotMessage[] = [], onPartial?: (text: string) => void): Promise<BotTurn> {
   const replySchema = { type: "object", additionalProperties: false, properties: {
     reply: { type: "string" }, emotion: { type: "string", enum: BOT_EMOTIONS }

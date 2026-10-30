@@ -11,6 +11,9 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
   for (const item of state.timeline) {
     if (item.presentation) {
       item.presentation.runs = item.presentation.runs.map(run => run.final ? run : { ...run, status: "unknown" });
+      item.presentation.runs = item.presentation.runs.map(run => run.images?.length
+        ? { ...run, imageDelivery: "pending", images: run.images.map(image => ({ ...image, delivery: "pending" })) } : run);
+      if (item.presentation.runs.some(run => run.images?.length)) item.presentation.delivery = "pending";
       if (item.presentation.synthesis && (item.presentation.synthesis.status === "pending" || item.presentation.synthesis.sourceKey !== sourceKey(item.presentation.runs))) {
         item.presentation.synthesis = { status: "failed", sourceKey: sourceKey(item.presentation.runs) };
         item.presentation.editor = { ...item.presentation.editor, status: "unknown" };
@@ -165,7 +168,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     const snapshot = { ...output, runs: [...output.runs.map(run => runs.get(run.runId)),
       ...[...runs.values()].filter(run => !ids.has(run.runId))] };
     const delivered = previous.find(item => item.presentation.delivery === "ready")?.presentation;
-    if (delivered) {
+    if (delivered && !snapshot.runs.some(run => run.images?.length && run.imageDelivery !== "displayed")) {
       snapshot.delivery = "ready";
       // A restarted producer first replays source observations; it cannot retract an already delivered answer.
       if (!snapshot.synthesis && delivered.synthesis?.status === "ready" && delivered.synthesis.sourceKey === sourceKey(snapshot.runs)) {
@@ -236,9 +239,58 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
 
   function status(run) {
     if (run.conflicts?.length) return t("output.conflict");
+    if (run.imageDelivery && run.imageDelivery !== "displayed") return t("image.delivery." + run.imageDelivery);
     if (run.status === "completed") return t("output.responseReady");
     if (run.status === "needs-human-decision") return t("maestro.recordedState.decision");
     return t("maestro.recordedState." + (["running", "failed", "cancelled", "unknown"].includes(run.status) ? run.status : "unknown"));
+  }
+
+  function renderImages(container, run) {
+    for (const artifact of run.images || []) {
+      const figure = document.createElement("figure");
+      figure.className = "generated-image";
+      figure.dataset.imageId = artifact.id;
+      const caption = document.createElement("figcaption");
+      caption.setAttribute("role", "status");
+      figure.append(caption);
+      container.append(figure);
+      if (artifact.phase !== "ready" || !/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(artifact.src || "")) {
+        caption.textContent = t(artifact.phase === "generating" && !run.final ? "image.generating" : "image.missing");
+        figure.dataset.delivery = artifact.phase === "generating" && !run.final ? "pending" : "failed";
+        continue;
+      }
+      const image = document.createElement("img");
+      image.alt = t("image.generated");
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "setting-button";
+      retry.textContent = t("image.retryDisplay");
+      retry.hidden = true;
+      figure.prepend(image);
+      figure.append(retry);
+      let attempt = 0;
+      const load = async () => {
+        const current = ++attempt;
+        caption.textContent = t("image.delivery.pending");
+        figure.dataset.delivery = "pending";
+        retry.hidden = true;
+        let displayed = false;
+        try {
+          image.src = artifact.src;
+          await image.decode();
+          displayed = image.naturalWidth > 0 && image.naturalHeight > 0;
+        } catch { /* An invalid image cannot complete delivery. */ }
+        if (attempt !== current || !image.isConnected) return;
+        figure.dataset.delivery = displayed ? "displayed" : "failed";
+        caption.textContent = t("image.delivery." + figure.dataset.delivery);
+        retry.hidden = displayed;
+        if (artifact.digest && run.runId) host.vscode?.postMessage({ type: "image.displayed", runId: run.runId,
+          imageId: artifact.id, digest: artifact.digest, displayed });
+      };
+      retry.addEventListener("click", load);
+      // Rendering builds a detached fragment. Start only after the caller inserts it.
+      queueMicrotask(load);
+    }
   }
 
   function render(content, event) {
@@ -252,7 +304,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       summary.setAttribute("role", "status");
       const pending = runs.filter(run => !run.final).length;
       const decisions = runs.filter(run => run.status === "needs-human-decision").length;
-      summary.textContent = t("output.summary", runs.filter(run => run.status === "completed").length, pending, decisions);
+      summary.textContent = t("output.summary", runs.filter(run => run.status === "completed" && (!run.imageDelivery || run.imageDelivery === "displayed")).length, pending, decisions);
       content.append(summary);
     }
     if (synthesized) {
@@ -285,6 +337,8 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       const section = document.createElement("section");
       section.className = "output-response";
       section.dataset.runId = run.runId;
+      // Generated artifacts remain visible even when an editor collapses source prose.
+      if (run.images?.length) renderImages(synthesized ? content : section, run);
       // A single answer sits under its own message: repeating the request number, text and "running" there only
       // duplicates the message and its activity rows (observed 2026-10-18 in conductor mode). Numbered headings
       // separate several answers; a single one keeps only a status the answer does not already show.
@@ -344,8 +398,9 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
 
   function visible(event) {
     // Keep every source and decision in state/control-center records; the chat shows only delivered answers.
-    return event.presentation?.delivery !== "pending";
+    // Pending artifacts must be mounted so the page can decode and acknowledge them.
+    return event.presentation?.delivery !== "pending" || event.presentation.runs.some(run => run.images?.length);
   }
 
-  return { receive, render, receiveRoute, renderFlow, renderAssignment, flowKey, anchorMessage, visible, sessionFor };
+  return { receive, render, renderImages, receiveRoute, renderFlow, renderAssignment, flowKey, anchorMessage, visible, sessionFor };
 };

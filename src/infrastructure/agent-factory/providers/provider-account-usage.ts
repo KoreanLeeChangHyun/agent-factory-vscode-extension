@@ -18,6 +18,33 @@ const label = (value: unknown): string | undefined => typeof value === "string" 
 type Provider = ProviderAccountUsage["provider"];
 type Issue = NonNullable<ProviderAccountUsage["issue"]>;
 const sources = { codex: "codex-app-server", claude: "claude-oauth", antigravity: "agy" } as const;
+const SNAPSHOT_KEY = "agentFactory.accountUsage.snapshot.v1";
+interface SnapshotStore {
+  get<T>(key: string): T | undefined;
+  update(key: string, value: unknown): PromiseLike<void>;
+}
+export interface AccountUsageReader {
+  (force?: boolean): Promise<readonly ProviderAccountUsage[]>;
+  snapshot?(): Promise<readonly ProviderAccountUsage[]>;
+  setSnapshotStore?(store: SnapshotStore): void;
+}
+
+/** Persist only validated quota observations. Credentials, raw responses and token histories are excluded. */
+function quotaSnapshot(provider: Provider, value: unknown): ProviderAccountUsage | undefined {
+  const raw = record(value);
+  if (raw.provider !== provider || raw.status !== "ok" || typeof raw.checkedAt !== "string" || !Number.isFinite(Date.parse(raw.checkedAt)) || !Array.isArray(raw.windows) || !raw.windows.length) return undefined;
+  const windows: AccountQuotaWindow[] = [];
+  for (const value of raw.windows) {
+    const window = record(value), id = label(window.id), name = label(window.label);
+    if (!id || !name || !percent(window.usedPercent) || window.durationMinutes !== undefined && (!count(window.durationMinutes) || window.durationMinutes === 0)
+      || window.resetsAt !== undefined && reset(window.resetsAt) === undefined) return undefined;
+    windows.push({ id, label: name, usedPercent: window.usedPercent,
+      ...(window.durationMinutes === undefined ? {} : { durationMinutes: Number(window.durationMinutes) }),
+      ...(window.resetsAt === undefined ? {} : { resetsAt: Number(window.resetsAt) }) });
+  }
+  return { provider, source: sources[provider], status: "ok", checkedAt: raw.checkedAt, succeededAt: raw.checkedAt, windows,
+    ...(label(raw.plan) ? { plan: label(raw.plan) } : {}) };
+}
 /** `stage` and `httpStatus` say where a read failed; they are logged, never shown, and carry no response content. */
 class UsageFailure extends Error {
   constructor(readonly issue: Issue, readonly stage?: string, readonly httpStatus?: number, readonly retryAfterSeconds?: number) { super(issue); }
@@ -156,7 +183,7 @@ export async function readAntigravityAccount(): Promise<ProviderAccountUsage> {
 }
 
 /**
- * Which local sign-in a read belongs to, as a one-way fingerprint that never leaves this process. Only account
+ * Which local sign-in a read belongs to, as a one-way fingerprint kept only in host memory/local storage. Only account
  * identifiers are read; tokens in the same files are ignored. Unknown when the CLI keeps no such record.
  */
 export async function readAccountIdentity(provider: Provider): Promise<string | undefined> {
@@ -188,11 +215,23 @@ function errorKind(error: unknown): { errorName?: string; errorCode?: string } {
  */
 export function createAccountUsageReader(loaders: Record<Provider, () => Promise<ProviderAccountUsage>> = { codex: readCodexAccount, claude: readClaudeAccount, antigravity: readAntigravityAccount }, now = Date.now,
   historyReader: (provider: "claude" | "antigravity") => Promise<NonNullable<ProviderAccountUsage["history"]>> = readLocalTokenHistory,
-  identify: (provider: Provider) => Promise<string | undefined> = readAccountIdentity, log: Diagnostics = diagnostics("providers.accountUsage")) {
+  identify: (provider: Provider) => Promise<string | undefined> = readAccountIdentity, log: Diagnostics = diagnostics("providers.accountUsage")): AccountUsageReader {
   let cached: readonly ProviderAccountUsage[] | undefined, checkedAt = -Infinity, pending: Promise<readonly ProviderAccountUsage[]> | undefined;
+  let snapshotStore: SnapshotStore | undefined, snapshotWrite = Promise.resolve();
   const succeeded = new Map<Provider, { readonly usage: ProviderAccountUsage; readonly account?: string }>();
   const failing = new Map<Provider, { readonly since: string; readonly attempts: number }>();
-  return (force = false): Promise<readonly ProviderAccountUsage[]> => {
+  const persist = () => {
+    const store = snapshotStore;
+    if (!store) return;
+    const entries = [...succeeded].flatMap(([provider, entry]) => {
+      const usage = quotaSnapshot(provider, entry.usage);
+      return entry.account && usage ? [{ account: entry.account, usage }] : [];
+    });
+    snapshotWrite = snapshotWrite.then(() => store.update(SNAPSHOT_KEY, { version: 1, entries })).catch(error => {
+      log.warn("account.usage.snapshot-save-failed", errorKind(error));
+    });
+  };
+  const read: AccountUsageReader = (force = false): Promise<readonly ProviderAccountUsage[]> => {
     if (pending) return pending;
     if (!force && cached && now() - checkedAt < 60000) return Promise.resolve(cached);
     pending = Promise.all((Object.keys(loaders) as Provider[]).map(async provider => {
@@ -205,6 +244,7 @@ export function createAccountUsageReader(loaders: Record<Provider, () => Promise
         const usage = await loaders[provider]();
         account = { ...usage, succeededAt: usage.checkedAt };
         succeeded.set(provider, { usage: account, account: await identity });
+        persist();
         const failed = failing.get(provider);
         failing.delete(provider);
         if (failed) log.info("account.usage.recovered", { provider, durationMs: elapsed(), windows: account.windows.length, failedSince: failed.since, failedAttempts: failed.attempts, force });
@@ -213,7 +253,7 @@ export function createAccountUsageReader(loaders: Record<Provider, () => Promise
         const issue: Issue = error instanceof UsageFailure ? error.issue : (error as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing-cli" : "fetch-failed";
         const failure = snapshot(provider, { status: issue === "fetch-failed" ? "error" : "unavailable", issue });
         const previous = succeeded.get(provider), current = await identity, sameAccount = previous?.account !== undefined && previous.account === current;
-        if (previous && !sameAccount) succeeded.delete(provider);
+        if (previous && !sameAccount) { succeeded.delete(provider); persist(); }
         account = sameAccount ? { ...failure, windows: previous.usage.windows, succeededAt: previous.usage.succeededAt,
           ...(previous.usage.plan ? { plan: previous.usage.plan } : {}), ...(previous.usage.history ? { history: previous.usage.history } : {}) } : failure;
         const streak = { since: failing.get(provider)?.since ?? failure.checkedAt, attempts: (failing.get(provider)?.attempts ?? 0) + 1 };
@@ -224,9 +264,44 @@ export function createAccountUsageReader(loaders: Record<Provider, () => Promise
           failedSince: streak.since, failedAttempts: streak.attempts, keptLastSuccess: sameAccount,
           ...(sameAccount ? { lastSucceededAt: previous.usage.succeededAt } : {}), ...(previous && !sameAccount ? { accountChanged: true } : {}) });
       }
-      return history ? { ...account, history: await history } : account;
+      const result = history ? { ...account, history: await history } : account;
+      const saved = succeeded.get(provider);
+      if (account.status === "ok" && saved?.usage === account) succeeded.set(provider, { ...saved, usage: result });
+      return result;
     })).then(result => { cached = result; checkedAt = now(); return result; }).finally(() => { pending = undefined; });
     return pending;
   };
+  read.setSnapshotStore = store => {
+    if (snapshotStore === store) return;
+    snapshotStore = store;
+    try {
+      const saved = record(store.get<unknown>(SNAPSHOT_KEY));
+      if (saved.version !== 1 || !Array.isArray(saved.entries)) return;
+      for (const value of saved.entries) {
+        const entry = record(value), provider = record(entry.usage).provider;
+        if (typeof provider !== "string" || !Object.hasOwn(loaders, provider) || typeof entry.account !== "string" || !/^[a-f0-9]{16}$/.test(entry.account)) continue;
+        const usage = quotaSnapshot(provider as Provider, entry.usage);
+        if (usage && !succeeded.has(usage.provider)) succeeded.set(usage.provider, { account: entry.account, usage });
+      }
+    } catch (error) { log.warn("account.usage.snapshot-load-failed", errorKind(error)); }
+  };
+  read.snapshot = async () => {
+    const elapsed = startTimer();
+    const observations = await Promise.all((Object.keys(loaders) as Provider[]).map(async provider => {
+      if (!succeeded.has(provider)) return [];
+      const current = await identify(provider).catch(() => undefined);
+      const previous = succeeded.get(provider);
+      if (!previous) return [];
+      if (!previous.account || previous.account !== current) {
+        succeeded.delete(provider); cached = undefined; checkedAt = -Infinity; persist(); return [];
+      }
+      const quota = quotaSnapshot(provider, previous.usage);
+      return quota ? [{ ...quota, ...(previous.usage.history ? { history: previous.usage.history } : {}) }] : [];
+    }));
+    const result = observations.flat();
+    log.debug("account.usage.snapshot", { durationMs: elapsed(), providers: result.map(value => value.provider) });
+    return result;
+  };
+  return read;
 }
 export const readProviderAccountUsage = createAccountUsageReader();

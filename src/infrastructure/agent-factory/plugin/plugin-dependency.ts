@@ -85,16 +85,10 @@ export async function ensureAgentFactoryPlugin(
   }
 }
 
-/** Read-only: prefer an active installation matching the extension over other marketplace copies. */
-export async function installedCodexPluginVersion(runner: ProcessRunner = runProcess, requiredVersion?: string): Promise<string | undefined> {
-  try {
-    return await readInstalledCodexPluginVersion(runner, requiredVersion);
-  } catch {
-    return undefined;
-  }
-}
-
-/** Like `installedCodexPluginVersion`, but a failed plugin list is thrown so it is not mistaken for an outdated install. */
+/**
+ * Read-only: prefer an active installation matching the extension over other marketplace copies.
+ * A failed plugin list is thrown so it is not mistaken for an outdated install.
+ */
 export async function readInstalledCodexPluginVersion(runner: ProcessRunner = runProcess, requiredVersion?: string): Promise<string | undefined> {
   const records = await listPlugins(runner, "installed");
   const active = records.filter(record => record.name === "agent-factory" && record.installed && record.enabled);

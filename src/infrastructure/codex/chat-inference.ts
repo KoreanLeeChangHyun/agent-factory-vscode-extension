@@ -18,10 +18,10 @@ export interface InferenceAttempt {
   readonly provider: string; readonly model: string; readonly response?: string; readonly error?: string;
 }
 
-/** The existing tool-free provider transport, separate from all managed execution sessions. No model fallback. */
-export const inferChatSemantics: SemanticInference = (prompt, schema, execution, signal) => inferChatSemanticsObserved(prompt, schema, execution, signal);
-
-/** The same inference, reporting every provider attempt with its raw response or error. */
+/**
+ * The existing tool-free provider transport, separate from all managed execution sessions. No model fallback.
+ * Reports every provider attempt with its raw response or error.
+ */
 export async function inferChatSemanticsObserved(prompt: string, schema: object, execution: Parameters<SemanticInference>[2], signal: AbortSignal,
   observe?: (attempt: InferenceAttempt) => void, retained?: { readonly session: BotSession; readonly directory: string }): Promise<unknown> {
   const model = execution.model;

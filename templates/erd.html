@@ -19,9 +19,11 @@
     </nav>
   </header>
   <p id="status" role="status" aria-live="polite">도표를 준비하고 있습니다.</p>
+  <div id="problems" class="af-problems" role="alert" hidden></div>
   <div id="viewport" tabindex="0" role="region" aria-label="ERD 다이어그램">
     <img id="diagram" draggable="false" alt="ERD">
   </div>
+  <script nonce="{{nonce}}" src="{{problemsUri}}"></script>
   <script nonce="{{nonce}}" src="{{svgScriptUri}}"></script>
   <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
 </body>

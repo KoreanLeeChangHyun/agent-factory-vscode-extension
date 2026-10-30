@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,19 @@ export interface ArchifyPreview {
   readonly html?: string;
 }
 
+/** One official renderer finding: what is wrong and, when the renderer knows it, where in the JSON. */
+export interface ArchifyDiagnostic {
+  readonly code?: string;
+  readonly message: string;
+  readonly subject?: { readonly path?: string; readonly collection?: string; readonly index?: number; readonly id?: string };
+  readonly supportedFixes?: readonly string[];
+}
+
+/** A failed preview that keeps the renderer's structured findings for the editor and Problems panel. */
+export class ArchifyRenderError extends Error {
+  constructor(message: string, readonly diagnostics: readonly ArchifyDiagnostic[]) { super(message); }
+}
+
 export interface ArchifyOptions {
   readonly script: string;
   readonly python: string;
@@ -22,7 +36,6 @@ export interface ArchifyOptions {
 export class ArchifyClient {
   private installation?: Promise<string>;
   private readonly roots = new Set<string>();
-  private readonly running = new Set<Promise<unknown>>();
   private readonly abort = new AbortController();
 
   constructor(private readonly options: () => Promise<ArchifyOptions>) {}
@@ -57,7 +70,7 @@ export class ArchifyClient {
   }
 
   private run(options: ArchifyOptions, args: readonly string[], input = ""): Promise<Record<string, unknown>> {
-    const operation = new Promise<Record<string, unknown>>((resolve, reject) => {
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
       if (this.abort.signal.aborted) { reject(new Error("Archify editor was closed.")); return; }
       const child = spawn(options.python, [options.script, ...args], {
         shell: false, env: options.environment, signal: this.abort.signal, stdio: ["pipe", "pipe", "pipe"]
@@ -72,20 +85,25 @@ export class ArchifyClient {
         let report: Record<string, unknown>;
         try { report = JSON.parse(output) as Record<string, unknown>; }
         catch { reject(new Error(Buffer.concat(err).toString("utf8").trim() || "Archify tool is unavailable. Use a matching plugin with scripts/archify.py.")); return; }
-        if (code !== 0 || report?.ok !== true) { reject(new Error(String(report?.error ?? "Archify could not render this JSON."))); return; }
+        if (code !== 0 || report?.ok !== true) {
+          const diagnostics = Array.isArray(report?.diagnostics)
+            ? (report.diagnostics as ArchifyDiagnostic[]).filter(item => typeof item?.message === "string") : [];
+          reject(new ArchifyRenderError(String(report?.error ?? "Archify could not render this JSON."), diagnostics));
+          return;
+        }
         resolve(report);
       });
       child.stdin.end(input, "utf8");
     });
-    this.running.add(operation);
-    void operation.finally(() => this.running.delete(operation)).catch(() => {});
-    return operation;
   }
 
+  /** Removal is synchronous: the host may exit right after disposal, which would strand an asynchronous cleanup. */
   dispose(): void {
     this.abort.abort();
-    void Promise.allSettled([...this.running]).then(() => Promise.all(
-      [...this.roots].map(root => rm(root, { recursive: true, force: true }))
-    )).catch(error => console.warn("[Archify] Temporary renderer cleanup failed", error));
+    for (const root of this.roots) {
+      try { rmSync(root, { recursive: true, force: true }); }
+      catch (error) { console.warn("[Archify] Temporary renderer cleanup failed", error); }
+    }
+    this.roots.clear();
   }
 }

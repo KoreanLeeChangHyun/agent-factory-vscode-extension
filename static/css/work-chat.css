@@ -1,0 +1,2 @@
+html[data-work-readonly="true"] .composer-region { display: none; }
+html[data-work-readonly="true"] .chat-shell { grid-template-rows: minmax(0, 1fr) auto; }

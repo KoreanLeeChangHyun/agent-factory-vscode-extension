@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="40 30 340 340"><mask id="m"><rect width="400" height="400" fill="#fff"/><path d="M176 214 L224 214 L214 330 L186 330 Z" fill="#000"/><path d="M312 352 C292 318 270 290 250 266" stroke="#000" stroke-width="44" fill="none" stroke-linecap="round"/></mask><g fill="#75819a"><path d="M200 78 C235 78 252 104 252 138 C252 168 240 190 223 201 L221 222 L179 222 L177 201 C160 190 148 168 148 138 C148 104 165 78 200 78 Z"/><path d="M148 136 C144 98 166 72 202 72 C238 72 258 96 254 136 C250 118 240 106 226 102 C210 98 188 100 172 108 C160 114 152 124 148 136 Z"/><ellipse cx="149" cy="142" rx="7" ry="13"/><ellipse cx="251" cy="142" rx="7" ry="13"/><path d="M180 214 C150 224 104 230 78 250 C54 268 46 310 42 400 L358 400 C354 310 346 268 322 250 C296 230 250 224 220 214 Z" mask="url(#m)"/><path d="M182 226 L200 235 L218 226 L218 246 L200 237 L182 246 Z"/></g><path d="M312 352 C292 318 270 290 250 266" fill="none" stroke="#75819a" stroke-width="30" stroke-linecap="round"/><line x1="236" y1="272" x2="372" y2="40" stroke="#75819a" stroke-width="14" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
+  <!-- The conductor (figure raising a baton), the same shape as the conductor group in agent settings. -->
+  <g fill="none" stroke="#c5c5c5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M4 21v-5a5.5 5.5 0 0 1 9-4.2M13 11.8 20 4M2.5 21h12"/>
+  </g>
+</svg>

@@ -170,6 +170,11 @@ class Scenario {
     }
     return actions;
   }
+  /** A conductor's team room entries (posts and teammates' direct messages), as the runtime recorded them. */
+  roomEntries(lead) {
+    const directory = join(dirname(this.project.agents), "rooms", lead);
+    try { return readdirSync(directory).filter(name => /^msg-.+\.json$/.test(name)).sort().map(name => readJson(join(directory, name))); } catch { return []; }
+  }
   runEvents(agentId, runId) {
     try { return readFileSync(join(this.runDir(agentId, runId), "trace.jsonl"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line).event); } catch { return []; }
   }
@@ -249,6 +254,34 @@ class Scenario {
   runEditing(runs, path) {
     return runs.find(run => this.runActions(run.agentId, run.runId).some(action => action.startsWith("edit ") && action.includes(path)));
   }
+  /**
+   * The work tree as drawn: the row whose title starts with this scenario's tag and its session header, read from the
+   * captured document. Each must show a named state, never "상태 미확인" (observed 2026-10-29).
+   */
+  async expectTreeRow(slug, tones) {
+    const png = join(BRIDGE, "traces", `scenario-${this.run}-${slug}.png`);
+    // The screen refreshes on its own cadence (5 s, then the report link): give it up to a minute to show the end state.
+    let row, header, attempts = 0;
+    for (; attempts < 5; attempts++) {
+      if (attempts) await delay(15_000);
+      // --keep shows the tab: after a host restart a restored but hidden tab never loads (observed 2026-10-29).
+      const capture = await chat(["capture", "--view", "flow", "--keep", "--wait-sec", "60", "--out", png]).done;
+      const path = capture.result?.capture?.html;
+      if (capture.code !== 0 || !path) return this.check("작업 트리 캡처", false, (capture.stderr || capture.stdout).trim().split("\n").at(-1));
+      const html = readFileSync(path, "utf8");
+      const rows = [...html.matchAll(/<div [^>]*data-kind="(\w+)"[^>]*>/g)].map(match => {
+        const attribute = name => new RegExp(`${name}="([^"]*)"`).exec(match[0])?.[1];
+        const text = html.slice(match.index + match[0].length, match.index + match[0].length + 3000).replace(/<[^>]+>/g, " ").replace(/&[a-z]+;/g, " ").replace(/\s+/g, " ");
+        return { kind: match[1], tone: attribute("data-state-tone"), session: attribute("data-session-id"), text };
+      });
+      row = rows.find(item => ["request", "report"].includes(item.kind) && item.text.includes(this.tag));
+      header = row && rows.find(item => item.kind === "conductor" && item.session === row.session);
+      if (row && tones.includes(row.tone) && header && header.tone !== "unknown") break;
+    }
+    this.note(`작업 트리 캡처 ${png} (${attempts + 1}회)`);
+    this.check(`작업 트리 질의 행 ${tones.join("/")}`, row && tones.includes(row.tone), row ? row.tone : "행 없음");
+    this.check("작업 트리 지휘자 머리글이 상태 미확인이 아님", header && header.tone !== "unknown", header?.tone ?? "머리글 없음");
+  }
   /** A control center screen of the chat, saved beside the scenario's chat capture. */
   async captureView(view, slug) {
     const png = join(BRIDGE, "traces", `scenario-${this.run}-${slug}.png`);
@@ -273,6 +306,32 @@ async function lateWrite(s, provider, delegation) {
   const survivors = execFileSync("ps", ["-eo", "pid,args"]).toString("utf8").split("\n").filter(line => line.includes(basename(late)) && !line.includes("ps -eo"));
   s.check("결과 보고 뒤 남은 프로세스 없음", !survivors.length, survivors.join(" | ").slice(0, 200));
 }
+
+/** The running drivers of one loop (`loop.py drive`), whether under their own user service or a detached session. */
+function loopDrivers(loopId) {
+  return execFileSync("ps", ["-eo", "pid=,args="]).toString("utf8").split("\n")
+    .filter(line => line.includes("loop.py drive") && line.includes(`--loop-id ${loopId}`)).map(line => Number(line.trim().split(/\s+/)[0]));
+}
+/** Ends a loop's driver as a crash would: its service is stopped without restart, any detached driver is killed. */
+function killLoopDriver(loopId) {
+  const unit = `agent-factory-loop-${createHash("sha256").update(loopId).digest("hex").slice(0, 24)}.service`;
+  try { execFileSync("systemctl", ["--user", "stop", unit], { stdio: "ignore" }); } catch { /* not a service */ }
+  for (const pid of loopDrivers(loopId)) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
+  return unit;
+}
+/** Kills a run's whole containment as a crash would (no cancellation request, no result). */
+function killRun(state) {
+  const containment = state?.containment ?? {};
+  if (containment.kind === "systemd-user-service" && containment.unitName) {
+    execFileSync("systemctl", ["--user", "kill", "--signal=SIGKILL", containment.unitName], { stdio: "ignore" });
+    return `unit ${containment.unitName}`;
+  }
+  const pid = containment.identity?.pid ?? state?.workerPid;
+  if (!pid) return undefined;
+  process.kill(-pid, "SIGKILL");
+  return `process group ${pid}`;
+}
+const loopState = (s, agentId, loopId) => { try { return readJson(join(s.project.agents, agentId, "loops", loopId, "state.json")); } catch { return undefined; } };
 
 /** Scenario steps. Texts follow the wording that delegates reliably; every expectation reads real records. */
 const SCENARIOS = {
@@ -329,6 +388,24 @@ const SCENARIOS = {
       s.reported(result);
       s.expectFile(a, [s.line("parallel-a")]);
       s.expectFile(b, [s.line("parallel-b")]);
+    }
+  },
+  "team-room": {
+    summary: "서로 맞춰야 하는 두 작업을 동시에 맡기면 수행자끼리 팀 메시지로 맞추고, 그 대화가 팀 방에 남아 지휘자가 합의 내용을 보고한다",
+    async run(s) {
+      const api = s.file("team-api"), client = s.file("team-client");
+      const result = await s.send(`${s.tag}: 두 작업을 작업자 두 명에게 동시에 나눠 맡겨 주세요. (A) sandbox의 ${api} 파일을 새로 만들고 할 일 목록 API 응답 JSON의 필드 이름 세 개를 정해 한 줄에 하나씩 이름만 적기 (B) sandbox의 ${client} 파일을 새로 만들고 A가 정한 필드 이름 세 개를 같은 순서로 한 줄에 하나씩 이름만 적기. 두 작업은 동시에 진행하고, 다른 파일은 수정하지 말고 커밋하지 마세요. 끝나면 두 작업자가 합의한 필드 이름을 알려 주세요.`);
+      const runs = s.delegated(result, { status: "completed", min: 2 });
+      const lead = runs.map(run => s.runState(run.agentId, run.runId)?.parentAgentId).find(Boolean);
+      const started = Math.min(...runs.map(run => Date.parse(s.runState(run.agentId, run.runId)?.startedAt ?? "")).filter(Number.isFinite));
+      const talk = lead ? s.roomEntries(lead).filter(entry => runs.some(run => run.agentId === entry.from?.agentId) && Date.parse(entry.createdAt ?? "") >= started) : [];
+      s.check("수행자끼리 팀 메시지를 주고받음", talk.length > 0, `${lead ?? "지휘자 모름"}: ${talk.length}건`);
+      for (const entry of talk) s.note(`팀 방 ${entry.from?.agentId} → ${entry.to ?? "팀 전체"}: ${String(entry.text).replace(/\s+/g, " ").slice(0, 120)}`);
+      const fields = path => { try { return readFileSync(join(s.project.root, path), "utf8").split("\n").map(line => line.replace(/[`*\-\s]/g, "")).filter(Boolean); } catch { return []; } };
+      const [defined, used] = [fields(api), fields(client)];
+      s.check("두 파일의 필드 이름이 같음", defined.length >= 3 && JSON.stringify(defined) === JSON.stringify(used), `${defined.join(",")} / ${used.join(",")}`);
+      const report = s.reported(result);
+      s.check("지휘자 보고에 합의 필드가 들어감", defined.length > 0 && defined.every(field => report?.answer?.includes(field)), defined.join(", "));
     }
   },
   "multi-domain": {
@@ -506,6 +583,49 @@ const SCENARIOS = {
       const report = s.reported(result);
       s.check("보고가 검증 결과를 말함", /검증/.test(report?.answer ?? ""), (report?.answer ?? "").replace(/\s+/g, " ").slice(0, 120));
       s.expectFile(file, [s.line("verified")]);
+    }
+  },
+  "driver-lost": {
+    summary: "작업자가 일하는 동안 루프 실행 관리 프로세스가 죽어도, 작업이 끝나면 루프가 완료되고 결과가 보고된다",
+    async run(s) {
+      const file = s.file("driver");
+      const work = s.start(`${s.tag}: 작업자에게 맡겨 주세요. 작업자는 셸에서 \`python3 -c "import time; time.sleep(90)"\`을 포그라운드로 실행해 끝날 때까지 기다린 뒤, sandbox의 ${file} 파일을 새로 만들고 \`${s.line("driver")}\` 한 줄만 작성합니다. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
+      const running = await s.until(work, result => result.delegation?.runs?.find(run => run.status === "running"), "the Worker to start");
+      const loop = await s.waitFor(() => s.loopOf(running.agentId, running.runId), "the Worker's loop", 120);
+      s.note(`루프 ${loop.loopId} · 작업자 격리 ${s.runState(running.agentId, running.runId)?.containment?.kind ?? "-"}`);
+      const drivers = await s.waitFor(() => { const pids = loopDrivers(loop.loopId); return pids.length && pids; }, "the loop driver", 60).catch(() => []);
+      s.check("루프 실행 관리 프로세스가 시작됨", drivers.length > 0, drivers.join(", ") || `없음: ${loopState(s, running.agentId, loop.loopId)?.controlPlaneError?.code ?? "-"}`);
+      killLoopDriver(loop.loopId);
+      s.check("실행 관리 프로세스를 강제 종료함", !loopDrivers(loop.loopId).length);
+      const outcome = await work.done;
+      s.verifyMessage(outcome, "settled");
+      s.delegated(outcome.result, { status: "completed" });
+      s.reported(outcome.result);
+      s.expectFile(file, [s.line("driver")]);
+      const ended = loopState(s, running.agentId, loop.loopId);
+      s.check("루프가 completed로 끝남", ended?.status === "completed", `${ended?.status} ${ended?.phase}`);
+      await s.expectTreeRow("driver-tree", ["completed"]);
+    }
+  },
+  "worker-crash": {
+    summary: "작업자 프로세스가 강제로 죽으면 실행은 실패로 정리되고 지휘자가 그 실패를 보고하며, 작업 트리에 상태 미확인이 남지 않는다",
+    async run(s) {
+      const file = s.file("crash");
+      const work = s.start(`${s.tag}: 작업자에게 맡겨 주세요. 작업자는 셸에서 \`python3 -c "import time; time.sleep(150)"\`을 포그라운드로 실행해 끝날 때까지 기다린 뒤, sandbox의 ${file} 파일을 새로 만들고 \`${s.line("crash")}\` 한 줄만 작성합니다. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
+      const running = await s.until(work, result => result.delegation?.runs?.find(run => run.status === "running"), "the Worker to start");
+      await s.waitFor(() => { try { return readFileSync(join(s.runDir(running.agentId, running.runId), "events.jsonl"), "utf8").includes("time.sleep(150)"); } catch { return false; } },
+        "the Worker's wait to start", 300);
+      const killed = killRun(s.runState(running.agentId, running.runId));
+      s.check("작업자 실행을 강제 종료함", Boolean(killed), killed ?? "격리 정보 없음");
+      const ended = await s.waitFor(() => { const state = s.runState(running.agentId, running.runId); return TERMINAL.has(state?.status) && state; }, "the dead Worker to be settled", 600);
+      s.check("죽은 작업자 실행이 실패로 정리됨", ["failed", "cancelled"].includes(ended.status), `${ended.status} ${ended.error?.code ?? ""}`);
+      const outcome = await work.done;
+      s.verifyMessage(outcome, "settled");
+      s.reported(outcome.result);
+      s.expectAbsent(file);
+      const loop = s.loopOf(running.agentId, running.runId);
+      s.check("루프가 진행 중으로 남지 않음", loop && loop.status !== "active", `${loop?.status} ${loop?.controlPlaneError?.code ?? ""}`);
+      await s.expectTreeRow("crash-tree", ["failed", "completed"]);
     }
   },
   "restart-during-work": {

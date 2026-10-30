@@ -15,7 +15,8 @@ export function testArguments(argv, environment = process.env) {
   const selected = separator < 0 ? [] : argv.slice(separator + 1);
   const forwarded = [];
   let all = false;
-  let jobs = environment.TEST_WORKERS ?? Math.min(4, availableParallelism());
+  // Measured 2026-10-27 on 20 CPUs: the full suite takes 18 s with 4 workers and 13 s with 8; more adds little.
+  let jobs = environment.TEST_WORKERS ?? Math.min(8, availableParallelism());
   for (let index = 0; index < options.length; index++) {
     const option = options[index];
     if (option === '--all') all = true;
@@ -38,7 +39,7 @@ export function testArguments(argv, environment = process.env) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (process.argv.includes('--help')) {
-    console.log('npm test -- [--jobs N | --serial] [Node test options] -- test files\nnpm test -- --all [--jobs N | --serial]\nTEST_WORKERS sets the worker count (default: up to 4 CPUs).\nAF_CHECK_LOG selects a new diagnostic JSONL file (default: system temp).\nCode checks are auxiliary; functional E2E and visual review remain unverified.');
+    console.log('npm test -- [--jobs N | --serial] [Node test options] -- test files\nnpm test -- --all [--jobs N | --serial]\nTEST_WORKERS sets the worker count (default: up to 8 CPUs).\nAF_CHECK_LOG selects a new diagnostic JSONL file (default: system temp).\nCode checks are auxiliary; functional E2E and visual review remain unverified.');
   } else {
     try {
       const args = testArguments(process.argv.slice(2));

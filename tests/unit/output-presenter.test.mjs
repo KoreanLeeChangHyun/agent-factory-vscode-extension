@@ -51,13 +51,16 @@ test('runtime activity follows only its own unfinished run and keeps assistant c
 test('output snapshots keep the captured session mode through streaming, completion and replay', () => {
   const snapshots = [];
   const output = new ChatOutputPresenter(value => snapshots.push(value));
-  output.start('main', 'direct', 'Tool test', ['m-direct'], { taskMode: 'direct' });
+  output.start('main', 'direct', 'Tool test', ['m-direct'], { taskMode: 'direct', model: 'gpt-6-astra', reasoningEffort: 'high' });
   output.delta('direct', 'answer', 'Result');
   output.finish('direct', 'completed', 'Result');
   output.replay();
   assert.ok(snapshots.every(item => item.runs[0].taskMode === 'direct'));
+  assert.ok(snapshots.every(item => item.runs[0].model === 'gpt-6-astra' && item.runs[0].reasoningEffort === 'high'));
   output.start('main', 'conductor', 'Delegated work', ['m-conductor'], { taskMode: 'orchestrate' });
   assert.equal(snapshots.at(-1).runs[0].taskMode, 'orchestrate');
+  assert.equal(snapshots.at(-1).runs[0].model, undefined);
+  assert.equal(snapshots.at(-1).runs[0].reasoningEffort, undefined, 'Missing settings never inherit the previous execution model or effort');
 });
 
 test('the editor reads a related earlier answer only once it has finished, cites only its own output and drops stale edits', async () => {

@@ -5,11 +5,13 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 
 const { parseRolePoolMessage } = await importTypeScript("src/protocol/role-pools.ts");
 test("area role controls validate their private channel and strip supplied model overrides", () => {
-  const area = { domainId: "domain-one", subdomainId: "sub-one" };
+  const area = { domainId: "domain-one" };
   const value = parseRolePoolMessage({ type: "role.pool.control", action: "hire-role", chatId: "chat-one", area, profile: "verification", settings: { model: "untrusted" } });
   assert.deepEqual(value, { type: "role.pool.control", action: "hire-role", chatId: "chat-one", area, profile: "verification" });
   assert.equal(parseRolePoolMessage({ ...value, profile: "main" }), undefined);
-  assert.equal(parseRolePoolMessage({ ...value, area: { domainId: "domain-one" } }), undefined);
+  assert.equal(parseRolePoolMessage({ ...value, area: { domainId: "" } }), undefined);
+  assert.deepEqual(parseRolePoolMessage({ ...value, area: { domainId: "domain-one", subdomainId: "sub-one" } }).area, area);
+  assert.equal(parseRolePoolMessage({ type: "role.pool.control", action: "create-child", chatId: "chat-one", areaId: "domain-one", name: "Child", expectedRevision: 1 }), undefined);
   assert.equal(parseRolePoolMessage({ ...value, action: "accept-area-task", text: "task" }), undefined);
   const task = parseRolePoolMessage({ ...value, profile: "workLight", action: "accept-area-task", text: "bounded", route: "work-verification" });
   assert.equal(task.profile, "workLight");
@@ -395,8 +397,8 @@ test("domain headings count operating lines, prioritize attention and show only 
     domain: { domainId: "ui", name: "확장 UI" }, availability, currentTasks: [], ...extra });
   const workers = [worker("run-one", "busy"), worker("run-two", "busy"), worker("decision", "waiting-human"), worker("failure", "failed"),
     worker("queued", "queued"), worker("idle", "idle"), worker("done", "idle", { latestRun: { status: "completed" } }),
-    worker("removed", "failed", { removed: true }), worker("outside", "failed")];
-  const domains = { domains: [{ id: "ui", name: "확장 UI", maxSessions: 9, operatingAgentIds: workers.slice(0, 8).map(w => w.agentId) }, { id: "empty", name: "빈 도메인" }] };
+    worker("removed", "failed", { removed: true })];
+  const domains = { domains: [{ id: "ui", name: "확장 UI" }, { id: "empty", name: "빈 도메인" }] };
   const entries = [{ id: "wf", tasks: [{ id: "old", domain: "ui", title: "이전 작업", runs: [
     { agentId: "run-one", runId: "old-failure", status: "failed", updatedAt: "2026-10-12T10:00:00Z" },
     { agentId: "archived", runId: "archived", status: "completed", updatedAt: "invalid", finishedAt: "2026-10-16T11:20:00Z", acceptedAt: "2026-10-13T08:00:00Z" }

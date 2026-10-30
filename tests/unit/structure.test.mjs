@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
-import { createRequire } from "node:module";
 import { runUiInNewContext } from "../support/ui-localization.mjs";
 import { readChatSource, readChatStylesSync } from "../support/chat-source.mjs";
-const ui = createRequire(import.meta.url)("../../static/js/localization.js");
 const nls = JSON.parse(await readFile(new URL("../../package.nls.json", import.meta.url), "utf8"));
 const nlsKo = JSON.parse(await readFile(new URL("../../package.nls.ko.json", import.meta.url), "utf8"));
 
@@ -148,7 +146,6 @@ test("composer keeps Fast inside agent settings and requests through prompt shor
   assert.match(chatScript, /type: "execution\.select", mode: select.value/);
   assert.match(template, /id="fast-mode-button"/);
   assert.match(template, /id="agent-scope-parts"[\s\S]*id="agent-fast-setting"[\s\S]*id="fast-mode-button"/);
-  assert.match(chatScript, /appendFastSetting\(menu\)/);
   assert.doesNotMatch(template, /id="goal-mode-button"/);
 });
 
@@ -189,7 +186,8 @@ test("long pasted text becomes a real text-file attachment", function () {
   assert.match(chatAttachments, /"pasted-text"/);
   assert.match(chatAttachments, /vscode\.workspace\.fs\.writeFile\(uri, contents\)/);
   assert.match(chatAttachments, /name: "Pasted text\.txt"/);
-  assert.match(chatScript, /function hasComposerContent\(\)[\s\S]*?return prompt\.value\.trim\(\)\.length > 0 \|\| state\.attachments\.length > 0;/);
+  // Attachments alone still count as content; secure key references now count too.
+  assert.match(chatScript, /function hasComposerContent\(\)[\s\S]*?return prompt\.value\.trim\(\)\.length > 0 \|\| state\.attachments\.length > 0 \|\|/);
   assert.match(template, /id="input-feedback"[^>]*role="alert"/);
 });
 
@@ -204,7 +202,6 @@ test("status bar keeps the Work and Verification count selectable but off by def
   for (const duplicate of ["model", "reasoning", "fast", "goal"]) {
     assert.ok(!defaults.includes(duplicate));
   }
-  assert.match(template, /id="status-settings-button"/);
   assert.match(chatScript, /case "context\.usage"/);
   assert.match(template, /id="status-catalog"/);
   assert.match(chatScript, /meter\.setAttribute\("role", "progressbar"\)/);
@@ -215,7 +212,8 @@ test("status bar keeps the Work and Verification count selectable but off by def
   assert.match(runEvents, /model_context_window/);
   assert.match(runEvents, /readRateLimitWindow\(payload\.rate_limits, 7 \* 24 \* 60\)/);
   assert.match(runEvents, /readRateLimitWindow\(payload\.rate_limits, 5 \* 60\)/);
-  assert.match(chatScript, /agents: main \? state\.workUnitsKnown \? t\("status\.agents", state\.workUnits\.workActive, state\.workUnits\.verificationActive\)/);
+  // The count leads; pending decisions and failures follow it when present.
+  assert.match(chatScript, /agents: main \? state\.workUnitsKnown \? \[t\("status\.agents", state\.workUnits\.workActive, state\.workUnits\.verificationActive\)/);
   assert.match(template, /id="agents-menu"[^>]*aria-label="Called work and verification agents"/);
   assert.match(chatScript, /type: "agents\.request"/);
   assert.match(chatScript, /type: "agent\.open", agentId: agent\.agentId/);
@@ -287,7 +285,6 @@ test("running state appears above the composer in the accessible progress dock",
   assert.doesNotMatch(chatStyles, /\.run-status::after/);
   assert.doesNotMatch(chatStyles, /\.message-running/);
   assert.match(chatScript, /runPanelExpanded: saved\?\.runPanelExpanded === true/);
-  assert.match(chatScript, /function renderWorkLoopPanel\(\)\s*\{[\s\S]*?return;/);
 });
 
 test("runtime status stays in the loader while concrete activity updates the timeline", function () {
@@ -448,19 +445,6 @@ test("assistant responses render safe local Markdown", function () {
 test("reasoning options match the installed runtime capability", function () {
   assert.match(chatScript, /reasoning: \["", "none", "low", "medium", "high", "xhigh", "max"\]/);
   assert.doesNotMatch(chatScript, /reasoning: \[[^\]]*"minimal"/);
-});
-
-
-test("status settings uses an accessible SVG-only button", function () {
-  const button = template.match(/<button\b[^>]*id="status-settings-button"[^>]*>([\s\S]*?)<\/button>/);
-  assert.ok(button);
-  assert.match(button[0], /aria-label="Settings"/);
-  assert.match(button[0], /data-i18n-aria-label="ui.settings"/);
-  assert.equal(ui.format("ui.settings", "ko"), "설정");
-  assert.match(button[0], /title="Settings"/);
-  assert.match(button[0], /aria-controls="status-settings"/);
-  assert.match(button[1], /<svg[^>]*aria-hidden="true"[^>]*focusable="false"/);
-  assert.equal(button[1].replace(/<[^>]*>/g, '').trim(), '');
 });
 
 

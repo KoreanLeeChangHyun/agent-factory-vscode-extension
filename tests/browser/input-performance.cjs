@@ -48,15 +48,28 @@ async function checkInputPerformance(page) {
   });
   await page.waitForFunction(() => !document.querySelector('#orchestrate-mode-button').hidden);
 
-  // IME confirmation must not submit; normal Enter must submit the latest draft.
-  await page.locator('#prompt').fill('한글 조합');
+  // Plain Enter commits the native composition and sends its final input once.
+  await page.locator('#prompt').fill('한글 조하');
   const count = () => page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').length);
   const before = await count();
-  await page.locator('#prompt').dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true });
-  assert.equal(await count(), before);
-  await page.locator('#prompt').press('Enter');
-  assert.equal(await count(), before + 1);
+  await page.locator('#prompt').evaluate(input => {
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+    input.value = '한글 조합';
+    input.dispatchEvent(new CompositionEvent('compositionend', { data: '합', bubbles: true }));
+    input.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', data: '합', bubbles: true }));
+    // Native IMEs can finish with another Enter in the same task.
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+  });
+  await page.waitForFunction(before => window.sentMessages.filter(m => m.type === 'chat.send').length === before + 1, before);
   assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1).text), '한글 조합');
+  await page.locator('#prompt').press('Enter');
+  assert.equal(await count(), before + 1, 'Trailing Enter on the cleared draft must not send twice');
+  await page.locator('#prompt').fill('다음 입력');
+  await page.locator('#prompt').press('Enter');
+  assert.equal(await count(), before + 2, 'The next draft can still be sent with Enter');
+  assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1).text), '다음 입력');
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => window.saved.draft), '');
   await page.locator('#prompt').fill('탭 숨김 초안');

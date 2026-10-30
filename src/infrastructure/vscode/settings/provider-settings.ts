@@ -12,15 +12,27 @@ import {
 } from "../../agent-factory/providers/provider-detection";
 import { initializeAgentDefaults, refreshMaestroSet } from "./agent-settings-store";
 import { readProviderModels } from "../../agent-factory/providers/model-catalog";
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { FACTORY_SOFTWARE_IDS, type FactorySoftwareId, type FactorySoftwarePaths } from "../../../common/types/provider";
 import { probeVersionOutput } from "../../agent-factory/providers/provider-setup";
+import { existingManagedSoftware } from "../../agent-factory/providers/managed-tools";
 
 const SECTION = "agentFactory.mainChat";
 
 export function configuredFactoryPaths(): FactorySoftwarePaths {
   const settings = vscode.workspace.getConfiguration(SECTION);
   return Object.fromEntries(FACTORY_SOFTWARE_IDS.map(id => [id, settings.get<string>(`${id}Path`)?.trim() || ""]));
+}
+
+/**
+ * The software the runtime actually uses: a path chosen by hand first, then Agent Factory's recommended managed
+ * copy. A missing managed copy leaves the entry empty, so the system command is used until it is installed.
+ */
+export function effectiveFactoryPaths(): FactorySoftwarePaths {
+  const configured = configuredFactoryPaths();
+  const managed = existingManagedSoftware();
+  return Object.fromEntries(FACTORY_SOFTWARE_IDS.map(id => [id, configured[id] || managed[id as keyof typeof managed] || ""]));
 }
 
 export function affectsFactoryPaths(event: vscode.ConfigurationChangeEvent): boolean {
@@ -30,13 +42,27 @@ export function affectsFactoryPaths(event: vscode.ConfigurationChangeEvent): boo
 /** Validate before replacing a working setting. Empty input restores automatic detection. */
 export async function saveFactoryPath(id: FactorySoftwareId, value: string): Promise<void> {
   const path = value.trim();
-  const expected: Record<FactorySoftwareId, RegExp> = { python: /^Python \d+\.\d+/i, git: /^git version \d+\.\d+/i, node: /^v\d+\.\d+/, npm: /^\d+\.\d+/ };
-  // Runtime scripts invoke Git/Node/npm by their standard command name from the selected directory.
-  const standardName = id === "python" || [id, `${id}.exe`, `${id}.cmd`, `${id}.bat`].includes(basename(path).toLowerCase());
-  if (path && (!isAbsolute(path) || !standardName || !expected[id].test((await probeVersionOutput(path, ["--version"]) ?? "").trim()))) {
-    throw new Error(localize("ui.providers.dependency.invalid", id));
-  }
+  if (path && (!isAbsolute(path) || !(await validFactoryPath(id, path)))) throw new Error(localize("ui.providers.dependency.invalid", id));
   await vscode.workspace.getConfiguration(SECTION).update(`${id}Path`, path || undefined, vscode.ConfigurationTarget.Global);
+}
+
+/** Whether a chosen path really is the software it is saved for. */
+async function validFactoryPath(id: FactorySoftwareId, path: string): Promise<boolean> {
+  // Playwright is the installed package folder the runtime loads with require().
+  if (id === "playwright") {
+    try {
+      const manifest = JSON.parse(await readFile(join(path, "package.json"), "utf8"));
+      return manifest.name === "playwright" && typeof manifest.version === "string";
+    } catch {
+      return false;
+    }
+  }
+  const expected: Record<Exclude<FactorySoftwareId, "playwright">, RegExp> = {
+    python: /^Python \d+\.\d+/i, git: /^git version \d+\.\d+/i, node: /^v\d+\.\d+/, npm: /^\d+\.\d+/, chromium: /(Chromium|Chrome)\D*\d+\.\d+/i
+  };
+  // Runtime scripts invoke Git/Node/npm by their standard command name from the selected directory.
+  const standardName = id === "python" || id === "chromium" || [id, `${id}.exe`, `${id}.cmd`, `${id}.bat`].includes(basename(path).toLowerCase());
+  return standardName && expected[id].test((await probeVersionOutput(path, ["--version"]) ?? "").trim());
 }
 
 export interface ProviderSnapshot {

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 // Prompt shortcuts in the real chat page: "/" lists saved prompts and the built-in request phrases that replaced the
 // submission menu, the Human adds/edits/deletes personal prompts, and choosing one inserts its full text into the
 // composer without sending or changing settings; unmatched "/words" still send as typed.
-const BUILT_INS = ['planning', 'interview', 'migration', 'lessons', 'contract', 'work', 'workVerification', 'pipeline', 'goal'];
+const BUILT_INS = ['planning', 'interview', 'migration', 'lessons', 'contract', 'work', 'workVerification', 'pipeline', 'goal', 'testing'];
 
 async function checkPromptShortcuts(page) {
   // Korean UI first; English is checked by switching the language control.

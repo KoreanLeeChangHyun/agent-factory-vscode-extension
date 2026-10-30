@@ -142,6 +142,7 @@ test('expensive streaming previews coalesce new fragments and a full render can 
   let clock = 0, pendingTimer, frame;
   const item = { id: 'stream', text: 'one' }, painted = [];
   const context = { pendingPreviews: new Set(), previewFrame: undefined, previewTimer: undefined, previewRenderAfter: 0,
+    hasTranscriptSelection: () => false, selectionRenderPending: false,
     performance: { now: () => clock }, document: { hidden: false }, requestAnimationFrame(callback) { frame = callback; return 1; },
     setTimeout(callback) { pendingTimer = callback; return 1; }, state: { timeline: [item], autoScroll: false }, followLatest: false,
     messageElements: new Map([['stream', { querySelector: () => ({}) }]]), messageRenderKeys: new Map(),

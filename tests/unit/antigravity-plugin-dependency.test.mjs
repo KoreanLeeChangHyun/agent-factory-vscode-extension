@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { ensureAgentFactoryAntigravityPlugin, isAntigravityAvailable } =
+const { ensureAgentFactoryAntigravityPlugin } =
   await importTypeScript("src/infrastructure/agent-factory/plugin/antigravity-plugin-dependency.ts");
 const REPOSITORY = "https://github.com/KoreanLeeChangHyun/agent-factory-antigravity-plugin";
 
@@ -62,9 +62,3 @@ test("install failures surface the CLI error", () => withHome(async home => {
   const runner = async () => { throw Object.assign(new Error("exit 1"), { stderr: "network down" }); };
   await assert.rejects(ensureAgentFactoryAntigravityPlugin("1.0.19", runner, { home }), /network down/);
 }));
-
-test("agy is optional: a missing or unrecognized CLI is simply unavailable", async () => {
-  assert.equal(await isAntigravityAvailable("agy", async () => ({ stdout: "1.2.13\n" })), true);
-  assert.equal(await isAntigravityAvailable("agy", async () => { throw new Error("ENOENT"); }), false);
-  assert.equal(await isAntigravityAvailable("agy", async () => ({ stdout: "unexpected" })), false);
-});

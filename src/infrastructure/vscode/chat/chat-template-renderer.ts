@@ -8,10 +8,14 @@ export class ChatTemplateRenderer {
     return [vscode.Uri.joinPath(this.extensionUri, "static")];
   }
 
-  public async render(webview: vscode.Webview, templateName: "chat.html" | "control-center.html" = "chat.html", options: { readonly controlView?: string } = {}): Promise<string> {
-    const templateUri = vscode.Uri.joinPath(this.extensionUri, "templates", templateName);
-    const template = Buffer.from(await vscode.workspace.fs.readFile(templateUri)).toString("utf8");
-    const nonce = randomBytes(24).toString("base64url");
+  public async render(webview: vscode.Webview, templateName: "chat.html" | "control-center.html" = "chat.html", options: { readonly controlView?: string; readonly nonce?: string;
+    readonly embedded?: { readonly chatId: string; readonly state: unknown; readonly writable: boolean } } = {}): Promise<string> {
+    const settingsHome = templateName === "control-center.html" && options.controlView === "home";
+    const templateUri = vscode.Uri.joinPath(this.extensionUri, "templates", settingsHome ? "chat.html" : templateName);
+    let template = Buffer.from(await vscode.workspace.fs.readFile(templateUri)).toString("utf8");
+    const home = templateName === "control-center.html" ? Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(this.extensionUri, "templates", "control-home.html"))).toString("utf8") : "";
+    template = template.replaceAll("{{homeContent}}", home);
+    const nonce = options.nonce ?? randomBytes(24).toString("base64url");
     const styleUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, "static", "css", "chat.css")
     );
@@ -30,6 +34,7 @@ export class ChatTemplateRenderer {
     const roleArtUri = (name: string) => webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "static", "images", name)).toString();
 
     const replacements: Readonly<Record<string, string>> = {
+      "{{settingsHome}}": settingsHome ? "true" : "false",
       "{{controlView}}": options.controlView ?? "",
     "{{localizationScriptUri}}": webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "static", "js", "localization.js")).toString(),
       "{{hostLanguage}}": vscode.env.language,
@@ -48,10 +53,19 @@ export class ChatTemplateRenderer {
       "{{performerArtUri}}": roleArtUri("role-soloist.svg")
     };
 
-    return Object.entries(replacements).reduce(
+    let html = Object.entries(replacements).reduce(
       (html, [placeholder, value]) => html.replaceAll(placeholder, escapeAttribute(value)),
       template
     );
+    if (options.embedded) {
+      // Session state is source data: never substitute template tokens inside drafts or transcripts.
+      const bootstrap = JSON.stringify(options.embedded).replaceAll("<", "\\u003c");
+      const scripts = escapeAttribute(replacements["{{chatModuleBaseUri}}"]!);
+      const styles = escapeAttribute(replacements["{{chatStyleBaseUri}}"]!);
+      html = html.replace("</head>", `<link rel="stylesheet" href="${styles}/work-chat.css" /></head>`)
+        .replace("<head>", `<head><script id="work-chat-bootstrap" type="application/json" nonce="${escapeAttribute(nonce)}">${bootstrap}</script><script nonce="${escapeAttribute(nonce)}" src="${scripts}/work-chat-api.js"></script>`);
+    }
+    return html;
   }
 }
 

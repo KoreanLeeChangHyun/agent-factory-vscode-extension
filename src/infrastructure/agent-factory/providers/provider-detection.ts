@@ -36,7 +36,6 @@ export interface ProviderStatus {
 export type ProviderPaths = Partial<Readonly<Record<ProviderId, string>>>;
 
 let current: readonly ProviderStatus[] = PROVIDER_IDS.map(id => ({ id, detected: false }));
-const listeners = new Set<(statuses: readonly ProviderStatus[]) => void>();
 
 export function providerStatuses(): readonly ProviderStatus[] {
   return current;
@@ -44,11 +43,6 @@ export function providerStatuses(): readonly ProviderStatus[] {
 
 export function isProviderDetected(id: ProviderId): boolean {
   return current.some(status => status.id === id && status.detected);
-}
-
-export function onProvidersChanged(listener: (statuses: readonly ProviderStatus[]) => void): { dispose(): void } {
-  listeners.add(listener);
-  return { dispose: () => listeners.delete(listener) };
 }
 
 /**
@@ -78,6 +72,5 @@ export async function detectProviders(
       ...(configuredPath ? { configuredPath, configuredInvalid: selection?.source !== "configured" } : {})
     };
   });
-  for (const listener of listeners) listener(current);
   return current;
 }

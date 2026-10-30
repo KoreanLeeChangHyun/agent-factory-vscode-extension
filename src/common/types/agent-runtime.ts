@@ -12,6 +12,8 @@ export interface AccountLimits {
 }
 
 export interface ExecutionCapabilities {
+  readonly documentContext?: boolean;
+  readonly intentUnderstanding?: boolean;
   readonly model: boolean;
   readonly reasoning: boolean;
   readonly fast: boolean;
@@ -62,6 +64,8 @@ export type ExecutionMode = "cli-default" | "workspace-write" | "danger-full-acc
 export const DISPATCH_ID = /^dispatch-[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\s\S])/;
 
 export interface ExecutionOptions {
+  readonly documentContext?: import("./document-context").DocumentContext;
+  readonly intentAnswer?: import("./business-mode").IntentAnswerBinding;
   readonly messageId?: string;
   readonly receivedAt?: string;
   /** Host-owned idempotency identity for a durable engine-result delivery. */

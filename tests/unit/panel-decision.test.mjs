@@ -26,6 +26,7 @@ const saveDialogs = [];
 const fileCopies = [];
 const textEditor = { revealRange() {} };
 const vscode = {
+  EventEmitter: class { event = () => ({ dispose() {} }); fire() {} dispose() {} },
   ViewColumn: { Active: -1 },
   env: {
     clipboard: { async writeText(text) { clipboardWrites.push(text); } },
@@ -54,11 +55,20 @@ runInNewContext(output.outputFiles[0].text, {
   require: name => name === "vscode" ? vscode : require(name)
 });
 
+// Registered panels use workspace storage to apply screen masks before posting.
+function panelContext(overrides = {}) {
+  const values = new Map();
+  return { workspaceState: {
+    get(key, fallback) { return values.has(key) ? values.get(key) : fallback; },
+    async update(key, value) { values.set(key, structuredClone(value)); }
+  }, ...overrides };
+}
+
 test("shortcut save and delete failures identify the pending edit and permit a corrected retry", async () => {
   const values = new Map(), posted = [];
-  const manager = new module.exports.ChatPanelManager({ globalState: {
+  const manager = new module.exports.ChatPanelManager(panelContext({ globalState: {
     get(key) { return values.get(key); }, async update(key, value) { values.set(key, value); }
-  } }, {}, () => [], async () => ({ available: false }));
+  } }), {}, () => [], async () => ({ available: false }));
   const managed = { state: { role: "main" }, panel: { webview: { async postMessage(message) { posted.push(message); return true; } } } };
   manager.panels.set("shortcuts", managed);
   const first = { id: "first", name: "summary", description: "Meeting notes", body: "Summarize the meeting", revision: 0 };
@@ -692,10 +702,10 @@ test("status customization serializes rapid edits, broadcasts saved empty select
   let fail = false;
   const writes = [], posted = [[], []];
   const original = vscode.workspace.getConfiguration;
-  const manager = new module.exports.ChatPanelManager({}, {}, () => items, async () => { throw new Error('not needed'); });
+  const manager = new module.exports.ChatPanelManager(panelContext(), {}, () => items, async () => { throw new Error('not needed'); });
   const panels = posted.map(messages => ({ webview: { async postMessage(message) { messages.push(message); } } }));
-  manager.panels.set('one', { panel: panels[0] });
-  manager.panels.set('two', { panel: panels[1] });
+  manager.panels.set('one', { state: { panelId: 'one', role: 'main' }, panel: panels[0] });
+  manager.panels.set('two', { state: { panelId: 'two', role: 'main' }, panel: panels[1] });
   vscode.workspace.getConfiguration = () => ({ async update(key, value, scope) {
     if (fail) throw new Error('settings read-only');
     await Promise.resolve();
@@ -1031,6 +1041,7 @@ function reportFixture() {
   const flow = { loopId: "loop-report-recovery", status: "completed", latestWorkRunId: "work-original" };
   const connect = async () => ({ available: true, client: {
     async dispatchAcceptance() { return null; },
+    async status() { return { status: "completed" }; },
     async result() { return { status: "completed", text: "Reported exact result" }; }
   } });
   const manager = new module.exports.ChatPanelManager(context, {}, () => [], connect);
@@ -1347,6 +1358,7 @@ test("lost report ACK is recovered by observing acceptance without replaying Mai
   const lookups = [], results = [];
   const restored = new module.exports.ChatPanelManager(f.context, {}, () => [], async () => ({ available: true, client: {
     async dispatchAcceptance(agentId, id) { lookups.push([agentId, id]); return { agentId, runId: "accepted-report" }; },
+    async status() { return { status: "completed" }; },
     async result(agentId, runId) { results.push([agentId, runId]); return { status: "completed", text: "already delivered" }; }
   } }));
   await restored.reportWorkflowResults(f.managed, [f.flow]);
@@ -1365,6 +1377,7 @@ test("successful conversation reset suppresses old workflows and children while 
   f.managed.controller.resetConversation = async () => ({ conversationId: "conversation-new" });
   f.manager.connectRuntime = async () => ({ available: true, client: {
     async listChildSessions() { return []; }, async capabilities() { return {}; },
+    async status() { return { status: "completed" }; },
     async result() { return { status: "completed", text: "delivered" }; }
   } });
   f.managed.state.conversationId = "conversation-old";
@@ -1546,12 +1559,12 @@ test("engine terminal notification reports the bound outcome once without re-exe
 });
 
 test('global bot setting disposes every companion and prevents inference while preserving chat controllers', async () => {
-  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error('not used'); });
+  const manager = new module.exports.ChatPanelManager(panelContext(), {}, () => [], async () => { throw new Error('not used'); });
   let disposed = 0, inferred = 0;
   const messages = [];
   const controller = { running: true };
   for (const id of ['main', 'work', 'verification']) {
-    manager.panels.set(id, { controller, panel: { webview: { async postMessage(m) { messages.push(m); return true; } } },
+    manager.panels.set(id, { state: { panelId: id, role: id }, controller, panel: { webview: { async postMessage(m) { messages.push(m); return true; } } },
       lunaBot: { dispose() { disposed++; }, react() { inferred++; } } });
   }
   configuredMode = false;
@@ -1617,7 +1630,7 @@ test('bot prompt saves globally and is read fresh for subsequent talks; failed s
     async update(key, value, target) { if (value === 'reject') throw Error('save'); writes.push({ key, value, target }); config[key] = value; }
   });
   try {
-    const manager = new module.exports.ChatPanelManager({ globalState: { get: (_key, fallback) => fallback, async update() {} } }, {}, () => [], async () => { throw Error('not used'); });
+    const manager = new module.exports.ChatPanelManager(panelContext({ globalState: { get: (_key, fallback) => fallback, async update() {} } }), {}, () => [], async () => { throw Error('not used'); });
     const managed = { state: {}, panel: { webview: { async postMessage(message) { posts.push(message); return true; } } },
       lunaBot: { async talk(text, prompt) { calls.push({ text, prompt }); return 'ok'; } } };
     manager.panels.set('bot-prompt-test', managed);
@@ -1755,7 +1768,7 @@ test('invalid recovery queries signal queue uncertainty without appending chat e
 test("task role opens and focuses only its existing child chat without starting a session", async () => {
   const posted = [], created = [], attached = [], reveals = [], originalCreate = vscode.window.createWebviewPanel;
   const child = { agentId: "exact-worker", runId: "exact-run", role: "work", status: "running", model: "captured-worker", workProfile: "workLight" };
-  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({
+  const manager = new module.exports.ChatPanelManager(panelContext(), {}, () => [], async () => ({
     available: true, client: { async listChildSessions(id) { assert.equal(id, "main-owner"); return [child]; } }
   }));
   manager.newChatPreferences = () => ({ model: "different-main-setting" });
@@ -1791,7 +1804,7 @@ test('role clicks retarget the same tab to an exact old run without changing sen
   const client = { async childRun(main, agent, run) {
     assert.equal(main, 'main-owner'); return runs.find(value => value.agentId === agent && value.runId === run);
   }, async submit() { assert.fail('Opening must not submit'); }, async send() { assert.fail('Opening must not send'); } };
-  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: true, client }));
+  const manager = new module.exports.ChatPanelManager(panelContext(), {}, () => [], async () => ({ available: true, client }));
   manager.newChatPreferences = () => ({ model: 'next-send-setting' }); manager.webviewOptions = () => ({});
   manager.attach = async (panel, state) => { attached.push(state); manager.panels.set(state.panelId, { panel, state }); };
   vscode.window.createWebviewPanel = () => { created.push(1); return { webview: { async postMessage(value) { posted.push(value); } }, reveal() { reveals.push(1); } }; };
@@ -1815,7 +1828,7 @@ test('restoring an existing child tab rereads its historical run and rejects sta
   const posted = [], revealed = [], disposed = [];
   const capturedRun = { parentAgentId: 'main-owner', agentId: 'worker-one', runId: 'run-old', model: 'stale-cache' };
   let missing = false;
-  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: true, client: {
+  const manager = new module.exports.ChatPanelManager(panelContext(), {}, () => [], async () => ({ available: true, client: {
     async childRun(parent, agentId, runId) {
       assert.deepEqual([parent, agentId, runId], ['main-owner', 'worker-one', 'run-old']);
       return missing ? undefined : { agentId, runId, role: 'work', model: 'captured-old', workProfile: 'workLight' };
@@ -2054,6 +2067,173 @@ function recoveryFixture({ accepted = {}, unavailable = false } = {}) {
     attachments: [{ id: `file-${id}`, kind: "file", name: `${id}.md`, uri: `file:///${id}.md` }],
     execution: { fast: false, goal: false, taskMode: "orchestrate", businessMode: "maestro", model: "gpt-6-astra", reasoningEffort: "high", agentPermissions: { main: "workspace-write" }, ...extra } }) };
 }
+
+async function pendingActionFixture(options) {
+  const f = recoveryFixture(options);
+  const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
+  const store = new MessageFlowStore();
+  const replies = [], root = f.managed.state.projectRoot, chatId = f.managed.state.panelId;
+  const center = { webview: { async postMessage(message) { replies.push(structuredClone(message)); return true; } } };
+  f.manager.panels.set(chatId, f.managed);
+  f.manager.controlCenterWindows = () => ({
+    pendingQuery: (project, chat, id) => project === root && Boolean(store.pending(chat, id)),
+    dismissPendingQuery: async (project, chat, id) => project === root && store.dismissPending(chat, id)
+  });
+  async function failed(id, extra = {}) {
+    await f.outbox.enqueue(f.snapshot(id), 'workspace-write', true, { agentId: f.managed.state.agentId });
+    await f.outbox.fail(id, { kind: 'dispatch', message: 'routing failed', at: new Date().toISOString() });
+    store.record(chatId, 'Original chat', { route: { messageId: id, producer: 'host', revision: 1, status: 'failed', request: id, ...extra } });
+  }
+  const act = (id, action, project = root) => f.manager.workChatMessage(project, center, { type: 'work.pending.action', chatId, messageId: id, action });
+  return { ...f, store, replies, root, chatId, center, failed, act };
+}
+
+test('work screen resends exactly one failed query with its original input and captured settings', async () => {
+  const f = await pendingActionFixture();
+  await f.failed('selected'); await f.failed('sibling');
+  f.managed.executionMode = 'bypass';
+  await f.act('selected', 'retry');
+  assert.equal(f.sent.length, 1);
+  assert.deepEqual(f.sent[0], { id: 'selected', text: f.snapshot('selected').text, attachments: f.snapshot('selected').attachments,
+    execution: f.snapshot('selected').execution, executionMode: 'workspace-write', executionModeExplicit: true });
+  assert.equal(f.outbox.get('sibling').phase, 'failed');
+  assert.ok(f.replies.some(item => item.type === 'work.pending.result' && !item.error));
+  await f.act('selected', 'retry');
+  assert.equal(f.sent.length, 1, 'An already queued retry cannot create another send');
+  assert.ok(f.replies.filter(item => item.type === 'work.pending.result').at(-1).error);
+});
+
+test('work screen deletion withdraws only the selected unsent message and persists its removal', async () => {
+  const f = await pendingActionFixture();
+  await f.failed('selected'); await f.failed('sibling');
+  await f.act('selected', 'remove');
+  assert.equal(f.outbox.get('selected').phase, 'removed');
+  assert.equal(f.outbox.get('sibling').phase, 'failed');
+  assert.equal(f.sent.length, 0);
+  assert.ok(f.posted.some(item => item.type === 'chat.removed' && item.id === 'selected' && item.removed));
+  assert.equal(f.store.snapshot()[0].dismissed.selected, true);
+  assert.ok(f.replies.some(item => item.type === 'work.pending.result' && !item.error));
+});
+
+test('an explicit work retry restores a retained removed query without automatically resending it', async () => {
+  const f = await pendingActionFixture();
+  await f.failed('removed'); await f.failed('sibling');
+  await f.outbox.remove('removed');
+  const original = f.outbox.get('removed');
+  await f.manager.reconcileChatRequests(f.managed, ['removed']);
+  assert.equal(f.sent.length, 0, 'Reload/reconciliation must not undo a withdrawal');
+  await f.act('removed', 'retry');
+  assert.equal(f.sent.length, 1);
+  assert.deepEqual(f.sent[0], { id: 'removed', text: original.request.text, attachments: original.request.attachments,
+    execution: original.request.execution, executionMode: original.executionMode, executionModeExplicit: original.executionModeExplicit });
+  assert.deepEqual(f.queries, [{ ids: ['removed'], scope: undefined }], 'Check runtime acceptance before reviving a legacy withdrawal');
+  assert.equal(f.outbox.get('removed').receivedAt, original.receivedAt);
+  assert.equal(f.outbox.get('sibling').phase, 'failed');
+  assert.ok(f.replies.some(item => item.type === 'work.pending.result' && !item.error));
+  await f.act('removed', 'retry');
+  assert.equal(f.sent.length, 1, 'An already queued explicit retry cannot dispatch twice');
+});
+
+test('removed query retry preserves unknown or already accepted input without dispatching', async () => {
+  for (const options of [{ accepted: { removed: { agentId: 'main-other', runId: 'existing' } } }, { unavailable: true }]) {
+    const f = await pendingActionFixture(options);
+    await f.failed('removed'); await f.outbox.remove('removed');
+    await f.act('removed', 'retry');
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.outbox.get('removed').phase, 'removed');
+    assert.ok(f.replies.find(item => item.type === 'work.pending.result')?.error);
+  }
+});
+
+test('source deletion during retry acceptance lookup cannot revive the dismissed query', async () => {
+  const f = await pendingActionFixture();
+  await f.failed('removed'); await f.outbox.remove('removed');
+  let queried, release;
+  const querying = new Promise(resolve => { queried = resolve; });
+  f.runtime.messageAcceptances = () => { queried(); return new Promise(resolve => { release = resolve; }); };
+  const retry = f.act('removed', 'retry');
+  await querying;
+  await f.manager.handleMessage(f.managed, { type: 'queue.remove', id: 'removed' });
+  release({}); await retry;
+  assert.equal(f.sent.length, 0);
+  assert.equal(f.outbox.get('removed').phase, 'removed');
+  assert.equal(f.store.snapshot()[0].dismissed.removed, true);
+  assert.ok(f.replies.find(item => item.type === 'work.pending.result')?.error);
+});
+
+test('deleting a failed input in the source chat also dismisses its work-screen row', async () => {
+  const f = await pendingActionFixture();
+  await f.failed('selected'); await f.failed('sibling');
+  await f.manager.handleMessage(f.managed, { type: 'queue.remove', id: 'selected' });
+  assert.equal(f.outbox.get('selected').phase, 'removed');
+  assert.equal(f.store.snapshot()[0].dismissed?.selected, true);
+  assert.deepEqual(f.store.snapshot()[0].routes.map(item => item.messageId), ['sibling']);
+  assert.ok(f.posted.some(item => item.type === 'chat.removed' && item.id === 'selected' && item.removed));
+  f.store.record(f.chatId, 'Original chat', { route: { messageId: 'selected', producer: 'old-view', revision: 99, status: 'failed', request: 'selected' } });
+  assert.equal(f.store.snapshot()[0].routes.length, 1, 'A stale chat replay cannot resurrect the withdrawn row');
+});
+
+test('pending actions reject stale assignments, accepted sends, wrong projects and missing original input', async () => {
+  const f = await pendingActionFixture();
+  await f.failed('assigned', { agentId: 'main-other' });
+  await f.failed('accepted');
+  await f.outbox.started({ type: 'chat.started', id: 'accepted', text: '', attachments: [], submission: { runId: 'existing-run' } }, 'main-fixture');
+  await f.failed('cross-project');
+  for (const action of ['retry', 'remove']) {
+    await f.act('assigned', action); await f.act('accepted', action); await f.act('cross-project', action, '/other-project');
+  }
+  f.store.record(f.chatId, 'Original', { route: { messageId: 'missing', producer: 'host', revision: 1, status: 'failed', request: 'Only display text remains' } });
+  await f.act('missing', 'retry');
+  await f.act('missing', 'remove');
+  assert.equal(f.sent.length, 0);
+  assert.equal(f.replies.filter(item => item.type === 'work.pending.result' && item.error).length, 8);
+  assert.equal(f.outbox.get('accepted').phase, 'accepted');
+  assert.equal(f.store.snapshot()[0].routes.length, 4);
+});
+
+test('pending action errors preserve the item and return an error instead of optimistic success', async () => {
+  const f = await pendingActionFixture();
+  await f.failed('doomed'); await f.failed('cannot-remove');
+  await f.act('doomed', 'retry');
+  assert.equal(f.outbox.get('doomed').phase, 'failed');
+  f.outbox.remove = async () => { throw new Error('storage offline'); };
+  await f.act('cannot-remove', 'remove');
+  assert.equal(f.outbox.get('cannot-remove').phase, 'failed');
+  assert.equal(f.store.snapshot()[0].routes.length, 2);
+  assert.equal(f.replies.filter(item => item.type === 'work.pending.result' && item.error).length, 2);
+});
+
+test('legacy pending deletion checks runtime acceptance and leaves unknown or accepted input intact', async () => {
+  for (const options of [{ accepted: { legacy: { agentId: 'main-fixture', runId: 'existing' } } }, { unavailable: true }, {}]) {
+    const f = await pendingActionFixture(options);
+    await f.outbox.enqueue(f.snapshot('legacy'), 'workspace-write', true);
+    await f.outbox.fail('legacy');
+    f.store.record(f.chatId, 'Chat', { route: { messageId: 'legacy', producer: 'old', revision: 1, status: 'failed', request: 'legacy' } });
+    await f.act('legacy', 'remove');
+    const blocked = Boolean(options.accepted || options.unavailable);
+    assert.equal(f.outbox.get('legacy').phase, blocked ? 'failed' : 'removed');
+    assert.equal(f.store.snapshot()[0].routes.length, blocked ? 1 : 0);
+    assert.equal(f.sent.length, 0);
+  }
+});
+
+test('a closed source chat is restored with its saved identity for explicit pending recovery', async () => {
+  const f = await pendingActionFixture();
+  await f.failed('closed-source');
+  f.manager.panels.clear();
+  f.manager.sidebarAgents = async () => [{ state: f.managed.state }];
+  let restored;
+  f.manager.attach = async (panel, state) => {
+    restored = state;
+    f.manager.panels.set(state.panelId, { ...f.managed, panel });
+  };
+  await f.act('closed-source', 'retry');
+  assert.equal(f.replies.find(item => item.type === 'work.pending.result')?.error, undefined);
+  assert.equal(restored, f.managed.state);
+  assert.equal(f.sent.length, 1); assert.equal(f.sent[0].id, 'closed-source');
+  assert.equal(f.sent[0].executionMode, 'workspace-write');
+  assert.ok(f.replies.some(item => item.type === 'work.pending.result' && !item.error));
+});
 
 test("legacy Webview-only input that no Main session accepted returns to the queue in order with its own settings", async () => {
   const f = recoveryFixture({ accepted: { "legacy-a": { agentId: "main-other", runId: "run-other" } } });

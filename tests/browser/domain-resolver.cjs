@@ -708,16 +708,16 @@ async function checkDomainSessionHistory(page) {
   await reply({ runId: 'retry', text: structuredReport });
   // An opened execution shows its whole report; the folded heading carries the stated outcome.
   const transcript = retry.locator('.domain-timeline-result .domain-result-transcript .message-assistant .message-content.markdown-body');
-  assert.deepEqual(await transcript.locator('h2').allTextContents(), ['Summary', 'Results', 'Evidence', 'Follow-up']);
+  assert.deepEqual(await transcript.locator('h2').allTextContents(), ['요약', '결과', '근거', '후속 조치']);
   assert.equal(await transcript.locator('table td strong').innerText(), '정상');
   await reply({ runId: 'one', error: 'boom' });
   assert.equal(await detail.locator('[data-run-id="one"] .domain-timeline-result').innerText(), '이 실행의 결과 one');
   await post();
-  assert.equal(await transcript.locator('h2').first().innerText(), 'Summary', 'a refresh keeps the rendered report without asking again');
+  assert.equal(await transcript.locator('h2').first().innerText(), '요약', 'a refresh keeps the rendered report without asking again');
   assert.deepEqual((await resultRequests()).filter(id => id === 'retry'), ['retry']);
   assert.equal(await retry.locator('.work-doc-card[data-kind="report"]').count(), 1, 'the existing report card is reused without nesting');
   assert.equal(await retry.locator('.work-doc-card[data-kind="report"] .work-doc-title').innerText(), '한 줄 파일 생성');
-  assert.deepEqual(await transcript.locator('h2').allTextContents(), ['Summary', 'Results', 'Evidence', 'Follow-up']);
+  assert.deepEqual(await transcript.locator('h2').allTextContents(), ['요약', '결과', '근거', '후속 조치']);
   assert.ok(!(await transcript.innerText()).includes('Title:'));
   // Every execution's folded heading opens its request and report beside the title without folding it (message 5bb73e27).
   const entry = detail.locator('[data-run-id="one"] .domain-entry');

@@ -115,6 +115,89 @@ async function checkAutoScroll(page) {
   await settle();
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
   assert.equal(await indicator.getAttribute('data-state'), 'paused');
+  // Selecting a live paragraph pauses following before the next update arrives.
+  await page.locator('#jump-to-bottom').evaluate(button => button.click());
+  await settle();
+  assert.equal(await indicator.getAttribute('data-state'), 'following');
+  // A selected streaming paragraph must survive both preview and final replacement.
+  await emit({ type: 'chat.delta', runId: 'selection-run', stream: 'final', id: 'selection-block', text: '선택 보존 문장' });
+  await page.locator('#timeline .message-assistant').last().locator('p').first().evaluate(node => {
+    document.activeElement?.blur();
+    const range = document.createRange(); range.selectNodeContents(node);
+    window.getSelection().removeAllRanges(); window.getSelection().addRange(range);
+  });
+  await settle();
+  await page.waitForFunction(() => document.getElementById('auto-scroll-state').dataset.state === 'paused');
+  const selectedText = await page.evaluate(() => window.getSelection().toString());
+  assert.equal(selectedText, '선택 보존 문장');
+  // Browsers can deliver a pending bottom-scroll event after selectionchange.
+  await page.locator('#timeline').evaluate(node => node.dispatchEvent(new Event('scroll')));
+  assert.equal(await indicator.getAttribute('data-state'), 'paused');
+  const selectionTop = await page.locator('#timeline').evaluate(node => node.scrollTop);
+  await emit({ type: 'chat.delta', runId: 'selection-run', stream: 'final', id: 'selection-block', text: '에 추가된 내용' });
+  await emit({ type: 'chat.assistant', runId: 'selection-run', phase: 'final', text: '선택 보존 문장에 추가된 내용' });
+  assert.equal(await page.evaluate(() => window.getSelection().toString()), selectedText, 'Streaming/final render must retain the selected text');
+  assert.equal(await page.locator('#timeline').evaluate(node => node.scrollTop), selectionTop);
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  await settle();
+  await page.waitForFunction(() => document.getElementById('timeline').textContent.includes('선택 보존 문장에 추가된 내용'), undefined, { timeout: 2000 });
+  // Start a real mouse drag before a non-text background update reaches the chat.
+  // A collapsed selection at pointerdown still owns the node where the drag began.
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  for (const streaming of [false, true]) {
+    const runId = streaming ? 'drag-streaming' : 'drag-completed';
+    const text = 'Copy this answer.';
+    await emit(streaming
+      ? { type: 'chat.delta', runId, id: 'drag-block', stream: 'final', text }
+      : { type: 'chat.assistant', runId, phase: 'final', text });
+    const paragraph = page.locator('#timeline .message-assistant').last().locator('p').first();
+    await paragraph.scrollIntoViewIfNeeded();
+    const rect = await paragraph.evaluate(node => {
+      window.dragStartNode = node;
+      const range = document.createRange(); range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      return { x: box.x, y: box.y, width: box.width, height: box.height };
+    });
+    await page.mouse.move(rect.x + 1, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await emit({ type: 'agents.list', agents: [{ agentId: runId + '-worker', role: 'work', status: 'completed' }] });
+    assert.equal(await paragraph.evaluate(node => node === window.dragStartNode), true, 'background updates must preserve the drag anchor before text is selected');
+    if (streaming) await emit({ type: 'chat.delta', runId, id: 'drag-block', stream: 'final', text: ' More text.' });
+    await page.mouse.move(rect.x + rect.width - 1, rect.y + rect.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await settle();
+    const selected = await page.evaluate(() => window.getSelection().toString());
+    assert.match(selected, /Copy this answer/);
+    await emit({ type: 'agents.list', agents: [] });
+    await emit({ type: 'run.state', running: false });
+    if (streaming) await emit({ type: 'chat.assistant', runId, phase: 'final', text: text + ' More text.' });
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), selected, 'idle status and final updates must retain the selection');
+    await page.keyboard.press('Control+c');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), selected);
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), selected, 'copy must not clear the selection');
+    if (process.env.AF_SELECTION_SCREENSHOT) await page.screenshot({ path: process.env.AF_SELECTION_SCREENSHOT.replace(/\.png$/, streaming ? '-streaming.png' : '-completed.png') });
+    await page.evaluate(() => window.getSelection().removeAllRanges());
+    await settle();
+    if (streaming) assert.match(await paragraph.textContent(), /More text\./, 'deferred text must appear after selection ends');
+  }
+  // A click without a drag and an interrupted pointer gesture must both release deferred updates.
+  for (const interrupted of [false, true]) {
+    const paragraph = page.locator('#timeline .message-assistant').last().locator('p').first();
+    const point = await paragraph.evaluate(node => {
+      window.dragStartNode = node;
+      const box = node.getBoundingClientRect(); return { x: box.x + 1, y: box.y + box.height / 2 };
+    });
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    await emit({ type: 'agents.list', agents: [{ agentId: 'release-' + interrupted, role: 'work', status: 'completed' }] });
+    if (interrupted) await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    else await page.mouse.up();
+    await settle();
+    assert.equal(await paragraph.evaluate(node => node === window.dragStartNode), false, 'finishing a gesture without selection must resume deferred rendering');
+    if (interrupted) await page.mouse.up();
+  }
+  await page.locator('#timeline').evaluate(element => { element.scrollTop = 150; });
+  await settle();
   const originalViewport = page.viewportSize();
   for (const width of [360, 795]) {
     await page.setViewportSize({ width, height: 740 });
@@ -147,6 +230,16 @@ async function checkAutoScroll(page) {
   await page.locator('#jump-to-bottom').click();
   assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
   assert.equal(await indicator.isVisible(), false);
+  if (process.env.AF_SELECTION_SCREENSHOT) await page.screenshot({ path: process.env.AF_SELECTION_SCREENSHOT });
+  // Clearing the conversation is explicit; a selection must not retain its old transcript.
+  await page.locator('#timeline .message-assistant').last().locator('p').first().evaluate(node => {
+    const range = document.createRange(); range.selectNodeContents(node);
+    window.getSelection().removeAllRanges(); window.getSelection().addRange(range);
+  });
+  await settle();
+  await emit({ type: 'conversation.cleared', conversationId: 'cleared-after-selection' });
+  assert.equal(await page.locator('#timeline .message').count(), 0);
+  assert.equal(await page.evaluate(() => window.getSelection().toString()), '');
 }
 
 module.exports = { checkAutoScroll };

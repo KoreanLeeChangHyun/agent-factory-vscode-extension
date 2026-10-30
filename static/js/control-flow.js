@@ -4,8 +4,8 @@ globalThis.AgentFactoryControlFlow = function (host) {
   const { container, vscode, t, show } = host;
   const chats = new Map();
   const projection = new Map();
-  const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode, saved: host.saved, persist: host.persist });
-  let entries = [], team, tasksError, queueEnabled = false, disconnected = false, snapshotPending = false, buffered = [], cursor = 0;
+  const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode, saved: host.saved, perSession: host.perSession, persistPerSession: host.persistPerSession, pendingLimit: host.pendingLimit, persistPendingLimit: host.persistPendingLimit, persist: host.persist, openDetail: host.openDetail, teamRooms: host.teamRooms, registry: () => registry });
+  let entries = [], team, teamError, tasksError, registry, pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [], domainOrder = [], queueEnabled = false, disconnected = false, snapshotPending = false, buffered = [], cursor = 0;
   let selection, visible = false, tracked = [];
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
@@ -14,6 +14,8 @@ globalThis.AgentFactoryControlFlow = function (host) {
     return element;
   };
   function receive(message) {
+    if (message.type === "work.pending.result") { graph.pendingResult(message); return true; }
+    if (message.type === "work.session.label.result") { graph.labelResult(message); return true; }
     if (message.type === "control.center.project") {
       graph.restoreCollapsed(message.flowCollapsed);
       return false;
@@ -24,10 +26,22 @@ globalThis.AgentFactoryControlFlow = function (host) {
       render(); return true;
     }
     if (message.type === "project.tasks") {
+      if (message.modelAliases) modelAliases = message.modelAliases;
+      if (message.domains) registry = message.domains;
+      if (Array.isArray(message.hiddenWorkers)) hiddenWorkers = message.hiddenWorkers;
+      if (Array.isArray(message.workerOrder)) workerOrder = message.workerOrder;
+      if (Array.isArray(message.domainOrder)) domainOrder = message.domainOrder;
       tasksError = message.error;
-      if (!message.error) { entries = message.entries || []; team = message.team; }
+      if (!message.error) {
+        entries = message.entries || [];
+        if (message.team?.status === "error") { teamError = message.team.error || t("work.readError"); if (!team) team = message.team; }
+        else { team = message.team; teamError = undefined; }
+      }
       render(); return false;
     }
+    if (message.type === "worker.visibility.result" && Array.isArray(message.hiddenWorkers)) { hiddenWorkers = message.hiddenWorkers; render(); return false; }
+    if (message.type === "worker.order.result" && Array.isArray(message.order)) { workerOrder = message.order; render(); return false; }
+    if (message.type === "domain.order.result" && Array.isArray(message.order)) { domainOrder = message.order; render(); return false; }
     if (message.type === "conductor.state") {
       if (message.enabled && !queueEnabled) snapshotPending = true;
       queueEnabled = message.enabled;
@@ -36,6 +50,7 @@ globalThis.AgentFactoryControlFlow = function (host) {
       render(); return false;
     }
     if (message.type === "conductor.snapshot") {
+      if ((message.snapshot?.cursor || 0) >= cursor) { pools = message.snapshot?.rolePools || pools; performers = message.snapshot?.performers || performers; }
       cursor = message.snapshot?.cursor || 0;
       const later = [...buffered, ...projection.values()].filter(row => row.id > cursor);
       projection.clear();
@@ -65,6 +80,7 @@ globalThis.AgentFactoryControlFlow = function (host) {
         chat = { state, presenter }; chats.set(incoming.chatId, chat);
       }
       chat.title = incoming.title;
+      for (const id of Object.keys(incoming.dismissed || {})) delete chat.state.messageRoutes[id];
       for (const route of incoming.routes || []) chat.presenter.receiveRoute(route.restored && ["waiting", "running"].includes(route.status)
         ? { ...route, status: "unknown" } : route);
       for (const output of incoming.outputs || []) {
@@ -74,28 +90,34 @@ globalThis.AgentFactoryControlFlow = function (host) {
           synthesis: undefined, editor: { ...output.editor, status: "unknown" } } : output);
       }
       // Reuse the presenter's version, conflict and restored-observation guards for the topology too.
-      chat.raw = { chatId: incoming.chatId, title: chat.title, routes: Object.values(chat.state.messageRoutes),
+      chat.raw = { chatId: incoming.chatId, title: chat.title, sessionRole: incoming.sessionRole, sessionLabels: incoming.sessionLabels, acknowledged: incoming.acknowledged, routes: Object.values(chat.state.messageRoutes),
         outputs: chat.state.timeline.filter(item => item.presentation).map(item => item.presentation) };
     }
     render(); return true;
   }
   function accept(row) {
     const old = projection.get(row.key);
-    if (!old || old.version < row.version) projection.set(row.key, row);
+    if (!old || old.version < row.version) {
+      projection.set(row.key, row);
+      if (row.key === "role-pools") pools = row.payload;
+      if (row.key === "performers") performers = row.payload;
+    }
   }
   const empty = node("p", t("messageFlow.empty"));
   function render() {
     if (!visible) return;
-    const error = tasksError || (team?.status === "error" ? team.error : "") || (disconnected ? t("conductorFlow.disconnected") : "");
-    const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, team,
-      rows: queueEnabled ? [...projection.values()] : [], disconnected, tasksError: Boolean(tasksError || team?.status === "error"), tracked });
+    const error = tasksError || teamError || (team?.status === "error" ? team.error : "") || (disconnected ? t("conductorFlow.disconnected") : "");
+    const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, team, registry, pools, performers, modelAliases, hiddenWorkers, workerOrder, domainOrder,
+      rows: queueEnabled ? [...projection.values()] : [], disconnected, tasksError: Boolean(tasksError || teamError || team?.status === "error"), tracked });
+    host.onModel?.(model);
     const surface = graph.render(model, error);
     // Keep the graph mounted: data updates and detail toggles must not reset its viewport or focus.
     if (surface.parentElement !== container) container.replaceChildren(surface, empty);
-    empty.hidden = Boolean(model.nodes.length || error);
+    // The work list owns its empty state; keep its status footer at the bottom.
+    empty.hidden = Boolean(host.openDetail || model.nodes.length || error);
     if (selection && graph.select(selection)) selection = undefined;
   }
-  return { receive, toolbar: graph.toolbar, setVisible(value) {
+  return { receive, toolbar: graph.toolbar, setShowHidden(value) { graph.setShowHidden(value); }, setVisible(value) {
     if (value && !visible) vscode.postMessage({ type: "requests.request" });
     visible = value; render();
   } };

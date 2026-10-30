@@ -18,8 +18,7 @@ from storage import paths
 from conductor import domains
 r=Path(paths.resolve(sys.argv[1],create=True)['runtimeRoot'])
 d=domains.create(r,'Engineering','human','browser fixture')['domainId']
-s=domains.subdomain(r,d,'Runtime','human','browser fixture',write_scope=[])['subdomain']['id']
-print(json.dumps({'domainId':d,'subdomainId':s}))`, project], { env, encoding: 'utf8' })); } catch(error) { fs.rmSync(project,{recursive:true,force:true}); fs.rmSync(home,{recursive:true,force:true}); throw error; }
+print(json.dumps({'domainId':d}))`, project], { env, encoding: 'utf8' })); } catch(error) { fs.rmSync(project,{recursive:true,force:true}); fs.rmSync(home,{recursive:true,force:true}); throw error; }
   const { importTypeScript } = await import('../support/import-typescript.mjs');
   const { ConductorQueueChannel } = await importTypeScript('src/infrastructure/agent-factory/projects/conductor-queue-client.ts');
   const channel = new ConductorQueueChannel(async () => ({ executable: 'python3', args: [path.join(plugin, 'scripts/conductor_queue.py'), 'serve', '--project-root', project, '--conductor-delay', '0.02'], env }));
@@ -35,6 +34,7 @@ print(json.dumps({'domainId':d,'subdomainId':s}))`, project], { env, encoding: '
       if (m.type !== 'role.pool.control') continue;
       const { type, ...payload } = m;
       await channel.request('ingest', { chatId: m.chatId, class: 'control', payload: { ...payload, commandId: m.commandId || 'role-browser-' + ++command, ...(m.action === 'hire-role' ? { settings } : {}) } });
+      for (let attempt = 0; attempt < 50 && !(await channel.request('board')).state.some(row => row.key === 'role-control:' + m.commandId); attempt++) await page.waitForTimeout(100);
     }
     await page.waitForTimeout(100); await sync();
   }
@@ -42,8 +42,8 @@ print(json.dumps({'domainId':d,'subdomainId':s}))`, project], { env, encoding: '
     await channel.request('ensure-chat', { chatId: 'role-browser', policy });
     await page.goto(new URL('/center?lang=ko', page.url()).href);
     await sync();
-    const area = page.locator(`#role-pools details[data-id="${configured.subdomainId}"]`);
-    await page.locator(`#role-pools details[data-id="${configured.domainId}"] > summary`).click();
+    await page.locator(`.flow-node[data-kind="domain"][data-domain-id="${configured.domainId}"]`).click();
+    const area = page.locator(`#role-pools details[data-id="${configured.domainId}"]`);
     await area.locator(':scope > summary').click();
     for (const profile of ['workLight', 'work', 'verification']) {
       await area.getByLabel('고용 역할').selectOption(profile);
@@ -53,15 +53,12 @@ print(json.dumps({'domainId':d,'subdomainId':s}))`, project], { env, encoding: '
     await area.getByLabel('고용 역할').selectOption('verification');
     await area.getByRole('button', { name: '수행자 고용 / 재사용', exact: true }).click(); await controls();
     const pools = await channel.request('role-pools');
-    const child = pools.areas.find(a => a.id === configured.subdomainId);
-    assert.deepEqual(Object.values(child.counts).map(c => c.hired), [1, 1, 1]);
+    const domain = pools.areas.find(a => a.id === configured.domainId);
+    assert.deepEqual(Object.values(domain.counts).map(c => c.hired), [1, 1, 1]);
     assert.equal(await area.locator('.role-pool-groups > section').count(), 2);
-    const domainRow = page.locator(`#role-pools details[data-id="${configured.domainId}"]`);
-    await domainRow.getByLabel('서브도메인 이름').fill('Tools');
-    await domainRow.getByRole('button', { name: '서브도메인 추가', exact: true }).click(); await controls();
-    assert.ok((await channel.request('role-pools')).catalog.subdomains.some(s => s.name === 'Tools' && s.domainId === configured.domainId));
+    assert.equal(await page.locator('#role-pools details[data-id] details[data-id] .role-pool-actions').count(), 0, 'domains have no nested child areas');
     await area.getByLabel('새 작업 기본 처리').selectOption('work-verification'); await controls();
-    assert.equal((await channel.request('role-pools')).areas.find(a => a.id === configured.subdomainId).processing.route, 'work-verification');
+    assert.equal((await channel.request('role-pools')).areas.find(a => a.id === configured.domainId).processing.route, 'work-verification');
     await area.getByLabel('작업 요청').fill('Draft survives refresh'); await sync();
     assert.equal(await area.getByLabel('작업 요청').inputValue(), 'Draft survives refresh');
     await area.getByLabel('이번 요청 처리').selectOption('work');
@@ -73,7 +70,7 @@ print(json.dumps({'domainId':d,'subdomainId':s}))`, project], { env, encoding: '
     assert.equal(tasks.length, 1);
     assert.equal(tasks[0].workProfile, 'workLight');
     assert.equal(tasks[0].verificationState, 'not-requested');
-    assert.equal(tasks[0].workAgentId, child.members.find(m => m.profile === 'workLight').id);
+    assert.equal(tasks[0].workAgentId, domain.members.find(m => m.profile === 'workLight').id);
     const artifact = artifactDirectory('parallel-intents-20261012');
     await page.setViewportSize({ width: 1000, height: 900 });
     await page.locator('#role-pools').screenshot({ path: path.join(artifact, 'role-pools-wide.png') });
@@ -82,7 +79,7 @@ print(json.dumps({'domainId':d,'subdomainId':s}))`, project], { env, encoding: '
     assert.equal(columns.split(' ').length, 1);
     await page.locator('#role-pools').screenshot({ path: path.join(artifact, 'role-pools-narrow.png') });
     await page.reload(); await sync();
-    assert.equal((await channel.request('role-pools')).areas.find(a => a.id === configured.subdomainId).counts.verification.hired, 1);
+    assert.equal((await channel.request('role-pools')).areas.find(a => a.id === configured.domainId).counts.verification.hired, 1);
     console.log('Canonical role hire/reuse, inherited policy, accepted workLight task, refresh drafts and responsive UI passed.');
   } finally { await channel.request('stop').catch(() => undefined); channel.dispose(); fs.rmSync(project, { recursive: true, force: true }); fs.rmSync(home, { recursive: true, force: true }); }
 }

@@ -1,6 +1,6 @@
 import type * as vscode from "vscode";
 import { PROVIDER_IDS, type ProviderAuthStatus, type ProviderId } from "../../../common/types/provider";
-import { loginTerminalLaunch, probeProviderAuth, type AuthProbe } from "../../agent-factory/providers/provider-authentication";
+import { hasLoginCommand, loginTerminalLaunch, probeProviderAuth, type AuthProbe } from "../../agent-factory/providers/provider-authentication";
 import { runtimeEnvironment } from "../../agent-factory/providers/process-environment";
 import type { ProviderStatus } from "../../agent-factory/providers/provider-detection";
 
@@ -19,7 +19,13 @@ export interface ProviderAuthenticationOptions {
   readonly probe?: AuthProbe;
   readonly environment?: () => NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
+  /** How often a session-type sign-in terminal (agy) asks the CLI whether sign-in has finished. */
+  readonly sessionCheckMs?: number;
 }
+
+export type ProviderLoginResult = "started" | "shown" | "unavailable" | "signed-in";
+
+export const SESSION_SIGN_IN_CHECK_MS = 5_000;
 
 /**
  * Sign-in state and sign-in terminals for the detected provider CLIs. Status checks run the CLI's
@@ -32,13 +38,16 @@ export class ProviderAuthentication {
   private checking = false;
   private queued = false;
   private readonly terminals = new Map<ProviderId, vscode.Terminal>();
+  /** Session-type terminals still open after the CLI confirmed the sign-in. */
+  private readonly settled = new Set<ProviderId>();
+  private readonly sessionChecks = new Map<ProviderId, ReturnType<typeof setInterval>>();
   private readonly closeListener: vscode.Disposable;
 
   public constructor(private readonly options: ProviderAuthenticationOptions) {
     this.closeListener = options.window.onDidCloseTerminal(terminal => {
       for (const [id, owned] of this.terminals) {
         if (owned !== terminal) continue;
-        this.terminals.delete(id);
+        this.forget(id);
         // Closing the terminal proves nothing about the sign-in; ask the CLI again.
         void this.refresh();
       }
@@ -46,7 +55,7 @@ export class ProviderAuthentication {
   }
 
   public snapshot(): ProviderAuthSnapshot {
-    return { auth: this.auth, checking: this.checking, signingIn: [...this.terminals.keys()] };
+    return { auth: this.auth, checking: this.checking, signingIn: [...this.terminals.keys()].filter(id => !this.settled.has(id)) };
   }
 
   /** Re-check every provider; overlapping requests share one check and run once more afterwards. */
@@ -85,20 +94,26 @@ export class ProviderAuthentication {
     return pending;
   }
 
-  /** Start the provider's own sign-in in a terminal, or reveal the one already running. */
-  public login(id: ProviderId): "started" | "shown" | "unavailable" {
+  /**
+   * Start the provider's own sign-in in a terminal, or reveal the one already running. A CLI without a
+   * sign-in command only opens an ordinary session, so a confirmed sign-in is reported instead unless
+   * the caller asks to open the session anyway (for example to switch accounts).
+   */
+  public login(id: ProviderId, options: { readonly force?: boolean } = {}): ProviderLoginResult {
     const running = this.terminals.get(id);
     if (running && running.exitStatus === undefined) {
       running.show();
       return "shown";
     }
     if (running) {
-      this.terminals.delete(id);
+      this.forget(id);
       running.dispose();
     }
-    const status = this.options.statuses().find(item => item.id === id && item.detected);
-    const launch = status?.path ? loginTerminalLaunch(id, status.path, this.options.platform) : undefined;
-    if (!launch) return "unavailable";
+    const path = this.options.statuses().find(item => item.id === id && item.detected)?.path;
+    const known = this.auth[id];
+    if (!options.force && !hasLoginCommand(id) && path && known?.state === "signed-in" && known.path === path) return "signed-in";
+    const launch = path ? loginTerminalLaunch(id, path, this.options.platform) : undefined;
+    if (!path || !launch) return "unavailable";
     const environment = (this.options.environment ?? runtimeEnvironment)();
     const pathKey = environment.PATH === undefined && environment.Path !== undefined ? "Path" : "PATH";
     const terminal = this.options.window.createTerminal({
@@ -108,6 +123,7 @@ export class ProviderAuthentication {
       ...(environment[pathKey] ? { env: { [pathKey]: environment[pathKey] } } : {})
     });
     this.terminals.set(id, terminal);
+    if (!hasLoginCommand(id)) this.watchSession(id, path);
     terminal.show();
     void this.options.publish(this.snapshot());
     return "started";
@@ -115,6 +131,42 @@ export class ProviderAuthentication {
 
   public dispose(): void {
     this.closeListener.dispose();
-    this.terminals.clear();
+    for (const id of [...this.terminals.keys()]) this.forget(id);
+  }
+
+  /** Ask a session-type CLI until it confirms the sign-in; its terminal stays open for the session. */
+  private watchSession(id: ProviderId, path: string): void {
+    let checking = false;
+    const timer = setInterval(() => {
+      if (checking) return;
+      checking = true;
+      void (async () => {
+        try {
+          const result = await probeProviderAuth(id, path, this.options.probe);
+          if (this.sessionChecks.get(id) !== timer) return;
+          this.auth = { ...this.auth, [id]: result };
+          if (result.state === "signed-in") {
+            this.settled.add(id);
+            this.stopWatching(id);
+          }
+          await this.options.publish(this.snapshot());
+        } finally {
+          checking = false;
+        }
+      })();
+    }, this.options.sessionCheckMs ?? SESSION_SIGN_IN_CHECK_MS);
+    this.sessionChecks.set(id, timer);
+  }
+
+  private stopWatching(id: ProviderId): void {
+    const timer = this.sessionChecks.get(id);
+    if (timer !== undefined) clearInterval(timer);
+    this.sessionChecks.delete(id);
+  }
+
+  private forget(id: ProviderId): void {
+    this.stopWatching(id);
+    this.settled.delete(id);
+    this.terminals.delete(id);
   }
 }

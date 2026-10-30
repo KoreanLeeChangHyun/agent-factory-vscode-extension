@@ -30,7 +30,8 @@
     "onUri",
     "onWebviewPanel:agentFactory.mainChat",
     "onWebviewPanel:agentFactory.controlCenter",
-    "onView:agentFactory.agents"
+    "onView:agentFactory.agents",
+    "onAuthenticationRequest:agent-factory"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -53,6 +54,16 @@
           }
         ],
         "priority": "default"
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "*.architecture.json",
+        "url": "https://raw.githubusercontent.com/tt-a1i/archify/2ab3cae7ac2c2a55d7386ca789d03c4fcd31816c/archify/schemas/architecture.schema.json"
+      },
+      {
+        "fileMatch": "*.sequence.json",
+        "url": "https://raw.githubusercontent.com/tt-a1i/archify/2ab3cae7ac2c2a55d7386ca789d03c4fcd31816c/archify/schemas/sequence.schema.json"
       }
     ],
     "commands": [
@@ -88,6 +99,12 @@
         "command": "agentFactory.mainChat.clearConversation",
         "title": "%agentFactory.mainChat.clearConversation.title%",
         "category": "Agent Factory"
+      },
+      {
+        "command": "agentFactory.secureValues.manage",
+        "title": "%agentFactory.secureValues.manage.title%",
+        "category": "Agent Factory",
+        "icon": "$(key)"
       },
       {
         "command": "agentFactory.loadingAnimations.preview",
@@ -171,6 +188,16 @@
         "title": "%agentFactory.sidebar.center.title%",
         "category": "Agent Factory",
         "icon": "$(dashboard)"
+      },
+      {
+        "command": "agentFactory.account.signIn",
+        "title": "%agentFactory.account.signIn.title%",
+        "category": "Agent Factory"
+      },
+      {
+        "command": "agentFactory.account.signOut",
+        "title": "%agentFactory.account.signOut.title%",
+        "category": "Agent Factory"
       }
     ],
     "menus": {
@@ -247,6 +274,11 @@
           "command": "agentFactory.sidebar.center",
           "when": "view == agentFactory.agents",
           "group": "navigation"
+        },
+        {
+          "command": "agentFactory.secureValues.manage",
+          "when": "view == agentFactory.agents",
+          "group": "navigation@5"
         }
       ],
       "view/item/context": [
@@ -653,6 +685,18 @@
           "scope": "machine",
           "default": "",
           "description": "%agentFactory.mainChat.npmPath.description%"
+        },
+        "agentFactory.mainChat.playwrightPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%agentFactory.mainChat.playwrightPath.description%"
+        },
+        "agentFactory.mainChat.chromiumPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%agentFactory.mainChat.chromiumPath.description%"
         }
       }
     },
@@ -672,7 +716,13 @@
           "name": "%agentFactory.agents.name%"
         }
       ]
-    }
+    },
+    "authentication": [
+      {
+        "id": "agent-factory",
+        "label": "Agent Factory"
+      }
+    ]
   },
   "scripts": {
     "build": "node scripts/build.mjs",

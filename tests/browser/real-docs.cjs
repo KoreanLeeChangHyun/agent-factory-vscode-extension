@@ -87,7 +87,7 @@ exports.checkDocumentArtifacts = async function (page) {
 exports.checkDocumentTreeState = async function (page) {
   const send = message => page.evaluate(item => window.dispatchEvent(new MessageEvent('message', {data:item})),message);
   const groups = [
-    {id:'plugin',scope:'global',source:'plugin',base:'skills',entries:[{source:'plugin',path:'skills/agent/SKILL.md',title:'agent',files:['skills/agent/references/guide.md']}]},
+    {id:'plugin',scope:'global',source:'plugin',base:'skills',entries:[{source:'plugin',path:'skills/shared/agent/SKILL.md',title:'agent',files:['skills/shared/agent/references/guide.md']}]},
     {id:'codex',scope:'global',source:'codex',base:'',entries:[{source:'codex',path:'.system/imagegen/SKILL.md',title:'imagegen',files:[]}]},
     {id:'docs/skills',scope:'project',source:'project',base:'docs/skills',entries:[{source:'project',path:'docs/skills/example/SKILL.md',title:'example',files:[]}]}
   ];
@@ -102,6 +102,7 @@ exports.checkDocumentTreeState = async function (page) {
   await load();
   await page.locator('.docs-scope[data-scope="global"]').click();
   const plugin='g:plugin:plugin', codex='g:codex:codex';
+  // A package is a single document row, so the nested fold is the plain folder holding it.
   const packageRow=page.locator('.docs-row[aria-level="2"][aria-expanded]').first();
   const packageKey=await packageRow.getAttribute('data-key');
   await packageRow.focus(); await page.keyboard.press('ArrowRight');
@@ -129,7 +130,8 @@ exports.checkDocumentTreeState = async function (page) {
 
 // Renders the Document viewer from a real document list, so the explorer tree, its resizable width, lesson dates and
 // reloads are looked at with the Human's own Documents (Human feedback 2026-10-18: an explorer like the editor's).
-// AF_REAL_DOCS names a JSON file with { groups, texts: { "<source>:<path>": text } } read by DocumentLibrary.
+// AF_REAL_DOCS names a JSON file with { groups, texts: { "<source>:<path>": text } } read by DocumentLibrary, and
+// optionally metadata: { "<source>:<SKILL.md path>": metadata.yaml } and images: [{ path, data: "<data URI>" }].
 exports.renderRealDocs = async function (page) {
   const file = process.env.AF_REAL_DOCS;
   if (!file) throw new Error('Set AF_REAL_DOCS to a JSON file with the document list groups and document texts');
@@ -197,7 +199,8 @@ exports.renderRealDocs = async function (page) {
   assert.equal(await page.locator('.docs-root').count(), rootsOf('global'));
   assert.equal(await page.locator('.docs-home-title').innerText(), '최근 수정된 스킬');
   await page.screenshot({ path: path.join(out, 'docs-global.png') });
-  await row('plugin:skills/agent').click();
+  // A package is one row: choosing it opens SKILL.md without unfolding a folder.
+  assert.equal(await row('plugin:skills/agent/SKILL.md').getAttribute('aria-expanded'), null);
   await row('plugin:skills/agent/SKILL.md').click();
   await answerRead();
   assert.equal(await row('plugin:skills/agent/SKILL.md').getAttribute('aria-selected'), 'true');
@@ -266,7 +269,7 @@ exports.renderRealDocs = async function (page) {
   await page.evaluate(() => {
     window.docsBefore = document.querySelector('.docs-body');
     window.diagramBefore = [...document.querySelectorAll('.docs-diagram img')];
-    document.querySelector('.docs-metadata').open = true;
+    window.metadataBefore = document.querySelector('.docs-metadata');
     const range = document.createRange(); range.selectNodeContents(document.querySelector('.docs-body h1'));
     getSelection().removeAllRanges(); getSelection().addRange(range);
     window.docsSelection = getSelection().toString();
@@ -284,9 +287,9 @@ exports.renderRealDocs = async function (page) {
   }
   assert.deepEqual(await page.evaluate(() => ({ mutations: window.docsMutations.length,
     imagesKept: window.diagramBefore.every((image, i) => image === document.querySelectorAll('.docs-diagram img')[i]),
-    metadataOpen: document.querySelector('.docs-metadata').open, selectionKept: getSelection().toString() === window.docsSelection,
+    metadataKept: document.querySelector('.docs-metadata') === window.metadataBefore, selectionKept: getSelection().toString() === window.docsSelection,
     scrollKept: document.querySelector('.docs-view').scrollTop === window.docsScroll })),
-  { mutations: 0, imagesKept: true, metadataOpen: true, selectionKept: true, scrollKept: true });
+  { mutations: 0, imagesKept: true, metadataKept: true, selectionKept: true, scrollKept: true });
   await page.screenshot({ path: path.join(out, 'docs-unchanged-diagrams.png') });
 
   // A diagram-only edit updates all copies of that diagram and leaves other previews and the body intact.
@@ -308,7 +311,7 @@ exports.renderRealDocs = async function (page) {
   await answerDiagram(diagramPath, '복구된 그림');
   assert.deepEqual(await page.locator(`.docs-diagram[data-path="${diagramPath}"] figcaption`).allTextContents(), ['복구된 그림', '복구된 그림']);
   await send({ type: 'docs.changed' }); await answerRead(diagramText, 'document-type: updated\n');
-  assert.match(await page.locator('.docs-metadata pre').textContent(), /document-type: updated/);
+  assert.match(await page.locator('.docs-metadata').innerText(), /document-type\s+updated/);
   assert.equal(await page.evaluate(() => document.querySelector('.docs-body') !== window.docsBefore), true, 'metadata changes are not lost');
   await page.evaluate(() => { window.docsObserver.disconnect(); window.AgentFactoryArchifySvg = window.docsSvg; });
 
@@ -317,6 +320,44 @@ exports.renderRealDocs = async function (page) {
     const bounds = await refresh.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width && bounds.y + bounds.height <= viewport.height, 'refresh fits the viewport');
     await page.screenshot({ path: path.join(out, `docs-refresh-${viewport.width}.png`) });
+  }
+
+  // A project skill package reads as one document: overview, metadata, reference tabs and linked artifacts drawn in
+  // place (Human request 2026-10-29: one package directory is one document; files it shows live in docs/artifact/).
+  await page.setViewportSize({ width: 883, height: 1019 });
+  await scope('project').click();
+  const skill = data.groups.find(group => group.id === 'docs/skills')?.entries.find(entry => entry.files.length > 1);
+  if (skill) {
+    const key = 'project:' + skill.path, dir = skill.path.replace(/SKILL\.md$/, '');
+    assert.equal(await row(key).getAttribute('aria-expanded'), null, 'a package is a document row, not a folder');
+    assert.equal(await page.locator(`.docs-row[data-path^="${dir}"]`).count(), 1, 'references are not separate explorer rows');
+    await row(key).click();
+    const image = (data.images || [])[0];
+    const linked = image ? `\n\n![연결된 캡처](${path.posix.relative(dir, image.path)})\n\n[예시 데이터](${path.posix.relative(dir, 'docs/artifact/data/package-sample.csv')})\n` : '';
+    await answerRead(linked, (data.metadata || {})[key]);
+    const tabs = page.locator('.docs-package-tab');
+    assert.equal(await tabs.count(), skill.files.length + 1);
+    assert.equal(await tabs.first().getAttribute('aria-current'), 'page');
+    assert.ok(await page.locator('.docs-metadata dt').count() > 1, 'front matter and metadata.yaml are listed as fields');
+    if (image) {
+      const answerAsset = async (file, reply) => send({ ...(await page.evaluate(file => window.sentMessages.filter(item => item.type === 'docs.read.request' && item.path === file).at(-1), file)), type: 'docs.read', ...reply });
+      await answerAsset(image.path, { text: '', image: image.data });
+      await answerAsset('docs/artifact/data/package-sample.csv', { text: 'name,value\n"a, b",1\nc,2\n' });
+      await page.waitForFunction(() => [...document.querySelectorAll('.docs-asset img')].every(item => item.complete && item.naturalWidth > 0));
+      assert.equal(await page.locator('.docs-asset img').count(), 1, 'a linked image is drawn in place of its link');
+      assert.deepEqual(await page.locator('.docs-asset table tr').allInnerTexts(), ['name\tvalue', 'a, b\t1', 'c\t2']);
+      await page.locator('.docs-asset').last().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(out, 'docs-skill-artifacts.png') });
+      await page.locator('.docs-view').evaluate(node => { node.scrollTop = 0; });
+    }
+    await page.screenshot({ path: path.join(out, 'docs-skill-package.png') });
+    await tabs.nth(1).click();
+    const reference = await last('docs.read.request');
+    assert.equal(reference.path, [...skill.files].sort((a, b) => a.localeCompare(b))[0]);
+    await answerRead();
+    assert.equal(await page.locator('.docs-package-tab').nth(1).getAttribute('aria-current'), 'page');
+    assert.equal(await row(key).getAttribute('aria-selected'), 'true', 'the package row stays selected for its references');
+    await page.screenshot({ path: path.join(out, 'docs-skill-reference.png') });
   }
 
   await page.locator('.docs-actions button', { hasText: '닫기' }).click();

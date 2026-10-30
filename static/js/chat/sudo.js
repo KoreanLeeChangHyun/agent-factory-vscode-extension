@@ -41,22 +41,8 @@ globalThis.AgentFactoryChat.sudo = function (host) {
     sudoCancel.disabled = true;
     sudoStatus.textContent = t("sudo.encrypting");
     try {
-      const pem = challenge.publicKey.replace(/-----[^-]+-----/g, "").replace(/\s/g, "");
-      const keyBytes = Uint8Array.from(atob(pem), ch => ch.charCodeAt(0));
-      const publicKey = await crypto.subtle.importKey("spki", keyBytes, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
-      const aes = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt"]);
-      const rawKey = await crypto.subtle.exportKey("raw", aes);
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, new TextEncoder().encode(secret));
-      const wrappedKey = await crypto.subtle.encrypt({ name: "RSA-OAEP" }, publicKey, rawKey);
-      new Uint8Array(rawKey).fill(0);
-      const b64 = bytes => {
-        const value = new Uint8Array(bytes);
-        let binary = "";
-        for (let index = 0; index < value.length; index += 8192) binary += String.fromCharCode(...value.subarray(index, index + 8192));
-        return btoa(binary);
-      };
-      vscode.postMessage({ type: "sudo.reply", id: challenge.id, key: b64(wrappedKey), iv: b64(iv), data: b64(encrypted) });
+      const sealed = await sealForHost(challenge.publicKey, secret);
+      vscode.postMessage({ type: "sudo.reply", id: challenge.id, key: sealed.key, iv: sealed.iv, data: sealed.data });
       sudoStatus.textContent = t("sudo.running");
     } catch {
       sudoStatus.textContent = t("sudo.encryption.failed");
@@ -64,6 +50,10 @@ globalThis.AgentFactoryChat.sudo = function (host) {
       sudoCancel.disabled = false;
     }
   };
+  /** Seals a value for the extension host (shared with the secure key management page). */
+  function sealForHost(publicKeyPem, secret) {
+    return globalThis.AgentFactorySealForHost(publicKeyPem, secret);
+  }
   function openSudoPanel(message) {
     sudoChallenge = message;
     sudoPanel.setAttribute("aria-label", t("sudo.title"));
@@ -86,6 +76,6 @@ globalThis.AgentFactoryChat.sudo = function (host) {
   }
 
   return {
-    openSudoPanel, closeSudoPanel
+    openSudoPanel, closeSudoPanel, sealForHost
   };
 };

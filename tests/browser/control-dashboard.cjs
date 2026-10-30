@@ -4,18 +4,29 @@ const { openControlView } = require('./control-view.cjs');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 
 exports.checkControlDashboard = async function (page) {
+  if (process.env.AF_DASHBOARD_LAYOUT_AUDIT) return require('./dashboard-layout.cjs').checkDashboardLayout(page);
   const emit = data => page.evaluate(data => new Promise(resolve => { window.postMessage(data, '*'); requestAnimationFrame(() => requestAnimationFrame(resolve)); }), data);
   const latest = type => page.evaluate(type => window.sentMessages.filter(item => item.type === type).at(-1), type);
+  const showTab = async name => page.locator(`[data-dashboard-tab="${name}"]`).click();
+  const showTokens = async scope => { await showTab('tokens'); await page.locator(`[data-token-scope="${scope}"]`).click(); };
   const providerButton=(section,value)=>page.locator(`[data-provider-filter="${section}"] button[data-provider-choice="${value}"]`);
   const selectProviders=async(section,values)=>{
+    await showTokens(section === 'account' ? 'providers' : 'project');
     if(values===null) {if(await providerButton(section,'').getAttribute('aria-pressed')!=='true')await providerButton(section,'').click();return;}
     const choices=await page.locator(`[data-provider-filter="${section}"] button[data-provider-choice]`).evaluateAll(buttons=>buttons.map(button=>button.dataset.providerChoice).filter(Boolean));
     for(const choice of choices)if((await providerButton(section,choice).getAttribute('aria-pressed')==='true')!==values.includes(choice))await providerButton(section,choice).click();
   };
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   await openControlView(page, 'dashboard');
+  assert.equal(await page.locator('[data-dashboard-tab="overview"]').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('.dashboard-project').isVisible(), false, 'Analysis is not shown on the first screen');
+  assert.equal(await page.locator('.dashboard-account-history').isVisible(), false);
+  assert.equal((await latest('usage.request')).analysis, undefined, 'Overview does not request expensive activity analysis');
+  assert.match(await page.locator('.dashboard-today').innerText(), /조회 중/);
+  assert.doesNotMatch(await page.locator('.dashboard-today').innerText(), /실행이 없습니다/, 'Unloaded records are never presented as zero activity');
   const displayMode = mode => page.locator(`[data-account-display="${mode}"]`);
-  assert.equal(await displayMode('used').getAttribute('aria-pressed'), 'true');
+  assert.equal(await displayMode('remaining').getAttribute('aria-pressed'), 'true', 'A new dashboard opens with remaining account quota');
+  await displayMode('used').click();
   await displayMode('remaining').focus(); await page.keyboard.press('Enter');
   assert.equal(await displayMode('remaining').getAttribute('aria-pressed'), 'true');
   assert.equal(await displayMode('remaining').evaluate(node => node === document.activeElement), true, 'Switching while account values load keeps keyboard focus');
@@ -38,9 +49,39 @@ exports.checkControlDashboard = async function (page) {
     {provider:'antigravity',source:'agy',status:'ok',checkedAt:at(0),windows:[{id:'gemini-weekly',label:'Gemini Models',durationMinutes:10080,usedPercent:12},{id:'gemini-5h',label:'Gemini Models',durationMinutes:300,usedPercent:6},{id:'3p-weekly',label:'Claude and GPT models',durationMinutes:10080,usedPercent:25},{id:'3p-5h',label:'Claude and GPT models',durationMinutes:300,usedPercent:9},{id:'gemini-argon-wtu-weekly',label:'Gemini 4 Argon',durationMinutes:10080,usedPercent:80}]}
   ];
   const accountReport=async(accounts=accountRows)=>emit({type:'usage.account.report',requestId:(await latest('usage.account.request')).requestId,accounts});
+  await emit({type:'usage.account.report',requestId:(await latest('usage.account.request')).requestId,accounts:[],refreshing:true});
+  assert.equal(await page.locator('.dashboard-account-refresh').count(),0,'A first load without a saved quota must not claim to show previous values');
+  await emit({type:'usage.account.report',requestId:(await latest('usage.account.request')).requestId,accounts:[accountRows[0]],refreshing:true});
+  assert.match(await page.locator('[data-account-group="codex"] [data-account-period="week"]').innerText(),/2%/,'A saved quota is visible before the fresh response');
+  assert.match(await page.locator('.dashboard-account-refresh').innerText(),/이전 조회 값.*갱신 중/);
+  assert.match(await page.locator('[data-account-provider="claude"]').innerText(),/조회 중/,'Uncached providers remain visibly pending');
   accountRows[1].history={scope:'local',daily:[{date:today,tokens:100}]};
   accountRows[2].history={scope:'local',daily:[{date:today,tokens:50}]};
   await accountReport();
+  assert.equal(await page.locator('.dashboard-account-refresh').count(),0,'A fresh reply removes the snapshot label');
+  const originalViewport = page.viewportSize(), loadingGeometry = () => page.evaluate(() => Object.fromEntries(
+    ['.dashboard-toolbar', '.dashboard-account-header', '.dashboard-account-table', '.dashboard-today'].map(selector => {
+      const rect = document.querySelector(selector).getBoundingClientRect();
+      return [selector, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }];
+    })
+  ));
+  for (const width of [900, 780, 760, 360]) {
+    await page.setViewportSize({ width, height: 850 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const ready = await loadingGeometry();
+    await page.locator('.dashboard-refresh').click(); await report();
+    await emit({ type: 'usage.account.report', requestId: (await latest('usage.account.request')).requestId,
+      accounts: accountRows.map(account => ({ ...account, checkedAt: at(1) })), refreshing: true });
+    const refreshing = await loadingGeometry();
+    if (process.env.AF_BROWSER_EVIDENCE_DIR) await page.screenshot({ path: path.join(process.env.AF_BROWSER_EVIDENCE_DIR, `loading-refreshing-${width}.png`) });
+    await accountReport();
+    const refreshed = await loadingGeometry();
+    if (process.env.AF_BROWSER_EVIDENCE_DIR) await page.screenshot({ path: path.join(process.env.AF_BROWSER_EVIDENCE_DIR, `loading-fresh-${width}.png`) });
+    assert.deepEqual(refreshing, ready, `Refresh status and an older snapshot timestamp must not move dashboard content at ${width}px`);
+    assert.deepEqual(refreshed, ready, `Removing refresh status must not move dashboard content at ${width}px`);
+    assert.equal(await page.locator('.dashboard-content').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+  }
+  await page.setViewportSize(originalViewport);
   assert.equal(await page.locator('.dashboard-account-table tbody tr').count(),5);
   assert.equal(await page.getByRole('columnheader',{name:'5시간 한도',exact:true}).count(),1);
   assert.equal(await page.getByRole('columnheader',{name:'주간 한도',exact:true}).count(),1);
@@ -62,17 +103,18 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await claudeRow().locator('.dashboard-account-stale').innerText(),'최신 조회 실패 · 마지막 성공 ' + utc(succeededAt));
   assert.equal(await claudeRow().locator('.dashboard-account-stale time').getAttribute('datetime'),succeededAt);
   assert.match(await claudeRow().locator('.dashboard-account-identity').getAttribute('title'),/^최신 조회 실패 · 계정 사용량을 조회하지 못했습니다\n조회 .+\n마지막 성공 /);
-  assert.equal(await page.locator('[data-account-provider="codex"] .dashboard-account-stale').count(),0,'Other providers stay current');
+  assert.equal(await page.locator('[data-account-provider="codex"] .dashboard-account-stale').isVisible(),false,'Other providers stay current');
   await capture('2-latest-failed');
   await accountReport(accountRows.map(account => account.provider === 'claude' ? { ...account, status: 'error', issue: 'fetch-failed', plan: undefined, windows: [], succeededAt: undefined } : account));
   assert.equal(await claudeRow().locator('.dashboard-account-issue').innerText(),'계정 사용량을 조회하지 못했습니다','A failure with no success shows no values');
-  assert.equal(await claudeRow().locator('progress, .dashboard-account-stale').count(),0);
+  assert.equal(await claudeRow().locator('progress').count(),0);
+  assert.equal(await claudeRow().locator('.dashboard-account-stale').isVisible(),false);
   await capture('3-first-failure');
   const recovered = accountRows.map(account => account.provider === 'claude' ? { ...account, checkedAt: now.toISOString(), succeededAt: now.toISOString(),
     windows: account.windows.map(window => ({ ...window, usedPercent: window.durationMinutes === 300 ? 63 : 32 })) } : account);
   await accountReport(recovered);
   assert.equal(await quota('claude','fiveHour').locator('progress').getAttribute('value'),'63','Recovery shows the new value');
-  assert.equal(await claudeRow().locator('.dashboard-account-stale').count(),0,'Recovery clears the failure mark');
+  assert.equal(await claudeRow().locator('.dashboard-account-stale').isVisible(),false,'Recovery clears the failure mark');
   assert.equal(await claudeRow().getAttribute('data-account-state'),null);
   await capture('4-recovered');
   await accountReport();
@@ -125,6 +167,7 @@ exports.checkControlDashboard = async function (page) {
   await page.keyboard.press('Space'); assert.equal(await exact.isVisible(),true);
   await reset.click(); assert.equal(await exact.isVisible(),false);
   assert.match(await quota('claude','fiveHour').locator('progress').getAttribute('aria-label'),/Anthropic.*Claude.*5시간 한도.*사용률/);
+  await showTokens('providers');
   assert.match(await page.locator('.dashboard-account-total').innerText(),/6,150/);
   const historyFilter=page.locator('[data-provider-filter="account"]');
   assert.deepEqual(await historyFilter.locator('button').evaluateAll(buttons=>buttons.map(button=>button.dataset.providerChoice)),['','codex','claude','antigravity']);
@@ -153,6 +196,7 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await historyBars().count(),0);
   await selectProviders('account',null);await accountReport();
   await report({runs:[a,{...b,at:a.at},{...c,at:a.at}]});
+  await showTokens('project');
   const projectSegments=page.locator('.dashboard-chart .dashboard-bar');
   assert.equal(await projectSegments.count(),3,'A shared time bucket stacks one segment per provider');
   const projectColors=await projectSegments.evaluateAll(bars=>bars.map(bar=>[bar.dataset.tokenProvider,getComputedStyle(bar).fill]));
@@ -165,7 +209,7 @@ exports.checkControlDashboard = async function (page) {
   await page.emulateMedia({forcedColors:'active'});
   assert.match(await page.locator('.dashboard-account-history .dashboard-token-legend').innerText(),/Codex.*Claude.*Antigravity/s,'Provider names remain available when forced colors override the palette');
   await page.emulateMedia({forcedColors:'none'});
-  await report();
+  await report(); await showTab('overview');
   assert.match(await page.locator('[data-account-window="gemini-weekly"]').innerText(),/12%/);
   assert.match(await page.locator('[data-account-window="gemini-argon-wtu-weekly"]').innerText(),/80%/);
   assert.equal(await quota('gemini','fiveHour').locator('progress').getAttribute('value'),'6');
@@ -193,7 +237,7 @@ exports.checkControlDashboard = async function (page) {
   assert.doesNotMatch(await page.locator('[data-account-provider="claude"]').innerText(),/0%/);
   assert.doesNotMatch(await page.locator('[data-account-provider="codex"]').innerText(),/제한 없음/,'A provider read failure never implies no limit');
   await accountReport();
-  const refresh=page.locator('.dashboard-refresh'),beforeRefresh=await refresh.boundingBox(),beforeBody=await page.locator('.dashboard-body').boundingBox();
+  const refresh=page.locator('.dashboard-refresh'),beforeRefresh=await refresh.boundingBox(),beforeBody=await page.locator('.dashboard-content').boundingBox();
   assert.equal(await refresh.innerText(), '');
   assert.equal(await refresh.locator('svg').count(), 1);
   assert.equal(await refresh.getAttribute('aria-label'), '새로고침');
@@ -204,9 +248,14 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await page.locator('.dashboard-status').isVisible(),false,'Manual progress stays inside the refresh button');
   const duringRefresh=await refresh.boundingBox();
   assert.equal(duringRefresh.width,beforeRefresh.width); assert.equal(duringRefresh.height,beforeRefresh.height);
-  assert.deepEqual(await page.locator('.dashboard-body').boundingBox(),beforeBody,'Manual refresh keeps the existing content in place');
+  assert.deepEqual(await page.locator('.dashboard-content').boundingBox(),beforeBody,'Manual refresh keeps the existing content in place');
+  await emit({type:'usage.account.report',requestId:(await latest('usage.account.request')).requestId,accounts:accountRows,refreshing:true});
+  assert.equal(await refresh.getAttribute('aria-busy'),'true','The snapshot does not finish the pending refresh');
+  await emit({type:'usage.account.report',requestId:(await latest('usage.account.request')).requestId-1,accounts:[],refreshing:true});
+  assert.equal(await page.locator('.dashboard-account-table tbody tr').count(),5,'A stale snapshot response cannot replace the current account rows');
   await accountReport(); assert.equal(await refresh.getAttribute('aria-busy'),'true','Both reads finish before the manual indicator clears');
   await report(); assert.equal(await refresh.getAttribute('aria-busy'),'false'); assert.equal(await refresh.isDisabled(),false);
+  await showTokens('project');
   const field = key => page.locator(`[data-dashboard-field="${key}"]`);
   const value = key => page.locator(`[data-metric="${key}"] .dashboard-stat-value`);
   assert.equal(await value('inputTokens').innerText(), '1,800');
@@ -243,13 +292,13 @@ exports.checkControlDashboard = async function (page) {
   assert.deepEqual(multiSelection.providers,['codex','claude'],'Drilldown keeps the complete selected provider subset');
   await emit({type:'control.center.project',view:'logs'});await emit({type:'control.logs.selection',selection:multiSelection});
   assert.deepEqual((await latest('logs.read.request')).query.providers,['codex','claude']);
-  assert.match(await page.locator('.logs-selection-scope').innerText(),/OpenAI, Anthropic/);
+  assert.match(await page.locator('#control-logs .logs-selection-scope').innerText(),/OpenAI, Anthropic/);
   await openControlView(page,'dashboard');await report();
   await selectProviders('project',['codex']);
   assert.equal(await value('inputTokens').innerText(), '1,000');
   assert.deepEqual(await field('model').locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'gpt-test']);
   await field('model').selectOption('gpt-test');
-  await page.locator('.dashboard-model-link').click();
+  await page.locator('.dashboard-breakdown .dashboard-model-link').click();
   let selection = await latest('control.logs.open');
   assert.equal(selection.provider, 'codex'); assert.equal(selection.model, 'gpt-test');
   assert.ok(selection.runFrom && selection.runTo); assert.equal(selection.agentId, undefined, 'An aggregate opens the matching set of runs');
@@ -257,7 +306,7 @@ exports.checkControlDashboard = async function (page) {
   await emit({ type: 'control.center.project', view: 'logs' });
   await emit({ type: 'control.logs.selection', selection: query });
   assert.deepEqual((await latest('logs.read.request')).query, { ...query, offset: 0 });
-  assert.match(await page.locator('.logs-selection-scope').innerText(), /OpenAI.*gpt-test/);
+  assert.match(await page.locator('#control-logs .logs-selection-scope').innerText(), /OpenAI.*gpt-test/);
   await page.getByRole('button', { name: '조건 해제' }).click();
   assert.equal((await latest('logs.read.request')).query.provider, undefined);
   await openControlView(page, 'dashboard'); await report();
@@ -277,7 +326,7 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await value('inputTokens').innerText(), '1,000');
   const tomorrow = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
   await field('from').fill(tomorrow); await field('from').dispatchEvent('change');
-  assert.match(await page.locator('.dashboard-empty').innerText(), /시작|기간|시간/);
+  assert.match(await page.locator('.dashboard-empty:visible').innerText(), /시작|기간|시간/);
   await field('period').selectOption('all'); await field('unit').selectOption('day');
   assert.match(await page.locator('.dashboard-data-note').allTextContents().then(lines => lines.join(' ')), /시간이 없는 1개/);
   assert.equal(await page.locator('.dashboard-breakdown .dashboard-table tbody tr').count(), 4);
@@ -288,16 +337,18 @@ exports.checkControlDashboard = async function (page) {
     await page.setViewportSize({ width, height });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     if(width===1100) {
+      await showTokens('providers');
       await accountReport(accountRows.map(account=>account.provider==='codex'?{...account,history:{daily:[{date:today,tokens:10457751822}]}}:account));
       assert.equal(await page.locator('.dashboard-account-total').innerText(),'토큰 사용량 합계: 10,457,751,972');
       assert.equal(await page.locator('.dashboard-account-history h3,.dashboard-account-total').evaluateAll(nodes=>nodes.every(node=>node.scrollWidth<=node.clientWidth+1)),true,'Large totals and the heading do not overflow into adjacent controls');
       await accountReport();
     }
+    await showTab('overview');
     await page.locator('#control-dashboard').evaluate(node => { document.activeElement?.blur(); node.scrollTop = 0; });
     assert.equal(await page.locator('#control-dashboard').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'The dashboard fits; the breakdown table owns its horizontal scrolling');
     if(width>=800) {
-      assert.equal(await page.locator('#control-dashboard').evaluate(node=>node.scrollHeight<=node.clientHeight+1),true,'Normal desktop windows fit all account and model rows without scrolling');
-      const panel=await page.locator('#control-dashboard').boundingBox(),last=await page.locator('.dashboard-breakdown tbody tr').last().boundingBox();
+      assert.equal(await page.locator('#control-dashboard').evaluate(node=>node.scrollHeight<=node.clientHeight+1),true,'The outer dashboard keeps its geometry; scrolling belongs to the selected panel');
+      const panel=await page.locator('#control-dashboard').boundingBox(),last=await page.locator('.dashboard-account-table tbody tr').last().boundingBox();
       assert.ok(last.y+last.height<=panel.y+panel.height,'The final row remains visible');
     }
     const rowHeights=await page.locator('.dashboard-account-table tbody tr').evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height));
@@ -320,16 +371,27 @@ exports.checkControlDashboard = async function (page) {
   }
   await selectProviders('project',['claude']);
   await selectProviders('account',['antigravity']);
-  await displayMode('remaining').click();
+  await showTab('overview'); await displayMode('remaining').click();
+  await showTokens('project');
+  const projectTotal = await page.locator('[data-metric="inputTokens"] .dashboard-stat-value').innerText();
+  await page.locator('.dashboard-project-toggle').focus(); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.saved.dashboard.projectExpanded === false);
+  assert.equal(await page.locator('.dashboard-body').isVisible(), false);
+  await showTab('overview');
+  assert.equal(await page.locator('.dashboard-accounts').isVisible(), true, 'Account quotas remain available on the overview independently of collapsed analysis');
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload(); await report();
   await accountReport();
+  assert.equal(await page.locator('.dashboard-project-toggle').getAttribute('aria-expanded'), 'false', 'collapsed project details restore');
+  await showTokens('project');
+  await page.locator('.dashboard-project-toggle').click();
+  assert.equal(await page.locator('[data-metric="inputTokens"] .dashboard-stat-value').innerText(), projectTotal, 'folding and reopening preserve filters and totals');
   assert.equal(await providerButton('account','antigravity').getAttribute('aria-pressed'),'true','The history provider filter survives reopening');
   assert.equal(await providerButton('account','codex').getAttribute('aria-pressed'),'false');
-  await selectProviders('account',null);
+  await selectProviders('account',null); await showTab('overview');
   assert.equal(await displayMode('remaining').getAttribute('aria-pressed'), 'true', 'The selected display survives reopening the dashboard');
   assert.equal(await quota('claude','fiveHour').locator('progress').getAttribute('value'), '47');
-  await displayMode('used').click();
+  await displayMode('used').click(); await showTokens('project');
   assert.equal(await providerButton('project','claude').getAttribute('aria-pressed'),'true');
   assert.equal(await providerButton('project','codex').getAttribute('aria-pressed'),'false'); assert.equal(await field('period').inputValue(), 'all');
   const current = (await latest('usage.request')).requestId;
@@ -348,8 +410,8 @@ exports.checkControlDashboard = async function (page) {
   await page.reload(); await report({ runs: [legacy] });
   assert.equal(await page.locator('#control-dashboard').isVisible(), true); assert.equal(await page.locator('#control-usage').count(), 0);
   assert.equal(await value('inputTokens').innerText(), '미확인');
-  await page.locator('.dashboard-refresh').click(); await report({ runs: [] }); await accountReport();
-  assert.match(await page.locator('.dashboard-empty').innerText(), /사용량 기록이 없습니다/);
+  await page.locator('.dashboard-refresh').click(); await report({ runs: [] }); await accountReport(); await showTokens('project');
+  assert.match(await page.locator('.dashboard-project-plot:visible').innerText(), /사용량 기록이 없습니다/);
   await page.locator('.dashboard-refresh').click(); await report(); await accountReport(); await page.setViewportSize({ width: 1100, height: 850 });
   await selectProviders('project',['codex','claude']);await selectProviders('account',['claude','antigravity']);
   await page.evaluate(()=>sessionStorage.setItem('submission-restoration-fixture',JSON.stringify(window.saved)));
@@ -367,5 +429,101 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await value('inputTokens').innerText(),'500','Legacy dropdown selection migrates to provider buttons');
   assert.equal(await providerButton('account','antigravity').getAttribute('aria-pressed'),'true');
   assert.equal(await providerButton('account','claude').getAttribute('aria-pressed'),'false');
-  console.log('Usage dashboard: deduplicated tokens/cache, provider/model/date filters, partial and missing data, time-series and group log scopes, keyboard navigation, legacy restore, persistence, hidden polling and responsive layout passed');
+  await selectProviders('project', null); await field('period').selectOption('all'); await field('model').selectOption('');
+  const analysisRows = [{ ...a, role: 'main' }, { ...b, role: 'main' }, { ...c, role: 'work' }];
+  await report({ runs: analysisRows });
+  assert.match(await page.locator('.dashboard-composition').innerText(), /1,980/);
+  const composition = await page.locator('.dashboard-composition progress').evaluateAll(nodes => nodes.reduce((sum, node) => sum + node.value, 0));
+  assert.ok(Math.abs(composition - 100) < 0.0001, 'Composition excludes cache double counting');
+  await showTab('resources');
+  assert.equal((await latest('usage.request')).analysis, true);
+  await report({ runs: analysisRows, analysis: [
+    { agentId: a.agentId, runId: a.runId, resourceState: 'observed', resources: [{ kind: 'skill', name: 'design', action: 'read', count: 2 }, { kind: 'skill', name: 'design', action: 'invoke', count: 1 }], questionState: 'observed', question: { id: 'message-a', category: 'research' } },
+    { agentId: b.agentId, runId: b.runId, resourceState: 'observed', resources: [{ kind: 'document', name: 'docs/design.md', action: 'read', count: 1 }], questionState: 'observed', question: { id: 'message-b', category: 'unclassified' } },
+    { agentId: c.agentId, runId: c.runId, resourceState: 'missing', resources: [] }
+  ] });
+  assert.match(await page.locator('#dashboard-panel-resources').innerText(), /실행 2\/3건/);
+  assert.equal(await page.locator('#dashboard-panel-resources .dashboard-analysis-runs').count(), 0, 'The initial analysis view is charts, not a run list');
+  assert.equal(await page.locator('[data-analysis-metric="reach"] dd').innerText(), '100%', 'Reference share uses readable streams, not missing records');
+  assert.equal(await page.locator('.dashboard-activity-plot').count(), 1, 'Resource activity is presented over time');
+  assert.doesNotMatch(await page.locator('#dashboard-panel-resources').innerText(), /docs\/design.md/, 'Full paths appear only in selected source details');
+  await page.locator('[data-resource-kind="skill"] .dashboard-analysis-bar').first().focus(); await page.keyboard.press('Enter');
+  assert.match(await page.locator('#dashboard-resources-detail').innerText(), /읽기 2회.*호출 1회/);
+  await page.locator('#dashboard-panel-resources .dashboard-analysis-runs button').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#dashboard-panel-resources .dashboard-analysis-runs button').count(), 1);
+  await page.locator('#dashboard-panel-resources .dashboard-analysis-runs button').click();
+  assert.equal((await latest('control.logs.open')).runId, a.runId);
+  await showTab('questions');
+  assert.match(await page.locator('#dashboard-panel-questions').innerText(), /규칙으로 추정/);
+  assert.match(await page.locator('[data-analysis-group="research"]').innerText(), /50%/);
+  assert.match(await page.locator('[data-analysis-group="unclassified"]').innerText(), /미분류[\s\S]*50%/);
+  assert.equal(await page.locator('#dashboard-panel-questions .dashboard-analysis-runs').count(), 0, 'Question source messages are not rendered until a category is selected');
+  const previousRun = { ...a, runId: 'previous', at: at(8), role: 'main' };
+  const extraSkills = Array.from({ length: 7 }, (_, index) => ({ kind: 'skill', name: 'skill-' + index, action: 'read', count: 1 }));
+  await report({ runs: [...analysisRows, previousRun], analysis: [
+    { ...a, resourceState: 'observed', resources: extraSkills, questionState: 'observed', question: { id: 'new-research', category: 'research' } },
+    { ...b, resourceState: 'partial', resources: [{ kind: 'document', name: 'docs/architecture/design.md', action: 'read', count: 2 }], questionState: 'observed', question: { id: 'new-other', category: 'unclassified' } },
+    { ...previousRun, resourceState: 'observed', resources: [], questionState: 'observed', question: { id: 'old-research', category: 'research' } }
+  ] });
+  await field('period').selectOption('week');
+  assert.match(await page.locator('[data-analysis-group="research"]').innerText(), /이전 1건.*100%.*-50%p/);
+  assert.match(await page.locator('[data-analysis-group="unclassified"]').innerText(), /이전 0건.*\+50%p/);
+  await page.locator('[data-analysis-group="research"]').click();
+  assert.equal(await page.locator('#dashboard-questions-detail .dashboard-analysis-runs button').count(), 2, 'Current and comparison records are both available as evidence');
+  await page.getByRole('button', { name: '상세 닫기', exact: true }).click();
+  assert.equal(await page.locator('[data-analysis-group="research"]').evaluate(node => node === document.activeElement), true);
+  await showTab('resources');
+  assert.equal(await page.locator('[data-resource-kind="skill"] .dashboard-analysis-bar').count(), 5);
+  await page.getByRole('button', { name: '전체 7개 보기', exact: true }).click();
+  assert.equal(await page.locator('[data-resource-kind="skill"] .dashboard-analysis-bar').count(), 7, 'All ranks remain available beyond the initial summary');
+  await page.getByRole('button', { name: '상위 5개만 보기', exact: true }).click();
+  assert.equal(await page.locator('[data-resource-kind="skill"] .dashboard-analysis-bar').count(), 5);
+  assert.match(await page.locator('#dashboard-panel-resources').innerText(), /1건은 일부 기록/);
+  const barRatios = await page.locator('[data-resource-kind="skill"] .dashboard-ranking-fill').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().width / node.parentElement.getBoundingClientRect().width));
+  assert.ok(barRatios.every(ratio => Math.abs(ratio - .5) < .01), 'Bar lengths match the displayed 50% reference share');
+  await page.locator('[data-resource-kind="document"] .dashboard-analysis-bar').click();
+  assert.equal(await page.locator('.dashboard-analysis-source:visible').innerText(), 'docs/architecture/design.md');
+  await page.getByRole('button', { name: '상세 닫기', exact: true }).click();
+  for (const width of [360, 600, 1100]) {
+    await page.setViewportSize({ width, height: 850 });
+    for (const name of ['resources', 'questions']) {
+      await showTab(name);
+      assert.equal(await page.locator('.dashboard-content').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, name + ' fits at ' + width);
+      if (process.env.AF_BROWSER_EVIDENCE_DIR) await page.screenshot({ path: path.join(process.env.AF_BROWSER_EVIDENCE_DIR, `analysis-${name}-${width}.png`) });
+    }
+  }
+  await showTab('questions');
+  await field('period').selectOption('custom'); await field('from').fill('2030-01-01'); await field('to').fill('2030-01-02');
+  assert.equal(await page.locator('#dashboard-panel-questions .dashboard-analysis-runs').count(), 0);
+  assert.equal(await page.locator('#dashboard-panel-questions .dashboard-analysis-bar').count(), 0, 'Empty periods never render stale categories');
+  await field('period').selectOption('week');
+  await showTab('overview');
+  const geometry = await page.locator('#control-dashboard').boundingBox(), toolbar = await page.locator('.dashboard-toolbar').boundingBox();
+  for (const name of ['tokens', 'resources', 'questions', 'overview']) {
+    await showTab(name);
+    assert.deepEqual(await page.locator('#control-dashboard').boundingBox(), geometry, 'Tab content never resizes the dashboard');
+    assert.deepEqual(await page.locator('.dashboard-toolbar').boundingBox(), toolbar, 'Navigation stays in place');
+    if (process.env.AF_BROWSER_EVIDENCE_DIR) await page.screenshot({ path: path.join(process.env.AF_BROWSER_EVIDENCE_DIR, `dashboard-tab-${name}.png`) });
+  }
+  await page.setViewportSize({ width: 600, height: 300 });
+  await showTab('resources');
+  await page.locator('.dashboard-content').evaluate(element => { element.scrollTop = element.scrollHeight; });
+  assert.ok(await page.locator('.dashboard-content').evaluate(element => element.scrollTop > 0));
+  await showTab('questions');
+  assert.equal(await page.locator('.dashboard-content').evaluate(element => element.scrollTop), 0, 'A new tab starts with its filters visible');
+  await page.setViewportSize({ width: 1100, height: 850 });
+  await page.locator('[data-dashboard-tab="overview"]').focus(); await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('[data-dashboard-tab="tokens"]').getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('End'); assert.equal(await page.locator('[data-dashboard-tab="questions"]').getAttribute('aria-selected'), 'true');
+  await showTab('overview'); await accountReport(); await report();
+  await page.clock.install();
+  const beforeDelay = await loadingGeometry();
+  await page.locator('.dashboard-refresh').click(); await report();
+  await emit({ type: 'usage.account.report', requestId: (await latest('usage.account.request')).requestId, accounts: accountRows, refreshing: true });
+  await page.clock.fastForward(30001);
+  assert.match(await page.locator('.dashboard-account-refresh').innerText(), /갱신 지연/);
+  assert.equal(await page.locator('.dashboard-status').isVisible(), false, 'An account refresh timeout stays in the header instead of inserting a second banner');
+  assert.deepEqual(await loadingGeometry(), beforeDelay, 'A delayed account refresh also preserves the layout');
+  await accountReport(); await report(); await page.clock.resume();
+  console.log('Usage dashboard: overview priority, stable keyboard tabs, token composition, source-backed analysis and drilldown, filters, failures, persistence and responsive layout passed');
 };

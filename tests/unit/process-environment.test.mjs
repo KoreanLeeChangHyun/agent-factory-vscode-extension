@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 
 const environmentModule = await importTypeScript('src/infrastructure/agent-factory/providers/process-environment.ts');
-const { defaultPythonCommand, codexExecutable, configureCodexCli, resolveCodexCli, runtimeEnvironment, resolveClaudeCli, claudeExecutable, configureClaudeCli } = environmentModule;
+const { defaultPythonCommand, codexExecutable, configureCodexCli, resolveProviderCli, runtimeEnvironment, claudeExecutable, configureClaudeCli } = environmentModule;
 
 test("selected software directories reach child processes and automatic mode removes the overrides", () => {
   const { configureFactorySoftware, runtimePythonCommand } = environmentModule;
@@ -61,7 +61,7 @@ test("PATH selection keeps existing precedence and is reused by child environmen
   const first = join(root, "first"), second = join(root, "second");
   await mkdir(first); await mkdir(second);
   await executable(join(first, "codex")); await executable(join(second, "codex"));
-  const selection = await resolveCodexCli({ environment: { PATH: `${first}:${second}` }, platform: "linux", homeDirectory: root });
+  const selection = await resolveProviderCli("codex", { environment: { PATH: `${first}:${second}` }, platform: "linux", homeDirectory: root });
   assert.equal(selection.executable, join(first, "codex"));
   assert.equal(selection.source, "path");
   configureCodexCli(selection);
@@ -79,7 +79,7 @@ test("NVM-only discovery selects the highest stable semantic Node version and ca
     await executable(join(bin, "codex"));
     await executable(join(bin, "node"));
   }
-  const selection = await resolveCodexCli({ environment: { PATH: "/minimal" }, platform: "linux", homeDirectory: root });
+  const selection = await resolveProviderCli("codex", { environment: { PATH: "/minimal" }, platform: "linux", homeDirectory: root });
   assert.equal(selection.nodeVersion, "v24.1.3");
   assert.equal(selection.source, "nvm");
   configureCodexCli(selection);
@@ -95,12 +95,12 @@ test("configured absolute executable wins and unusable overrides fall back to th
   await mkdir(pathBin); await mkdir(configuredBin);
   await executable(join(pathBin, "codex")); await executable(join(configuredBin, "chosen-codex"));
   const environment = { PATH: pathBin };
-  const selection = await resolveCodexCli({ configuredPath: join(configuredBin, "chosen-codex"), environment, platform: "linux", homeDirectory: root });
+  const selection = await resolveProviderCli("codex", { configuredPath: join(configuredBin, "chosen-codex"), environment, platform: "linux", homeDirectory: root });
   assert.equal(selection.source, "configured");
   assert.equal(selection.executable, join(configuredBin, "chosen-codex"));
   // Unusable overrides (arguments, missing files, another host's Windows path) fall back to command discovery.
   for (const configuredPath of ["codex --version", join(root, "missing"), "C:/Users/Admin/codex.exe"]) {
-    const fallback = await resolveCodexCli({ configuredPath, environment, platform: "linux", homeDirectory: root });
+    const fallback = await resolveProviderCli("codex", { configuredPath, environment, platform: "linux", homeDirectory: root });
     assert.notEqual(fallback.source, "configured", configuredPath);
   }
 });
@@ -114,16 +114,16 @@ test("Linux host finds a user-local standalone symlink with a minimal or missing
   await executable(target);
   await symlink(target, join(bin, "codex"));
   for (const environment of [{ PATH: "/usr/bin:/bin" }, {}]) {
-    const selection = await resolveCodexCli({ environment, platform: "linux", homeDirectory: root });
+    const selection = await resolveProviderCli("codex", { environment, platform: "linux", homeDirectory: root });
     assert.equal(selection.executable, join(bin, "codex"));
     assert.equal(selection.source, "local");
     configureCodexCli(selection);
     assert.equal(runtimeEnvironment(environment, "linux", root).PATH.split(":")[0], bin);
   }
   await chmod(target, 0o644);
-  await assert.rejects(resolveCodexCli({ environment: {}, platform: "linux", homeDirectory: root }), /was not found/);
+  assert.equal(await resolveProviderCli("codex", { environment: {}, platform: "linux", homeDirectory: root }), undefined);
   await rm(target);
-  await assert.rejects(resolveCodexCli({ environment: {}, platform: "linux", homeDirectory: root }), /was not found/);
+  assert.equal(await resolveProviderCli("codex", { environment: {}, platform: "linux", homeDirectory: root }), undefined);
 });
 
 test("PATH and NVM keep precedence over a user-local installation", async (t) => {
@@ -137,8 +137,8 @@ test("PATH and NVM keep precedence over a user-local installation", async (t) =>
     await executable(join(bin, "codex"));
   }
   await executable(join(nvm, "node"));
-  assert.equal((await resolveCodexCli({ environment: { PATH: path }, platform: "linux", homeDirectory: root })).source, "path");
-  assert.equal((await resolveCodexCli({ environment: {}, platform: "linux", homeDirectory: root })).source, "nvm");
+  assert.equal((await resolveProviderCli("codex", { environment: { PATH: path }, platform: "linux", homeDirectory: root })).source, "path");
+  assert.equal((await resolveProviderCli("codex", { environment: {}, platform: "linux", homeDirectory: root })).source, "nvm");
 });
 
 test("missing CLI is distinct and native Windows does not claim NVM managed-runtime discovery", async (t) => {
@@ -147,8 +147,8 @@ test("missing CLI is distinct and native Windows does not claim NVM managed-runt
   const nvmBin = join(root, ".nvm", "versions", "node", "v24.1.0", "bin");
   await mkdir(nvmBin, { recursive: true });
   await executable(join(nvmBin, "codex")); await executable(join(nvmBin, "node"));
-  await assert.rejects(resolveCodexCli({ environment: { Path: "C:\\missing" }, platform: "win32", homeDirectory: root }), /was not found/);
-  await assert.rejects(resolveCodexCli({ environment: { PATH: "/missing" }, platform: "linux", homeDirectory: join(root, "other") }), /was not found/);
+  assert.equal(await resolveProviderCli("codex", { environment: { Path: "C:\\missing" }, platform: "win32", homeDirectory: root }), undefined);
+  assert.equal(await resolveProviderCli("codex", { environment: { PATH: "/missing" }, platform: "linux", homeDirectory: join(root, "other") }), undefined);
 });
 
 test("Claude CLI resolves from the configured path, PATH, then the user-local install", async () => {
@@ -162,12 +162,12 @@ test("Claude CLI resolves from the configured path, PATH, then the user-local in
       await writeFile(file, "#!/bin/sh\n");
       await chmod(file, 0o755);
     }
-    assert.equal(await resolveClaudeCli({ configuredPath: join(root, "chosen-claude"), environment: { PATH: onPath }, platform: "linux", homeDirectory: root }), join(root, "chosen-claude"));
-    assert.equal(await resolveClaudeCli({ configuredPath: "claude", environment: { PATH: onPath }, platform: "linux", homeDirectory: root }), join(onPath, "claude"));
-    assert.equal(await resolveClaudeCli({ environment: { PATH: onPath }, platform: "linux", homeDirectory: root }), join(onPath, "claude"));
-    assert.equal(await resolveClaudeCli({ environment: { PATH: "/minimal" }, platform: "linux", homeDirectory: root }), join(local, "claude"));
+    assert.equal((await resolveProviderCli("claude", { configuredPath: join(root, "chosen-claude"), environment: { PATH: onPath }, platform: "linux", homeDirectory: root }))?.executable, join(root, "chosen-claude"));
+    assert.equal((await resolveProviderCli("claude", { configuredPath: "claude", environment: { PATH: onPath }, platform: "linux", homeDirectory: root }))?.executable, join(onPath, "claude"));
+    assert.equal((await resolveProviderCli("claude", { environment: { PATH: onPath }, platform: "linux", homeDirectory: root }))?.executable, join(onPath, "claude"));
+    assert.equal((await resolveProviderCli("claude", { environment: { PATH: "/minimal" }, platform: "linux", homeDirectory: root }))?.executable, join(local, "claude"));
     await rm(join(local, "claude"));
-    assert.equal(await resolveClaudeCli({ environment: { PATH: "/minimal" }, platform: "linux", homeDirectory: root }), undefined);
+    assert.equal((await resolveProviderCli("claude", { environment: { PATH: "/minimal" }, platform: "linux", homeDirectory: root }))?.executable, undefined);
     configureClaudeCli(join(root, "chosen-claude"));
     assert.equal(claudeExecutable(), join(root, "chosen-claude"));
     configureClaudeCli(undefined);
@@ -197,9 +197,9 @@ test("Windows npm global shims resolve to the native Codex and Claude binaries",
   }
   // The npm directory is found through APPDATA even when PATH omits it.
   const environment = { PATH: join(root, "empty"), APPDATA: join(root, "AppData", "Roaming") };
-  const selection = await resolveCodexCli({ environment, platform: "win32", homeDirectory: root });
+  const selection = await resolveProviderCli("codex", { environment, platform: "win32", homeDirectory: root });
   assert.deepEqual([selection.executable, selection.source], [codex, "local"]);
-  assert.equal(await resolveClaudeCli({ environment, platform: "win32", homeDirectory: root }), claude);
+  assert.equal((await resolveProviderCli("claude", { environment, platform: "win32", homeDirectory: root }))?.executable, claude);
 });
 
 test("a terminal-only PATH entry is found when the extension host PATH is minimal (macOS GUI, SSH, containers)", async (t) => {
@@ -209,9 +209,9 @@ test("a terminal-only PATH entry is found when the extension host PATH is minima
   await mkdir(shellOnly, { recursive: true });
   await executable(join(shellOnly, "codex")); await executable(join(shellOnly, "claude"));
   const options = { environment: { PATH: "/usr/bin" }, platform: "linux", homeDirectory: root, terminalPath: async () => [shellOnly] };
-  const selection = await resolveCodexCli(options);
+  const selection = await resolveProviderCli("codex", options);
   assert.deepEqual([selection.executable, selection.source], [join(shellOnly, "codex"), "shell"]);
-  assert.equal(await resolveClaudeCli(options), join(shellOnly, "claude"));
+  assert.equal((await resolveProviderCli("claude", options))?.executable, join(shellOnly, "claude"));
 });
 
 test("WSL prefers Linux installs over Windows entries appended to PATH", async (t) => {
@@ -220,7 +220,7 @@ test("WSL prefers Linux installs over Windows entries appended to PATH", async (
   const linuxBin = join(root, "linux-bin");
   await mkdir(linuxBin); await executable(join(linuxBin, "codex"));
   const windowsEntry = "/mnt/c/Users/Admin/AppData/Roaming/npm";
-  const selection = await resolveCodexCli({ environment: { PATH: `${windowsEntry}:${linuxBin}`, WSL_DISTRO_NAME: "Ubuntu" },
+  const selection = await resolveProviderCli("codex", { environment: { PATH: `${windowsEntry}:${linuxBin}`, WSL_DISTRO_NAME: "Ubuntu" },
     platform: "linux", homeDirectory: root, probe: async () => true });
   assert.equal(selection.executable, join(linuxBin, "codex"));
 });
@@ -232,9 +232,9 @@ test("a candidate that does not start is skipped in favor of the next working in
   await mkdir(broken); await mkdir(working, { recursive: true });
   await executable(join(broken, "codex")); await executable(join(working, "codex"));
   const options = { environment: { PATH: broken }, platform: "linux", homeDirectory: root };
-  assert.equal((await resolveCodexCli({ ...options, probe: async path => !path.startsWith(broken) })).executable, join(working, "codex"));
+  assert.equal((await resolveProviderCli("codex", { ...options, probe: async path => !path.startsWith(broken) })).executable, join(working, "codex"));
   // With no working candidate, the first installation is still reported rather than hidden.
-  assert.equal((await resolveCodexCli({ ...options, probe: async () => false })).executable, join(broken, "codex"));
+  assert.equal((await resolveProviderCli("codex", { ...options, probe: async () => false })).executable, join(broken, "codex"));
 });
 
 test("fnm-managed Node versions are discovered like nvm", async (t) => {
@@ -243,7 +243,7 @@ test("fnm-managed Node versions are discovered like nvm", async (t) => {
   const bin = join(root, ".local/share/fnm/node-versions/v22.3.0/installation/bin");
   await mkdir(bin, { recursive: true });
   await executable(join(bin, "codex")); await executable(join(bin, "node"));
-  const selection = await resolveCodexCli({ environment: { PATH: "" }, platform: "linux", homeDirectory: root });
+  const selection = await resolveProviderCli("codex", { environment: { PATH: "" }, platform: "linux", homeDirectory: root });
   assert.deepEqual([selection.executable, selection.source, selection.nodeVersion], [join(bin, "codex"), "nvm", "v22.3.0"]);
 });
 
@@ -262,6 +262,6 @@ test("Windows Claude native installer, pnpm shims and a stale Windows override a
   await chmod(join(pnpmHome, "codex.cmd"), 0o755);
   const environment = { PATH: "", PNPM_HOME: pnpmHome, USERPROFILE: root };
   const options = { environment, platform: "win32", homeDirectory: root, configuredPath: "D:/old/codex.exe" };
-  assert.equal((await resolveCodexCli(options)).executable, codex);
-  assert.equal(await resolveClaudeCli(options), nativeClaude);
+  assert.equal((await resolveProviderCli("codex", options)).executable, codex);
+  assert.equal((await resolveProviderCli("claude", options))?.executable, nativeClaude);
 });

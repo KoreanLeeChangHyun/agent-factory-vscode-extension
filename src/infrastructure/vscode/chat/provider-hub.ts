@@ -6,11 +6,17 @@ import { ProviderAuthentication } from "../settings/provider-authentication";
 import { type ProviderId, isProviderDetected, providerStatuses } from "../../agent-factory/providers/provider-detection";
 import { installProviderCliVersion } from "../../agent-factory/providers/provider-cli-installer";
 import { localize } from "../../../common/localization";
-import { pluginUpdateMode, providerVersions, redetectProviders, refreshProviderVersions, savePluginUpdateMode, saveProviderPath, updateProviderPlugins, configuredFactoryPaths, saveFactoryPath } from "../settings/provider-settings";
+import { pluginUpdateMode, providerVersions, redetectProviders, refreshProviderVersions, savePluginUpdateMode, saveProviderPath, updateProviderPlugins, configuredFactoryPaths, effectiveFactoryPaths, saveFactoryPath, configuredDevelopmentPluginRoot } from "../settings/provider-settings";
+import { expectsToolServer, locateAgentFactoryExec, pluginRootOf, providerPluginRoot } from "../../agent-factory/plugin/plugin-locator";
+import { developmentPluginRoot, runtimeExecOverride } from "../../agent-factory/plugin/development-plugin";
 import { readProviderModels } from "../../agent-factory/providers/model-catalog";
+import { providerFallbackModels } from "../../../modules/chat/provider-switch";
 import { readProviderVersionCatalog } from "../../agent-factory/providers/provider-version-catalog";
-import { findPackageManager, pythonAvailable, readFactoryDependencies, setupLaunch, SETUP_TARGETS, type SetupTarget } from "../../agent-factory/providers/provider-setup";
-import { defaultPythonCommand } from "../../agent-factory/providers/process-environment";
+import { pythonAvailable, readFactoryDependencies, setupLaunch, SETUP_TARGETS, type SetupTarget } from "../../agent-factory/providers/provider-setup";
+import { installManagedSoftware, managedSoftwareComplete, managedToolsRoot } from "../../agent-factory/providers/managed-tools";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { configureFactorySoftware, defaultPythonCommand } from "../../agent-factory/providers/process-environment";
 import * as vscode from "vscode";
 
 export interface ProviderHubHost {
@@ -20,6 +26,7 @@ export interface ProviderHubHost {
   readonly broadcast: (message: HostMessage) => Promise<void>;
   readonly connectPanelRuntime: (managed: ManagedPanel) => Promise<RuntimeConnection>;
   readonly effectiveModel: (managed: ManagedPanel) => string | undefined;
+  readonly exhaustedProviders?: () => ReadonlySet<string>;
 }
 
 /** Provider CLIs shared by every chat: detection, plugin updates, CLI installs, sign-in state and the model list. */
@@ -30,7 +37,17 @@ export class ProviderHub implements vscode.Disposable {
   private providerAuth?: ProviderAuthentication;
   private setupTerminal?: vscode.Terminal;
   private setupListener?: vscode.Disposable;
+  /** The panel that started the running installer; its runtime rechecks the test tools afterwards. */
+  private setupPanel?: ManagedPanel;
   private setupReadRevision = 0;
+  private testToolsCheck?: Promise<void>;
+  /** Test tools are installed by themselves once per session when the check finds them missing. */
+  private testToolsInstallTried = false;
+  private toolServerUpdateTried = false;
+  private managedInstall?: Promise<void>;
+  private managedState: { readonly state: "ready" | "installing" | "failed"; readonly step?: string; readonly error?: string } = { state: "ready" };
+  /** The Node.js and Playwright package the last test tool check used, for installing Chromium's system libraries. */
+  private testToolRuntime?: { readonly node: string; readonly module: string };
   private dependencyErrors: Partial<Record<FactorySoftwareId, string>> = {};
 
   public constructor(private readonly host: ProviderHubHost) {}
@@ -40,16 +57,22 @@ export class ProviderHub implements vscode.Disposable {
     this.setupListener?.dispose();
   }
 
-  public async handleMessage(managed: ManagedPanel, message: ClientMessageOf<"providers.request" | "providers.detect" | "providers.configure" | "providers.pick" | "providers.updateMode.select" | "providers.update" | "providers.cli.install" | "providers.auth.request" | "providers.login" | "providers.versions.request" | "providers.setup" | "providers.dependencies.detect" | "providers.dependencies.configure" | "providers.dependencies.pick">): Promise<void> {
+  public async handleMessage(managed: ManagedPanel, message: ClientMessageOf<"providers.request" | "providers.detect" | "providers.configure" | "providers.pick" | "providers.updateMode.select" | "providers.update" | "providers.cli.install" | "providers.auth.request" | "providers.login" | "providers.versions.request" | "providers.setup" | "providers.dependencies.detect" | "providers.dependencies.configure" | "providers.dependencies.pick" | "providers.testTools.detect" | "providers.testTools.setup" | "providers.managed.install">): Promise<void> {
     switch (message.type) {
+      case "providers.testTools.detect":
+      case "providers.testTools.setup":
+        await this.checkTestTools(managed, message.type === "providers.testTools.setup" ? "setup" : "doctor");
+        return;
       case "providers.dependencies.detect":
         await this.publishSetupState();
         return;
       case "providers.dependencies.configure":
       case "providers.dependencies.pick": {
         try {
+          // Playwright is a package folder; everything else is an executable file.
+          const folder = message.dependency === "playwright";
           const path = message.type === "providers.dependencies.configure" ? message.path : (await vscode.window.showOpenDialog({
-            canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
+            canSelectFiles: !folder, canSelectFolders: folder, canSelectMany: false,
             title: localize("ui.providers.path", message.dependency), openLabel: localize("ui.providers.pick")
           }))?.[0]?.fsPath;
           if (path !== undefined) {
@@ -60,6 +83,11 @@ export class ProviderHub implements vscode.Disposable {
           this.dependencyErrors[message.dependency] = error instanceof Error ? error.message : String(error);
         } finally {
           await this.publishSetupState();
+        }
+        // A chosen or cleared test tool path is checked again with the runtime environment it now produces.
+        if (message.dependency === "playwright" || message.dependency === "chromium") {
+          configureFactorySoftware(configuredFactoryPaths());
+          await this.checkTestTools(managed, "doctor");
         }
         return;
       }
@@ -110,19 +138,33 @@ export class ProviderHub implements vscode.Disposable {
         await this.host.post(managed.panel, { type: "providers.auth", ...this.providerAuthentication().snapshot() });
         await this.providerAuthentication().refresh();
         return;
-      case "providers.login":
-        if (this.providerAuthentication().login(message.provider) === "unavailable") {
+      case "providers.login": {
+        const login = this.providerAuthentication().login(message.provider);
+        if (login === "unavailable") {
           await this.host.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.providers.login.unavailable") });
+        } else if (login === "signed-in") {
+          // agy has no sign-in command; opening its session is only useful for switching accounts.
+          const provider = message.provider;
+          const open = localize("ui.providers.login.open-session");
+          void vscode.window.showInformationMessage(localize("ui.providers.login.already", PROVIDER_LABELS[provider]), open).then(choice => {
+            if (choice === open) this.providerAuthentication().login(provider, { force: true });
+          });
         }
         return;
+      }
       case "providers.setup":
         await this.startSetup(managed, message.targets);
+        return;
+      case "providers.managed.install":
+        await this.ensureManagedSoftware(true);
         return;
       case "providers.versions.request":
         void this.publishSetupState();
         void this.providerAuthentication().refresh();
         await refreshProviderVersions(this.host.context.extension?.packageJSON?.version);
         await this.host.broadcast({ type: "providers.status", providers: providerStatuses(), busy: this.providerRefresh !== undefined, errors: this.providerErrors, pluginUpdateMode: pluginUpdateMode(), versions: providerVersions() });
+        // The providers' plugin copies are known only now that their versions were read.
+        void this.publishSetupState();
         await this.host.post(managed.panel, { type: "providers.catalog", catalog: await readProviderVersionCatalog(
           providerStatuses(), Object.fromEntries(Object.entries(providerVersions()).map(([id, value]) => [id, value?.plugin]))
         ) });
@@ -133,14 +175,136 @@ export class ProviderHub implements vscode.Disposable {
   /** Python and the other plugin runtime dependencies, and which missing pieces this machine has an installer for. */
   public async publishSetupState(): Promise<void> {
     const revision = ++this.setupReadRevision;
-    // The Python the runtime is started with: the configured path, or the platform default.
-    const paths = configuredFactoryPaths();
+    // The software the runtime is started with: a path chosen by hand, the managed copy, or the system command.
+    const configured = configuredFactoryPaths();
+    const paths = effectiveFactoryPaths();
     const pythonCommand = paths.python || defaultPythonCommand();
-    const [python, packageManager, dependencies] = await Promise.all([
-      pythonAvailable(pythonCommand), findPackageManager(), readFactoryDependencies(undefined, undefined, pythonCommand, paths)]);
-    const installable = SETUP_TARGETS.filter(target => setupLaunch([target], { packageManager }) !== undefined);
+    const [python, dependencies, runtime] = await Promise.all([
+      pythonAvailable(pythonCommand), readFactoryDependencies(undefined, undefined, pythonCommand, paths, undefined, configured), this.runtimeLocation()]);
+    const installable = SETUP_TARGETS.filter(target => setupLaunch([target], { playwright: this.testToolRuntime }) !== undefined);
     if (revision !== this.setupReadRevision) return;
-    await this.host.broadcast({ type: "providers.setup.state", python, running: this.setupTerminal !== undefined, installable, dependencies, dependencyErrors: { ...this.dependencyErrors } });
+    await this.host.broadcast({ type: "providers.setup.state", python, running: this.setupTerminal !== undefined, installable, dependencies,
+      dependencyErrors: { ...this.dependencyErrors }, runtime, managed: { ...this.managedState, root: managedToolsRoot() } });
+  }
+
+  /**
+   * Install Python, Git, Node.js and PyYAML into the recommended tools folder when they are not there yet, without
+   * administrator rights. Runs by itself at startup; `force` repairs or retries from the providers tab.
+   */
+  public ensureManagedSoftware(force = false): Promise<void> {
+    if (this.managedInstall) return this.managedInstall;
+    if (!force && managedSoftwareComplete()) return Promise.resolve();
+    this.managedInstall = (async () => {
+      const publish = (state: typeof this.managedState) => { this.managedState = state; return this.publishSetupState(); };
+      try {
+        await publish({ state: "installing", step: "download" });
+        await installManagedSoftware({ onStep: step => { void publish({ state: "installing", step }); } });
+        this.managedState = { state: "ready" };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // Another window holds the install; wait for it instead of reporting a failure.
+        if (existsSync(join(managedToolsRoot(), ".install.lock")) && /Another window/.test(message)) {
+          await publish({ state: "installing", step: "elsewhere" });
+          while (existsSync(join(managedToolsRoot(), ".install.lock"))) await new Promise(resolve => setTimeout(resolve, 5_000));
+          this.managedState = managedSoftwareComplete() ? { state: "ready" } : { state: "failed", error: message };
+        } else {
+          this.managedState = { state: "failed", error: message };
+        }
+      } finally {
+        this.managedInstall = undefined;
+      }
+      // Every subsequent runtime process uses the managed copies.
+      configureFactorySoftware(effectiveFactoryPaths());
+      await this.publishSetupState();
+    })();
+    return this.managedInstall;
+  }
+
+  /**
+   * The plugin's test tools (Playwright and Chromium), detected or installed by its own testing runtime. Node.js is the
+   * Agent Factory software row, so only these two are reported. Every panel receives the result of a running check.
+   */
+  private checkTestTools(managed: ManagedPanel, command: "doctor" | "setup"): Promise<void> {
+    let installAfter = false;
+    this.testToolsCheck ??= (async () => {
+      await this.host.broadcast({ type: "providers.testTools", busy: true });
+      try {
+        const connection = await this.host.connectPanelRuntime(managed);
+        if (!connection.available) throw new Error(connection.diagnostic);
+        if (!connection.client.testing) throw new Error(localize("ui.providers.testTools.unsupported"));
+        // A failed install still leaves something to show: the check that follows says what is installed now.
+        let failure: string | undefined;
+        const result = await connection.client.testing(command).catch(async (error: unknown) => {
+          if (command !== "setup") throw error;
+          failure = error instanceof Error ? error.message : String(error);
+          return connection.client.testing!("doctor");
+        });
+        const paths = configuredFactoryPaths();
+        const dependencies = (Array.isArray(result.dependencies) ? result.dependencies : [])
+          .filter((item): item is Record<string, unknown> => item !== null && typeof item === "object");
+        const pathOf = (id: string) => dependencies.find(item => item.id === id && item.available === true && typeof item.path === "string")?.path as string | undefined;
+        const node = pathOf("node"), module = pathOf("playwright");
+        this.testToolRuntime = node && module ? { node, module } : undefined;
+        const tools = dependencies.filter(item => item.id === "playwright" || item.id === "chromium")
+          .map(item => ({
+            id: item.id as "playwright" | "chromium", available: item.available === true,
+            ...(typeof item.version === "string" ? { version: item.version } : {}),
+            ...(typeof item.path === "string" ? { path: item.path } : {}),
+            ...(typeof item.error === "string" ? { error: item.error } : {}),
+            ...(paths[item.id as "playwright" | "chromium"] ? { configuredPath: paths[item.id as "playwright" | "chromium"] } : {}),
+            // Downloaded but unable to start for missing shared libraries (checked on a clean ubuntu:24.04, 2026-10-28).
+            ...(item.id === "chromium" && item.available !== true && typeof item.error === "string"
+              && /error while loading shared libraries|missing dependencies/i.test(item.error) ? { systemLibraries: true } : {})
+          }));
+        await this.host.broadcast({ type: "providers.testTools", busy: false, tools, ...(failure ? { error: failure } : {}) });
+        if (tools.some(tool => "systemLibraries" in tool)) void this.publishSetupState();
+        // Missing test tools install into the recommended folder by themselves, once per session.
+        if (command === "doctor" && !this.testToolsInstallTried && tools.some(tool => !tool.available && !("systemLibraries" in tool))) {
+          this.testToolsInstallTried = true;
+          installAfter = true;
+        }
+      } catch (error) {
+        await this.host.broadcast({ type: "providers.testTools", busy: false, error: error instanceof Error ? error.message : String(error) });
+      } finally {
+        this.testToolsCheck = undefined;
+      }
+      if (installAfter) await this.checkTestTools(managed, "setup");
+    })();
+    return this.testToolsCheck;
+  }
+
+  /** The plugin root a chat connection uses, found by the same rules and overrides as the connection itself. */
+  private async runtimeLocation(): Promise<({ readonly path: string } | { readonly error: string }) & { readonly copies?: readonly { readonly provider: ProviderId; readonly version: string; readonly path?: string }[]; readonly toolServer?: "present" | "missing" | "outdated" }> {
+    // Every detected provider keeps its own copy; each is shown so they can be compared with the one chats run.
+    const versions = providerVersions();
+    const copies = await Promise.all(providerStatuses().filter(status => status.detected)
+      .flatMap(status => typeof versions[status.id]?.plugin === "string" ? [{ provider: status.id, version: versions[status.id]!.plugin as string }] : [])
+      .map(async copy => ({ ...copy, ...(await providerPluginRoot(copy.provider, copy.version).then(path => path ? { path } : {}, () => ({}))) })));
+    const located = await this.locatedRuntime();
+    // One tool server serves every run: the one in the copy chats run. A copy without it, while this extension
+    // expects it, is an outdated plugin; the plugin update installs it, once per session.
+    let toolServer: "present" | "missing" | "outdated" | undefined;
+    if ("path" in located) {
+      toolServer = existsSync(join(located.path, "scripts", "tool_server.py")) ? "present"
+        : expectsToolServer(this.host.context.extension?.packageJSON?.version) ? "outdated" : "missing";
+      if (toolServer === "outdated" && !this.toolServerUpdateTried) {
+        this.toolServerUpdateTried = true;
+        void this.updateProviderPluginsNow();
+      }
+    }
+    return { ...located, ...(copies.length ? { copies } : {}), ...(toolServer ? { toolServer } : {}) };
+  }
+
+  private async locatedRuntime(): Promise<{ readonly path: string } | { readonly error: string }> {
+    try {
+      const isDevelopment = this.host.context.extensionMode === vscode.ExtensionMode.Development;
+      const configuredPath = runtimeExecOverride(isDevelopment, developmentPluginRoot(isDevelopment, process.env, configuredDevelopmentPluginRoot()),
+        vscode.workspace.getConfiguration("agentFactory.mainChat").get<string>("runtimeExecPath"));
+      const location = await locateAgentFactoryExec({ configuredPath, requiredVersion: this.host.context.extension?.packageJSON?.version });
+      return location.available ? { path: pluginRootOf(location.execPath) } : { error: location.diagnostic };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   /**
@@ -152,17 +316,20 @@ export class ProviderHub implements vscode.Disposable {
       this.setupTerminal.show();
       return;
     }
-    const launch = setupLaunch(targets, { packageManager: await findPackageManager() });
+    const launch = setupLaunch(targets, { playwright: this.testToolRuntime });
     if (!launch) {
       await this.host.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.providers.setup.unavailable") });
       return;
     }
     const terminal = vscode.window.createTerminal({ name: localize("ui.providers.setup.terminal"), shellPath: launch.file, shellArgs: [...launch.args] });
     this.setupTerminal = terminal;
+    this.setupPanel = managed;
     this.setupListener ??= vscode.window.onDidCloseTerminal(closed => {
       if (closed !== this.setupTerminal) return;
       this.setupTerminal = undefined;
       void this.refreshProviders().then(() => this.publishSetupState());
+      // Installed software may be what the test tools were missing.
+      if (this.setupPanel && !this.setupPanel.disposed) void this.checkTestTools(this.setupPanel, "doctor");
     });
     terminal.show();
     await this.publishSetupState();
@@ -198,6 +365,8 @@ export class ProviderHub implements vscode.Disposable {
         this.providerRefresh = undefined;
       }
       await this.host.broadcast({ type: "providers.status", providers: providerStatuses(), busy: false, errors: this.providerErrors, pluginUpdateMode: pluginUpdateMode(), versions: providerVersions() });
+      // Plugin copies and their paths follow the versions just read.
+      void this.publishSetupState();
       // A changed executable may belong to another account; never show the old sign-in state for it.
       if (this.providerAuth) void this.providerAuth.refresh();
       try {
@@ -232,6 +401,8 @@ export class ProviderHub implements vscode.Disposable {
         this.providerRefresh = undefined;
       }
       await this.host.broadcast({ type: "providers.status", providers: providerStatuses(), busy: false, errors: this.providerErrors, pluginUpdateMode: pluginUpdateMode(), versions: providerVersions() });
+      // Plugin copies and their paths follow the versions just read.
+      void this.publishSetupState();
     })();
     this.providerRefresh = refresh;
     return refresh;
@@ -254,6 +425,8 @@ export class ProviderHub implements vscode.Disposable {
         this.providerRefresh = undefined;
       }
       await this.host.broadcast({ type: "providers.status", providers: providerStatuses(), busy: false, errors: this.providerErrors, pluginUpdateMode: pluginUpdateMode(), versions: providerVersions() });
+      // Plugin copies and their paths follow the versions just read.
+      void this.publishSetupState();
     })();
     this.providerRefresh = refresh;
     return refresh;
@@ -264,6 +437,6 @@ export class ProviderHub implements vscode.Disposable {
     const models = await readProviderModels(undefined, undefined, undefined, undefined, {
       codex: isProviderDetected("codex"), claude: isProviderDetected("claude"), antigravity: isProviderDetected("antigravity")
     });
-    if (models !== undefined) await this.host.post(managed.panel, { type: "models.list", models });
+    if (models !== undefined) await this.host.post(managed.panel, { type: "models.list", models, fallbacks: providerFallbackModels(models, this.host.exhaustedProviders?.()) });
   }
 }

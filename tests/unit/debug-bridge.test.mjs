@@ -8,6 +8,9 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 const { DebugBridge, parseRequest } = await importTypeScript("src/infrastructure/vscode/chat/debug-bridge.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
 
+// The bridge's polling and settle windows scaled down tenfold; every ordering below keeps the same proportions.
+const FAST = { pollMs: 40, heartbeatMs: 500, settleMs: 150, delegationPollMs: 200 };
+
 async function until(read, what, tries = 200) {
   for (let index = 0; index < tries; index++) {
     const value = await read().catch(() => undefined);
@@ -84,7 +87,7 @@ test("a send request drives the chat composer, traces both directions and settle
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const { state, host } = fixture();
-  const bridge = state.bridge = new DebugBridge(directory, host);
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
   await bridge.start();
   const heartbeat = JSON.parse(await readFile(join(directory, "bridge.json"), "utf8"));
@@ -130,8 +133,8 @@ test("a send request drives the chat composer, traces both directions and settle
 test("a send waits for the Editor's combined answer before it settles", async t => {
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const { state, host } = fixture({ editorMs: 2_500 });
-  const bridge = state.bridge = new DebugBridge(directory, host);
+  const { state, host } = fixture({ editorMs: 250 });
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
   await bridge.start();
   await writeFile(join(directory, "requests", "t3.json"), JSON.stringify({ schemaVersion: 1, id: "t3", action: "send", messages: ["묶음"], gapMs: 0 }));
@@ -144,7 +147,7 @@ test("clear, snapshot, status, unknown chats and invalid requests produce explic
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const { state, host } = fixture();
-  const bridge = state.bridge = new DebugBridge(directory, host);
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
   await bridge.start();
   const requests = { clear: { action: "clear" }, snap: { action: "snapshot", chat: "debug-panel" }, stat: { action: "status" },
@@ -190,7 +193,7 @@ test("a request that leaves its chat in two tabs fails, and a reload is not chec
   let reloads = 0;
   host.reload = async () => { reloads++; };
   state.debugTabs = 2;
-  const bridge = state.bridge = new DebugBridge(directory, host);
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
   await bridge.start();
   for (const [id, action] of [["dup", "snapshot"], ["all", "status"], ["restart", "reload"]]) {
@@ -210,7 +213,7 @@ test("a capture writes the chat's serialized document beside the trace and repor
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const { state, host } = fixture();
-  const bridge = state.bridge = new DebugBridge(directory, host);
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
   await bridge.start();
   await writeFile(join(directory, "requests", "shot.json"), JSON.stringify({ schemaVersion: 1, id: "shot", action: "capture", clicks: ["#model-button"] }));
@@ -226,6 +229,18 @@ test("a capture writes the chat's serialized document beside the trace and repor
   assert.doesNotMatch(trace, /<body>/, "the trace keeps the document's size, not the document");
 });
 
+test("live form controls require an explicit kept capture and reject arbitrary actions", () => {
+  const value = { schemaVersion: 1, id: "forms", action: "capture", keep: true,
+    controls: [{ kind: "select", selector: "[data-experience-mode]", value: "runs" }, { kind: "fill", selector: "input", value: "근거" }] };
+  assert.equal(JSON.stringify(parseRequest(value).controls), JSON.stringify(value.controls));
+  assert.throws(() => parseRequest({ ...value, keep: false }), /capture --keep/);
+  assert.throws(() => parseRequest({ ...value, action: "status" }), /capture --keep/);
+  for (const control of [{ kind: "eval", selector: "body", value: "1" }, { kind: "fill", selector: "input", value: 3 },
+    { kind: "fill", selector: "input", value: "text", script: "unsafe()" }]) {
+    assert.throws(() => parseRequest({ ...value, controls: [control] }), /controls/);
+  }
+});
+
 test("a send waits for work the conductor delegated and records the conductor's report of it", async t => {
   // 2026-10-18 Worker test: the send settled on "작업자에게 위임했습니다", before the Worker ran and its report arrived.
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
@@ -235,7 +250,7 @@ test("a send waits for work the conductor delegated and records the conductor's 
   state.delegation = { pending: true, runs: [worker] };
   const asked = [];
   host.delegation = async (panelId, since) => { asked.push({ panelId, since }); return state.delegation; };
-  const bridge = state.bridge = new DebugBridge(directory, host);
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
   await bridge.start();
   await writeFile(join(directory, "requests", "follow.json"), JSON.stringify({ schemaVersion: 1, id: "follow", action: "send", messages: ["작업자에게 맡겨 주세요"] }));
@@ -282,7 +297,7 @@ test("a test the previous extension host left running is marked interrupted when
   await writeFile(trace, "");
   await writeFile(join(directory, "results", "w2.json"), JSON.stringify({ schemaVersion: 1, id: "w2", status: "running", phase: "waiting for answers", pid: 1, trace }));
   await writeFile(join(directory, "results", "done.json"), JSON.stringify({ schemaVersion: 1, id: "done", status: "settled", pid: 1 }));
-  const bridge = state.bridge = new DebugBridge(directory, host);
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
   await bridge.start();
   const interrupted = JSON.parse(await readFile(join(directory, "results", "w2.json"), "utf8"));
@@ -300,8 +315,9 @@ test("a capture with a view captures that control center screen and closes a scr
   const { state, host } = fixture();
   const targets = [];
   let closed = 0;
-  host.controlCenter = async (panelId, view) => { targets.push({ panelId, view }); return view === "performers" ? { id: "control-center:performers:/sandbox", opened: true, close() { closed++; } } : undefined; };
-  const bridge = state.bridge = new DebugBridge(directory, host);
+  host.open = async () => { throw new Error('The unrelated chat has not finished restoring'); };
+  host.controlCenter = async (panelId, view, interactive) => { targets.push({ panelId, view, interactive }); return view === "performers" ? { id: "control-center:performers:/sandbox", opened: true, close() { closed++; } } : undefined; };
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
   await bridge.start();
   await writeFile(join(directory, "requests", "center.json"), JSON.stringify({ schemaVersion: 1, id: "center", action: "capture", view: "performers" }));
@@ -309,7 +325,7 @@ test("a capture with a view captures that control center screen and closes a scr
   const result = id => until(async () => { const value = JSON.parse(await readFile(join(directory, "results", `${id}.json`), "utf8")); return value.status !== "running" && value; }, id);
   const center = await result("center");
   assert.equal(center.status, "settled");
-  assert.deepEqual(targets[0], { panelId: "debug-panel", view: "performers" });
+  assert.deepEqual(targets[0], { panelId: "debug-panel", view: "performers", interactive: false });
   const request = state.posted.find(message => message.type === "debug.capture.request");
   assert.ok(request, "the capture request reached the screen");
   assert.match(await readFile(center.capture.html, "utf8"), /<body>/);
@@ -317,5 +333,33 @@ test("a capture with a view captures that control center screen and closes a scr
   const missing = await result("missing");
   assert.equal(missing.status, "failed");
   assert.match(missing.error, /No control center screen "nowhere"/);
+  const controls = [{ kind: "select", selector: "select", value: "lessons" }];
+  await writeFile(join(directory, "requests", "kept.json"), JSON.stringify({ schemaVersion: 1, id: "kept", action: "capture", view: "performers", keep: true, controls }));
+  const kept = await result("kept");
+  assert.equal(kept.status, "settled");
+  assert.deepEqual(targets.at(-1), { panelId: "debug-panel", view: "performers", interactive: true });
+  const keptRequest = state.posted.filter(message => message.type === "debug.capture.request").at(-1);
+  assert.deepEqual(keptRequest.controls, controls);
+  assert.equal(keptRequest.restore, false);
+  assert.equal(closed, 1, "a kept interactive screen remains open for the next step");
   assert.throws(() => parseRequest({ schemaVersion: 1, id: "a", action: "capture", view: "../x" }));
+});
+
+test("sandbox observation reset carries explicit authorization without reopening an old chat", async t => {
+  assert.throws(() => parseRequest({ schemaVersion: 1, id: "reset", action: "reset-sandbox-view" }), /authorization/);
+  const directory = await mkdtemp(join(tmpdir(), "af-debug-reset-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { state, host } = fixture();
+  const references = [];
+  host.resetSandboxView = async reference => { references.push(reference); return { clearedChats: 3, clearedFlows: 6 }; };
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
+  t.after(() => bridge.dispose()); await bridge.start();
+  await writeFile(join(directory, "requests", "reset.json"), JSON.stringify({ schemaVersion: 1, id: "reset", action: "reset-sandbox-view", authorizationReference: "message:reset" }));
+  const result = await until(async () => { const value = JSON.parse(await readFile(join(directory, "results", "reset.json"), "utf8")); return value.status !== "running" && value; }, "reset result");
+  assert.equal(result.status, "settled");
+  assert.equal(result.clearedChats, 3);
+  assert.equal(result.clearedFlows, 6);
+  assert.deepEqual(references, ["message:reset"]);
+  assert.deepEqual(state.opened, []);
+  assert.deepEqual(state.delivered, []);
 });

@@ -196,7 +196,7 @@ test("the production connection factory accepts an explicit project after folder
     runInNewContext(output.outputFiles[0].text, { module: factoryModule, exports: factoryModule.exports, console, process,
       Buffer, URL, setTimeout, clearTimeout, require(name) {
         if (name === "vscode") return vscode;
-        if (name.endsWith("/chat-panel-manager")) return { ChatPanelManager: class { constructor(_context, _templates, _status, connect) { this.connect = connect; } } };
+        if (name.endsWith("/chat-panel-manager")) return { ChatPanelManager: class { constructor(_context, _templates, _status, connect) { this.connect = connect; } ensureManagedSoftware() { return Promise.resolve(); } } };
         if (name.endsWith("/chat-template-renderer")) return { ChatTemplateRenderer: class {} };
         if (name.endsWith("/plugin-locator")) return { async locateAgentFactoryExec() { return { available: true, execPath: "/fixture/exec.py" }; } };
         if (name.endsWith("/agent-client")) return { AgentFactoryClient: class { constructor(_exec, root) { this.root = root; } async diagnose() { return { available: true }; } } };

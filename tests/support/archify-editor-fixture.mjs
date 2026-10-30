@@ -14,7 +14,13 @@ export function fixture(renderer, options = {}) {
   // A workspace Memento shared by every panel of this fixture, so reopening a diagram can be checked.
   const memento=options.memento ?? new Map();
   const states={get:key=>memento.get(key),update:async(key,value)=>{memento.set(key,structuredClone(value));}};
+  // The Problems panel: the latest diagnostics per document URI, as the editor last reported them.
+  const problems=new Map();
+  const diagnostics={set:(target,list)=>problems.set(target.toString(),list),delete:target=>problems.delete(target.toString()),dispose(){}};
+  class Range{constructor(line,character,endLine,endCharacter){this.start={line,character};this.end={line:endLine,character:endCharacter};}}
+  class Diagnostic{constructor(range,message,severity){this.range=range;this.message=message;this.severity=severity;}}
   const vscode={
+    Range, Diagnostic, DiagnosticSeverity:{Error:0}, languages:{createDiagnosticCollection:()=>diagnostics},
     Uri:{joinPath:(root,...parts)=>uri(join(root.fsPath,...parts)),file:uri}, env:{language:'ko'},
     ViewColumn:{Beside:2}, ExtensionMode:{Development:2}, ColorThemeKind:{Light:1,Dark:2,HighContrast:3,HighContrastLight:4},
     window:{registerCustomEditorProvider:(...args)=>{registrations.push(args);return{dispose(){}};}, activeColorTheme:{kind:options.themeKind ?? 1},
@@ -35,8 +41,8 @@ export function fixture(renderer, options = {}) {
     onDidReceiveMessage:fn=>{received=fn;return{dispose(){received=undefined;}};},
     async postMessage(message){messages.push(message);await options.postMessage?.(message);return true;}},
     onDidDispose:fn=>{disposed=fn;return{dispose(){}};}};
-  const provider=new module.exports.ArchifyEditor(uri(resolve('.')),renderer,options.states===false?undefined:states);
-  return {provider,panel,messages,commands,registrations,vscode,uri,exports:module.exports,memento,dialogs,writes,htmls,
+  const provider=new module.exports.ArchifyEditor(uri(resolve('.')),renderer,options.states===false?undefined:states,diagnostics);
+  return {provider,panel,messages,commands,registrations,vscode,uri,exports:module.exports,memento,dialogs,writes,htmls,problems,
     theme:()=>{for(const fn of themes)fn();},
     send:data=>received(data),save:document=>{for(const fn of saves)fn(document);},
     dispose:()=>disposed(), listenerCount:()=>saves.size+themes.size};

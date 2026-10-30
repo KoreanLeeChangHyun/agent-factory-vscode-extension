@@ -32,10 +32,10 @@ test('task-flow aggregation reuses unchanged histories and invalidates all input
   assert.equal(context.getFlows().length, 0);
 });
 
-const activeSelection = source.slice(source.indexOf('  function displayTaskFlows()'), source.indexOf('  function unfinishedFlow('));
-test('only terminal workflow states leave the active workflow panel', () => {
-  const context = { state: { childAgents: [] }, currentTaskFlows: () => [], acceptedTaskAgent: () => true };
-  runInNewContext(activeSelection + '\nglobalThis.display = displayTaskFlows; globalThis.ended = workflowEnded;', context);
+const workflowState = source.slice(source.indexOf('  function workflowEnded('), source.indexOf('  function childTaskName('));
+test('only terminal driver states mark an engine workflow as ended', () => {
+  const context = {};
+  runInNewContext(workflowState + '\nglobalThis.ended = workflowEnded;', context);
   for (const status of ['completed', 'failed', 'cancelled', 'runtime-error']) {
     assert.equal(context.ended({ engine: true, engineStatus: status }), true, status);
   }
@@ -43,23 +43,18 @@ test('only terminal workflow states leave the active workflow panel', () => {
     assert.equal(context.ended({ engine: true, engineStatus: status }), false, String(status));
   }
   assert.equal(context.ended({ engine: false, engineStatus: 'completed' }), false, 'direct cards follow their exact run state');
-  context.currentTaskFlows = () => [{ id: 'accepted', tasks: [{ agentId: 'work', runId: 'run', status: 'pending' }] },
-    { id: 'draft', tasks: [{ agentId: 'draft-work', runId: 'draft-run', status: 'pending' }] }];
-  context.state.childAgents = [{ agentId: 'work', runId: 'run', status: 'accepted' }];
-  assert.deepEqual(Array.from(context.display(), flow => flow.id), ['accepted'],
-    'a restored accepted workflow is shown, while identifiers alone do not activate a draft');
 });
 
-const dismissal = source.slice(source.indexOf('  function taskDismissKey('), source.indexOf('  function taskStopKey('));
+const dismissal = source.slice(source.indexOf('  function createTaskDismiss('), source.indexOf('  function taskStopKey('));
 const stage = (id, run = 'run-one', extra = {}) => ({ id, title: id, agentId: 'worker', runId: run, status: 'running', ...extra });
 const flow = (id, tasks, extra = {}) => ({ id, tasks, ...extra });
 function dismissView(state) {
   const sent = [];
-  const context = { state, t: key => key, renders: 0, saves: 0, sent,
+  const context = { state, t: key => key, saves: 0, sent,
     taskDeletesPending: new Set(), taskFlowSnapshot: undefined,
     validTaskFlowId: value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value),
     vscode: { postMessage: message => sent.push(message) }, runStageList: { dataset: {} },
-    renderWorkLoopPanel() { context.renders++; }, persist() { context.saves++; },
+    persist() { context.saves++; },
     document: { getElementById() { return { dataset: {} }; }, createElement() { return { append() {}, setAttribute() {}, addEventListener(_name, handler) { this.click = handler; } }; },
       createElementNS() { return { append() {}, setAttribute() {} }; } } };
   runInNewContext(dismissal, context);
@@ -108,20 +103,18 @@ test('confirmed deletion removes both stages and stale snapshots, keeps Main pro
   assert.equal(original.tasks.length, 3, 'caller snapshot is not mutated');
   const restored = dismissView(JSON.parse(JSON.stringify(state)));
   assert.deepEqual(Array.from(restored.state.taskFlows[0].tasks, task => task.id), ['other']);
-  state.dismissedTasks = ['legacy-ui-hide'];
-  assert.equal(ctx.visibleTaskFlows([original])[0].tasks.length, 3, 'legacy hides never replace physical deletion');
 });
 
 const slotSource = source.slice(source.indexOf('  function liveTaskStatus('), source.indexOf('  function summarizeTaskFlow('))
-  + source.slice(source.indexOf('  function taskDismissKey('), source.indexOf('  function finishTaskStop('))
-  + source.slice(source.indexOf('  function workflowEnded('), source.indexOf('  function unfinishedFlow('));
+  + source.slice(source.indexOf('  function createTaskDismiss('), source.indexOf('  function finishTaskStop('))
+  + workflowState;
 function slotView(state) {
   const element = tag => ({ tag, className: '', dataset: {}, attributes: {}, children: [],
     get childElementCount() { return this.children.length; },
     append(...children) { this.children.push(...children); }, setAttribute(k, v) { this.attributes[k] = v; },
     addEventListener(_name, handler) { this.click = handler; } });
   const sent = [];
-  const context = { state, t: key => key, persist() {}, renderWorkLoopPanel() {}, vscode: { postMessage: message => sent.push(message) },
+  const context = { state, t: key => key, persist() {}, vscode: { postMessage: message => sent.push(message) },
     taskStopsPending: new Set(), taskStopErrors: new Map(), taskDeletesPending: new Set(), validTaskFlowId: value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value), document: { createElement: element, createElementNS: (_ns, tag) => element(tag) } };
   runInNewContext(slotSource, context);
   const slot = (flow, stages, rowStages) => {

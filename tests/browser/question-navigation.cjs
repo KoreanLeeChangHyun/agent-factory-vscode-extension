@@ -67,6 +67,39 @@ async function checkQuestionNavigation(page) {
   // assistant bodies should not all be revisited for each appended activity.
   if (enforce) assert.equal(report.offPageFlowTextReads, 0);
   console.log(JSON.stringify(report));
+  await page.locator('#question-button').click();
+  const search = page.locator('#question-search');
+  await search.fill('mEsSaGe 998');
+  assert.equal(await page.locator('#question-list mark').first().innerText(), 'Message 998');
+  assert.match(await page.locator('.question-search-count').innerText(), /1.*500/);
+  assert.equal(await items.count(), 1, 'Search spans all loaded question pages');
+  assert.equal(await items.first().textContent(), 'Message 998');
+  for (const size of [{ width: 465, height: 556 }, { width: 721, height: 402 }]) {
+    await page.setViewportSize(size);
+    await page.waitForFunction(() => {
+      const box = document.getElementById('question-search').getBoundingClientRect();
+      return box.x >= 0 && box.y >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    });
+    const bounds = await search.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= size.width && bounds.y + bounds.height <= size.height);
+    assert.equal(await search.evaluate(node => node === document.activeElement), true);
+  }
+  if (process.env.AF_CHAT_SEARCH_SCREENSHOT) await page.screenshot({ path: process.env.AF_CHAT_SEARCH_SCREENSHOT });
+  await page.setViewportSize({ width: 795, height: 900 });
+  await search.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('[data-id="nav-998"]').evaluate(el => el === document.activeElement), true);
+  await page.locator('#question-button').click();
+  await search.fill('<no matching question>');
+  assert.equal(await items.count(), 0);
+  assert.match(await page.locator('#question-list').innerText(), /No matching loaded questions/);
+  await search.fill('');
+  assert.equal(await items.count(), 100);
+  await page.keyboard.press('Escape');
+  // Restore the page used by the existing pagination scenario.
+  await page.locator('#question-button').click();
+  await page.locator('[data-question-page="next"]').click();
+  await page.keyboard.press('Escape');
   if (enforce) {
     await page.setViewportSize({ width: 320, height: 740 });
     await page.locator('#question-button').click();
@@ -102,5 +135,22 @@ async function checkQuestionNavigation(page) {
     assert.equal(await page.locator('.question-page').count(), 0);
     await page.keyboard.press('Escape');
   }
+  await emit({ type: 'session.bound', agentId: 'nav-search', conversationId: 'search', reset: true });
+  await emit({ type: 'conversation.history', agentId: 'nav-search', history: { conversationId: 'search', messages: [
+    { id: 'ko-question', runId: 'ko-run', type: 'user', text: '한글 질문' },
+    { id: 'file-question', runId: 'file-run', type: 'user', text: '', attachments: [{ name: '보고서.md' }] }
+  ] } });
+  await page.locator('#question-button').click();
+  await search.fill('한글'.normalize('NFD'));
+  assert.equal(await items.count(), 1);
+  assert.equal(await items.first().textContent(), '한글 질문');
+  await search.fill('보고서');
+  assert.equal(await items.count(), 1);
+  assert.match(await items.first().textContent(), /보고서.md/);
+  assert.match(await items.first().locator('.question-match-source').innerText(), /Attachment match: 보고서.md/);
+  assert.equal(await items.first().locator('mark').innerText(), '보고서');
+  await emit({ type: 'conversation.cleared', conversationId: 'cleared-search' });
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await items.count(), 0);
 }
 module.exports = { checkQuestionNavigation };

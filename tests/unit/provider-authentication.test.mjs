@@ -142,7 +142,8 @@ function controller(overrides = {}) {
       return executable.includes("claude") ? result(1, '{"loggedIn":false}') : result(0, "", "Logged in using ChatGPT");
     }),
     environment: () => overrides.environment ?? { PATH: "/selected/bin:/usr/bin", SECRET_TOKEN: "do-not-forward" },
-    platform: overrides.platform ?? "linux"
+    platform: overrides.platform ?? "linux",
+    ...(overrides.sessionCheckMs ? { sessionCheckMs: overrides.sessionCheckMs } : {})
   });
   return { auth, window, published, probes, setStatuses(value) { statuses = value; } };
 }
@@ -180,6 +181,54 @@ test("an exited but still open sign-in terminal is replaced, and missing CLIs ne
   assert.equal(window.terminals.length, 2);
   assert.equal(auth.login("antigravity"), "unavailable");
   assert.equal(window.terminals.length, 2);
+});
+
+test("agy has no sign-in command: a confirmed sign-in opens no session unless asked, and an open session stops showing sign-in once confirmed", async () => {
+  const usage = JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets: [] }] } } });
+  let signedIn = false;
+  const { auth, window } = controller({
+    statuses: [{ id: "antigravity", detected: true, path: "/home/me/.local/bin/agy", source: "path" }],
+    probe: async () => signedIn ? result(0, usage) : result(1, "Please sign in"),
+    sessionCheckMs: 10
+  });
+  const until = async condition => { for (let index = 0; index < 200 && !condition(); index += 1) await new Promise(resolve => setTimeout(resolve, 5)); };
+  try {
+    // Not confirmed yet: the session opens because it shows agy's sign-in screen.
+    assert.equal(auth.login("antigravity"), "started");
+    assert.deepEqual(window.terminals[0].options.shellArgs, []);
+    assert.deepEqual(auth.snapshot().signingIn, ["antigravity"]);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.deepEqual(auth.snapshot().signingIn, ["antigravity"]);
+    signedIn = true;
+    await until(() => auth.snapshot().signingIn.length === 0);
+    // The session stays open for use, but no longer reads as an unfinished sign-in.
+    assert.deepEqual(auth.snapshot().signingIn, []);
+    assert.equal(auth.snapshot().auth.antigravity.state, "signed-in");
+    assert.equal(window.terminals[0].disposed, false);
+    assert.equal(auth.login("antigravity"), "shown");
+    window.close(window.terminals[0]);
+    await auth.refresh();
+    // Signed in and no session open: report it instead of opening a session that cannot sign in.
+    assert.equal(auth.login("antigravity"), "signed-in");
+    assert.equal(window.terminals.length, 1);
+    // Switching accounts still opens the session on request.
+    assert.equal(auth.login("antigravity", { force: true }), "started");
+    assert.equal(window.terminals.length, 2);
+  } finally {
+    auth.dispose();
+  }
+});
+
+test("CLIs with their own sign-in command keep the terminal lifetime as the sign-in state", async () => {
+  const { auth } = controller({ sessionCheckMs: 10, probe: async () => result(0, "", "Logged in using ChatGPT") });
+  await auth.refresh();
+  try {
+    assert.equal(auth.login("codex"), "started");
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.deepEqual(auth.snapshot().signingIn, ["codex"]);
+  } finally {
+    auth.dispose();
+  }
 });
 
 test("remote and Windows hosts use the CLI chosen by that host's detection", () => {

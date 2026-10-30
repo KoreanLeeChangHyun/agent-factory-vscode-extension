@@ -10,7 +10,7 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
   const { t, vscode, prompt, menu, isComposing, onDraftChanged } = host;
   let shortcuts = [], loaded = false, open = false, query = "", scope = "all", trigger = null, active = 0, editing = null, status = "", pendingSave = null;
   const TRIGGER = /(^|\s)\/([^\s/]*)$/;
-  const BUILT_INS = ["planning", "interview", "migration", "lessons", "contract", "work", "workVerification", "pipeline", "goal"];
+  const BUILT_INS = ["planning", "interview", "migration", "lessons", "contract", "work", "workVerification", "pipeline", "goal", "testing"];
 
   function builtIns() {
     return BUILT_INS.map(key => ({ id: "builtin-" + key, key, builtIn: true, name: t("shortcuts.builtin." + key + ".name"),

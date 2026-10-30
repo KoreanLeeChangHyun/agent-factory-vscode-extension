@@ -40,7 +40,7 @@ test('host initialization behavior clears a stale Webview boundary before applyi
   );
   const state = {
     conversationId: 'conversation-old', timeline: [{ type: 'assistant', text: 'old' }],
-    pendingRequests: [{ id: 'pending' }], startedMessageIds: ['old-message'],
+    pendingRequests: [{ id: 'pending' }], startedMessageIds: ['old-message'], secureMessageIds: [],
     contextUsedTokens: 50, contextWindowTokens: 100, weeklyUsedPercent: 20,
     workUnits: {}, childAgents: [{ agentId: 'work-old' }], agentId: 'main-agent'
   };
@@ -76,7 +76,7 @@ test('host initialization behavior clears a stale Webview boundary before applyi
 test('matching conversation boundary retains history and accepts current usage', () => {
   const handler = script.slice(script.indexOf('      case "host.initialize":'), script.indexOf('      case "syntax.theme":'));
   const resetHelper = script.slice(script.indexOf('  function resetConversationState()'), script.indexOf('  function renderSettingMenu('));
-  const state = { conversationId: 'conversation-current', timeline: [{ type: 'assistant', text: 'current' }], pendingRequests: [], startedMessageIds: [], workUnits: {}, childAgents: [] };
+  const state = { conversationId: 'conversation-current', timeline: [{ type: 'assistant', text: 'current' }], pendingRequests: [], startedMessageIds: [], secureMessageIds: [], workUnits: {}, childAgents: [] };
   const message = { type: 'host.initialize', panelId: 'panel', title: 'Main', role: 'main', projectName: 'project', runtimeAvailable: true, conversationId: 'conversation-current', resetConversation: false, capabilities: { send: {} }, running: false, fastMode: false, queueCount: 0, contextUsedTokens: 25, contextWindowTokens: 100, weeklyUsedPercent: 10, statusItems: [] };
   const context = {
     messageViewStates: new Map(), currentTaskFlows: () => [], scheduleTimelineRender() {}, state, message, document: { body: { dataset: {} }, getElementById: () => ({ style: {} }) }, currentCapabilities: () => ({}), appendNotice() {}, safeCount: value => value, safeCountOrUndefined: value => value, safePercentOrUndefined: value => value, safeResetsAtOrUndefined: value => value, normalizeModel: value => value, normalizeAgentFastModes: () => ({}), normalizeSettingValue: value => value, normalizeStatusItems: value => value, updateModeControls() {}, renderTimeline() {}, renderStatusBar() {}, renderStatusCatalog() {}, updateRunControls() {}, receiveBotPrompt() {}, receiveBotCharacter() {}, renderBotModels() {}, renderShortcuts() {}, botMenu: { querySelectorAll: () => [] }, factoryBot: { classList: { toggle() {} } }, persist() {}, vscode: { postMessage() {} }, settingOptions: { reasoning: [] }, Date };

@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
 
 async function checkMessageSubmission(page) {
+  // Offscreen transcript entries use content-visibility; read their retained labels
+  // without depending on whether the browser has painted that entry this frame.
+  const submissionText = async row => (await row.locator('.message-submission > span').allTextContents()).join('\n');
   const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work', 'plan-work'] };
   await page.evaluate(capability => window.postMessage({ type: 'host.initialize', panelId: 'submission', role: 'main', runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, capabilities: { submit: capability, send: capability } }, '*'), capability);
   await page.waitForFunction(() => window.saved?.panelId === 'submission');
@@ -20,10 +23,10 @@ async function checkMessageSubmission(page) {
   await page.evaluate(({ sent, submission }) => window.postMessage({ type: 'chat.started', id: sent.id, text: sent.text, attachments: [], submission }, '*'), { sent, submission });
   const message = page.locator(`[data-id="${sent.id}"]`);
   await message.waitFor();
-  assert.equal(await message.locator('.message-submission').innerText(), 'Contract');
-  assert.match(await message.innerText(), /Original contract request/);
+  assert.equal(await submissionText(message), 'Contract');
+  assert.match(await message.textContent(), /Original contract request/);
   assert.equal(await message.locator('.message-guidance').count(), 0);
-  assert.ok(!(await message.innerText()).includes(submission.guidance));
+  assert.ok(!(await message.textContent()).includes(submission.guidance));
   assert.equal(await message.locator('script').count(), 0);
   for (const [id, metadata, expected] of [
     ['ordinary-submission', { taskMode: 'direct', businessMode: 'normal', goal: false }, ''],
@@ -35,7 +38,7 @@ async function checkMessageSubmission(page) {
     await page.evaluate(({ id, metadata }) => window.postMessage({ type: 'chat.started', id, text: id, attachments: [], submission: metadata }, '*'), { id, metadata });
     const row = page.locator(`[data-id="${id}"]`);
     await row.waitFor();
-    assert.equal(expected ? await row.locator('.message-submission').innerText() : await row.locator('.message-submission').count(), expected || 0);
+    assert.equal(expected ? await submissionText(row) : await row.locator('.message-submission').count(), expected || 0);
     assert.equal(await row.locator('details').count(), 0);
   }
   await page.waitForFunction(() => window.saved.timeline.some(item => item.id === "legacy-submission"));
@@ -54,10 +57,10 @@ async function checkMessageSubmission(page) {
   await page.evaluate(saved => sessionStorage.setItem("submission-restoration-fixture", JSON.stringify(saved)), saved);
   await page.reload();
   await message.waitFor();
-  assert.equal(await message.locator('.message-submission').innerText(), 'Contract');
+  assert.equal(await submissionText(message), 'Contract');
   assert.equal(await message.locator('.message-guidance').count(), 0);
   assert.deepEqual(await page.evaluate(id => window.saved.timeline.find(item => item.id === id).submission, sent.id), submission);
-  assert.ok(!(await page.locator('[data-id="maestro-submission"]').innerText()).includes('Maestro'));
+  assert.ok(!(await page.locator('[data-id="maestro-submission"]').textContent()).includes('Maestro'));
   assert.equal(await page.locator('[data-id="legacy-submission"] .message-submission').count(), 0);
 }
 module.exports = { checkMessageSubmission };

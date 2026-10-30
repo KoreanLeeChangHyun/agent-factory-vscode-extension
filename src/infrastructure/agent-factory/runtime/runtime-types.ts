@@ -44,6 +44,7 @@ export interface RunStatus {
 }
 
 export interface RunResult extends RunStatus {
+  readonly images?: readonly import("../../../common/types/generated-image").GeneratedImage[];
   readonly decisionKind?: "approval" | "clarification";
   readonly text: string;
 }
@@ -75,6 +76,7 @@ export interface HandoffStatus {
 }
 
 export type RunUpdate =
+  | { readonly kind: "generatedImage"; readonly image: import("../../../common/types/generated-image").GeneratedImage }
   | { readonly kind: "contextObservation"; readonly observation: ContextObservation }
   | { readonly kind: "interviewQuestion"; readonly question: import("../../../common/types/business-mode").InterviewQuestion }
   | { readonly kind: "commentary"; readonly text: string }
@@ -116,6 +118,7 @@ export interface ConversationHistory {
   readonly nextBefore?: string;
   readonly messages: readonly {
     readonly type: "user" | "assistant" | "interview";
+    readonly secureInput?: boolean;
     readonly id: string;
     readonly runId: string;
     readonly text: string;
@@ -123,6 +126,7 @@ export interface ConversationHistory {
     readonly phase?: "final";
     readonly submission?: import("../../../protocol/messages").MessageSubmission;
     readonly capturedRequest?: string;
+    readonly images?: readonly import("../../../common/types/generated-image").GeneratedImage[];
   }[];
 }
 

@@ -97,26 +97,31 @@ async function checkMaestro(page) {
   const init = {type:'host.initialize',panelId:'maestro-panel',agentId:'main-maestro',role:'main',runtimeAvailable:true,botsEnabled:false,botsAvailable:false,companionAvailable:false,executionMode:'workspace-write',capabilities:{submit:capability,send:capability}};
   await post(init);
   await post({type:"execution.updated",mode:"workspace-write"});
-  await page.locator('#prompt').fill('Original draft');
-  await post({...init,maestroMode:true});
-  assert.equal(await page.locator('#prompt').inputValue(),'Original draft');
-  await page.locator('#send-button').click();
-  const request = await page.evaluate(() => window.sentMessages.filter(value=>value.type==='chat.send').at(-1));
-  assert.equal(request.execution.businessMode,'maestro');
-  assert.equal(request.execution.taskMode,'orchestrate');
-  assert.equal(request.execution.agentPermissions.main,'workspace-write');
-  await post({type:'chat.pending',id:request.id});
-  await post({...init,maestroMode:false});
-  assert.equal(await page.evaluate(()=>window.saved.pendingRequests[0].execution.businessMode),'maestro');
-  await post({type:'chat.rejected',id:request.id});
-  if (await page.locator('#pending-queue-toggle').getAttribute('aria-expanded') !== 'true') await page.locator('#pending-queue-toggle').click();
-  await page.locator('[data-queue-recover]').click();
-  await page.locator('#send-button').click();
-  const retry=await page.evaluate(()=>window.sentMessages.filter(value=>value.type==='chat.send').at(-1));
-  assert.equal(retry.id,request.id);
-  assert.deepEqual(retry.execution,request.execution,'Recovery retains captured Maestro mode after the toggle is turned off');
+  const requestOnly = process.argv.includes('--request-view-only') || process.argv.includes('--request-format-only');
+  let request = { id: 'request-format' };
+  // Request rendering has no dependency on queue rejection/recovery.
+  if (!requestOnly) {
+    await page.locator('#prompt').fill('Original draft');
+    await post({...init,maestroMode:true});
+    assert.equal(await page.locator('#prompt').inputValue(),'Original draft');
+    await page.locator('#send-button').click();
+    request = await page.evaluate(() => window.sentMessages.filter(value=>value.type==='chat.send').at(-1));
+    assert.equal(request.execution.businessMode,'maestro');
+    assert.equal(request.execution.taskMode,'orchestrate');
+    assert.equal(request.execution.agentPermissions.main,'workspace-write');
+    await post({type:'chat.pending',id:request.id});
+    await post({...init,maestroMode:false});
+    assert.equal(await page.evaluate(()=>window.saved.pendingRequests[0].execution.businessMode),'maestro');
+    await post({type:'chat.rejected',id:request.id});
+    if (await page.locator('#pending-queue-toggle').getAttribute('aria-expanded') !== 'true') await page.locator('#pending-queue-toggle').click();
+    await page.locator('[data-queue-recover]').click();
+    await page.locator('#send-button').click();
+    const retry=await page.evaluate(()=>window.sentMessages.filter(value=>value.type==='chat.send').at(-1));
+    assert.equal(retry.id,request.id);
+    assert.deepEqual(retry.execution,request.execution,'Recovery retains captured Maestro mode after the toggle is turned off');
 
-  await post({type:'chat.started',id:request.id,text:request.text,attachments:[],submission:{businessMode:'maestro',taskMode:'orchestrate',goal:false,runId:'run-main',acceptedAt:'2026-10-07T20:00:00Z'}});
+    await post({type:'chat.started',id:request.id,text:request.text,attachments:[],submission:{businessMode:'maestro',taskMode:'orchestrate',goal:false,runId:'run-main',acceptedAt:'2026-10-07T20:00:00Z'}});
+  }
   const entries=[{id:'flow-one',title:'Integration flow',mainAgentId:'main-maestro',workAgentId:'worker',loopId:'loop-one',status:'active',updatedAt:'2026-10-07T20:00:00Z',tasks:[
     {id:'prior',title:'Prior completed task',workStatus:'completed',runs:[{role:'work',agentId:'worker',runId:'run-prior',status:'completed',receipt:{outcome:'completed'}}]},
     {id:'task-one',title:'Actual runtime task',description:'Original: preserve queue\nInterpretation: connect state\nAssumption: none',completionCriteria:'Runtime connected',workStatus:'running',allocation:{profile:{id:'work',reason:'Integration'},session:{strategy:'reuse',reason:'Same task'},writeScopeReason:'main.ts',dependencies:[{taskId:'prior',source:'receipt',revision:'r1',confirmed:true}],inputs:[{source:request.id,revision:'run-main',capturedAt:'2026-10-07T20:00:00Z',confirmed:true}],sharedResources:[{resource:'main.ts',ownerTaskId:'self',confirmed:true}],parallelCandidate:false},runs:[{role:'work',agentId:'worker',runId:'run-work',parentRunId:'run-main',status:'running',model:'designated-model',attempt:1,usage:{inputTokens:100,cachedInputTokens:20,outputTokens:null,reasoningOutputTokens:null},context:{observedAt:'2026-10-07T20:00:00Z',estimated:true},handoff:{slot:'B',epoch:2}}]}
@@ -273,7 +278,7 @@ async function checkMaestro(page) {
   assert.deepEqual(centerErrors,[]);
   await page.close();
 }
-module.exports={checkMaestro};
+module.exports={checkMaestro, checkWorkerRowMotionView};
 
 async function checkNoMatch(page, post, entries) {
   for (const language of ['en', 'ko']) {
@@ -522,6 +527,79 @@ async function openWorkerTask(page, task, agent) {
 }
 
 async function checkRequestView(page, post) {
+  const { readFileSync, writeFileSync } = require('node:fs');
+  const { requestFields } = await (await import('../support/import-typescript.mjs')).importTypeScript('src/infrastructure/agent-factory/runtime/request-presentation.ts');
+  const legacy = readFileSync(path.join(__dirname, '../fixtures/legacy-work-request.md'), 'utf8')
+    .replace(/> \[Chat proposal references;[\s\S]*?> \[End chat proposal references\]/,
+      block => block.replace(/\n> ?/g, ' '));
+  // VS Code contributes a quote background in its Webview default stylesheet.
+  // Put that host rule before the product styles, as in the actual Webview.
+  await page.evaluate(() => {
+    const sheet = [...document.styleSheets].find(s => s.href?.endsWith('/theme.css'));
+    sheet.insertRule('blockquote { background: var(--vscode-textBlockQuote-background, #222); }', 0);
+  });
+  await post({ type: 'request.view', view: { title: '프로젝트 문서 규칙 마이그레이션', agentId: 'worker', runId: 'legacy',
+    fields: requestFields(legacy), changes: [], original: legacy, metadata: '{}' } });
+  const legacyPanel = page.locator('#request-panel-0');
+  const evidence = await legacyPanel.evaluate(el => ({ html: el.innerHTML, text: el.innerText,
+    codeBlocks: el.querySelectorAll('pre').length,
+    quotes: [...el.querySelectorAll('blockquote')].map(q => ({ text: q.innerText, background: getComputedStyle(q).backgroundColor })) }));
+  if (process.env.REQUEST_VIEW_EVIDENCE) {
+    writeFileSync(path.join(process.env.REQUEST_VIEW_EVIDENCE, 'legacy-request-dom.json'), JSON.stringify(evidence, null, 2));
+    await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'legacy-request.png') });
+  }
+  assert.equal(evidence.codeBlocks, 0, 'Quoted ordinary sentences are prose, not code');
+  assert.doesNotMatch(evidence.text, /Chat proposal references|The JSON line above|Supplied (?:Git|managed|live|attachment)/);
+  assert.match(evidence.text, /문서의 의미·언어·출처·권한/);
+  assert.doesNotMatch(evidence.text, /docs\/source.md|None stated\./);
+  assert.match(evidence.text, /지정되지 않음/);
+  const referenceFold = legacyPanel.locator('details[data-request-references]');
+  assert.equal(await referenceFold.getAttribute('open'), null);
+  await referenceFold.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  assert.match(await legacyPanel.innerText(), /docs\/source.md/);
+  assert.ok(evidence.quotes.every(q => q.background === 'rgba(0, 0, 0, 0)'), 'Ordinary quoted text has no code-like background');
+  await page.keyboard.press('Escape');
+  // Optional read-only observation payload, kept outside automated fixtures.
+  if (process.env.AF_REAL_REQUEST_VIEW) {
+    const actual = JSON.parse(readFileSync(process.env.AF_REAL_REQUEST_VIEW, 'utf8'));
+    for (const [name, fields] of [['before', actual.before], ['after', requestFields(actual.original)]]) {
+      await post({ type: 'request.view', view: { ...actual, fields } });
+      if (name === 'before') await page.evaluate(() => {
+        const sheet = [...document.styleSheets].find(s => s.href?.endsWith('/theme.css'));
+        sheet.insertRule('.maestro-request-markdown blockquote { background: var(--vscode-textBlockQuote-background, #222); }', sheet.cssRules.length);
+      });
+      const actualEvidence = await page.locator('#request-panel-0').evaluate(el => ({ html: el.innerHTML, text: el.innerText,
+        codeBlocks: el.querySelectorAll('pre').length,
+        quotes: [...el.querySelectorAll('blockquote')].map(q => ({ background: getComputedStyle(q).backgroundColor })) }));
+      if (name === 'after') {
+        assert.equal(actualEvidence.codeBlocks, 0);
+        assert.doesNotMatch(actualEvidence.text, /Chat proposal references|The JSON line above|Supplied (?:Git|managed|live|attachment)/);
+        assert.ok(actualEvidence.quotes.every(q => q.background === 'rgba(0, 0, 0, 0)'));
+      } else {
+        assert.match(actualEvidence.text, /Chat proposal references/);
+        assert.ok(actualEvidence.quotes.every(q => q.background === 'rgb(34, 34, 34)'));
+      }
+      if (process.env.REQUEST_VIEW_EVIDENCE) {
+        writeFileSync(path.join(process.env.REQUEST_VIEW_EVIDENCE, 'actual-request-' + name + '-dom.json'), JSON.stringify(actualEvidence, null, 2));
+        await page.screenshot({ path: path.join(process.env.REQUEST_VIEW_EVIDENCE, 'actual-request-' + name + '.png') });
+      }
+      await page.keyboard.press('Escape');
+      if (name === 'before') await page.evaluate(() => {
+        const sheet = [...document.styleSheets].find(s => s.href?.endsWith('/theme.css'));
+        sheet.deleteRule(sheet.cssRules.length - 1);
+      });
+    }
+  }
+  await page.evaluate(() => [...document.styleSheets].find(s => s.href?.endsWith('/theme.css')).deleteRule(0));
+  const intendedCode = '    console.log("사용자 코드");\n    console.log("공백 보존");';
+  const fresh = 'Title: 코드 참고\n\n## Goal\n' + intendedCode + '\n\n## References\n- 첨부: docs/source.md';
+  await post({ type: 'request.view', view: { title: '코드 참고', agentId: 'worker', runId: 'new',
+    fields: requestFields(fresh), changes: [], original: fresh, metadata: '{}' } });
+  assert.equal(await page.locator('#request-panel-0 pre code').textContent(), 'console.log("사용자 코드");\nconsole.log("공백 보존");\n');
+  await page.locator('#request-panel-0 details[data-request-references] summary').click();
+  assert.match(await page.locator('#request-panel-0').innerText(), /docs\/source.md/);
+  await page.keyboard.press('Escape');
   const original = '# 목표\n' + '긴 한국어 요청과😀원문 보존\n'.repeat(1800) + '마지막 완료 조건을 보존합니다.';
   const view = { title: '작업 A · 설정 복원과 재작업 이력', agentId: 'worker-A', runId: 'run-A2',
     workflowId: 'flow-A', taskId: 'task-A',
@@ -1543,7 +1621,7 @@ async function checkWorkerNames(page, post) {
   await page.locator('[data-center-worker="work-api-7f3a"] .maestro-worker-select').click();
   assert.equal(await page.locator('#maestro-detail').getAttribute('data-worker-id'),'work-api-7f3a');
   assert.equal(await page.locator('#maestro-detail h2').textContent(),'claude-opus-5-5');
-  assert.match(await page.locator('#maestro-detail .maestro-worker-assignment').textContent(),/Sub-domainAPI 개발Employment purpose주문 조회 API 개발/);
+  assert.match(await page.locator('#maestro-detail .maestro-worker-assignment').textContent(),/Task domainAPI 개발Employment purpose주문 조회 API 개발/);
   assert.match(await page.locator('#maestro-detail [data-open-session="work-api-7f3a"]').getAttribute('title'),/work-api-7f3a/);
   // Task history: each finished entry keeps its time and state and links that exact run's request and report.
   const history=await page.locator('#maestro-detail .maestro-worker-history-item').evaluateAll(items=>items.map(item=>[item.querySelector('[data-center-task]').dataset.centerTask,item.querySelector('.maestro-state').dataset.status,Boolean(item.querySelector('.maestro-time')?.textContent),[...item.querySelectorAll('[data-document]')].map(doc=>doc.dataset.document+':'+(doc.dataset.documentRun||doc.textContent))]));
@@ -1954,12 +2032,50 @@ async function checkWorkerStatusTime(page, post) {
   }
 }
 
-// Whole-row activity: actual running work moves, terminal/waiting/blocked work stays still.
-async function checkWorkerRowMotion(page, post) {
-  await page.locator('#maestro-search').fill('');
-  await page.locator('#maestro-workers-view').click();
-  if (await page.locator('#maestro-scope-all').isVisible()) await page.locator('#maestro-scope-all').click();
-  await selectFilter(page, '#maestro-status', '');
+async function checkWorkerRowMotionView(page) {
+  const errors = []; page.on('pageerror', error => errors.push(error.message));
+  await page.goto(new URL('/center?lang=ko', page.url()).href);
+  // Isolate the existing row renderer from the domain shell and removed legacy list tabs.
+  const fixtureStyle = new URL('/row-motion-fixture.css', page.url()).href;
+  await page.route(fixtureStyle, route => route.fulfill({ contentType: 'text/css',
+    body: '#maestro-workspace { display: grid !important; } #domain-center, #domain-tools { display: none !important; }' }));
+  await page.addStyleTag({ url: fixtureStyle });
+  await page.evaluate(() => {
+    window.workerMotionState = { centerView: 'workers', centerScope: 'all', centerFilter: {}, centerDetailOpen: false,
+      centerCollapsed: {}, projectTasks: [], timeline: [] };
+    window.workerMotionCenter = globalThis.AgentFactoryChat.maestro({ state: window.workerMotionState,
+      t: (key, ...args) => globalThis.AgentFactoryI18n.format(key, 'ko', ...args), language: 'ko',
+      vscode: { postMessage() {} }, persist() {} });
+  });
+  const post = message => page.evaluate(message => {
+    window.workerMotionState.projectTasks = message.entries;
+    window.workerMotionCenter.receive(message);
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, message);
+  await checkWorkerRowMotion(page, post, { isolated: true });
+  // Direct sessions with no task history use the same continuity contract.
+  await page.evaluate(() => {
+    window.workerMotionState.centerCollapsed[JSON.stringify(['team-only'])] = false;
+    window.workerMotionState.team = {status: 'ok', workers: [{agentId: 'motion-direct', role: 'work',
+      availability: 'busy', failed: [], latestRun: {runId: 'direct-run', status: 'running'}}]};
+  });
+  await post({type: 'project.tasks', entries: []});
+  const direct = page.locator('[data-team-worker="motion-direct"] .maestro-worker-status .maestro-state');
+  await direct.evaluate(el => { el.getAnimations({subtree: true})[0].currentTime = 700; });
+  await post({type: 'project.tasks', entries: []});
+  assert.ok(await direct.evaluate(el => el.getAnimations({subtree: true})[0].currentTime >= 700),
+    'A direct session keeps its pulse without task history');
+  assert.deepEqual(errors, []);
+}
+
+// The running status dot moves over a fixed tint; terminal/waiting/blocked work stays still.
+async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
+  if (!isolated) {
+    await page.locator('#maestro-search').fill('');
+    await page.locator('#maestro-workers-view').click();
+    if (await page.locator('#maestro-scope-all').isVisible()) await page.locator('#maestro-scope-all').click();
+    await selectFilter(page, '#maestro-status', '');
+  }
   const entries = ['running', 'completed', 'waiting', 'blocked'].map(status => ({
     id: 'motion-' + status, title: 'Motion fixture', status: status === 'completed' ? 'completed' : 'active',
     loopId: 'motion-loop-' + status, workAgentId: 'motion-' + status,
@@ -1977,7 +2093,8 @@ async function checkWorkerRowMotion(page, post) {
     const textRange = document.createRange();
     textRange.selectNodeContents(state);
     const text = textRange.getBoundingClientRect();
-    return {opacity: getComputedStyle(element, '::before').opacity, scan: getComputedStyle(element, '::after').backgroundPosition,
+    return {opacity: getComputedStyle(element, '::before').opacity, tint: getComputedStyle(element, '::before').backgroundColor,
+      rowAnimation: getComputedStyle(element, '::before').animationName, scanContent: getComputedStyle(element, '::after').content,
       dot: {animation: dot.animationName, opacity: dot.opacity, transform: dot.transform},
       textOffset: [text.x - label.x, text.y - label.y, text.width, text.height], box: [box.x, box.y, box.width, box.height]};
   });
@@ -1996,18 +2113,21 @@ async function checkWorkerRowMotion(page, post) {
         const el = document.querySelector('[data-center-worker="motion-running"]');
         const state = el.querySelector('.maestro-worker-status .maestro-state');
         const dot = getComputedStyle(state, '::before');
-        return getComputedStyle(el, '::before').opacity !== previous.opacity && getComputedStyle(el, '::after').backgroundPosition !== previous.scan
-          && dot.animationName === 'maestro-status-dot-pulse' && (dot.opacity !== previous.dot.opacity || dot.transform !== previous.dot.transform);
+        return dot.animationName === 'maestro-status-dot-pulse' && (dot.opacity !== previous.dot.opacity || dot.transform !== previous.dot.transform);
       }, before);
       const after = await sample();
       if (process.env.WORKER_MOTION_EVIDENCE) await page.screenshot({path: path.join(process.env.WORKER_MOTION_EVIDENCE, 'worker-motion-' + theme + '-' + width + '.png')});
       assert.deepEqual(after.box, before.box, 'Motion never changes row geometry');
       assert.deepEqual(after.textOffset, before.textOffset, 'Dot pulse never moves or resizes the status text');
-      assert.ok(await row.evaluate(el => ['::before', '::after'].every(pseudo => {
+      assert.equal(after.opacity, '1');
+      assert.equal(after.tint, before.tint, 'The secondary tint stays fixed');
+      assert.equal(after.rowAnimation, 'none');
+      assert.equal(after.scanContent, 'none');
+      assert.ok(await row.evaluate(el => ['::before'].every(pseudo => {
         const style = getComputedStyle(el, pseudo), box = el.getBoundingClientRect();
         return style.pointerEvents === 'none' && Math.abs(parseFloat(style.width) - el.clientWidth) <= 1
           && Math.abs(parseFloat(style.height) - el.clientHeight) <= 1 && box.height > 30;
-      })), 'Both layers cover all columns and lines without blocking controls');
+      })), 'The fixed tint covers all columns and lines without blocking controls');
       for (const status of ['completed', 'waiting', 'blocked']) {
         assert.ok(await page.locator('[data-center-worker="motion-' + status + '"]').evaluate(el =>
           ['::before', '::after'].every(pseudo => getComputedStyle(el, pseudo).animationName === 'none')
@@ -2024,6 +2144,33 @@ async function checkWorkerRowMotion(page, post) {
       && dot.animationName === 'none' && dot.opacity === '1' && dot.transform === 'none';
   }), 'Reduced motion leaves static status dot and subtle row tint');
   await page.emulateMedia({reducedMotion: 'no-preference'});
+  const pulseTime = () => row.evaluate(el => el.querySelector('.maestro-worker-status .maestro-state')
+    .getAnimations({subtree: true}).find(animation => animation.animationName === 'maestro-status-dot-pulse')?.currentTime);
+  const seedPulse = () => row.evaluate(el => {
+    el.querySelector('.maestro-worker-status .maestro-state').getAnimations({subtree: true})
+      .find(animation => animation.animationName === 'maestro-status-dot-pulse').currentTime = 700;
+  });
+  await seedPulse();
+  for (let refresh = 0; refresh < 3; refresh++) {
+    const before = await pulseTime();
+    await post({type: 'project.tasks', entries});
+    assert.ok(await pulseTime() >= before, 'The same run preserves its pulse through a fresh observation');
+  }
+  await page.evaluate(() => {
+    document.documentElement.dataset.afHidden = 'true';
+  });
+  await seedPulse();
+  await post({type: 'project.tasks', entries});
+  const pausedTime = await pulseTime();
+  assert.ok(pausedTime >= 700, 'A refresh keeps the paused phase');
+  assert.ok(await row.evaluate(el => el.getAnimations({subtree: true}).every(animation => animation.playState === 'paused')));
+  await page.waitForTimeout(120);
+  assert.equal(await pulseTime(), pausedTime, 'Hidden observations do not advance the pulse');
+  await page.evaluate(() => { delete document.documentElement.dataset.afHidden; });
+  await seedPulse();
+  entries[0].tasks[0].runs[0].runId = 'motion-run-replacement';
+  await post({type: 'project.tasks', entries});
+  assert.ok(await pulseTime() < 500, 'A new run starts a new pulse');
   entries[0].tasks[0].workStatus = 'completed';
   entries[0].tasks[0].runs[0].status = 'completed';
   await post({type: 'project.tasks', entries});

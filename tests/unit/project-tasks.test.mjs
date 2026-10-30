@@ -12,6 +12,46 @@ async function writeLoop(agentsRoot, agent, loop, state) {
   await writeFile(path, JSON.stringify(state));
 }
 
+test("delivered additions and revisions bind their exact runs to source messages", async t => {
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const root = await mkdtemp(join(tmpdir(), "af-task-message-sources-")); t.after(() => rm(root, { recursive: true, force: true }));
+  const agentsRoot = join(root, "agents"), parent = join(agentsRoot, "main", "runs", "original");
+  await mkdir(parent, { recursive: true });
+  await writeFile(join(parent, "state.json"), JSON.stringify({ agentId: "main", runId: "original", role: "main" }));
+  await writeFile(join(parent, "request.md"), "Original request");
+  const history = [
+    { agentId: "worker", runId: "initial", role: "work" },
+    { agentId: "worker", runId: "follow-up", role: "work" },
+    { agentId: "worker", runId: "revision", role: "work" },
+    { agentId: "verifier", runId: "check-follow-up", role: "verification", verifiedWorkRunId: "follow-up" }
+  ].map(item => ({ ...item, workflowId: "flow", taskId: "task" }));
+  const addition = { taskId: "task", continuationRunId: "follow-up", status: "delivered", authorizationReference: "message:m2" };
+  await writeLoop(agentsRoot, "worker", "loop", {
+    status: "completed", workAgentId: "worker", parentStatePath: join(parent, "state.json"),
+    workflow: { id: "flow", title: "Follow-up delivery", tasks: [{ id: "task", title: "Repeated request", workStatus: "completed" }] }, dispatchHistory: history,
+    steering: [addition, addition, { ...addition, authorizationReference: "message:m2-extra" },
+      { ...addition, taskId: "another-task", authorizationReference: "message:wrong-task" },
+      { ...addition, status: "queued", authorizationReference: "message:not-delivered" },
+      { ...addition, continuationRunId: undefined, authorizationReference: "message:unbound" },
+      { ...addition, authorizationReference: "file:unknown" }],
+    userRevisions: [{ ...addition, continuationRunId: "revision", authorizationReference: "message:m3" }]
+  });
+  for (const item of history) {
+    const directory = join(agentsRoot, item.agentId, "runs", item.runId); await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "state.json"), JSON.stringify({ ...item, status: "completed", parentAgentId: "main", parentRunId: "original",
+      taskBinding: { workflowId: "flow", taskId: "task" } }));
+    await writeFile(join(directory, "request.md"), "Exact request for " + item.runId);
+  }
+  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  const [entry] = await client.listProjectTasks(), runs = new Map(entry.tasks[0].runs.map(run => [run.runId, run]));
+  assert.equal(runs.get("initial").sourceMessageIds, undefined, "Legacy initial runs retain parent-run ownership");
+  assert.deepEqual(runs.get("follow-up").sourceMessageIds, ["m2", "m2-extra"]);
+  assert.deepEqual(runs.get("revision").sourceMessageIds, ["m3"]);
+  assert.deepEqual(runs.get("check-follow-up").sourceMessageIds, ["m2", "m2-extra"], "Verification follows its exact inspected work run");
+  assert.ok([...runs.values()].every(run => run.parentRunId === "original"), "Projection preserves the original parent identity");
+});
+
 test("request fields do not repeat structured sections as a missing goal or change", async () => {
   const { requestFields, changeRequestFields } = await importTypeScript("src/infrastructure/agent-factory/runtime/request-presentation.ts");
   assert.deepEqual(requestFields("## Scope\n- 설정 저장\n## Done\n재열기 통과"),
@@ -48,6 +88,7 @@ test("Main request views separate internal notifications and captured guidance w
   };
   const notification = engine();
   const guidance = '\n\n[Delegated agent model settings for this request]\n{"work":"fixture-model"}\n[End delegated agent model settings]';
+  const legacy = await readFile(new URL('../fixtures/legacy-work-request.md', import.meta.url), 'utf8');
   const cases = [
     { raw: notification, internal: true, goal: "" },
     { raw: engine({ id: "decision-one", question: "Missing input" }) + guidance, internal: true, goal: "" },
@@ -56,7 +97,8 @@ test("Main request views separate internal notifications and captured guidance w
     { raw: "```text\n" + notification + "\n```", goal: "```text\n" + notification + "\n```" },
     { raw: notification.replace('"loopId":', '"otherId":'), goal: notification.replace('"loopId":', '"otherId":') },
     { raw: notification, role: "work", goal: notification },
-    { raw: notification, binding: { description: "# Goal\n기록된 작업 목표", completionCriteria: "완료 기준" }, goal: "기록된 작업 목표" }
+    { raw: notification, binding: { description: "# Goal\n기록된 작업 목표", completionCriteria: "완료 기준" }, goal: "기록된 작업 목표" },
+    { raw: legacy, role: 'work', binding: { description: legacy }, goal: '> 프로젝트 문서를 마이그레이션해 주세요.', completion: '> 변경한 문서와 해결하지 못한 충돌을 보고해 주세요.' }
   ];
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
@@ -68,10 +110,52 @@ test("Main request views separate internal notifications and captured guidance w
     const view = await client.requestView("main", runId);
     assert.equal(view.backgroundContinuation, fixture.internal, "classification of fixture " + index);
     assert.equal(view.fields.goal, fixture.goal, "visible content of fixture " + index);
-    assert.equal(view.fields.completion, fixture.binding?.completionCriteria || "");
+    assert.equal(view.fields.completion, fixture.completion || fixture.binding?.completionCriteria || "");
     assert.equal(view.original, fixture.raw, "Internal data and app guidance remain available verbatim");
     assert.equal(await readFile(join(directory, "request.md"), "utf8"), fixture.raw, "Presentation never rewrites runtime records");
   }
+});
+
+test('legacy and new briefs separate system context while preserving user references and code', async () => {
+  const { requestFields } = await importTypeScript('src/infrastructure/agent-factory/runtime/request-presentation.ts');
+  const { proposalReferenceContext } = await importTypeScript('src/modules/chat/topic-references.ts');
+  const legacy = await readFile(new URL('../fixtures/legacy-work-request.md', import.meta.url), 'utf8');
+  const fields = requestFields(legacy);
+  assert.doesNotMatch(JSON.stringify(fields), /Chat proposal references|The JSON line above|Supplied (Git|managed|live|attachment)/);
+  assert.match(fields.references, /Message reference: message-one/);
+  assert.match(fields.references, /docs\/source.md/);
+  assert.match(fields.references, /\[문서 규칙\]\(docs\/rules.md\)/);
+  const block = proposalReferenceContext('설명해 주세요', [], { topics: [], proposals: [] });
+  for (const fence of ['```text', '~~~~md']) {
+    const close = fence.startsWith('`') ? '```' : '~~~~';
+    const code = fence + '\n' + block + '\n> 인용 예제\n## Goal\n' + close;
+    assert.equal(requestFields('## Goal\n' + code).goal, code, 'Literal examples stay unchanged');
+  }
+  const indented = '    console.log("코드");\n    console.log("보존");';
+  assert.equal(requestFields('## Goal\n\n' + indented).goal, indented);
+  const malformed = block.replace('"kind":"chat-proposal-references"', '"kind":"user-example"');
+  assert.equal(requestFields('## Goal\n본문' + malformed).goal, '본문' + malformed);
+  const codeReferences = '```text\n- Supplied Git preparation source: `git status --porcelain`; example\n```';
+  assert.ok(requestFields(legacy + '\n' + codeReferences).references.includes(codeReferences));
+  const selected = block.replace('"selected":[]', '"selected":["#1-1"]').replace('"proposals":[]',
+    '"proposals":[{"id":"#1-1","title":"참고 제안","text":"사용자가 선택한 참고 내용"}]');
+  const selectedFields = requestFields('## Goal\n> 요청문' + selected.split('\n').map(line => '\n> ' + line).join(''));
+  assert.doesNotMatch(selectedFields.goal, /Chat proposal references/);
+  assert.match(selectedFields.references, /#1-1: 참고 제안[\s\S]*사용자가 선택한 참고 내용/);
+  const folded = selected.trim().split('\n').join(' ');
+  const foldedFields = requestFields('## Goal\n> 요청문\n>\n> ' + folded);
+  assert.equal(foldedFields.goal, '> 요청문');
+  assert.match(foldedFields.references, /#1-1: 참고 제안[\s\S]*사용자가 선택한 참고 내용/);
+  assert.equal(requestFields('## Goal\n```text\n' + folded + '\n```').goal, '```text\n' + folded + '\n```');
+  const brokenFolded = folded.replace('"kind":"chat-proposal-references"', '"kind":"example"');
+  assert.equal(requestFields('## Goal\n' + brokenFolded).goal, brokenFolded);
+  const supplied = requestFields(legacy.replace('`selected: []`, `typed: []`, `proposals: []`',
+    '`selected: ["#1-1"]`, `typed: ["#2-1"]`, `proposals: [{"id":"#1-1","title":"참고","text":"보존할 제안 내용"}]`'));
+  assert.doesNotMatch(supplied.references, /Supplied attachment\/proposal references/);
+  assert.match(supplied.references, /#1-1: 참고[\s\S]*보존할 제안 내용/);
+  assert.match(supplied.references, /#2-1/);
+  const newBrief = 'Title: 문서 이관\n\n## Goal\n> 문서를 이관해 주세요.\n\n## Scope\n### Do\n> 원문 보존\n\n## Done\n> 결과 보고\n\n## References\n- 첨부: docs/source.md';
+  assert.deepEqual(requestFields(newBrief), { goal: '> 문서를 이관해 주세요.', scope: '### Do\n> 원문 보존', completion: '> 결과 보고', references: '- 첨부: docs/source.md', other: '' });
 });
 
 test("request views and restored task history preserve A/A-1/A-2 and separate an identical B", async t => {
@@ -182,7 +266,7 @@ test("control center projects accepted allocation, bound receipt and observed us
   const allocation = {schemaVersion:1, unitReason:"One shared owner", profile:{id:"work",reason:"Integration"}, session:{strategy:"reuse",reason:"Same task"}, readScope:["src/"], writeScopeReason:"src/main.ts", parallelCandidate:false, inputs:[{source:"message-exact",revision:"revision-1",capturedAt:"2026-10-07T20:00:00Z",confirmed:true}], dependencies:[{taskId:"prior",source:"prior receipt",revision:"r1",capturedAt:"2026-10-07T20:00:00Z",confirmed:true}], sharedResources:[{resource:"src/main.ts",ownerTaskId:"self",confirmed:true,evidence:"Main handoff"}], secret:"DO_NOT_PROJECT"};
   await writeLoop(agentsRoot,"worker","loop-center",{status:"completed",phase:"ended",workAgentId:"worker",parentStatePath:join(agentsRoot,"main","runs","parent","state.json"),workflow:{id:"flow-center",title:"Actual task",tasks:[{id:"task-center",title:"Integrate",description:"Original / interpretation / assumptions",completionCriteria:"Works",allocation,workStatus:"completed",workAgentId:"worker",workRunId:"run-center",verificationAgentId:"verifier",verificationRunId:"run-verifying"}]}});
   const runDir=join(agentsRoot,"worker","runs","run-center");await mkdir(runDir,{recursive:true});
-  const state={agentId:"worker",runId:"run-center",role:"work",status:"completed",parentRunId:"parent",taskBinding:{workflowId:"flow-center",taskId:"task-center"},receiptRequestHash:"hash-exact",resultPath:join(runDir,"result.md"),executionOptions:{model:"fixed-model"},provider:"claude",tokenUsage:{inputTokens:100,cachedInputTokens:20,outputTokens:30,reasoningOutputTokens:10},contextUsage:{usedTokens:80,contextWindowTokens:100,observedAt:"2026-10-07T20:01:00Z",estimated:true},handoffBinding:{slot:"B",epoch:2},attempt:2,finishedAt:"2026-10-07T20:02:00Z",secret:"DO_NOT_PROJECT"};
+  const state={agentId:"worker",runId:"run-center",role:"work",status:"completed",parentRunId:"parent",taskBinding:{workflowId:"flow-center",taskId:"task-center"},receiptRequestHash:"hash-exact",resultPath:join(runDir,"result.md"),executionOptions:{model:"fixed-model",reasoningEffort:"high"},provider:"claude",tokenUsage:{inputTokens:100,cachedInputTokens:20,outputTokens:30,reasoningOutputTokens:10},contextUsage:{usedTokens:80,contextWindowTokens:100,observedAt:"2026-10-07T20:01:00Z",estimated:true},handoffBinding:{slot:"B",epoch:2},attempt:2,finishedAt:"2026-10-07T20:02:00Z",secret:"DO_NOT_PROJECT"};
   await writeFile(join(runDir,"state.json"),JSON.stringify(state));
   await writeFile(join(runDir,"receipt.json"),JSON.stringify({runId:"run-center",requestHash:"hash-exact",outcome:"completed",tests:{run:true,reason:"Own checks"},changedPaths:["src/main.ts",99]}));
   await writeFile(join(runDir,"result.md"), "Implemented actual runtime connection.\n\nRemaining: GUI check.\n");
@@ -212,7 +296,7 @@ test("control center projects accepted allocation, bound receipt and observed us
   assert.equal(resultHighlight("남은 문제: 설치본에는 operation_records.py가 없어 2건이 실패합니다."),"남은 문제: 설치본에는 operation_records.py가 없어 2건이 실패합니다.");
   for (const [text,expected] of [["## Summary\n\n- **Done:** wired the list.\n","**Done:** wired the list."],["# Result only\n","Result only"],["| a | b |\n\nPlain line\n","Plain line"],["\n\n",undefined]]) assert.equal(resultSummaryLine(text),expected);
   assert.deepEqual(run.request,{availability:"recorded"},"The run's request.md is projected by presence only");
-  assert.equal(run.model,"fixed-model");assert.equal(run.provider,"claude","The provider identifies a run whose model is the provider default");
+  assert.equal(run.model,"fixed-model");assert.equal(run.reasoningEffort,"high");assert.equal(run.provider,"claude","The provider identifies a run whose model is the provider default");
   assert.equal(run.result.availability,"recorded");
   assert.deepEqual(run.receipt.changedPaths,["src/main.ts"]);
   assert.equal(task.runs[1].receipt,undefined,"Verification is not a Work own-check receipt");
@@ -298,7 +382,7 @@ test("team records are read through loop.py pages with one revision; a changed r
     const state = JSON.parse(fs.readFileSync(${JSON.stringify(mode)}, "utf8"));
     if (state.unsupported) { console.log(JSON.stringify({ kind: "error", error: { code: "invalid_arguments", message: "argument command: invalid choice: '" + argv[0] + "' (choose from 'start', 'status')" } })); process.exit(2); }
     const roster = { kind: "team-roster", workers: [{ agentId: "work-a", availability: "waiting-human", model: "claude-opus-5-5", removed: false, currentTasks: [{ taskId: "task-a", title: "Long title", state: "waiting-human" }],
-      failedTasks: [], queuedTasks: [], holds: [{ kind: "waiting-human", runStatus: "needs-human-decision", statePath: "/secret/path" }], latestRun: { runId: "run-a", status: "needs-human-decision", report: "missing", requestPath: "/secret" }, taskCounts: { "waiting-human": 1 }, runCount: 2 },
+      failedTasks: [], queuedTasks: [], holds: [{ kind: "waiting-human", runStatus: "needs-human-decision", statePath: "/secret/path" }], latestRun: { runId: "run-a", status: "needs-human-decision", reasoningEffort: "low", report: "missing", requestPath: "/secret" }, taskCounts: { "waiting-human": 1 }, runCount: 2 },
       { agentId: "work-b", availability: "idle", removed: false }] };
     const text = JSON.stringify({ ...roster, version: state.version || "0" });
     const offset = Number(argv[argv.indexOf("--offset") + 1]); const revision = argv.includes("--revision") ? argv[argv.indexOf("--revision") + 1] : undefined;
@@ -312,7 +396,7 @@ test("team records are read through loop.py pages with one revision; a changed r
   assert.equal(roster.status, "ok", JSON.stringify(roster));
   assert.deepEqual(JSON.parse(JSON.stringify(roster.workers[0])), { agentId: "work-a", model: "claude-opus-5-5", availability: "waiting-human", removed: false,
     current: [{ taskId: "task-a", title: "Long title", state: "waiting-human" }], queued: [], failed: [], holds: [{ kind: "waiting-human", runStatus: "needs-human-decision" }],
-    latestRun: { runId: "run-a", status: "needs-human-decision", report: "missing" }, taskCounts: { "waiting-human": 1 }, runCount: 2 }, "Recorded fields only; paths stay in the plugin");
+    latestRun: { runId: "run-a", status: "needs-human-decision", reasoningEffort: "low", report: "missing" }, taskCounts: { "waiting-human": 1 }, runCount: 2 }, "Recorded fields only; paths stay in the plugin");
   assert.equal(roster.workers[1].model, undefined, "An unknown model stays unknown");
   const calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
   assert.ok(calls.length > 5, "Every page was read");
@@ -558,15 +642,65 @@ test("provider handoff runs loop.py handoff as the Human for an unfinished loop;
 });
 
 
-test("domain capacity is projected and accepts only positive integer revision-bound edits", async () => {
+test("domain projection drops removed session-limit fields and refuses capacity edits", async () => {
   const { projectDomains } = await importTypeScript("src/infrastructure/agent-factory/projects/project-tasks.ts");
   const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
   const id = "domain-123456abcdef";
-  const projected = projectDomains({ revision: 4, domains: [{ id, name: "Work", maxSessions: 3, operatingAgentIds: ["worker-a", "../invalid"] }], assignments: {} });
-  assert.equal(projected.domains[0].maxSessions, 3);
-  assert.deepEqual(projected.domains[0].operatingAgentIds, ["worker-a"]);
-  const edit = { type: "domain.capacity", domainId: id, maxSessions: 2, revision: 4 };
-  assert.deepEqual(parseClientMessage(edit), edit);
-  for (const maxSessions of [0, -1, 1.5, "2", null, true, Number.MAX_SAFE_INTEGER + 1]) assert.equal(parseClientMessage({ ...edit, maxSessions }), undefined);
-  assert.equal(parseClientMessage({ ...edit, revision: -1 }), undefined);
+  const projected = projectDomains({ revision: 4, domains: [{ id, name: "Work", maxSessions: 3, operatingAgentIds: ["worker-a"] }], assignments: {} });
+  assert.equal(projected.domains[0].maxSessions, undefined);
+  assert.equal(projected.domains[0].operatingAgentIds, undefined);
+  assert.equal(parseClientMessage({ type: "domain.capacity", domainId: id, maxSessions: 2, revision: 4 }), undefined);
+});
+
+test("the task list hands only loops that may have lost their driver to heal, once per interval", async t => {
+  // Observed 2026-10-29: Work completed while its loop stayed `work-running`; no observer advanced it.
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const root = await mkdtemp(join(tmpdir(), "af-project-heal-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const agentsRoot = join(root, "agents"), operations = join(root, "operations.txt");
+  const parent = join(agentsRoot, "main-a", "runs", "run-parent", "state.json");
+  await mkdir(dirname(parent), { recursive: true });
+  await writeFile(parent, JSON.stringify({ executionPolicy: { schemaVersion: 1, sandboxPolicy: { type: "danger-full-access" }, approvalPolicy: "never" } }));
+  const loop = (status, error) => ({ status, ...(error ? { controlPlaneError: { code: error, message: "fixture" } } : {}), parentStatePath: parent,
+    workflow: { id: "brief-" + status + (error ?? ""), title: status, tasks: [{ id: "task", title: "Task", workStatus: "running" }] } });
+  await writeLoop(agentsRoot, "work-active", "loop-active", loop("active"));
+  await writeLoop(agentsRoot, "work-lost", "loop-lost", loop("runtime-error", "driver_launch_failed"));
+  await writeLoop(agentsRoot, "work-failed", "loop-failed", loop("runtime-error", "agent_reported_failure"));
+  await writeLoop(agentsRoot, "work-done", "loop-done", loop("completed"));
+  await writeFile(join(root, "loop.py"), `import json, pathlib, sys\nargs = sys.argv[1:]\npathlib.Path(${JSON.stringify(operations)}).open("a").write(args[0] + " " + args[args.index("--loop-id") + 1] + "\\n")\nprint(json.dumps({"status": "active"}))\n`);
+  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  const healed = async count => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const lines = (await readFile(operations, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
+      if (lines.length >= count) return lines.sort();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    return [];
+  };
+  await client.listProjectTasks();
+  assert.deepEqual(await healed(2), ["heal loop-active", "heal loop-lost"]);
+  client.projectTaskCache.clear?.();
+  await client.readProjectTasks();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.deepEqual(await healed(2), ["heal loop-active", "heal loop-lost"], "Within the interval no loop is asked again");
+});
+
+test("report lookup reads only runs that started after the runs they may continue", async t => {
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const root = await mkdtemp(join(tmpdir(), "af-report-runs-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const agentsRoot = join(root, "agents"), parent = "run-20261028T173218168375Z-d100f6a3";
+  const report = async (agentId, runId, parentRunId) => {
+    const directory = join(agentsRoot, agentId, "runs", runId); await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "request.md"), `[Engine workflow result — not a new Human request]\n${JSON.stringify({ parentRunId })}\nguidance`);
+  };
+  // An older run naming the same parent cannot continue it; a malformed old request is never even read.
+  await report("main-a", "run-20261028T170000000000Z-older000", parent);
+  await mkdir(join(agentsRoot, "main-a", "runs", "run-20261028T160000000000Z-unreadable", "request.md"), { recursive: true });
+  await report("main-a-c5", "run-20261028T182627271076Z-53a4c301", parent);
+  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  client.listSessions = async () => [{ agentId: "main-a" }, { agentId: "main-a-c5" }, { agentId: "main-other" }];
+  assert.deepEqual(await client.reportRuns([parent], "main-a"), { [parent]: { agentId: "main-a-c5", runId: "run-20261028T182627271076Z-53a4c301" } });
 });

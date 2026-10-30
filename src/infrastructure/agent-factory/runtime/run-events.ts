@@ -9,6 +9,7 @@ import { parseInterviewQuestion } from "../../../common/types/business-mode";
 import { readRecord, readRecordOrUndefined } from "./runtime-records";
 import { runBoundedProcess } from "./runtime-process";
 import { shellCommandWords } from "./child-agent-references";
+import { generatedImages } from "./generated-images";
 
 export async function progressUpdates(line: string, projectRoot: string, ownResultPath: string, withDiff = true): Promise<readonly RunUpdate[]> {
   let value: unknown;
@@ -19,6 +20,8 @@ export async function progressUpdates(line: string, projectRoot: string, ownResu
   }
   const event = readRecordOrUndefined(value);
   if (!event) return [];
+  const images = await generatedImages(event, projectRoot, ownResultPath);
+  if (images.length) return images.map(image => ({ kind: "generatedImage", image }));
   if (event.type === "provider.context") {
     return [{ kind: "contextObservation", observation: {
       usedTokens: readTokenCount(event.usedTokens) ?? null,

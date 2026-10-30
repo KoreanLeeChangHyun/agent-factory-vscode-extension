@@ -1,7 +1,10 @@
 (function () {
   "use strict";
 
-  const vscode = acquireVsCodeApi();
+  const api = acquireVsCodeApi();
+  const settingsHome = document.body.dataset.settingsHome === "true";
+  const vscode = settingsHome ? { getState: () => api.getState(), setState: value => api.setState(value),
+    postMessage: message => { if (globalThis.AgentFactorySettingsHome.canPost(message)) api.postMessage(message); } } : api;
   // Script errors and unhandled rejections reach the host diagnostics log; the chat text never does.
   window.addEventListener("error", function (event) {
     try { vscode.postMessage({ type: "client.log", level: "error", event: "page.error", detail: String(event.message || event.error || "") + (event.filename ? " @" + event.filename.split("/").pop() + ":" + event.lineno : "") }); } catch {}
@@ -160,14 +163,13 @@
     goalBudget: [t("ui.goal.token.budget"), t("ui.token.budget.assigned.to.the.goal.if.available")]
   });
   const statusSettings = document.getElementById("status-settings");
-  const statusSettingsButton = document.getElementById("status-settings-button");
   const statusCatalogList = document.getElementById("status-catalog");
   let statusDragId;
   let statusRenderPending = false;
   const longPasteThreshold = 8_000;
   let openSettingId;
 
-  const saved = vscode.getState();
+  const saved = settingsHome ? { ...vscode.getState(), botVisible: false, botAnimations: false, agentId: undefined, capturedRun: undefined, timeline: [], pendingRequests: [], attachments: [], messageRoutes: {} } : vscode.getState();
   const chatShortcuts = globalThis.AgentFactoryChat.shortcuts({
     t, botDisplayName, saved, sendButton, factoryBot, persist,
     get state() { return state; },
@@ -180,6 +182,8 @@
     return t(state.companionAvailable ? "bot.name.lumi" : "bot.name.factory");
   }
   const state = {
+    secureInput: false,
+    secureMessageIds: saved?.secureMessageIds || [],
     guidanceExpanded: Array.isArray(saved?.guidanceExpanded) ? saved.guidanceExpanded.filter(id => typeof id === "string") : [],
     panelId: typeof saved?.panelId === "string" ? saved.panelId : undefined,
     agentId: typeof saved?.agentId === "string" ? saved.agentId : undefined,
@@ -191,6 +195,8 @@
     role: ["main", "work", "verification"].includes(saved?.role) ? saved.role : "main",
     verifiedWorkRunId: typeof saved?.verifiedWorkRunId === "string" ? saved.verifiedWorkRunId : undefined,
     draft: typeof saved?.draft === "string" ? saved.draft : "",
+    evidenceSelections: Array.isArray(saved?.evidenceSelections) ? saved.evidenceSelections : [],
+    secureKeyReferences: settingsHome ? [] : saved?.secureKeyReferences,
     proposalReferences: saved?.proposalReferences,
     autoScroll: saved?.autoScroll !== false,
     // Ordinary Enter sends orchestrator mode unless the Human switches this chat to worker mode (direct).
@@ -288,10 +294,13 @@
   const SETTLED_FEEDBACK_MS = 4000;
   let settledFeedbackTimer;
   let followLatest = true;
+  let selectionRenderPending = false;
+  let transcriptPointerId;
   let autoScrollFrame;
   let timelineViewportHeight;
   let timelineScrollTop = 0;
   const chatNavigation = globalThis.AgentFactoryChat.navigation({
+    displayUserText, secureMessage,
     closeSettingMenu, sessionMenu, state, vscode, prompt, questionMenu, questionButton,
     promptSurface, questionTabs, historyEmpty, matchesShortcut: chatShortcuts.matchesShortcut, shortcuts: chatShortcuts.shortcuts, indexedTimeline, uiLocale,
     eventVersion, t, questionList, createModeIcon, renderTimeline, updateAutoScrollControl,
@@ -312,9 +321,9 @@
     set timelineEndId(value) { timelineEndId = value; }
   });
   const chatStatusBar = globalThis.AgentFactoryChat.statusBar({
-    chatBot, statusBar, statusCatalog, state, uiLocale, agentsMenu, t, renderContextStatus, renderRemainingMeter, accountLimits,
+    chatBot, statusBar, statusCatalog, state, settingsHome, uiLocale, agentsMenu, t, renderContextStatus, renderRemainingMeter, accountLimits,
     normalizeStatusItems, persist, vscode, statusSettings, statusCatalogList, defaultStatusItems, defaultPerformerStatusItems,
-    statusSettingsButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
+    modelButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
     formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction,
@@ -391,19 +400,31 @@
     vscode, attachmentList, state, t, updateSendButton, persist, appendNotice, createId,
     get chatImageConverter() { return chatImageConverter; }
   });
+  const chatSecureInput = globalThis.AgentFactoryChat.secureInput({
+    t, vscode, prompt, inputFeedback, state, sealForHost: chatSudo.sealForHost,
+    referencesChanged: function () { updateComposerControls(); persist(); },
+    finish: function () { state.secureInput = false; renderSecureInput(); },
+    close: function () { state.secureInput = false; renderSecureInput(); prompt.focus({ preventScroll: true }); updateComposerControls(); },
+    changed: function () { updateComposerControls(); }
+  });
   const chatPromptShortcuts = globalThis.AgentFactoryChat.promptShortcuts({
     t, vscode, prompt, menu: document.getElementById("prompt-shortcut-menu"),
     isComposing: event => chatShortcuts.shortcutComposing(event),
     onDraftChanged: function () { resizePrompt(); updateComposerControls(); persist(); }
   });
+  const chatInputHistory = globalThis.AgentFactoryChat.inputHistory({
+    prompt, state, t, secureMessage, questions: () => indexedTimeline().questions,
+    onDraftChanged: function () { state.draft = prompt.value; inputFeedback.hidden = true; resizePrompt(); updateComposerControls(); persist(false, 150); }
+  });
   const chatPendingQueue = globalThis.AgentFactoryChat.pendingQueue({
     renderFlow: (...args) => chatOutputPresenter.renderFlow(...args),
     flowKey: (...args) => chatOutputPresenter.flowKey(...args),
     state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution,
-    hasComposerContent, renderSubmission, prompt, renderAll, resizePrompt, persist
+    hasComposerContent, renderSubmission, prompt, renderAll, resizePrompt, persist,
+    restoreEvidence: context => chatEvidence.restore(context)
   });
   const chatActivities = globalThis.AgentFactoryChat.activities({
-    state, t, uiLocale, vscode, activityPhaseAccessibleLabel, chatTerminal, taskModeNames, chatAgents, chatTaskFlow, chatMarkdown
+    state, t, uiLocale, vscode, chatTerminal, taskModeNames, chatAgents, chatTaskFlow, chatMarkdown
   });
   const chatInterview = globalThis.AgentFactoryChat.interview({
     indexedTimeline, state, submit, renderAll, persist,
@@ -437,7 +458,9 @@
   const chatRequestTracker = globalThis.AgentFactoryChat.requestTracker({
     t,
     focusComposer: () => prompt.focus(),
-    notice: text => { inputFeedback.textContent = text; inputFeedback.hidden = false; },
+    report: (message, found) => vscode.postMessage({ type: "requests.reveal.result", chatId: message.chatId, messageId: message.messageId, found }),
+    historyCursor: () => state.historyNextBefore,
+    loadHistory: before => vscode.postMessage({ type: "history.request", before }),
     // The original message (or the answer that asks a decision), moving the page window when it is not rendered.
     reveal: (messageId, runIds, decision) => {
       const projected = chatConductorUi.events?.(state.timeline) || state.timeline;
@@ -460,15 +483,12 @@
     }
   });
   const chatOutputPresenter = globalThis.AgentFactoryChat.outputPresenter({
-    state, t,
+    state, t, vscode,
     revealOutput: id => { timelineEndId = id; renderTimeline(); },
     renderAssistant: (content, event) => event.streaming ? renderPreviewMarkdown(content, event.text, event) : renderAssistantContent(content, event),
     renderSourceProposals: (content, runs) => chatTopicReferences.renderSourceProposals(content, runs)
   });
-  const chatPipelineStatus = globalThis.AgentFactoryChat.pipelineStatus({ state, t, formatElapsed,
-    isUserMessageRendered: id => messageElements.get(id)?.isConnected === true && messageElements.get(id).classList.contains("message-user"),
-    renderStatusBar: () => chatStatusBar.renderStatusBar()
-  });
+  const chatPipelineStatus = globalThis.AgentFactoryChat.pipelineStatus({ state, t, formatElapsed });
   const chatConductorQueue = globalThis.AgentFactoryChat.conductorQueue({
     state, t, vscode, renderAll, persist,
     // An explicit change of direction reuses the composer draft; it is never inferred from an ordinary message.
@@ -486,14 +506,15 @@
     submitAnswer: text => submit("direct", "normal", false, text)
   });
   const chatAgentSettings = globalThis.AgentFactoryChat.agentSettings({
-    state, t, fastModeButton, currentCapabilities, settingOptions, reasoningDisplayLabel, createId,
+    state, t, settingsHome, fastModeButton, currentCapabilities, settingOptions, reasoningDisplayLabel, createId,
     uiLocale, normalizeAgentFastModes, persist, saveComposerSettings, updateModeControls, vscode,
-    modelMenu, createModeIcon, fastModeSetting, closeSettingMenu, executionModeName,
+    modelMenu, modelButton, createModeIcon, executionModeName,
     executionModeExplanation, renderStatusBar: chatStatusBar.renderStatusBar,
     get openSettingId() { return openSettingId; },
     get chatProviders() { return chatProviders; },
     get conductorUI() { return chatConductorUi; }
   });
+  const chatEvidence = globalThis.AgentFactoryChat.evidence({ state, container: document.getElementById("composer-evidence"), t, persist });
   globalThis.AgentFactoryI18n.apply(document, uiLocale());
   document.documentElement.lang = uiLocale();
   prompt.value = state.draft;
@@ -505,6 +526,8 @@
     .map(run => ({ agentId: run.agentId, runId: run.runId }));
   vscode.postMessage({ type: "client.ready", pendingMessageIds: state.pendingRequests.map(item => item.id), pendingRequests: chatPendingQueue.requestSnapshots(),
     ...(unfinishedRuns.length ? { unfinishedRuns } : {}) });
+  // Task labels name their domain from the project list; the chat reads it once and after each domain edit.
+  if (!settingsHome) vscode.postMessage({ type: "domains.request" });
   const restoreImages = state.attachments.filter(function (item) { return item.kind === "image"; })
     .map(function (item) { return { id: item.id, name: item.name, target: "composer" }; });
   for (const event of [...state.timeline, ...state.pendingRequests]) {
@@ -631,6 +654,8 @@
   let legacyNoteDraft = saved?.noteDraft || null;
 
   const chatHistory = globalThis.AgentFactoryChat.history({
+    displayUserText,
+    renderImages: (content, run) => chatOutputPresenter.renderImages(content, run),
     handleSettingMenuKeydown, vscode, questionButton, t, closeQuestionMenu: chatNavigation.closeQuestionMenu,
     renderAssistantMarkdown: chatMarkdown.renderAssistantMarkdown, assistantDisplayText, historyEmpty
   });
@@ -737,7 +762,24 @@
   });
   prompt.addEventListener("blur", function () { persist(); });
 
+  let compositionSendPending = false;
   prompt.addEventListener("keydown", function (event) {
+    if (chatShortcuts.shortcuts.send === "Enter" && !chatPromptShortcuts.open &&
+      chatShortcuts.shortcutFromEvent(event) === "Enter" &&
+      (compositionSendPending || chatShortcuts.shortcutComposing(event))) {
+      event.preventDefault();
+      if (event.repeat || compositionSendPending) return;
+      compositionSendPending = true;
+      // Commit the native IME before submit clears the textarea. Waiting until the
+      // next task also includes the final input event and absorbs a trailing Enter.
+      prompt.blur();
+      prompt.focus({ preventScroll: true });
+      setTimeout(function () {
+        compositionSendPending = false;
+        submit();
+      }, 0);
+      return;
+    }
     if (chatShortcuts.shortcuts.newLine !== "Shift+Enter" && !chatShortcuts.shortcutComposing(event) && chatShortcuts.shortcutFromEvent(event) === "Shift+Enter" &&
       !chatShortcuts.shortcutActions.some(action => action.scope === "prompt" && chatShortcuts.shortcuts[action.id] === "Shift+Enter")) {
       event.preventDefault();
@@ -751,6 +793,12 @@
       }
       return;
     }
+    const recall = chatShortcuts.matchesShortcut(event, chatShortcuts.shortcuts.inputPrevious) ? -1
+      : chatShortcuts.matchesShortcut(event, chatShortcuts.shortcuts.inputNext) ? 1 : 0;
+    if (recall && chatInputHistory.move(recall)) {
+      event.preventDefault();
+      return;
+    }
     if (
       chatShortcuts.matchesShortcut(event, chatShortcuts.shortcuts.send) &&
       !event.isComposing &&
@@ -761,6 +809,24 @@
     }
   });
 
+  // Each click adds one key and value row; removing the last row closes secure input.
+  document.getElementById("secure-input-toggle").addEventListener("click", function () {
+    if (state.secureInput) chatSecureInput.addRow();
+    else {
+      state.secureInput = true;
+      renderSecureInput();
+      chatSecureInput.focus();
+    }
+    updateComposerControls();
+  });
+  // Rows are added and removed, so the fields container handles their input and Enter.
+  const secureInputFields = document.getElementById("secure-input-fields");
+  secureInputFields.addEventListener("input", function () { inputFeedback.hidden = true; updateComposerControls(); });
+  secureInputFields.addEventListener("keydown", function (event) {
+    if (event.target.tagName !== "INPUT" || event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    if (!event.repeat) submit();
+  });
   sendButton.addEventListener("click", function () {
     if (state.running && !hasComposerContent()) {
       cancelRun();
@@ -865,7 +931,10 @@
     const top = timeline.scrollTop;
     const viewportHeight = timeline.clientHeight;
     const distance = timeline.scrollHeight - viewportHeight - top;
-    if (top < timelineScrollTop && distance > 1) {
+    if (hasTranscriptSelection()) {
+      // A queued scroll event at the bottom must not undo the reader's selection pause.
+      followLatest = false;
+    } else if (top < timelineScrollTop && distance > 1) {
       // Clamping and anchoring keep the bottom; moving away from it is a reader scrolling up.
       followLatest = false;
     } else if (timelineViewportHeight === viewportHeight) {
@@ -884,7 +953,7 @@
   timelineViewportHeight = timeline.clientHeight;
   new ResizeObserver(function () {
     timelineViewportHeight = timeline.clientHeight;
-    if (state.autoScroll && followLatest) timeline.scrollTop = timeline.scrollHeight;
+    if (state.autoScroll && followLatest && !hasTranscriptSelection()) timeline.scrollTop = timeline.scrollHeight;
     updateAutoScrollControl();
     updateJumpToBottom();
   }).observe(timeline);
@@ -904,7 +973,8 @@
 
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
-      if (chatWorkUnits.unitDialog.open || document.getElementById("image-converter").open) return;
+      // The open dialog owns Escape; background menus/history must not consume it.
+      if (document.querySelector("dialog[open]")) return;
       // Let the native picker consume Escape before closing its settings dialog.
       if (CSS.supports("selector(select:open)") && document.querySelector("#model-menu select:open, #status-settings select:open")) return;
       if (!statusSettings.hidden) { event.preventDefault(); chatStatusBar.closeStatusSettings(); return; }
@@ -965,6 +1035,47 @@
     }
   });
 
+  // Preserve the drag anchor before the browser creates a nonempty selection.
+  timeline.addEventListener("pointerdown", function (event) {
+    if (event.isPrimary && event.button === 0 && !event.target.closest("input, textarea, [contenteditable]")) {
+      transcriptPointerId = event.pointerId;
+      cancelAnimationFrame(autoScrollFrame);
+    }
+  }, true);
+  function finishTranscriptPointer(event) {
+    if (transcriptPointerId === undefined || event.type !== "blur" && event.pointerId !== transcriptPointerId) return;
+    transcriptPointerId = undefined;
+    if (selectionRenderPending) scheduleTimelineRender();
+  }
+  window.addEventListener("pointerup", finishTranscriptPointer, true);
+  window.addEventListener("pointercancel", finishTranscriptPointer, true);
+  window.addEventListener("blur", finishTranscriptPointer);
+
+  document.addEventListener("selectionchange", function () {
+    if (hasTranscriptSelection()) {
+      followLatest = false;
+      cancelAnimationFrame(autoScrollFrame);
+      updateAutoScrollControl();
+    } else if (selectionRenderPending) {
+      selectionRenderPending = false;
+      scheduleTimelineRender();
+    }
+  });
+
+  document.addEventListener("copy", function (event) {
+    // Editable fields retain native clipboard behavior, including partial selections.
+    if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]:not([contenteditable='false'])")) return;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !timeline.contains(selection.anchorNode) || !timeline.contains(selection.focusNode)) return;
+    const text = selection.toString();
+    if (!text) return;
+    if (event.clipboardData) {
+      event.clipboardData.setData("text/plain", text);
+      event.preventDefault();
+    }
+    vscode.postMessage({ type: "message.copy", text });
+  });
+
   document.addEventListener("paste", function (event) {
     // Other text fields (settings, questions, dialogs) own their native paste.
     if (event.target !== prompt || !event.clipboardData) {
@@ -992,7 +1103,7 @@
 
   let dragDepth = 0;
   document.addEventListener("dragenter", function (event) {
-    if (!chatAttachments.hasAttachmentData(event.dataTransfer)) {
+    if (!chatSecureInput.hasReferenceData(event.dataTransfer) && !chatAttachments.hasAttachmentData(event.dataTransfer)) {
       return;
     }
     event.preventDefault();
@@ -1000,7 +1111,7 @@
     dropOverlay.hidden = false;
   });
   document.addEventListener("dragover", function (event) {
-    if (!chatAttachments.hasAttachmentData(event.dataTransfer)) {
+    if (!chatSecureInput.hasReferenceData(event.dataTransfer) && !chatAttachments.hasAttachmentData(event.dataTransfer)) {
       return;
     }
     event.preventDefault();
@@ -1009,7 +1120,7 @@
     }
   });
   document.addEventListener("dragleave", function (event) {
-    if (!chatAttachments.hasAttachmentData(event.dataTransfer)) {
+    if (!chatSecureInput.hasReferenceData(event.dataTransfer) && !chatAttachments.hasAttachmentData(event.dataTransfer)) {
       return;
     }
     event.preventDefault();
@@ -1019,7 +1130,7 @@
     }
   });
   document.addEventListener("drop", function (event) {
-    if (!chatAttachments.hasAttachmentData(event.dataTransfer)) {
+    if (!chatSecureInput.hasReferenceData(event.dataTransfer) && !chatAttachments.hasAttachmentData(event.dataTransfer)) {
       return;
     }
     event.preventDefault();
@@ -1028,7 +1139,7 @@
     if (document.activeElement === document.body || document.activeElement === attachButton) {
       prompt.focus({ preventScroll: true });
     }
-    chatAttachments.addDroppedData(event.dataTransfer);
+    if (!chatSecureInput.addDroppedReference(event.dataTransfer)) chatAttachments.addDroppedData(event.dataTransfer);
   });
 
   window.addEventListener("message", function (event) {
@@ -1038,7 +1149,7 @@
     }
     switch (message.type) {
       case "agent.preset.field.result": {
-        const status = document.getElementById("agent-preset-status");
+        const status = chatAgentSettings.presetNode("agent-preset-status");
         status.hidden = !message.error;
         status.textContent = message.error || "";
         break;
@@ -1048,15 +1159,15 @@
         if (message.error) {
           chatAgentSettings.pendingPresetName = "";
         }
-        const status = document.getElementById("agent-preset-status"); status.hidden = !message.error; status.textContent = message.error || "";
+        const status = chatAgentSettings.presetNode("agent-preset-status"); status.hidden = !message.error; status.textContent = message.error || "";
         if (!message.error && chatAgentSettings.pendingPresetAction === "save") {
-          document.getElementById("agent-preset-create").open = false;
-          document.getElementById("agent-preset-name").value = "";
+          chatAgentSettings.presetNode("agent-preset-create").open = false;
+          chatAgentSettings.presetNode("agent-preset-name").value = "";
         }
         if (!message.error && chatAgentSettings.pendingPresetAction === "rename") {
-          if (state.agentSettingsScope === "global" && state.agentSettingsSet === document.getElementById("agent-preset-select").value) state.agentSettingsSet = message.name;
-          document.getElementById("agent-preset-rename").open = false;
-          document.getElementById("agent-preset-rename-name").value = "";
+          if (state.agentSettingsScope === "global" && state.agentSettingsSet === chatAgentSettings.presetNode("agent-preset-select").value) state.agentSettingsSet = message.name;
+          chatAgentSettings.presetNode("agent-preset-rename").open = false;
+          chatAgentSettings.presetNode("agent-preset-rename-name").value = "";
           persist();
           saveComposerSettings();
         }
@@ -1068,7 +1179,6 @@
       }
       case "usage.accounts":
         accountUsage = message.accounts && typeof message.accounts === "object" ? message.accounts : {};
-        renderAccountUsage();
         chatStatusBar.renderStatusBar();
         break;
       case "agent.defaults":
@@ -1090,6 +1200,7 @@
         updateModeControls(); chatStatusBar.renderStatusBar(); persist();
         break;
       case "host.initialize":
+        state.secureMessageIds = [...new Set([...state.secureMessageIds, ...(message.secureMessageIds || [])])];
         const incomingAgentId = typeof message.agentId === "string" ? message.agentId : undefined;
         const sessionBoundaryChanged = Boolean(
           (state.panelId && message.panelId !== state.panelId) ||
@@ -1236,6 +1347,12 @@
       case "providers.setup.state":
         chatProviders.receiveSetup(message);
         break;
+      case "testing.state":
+        chatTestEnvironment.receive(message);
+        break;
+      case "providers.testTools":
+        chatProviders.receiveTestTools(message);
+        break;
       case "providers.catalog":
         chatProviders.providerCatalog = message.catalog;
         chatProviders.providerVersionsRequested = false;
@@ -1250,13 +1367,13 @@
         break;
       case "models.list":
         if (Array.isArray(message.models)) {
+          chatAgentSettings.setFallbackModels(message.fallbacks);
           chatBot.botModelOptions = message.models.filter(model => /^(gpt-|codex-|claude-)[A-Za-z0-9._-]+$/.test(model));
           chatBot.renderBotModels();
           settingOptions.model = ["", ...new Set(message.models.map(normalizeModel).filter(Boolean))];
+          if (settingsHome) chatAgentSettings.renderGeneralSettings();
           if (openSettingId === "model") {
-            const focused = modelMenu.contains(document.activeElement) ? { role: document.activeElement.dataset.role, field: document.activeElement.dataset.field } : undefined;
             renderSettingMenu("model", modelMenu);
-            if (focused?.role && focused?.field) modelMenu.querySelector('[data-role="' + focused.role + '"][data-field="' + focused.field + '"]')?.focus();
           }
         }
         break;
@@ -1312,8 +1429,13 @@
       case "sudo.closed":
         chatSudo.closeSudoPanel();
         break;
+      case "secret.challenge":
+      case "secret.stored":
+        chatSecureInput.receive(message);
+        break;
       case "settings.open": {
-        if (statusSettings.hidden) statusSettingsButton.click();
+        if (!settingsHome) { vscode.postMessage({ type: "control.home.settings", section: message.section }); break; }
+        statusSettings.hidden = false;
         const tab = document.getElementById("settings-tab-" + message.section);
         if (tab && !statusSettings.hidden) selectSettingsTab(tab);
         break;
@@ -1411,6 +1533,10 @@
         contractListMessage = message;
         renderContractList();
         break;
+      case "composer.evidence":
+        chatEvidence.receive(message);
+        prompt.focus();
+        break;
       case "composer.reference":
         prompt.value = [prompt.value, message.text].filter(Boolean).join("\n\n");
         state.draft = prompt.value;
@@ -1418,10 +1544,18 @@
         break;
       case "project.domains":
         domainSettings.receive(message);
+        if (message.domains && typeof message.domains === "object") {
+          state.projectDomains = message.domains;
+          state.projectDomainsVersion = (state.projectDomainsVersion || 0) + 1;
+          // A domain created from a task label is then attached to that task's worker.
+          const pending = state.domainLabelPending, fold = value => String(value || "").split(/\s+/).filter(Boolean).join(" ").toLocaleLowerCase();
+          const created = pending && message.domains.domains?.find(domain => fold(domain.name) === fold(pending.name));
+          if (created) { state.domainLabelPending = undefined; vscode.postMessage({ type: "domain.assign", agentId: pending.agentId, domainId: created.id, revision: message.domains.revision ?? 0 }); }
+          if (!settingsHome) renderTimeline();
+        } else if (message.error && state.domainLabelPending && message.domainId === "new") state.domainLabelPending = undefined;
         break;
       case "project.tasks":
         if (!message.error) state.projectTasks = Array.isArray(message.entries) ? message.entries : [];
-        chatTaskFlow.renderProjectHistory();
         if (contractListMessage) renderContractList();
         break;
       case "conversations.list":
@@ -1499,8 +1633,18 @@
             // Repair raw or partially separated history only when the exact
             // captured request matches. Live messages remain untouched.
             const byId = new Map(restored.map(function (item) { return [item.id, item]; }));
+            const imageResults = new Map(restored.filter(item => item.type === "assistant" && item.images?.length).map(item => [item.runId, item.images]));
             state.timeline = state.timeline.map(function (item) {
               const replacement = byId.get(item.id);
+              if (item.presentation?.runs?.some(run => !run.images?.length && imageResults.has(run.runId))) {
+                repaired++;
+                return { ...item, presentation: { ...item.presentation, runs: item.presentation.runs.map(run =>
+                  run.images?.length || !imageResults.has(run.runId) ? run : { ...run, images: imageResults.get(run.runId), imageDelivery: "pending" }) } };
+              }
+              if (item.type === "assistant" && !item.streaming && imageResults.has(item.runId) && !item.images?.length) {
+                repaired++;
+                return { ...item, images: imageResults.get(item.runId) };
+              }
               if (item.type === "user" && item.id?.startsWith("history-user-") &&
                 replacement?.submission && item.text !== replacement.text &&
                 item.text + (item.submission?.guidance || "") ===
@@ -1524,6 +1668,7 @@
           updateModeControls();
           persist(false);
           chatTopicReferences.historyLoaded();
+          chatRequestTracker.historyLoaded();
         }
         break;
       case "sessions.open":
@@ -1562,7 +1707,6 @@
         state.workUnits = chatAgents.summarizeChildAgents(state.childAgents);
         chatAgents.renderAgentsList();
         renderRunStatus();
-        chatTaskFlow.renderWorkLoopPanel();
         scheduleTimelineRender();
         chatStatusBar.renderStatusBar();
         persist(false);
@@ -1633,7 +1777,6 @@
           }
           scheduleTimelineRender();
           chatPendingQueue.renderPendingQueue();
-          chatTaskFlow.renderWorkLoopPanel();
           renderRunStatus();
           chatStatusBar.renderStatusBar();
           persist(false);
@@ -1666,7 +1809,6 @@
           if (complete.phase === "final") dropLivePreviews(complete.runId);
           scheduleTimelineRender();
           renderRunStatus();
-          chatTaskFlow.renderWorkLoopPanel();
           persist(false);
         }
         break;
@@ -1902,6 +2044,7 @@
         if (!(state.startedMessageIds || []).includes(message.id) && !state.timeline.some(function (item) { return item.type === "user" && item.id === message.id; })) {
           state.timeline.push({ type: "user", id: message.id,
             text: message.text || message.attachments.map(function (item) { return t("ui.attachments.c53076") + item.name; }).join("\n"),
+            secureInput: message.secureInput === true || pending?.secureInput === true,
             submittedAt: pending?.submittedAt,
             submission: message.submission || submissionFromExecution(pending?.execution),
             attachments: pending ? pending.attachments : message.attachments });
@@ -1978,19 +2121,26 @@
           totalCalled: safeCount(message.totalCalled)
         };
         chatStatusBar.renderStatusBar();
-        chatTaskFlow.renderWorkLoopPanel();
         persist(false);
         break;
     }
   });
 
-  function submit(action = "direct", workflow = "normal", asGoal = false, choiceAnswer = null, docsAudit = false) {
+  function submit(action = "direct", workflow = "normal", asGoal = false, choiceAnswer = null, docsAudit = false, intentAnswer = undefined) {
+    if (!intentAnswer && action === "direct" && workflow === "normal" && !asGoal && !docsAudit) {
+      intentAnswer = chatInterview.pendingIntentAnswer();
+    }
     // Performer chats are for viewing: instructions go through the conductor. Answers to a performer's own question still pass.
     if (state.role !== "main" && choiceAnswer === null) return;
     if (conversationClearing || (chatWorkUnits.conversationWorktree?.worktree?.workUnit && chatWorkUnits.conversationWorktree.worktree.phase === "merged")) return;
     if (!Object.hasOwn(taskModeNames(), action)) action = "direct";
     if (action === "direct") action = enterAction();
-    const userText = choiceAnswer ?? prompt.value.trim();
+    // Secure input stores the value in the host first; the message then names its key only.
+    if (choiceAnswer === null && !docsAudit && state.secureInput && state.role === "main") {
+      if (!state.capabilities || !state.runtimeAvailable) return;
+      return chatSecureInput.register(function () { submit(action, workflow, asGoal, null, false, intentAnswer); });
+    }
+    const userText = choiceAnswer ?? (state.secureKeyReferences?.length ? chatSecureInput.withReferences(prompt.value.trim()) : prompt.value.trim());
     if (!userText && state.attachments.length === 0) {
       inputFeedback.textContent = t("ui.enter.what.you.want.help.with.include.the.target.and.desired.result.for.example.fix.the.login.error.in.this.file");
       inputFeedback.hidden = false;
@@ -2027,8 +2177,10 @@
         const { previewUri, pending, ...reference } = attachment;
         return reference;
       }),
-      execution: recovered?.execution || {
+      execution: recovered ? { ...recovered.execution, documentContext: chatEvidence.context() } : {
+        ...(choiceAnswer === null && !docsAudit && chatEvidence.context() ? { documentContext: chatEvidence.context() } : {}),
         ...(docsAudit ? { docsAudit: true } : {}),
+        ...(intentAnswer ? { intentAnswer, conversationTarget: "current" } : {}),
         ...(state.role === "main" ? { taskMode: action, businessMode: workflow } : {}),
         agentModels: state.role === "main" ? chatAgentSettings.effectiveChatModels() : undefined,
         agentPermissions: state.role === "main" ? Object.fromEntries(["main", "work", "verification"].map(role => [role, state.executionMode || "cli-default"])) : undefined,
@@ -2038,13 +2190,13 @@
         // the performer (direct) settings; delegating actions keep the Conductor's. The values are fixed here, so a
         // later settings change never reaches a queued or running request.
         model: chatAgentSettings.sessionAgentValue("model", action === "direct") || undefined,
-        reasoningEffort: currentCapabilities().reasoning ? chatAgentSettings.sessionAgentValue("reasoningEffort", action === "direct") || undefined : undefined,
-        fast: currentCapabilities().fast === true && chatAgentSettings.sessionAgentValue("fast", action === "direct") === true,
+        reasoningEffort: chatAgentSettings.sessionSupports("reasoning", action === "direct") ? chatAgentSettings.sessionAgentValue("reasoningEffort", action === "direct") || undefined : undefined,
+        fast: chatAgentSettings.sessionSupports("fast", action === "direct") && chatAgentSettings.sessionAgentValue("fast", action === "direct") === true,
         goal,
         ...(goal ? { goalObjective: text } : {}),
         // While a request runs, the message is independent (another session answers now) unless the Human chose to
         // continue the running request. The choice applies to this one message.
-        ...(state.role === "main" && state.running && choiceAnswer === null ? { conversationTarget: action === "direct" ? "current" : "new" } : {}),
+        ...(state.role === "main" && state.running && choiceAnswer === null && !intentAnswer ? { conversationTarget: action === "direct" ? "current" : "new" } : {}),
         // Selected proposals name the discussion target only; the host links their original text.
         ...(state.role === "main" && choiceAnswer === null && chatTopicReferences.selection?.()?.length ? { proposalReferences: chatTopicReferences.selection() } : {})
       }
@@ -2059,7 +2211,9 @@
     if (choiceAnswer === null) {
       saveComposerSettings();
       state.draft = "";
+      state.secureKeyReferences = [];
       state.attachments = [];
+      if (!docsAudit) chatEvidence.clear();
       chatTopicReferences.takeSelection?.();
       prompt.value = "";
     }
@@ -2229,6 +2383,7 @@
     previewFrame = requestAnimationFrame(function () {
       previewFrame = undefined;
       if (document.hidden) return;
+      if (hasTranscriptSelection()) { selectionRenderPending = true; return; }
       const started = performance.now();
       let rendered = false;
       for (const item of pendingPreviews) {
@@ -2261,6 +2416,25 @@
     proposals.finish(content);
     for (const flow of taskContent.flows) content.append(chatTaskFlow.createTaskFlow(flow));
     chatInterview.renderInterviewChoices(content, event);
+    // Read the latest event on every render, including streaming updates. Only the
+    // user-visible answer is copied; transport envelopes are unwrapped above.
+    content.querySelector(":scope > .answer-copy-rail")?.remove();
+    const copyText = assistantDisplayText(localizedText(event.text, event.localization));
+    content.classList.toggle("answer-copy-host", Boolean(copyText?.trim()));
+    if (copyText?.trim()) {
+      const rail = document.createElement("div");
+      rail.className = "answer-copy-rail";
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "answer-copy setting-button";
+      copy.title = t("ui.copy.answer");
+      copy.setAttribute("aria-label", t("ui.copy.answer"));
+      copy.append(createModeIcon("M9 9h12v12H9z M6 15H3V3h12v3", "message-copy-icon"));
+      copy.addEventListener("click", () => vscode.postMessage({ type: "message.copy", text: copyText }));
+      rail.append(copy);
+      content.append(rail);
+    }
+
     if (!event.streaming && event.runId && event.runId === state.pendingDecisionRunId && event.phase !== "commentary") {
       chatActivities.renderDecisionActions(content, event.runId);
     }
@@ -2368,14 +2542,28 @@
       title.startsWith("Skill 읽기 · ") || title === "실행 결과 읽기";
   }
 
+  function secureMessage(event) {
+    return event.secureInput === true || state.secureMessageIds.includes(event.id);
+  }
+  function displayUserText(event) {
+    return secureMessage(event) ? t("secureInput.masked") : event.text;
+  }
+  function renderSecureInput() {
+    chatSecureInput.renderReferences();
+    const toggle = document.getElementById("secure-input-toggle");
+    document.getElementById("secure-input-shackle").setAttribute("d", state.secureInput ? "M8 10V6a4 4 0 0 1 8 0v4" : "M8 10V6a4 4 0 0 1 8 0");
+    toggle.classList.toggle("is-active", state.secureInput);
+    toggle.hidden = state.role !== "main";
+    document.getElementById("secure-input-fields").hidden = !state.secureInput || state.role !== "main";
+  }
   function renderAll() {
+    renderSecureInput();
     updateAutoScrollControl();
     chatPendingQueue.renderPendingQueue();
     renderTimeline();
     chatAttachments.renderAttachments();
     renderRunStatus();
     chatStatusBar.renderStatusBar();
-    chatTaskFlow.renderWorkLoopPanel();
     updateSendButton();
     updateRunControls();
     updateModeControls();
@@ -2448,6 +2636,13 @@
     // Captured guidance remains in submission records; conversation displays Human text only.
   }
 
+  function hasTranscriptSelection() {
+    if (transcriptPointerId !== undefined) return true;
+    const selection = window.getSelection();
+    return Boolean(selection && !selection.isCollapsed &&
+      (timeline.contains(selection.anchorNode) || timeline.contains(selection.focusNode)));
+  }
+
   function scheduleTimelineRender() {
     if (timelineRenderFrame !== undefined || document.hidden) return;
     timelineRenderFrame = requestAnimationFrame(function () {
@@ -2460,6 +2655,8 @@
     cancelAnimationFrame(timelineRenderFrame);
     timelineRenderFrame = undefined;
     if (document.hidden) return;
+    if (state.timeline.length && hasTranscriptSelection()) { selectionRenderPending = true; return; }
+    selectionRenderPending = false;
     chatConductorUi.prepareTimeline?.();
     cancelAnimationFrame(previewFrame);
     previewFrame = undefined;
@@ -2603,7 +2800,8 @@
       const managedView = managedGroup && globalThis.agentFactoryExecutionReferences.managedView(managedGroup.managed, state.childAgents, state.workflows);
       retainedIds.add(event.id);
       const existing = existingMessages.get(event.id);
-      const renderKey = [eventVersion(event), chatSyntax.syntaxRevision, uiLocale(), sessionContinuation,
+      const renderKey = [secureMessage(event), eventVersion(event), chatSyntax.syntaxRevision, uiLocale(), sessionContinuation,
+        event.images ? JSON.stringify(event.images) : null,
         event.presentation ? JSON.stringify([event.presentation, state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
         chatConductorUi.key?.(event),
         event.type === "user" || event.type === "assistant" ? chatTopicReferences.renderKey(event) : null,
@@ -2615,6 +2813,7 @@
         managedGroup ? state.role + ":" + (commandContexts.get(managedGroup.managed.agentId) || "") : null,
         managedGroup ? JSON.stringify([managedGroup.managed, managedGroup.events.map(eventVersion)]) : null,
         managedGroup ? JSON.stringify(managedView) : null,
+        managedGroup ? state.projectDomainsVersion : null,
         event.type === "activity" && event.phase === "started" ? state.running : null];
       const previousKey = existing && messageRenderKeys.get(existing);
       if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
@@ -2647,7 +2846,7 @@
       }
       if (event.type === "user") {
         message.tabIndex = -1;
-        if (typeof event.text === "string" && event.text.length) {
+        if (!secureMessage(event) && typeof event.text === "string" && event.text.length) {
           const copy = document.createElement("button");
           copy.type = "button";
           copy.className = "message-copy setting-button";
@@ -2704,18 +2903,21 @@
         chatConductorUi.renderEntry(content, event);
       } else if (event.type === "assistant") {
         renderAssistantContent(content, event);
+        if (event.images?.length) chatOutputPresenter.renderImages(content, { ...event, final: true });
       } else if (activityRow) {
         message.dataset.kind = event.kind || "";
         chatActivityRows.render(content, event);
       } else if (event.type === "activity" && managedGroup) {
         message.classList.add("message-activity-agent");
         chatActivities.renderManagedAgent(content, managedGroup.managed, managedGroup.events, managedView);
+      } else if (event.type === "user") {
+        chatSecureInput.renderUserText(content, displayUserText(event));
       } else {
         content.textContent = event.text;
       }
       if (event.type === "user") {
         renderSubmission(content, event.submission, event.id);
-        chatTopicReferences.renderUserReferences(content, event);
+        if (!secureMessage(event)) chatTopicReferences.renderUserReferences(content, event);
         if (event.submission?.taskMode !== "direct") {
           chatOutputPresenter.renderFlow(content, event.id, event.submission?.runId);
           if (!sessionContinuation) chatOutputPresenter.renderAssignment(content, event.id);
@@ -2779,11 +2981,10 @@
     chatNavigation.updateQuestionControl();
     timeline.setAttribute("aria-busy", String(state.running));
     chatConductorUi.finishTimeline?.();
-    chatPipelineStatus.timelineRendered();
     if (shouldFollowLatest) {
       autoScrollFrame = requestAnimationFrame(function () {
         // Recheck both the preference and reading position before following.
-        if (state.autoScroll && followLatest) timeline.scrollTop = timeline.scrollHeight;
+        if (state.autoScroll && followLatest && !hasTranscriptSelection()) timeline.scrollTop = timeline.scrollHeight;
       });
     }
   }
@@ -2953,111 +3154,155 @@
       updatedAt: now };
   }
 
-  statusSettingsButton.addEventListener("click", function () {
-    if (!statusSettings.hidden) { chatStatusBar.closeStatusSettings(); return; }
+  function openLocalSettings() {
     closeSettingMenu();
     chatAgentSettings.renderGeneralSettings();
+    statusSettings.classList.add("is-local");
     statusSettings.hidden = false;
-    statusSettingsButton.setAttribute("aria-expanded", "true");
-    chatStatusBar.renderStatusCatalog();
-    renderAccountUsage();
-    vscode.postMessage({ type: "usage.refresh" });
-    statusSettings.querySelector('[role="tab"][aria-selected="true"]')?.focus();
-  });
-  // Antigravity keeps separate quota pools for Gemini, Claude/GPT and Argon.
-  const usageProviders = [["codex", "Codex"], ["claude", "Claude"], ["antigravity-gemini", "Antigravity · Gemini"],
-    ["antigravity-claude-gpt", "Antigravity · Claude/GPT"], ["antigravity-gemini-argon", "Antigravity · Argon"]];
-  function renderAccountUsage() {
-    const root = document.getElementById("account-usage");
-    if (!root || statusSettings.hidden) return;
-    const groups = usageProviders.map(function ([id, name]) {
-      const group = document.createElement("section");
-      group.className = "usage-group";
-      group.dataset.provider = id;
-      const header = document.createElement("header");
-      header.className = "usage-group-heading";
-      const heading = document.createElement("h3");
-      heading.textContent = name;
-      header.append(heading);
-      group.append(header);
-      const report = accountUsage[id];
-      const note = text => { const p = document.createElement("p"); p.className = "usage-note"; p.textContent = text; group.append(p); };
-      if (!report || typeof report !== "object") { group.dataset.state = "empty"; note(t("ui.usage.not.reported")); return group; }
-      group.dataset.state = "ready";
-      if (Number.isFinite(report.reportedAt)) {
-        const reported = document.createElement("time");
-        reported.className = "usage-reported";
-        reported.dateTime = new Date(report.reportedAt).toISOString();
-        reported.textContent = t("ui.usage.reported") + " · " + new Date(report.reportedAt).toLocaleString(uiLocale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-        header.append(reported);
-      }
-      const limits = document.createElement("div");
-      limits.className = "usage-limits";
-      for (const [key, label] of [["fiveHour", t("ui.usage.five.hour")], ["weekly", t("ui.usage.weekly")]]) {
-        const used = safePercentOrUndefined(report[key + "UsedPercent"]);
-        const resetsAt = safeResetsAtOrUndefined(report[key + "ResetsAt"]);
-        if (used === undefined && resetsAt === undefined) continue;
-        const remaining = used === undefined ? undefined : Math.max(0, 100 - used);
-        const item = document.createElement("article");
-        item.className = "usage-limit";
-        item.dataset.level = remaining === undefined ? "unknown" : remaining <= 20 ? "low" : remaining <= 50 ? "medium" : "healthy";
-        const top = document.createElement("div");
-        top.className = "usage-limit-heading";
-        const title = document.createElement("span");
-        title.textContent = label;
-        const value = document.createElement("strong");
-        value.className = "usage-limit-value";
-        value.textContent = t("ui.usage.left") + (remaining === undefined ? "—" : formatPercent(remaining));
-        top.append(title, value);
-        item.append(top);
-        if (remaining !== undefined) {
-          const progress = document.createElement("progress");
-          progress.className = "usage-meter";
-          progress.max = 100;
-          progress.value = remaining;
-          progress.setAttribute("aria-label", name + " " + label + " " + t("ui.usage.left").trim());
-          item.append(progress);
-        }
-        const reset = document.createElement("p");
-        reset.className = "usage-reset";
-        reset.textContent = t("ui.usage.resets") + formatResetsAt(resetsAt);
-        item.append(reset);
-        limits.append(item);
-      }
-      if (limits.children.length) group.append(limits);
-      return group;
-    });
-    root.replaceChildren(...groups);
+    selectSettingsTab(document.getElementById("settings-tab-general"));
   }
-  /** Settings → Domains: each domain's maximum operating sessions, saved through the project's domain records. */
+  /** Settings → Domains: review actions are visible in each row; rename and merge editors stay inline. */
   const domainSettings = (() => {
     const root = document.getElementById("domain-settings");
-    let domains, revision, error = "", pending, failed = {};
-    const drafts = {};
+    let domains, assignments = {}, revision, error = "", pending, failed = {}, editing;
+    const drafts = {}, renames = {}, targets = {};
+    const make = (tag, props) => Object.assign(document.createElement(tag), props || {});
+    function send(domainId, message) {
+      if (pending !== undefined) return;
+      pending = domainId; delete failed[domainId]; render();
+      vscode.postMessage({ ...message, revision: revision ?? 0 });
+    }
+    function action(text, domainId, message, options = {}) {
+      const button = make("button", { type: "button", className: "maestro-button af-button--small", textContent: text });
+      button.disabled = pending !== undefined || options.disabled === true;
+      if (options.title) button.title = options.title;
+      button.addEventListener("click", () => send(domainId, message));
+      return button;
+    }
+    function problem(domainId) {
+      if (!failed[domainId]) return [];
+      const node = make("span", { className: "provider-error", textContent: t("ui.domains.failed", failed[domainId]) });
+      node.setAttribute("role", "alert");
+      return [node];
+    }
+    function members(domain) { return Object.values(assignments).filter(item => item?.domainId === domain.id).length; }
+    function nameCell(domain) {
+      const cell = make("span", { className: "domain-setting-name" });
+      cell.append(make("span", { textContent: domain.name, title: domain.aliases?.length ? t("ui.domains.aliases", domain.aliases.join(", ")) : domain.name }));
+      if (domain.proposed) cell.append(make("span", { className: "domain-setting-badge", textContent: t("ui.domains.proposed"), title: t("ui.domains.proposedHint") }));
+      return cell;
+    }
+    function focusControl(key) {
+      const control = [...root.querySelectorAll("[data-domain-focus]")].find(node => node.dataset.domainFocus === key);
+      control?.focus();
+      return control;
+    }
+    function editButton(domain, kind) {
+      const button = make("button", { type: "button", className: "maestro-button af-button--small", textContent: t("ui.domains." + kind) });
+      button.dataset.domainFocus = domain.id + ":" + kind;
+      button.disabled = pending !== undefined;
+      button.setAttribute("aria-expanded", String(editing?.domainId === domain.id && editing.kind === kind));
+      button.setAttribute("aria-controls", "domain-editor-" + domain.id);
+      button.addEventListener("click", () => {
+        editing = { domainId: domain.id, kind };
+        render();
+        const input = focusControl(domain.id + ":input");
+        if (kind === "rename") input?.select();
+      });
+      return button;
+    }
+    function editor(domain, open) {
+      const rename = editing.kind === "rename";
+      const form = make("form", { className: rename ? "domain-setting-rename" : "domain-setting-editor" });
+      form.id = "domain-editor-" + domain.id;
+      const input = rename ? make("input", { type: "text", maxLength: 80, required: true, value: renames[domain.id] ?? domain.name }) : make("select");
+      input.dataset.domainFocus = domain.id + ":input";
+      input.disabled = pending !== undefined;
+      input.setAttribute("aria-label", `${domain.name} · ${t(rename ? "ui.domains.renameLabel" : "ui.domains.mergeTarget")}`);
+      if (!rename) {
+        input.append(make("option", { value: "", textContent: t("ui.domains.mergeTarget") }), ...open.filter(other => other.id !== domain.id).map(other => make("option", { value: other.id, textContent: other.name })));
+        input.value = targets[domain.id] ?? "";
+      }
+      const save = make("button", { type: "submit", className: "maestro-button af-button--small", textContent: t(rename ? "ui.domains.save" : "ui.domains.merge") });
+      const update = () => { save.disabled = pending !== undefined || !input.value.trim() || (rename && input.value.trim() === domain.name); };
+      input.addEventListener(rename ? "input" : "change", () => { (rename ? renames : targets)[domain.id] = input.value; update(); });
+      update();
+      if (!rename) save.title = t("ui.domains.mergeHint");
+      const cancel = make("button", { type: "button", className: "maestro-button af-button--small", textContent: t("ui.domains.cancel") });
+      cancel.disabled = pending !== undefined;
+      const close = () => {
+        if (pending !== undefined) return;
+        const kind = editing.kind;
+        delete renames[domain.id]; delete targets[domain.id];
+        editing = undefined; render(); focusControl(domain.id + ":" + kind);
+      };
+      cancel.addEventListener("click", close);
+      form.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); } });
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        send(domain.id, rename ? { type: "domain.rename", domainId: domain.id, name: input.value.trim() }
+          : { type: "domain.merge", domainId: domain.id, targetId: input.value });
+      });
+      form.append(input, save, cancel);
+      return form;
+    }
+    function actions(domain, count) {
+      const panel = make("div", { className: "domain-setting-actions" });
+      if (domain.proposed) panel.append(action(t("ui.domains.accept"), domain.id, { type: "domain.accept", domainId: domain.id }));
+      if (editing?.domainId !== domain.id || editing.kind !== "rename") panel.append(editButton(domain, "rename"));
+      // The common domain stays in every project: it is never merged away or deleted.
+      if (!domain.common) panel.append(editButton(domain, "merge"));
+      panel.append(action(t("ui.domains.archive"), domain.id, { type: "domain.archive", domainId: domain.id, restore: false }, { title: t("ui.domains.archiveHint") }));
+      if (!domain.common) panel.append(action(t("ui.domains.delete"), domain.id, { type: "domain.delete", domainId: domain.id }, { disabled: count > 0, title: count > 0 ? t("ui.domains.deleteBlocked") : "" }));
+      return panel;
+    }
     function render() {
-      const children = [Object.assign(document.createElement("p"), { className: "status-settings-hint", textContent: t("ui.domains.note") })];
-      if (error && !domains) children.push(Object.assign(document.createElement("p"), { className: "provider-error", textContent: t("ui.domains.failed", error) }));
+      const active = root.contains(document.activeElement) ? document.activeElement : undefined;
+      const focusKey = active?.dataset.domainFocus;
+      const selection = active?.tagName === "INPUT" ? [active.selectionStart, active.selectionEnd] : undefined;
+      const children = [make("p", { className: "status-settings-hint", textContent: t("ui.domains.note") })];
+      if (error && !domains) children.push(make("p", { className: "provider-error", textContent: t("ui.domains.failed", error) }));
       else if (!domains) children.push(globalThis.AgentFactoryLoading.indicator(t("ui.domains.loading"), "status-settings-hint"));
-      else if (!domains.length) children.push(Object.assign(document.createElement("p"), { className: "status-settings-hint", textContent: t("ui.domains.empty") }));
-      for (const domain of domains || []) {
-        const form = document.createElement("form"); form.className = "domain-setting"; form.dataset.domainId = domain.id;
-        const name = Object.assign(document.createElement("span"), { className: "domain-setting-name", textContent: domain.name });
-        const input = document.createElement("input"); input.type = "number"; input.min = "1"; input.step = "1"; input.required = true;
-        input.value = drafts[domain.id] ?? String(domain.maxSessions ?? ""); input.setAttribute("aria-label", `${domain.name} · ${t("ui.domains.maxSessions")}`);
-        input.addEventListener("input", () => { drafts[domain.id] = input.value; });
-        const save = Object.assign(document.createElement("button"), { type: "submit", className: "secondary", textContent: t(pending === domain.id ? "ui.domains.saving" : "ui.domains.save") });
-        save.disabled = pending !== undefined;
-        form.append(name, input, save);
-        if (failed[domain.id]) { const problem = Object.assign(document.createElement("span"), { className: "provider-error", textContent: t("ui.domains.failed", failed[domain.id]) }); problem.setAttribute("role", "alert"); form.append(problem); }
-        form.addEventListener("submit", event => {
-          event.preventDefault(); const maximum = Number(input.value);
-          if (!form.reportValidity() || !Number.isSafeInteger(maximum) || maximum < 1 || pending !== undefined) return;
-          pending = domain.id; delete failed[domain.id]; render();
-          vscode.postMessage({ type: "domain.capacity", domainId: domain.id, maxSessions: maximum, revision: revision ?? 0 });
-        });
-        children.push(form);
+      if (domains) {
+        const create = make("form", { className: "domain-create" });
+        const name = make("input", { type: "text", maxLength: 80, required: true, placeholder: t("ui.domains.newName"), value: drafts.new ?? "" });
+        name.setAttribute("aria-label", t("ui.domains.newName"));
+        name.dataset.domainFocus = "new";
+        name.addEventListener("input", () => { drafts.new = name.value; });
+        const add = make("button", { type: "submit", className: "maestro-button af-button--small", textContent: t(pending === "new" ? "ui.domains.saving" : "ui.domains.create") });
+        add.disabled = pending !== undefined;
+        create.append(name, add, ...problem("new"));
+        create.addEventListener("submit", event => { event.preventDefault(); const value = name.value.trim(); if (value) send("new", { type: "domain.create", name: value }); });
+        children.push(create);
+        if (!domains.length) children.push(make("p", { className: "status-settings-hint", textContent: t("ui.domains.empty") }));
+      }
+      const open = (domains || []).filter(domain => !domain.archived), closed = (domains || []).filter(domain => domain.archived);
+      for (const domain of open) {
+        const count = members(domain);
+        const row = make("div", { className: "domain-setting" }); row.dataset.domainId = domain.id;
+        const current = editing?.domainId === domain.id;
+        row.append(current && editing.kind === "rename" ? editor(domain, open) : nameCell(domain),
+          make("span", { className: "domain-setting-count", textContent: t("ui.domains.members", count) }), actions(domain, count));
+        if (current && editing.kind === "merge") row.append(editor(domain, open));
+        row.append(...problem(domain.id));
+        children.push(row);
+      }
+      if (closed.length) children.push(make("h3", { className: "domain-archived-heading", textContent: t("ui.domains.archived") }));
+      for (const domain of closed) {
+        const count = members(domain);
+        const row = make("div", { className: "domain-setting is-archived" }); row.dataset.domainId = domain.id;
+        const controls = make("div", { className: "domain-setting-actions" });
+        controls.append(action(t("ui.domains.restore"), domain.id, { type: "domain.archive", domainId: domain.id, restore: true }));
+        if (!domain.common) controls.append(action(t("ui.domains.delete"), domain.id, { type: "domain.delete", domainId: domain.id }, { disabled: count > 0, title: count > 0 ? t("ui.domains.deleteBlocked") : "" }));
+        row.append(nameCell(domain), make("span", { className: "domain-setting-count", textContent: t("ui.domains.members", count) }), controls, ...problem(domain.id));
+        children.push(row);
       }
       root.replaceChildren(...children);
+      if (focusKey) {
+        const control = focusControl(focusKey);
+        if (control?.tagName === "INPUT" && selection) control.setSelectionRange(...selection);
+      }
     }
     return {
       open() { vscode.postMessage({ type: "domains.request" }); render(); },
@@ -3068,15 +3313,24 @@
         if (message.domains && typeof message.domains === "object") {
           error = ""; revision = message.domains.revision;
           domains = (message.domains.domains || []).filter(domain => !domain.provisional);
-          if (message.domainId && !message.error) delete drafts[message.domainId];
+          assignments = message.domains.assignments || {};
+          if (message.domainId && !message.error) {
+            delete drafts[message.domainId]; delete renames[message.domainId]; delete targets[message.domainId];
+            if (editing?.domainId === message.domainId) editing = undefined;
+          }
+          if (editing && !domains.some(domain => domain.id === editing.domainId && !domain.archived)) editing = undefined;
         }
         render();
       }
     };
   })();
+  if (settingsHome) {
+    document.getElementById("settings-tab-testing").remove();
+    document.getElementById("settings-panel-testing").remove();
+  }
   const settingsTabs = [...statusSettings.querySelectorAll("[data-settings-tab]")];
   const settingsTabOrder = globalThis.AgentFactoryChat.settingsTabOrder({ tabs: settingsTabs, state, persist, t });
-  function selectSettingsTab(tab) {
+  function selectSettingsTab(tab, focus = true) {
     chatAgentSettings.renderAgentDefaults();
     for (const item of settingsTabs) {
       const selected = item === tab;
@@ -3085,15 +3339,16 @@
       document.getElementById(item.getAttribute("aria-controls")).hidden = !selected;
     }
     chatStatusBar.renderStatusCatalog();
-    renderAccountUsage();
     if (tab.dataset.settingsTab === "domains") domainSettings.open();
+    if (tab.dataset.settingsTab === "testing") chatTestEnvironment.open();
     if (tab.dataset.settingsTab === "providers" && !chatProviders.providerVersionsRequested) {
       chatProviders.providerVersionsRequested = true;
       chatProviders.providerCatalog = null;
       chatProviders.renderProviderSettings();
       vscode.postMessage({ type: "providers.versions.request" });
+      chatProviders.detectTestTools();
     }
-    tab.focus();
+    if (focus) tab.focus();
   }
   for (const tab of settingsTabs) {
     tab.addEventListener("click", function () { selectSettingsTab(tab); });
@@ -3126,10 +3381,6 @@
     });
   }
   document.getElementById("status-settings-close").addEventListener("click", chatStatusBar.closeStatusSettings);
-  document.getElementById("status-reset").addEventListener("click", function () {
-    // Restores the defaults of the status bar being edited: the conductor's or the performer's.
-    chatStatusBar.setStatusItems(chatStatusBar.statusScope() === "performer" ? defaultPerformerStatusItems : defaultStatusItems);
-  });
   statusSettings.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
       if (CSS.supports("selector(select:open)") && statusSettings.querySelector("select:open")) return;
@@ -3147,7 +3398,6 @@
     updateExecutionControl();
     updateComposerControls();
     renderRunStatus();
-    chatTaskFlow.renderWorkLoopPanel();
   }
 
   // Draft edits affect send/recovery controls, not queue contents or run panels.
@@ -3175,7 +3425,7 @@
       const performing = enterAction() === "direct";
       const summary = [performing ? t("ui.capture.direct") : t("ui.role.main"), chatAgentSettings.sessionAgentValue("model", performing),
         chatAgentSettings.sessionAgentValue("reasoningEffort", performing),
-        currentCapabilities().fast === true ? t(chatAgentSettings.sessionAgentValue("fast", performing) === true ? "ui.capture.fast.on" : "ui.capture.fast.off") : ""].filter(Boolean).join(" · ");
+        chatAgentSettings.sessionSupports("fast", performing) ? t(chatAgentSettings.sessionAgentValue("fast", performing) === true ? "ui.capture.fast.on" : "ui.capture.fast.off") : ""].filter(Boolean).join(" · ");
       sendButton.title += "\n" + t("ui.capture.summary", summary);
       sendButton.dataset.captureSummary = summary;
     } else delete sendButton.dataset.captureSummary;
@@ -3183,7 +3433,8 @@
   }
 
   function hasComposerContent() {
-    return prompt.value.trim().length > 0 || state.attachments.length > 0;
+    if (state.secureInput && chatSecureInput.hasContent()) return true;
+    return prompt.value.trim().length > 0 || state.attachments.length > 0 || Boolean(state.secureKeyReferences?.length) || Boolean(state.evidenceSelections?.length);
   }
 
   function currentCapabilities() {
@@ -3203,18 +3454,18 @@
   }
 
   function updateModeControls() {
-    if (openSettingId === "model" && document.getElementById("agent-default-scope").value === "chat") chatAgentSettings.renderModelSettings(modelMenu);
+    if (openSettingId === "model" && chatAgentSettings.presetNode("agent-default-scope").value === "chat") chatAgentSettings.renderModelSettings(settingsHome ? document.getElementById("global-agent-settings") : modelMenu, false, settingsHome);
     updateExecutionControl();
-    const supported = currentCapabilities();
+    const performing = enterAction() === "direct";
     modelButton.parentElement.hidden = false;
-    fastModeSetting.hidden = supported.fast !== true;
-    fastModeButton.hidden = supported.fast !== true;
+    fastModeSetting.hidden = !chatAgentSettings.sessionSupports("fast", performing);
+    fastModeButton.hidden = !chatAgentSettings.sessionSupports("fast", performing);
     orchestrateModeButton.hidden = state.role !== "main" || typeof state.conductorChat === "boolean";
     orchestrateModeButton.disabled = !orchestrateAvailable();
     // The button names the current mode, Conductor or Single; a click switches to the other.
     const orchestrating = enterAction() === "orchestrate";
     const orchestrateLabel = !orchestrateAvailable() ? t("ui.orchestrate.mode.unavailable") : orchestrating ? t("ui.orchestrate.mode.on")
-      : chatAgentSettings.performerSettingsUsable() ? t("ui.orchestrate.mode.off") : t("ui.performer.mode.provider");
+      : t("ui.orchestrate.mode.off");
     orchestrateModeButton.dataset.mode = orchestrating ? "conductor" : "performer";
     for (const segment of orchestrateModeButton.querySelectorAll("[data-segment]")) segment.textContent = t(segment.dataset.segment === "performer" ? "ui.mode.direct" : "ui.mode.conductor");
     orchestrateModeButton.setAttribute("aria-label", orchestrateLabel);
@@ -3230,7 +3481,6 @@
     workIsolationButton.title = isolationLabel;
     // The chip and the Fast switch show the settings the next ordinary message runs with: the Conductor's or, in
     // performer mode, the performer (direct) settings.
-    const performing = enterAction() === "direct";
     const sessionFast = chatAgentSettings.sessionAgentValue("fast", performing) === true;
     fastModeButton.setAttribute("aria-pressed", String(sessionFast));
     fastModeButton.setAttribute("aria-label", sessionFast ? t("ui.fast.mode.on") : t("ui.fast.mode.off"));
@@ -3300,21 +3550,24 @@
     const menu = settingMenu(setting);
     renderSettingMenu(setting, menu);
     menu.hidden = false;
+    if (setting === "model") chatAgentSettings.positionModelMenu();
     if (setting === "worktree") chatWorkUnits.positionWorktreeMenu();
     button.setAttribute("aria-expanded", "true");
     const selected = menu.querySelector('[aria-checked="true"]:not(:disabled)');
     (selected || menu.querySelector("button:not(:disabled), select:not(:disabled), details:not([hidden]) > summary"))?.focus();
   }
 
+  const chatTestEnvironment = globalThis.AgentFactoryChat.testEnvironment({ vscode, t });
   const chatProviders = globalThis.AgentFactoryChat.providers({
     appendNotice, t, vscode,
-    canRepair: () => state.role === "main" && state.runtimeAvailable === true && Boolean(state.capabilities),
+    canRepair: () => !settingsHome && state.role === "main" && state.runtimeAvailable === true && Boolean(state.capabilities),
     requestRepair(text) {
       chatStatusBar.closeStatusSettings();
       return submit("direct", "normal", false, text) === true;
     },
     openProviderSettings() {
-      if (statusSettings.hidden) statusSettingsButton.click();
+      if (!settingsHome) { openLocalSettings(); statusSettings.classList.remove("is-local"); }
+      statusSettings.hidden = false;
       const tab = document.getElementById("settings-tab-providers");
       if (tab && !statusSettings.hidden) selectSettingsTab(tab);
     }
@@ -3516,10 +3769,12 @@
 
   function persistNow() {
     const next = persistenceSnapshot({
+      ...(settingsHome ? { controlView: "home", projectRoot: state.projectRoot ?? saved?.projectRoot, homeSettingsSection: state.homeSettingsSection ?? saved?.homeSettingsSection } : {}),
       shortcuts: { ...chatShortcuts.shortcuts },
       shortcutDefaultsVersion: chatShortcuts.shortcutDefaultsVersion,
       startedMessageIds: persistenceMetadata(state.startedMessageIds),
       guidanceExpanded: state.guidanceExpanded,
+      secureMessageIds: state.secureMessageIds,
       pendingRequests: state.pendingRequests,
       messageRoutes: persistenceMetadata(state.messageRoutes),
       recoveredRequest: state.recoveredRequest,
@@ -3534,6 +3789,8 @@
       role: state.role,
       verifiedWorkRunId: state.verifiedWorkRunId,
       draft: state.draft,
+      evidenceSelections: state.evidenceSelections,
+      secureKeyReferences: state.secureKeyReferences,
       proposalReferences: state.proposalReferences,
       autoScroll: state.autoScroll,
       orchestrateMode: state.orchestrateMode,
@@ -3762,7 +4019,7 @@
     inputFeedback.textContent = localizedText(inputFeedback.textContent, feedback);
     renderAll();
     chatStatusBar.renderStatusCatalog();
-    chatAgentSettings.renderModelSettings(modelMenu);
+    chatAgentSettings.renderModelSettings(settingsHome ? document.getElementById("global-agent-settings") : modelMenu, false, settingsHome);
     chatAgentSettings.renderGeneralSettings();
     chatNavigation.renderQuestionList();
     chatNavigation.renderSessionList();
@@ -3770,4 +4027,8 @@
     chatBot.renderFactoryBot();
     persist();
   });
+  if (settingsHome) {
+    chatAgentSettings.renderGeneralSettings();
+    globalThis.AgentFactorySettingsHome.mount({ vscode, state, saved, persist, t, selectTab: selectSettingsTab });
+  }
 })();

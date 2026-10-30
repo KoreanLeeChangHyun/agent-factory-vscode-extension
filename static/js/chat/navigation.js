@@ -9,6 +9,26 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     sessionList
   } = host;
 
+  const questionSearch = document.createElement("input");
+  questionSearch.id = "question-search";
+  questionSearch.type = "search";
+  questionSearch.className = "chat-list-search";
+  questionSearch.setAttribute("aria-controls", "question-list");
+  const searchCount = document.createElement("div");
+  searchCount.className = "question-search-count";
+  searchCount.setAttribute("role", "status");
+  questionList.before(questionSearch, searchCount);
+  questionSearch.addEventListener("input", () => {
+    host.questionPageStart = 0;
+    renderQuestionList();
+  });
+  questionSearch.addEventListener("keydown", event => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      questionList.querySelector("[data-question-id]")?.focus();
+    }
+  });
+
   function openSessionMenu() {
     closeSettingMenu(false);
     closeQuestionMenu(false);
@@ -27,12 +47,14 @@ globalThis.AgentFactoryChat.navigation = function (host) {
 
   function positionQuestionMenu() {
     if (questionMenu.hidden) return;
-    const anchor = questionButton.getBoundingClientRect();
-    const width = Math.min(440, window.innerWidth - 16);
-    questionMenu.style.width = width + "px";
-    questionMenu.style.left = Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8)) + "px";
-    questionMenu.style.bottom = Math.max(8, window.innerHeight - anchor.top + 8) + "px";
-    questionMenu.style.maxHeight = Math.max(48, Math.min(320, anchor.top - 16)) + "px";
+    // Use the whole action row so wrapped buttons share the same available height.
+    const anchor = questionButton.closest(".composer-actions").getBoundingClientRect();
+    const frame = promptSurface.closest(".composer").getBoundingClientRect();
+    const gap = 8, margin = 12;
+    questionMenu.style.width = frame.width + "px";
+    questionMenu.style.left = frame.left + "px";
+    questionMenu.style.bottom = (window.innerHeight - anchor.top + gap) + "px";
+    questionMenu.style.maxHeight = Math.max(0, anchor.top - gap - margin) + "px";
   }
   window.addEventListener("resize", positionQuestionMenu);
   const questionPositionObserver = new ResizeObserver(positionQuestionMenu);
@@ -95,17 +117,24 @@ globalThis.AgentFactoryChat.navigation = function (host) {
 
   function renderQuestionList() {
     const index = indexedTimeline();
-    const questions = index.questions;
     if (host.questionSourceId !== index.id) {
+      questionSearch.value = "";
       host.questionSourceId = index.id;
       host.questionPageStart = 0;
       host.questionListKey = undefined;
       host.questionElements.clear();
     }
+    questionSearch.placeholder = t("ui.questions.search.loaded");
+    questionSearch.setAttribute("aria-label", t("ui.questions.search.loaded"));
+    const query = questionSearch.value.trim().normalize("NFC").toLocaleLowerCase(uiLocale());
+    const questions = query ? index.questions.filter(question =>
+      [host.displayUserText?.(question) ?? question.text ?? "", ...(question.attachments || []).map(attachment => attachment.name || "")]
+        .join("\n").normalize("NFC").toLocaleLowerCase(uiLocale()).includes(query)) : index.questions;
+    searchCount.textContent = t("ui.questions.matches", questions.length, index.questions.length);
     const pageSize = 100;
     host.questionPageStart = Math.min(host.questionPageStart, Math.max(0, Math.floor((questions.length - 1) / pageSize) * pageSize));
     const visible = questions.slice(host.questionPageStart, host.questionPageStart + pageSize);
-    const key = [index.id, host.questionPageStart, questions.length, uiLocale(), ...visible.map(eventVersion)].join(":");
+    const key = [index.id, query, host.questionPageStart, questions.length, uiLocale(), ...visible.map(event => [eventVersion(event), host.secureMessage?.(event)])].join(":");
     if (host.questionListKey === key) return;
     host.questionListKey = key;
     const fragment = document.createDocumentFragment();
@@ -166,14 +195,45 @@ globalThis.AgentFactoryChat.navigation = function (host) {
       const copy = item.parentElement.querySelector(".question-copy");
       copy.title = t("ui.copy.question");
       copy.setAttribute("aria-label", t("ui.copy.question"));
+      copy.hidden = host.secureMessage?.(question) === true;
       copy.disabled = typeof question.text !== "string" || !question.text.length;
       const attachmentNames = (Array.isArray(question.attachments) ? question.attachments : [])
         .map(function (attachment) { return attachment.name; }).filter(Boolean);
-      item.firstElementChild.textContent = question.text?.trim() || (attachmentNames.length ? t("ui.attachments.c53076") + attachmentNames.join(", ") : t("ui.message.with.attachments"));
+      const matchingAttachments = query ? attachmentNames.filter(name => name.normalize("NFC").toLocaleLowerCase(uiLocale()).includes(query)) : [];
+      const label = (host.displayUserText?.(question) ?? question.text)?.trim() || (attachmentNames.length ? t("ui.attachments.c53076") + attachmentNames.join(", ") : t("ui.message.with.attachments"));
+      const text = item.firstElementChild;
+      text.replaceChildren();
+      const display = label.normalize("NFC");
+      if (!query) text.textContent = display;
+      else {
+        // Match by grapheme so case folding and composed Korean never split a displayed character.
+        const segments = Array.from(new Intl.Segmenter(uiLocale(), { granularity: "grapheme" }).segment(display));
+        const folded = segments.map(part => part.segment.toLocaleLowerCase(uiLocale()));
+        const haystack = folded.join("");
+        const ranges = [];
+        if (query) for (let offset = 0, match; (match = haystack.indexOf(query, offset)) !== -1; offset = match + query.length) ranges.push([match, match + query.length]);
+        let offset = 0;
+        for (let i = 0; i < segments.length; i++) {
+          const end = offset + folded[i].length;
+          const marked = ranges.some(([start, finish]) => offset < finish && end > start);
+          const last = text.lastChild;
+          if (marked && last?.nodeName === "MARK") last.textContent += segments[i].segment;
+          else if (marked) { const mark = document.createElement("mark"); mark.textContent = segments[i].segment; text.append(mark); }
+          else text.append(document.createTextNode(segments[i].segment));
+          offset = end;
+        }
+      }
+      item.querySelector(".question-match-source")?.remove();
+      if (matchingAttachments.length) {
+        const source = document.createElement("span");
+        source.className = "question-match-source";
+        source.textContent = t("ui.questions.attachmentMatch", matchingAttachments.join(", "));
+        item.append(source);
+      }
       fragment.append(item.parentElement);
     });
     if (questions.length > pageSize) pageButton("next", "ui.history.next", host.questionPageStart + pageSize < questions.length, pageSize);
-    if (!questions.length) fragment.append(sessionEmpty(t("ui.no.user.questions.yet")));
+    if (!questions.length) fragment.append(sessionEmpty(t(query ? "ui.questions.no.matches" : "ui.no.user.questions.yet")));
     questionList.replaceChildren(fragment);
     for (const id of host.questionElements.keys()) if (!retained.has(id)) host.questionElements.delete(id);
   }
@@ -280,6 +340,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     const count = indexedTimeline().questions.length;
     questionButton.title = t("toolbar.questions", count);
     questionButton.setAttribute("aria-label", questionButton.title);
+    if (!questionMenu.hidden) renderQuestionList();
   }
 
   return {

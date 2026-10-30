@@ -19,6 +19,24 @@ function agentsRoot(root) {
   return join(runtimeTestHome, "projects", id, "agents");
 }
 
+test("historical execution labels read exact runtime metadata without substituting current session settings", async t => {
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const root = await mkdtemp(join(tmpdir(), "af-execution-labels-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(agentsRoot(root), "main-test/runs/run-old/state.json");
+  await mkdir(dirname(path), { recursive: true });
+  const state = { agentId: "main-test", runId: "run-old", status: "completed", executionOptions: { model: "gpt-6-astra", reasoningEffort: "medium" } };
+  await writeFile(path, JSON.stringify(state));
+  const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
+  assert.deepEqual(await client.runExecution("main-test", "run-old"), state.executionOptions);
+  assert.equal(await readFile(path, "utf8"), JSON.stringify(state), "Reading labels never rewrites runtime state");
+  await writeFile(path, JSON.stringify({ ...state, executionOptions: {} }));
+  assert.deepEqual(await client.runExecution("main-test", "run-old"), {});
+  await writeFile(path, JSON.stringify({ ...state, runId: "run-new" }));
+  await assert.rejects(client.runExecution("main-test", "run-old"), /Invalid execution metadata binding/);
+  await assert.rejects(client.runExecution("main-test", "run-missing"));
+});
+
 test("engine send validates dispatch IDs before runtime calls and preserves structured rejection codes", async () => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const client = new AgentFactoryClient("unused-exec.py", "/unused-project");
@@ -443,7 +461,7 @@ test("composer shows only supported controls across draft and bound sessions", a
     executionModeButton: button(), executionModeLabel: {}, modelLabel: {}, reasoningLabel: {}, openSettingId: undefined,
     goalPanel: { querySelectorAll() { return []; } }, goalStatus: {}, nativeGoal: null, goalError: undefined,
     // The welcome art and the tab icon follow the role once the host has initialized the view.
-    emptyState: { dataset: { role: 'conductor' } }, chatShell: { dataset: {}, setAttribute() {} }, hostInitialized: true, reportedChatRole: undefined,
+    emptyState: { dataset: { role: 'conductor' }, querySelector() { return null; } }, chatShell: { dataset: {}, setAttribute() {} }, hostInitialized: true, reportedChatRole: undefined,
     roleReports: [], vscode: { postMessage(message) { if (message.type === 'chat.role') context.roleReports.push(message.role); } }
   };
   runInNewContext(functions + iconFunction + clearControl + '\nupdateModeControls();', context);
@@ -499,7 +517,7 @@ test("chat panel restoration preserves composer settings and context usage", asy
     fiveHourResetsAt: -1
   }), {
     panelId: "panel-one",
-    title: "수행자",
+    title: "단독자",
     model: "gpt-5.6-terra",
     reasoning: "high",
     fastMode: true,
@@ -529,6 +547,7 @@ test("webview persistence carries weekly usage through chat state restoration", 
     setTimeout,
     clearTimeout,
     currentTaskFlows: () => [],
+    settingsHome: false,
     shortcuts: {},
     shortcutDefaultsVersion: 2,
     saved: { notesScope: "workspace" },
@@ -2078,6 +2097,7 @@ test("runtime result carries only explicit decision metadata for pending decisio
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const client = new AgentFactoryClient("/unused", "/unused");
   client.readManagedResult = async () => "Which target?";
+  client.readGeneratedImages = async () => [];
   for (const status of ["completed", "needs-human-decision"]) {
     for (const decisionKind of [undefined, "approval", "clarification", "unknown"]) {
       client.command = async () => ({ run: { status, resultPath: "/unused/result.md", decisionKind } });
@@ -2106,29 +2126,50 @@ test('workflow monitor reconciles only owned loops with the captured parent bind
     const children = [{ agentId: 'work-one', role: 'work', status: 'running', runId: 'run-one' }];
     await client.advanceWorkflows('main-owner', children, false);
     await client.advanceWorkflows('main-owner', children, false);
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status']);
+    // An active loop may have lost its driver: the first observation asks the plugin to heal it, then only reads.
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal']);
     [...client.workflowSnapshots.values()][0].observedAt -= 1001;
     await client.advanceWorkflows('main-owner', children, false);
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status']);
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal', 'status']);
     await writeFile(parent, JSON.stringify({ executionPolicy: policy, changed: true }));
     await client.advanceWorkflows('main-owner', children, false);
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status', 'status']);
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal', 'status', 'status']);
+    // Once the interval has passed, heal is due again.
+    const statePath = [...client.healAttempts.keys()][0];
+    client.healAttempts.set(statePath, client.healAttempts.get(statePath) - 15_001);
+    [...client.workflowSnapshots.values()][0].observedAt -= 1001;
+    await client.advanceWorkflows('main-owner', children, false);
+    assert.equal((await readFile(operations, 'utf8')).trim().split('\n').at(-1), 'heal');
+    // A loop stopped only because no driver could start is still observed and healed; any other stop is not.
+    await writeFile(join(loopRoot, 'state.json'), JSON.stringify({ workflow: { id: 'flow' }, status: 'runtime-error',
+      controlPlaneError: { code: 'driver_launch_failed', message: 'fixture' }, parentStatePath: parent }));
+    client.healAttempts.clear();
+    await writeFile(operations, '');
+    await client.advanceWorkflows('main-owner', children, false);
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal']);
+    await writeFile(join(loopRoot, 'state.json'), JSON.stringify({ workflow: { id: 'flow' }, status: 'runtime-error',
+      controlPlaneError: { code: 'agent_reported_failure', message: 'fixture' }, parentStatePath: parent }));
+    client.healAttempts.clear();
+    await writeFile(operations, '');
+    await client.advanceWorkflows('main-owner', children, false);
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status']);
+    await writeFile(join(loopRoot, 'state.json'), JSON.stringify({ workflow: { id: 'flow' }, status: 'active', parentStatePath: parent }));
     await writeFile(operations, '');
     const snapshots = await client.advanceWorkflows('main-owner', children);
     assert.equal(snapshots.length, 1);
     assert.equal(snapshots[0].parent, parent);
     assert.deepEqual(snapshots[0].policy, policy);
-    assert.equal(snapshots[0].operation, 'status');
+    assert.equal(snapshots[0].operation, 'heal');
     assert.deepEqual(await client.advanceWorkflows('main-other', children), []);
     await writeFile(join(loopRoot, 'state.json'), JSON.stringify({ workflow: { id: 'flow' }, status: 'completed', parentStatePath: parent }));
     const completed = (await client.advanceWorkflows('main-owner', children))[0];
     assert.equal(completed.operation, 'status');
     assert.deepEqual(completed.policy, policy);
     assert.equal((await client.advanceWorkflows('main-owner', children))[0].operation, 'status');
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status'],
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal', 'status'],
       'An unchanged completed loop must reuse its observed snapshot without another command');
     await assert.rejects(client.closeWorkflow('main-other', 'work-one', 'loop-one'), /does not belong/);
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status']);
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal', 'status']);
     const closed = await client.closeWorkflow('main-owner', 'work-one', 'loop-one');
     assert.equal(closed.operation, 'close');
     assert.equal(closed.parent, parent);
@@ -2174,7 +2215,7 @@ print(json.dumps(state))
   const first = await connect().advanceWorkflows('main-six', children);
   assert.equal(first.length, 1, 'Same worker referenced by two runs must not duplicate its loop');
   assert.deepEqual(first[0].workflow.tasks, tasks);
-  assert.equal(first[0].operation, 'status');
+  assert.equal(first[0].operation, 'heal', 'An active loop is healed when first observed; heal returns the status snapshot');
   assert.deepEqual(await connect().advanceWorkflows('other-main', children), []);
   state.status = 'runtime-error';
   tasks[1].workStatus = 'failed';

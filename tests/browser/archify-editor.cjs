@@ -9,7 +9,7 @@ const { chromium } = require('../../scripts/playwright-module.cjs').loadPlaywrig
 /**
  * The Archify editor with the real pinned renderer: the official interactive viewer under the editor's CSP,
  * its camera/selection/reading-depth/guide/finder/export controls, per-diagram view state across close/reopen and
- * save refresh, VS Code theme following, keyboard boundaries, and the status page for errors.
+ * save refresh, VS Code theme following, keyboard boundaries, and findings kept over the last drawn diagram.
  */
 async function main() {
   const { fixture, waitFor } = await import('../support/archify-editor-fixture.mjs');
@@ -231,10 +231,14 @@ async function main() {
     const erdChanged=JSON.parse(erdSource.text);erdChanged.meta.title='저장 후 갱신된 ERD';
     erdSource.text=JSON.stringify(erdChanged);await fs.writeFile(erdSource.file,erdSource.text);host.save(erdDocument);
     await page.waitForFunction(() => document.getElementById('diagram').alt === '저장 후 갱신된 ERD');
+    // A failed save keeps the drawn ERD, dimmed under its findings, and the next good save clears them.
+    const erdPages=host.htmls.length;
     erdChanged.relationships[0].to='missing';erdSource.text=JSON.stringify(erdChanged);host.save(erdDocument);
-    await waitFor(() => host.htmls.at(-1)?.includes('id="status"'));await navigation;
-    await page.locator('#status.error').waitFor();assert.match(await page.locator('#status').innerText(),/Unknown entity/);
-    erdSource.text=erdSource.original;host.save(erdDocument);await viewer();
+    await page.locator('#problems:not([hidden])').waitFor();assert.match(await page.locator('#problems').innerText(),/Unknown entity/);
+    assert.equal(host.htmls.length,erdPages);assert.ok(await page.evaluate(() => document.body.classList.contains('af-stale') && document.getElementById('diagram').naturalWidth > 0));
+    await page.screenshot({ path: path.join(evidence, 'erd-error-kept.png') });
+    erdSource.text=erdSource.original;host.save(erdDocument);
+    await page.waitForFunction(() => document.getElementById('problems').hidden && !document.body.classList.contains('af-stale'));
     await close();
     results.push({erd:true,documentPreview:true,sourceLink:true,zoom:true,pan:true,svgExport:true,theme:true,narrow:true,saveRefresh:true,invalidRelationship:true,errorRecovery:true});
 
@@ -243,7 +247,7 @@ async function main() {
     let document = await open(arch.file, () => arch.text);
     const html = host.panel.webview.html;
     assert.match(html, /script-src 'nonce-[^']+'/); assert.match(html, /connect-src 'none'/); assert.doesNotMatch(html, /'unsafe-eval'/);
-    assert.equal((html.match(/<script nonce=/g) || []).length, 3, 'bridge plus the two official scripts');
+    assert.equal((html.match(/<script nonce=/g) || []).length, 4, 'findings and bridge plus the two official scripts');
     for (const selector of ['#btn-theme', '#btn-preset', '#btn-present', '#btn-export', '[data-view="in"]', '[data-view="out"]', '[data-view="reset"]',
       '#btn-route-probe', '#btn-overview-map', '#btn-semantic-lens', '#btn-node-finder', '#agent-factory-source', '#agent-factory-refresh']) {
       assert.equal(await page.locator(selector).count(), 1, selector);
@@ -425,13 +429,25 @@ async function main() {
     assert.equal((await camera()).scale, 2); assert.match(await page.evaluate(() => location.hash), /focus=renderer/);
     assert.deepEqual(host.commands[0].slice(0, 3).map(String), ['vscode.openWith', String(document.uri), 'default']);
 
-    // 5. Errors go to the status page with source access; fixing the JSON brings the viewer back with its state.
+    // 5. A failed save keeps the viewer, dimmed under the official findings in a Korean-locale diagram, each linked to
+    // its JSON line; a syntax error does the same; fixing the JSON brings the viewer back with its state.
+    const pages5 = host.htmls.length;
+    const wide = JSON.parse(arch.original); wide.meta.locale = 'ko'; wide.components[0].label = '아주 긴 라벨이 들어간 구성 요소 이름 예시';
+    arch.text = JSON.stringify(wide, null, 2); await fs.writeFile(arch.file, arch.text); host.save(document);
+    await page.locator('#agent-factory-problems').waitFor();
+    assert.match(await page.locator('#agent-factory-problems').innerText(), /is wider than component/);
+    assert.doesNotMatch(await page.locator('#agent-factory-problems').innerText(), /internal\/unclassified|structured diagnostic/);
+    assert.equal(host.htmls.length, pages5); assert.ok(await page.evaluate(() => document.body.classList.contains('agent-factory-stale')));
+    assert.match(host.problems.get(String(document.uri))[0].message, /is wider than component/);
+    await page.screenshot({ path: path.join(evidence, 'architecture-error-kept.png') });
+    await page.locator('#agent-factory-problems .af-problems-line').first().click(); await waitFor(() => host.commands.length === 2);
+    const labelLine = arch.text.split('\n').findIndex(line => line.includes('아주 긴 라벨'));
+    assert.equal(host.commands[1][3].selection.start.line, labelLine);
+    assert.equal((await camera()).scale, 2); assert.match(await page.evaluate(() => location.hash), /focus=renderer/);
     arch.text = '{'; await fs.writeFile(arch.file, arch.text); host.save(document);
-    await waitFor(() => host.htmls.at(-1)?.includes('id="status"'));
-    await navigation;
-    await page.locator('#status.error').waitFor();
+    await page.waitForFunction(() => /JSON 문법/.test(document.getElementById('agent-factory-problems').innerText));
+    assert.equal(host.htmls.length, pages5);
     await page.screenshot({ path: path.join(evidence, 'architecture-error.png') });
-    await page.locator('#source').click(); await waitFor(() => host.commands.length === 2);
     arch.text = arch.original; await fs.writeFile(arch.file, arch.text); host.save(document);
     await viewer();
     await page.waitForFunction(() => window.Archify.view.state().scale === 2 && location.hash.includes('focus=renderer'));
@@ -442,7 +458,7 @@ async function main() {
     results.push({ viewer: 'official Archify 3.0.1', zoomButtons: true, keyboardZoom: true, readingDepth: ['read', 'full'], pan: true,
       nodeSelection: true, reachability: reach ? reach.direction : null, relationList: relationListed, guide: { button: guideButton, opened: guideOpen },
       finder: true, map: true, lens: true, routeProbe: true, presentationStage: true, styleCycle: true, export: ['svg', 'png'], theme: ['light', 'dark'], perDiagramState: true, reopenRestore: true, saveRefreshRestore: true,
-      errorStatus: true, sourceButton: true, modifiedKeysPassThrough: true, sharedDiagramPath: asked.path, documentSaveRefresh: true });
+      errorKeptWithFindings: true, sourceButton: true, modifiedKeysPassThrough: true, sharedDiagramPath: asked.path, documentSaveRefresh: true });
     await fs.writeFile(path.join(evidence, 'checks.json'), JSON.stringify({ results, errors, externalRequests: requests, cspViolations: violations,
       environment: 'Chromium with VS Code lifecycle fixture and real pinned official renderer (not a VS Code host)' }, null, 2) + '\n');
     console.log('Archify interactive viewer: controls, export, per-diagram state, save refresh, theme and error checks passed.');

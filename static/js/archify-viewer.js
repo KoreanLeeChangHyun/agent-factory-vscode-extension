@@ -81,19 +81,42 @@
     element.textContent = text || "";
     element.hidden = !text;
   };
-  // The viewer treats any click outside a node as dismissal and resets its camera. Source and refresh are not about the
-  // diagram, so their clicks stop here (window capture runs before the viewer's document listener) and keep the view.
+  // The viewer treats any click outside a node as dismissal and resets its camera. Source, refresh and the findings are not
+  // about the diagram, so their clicks stop here (window capture runs before the viewer's document listener) and keep the view.
   window.addEventListener("click", event => {
-    const action = event.target instanceof Element ? event.target.closest("#agent-factory-source, #agent-factory-refresh") : null;
+    const target = event.target instanceof Element ? event.target : null;
+    // The findings are not about the diagram either; their line buttons are answered here.
+    if (target && target.closest("#agent-factory-problems")) {
+      event.stopPropagation();
+      const line = target.closest(".af-problems-line");
+      if (line) { send(); vscode.postMessage({ type: "reveal", line: Number(line.dataset.line), column: Number(line.dataset.column) || undefined }); }
+      return;
+    }
+    const action = target ? target.closest("#agent-factory-source, #agent-factory-refresh") : null;
     if (!action) return;
     event.stopPropagation();
     send();
     vscode.postMessage({ type: action.id === "agent-factory-source" ? "source" : "refresh" });
   }, true);
+  // A failed save keeps this diagram, dimmed under the findings, until the JSON renders again and replaces the page.
+  function problems(message) {
+    status("");
+    let banner = document.getElementById("agent-factory-problems");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "agent-factory-problems";
+      banner.className = "af-problems";
+      banner.setAttribute("role", "alert");
+      document.body.append(banner);
+    }
+    globalThis.AgentFactoryArchifyProblems.render(banner, { ...message, message: `${message.message || ""} 마지막으로 그린 도표를 흐리게 표시합니다.` }, () => {});
+    document.body.classList.add("agent-factory-stale");
+  }
   window.addEventListener("message", event => {
     const message = event.data;
     if (message && message.type === "theme") syncTheme();
     if (message && message.type === "loading") { send(); status("다시 그리는 중…"); }
+    if (message && message.type === "error") problems(message);
   });
 
   document.addEventListener("DOMContentLoaded", () => {
