@@ -436,7 +436,7 @@ test("assistant responses render safe local Markdown", function () {
   assert.ok(markdownIndex < chatIndex);
   assert.match(chatScript, /markdownit\(\{ html: false, linkify: true/);
   assert.match(chatScript, /chatMarkdown\.renderAssistantText\(content, /);
-  assert.match(chatScript, /renderAssistantMarkdown\(container, extracted\.text\)/);
+  assert.match(chatScript, /renderAssistantMarkdown\(container, extracted\.text, environment\)/);
   assert.match(chatStyles, /\.markdown-body h1/);
   assert.match(chatStyles, /\.markdown-body pre code/);
   assert.doesNotMatch(chatScript, /innerHTML = event\.text/);

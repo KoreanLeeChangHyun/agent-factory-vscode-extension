@@ -1,7 +1,8 @@
 (function () {
   "use strict";
   globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
-  globalThis.AgentFactoryChat.evidence = function ({ state, container, t, persist }) {
+  globalThis.AgentFactoryChat.evidence = function (host) {
+    const { state, container, t, persist } = host;
     state.evidenceSelections = (Array.isArray(state.evidenceSelections) ? state.evidenceSelections : [])
       .filter(item => item && typeof item.title === "string" && item.documentContext && typeof item.documentContext === "object");
     function render() {

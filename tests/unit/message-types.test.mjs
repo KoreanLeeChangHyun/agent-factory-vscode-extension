@@ -38,6 +38,8 @@ const validatedButNotHandled = [
   {type:"work.chat.open", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The unified work window binds an inline view to its exact session owner."},
   {type:"work.chat.message", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The unified work window forwards the registered session's messages to the same chat controller."},
   {type:"work.session.label", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Session labels are stored by the unified work window's flow store, not by a chat."},
+  {type:"docs.sync.request", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Document context synchronization is served by the project control center window."},
+  {type:"experience.request", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Run evidence and lesson searches are served by the project control center window."},
   {type:"secret.list", source:secretManagerPath, reason:"Only the separate secure key management page lists registered keys."},
   {type:"secret.delete", source:secretManagerPath, reason:"Only the separate secure key management page deletes a key; chats never do."},
 ];
@@ -72,6 +74,8 @@ const intentionallyUnhandled = [
   {type:"docs.read", source:"static/js/control-docs.js", reason:"Documents are only rendered in the project control center."},
   {type:"docs.changed", source:"static/js/control-docs.js", reason:"Document folder changes only reload the project control center's Document viewer."},
   {type:"docs.diagram", source:"static/js/control-docs.js", reason:"Linked diagrams are only rendered in the project control center's Document viewer."},
+  {type:"docs.sync.result", source:"static/js/control-docs.js", reason:"Document context synchronization results only settle the project control center's Document viewer."},
+  {type:"experience.result", source:"static/js/control-experience.js", reason:"Run evidence and lesson searches are only rendered in the project control center."},
   {type:"request.view", source:centerSource, reason:"Readonly requests are displayed in the control center."},
   {type:"team.rooms", source:"static/js/team-room.js", reason:"Team rooms are listed only in the control center's work list and chat screen."},
   {type:"team.room.result", source:"static/js/team-room.js", reason:"A team room's conversation is shown only in the control center's work list and chat screen."},
@@ -102,6 +106,8 @@ const dynamicSends = {
   'static/js/chat/task-flow.js { type: "task.delete", ...target }': ["task.delete"],
   // maestro.js sendDomainEdit: `edit` is one of the three literal domain edits built by its callers.
   'static/js/chat/maestro.js { ...edit, revision: registry().revision }': ["domain.create", "domain.rename", "domain.assign"],
+  // chat.js domainSettings send: its callers pass literal domain review, rename, merge and create requests.
+  'static/js/chat.js { ...message, revision: revision ?? 0 }': ["domain.accept", "domain.archive", "domain.delete", "domain.rename", "domain.merge", "domain.create"],
   // maestro.js workerAction: `message` is one of the literal worker actions built by the worker detail.
   'static/js/chat/maestro.js message': ["worker.command", "worker.stop", "worker.remove", "worker.handoff"]
 };
@@ -261,8 +267,8 @@ test("every chat request type is sent, validated, handled and declared under the
   // A new script that posts messages must be assigned to a channel before its types can be checked.
   // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
   // domain-center.js posts control-center messages, checked with the center's own types.
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
-  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js"].flatMap(sentTypes));
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
+  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");
 

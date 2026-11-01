@@ -26,6 +26,8 @@ function harness(overrides = {}, text = "오류 수정") {
     createId: () => "message-id", renderAll() {}, resizePrompt() {}, persist() {}, saveComposerSettings() {},
     summarizeChildAgents: () => ({ activeUnits: 0, workActive: 0, verificationActive: 0, totalCalled: 0 }),
     appendNotice: (level, text) => notices.push({ level, text }), vscode: { postMessage: message => sent.push(message) },
+    // No evidence is selected in the composer.
+    chatEvidence: { context: () => undefined, clear() {} },
     workLoopButton: {}, sendButton: {}
   };
   runInNewContext(submit + controls, context);
