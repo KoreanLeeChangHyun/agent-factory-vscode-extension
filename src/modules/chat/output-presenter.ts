@@ -1,8 +1,8 @@
+import { diagnostics } from "../../common/diagnostics";
 import { randomUUID } from "node:crypto";
 import type { LocalizedMessage } from "../../common/localization";
 import type { ExecutionOptions, TaskMode } from "../../common/types/agent-runtime";
 import type { GeneratedImage, ImageDelivery } from "../../common/types/generated-image";
-import { outputSourceKey, semanticExecution, synthesizeOutput, type SemanticInference } from "./semantic-dialogue";
 
 /** Observed routing only; never a scheduling or execution authority. */
 export interface MessageRoute {
@@ -27,6 +27,8 @@ export interface MessageRoute {
    */
   readonly follows?: string;
   readonly followKind?: "answer" | "continue";
+  /** Semantic presentation-only links. They do not change routing, execution context, or source text. */
+  readonly displayGroupOutputIds?: readonly string[];
   /** The workflow selected for this message (interview, planning, …); absent for an ordinary message. */
   readonly businessMode?: string;
 }
@@ -58,7 +60,7 @@ export interface ChatOutput {
   readonly producer: string;
   readonly revision: number;
   readonly runs: readonly PresentedRun[];
-  /** Orchestrated answers become visible only after the single output queue delivers them. */
+  /** Delivery tracks terminal source results and image acknowledgement, never an editor model. */
   readonly delivery?: "pending" | "ready";
   readonly synthesis?: { readonly status: "pending" | "ready" | "failed"; readonly sourceKey: string; readonly text?: string };
   readonly editor?: { readonly status: "waiting" | "running" | "completed" | "failed" | "skipped"; readonly model?: string; readonly reason?: string; readonly startedAt?: string };
@@ -68,37 +70,18 @@ interface OutputGroup {
   revision: number;
   runs: Map<string, PresentedRun>;
   execution?: ExecutionOptions;
-  synthesis?: ChatOutput["synthesis"];
-  inference?: AbortController;
-  /** The editor model cannot run on this host; the original answers are shown as they are. */
-  editorUnavailable?: boolean;
-  /**
-   * Earlier outputs this one continues or consolidates (the router's explicit relations). They stay where they
-   * were shown; the editor reads their finished answers as context for this output only.
-   */
-  context: string[];
-  queueKey?: string;
-  delivered?: boolean;
 }
 
-/**
- * One output owner. Only explicit request relationships can relate results, never timing. Every output keeps its
- * own block under its own message; finished answers that relate to earlier ones wait in ONE editor queue, and the
- * editor takes them one at a time, only once every answer it reads has finished (Human decision 2026-10-18,
- * message 08676610: an earlier answer moved under a follow-up and an interim summary called it still running).
- */
+/** Layout projection only. Source answers are delivered without model calls or rewriting. */
 export class ChatOutputPresenter {
   private readonly producer = randomUUID();
   private readonly groups = new Map<string, OutputGroup>();
   private readonly membership = new Map<string, string>();
   private readonly drafts = new Map<string, Map<string, string>>();
   private readonly related = new Map<string, readonly string[]>();
-  /** Finished earlier answers restored from history; context for the editor, never republished. */
+  /** Finished earlier answers restored from history; source context, never republished. */
   private readonly history = new Map<string, PresentedRun>();
-  private readonly editorQueue: string[] = [];
-  private editing: { readonly id: string; readonly controller: AbortController; readonly startedAt: string } | undefined;
-
-  public constructor(private readonly publish: (output: ChatOutput) => void, private readonly infer?: SemanticInference) {}
+  public constructor(private readonly publish: (output: ChatOutput) => void) {}
 
   public requests(): readonly { id: string; runs: readonly PresentedRun[] }[] {
     return [...this.groups].map(([id, group]) => ({ id, runs: [...group.runs.values()] }));
@@ -124,15 +107,8 @@ export class ChatOutputPresenter {
   public start(agentId: string, runId: string, request = "", messageIds: readonly string[] = [], execution?: ExecutionOptions): void {
     if (this.membership.has(runId)) return;
     const id = `output-${runId}`;
-    // A selected output keeps its place; this output reads it as context. Resolve an original run to its output.
-    const context = messageIds.flatMap(messageId => this.related.get(messageId) ?? [])
-      .map(other => this.groups.has(other) || this.history.has(other) ? other : this.membership.get(other.slice("output-".length)))
-      .filter((other): other is string => Boolean(other) && other !== id);
-    const group: OutputGroup = this.groups.get(id) ?? { revision: 0, runs: new Map<string, PresentedRun>(), context: [] };
-    group.context = [...new Set([...group.context, ...context])];
+    const group: OutputGroup = { revision: 0, runs: new Map(), execution };
     for (const messageId of messageIds) this.related.delete(messageId);
-    // Without its own settings an output edits with the settings of the answer it continues.
-    group.execution = execution ?? group.execution ?? group.context.map(other => this.groups.get(other)?.execution).find(Boolean);
     this.groups.set(id, group);
     this.membership.set(runId, id);
     group.runs.set(runId, { agentId, runId, request, messageIds: [...messageIds], model: execution?.model, reasoningEffort: execution?.reasoningEffort,
@@ -172,6 +148,7 @@ export class ChatOutputPresenter {
       return;
     }
     this.drafts.delete(runId);
+    diagnostics("extension.output").info("source.finished", { runId, status, characters: text.length, layoutOnly: true });
     this.update(runId, { ...run, status, text, localization, final: true });
   }
 
@@ -213,9 +190,7 @@ export class ChatOutputPresenter {
   }
 
   public clear(): void {
-    for (const group of this.groups.values()) group.inference?.abort();
     this.groups.clear(); this.membership.clear(); this.drafts.clear(); this.related.clear(); this.history.clear();
-    this.editorQueue.length = 0; this.editing = undefined;
   }
 
   /** Reattach a webview to current observations without starting inference or execution. */
@@ -237,92 +212,15 @@ export class ChatOutputPresenter {
     const id = this.membership.get(runId)!;
     this.groups.get(id)!.runs.set(runId, value);
     this.emit(id);
-    if (!value.final) return;
-    this.queueEditor(id);
-    // Outputs that read this one as context may have been waiting for it to finish.
-    for (const [other, group] of this.groups) if (group.context.includes(id)) this.queueEditor(other);
-  }
-
-  private contextRuns(group: OutputGroup): PresentedRun[] {
-    return group.context.flatMap(id => this.history.has(id) ? [this.history.get(id)!] : [...this.groups.get(id)?.runs.values() ?? []]);
-  }
-
-  /** Only prepared, finished results enter the single output queue. Preparation never occupies the output worker. */
-  private queueEditor(id: string): void {
-    const group = this.groups.get(id)!;
-    const runs = [...group.runs.values()], context = this.contextRuns(group);
-    if (!runs.every(run => run.final) || !context.every(run => run.final)) return;
-    const sourceKey = outputSourceKey([...context, ...runs]);
-    // The same finished answers are already queued, being edited, edited or failed.
-    if (group.queueKey === sourceKey) return;
-    // A changed answer (a conflicting terminal replay) replaces an edit in progress.
-    if (this.editing?.id === id) this.editing.controller.abort();
-    group.queueKey = sourceKey;
-    group.synthesis = this.infer && !group.editorUnavailable && group.context.length ? { status: "pending", sourceKey } : undefined;
-    // Performer conversations keep their own direct streaming/delivery path.
-    if (group.execution?.taskMode === "direct") { group.synthesis = undefined; group.delivered = true; this.emit(id); return; }
-    if (!this.editorQueue.includes(id)) this.editorQueue.push(id);
-    this.emit(id);
-    this.drainEditor();
-  }
-
-  /** The editor takes one output at a time, in the order they finished. */
-  private drainEditor(): void {
-    // An aborted provider call still owns the slot until it actually settles.
-    if (this.editing) return;
-    while (this.editorQueue.length) {
-      const id = this.editorQueue.shift()!;
-      const group = this.groups.get(id);
-      if (!group) continue;
-      if (!this.infer || !group.synthesis) {
-        group.delivered = true;
-        this.emit(id);
-        continue;
-      }
-      const runs = [...group.runs.values()], context = this.contextRuns(group);
-      const sourceKey = group.synthesis.sourceKey;
-      const controller = new AbortController();
-      this.editing = { id, controller, startedAt: new Date().toISOString() };
-      group.inference = controller;
-      this.emit(id);
-      const current = () => !controller.signal.aborted && this.groups.get(id) === group && group.synthesis?.sourceKey === sourceKey;
-      void synthesizeOutput(this.infer, runs, group.execution ?? {}, controller.signal, context).then(text => {
-        if (!current()) return;
-        group.synthesis = { status: "ready", sourceKey, text };
-        group.delivered = true;
-        this.emit(id);
-      }, (error: unknown) => {
-        if (!current()) return;
-        // No editor model can run on this host: show the original answers without a failure notice.
-        if ((error as { code?: unknown })?.code === "semantic_unavailable") { group.editorUnavailable = true; group.synthesis = undefined; }
-        else group.synthesis = { status: "failed", sourceKey };
-        group.delivered = true;
-        this.emit(id);
-      }).finally(() => {
-        if (this.editing?.controller === controller) this.editing = undefined;
-        this.drainEditor();
-      });
-      return;
-    }
   }
 
   private emit(id: string): void {
     const group = this.groups.get(id)!;
     const runs = [...group.runs.values()].map(run => ({ ...run, messageIds: [...run.messageIds], conflicts: [...run.conflicts] }));
-    const current = group.synthesis?.sourceKey === outputSourceKey([...this.contextRuns(group), ...runs]) ? group.synthesis : undefined;
-    // The webview checks a synthesis against this output's own answers; the context answers stay in their blocks.
-    const synthesis = current && { ...current, sourceKey: outputSourceKey(runs) };
-    const queued = current?.status === "pending" && this.editing?.id !== id;
-    const editor: ChatOutput["editor"] = synthesis ? {
-      status: queued ? "waiting" : synthesis.status === "pending" ? "running" : synthesis.status === "ready" ? "completed" : "failed",
-      model: semanticExecution(group.execution ?? {}, "editor").model,
-      ...(this.editing?.id === id ? { startedAt: this.editing.startedAt } : {})
-    } : !this.infer || group.editorUnavailable || !group.context.length ? { status: "skipped", reason: !this.infer || group.editorUnavailable ? "unavailable" : "single-source" }
-      : { status: "waiting" };
     const hasImages = runs.some(run => run.images?.length);
     const imagesDisplayed = runs.every(run => !run.images?.length || run.imageDelivery === "displayed");
-    this.publish({ id, producer: this.producer, revision: ++group.revision, runs, synthesis, editor,
+    this.publish({ id, producer: this.producer, revision: ++group.revision, runs, editor: { status: "skipped", reason: "layout-only" },
       ...(group.execution?.taskMode === "orchestrate" || hasImages
-        ? { delivery: group.delivered && imagesDisplayed ? "ready" : "pending" } : {}) });
+        ? { delivery: runs.every(run => run.final) && imagesDisplayed ? "ready" : "pending" } : {}) });
   }
 }

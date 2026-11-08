@@ -172,20 +172,14 @@ async function chat(browser, theme, width, results) {
   results.push({ screen: 'chat sessions', theme, width, scrollBox: box, scrollBefore: scrolled, scrollAfter: after, passed: true });
   await page.keyboard.press('Escape');
 
-  // Settings: providers and domains load independently; a failed domain read leaves providers usable.
+  // Settings: providers load as a skeleton and become usable once the status arrives.
   await page.locator('#status-settings-button').click();
   await page.locator('#settings-tab-providers').click();
   assert.equal(await page.locator('#provider-settings .af-skeleton[aria-label="감지 중…"]').count(), 1, 'providers wait as a skeleton, not "not installed"');
   await shot(page, `${tag}-settings-1-providers-skeleton`, 'body');
-  await page.locator('#settings-tab-domains').click();
-  assert.equal(await page.locator('#settings-panel-domains .af-loading').count(), 1);
-  await shot(page, `${tag}-settings-2-domains-loading`, 'body');
   await emit({ type: 'providers.status', busy: false, versions: { codex: { cli: '0.159.2', plugin: '1.0.31', pluginCurrent: true } },
     providers: [{ id: 'codex', detected: true, path: '/home/user/.local/bin/codex', source: 'path' }, { id: 'claude', detected: false }, { id: 'antigravity', detected: false }] });
-  await emit({ type: 'project.domains', error: 'domains.py timed out' });
-  assert.match(await page.locator('#settings-panel-domains').innerText(), /domains\.py timed out/);
-  await page.locator('#settings-tab-providers').click();
-  assert.equal(await page.evaluate(loadingNodes, '#provider-settings'), 0, 'providers arrived although domains failed');
+  assert.equal(await page.evaluate(loadingNodes, '#provider-settings'), 0, 'providers arrived');
   assert.ok(await page.locator('#provider-settings select, #provider-settings button').count() > 0, 'provider controls are usable');
   await shot(page, `${tag}-settings-3-providers-ready`, 'body');
   assert.deepEqual(errors, []);

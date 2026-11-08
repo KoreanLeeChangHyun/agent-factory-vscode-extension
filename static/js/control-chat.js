@@ -1,5 +1,5 @@
 /* Chat screen: the conversations agents had with each other, read-only: the conductors' project room first, then each
-   domain's room (its conductor and performers) and the session rooms of conductors without a domain. */
+   conductor's room (the conductor and the performers it dispatched). */
 (function () {
   "use strict";
   globalThis.AgentFactoryControlChat = function ({ container, vscode, t, language, saved, persist }) {
@@ -35,31 +35,26 @@
       contents.set(room, { ...contents.get(room), loading: true });
       vscode.postMessage({ type: "team.room.request", room });
     }
-    /** A room's name: the project room, a domain room by its domain, a session room by its lead's chat name. */
+    /** A room's name: the project room, a conductor's room by its chat name. */
     function roomTitle(room) {
       const item = summary(room);
       if (item?.kind === "project") return t("agentChat.projectRoom");
-      if (item?.kind === "domain") return item.name || room;
       return item?.label || room;
     }
-    /** A participant's name: a conductor by its domain, a session room's lead by its chat name, the user and the runtime by their own names. */
+    /** A participant's name: a room's conductor by its chat name, the user and the runtime by their own names. */
     function name(id, room, profiles = {}) {
       if (!id) return "";
       if (id === "human") return t("agentChat.user");
       if (id === "runtime") return t("agentChat.runtime");
       const item = summary(room);
       if (id === room && item?.label) return item.label;
-      if (profiles[id]?.role === "main") {
-        if (item?.kind === "domain" && item.name) return item.name;
-        const row = (contents.get(room)?.status || []).find(value => value.conductor === id);
-        if (row) return row.name;
-      }
+      if (profiles[id]?.role === "main" && summary(id)?.label) return summary(id).label;
       return id;
     }
     function sender(from, room, profiles) { return from?.agentId ? name(from.agentId, room, profiles) : name(from?.actor === "runtime" ? "runtime" : "human", room); }
     // Project room entries in fixed forms carry a label and the paths they concern.
     const FORMS = { claim: "agentChat.form.claim", release: "agentChat.form.release", change: "agentChat.form.change",
-      conflict: "agentChat.form.conflict", signal: "agentChat.form.signal" };
+      conflict: "agentChat.form.conflict" };
     function profileLabel(profile) {
       if (!profile) return "";
       if (profile.workProfile) return PROFILES[profile.workProfile] ? t(PROFILES[profile.workProfile]) : profile.workProfile;
@@ -92,8 +87,8 @@
         const title = node("span", roomTitle(room.room), "agent-chat-room-name");
         const time = node("time", shortTime(room.lastAt), "agent-chat-room-time"); if (room.lastAt) time.dateTime = room.lastAt;
         // Runtime-worded forms preview by their name; posts and claims by their own text.
-        const said = ["release", "conflict", "signal"].includes(room.lastKind) ? t(FORMS[room.lastKind]) : room.lastText;
-        const preview = node("span", said ? `${room.lastFromName || name(room.lastFrom, room.room)}: ${said}` : "", "agent-chat-room-preview");
+        const said = ["release", "conflict"].includes(room.lastKind) ? t(FORMS[room.lastKind]) : room.lastText;
+        const preview = node("span", said ? `${name(room.lastFrom, room.room)}: ${said}` : "", "agent-chat-room-preview");
         const count = node("span", t("agentChat.messages", room.entries), "agent-chat-room-count");
         button.append(title, time, preview, count);
         button.addEventListener("click", () => select(room.room));
@@ -121,7 +116,7 @@
     function messageNode(entry, room, profiles, continued) {
       const item = node("li", "", "agent-chat-message");
       item.dataset.kind = entry.kind;
-      if (entry.from?.agentId && (entry.from.agentId === room || profiles[entry.from.agentId]?.role === "main" && summary(room)?.kind === "domain")) item.dataset.lead = "true";
+      if (entry.from?.agentId && entry.from.agentId === room) item.dataset.lead = "true";
       if (FORMS[entry.kind]) item.dataset.form = entry.kind;
       const main = node("div", "", "agent-chat-main");
       if (continued) {
@@ -145,7 +140,7 @@
       head.append(at);
       const body = textNode(displayText(entry, room));
       // Runtime notices are written for the agents; the screen shows a short summary and keeps the original on hover.
-      if (entry.kind === "conflict" || entry.kind === "signal") body.title = entry.text;
+      if (entry.kind === "conflict") body.title = entry.text;
       main.append(head, body);
       if (entry.paths?.length) {
         const paths = node("ul", "", "agent-chat-paths"); paths.setAttribute("aria-label", t("agentChat.paths"));
@@ -156,28 +151,23 @@
       return item;
     }
 
-    /** A domain's name from the project room's board, else its id. */
-    function domainLabel(room, domainId) {
-      return (contents.get(room)?.status || []).find(row => row.domainId === domainId)?.name || summary(domainId)?.name || domainId || "";
-    }
-    /** What a message says on screen: the agents' own words, or a summary of a release, overlap or boundary signal. */
+    /** What a message says on screen: the agents' own words, or a summary of a release or an overlap. */
     function displayText(entry, room) {
       if (entry.kind === "release") return t("agentChat.text.release", entry.claimIds?.length || 1);
-      if (entry.kind === "conflict") return t("agentChat.text.conflict", (entry.domains || []).map(id => domainLabel(room, id)).join(", "));
-      if (entry.kind === "signal") return t("agentChat.text.signal", domainLabel(room, entry.domainId), (entry.sessions || []).length);
+      if (entry.kind === "conflict") return t("agentChat.text.conflict", (entry.sessions || []).map(id => name(id, room, contents.get(room)?.profiles || {})).join(", "));
       return entry.text;
     }
-    /** The project room's status board: per domain its conductor's state, working performers and claimed paths. */
+    /** The project room's status board: per working conductor its state, working performers and claimed paths. */
     function board(rows) {
       const list = node("ul", "", "agent-chat-board"); list.setAttribute("aria-label", t("agentChat.board"));
       for (const row of rows) {
-        const item = node("li", "", "agent-chat-board-row"); item.dataset.domain = row.domainId;
+        const item = node("li", "", "agent-chat-board-row"); item.dataset.conductor = row.conductor;
         const top = node("div", "", "agent-chat-board-top");
         const state = node("span", t(row.active ? "agentChat.board.working" : "agentChat.board.idle"), "agent-chat-board-state");
         state.dataset.active = String(row.active);
-        top.append(node("strong", row.name, "agent-chat-board-name"), state,
+        top.append(node("strong", summary(row.conductor)?.label || row.conductor, "agent-chat-board-name"), state,
           node("span", t("agentChat.board.performers", row.working.length, row.performers), "agent-chat-board-performers"));
-        if (row.conductor) top.title = row.conductor;
+        top.title = row.conductor;
         item.append(top);
         const claims = node("ul", "", "agent-chat-board-claims");
         if (!row.claims.length) claims.append(node("li", t("agentChat.board.noClaims"), "agent-chat-board-none"));
@@ -214,7 +204,7 @@
       painted = signature; paintedRoom = room;
       const header = node("header", "", "agent-chat-header");
       const title = node("h2", roomTitle(room), "agent-chat-title");
-      if (summary(room)?.label || summary(room)?.kind === "domain") title.append(node("span", room, "agent-chat-room-id"));
+      if (summary(room)?.label) title.append(node("span", room, "agent-chat-room-id"));
       header.append(title);
       const profiles = content.profiles || {};
       if (content.status?.length) header.append(board(content.status));

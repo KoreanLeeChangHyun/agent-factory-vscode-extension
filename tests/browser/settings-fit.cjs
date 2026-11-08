@@ -68,7 +68,7 @@ async function checkSettingsFit(page) {
   for (const size of [{ width: 1280, height: 900 }, { width: 850, height: 979 }, { width: 721, height: 402 }, { width: 465, height: 556 }, { width: 320, height: 640 }]) {
     await page.setViewportSize(size);
     let frameGeometry;
-    for (const tab of ['general', 'agents', 'providers', 'bot', 'status', 'domains']) {
+    for (const tab of ['general', 'agents', 'providers', 'bot', 'status']) {
       await page.locator('#settings-tab-' + tab).click();
       await settleSettings(page);
       const panel = page.locator('#settings-panel-' + tab);
@@ -80,7 +80,7 @@ async function checkSettingsFit(page) {
       assert.ok(size.height - (box.y + box.height) <= 16, 'the common frame uses the editor height below the launchers: ' + JSON.stringify({ size, box }));
       assert.ok(box.y + box.height <= size.height + 1, 'settings fit inside the editor');
       assert.equal(await page.locator('.settings-tabs').getAttribute('aria-orientation'), 'horizontal');
-      assert.equal(await page.locator('.settings-tabs button:visible svg[aria-hidden="true"]').count(), 6);
+      assert.equal(await page.locator('.settings-tabs button:visible svg[aria-hidden="true"]').count(), 5);
       assert.ok((await page.locator('.settings-tabs').boundingBox()).height < 42, 'icon categories keep a compact row');
       assert.equal(await page.locator('.status-settings-heading').isVisible(), false, 'the toolbar shows icon tabs without a separate category title');
       const frameBounds = await page.locator('#status-settings').boundingBox(), tabBounds = await page.locator('.settings-tabs').boundingBox();
@@ -193,30 +193,6 @@ async function checkSettingsFit(page) {
   assert.equal(await promptEditor.inputValue(), prompt + '\n편집 중인 내용', 'layout changes preserve the prompt draft');
   assert.deepEqual(await geometry(), draftGeometry, 'editing a draft and switching tabs do not resize the settings');
   await page.screenshot({ path: path.join(artifactDir, 'bot-edited-first-line.png') });
-  // Long real lists remain complete and local drafts survive visiting other pages.
-  await page.setViewportSize({ width: 360, height: 640 });
-  await page.locator('#settings-tab-domains').click();
-  await emit({ type: 'project.domains', domains: { revision: 3, domains: Array.from({ length: 120 }, (_, index) => ({ id: 'domain-' + index, name: '도메인 ' + index, maxSessions: 2 })), assignments: {} } });
-  await settleSettings(page);
-  assert.equal(await page.locator('.domain-setting').count(), 120);
-  const domainSeen = new Set();
-  await scrollToPage(page, 0);
-  const domainPages = await scrollPages(page);
-  const domainCounts = [];
-  for (let index = 0; index < domainPages; index++) {
-    const ids = await page.locator('.domain-setting:visible').evaluateAll(nodes => nodes.map(node => node.dataset.domainId));
-    domainCounts.push(ids.length);
-    for (const id of ids) domainSeen.add(id);
-    assert.equal(await horizontalOverflow(page), 'false');
-    await page.screenshot({ path: path.join(artifactDir, 'domains-120-page-' + (index + 1) + '.png') });
-    if (index + 1 < domainPages) await scrollToPage(page, index + 1);
-  }
-  assert.equal(domainSeen.size, 120);
-  if (domainCounts.length > 1) assert.ok(Math.abs(domainCounts.at(-1) - domainCounts.at(-2)) <= 1, 'the final domain pages share the remaining rows instead of leaving a one-row last page');
-  const lastDomain = page.locator('[data-domain-id="domain-119"] input');
-  await lastDomain.fill('7');
-  await revealSetting(page, page.locator('[data-domain-id="domain-0"] input'));
-  await revealSetting(page, lastDomain); assert.equal(await lastDomain.inputValue(), '7');
   fs.writeFileSync(path.join(artifactDir, 'measurements.json'), JSON.stringify(measurements, null, 2));
 }
 module.exports = { checkSettingsFit, settleSettings, revealSetting, scrollPages, scrollToPage, horizontalOverflow };

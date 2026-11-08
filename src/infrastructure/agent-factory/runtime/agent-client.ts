@@ -43,7 +43,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { AsyncCache } from "../../../common/async-cache";
 import { parseInterviewQuestion } from "../../../common/types/business-mode";
-import type { ConductorLabelEdit, ProjectDomainEdit, ProjectDomains, ProjectTaskEntry, TeamHistory, TeamActivity, TeamMemberProfile, TeamRoomEntry, TeamRoomEntryKind, TeamRoomSummary, TeamRoster, TeamStatusRow, TeamWorker } from "../../../protocol/messages";
+import type { ProjectTaskEntry, TeamHistory, TeamActivity, TeamMemberProfile, TeamRoomEntry, TeamRoomEntryKind, TeamRoomSummary, TeamRoster, TeamStatusRow, TeamWorker } from "../../../protocol/messages";
 import type { RequestView, ToolCatalogEntry } from "../../../protocol/messages";
 import { readToolCatalog } from "../plugin/tool-catalog";
 import { pluginRootOf } from "../plugin/plugin-locator";
@@ -70,17 +70,17 @@ import { accountLimits, findSessionRollout, isTurnCompletedLine, progressUpdates
 import { generatedImages } from "./generated-images";
 import type { GeneratedImage } from "../../../common/types/generated-image";
 import { checkManagedComponents, isMissingFile, readManagedBytes, realProjectRoot } from "./managed-files";
-import { projectDomains, projectSupervision, projectTaskCommands, projectTaskEntry, projectTaskRun, resultHighlight, resultSummaryLine } from "../projects/project-tasks";
+import { projectSupervision, projectTaskCommands, projectTaskEntry, projectTaskRun, resultHighlight, resultSummaryLine } from "../projects/project-tasks";
 
 export { type ActivityDetails, type ChildAgentSession, type ContextObservation, type ConversationHistory, type HandoffStatus, type MainAgentSession, type PlanProgress, REVISION_LIMIT_EXTENSION, type RevisionLimitDecision, type RunAcceptance, type RunResult, type RunStatus, type RunUpdate, type RunUpdates, type RuntimeImageInput, type WorkerCommandResult, type WorkerCommandTarget } from "./runtime-types";
 export { executionPolicyArguments, expectedRuntimeHome, runBoundedProcess } from "./runtime-process";
 export { commandActionDetails, summarizeToolArguments, toolActivityDetails } from "./run-events";
-export { projectDomains, resultHighlight, resultSummaryLine } from "../projects/project-tasks";
+export { resultHighlight, resultSummaryLine } from "../projects/project-tasks";
 export { readLoopOutput } from "./runtime-records";
 export { teamHistoryTasks, teamWorkers } from "../projects/team-presentation";
 
 const MAX_PROCESS_OUTPUT_BYTES = Infinity;
-const ROOM_ENTRY_KINDS = ["room-post", "room-direct", "claim", "release", "change", "conflict", "signal"] as const;
+const ROOM_ENTRY_KINDS = ["room-post", "room-direct", "claim", "release", "change", "conflict"] as const;
 /** A room as messages.py room returns it; the project room adds its status board. */
 export interface TeamRoomContent {
   readonly members: readonly string[]; readonly entries: readonly TeamRoomEntry[]; readonly profiles: Readonly<Record<string, TeamMemberProfile>>;
@@ -88,16 +88,16 @@ export interface TeamRoomContent {
 }
 function statusRow(item: unknown): TeamStatusRow[] {
   const row = readRecordOrUndefined(item);
-  if (!row || typeof row.domainId !== "string" || typeof row.name !== "string") return [];
+  if (!row || typeof row.conductor !== "string") return [];
   const strings = (value: unknown) => Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [];
   const claims = (Array.isArray(row.claims) ? row.claims : []).flatMap(claim => {
     const value = readRecordOrUndefined(claim);
     return value && typeof value.id === "string" && typeof value.text === "string"
       ? [{ id: value.id, text: value.text, paths: strings(value.paths), ...(typeof value.createdAt === "string" ? { createdAt: value.createdAt } : {}) }] : [];
   });
-  return [{ domainId: row.domainId, name: row.name, common: row.common === true, active: row.active === true,
+  return [{ conductor: row.conductor, active: row.active === true,
     performers: Number.isSafeInteger(row.performers) ? row.performers as number : 0, working: strings(row.working), claims,
-    ...(typeof row.conductor === "string" ? { conductor: row.conductor } : {}), ...(typeof row.lastActivity === "string" ? { lastActivity: row.lastActivity } : {}) }];
+    ...(typeof row.lastActivity === "string" ? { lastActivity: row.lastActivity } : {}) }];
 }
 const MAX_RESULT_BYTES = Infinity;
 const MAX_EVENTS_BYTES = Infinity;
@@ -176,11 +176,8 @@ export interface AgentRuntimeClient {
   runLogs?(query: LogQuery): Promise<LogPage>;
   runRecordLines?(agentId: string, runId: string): Promise<{ readonly trace: readonly string[]; readonly events: readonly string[] }>;
   listProjectTasks?(): Promise<readonly ProjectTaskEntry[]>;
-  listProjectDomains?(): Promise<ProjectDomains | undefined>;
-  editProjectDomains?(edit: ProjectDomainEdit | ConductorLabelEdit): Promise<ProjectDomains>;
   sendWorkerCommand?(agentId: string, text: string, commandId: string, expected?: WorkerCommandTarget): Promise<WorkerCommandResult>;
   stopWorkerTask?(agentId: string, loopId: string, workflowId: string, taskId: string): Promise<Record<string, unknown>>;
-  removeWorker?(agentId: string, revision: number): Promise<ProjectDomains>;
   handoffWorker?(agentId: string, loopId: string, toModel: string, reason: string, reference: string, trigger?: "human" | "quota"): Promise<Record<string, unknown>>;
   superviseProject?(): Promise<Record<string, unknown>>;
   projectTaskRecords?(workflowId: string, taskId: string): Promise<readonly { readonly name: string; readonly path: string }[]>;
@@ -287,8 +284,6 @@ export class AgentFactoryClient implements AgentRuntimeClient {
         ...record,
         roleDirectExceptions: record.roleDirectExceptions === true,
         taskAllocation: record.taskAllocation === true,
-        taskDomain: record.taskDomain === true,
-        projectDomains: record.projectDomains === true,
         modelRecommendation: record.modelRecommendation === true,
         providerHandoff: record.providerHandoff === true,
         conductorGuidance: record.conductorGuidance === true,
@@ -1632,13 +1627,6 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return [...latest.values()].sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? "") || left.id.localeCompare(right.id));
   }
 
-  /** The shared editable domain list, or undefined when the installed plugin has no domains.py. */
-  public async listProjectDomains(): Promise<ProjectDomains | undefined> {
-    const script = join(dirname(this.execPath), "domains.py");
-    try { await lstat(script); } catch (error) { if (isMissingFile(error)) return undefined; throw error; }
-    return projectDomains(readRecord((await this.domainsCommand(["list"])).domains, "project domains"));
-  }
-
   public async conductorQueueCommand(): Promise<ConductorQueueCommand | undefined> {
     const script = join(dirname(this.execPath), "conductor_queue.py");
     try { await lstat(script); } catch (error) { if (isMissingFile(error)) return undefined; throw error; }
@@ -1791,36 +1779,6 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       if (!restart) return readRecord(JSON.parse(text), command[0]!);
     }
     throw Object.assign(new Error("Team records kept changing while being read"), { code: "team_failed" });
-  }
-
-  /** Control-center edits are the Human's (actor human); the plugin protects them from later Main writes. */
-  public async editProjectDomains(edit: ProjectDomainEdit | ConductorLabelEdit): Promise<ProjectDomains> {
-    if (edit.type === "conductor.label") {
-      // A session label names a domain; the plugin reuses the domain of that name or creates it, and keeps it the Human's.
-      if (!MANAGED_ID.test(edit.agentId)) throw new Error("Invalid conductor identity");
-      const result = await this.domainsCommand(["label-conductor", "--actor", "human", "--source", "control-center", "--agent", edit.agentId,
-        ...("clear" in edit ? ["--clear"] : ["--name", edit.name])]);
-      return projectDomains(readRecord(result.domains, "project domains"));
-    }
-    const write = ["--actor", "human", "--source", "control-center", "--expected-revision", String(edit.revision)];
-    // Only the real-domain calls: create with a name, rename, assign to a listed domain (no --placeholder/--unclassified).
-    const command = edit.type === "domain.create" ? ["create", ...write, "--name", edit.name]
-      : edit.type === "domain.rename" ? ["rename", ...write, "--domain-id", edit.domainId, "--name", edit.name]
-      : edit.type === "domain.accept" ? ["accept", ...write, "--domain-id", edit.domainId]
-      : edit.type === "domain.archive" ? ["archive", ...write, "--domain-id", edit.domainId, ...(edit.restore ? ["--restore"] : [])]
-      : edit.type === "domain.merge" ? ["merge", ...write, "--domain-id", edit.domainId, "--target-id", edit.targetId]
-      : edit.type === "domain.delete" ? ["delete", ...write, "--domain-id", edit.domainId]
-        : ["assign", ...write, "--agent", edit.agentId, "--domain-id", edit.domainId];
-    const result = await this.domainsCommand(command);
-    const changed = typeof result.domainId === "string" && /^domain-[0-9a-f]{12}$/.test(result.domainId) ? { changedDomainId: result.domainId } : {};
-    return { ...projectDomains(readRecord(result.domains, "project domains")), ...changed };
-  }
-
-  /** The Human removes a stopped worker from the worker list; the plugin refuses while it still runs. */
-  public async removeWorker(agentId: string, revision: number): Promise<ProjectDomains> {
-    if (!MANAGED_ID.test(agentId)) throw new Error("Invalid worker identity");
-    const result = await this.domainsCommand(["remove-worker", "--actor", "human", "--source", "control-center", "--expected-revision", String(revision), "--agent", agentId]);
-    return projectDomains(readRecord(result.domains, "project domains"));
   }
 
   /**
@@ -2016,10 +1974,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     const rooms = (await this.pluginCommand("messages.py", ["rooms"])).rooms;
     return (Array.isArray(rooms) ? rooms : []).flatMap(item => {
       const value = readRecordOrUndefined(item);
-      const text = (key: "lastAt" | "lastFrom" | "lastFromName" | "lastKind" | "lastText" | "name") => value && typeof value[key] === "string" ? { [key]: value[key] as string } : {};
-      const kind = value && ["project", "domain", "session"].includes(value.kind as string) ? { kind: value.kind as "project" | "domain" | "session" } : {};
+      const text = (key: "lastAt" | "lastFrom" | "lastKind" | "lastText") => value && typeof value[key] === "string" ? { [key]: value[key] as string } : {};
+      const kind = value && ["project", "session"].includes(value.kind as string) ? { kind: value.kind as "project" | "session" } : {};
       return value && typeof value.room === "string" && typeof value.entries === "number"
-        ? [{ room: value.room, entries: value.entries, ...kind, ...text("name"), ...text("lastAt"), ...text("lastFrom"), ...text("lastFromName"), ...text("lastKind"), ...text("lastText") }] : [];
+        ? [{ room: value.room, entries: value.entries, ...kind, ...text("lastAt"), ...text("lastFrom"), ...text("lastKind"), ...text("lastText") }] : [];
     });
   }
 
@@ -2030,13 +1988,13 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       const entry = readRecordOrUndefined(item), from = readRecordOrUndefined(entry?.from);
       if (!entry || typeof entry.id !== "string" || typeof entry.text !== "string" || !from) return [];
       const text = (key: string, source: Record<string, unknown>) => typeof source[key] === "string" ? { [key]: source[key] as string } : {};
-      const list = (key: "mentions" | "paths" | "claimIds" | "domains" | "sessions") =>
+      const list = (key: "mentions" | "paths" | "claimIds" | "sessions") =>
         Array.isArray(entry[key]) ? { [key]: (entry[key] as unknown[]).filter((name): name is string => typeof name === "string") } : {};
       const kind = (ROOM_ENTRY_KINDS as readonly string[]).includes(entry.kind as string) ? entry.kind as TeamRoomEntryKind : "room-post";
       return [{ id: entry.id, kind, text: entry.text,
         from: { ...text("agentId", from), ...text("role", from), ...text("provider", from), ...text("actor", from) },
-        ...text("createdAt", entry), ...text("to", entry), ...text("replyTo", entry), ...text("domainId", entry),
-        ...list("mentions"), ...list("paths"), ...list("claimIds"), ...list("domains"), ...list("sessions") }];
+        ...text("createdAt", entry), ...text("to", entry), ...text("replyTo", entry),
+        ...list("mentions"), ...list("paths"), ...list("claimIds"), ...list("sessions") }];
     });
     const profiles: Record<string, TeamMemberProfile> = {};
     for (const [agentId, item] of Object.entries(readRecordOrUndefined(value.profiles) ?? {})) {
@@ -2049,10 +2007,6 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     const unreadable = Number.isSafeInteger(value.unreadable) && Number(value.unreadable) > 0 ? { unreadable: value.unreadable as number } : {};
     const status = Array.isArray(value.status) ? { status: value.status.flatMap(statusRow) } : {};
     return { members, entries, profiles, ...unreadable, ...status };
-  }
-
-  private async domainsCommand(command: readonly string[]): Promise<Record<string, unknown>> {
-    return this.pluginCommand("domains.py", command);
   }
 
   /** Run a plugin script whose first argument is its subcommand; a failure reports the script's own error. */

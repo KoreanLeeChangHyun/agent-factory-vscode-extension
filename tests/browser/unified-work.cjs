@@ -39,61 +39,48 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   assert.equal(await page.locator('.flow-grouping, [data-flow-grouping]').count(), 0, 'Grouping switches are removed');
   const labelRow = graph.locator('[data-kind="conductor"][data-session-id="main-a"]');
   const labelButton = labelRow.locator('.work-session-label');
-  // A conductor session's label is a domain: pick a listed one, name a new one or clear it (Human decision 2026-10-28).
-  await emit({ ...tasks, domains: { revision: 4, assignments: {}, domains: [{ id: 'domain-aaaaaaaaaaaa', name: '화면 개발', aliases: [] },
-    { id: 'domain-bbbbbbbbbbbb', name: '보관 영역', aliases: [], archived: { actor: 'human' } }] } });
+  // A conductor session's label is a plain name the Human gives it; work-area domains were removed (2026-11-05).
   await labelButton.click();
-  const labelSelect = labelRow.locator('.work-label-editor select'), labelInput = labelRow.locator('.work-label-editor input');
-  assert.deepEqual(await labelSelect.locator('option').allTextContents(), ['도메인 없음', '화면 개발', '새 도메인…'], 'archived domains are not offered');
-  assert.equal(await labelInput.isHidden(), true);
-  await labelSelect.selectOption('new');
+  const labelInput = labelRow.locator('.work-label-editor input');
+  assert.equal(await labelRow.locator('.work-label-editor select').count(), 0, 'no domain choice remains');
   await labelInput.fill('화면 "<img src=x>"');
   await emit({ type: 'control.flow.snapshot', chats });
   assert.equal(await labelInput.inputValue(), '화면 "<img src=x>"', 'Live updates preserve the label draft');
   assert.ok(await labelInput.evaluate(input => document.activeElement === input));
   const sentLabels = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'work.session.label'));
-  const sentCreates = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'domain.create'));
   const beforeComposition = (await sentLabels()).length;
   await labelInput.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
   assert.equal((await sentLabels()).length, beforeComposition, 'IME confirmation never submits a partial label');
   await labelInput.press('Enter');
   const labelRequest = (await sentLabels()).at(-1);
   assert.deepEqual(labelRequest, { type: 'work.session.label', chatId: 'chat-main', agentId: 'main-a', label: '화면 "<img src=x>"' });
-  assert.deepEqual((await sentCreates()).at(-1), { type: 'domain.create', name: '화면 "<img src=x>"', revision: 4 }, 'a new label creates its domain');
+  assert.equal(await page.evaluate(() => window.sentMessages.some(message => String(message.type).startsWith('domain.'))), false, 'no domain is created');
   assert.ok(await labelInput.isDisabled());
   await emit({ ...labelRequest, type: 'work.session.label.result', error: '라벨 저장 실패' });
   assert.equal(await labelRow.locator('[role="alert"]').textContent(), '라벨 저장 실패');
   assert.equal(await labelInput.inputValue(), labelRequest.label);
-  assert.equal(await labelSelect.isDisabled(), false);
+  assert.equal(await labelInput.isDisabled(), false);
   await labelRow.getByRole('button', { name: '저장', exact: true }).click();
   chats[0].sessionLabels = { 'main-a': labelRequest.label };
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ ...labelRequest, type: 'work.session.label.result' });
   assert.equal(await labelButton.textContent(), labelRequest.label);
-  assert.equal(await labelButton.getAttribute('data-unlisted'), '', 'a label naming no listed domain is marked until the list has it');
   assert.equal(await labelButton.locator('img').count(), 0, 'Labels render as text');
-  await labelButton.click(); await labelSelect.selectOption('domain-aaaaaaaaaaaa'); await labelSelect.press('Escape');
-  assert.equal(await labelButton.textContent(), labelRequest.label);
-  await labelButton.click(); await labelSelect.selectOption('domain-aaaaaaaaaaaa');
+  await labelButton.click(); await labelInput.fill('취소할 이름'); await labelInput.press('Escape');
+  assert.equal(await labelButton.textContent(), labelRequest.label, 'Escape keeps the saved label');
+  await labelButton.click();
   await page.setViewportSize({ width: 360, height: 650 });
-  for (const control of await labelRow.locator('.work-label-editor select, .work-label-editor button').all()) {
+  for (const control of await labelRow.locator('.work-label-editor input, .work-label-editor button').all()) {
     const box = await control.boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= 360, 'Label controls remain visible on a narrow screen');
   }
   await page.screenshot({ path: path.join(artifactDirectory('unified-work'), 'session-label-editor.png') });
-  const createsBefore = (await sentCreates()).length;
-  await labelSelect.press('Enter');
-  assert.equal((await sentLabels()).at(-1).label, '화면 개발');
-  assert.equal((await sentCreates()).length, createsBefore, 'a listed domain is attached without creating one');
-  chats[0].sessionLabels['main-a'] = '화면 개발';
-  await emit({ type: 'control.flow.snapshot', chats });
-  await emit({ ...labelRequest, type: 'work.session.label.result', label: '화면 개발' });
-  assert.equal(await labelButton.getAttribute('data-unlisted'), null);
-  await labelButton.click(); await labelSelect.selectOption(''); await labelRow.getByRole('button', { name: '저장', exact: true }).click();
-  assert.equal((await sentLabels()).at(-1).label, '');
+  await labelInput.fill(''); await labelInput.press('Enter');
+  assert.equal((await sentLabels()).at(-1).label, '', 'an empty name clears the label');
   chats[0].sessionLabels = {};
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ ...labelRequest, type: 'work.session.label.result', label: '' });
-  assert.equal(await labelButton.textContent(), '+ 도메인');
+  assert.equal(await labelButton.textContent(), '+ 이름');
+  await page.setViewportSize({ width: 1400, height: 950 });
   chats[0].sessionLabels['main-a'] = '화면 담당';
   await emit({ type: 'control.flow.snapshot', chats });
   await page.locator('[data-flow-focus="graph-search"]').fill('화면 담당');
@@ -152,7 +139,14 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   assert.equal(await graph.locator('[data-session-id="solo-agent"]').count(), 0, 'Soloist chats do not create a separate layer');
   assert.ok(!(await graph.locator('[data-kind="conductor"] .work-session-kind').textContent()).includes('단독자'), 'A conductor’s direct reply does not relabel its session');
   assert.equal(await graph.locator('[data-kind="request"]').count(), 1, 'Each query is immediately visible under its owning session');
-  assert.deepEqual(await graph.locator('[role="treeitem"]').evaluateAll(rows => rows.map(row => row.dataset.kind)), ['conductor', 'request'], 'Legacy tasks and roster records cannot add performer siblings');
+  // Under the queries, the performers this conductor called, one row each with its live run first (Human request
+  // 2026-11-07); a roster record with no task of this conductor is not one of them.
+  assert.deepEqual(await graph.locator('[role="treeitem"]').evaluateAll(rows => rows.map(row => row.dataset.kind)),
+    ['conductor', 'request', 'performer-group', 'performer', 'performer', 'performer'], 'Performers are listed once each, under their conductor');
+  assert.deepEqual(await graph.locator('[data-kind="performer-group"] ~ [data-kind="performer"][data-performer-link]').evaluateAll(rows => rows.map(row => row.dataset.runId)),
+    ['attempt-2', 'attempt-1', 'legacy-run'], 'The running performer leads; each row shows its latest run');
+  assert.equal(await graph.locator('[data-session-id="unlinked"]').count(), 0, 'A roster record outside this conductor adds no row');
+  assert.match(await graph.locator('[data-kind="performer-group"]').innerText(), /수행자 3/);
   const confirmed = { chatId: 'confirmed-chat', title: '확인한 세션', sessionRole: 'conductor', acknowledged: { 'confirmed-message': '2026-10-24T01:00:00Z' },
     routes: [{ messageId: 'confirmed-message', producer: 'host', revision: 1, request: '확인한 질의', agentId: 'confirmed-agent', status: 'completed' }],
     outputs: [{ id: 'confirmed-output', producer: 'host', revision: 1, runs: [{ agentId: 'confirmed-agent', runId: 'confirmed-run', messageIds: ['confirmed-message'], request: '확인한 질의', status: 'completed', final: true, text: '확인한 답변' }] }] };
@@ -363,7 +357,9 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await emit(tasks);
   assert.equal(await queryRow.locator('.work-query-performers').textContent(), '직접 처리', 'The query uses its recorded direct mode when no performer is linked');
   assert.deepEqual(await queryRow.locator('.work-query-doc').allTextContents(), ['-', '-'], 'Unlinked performers cannot fall back to conductor documents');
-  assert.deepEqual(await graph.locator('[role="treeitem"]').evaluateAll(rows => rows.map(row => row.dataset.kind)), ['conductor', 'request']);
+  // They stay in their conductor's performer list, which records who the conductor called, never under the query.
+  assert.deepEqual(await graph.locator('[role="treeitem"]').evaluateAll(rows => rows.map(row => row.dataset.kind)),
+    ['conductor', 'request', 'performer-group', 'performer', 'performer', 'performer']);
   for (const run of tasks.entries[0].tasks[0].runs) run.parentRunId = 'main-run';
   await emit(tasks);
   // A performer link asks the host for that exact run; the host answers with a work selection.
@@ -383,7 +379,10 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await page.getByRole('button', { name: '접기', exact: true }).click();
   await page.setViewportSize({ width: 1400, height: 950 });
   assert.equal(await queryRow.locator('[data-performer-link]').count(), 2, 'Both assigned performers stay inside the same query row');
-  assert.equal(await graph.locator('[data-kind="performer"], [data-kind="verification"], [data-kind="unlinked"]').count(), 0, 'No independent performer or roster layer is rendered');
+  // Performer rows exist only in their conductor's performer list; no roster or unlinked layer is rendered.
+  assert.equal(await graph.locator('[data-kind="unlinked"]').count(), 0, 'No independent roster layer is rendered');
+  const groupKey = await graph.locator('[data-kind="performer-group"]').getAttribute('data-tree-key');
+  assert.deepEqual(await graph.locator('[data-kind="performer"], [data-kind="verification"]').evaluateAll(rows => [...new Set(rows.map(row => row.dataset.parentKey))]), [groupKey]);
   const lastOpen = () => page.evaluate(() => window.sentMessages.filter(x => x.type === 'work.chat.open').at(-1));
   const reply = async (request, chatId, permissions = {}) => {
     const html = await page.evaluate(async ({ chatId, writable }) => {
@@ -397,7 +396,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await page.getByRole('tab', { name: '실행', exact: true }).click();
   assert.ok(await page.evaluate(() => window.sentMessages.some(x => x.type === 'logs.read.request' && x.query?.agentId === 'worker-a' && x.query?.runId === 'attempt-0')), 'A historical selection still opens its exact run without adding overview rows');
   await openControls('worker-a');
-  assert.equal(await graph.locator('[role="treeitem"]').count(), 2);
+  assert.equal(await graph.locator('[role="treeitem"]').count(), 6, 'The conductor, its query, and its performer list with three performers');
   const listGeometry = await graph.boundingBox(), rowGeometry = await queryRow.boundingBox(), detailGeometry = await page.locator('.work-detail').boundingBox();
   assert.ok(Math.abs(detailGeometry.width - listGeometry.width) < 2 && Math.abs(detailGeometry.y - rowGeometry.y - rowGeometry.height) < 2, 'Detail fills the list width immediately below the selected row');
   assert.equal(rowGeometry.height, 22, 'Wide work rows stay compact');

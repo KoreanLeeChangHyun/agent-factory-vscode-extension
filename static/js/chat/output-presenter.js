@@ -3,10 +3,10 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
   "use strict";
   const { state, t, renderAssistant } = host;
   state.messageRoutes = state.messageRoutes || {};
+  let threadRoles = new WeakMap();
   for (const [id, route] of Object.entries(state.messageRoutes)) {
     state.messageRoutes[id] = { ...route, restored: true, ...(["waiting", "running"].includes(route.status) ? { status: "unknown" } : {}) };
   }
-  const sourceKey = runs => JSON.stringify(runs.map(run => [run.agentId, run.runId, run.request, run.status, run.final, run.final ? run.text : "", run.conflicts]));
   // A cached running label is not a fresh runtime observation after a webview restart.
   for (const item of state.timeline) {
     if (item.presentation) {
@@ -14,10 +14,8 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       item.presentation.runs = item.presentation.runs.map(run => run.images?.length
         ? { ...run, imageDelivery: "pending", images: run.images.map(image => ({ ...image, delivery: "pending" })) } : run);
       if (item.presentation.runs.some(run => run.images?.length)) item.presentation.delivery = "pending";
-      if (item.presentation.synthesis && (item.presentation.synthesis.status === "pending" || item.presentation.synthesis.sourceKey !== sourceKey(item.presentation.runs))) {
-        item.presentation.synthesis = { status: "failed", sourceKey: sourceKey(item.presentation.runs) };
-        item.presentation.editor = { ...item.presentation.editor, status: "unknown" };
-      }
+      item.presentation.editor = { status: "skipped", reason: "layout-only" };
+      item.text = item.presentation.runs.map(run => run.text).filter(Boolean).join("\n\n");
     }
   }
 
@@ -28,6 +26,56 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     state.messageRoutes = { ...state.messageRoutes, [route.messageId]: { ...route } };
     return true;
   }
+
+  /** Reorder only the display projection: a related turn and its source answer sit under their selected topic root. */
+  function groupRelatedTimeline(events, contextEvents = events) {
+    threadRoles = new WeakMap();
+    const outputIndex = new Map(), eventIndex = new Map(contextEvents.map((event, index) => [event.id, index]));
+    contextEvents.forEach((event, index) => { if (event.presentation?.id) outputIndex.set(event.presentation.id, { event, index }); });
+    const groups = new Map(), moved = new Set(), included = new Set(events);
+    for (const [messageId, route] of Object.entries(state.messageRoutes)) {
+      const parents = (route.displayGroupOutputIds || []).map(id => outputIndex.get(id)).filter(Boolean);
+      const messageIndex = eventIndex.get(messageId);
+      if (!parents.length || messageIndex === undefined) continue;
+      const parent = parents.filter(value => value.index < messageIndex).sort((a, b) => a.index - b.index)[0];
+      if (!parent) continue;
+      const ownOutput = contextEvents.find(event => event.presentation?.runs?.some(run => (run.messageIds || []).includes(messageId)));
+      const runIds = new Set((ownOutput?.presentation?.runs || []).filter(run => (run.messageIds || []).includes(messageId)).map(run => run.runId));
+      const bundle = contextEvents.filter(event => {
+        if (moved.has(event)) return false;
+        return event.id === messageId
+          || Boolean(event.presentation?.runs?.some(run => (run.messageIds || []).includes(messageId)))
+          || Boolean(event.runId && runIds.has(event.runId))
+          || (event.type === "activity" && [...runIds].some(id => event.id?.startsWith(id + ":")));
+      });
+      if (!bundle.length) continue;
+      const rootMessages = (parent.event.presentation.runs || []).flatMap(run => run.messageIds || [])
+        .map(id => contextEvents.find(event => event.id === id)).filter(Boolean);
+      if (!included.has(parent.event) && !bundle.some(event => included.has(event)) && !rootMessages.some(event => included.has(event))) continue;
+      included.add(parent.event);
+      for (const event of rootMessages) included.add(event);
+      for (const event of bundle) included.add(event);
+      for (const event of bundle) { moved.add(event); threadRoles.set(event, { kind: "reply", rootId: parent.event.presentation.id }); }
+      if (!threadRoles.has(parent.event)) threadRoles.set(parent.event, { kind: "root", rootId: parent.event.presentation.id });
+      for (const rootMessage of rootMessages) if (!threadRoles.has(rootMessage)) threadRoles.set(rootMessage, { kind: "root", rootId: parent.event.presentation.id });
+      const list = groups.get(parent.event) || [];
+      list.push({ index: messageIndex, bundle }); groups.set(parent.event, list);
+    }
+    if (!moved.size) return events;
+    const result = [], emitted = new Set();
+    const emit = event => {
+      if (emitted.has(event)) return;
+      emitted.add(event); result.push(event);
+      const replies = groups.get(event);
+      if (replies) for (const reply of replies.sort((a, b) => a.index - b.index)) for (const child of reply.bundle) emit(child);
+    };
+    for (const event of contextEvents) if (included.has(event) && !moved.has(event)) emit(event);
+    // A parent may itself have moved into another thread. Emit that nested group after its parent card.
+    for (const event of contextEvents) if (included.has(event)) emit(event);
+    return result;
+  }
+
+  function threadInfo(event) { return threadRoles.get(event); }
 
   function flowFor(id, runId) {
     const route = state.messageRoutes[id];
@@ -82,7 +130,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     const editor = output?.editor;
     // Old snapshots have no editor evidence. Never infer a model call from formatted prose.
     const editState = editor?.status || (output || sessionState === "unknown" ? "unknown" : sessionState === "not-started" ? "not-started" : "waiting");
-    const shown = output?.synthesis?.status === "ready" ? "combined" : run?.text ? run.final ? "original" : "streaming"
+    const shown = run?.text ? run.final ? "original" : "streaming"
       : sessionState === "not-started" ? "not-started" : sessionState === "unknown" ? "unknown" : "waiting";
     const stages = [["router", route?.status || "unknown"], ["session", sessionState], ["editor", editState], ["output", shown]];
     for (const [index, [name, value]] of stages.entries()) {
@@ -165,25 +213,17 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     }
     // The editor's numbered citations and source key follow the host's source order,
     // not the order in which cached groups first appeared in the timeline.
-    const snapshot = { ...output, runs: [...output.runs.map(run => runs.get(run.runId)),
+    const snapshot = { ...output, editor: { status: "skipped", reason: "layout-only" }, runs: [...output.runs.map(run => runs.get(run.runId)),
       ...[...runs.values()].filter(run => !ids.has(run.runId))] };
     const delivered = previous.find(item => item.presentation.delivery === "ready")?.presentation;
     if (delivered && !snapshot.runs.some(run => run.images?.length && run.imageDelivery !== "displayed")) {
       snapshot.delivery = "ready";
-      // A restarted producer first replays source observations; it cannot retract an already delivered answer.
-      if (!snapshot.synthesis && delivered.synthesis?.status === "ready" && delivered.synthesis.sourceKey === sourceKey(snapshot.runs)) {
-        snapshot.synthesis = delivered.synthesis;
-      }
-    }
-    if (snapshot.synthesis && snapshot.synthesis.sourceKey !== sourceKey(snapshot.runs)) {
-      snapshot.synthesis = undefined;
-      snapshot.editor = { ...snapshot.editor, status: "unknown" };
     }
     // Keep one stable output block while the other sessions finish. Preserve source answers in the snapshot.
     const item = previous[0] || { type: "assistant", id: output.id, phase: "final" };
     item.id = output.id;
     item.presentation = snapshot;
-    item.text = snapshot.synthesis?.status === "ready" ? snapshot.synthesis.text : snapshot.runs.map(run => run.text).filter(Boolean).join("\n\n");
+    item.text = snapshot.runs.map(run => run.text).filter(Boolean).join("\n\n");
     item.runId = snapshot.runs.length === 1 ? snapshot.runs[0].runId : undefined;
     item.streaming = false; // each run carries its own partial/final state; persist partial evidence too
     const represented = new Map(snapshot.runs.map(run => [run.runId, run]));
@@ -296,8 +336,6 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
   function render(content, event) {
     const runs = event.presentation.runs;
     const multiple = runs.length > 1;
-    const synthesis = event.presentation.synthesis;
-    const synthesized = synthesis?.status === "ready" && synthesis.sourceKey === sourceKey(runs);
     if (multiple) {
       const summary = document.createElement("p");
       summary.className = "output-summary";
@@ -307,38 +345,12 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       summary.textContent = t("output.summary", runs.filter(run => run.status === "completed" && (!run.imageDelivery || run.imageDelivery === "displayed")).length, pending, decisions);
       content.append(summary);
     }
-    if (synthesized) {
-      const answer = document.createElement("div");
-      answer.className = "output-synthesis";
-      // Synthesized prose cannot create controls or acquire any source run's approval identity.
-      renderAssistant(answer, { type: "assistant", text: synthesis.text, phase: "final", streaming: true });
-      content.append(answer);
-      // The summary's own sentences are not proposals; its source answers' numbered proposals are linked here.
-      host.renderSourceProposals?.(content, runs);
-    } else if (synthesis) {
-      const notice = document.createElement("p");
-      notice.className = "output-summary";
-      notice.setAttribute("role", "status");
-      notice.textContent = t(synthesis.status === "failed" ? "output.synthesisFailed" : "output.synthesizing");
-      content.append(notice);
-    }
-    let originals = content;
-    if (synthesized) {
-      const details = document.createElement("details");
-      details.className = "output-sources";
-      const label = document.createElement("summary");
-      label.textContent = t("output.sources");
-      details.append(label);
-      content.append(details);
-      originals = details;
-    }
-    const seen = new Map();
     for (const [index, run] of runs.entries()) {
       const section = document.createElement("section");
       section.className = "output-response";
       section.dataset.runId = run.runId;
       // Generated artifacts remain visible even when an editor collapses source prose.
-      if (run.images?.length) renderImages(synthesized ? content : section, run);
+      if (run.images?.length) renderImages(section, run);
       // A single answer sits under its own message: repeating the request number, text and "running" there only
       // duplicates the message and its activity rows (observed 2026-10-18 in conductor mode). Numbered headings
       // separate several answers; a single one keeps only a status the answer does not already show.
@@ -362,25 +374,19 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
         notice.textContent = status(run);
         section.append(notice);
       }
-      const duplicate = run.final && run.status === "completed" && run.text && seen.get(run.text);
       if (!run.final && run.commentary) {
         const progress = document.createElement("div");
         progress.className = "output-progress";
         renderAssistant(progress, { type: "assistant", runId: run.runId, text: run.commentary, phase: "commentary", streaming: true });
         section.append(progress);
       }
-      if (duplicate) {
-        const same = document.createElement("p");
-        same.textContent = t("output.sameResult", duplicate);
-        section.append(same);
-      } else if (run.text) {
+      if (run.text) {
         const body = document.createElement("div");
         const response = { type: "assistant", id: event.id, outputParentId: event.id, runId: run.runId,
           text: run.text, localization: run.localization, phase: "final", streaming: !run.final || Boolean(run.conflicts?.length) };
         Object.defineProperty(response, "choiceAnswer", { get: () => run.choiceAnswer, set: value => { run.choiceAnswer = value; } });
         renderAssistant(body, response);
         section.append(body);
-        if (run.final && run.status === "completed") seen.set(run.text, index + 1);
       }
       for (const conflict of run.conflicts || []) {
         const alternative = JSON.parse(conflict);
@@ -392,15 +398,16 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
         section.append(body);
       }
       // Pending questions always remain visible with their exact original wording and controls.
-      if (multiple || section.childNodes.length) (run.status === "needs-human-decision" || run.conflicts?.length || !run.final ? content : originals).append(section);
+      if (multiple || section.childNodes.length) content.append(section);
     }
   }
 
   function visible(event) {
     // Keep every source and decision in state/control-center records; the chat shows only delivered answers.
     // Pending artifacts must be mounted so the page can decode and acknowledge them.
-    return event.presentation?.delivery !== "pending" || event.presentation.runs.some(run => run.images?.length);
+    return !event.presentation || event.presentation.runs.some(run => run.text || run.commentary || run.images?.length || run.conflicts?.length || (run.status !== "running" && run.status !== "completed"));
   }
 
-  return { receive, render, renderImages, receiveRoute, renderFlow, renderAssignment, flowKey, anchorMessage, visible, sessionFor };
+  return { receive, render, renderImages, receiveRoute, renderFlow, renderAssignment, flowKey, anchorMessage, visible, sessionFor,
+    groupRelatedTimeline, threadInfo };
 };

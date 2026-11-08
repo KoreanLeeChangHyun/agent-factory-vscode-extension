@@ -130,7 +130,7 @@ globalThis.AgentFactoryWorkDetail = function (host) {
   function syncTabs() {
     const canChat = Boolean(selected?.agentId || selected?.chatId), hasRun = Boolean(runKey());
     // Queries show only their session and documents; performer controls stay on the performer itself.
-    const controlTarget = selected && (["domain", "create-domain"].includes(selected.kind) || selected.workflowId && selected.taskId || ["performer", "verification"].includes(selected.kind) && model.nodes.some(node => node.agentId === selected.agentId));
+    const controlTarget = selected && (selected.kind === "domain" || selected.workflowId && selected.taskId || ["performer", "verification"].includes(selected.kind) && model.nodes.some(node => node.agentId === selected.agentId));
     for (const [key, button] of tabButtons) button.hidden = !({ conversation: canChat, execution: hasRun, result: hasRun, controls: controlTarget }[key]);
   }
   function showTab(name, skipChat = false) {
@@ -171,7 +171,7 @@ globalThis.AgentFactoryWorkDetail = function (host) {
     title.textContent = item.title || item.identity || t("work.detail"); identity.textContent = [item.agentId, item.runId, item.messageId].filter(Boolean).join(" / ");
     target.textContent = t("work.readonly"); write.hidden = true; write.disabled = !item.chatId && !item.agentId;
     detail.hidden = false; layout.classList.add("has-detail"); relatedActions(); host.onSelection?.(item);
-    showTab(tab || (["domain", "create-domain"].includes(item.kind) ? "controls" : "conversation"));
+    showTab(tab || (item.kind === "domain" ? "controls" : "conversation"));
     controls.scrollTop = 0; const controlDetail = controls.querySelector("#maestro-detail"); if (controlDetail) controlDetail.scrollTop = 0;
     if (activeTab !== "conversation") message.textContent = "";
     placeDetail();

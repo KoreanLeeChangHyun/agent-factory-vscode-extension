@@ -26,7 +26,6 @@ export function teamWorkers(roster: Record<string, unknown>): readonly TeamWorke
   return (Array.isArray(roster.workers) ? roster.workers : []).flatMap((value): TeamWorker[] => {
     const worker = readRecordOrUndefined(value);
     if (!worker || !textOf(worker.agentId)) return [];
-    const domain = readRecordOrUndefined(worker.domain);
     const holds = (Array.isArray(worker.holds) ? worker.holds : []).flatMap((item): TeamHold[] => {
       const hold = readRecordOrUndefined(item);
       return hold && textOf(hold.kind) ? [Object.fromEntries((["kind", "source", "runStatus", "loopStatus", "phase", "position", "workflowId", "taskId", "runId"] as const)
@@ -36,8 +35,7 @@ export function teamWorkers(roster: Record<string, unknown>): readonly TeamWorke
     const latestRun = teamRun(worker.latestRun);
     return [{ agentId: String(worker.agentId), ...(textOf(worker.role) ? { role: String(worker.role) } : {}), ...(textOf(worker.workProfile) ? { workProfile: String(worker.workProfile) } : {}),
       ...(textOf(worker.provider) ? { provider: String(worker.provider) } : {}), ...(textOf(worker.model) ? { model: String(worker.model) } : {}), ...(textOf(worker.lastModel) ? { lastModel: String(worker.lastModel) } : {}),
-      availability: textOf(worker.availability) ?? "uncertain", removed: worker.removed === true,
-      ...(domain ? { domain: { ...(textOf(domain.domainId) ? { domainId: String(domain.domainId) } : {}), ...(textOf(domain.name) ? { name: String(domain.name) } : {}) } } : {}),
+      availability: textOf(worker.availability) ?? "uncertain",
       current: list(worker.currentTasks), queued: list(worker.queuedTasks), failed: list(worker.failedTasks), holds, ...(latestRun ? { latestRun } : {}),
       taskCounts: Object.fromEntries(Object.entries(counts).filter(([, count]) => Number.isSafeInteger(count))) as Record<string, number>,
       runCount: Number.isSafeInteger(worker.runCount) ? Number(worker.runCount) : 0 }];

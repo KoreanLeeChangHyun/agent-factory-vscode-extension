@@ -350,26 +350,6 @@ test("worker projection distinguishes assigned missing runs, missing results, re
   assert.equal(fallback.workAgentId,"worker-default");assert.deepEqual(fallback.runs,[],"An explicit assignment does not establish a running worker");
 });
 
-test("control center projects the recorded allocation domain and leaves missing or invalid domains unclassified", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
-  const root = await mkdtemp(join(tmpdir(), "af-domain-")); t.after(() => rm(root, { recursive: true, force: true }));
-  const agentsRoot = join(root, "agents");
-  const allocation = domain => ({ schemaVersion: 1, unitReason: "u", writeScopeReason: "w", parallelCandidate: false, profile: { id: "work", reason: "r" },
-    session: { strategy: "new", reason: "r" }, readScope: [], inputs: [], dependencies: [], sharedResources: [], ...(domain === undefined ? {} : { domain }) });
-  await writeLoop(agentsRoot, "work-domain", "loop-domain", { status: "completed", createdAt: "2026-10-09T10:00:00Z", parentStatePath: join(agentsRoot, "main-a", "runs", "run-parent", "state.json"),
-    workflow: { id: "brief-domain", title: "Domains", tasks: [
-      { id: "task-ui", title: "UI", workAgentId: "work-domain", allocation: allocation("extension UI") },
-      { id: "task-none", title: "No domain", workAgentId: "work-domain", allocation: allocation() },
-      { id: "task-legacy", title: "No allocation", workAgentId: "work-domain" },
-      { id: "task-bad", title: "Invalid", workAgentId: "work-domain", allocation: allocation("two\nlines") },
-      { id: "task-title-only", title: "plugin runtime", workAgentId: "work-domain", domain: "unrecorded top-level guess" }] } });
-  const client = new AgentFactoryClient(join(root, "exec.py"), root);
-  client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
-  const [entry] = await client.listProjectTasks();
-  assert.deepEqual(entry.tasks.map(task => [task.id, task.domain]), [["task-ui", "extension UI"], ["task-none", undefined], ["task-legacy", undefined], ["task-bad", undefined], ["task-title-only", undefined]]);
-  assert.equal(entry.tasks[0].allocation.domain, "extension UI");
-});
-
 test("team records are read through loop.py pages with one revision; a changed revision restarts and an older plugin is unsupported", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-team-")); t.after(() => rm(root, { recursive: true, force: true }));
@@ -394,7 +374,7 @@ test("team records are read through loop.py pages with one revision; a changed r
   await writeFile(mode, JSON.stringify({}));
   const roster = await client.teamRoster();
   assert.equal(roster.status, "ok", JSON.stringify(roster));
-  assert.deepEqual(JSON.parse(JSON.stringify(roster.workers[0])), { agentId: "work-a", model: "claude-opus-5-5", availability: "waiting-human", removed: false,
+  assert.deepEqual(JSON.parse(JSON.stringify(roster.workers[0])), { agentId: "work-a", model: "claude-opus-5-5", availability: "waiting-human",
     current: [{ taskId: "task-a", title: "Long title", state: "waiting-human" }], queued: [], failed: [], holds: [{ kind: "waiting-human", runStatus: "needs-human-decision" }],
     latestRun: { runId: "run-a", status: "needs-human-decision", reasoningEffort: "low", report: "missing" }, taskCounts: { "waiting-human": 1 }, runCount: 2 }, "Recorded fields only; paths stay in the plugin");
   assert.equal(roster.workers[1].model, undefined, "An unknown model stays unknown");
@@ -418,57 +398,7 @@ test("team records are read through loop.py pages with one revision; a changed r
   assert.equal(await client.teamRunDocument("../x", "run-a", "receipt"), undefined);
 });
 
-test("project domains are read and edited through the plugin's domains.py as the Human, with errors kept", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
-  const root = await mkdtemp(join(tmpdir(), "af-domains-")); t.after(() => rm(root, { recursive: true, force: true }));
-  const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
-  client.location = async () => ({ home: join(root, "home"), projectId: "project-test", agentsRoot: join(root, "agents") });
-  assert.equal(await client.listProjectDomains(), undefined, "An older plugin without domains.py has no editable list");
-  const log = join(root, "calls.jsonl");
-  // A stand-in plugin script (run by node): records argv, then answers like domains.py.
-  await writeFile(join(root, "domains.py"), `
-    const fs = require("node:fs"); const argv = process.argv.slice(2); fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(argv) + "\\n");
-    const store = { schemaVersion: 1, kind: "project-domains", revision: 2, history: [{ actor: "ai" }],
-      domains: [{ id: "domain-aaaaaaaaaaaa", name: "UI", aliases: ["ui old"], createdBy: { actor: "ai", at: "t", source: "loop one" }, nameSetBy: { actor: "human", at: "t", source: "control-center" }, secret: "x" },
-        { id: "bad id", name: "dropped" }],
-      assignments: { "work-a": { domainId: "domain-aaaaaaaaaaaa", setBy: { actor: "human", at: "t", source: "control-center" } }, "../bad": { domainId: null, setBy: {} }, "work-b": { domainId: "domain-ffffffffffff", setBy: {} } } };
-    if (argv.includes("--name") && argv[argv.indexOf("--name") + 1] === "taken") { console.log(JSON.stringify({ kind: "error", error: { code: "domain_name_taken", message: "already exists" } })); process.exit(1); }
-    console.log(JSON.stringify({ kind: "project-domains-result", ...(argv[0] === "create" ? { domainId: "domain-cccccccccccc" } : {}), domains: store }));`);
-  const listed = await client.listProjectDomains();
-  assert.deepEqual(listed, { revision: 2, domains: [{ id: "domain-aaaaaaaaaaaa", name: "UI", aliases: ["ui old"],
-    createdBy: { actor: "ai", at: "t", source: "loop one" }, nameSetBy: { actor: "human", at: "t", source: "control-center" } }],
-  assignments: { "work-a": { domainId: "domain-aaaaaaaaaaaa", setBy: { actor: "human", at: "t", source: "control-center" } } }, removedWorkers: {} }, "Only known, valid fields leave the host");
-  const created = await client.editProjectDomains({ type: "domain.create", name: "Docs", revision: 2 });
-  assert.equal(created.changedDomainId, "domain-cccccccccccc", "The created domain is reported so a worker can be placed in it");
-  await client.editProjectDomains({ type: "domain.rename", domainId: "domain-aaaaaaaaaaaa", name: "UI shell", revision: 3 });
-  await client.editProjectDomains({ type: "domain.assign", agentId: "work-a", domainId: "domain-aaaaaaaaaaaa", revision: 4 });
-  await assert.rejects(client.editProjectDomains({ type: "domain.create", name: "taken", revision: 5 }), error => error.message === "already exists" && error.code === "domain_name_taken");
-  const calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-  const scope = ["--project-root", root, "--runtime-home", join(root, "home"), "--project-id", "project-test"];
-  assert.deepEqual(calls[0], ["list", ...scope]);
-  assert.deepEqual(calls[1], ["create", ...scope, "--actor", "human", "--source", "control-center", "--expected-revision", "2", "--name", "Docs"]);
-  assert.deepEqual(calls[2], ["rename", ...scope, "--actor", "human", "--source", "control-center", "--expected-revision", "3", "--domain-id", "domain-aaaaaaaaaaaa", "--name", "UI shell"]);
-  assert.deepEqual(calls[3], ["assign", ...scope, "--actor", "human", "--source", "control-center", "--expected-revision", "4", "--agent", "work-a", "--domain-id", "domain-aaaaaaaaaaaa"]);
-  // Only the real-domain calls are made: no --placeholder or --unclassified ever reaches domains.py.
-  assert.equal(calls.flat().some(argument => ["--placeholder", "--unclassified"].includes(argument)), false);
-});
-
-test("domain edits are validated before they reach the host", async () => {
-  const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
-  const ok = [{ type: "domain.create", name: "extension UI", revision: 0 }, { type: "domain.rename", domainId: "domain-0123456789ab", name: "UI", revision: 3 },
-    { type: "domain.assign", agentId: "work-a", domainId: "domain-0123456789ab", revision: 1 }];
-  for (const message of ok) assert.deepEqual(parseClientMessage({ ...message, extra: 1 }), message);
-  for (const message of [{ type: "domain.create", name: "", revision: 0 }, { type: "domain.create", name: " padded", revision: 0 }, { type: "domain.create", name: "a\nb", revision: 0 },
-    { type: "domain.create", name: "x".repeat(81), revision: 0 }, { type: "domain.create", placeholder: true, name: "x", revision: 0 }, { type: "domain.create", placeholder: "yes", revision: 0 }, { type: "domain.create", name: "x", revision: -1 }, { type: "domain.create", name: "x" },
-    { type: "domain.rename", domainId: "../x", name: "x", revision: 0 }, { type: "domain.assign", agentId: "../bad", domainId: null, revision: 0 },
-    { type: "domain.assign", agentId: "work-a", domainId: "other", revision: 0 }, { type: "domain.assign", agentId: "work-a", revision: 0 },
-    // A worker always belongs to a named domain: no unnamed (placeholder) domain and no "unclassified" (null) placement.
-    { type: "domain.create", placeholder: true, revision: 2 }, { type: "domain.assign", agentId: "work-a", domainId: null, revision: 1 }]) {
-    assert.equal(parseClientMessage(message), undefined, JSON.stringify(message));
-  }
-});
-
-test("worker commands bind the exact running loop or start a same-session task; stop and removal check the worker", async t => {
+test("worker commands bind the exact running loop or start a same-session task; stop checks the worker", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-worker-control-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), log = join(root, "calls.jsonl");
@@ -527,10 +457,6 @@ test("worker commands bind the exact running loop or start a same-session task; 
   assert.deepEqual((await calls()).at(-1).argv, ["stop-task", ...scope, "--work-agent", "worker-live", "--loop-id", "loop-live", "--actor", "human",
     "--authorization-reference", "control-center:worker-live:loop-live:stop", "--decision-evidence", "Human selected Force stop in the control center",
     "--workflow-id", "flow-live", "--task-id", "task-live"]);
-  // Removal goes to the shared list as the Human, with the revision the screen read.
-  const removed = await client.removeWorker("worker-idle", 2);
-  assert.deepEqual((await calls()).at(-1).argv, ["remove-worker", ...scope, "--actor", "human", "--source", "control-center", "--expected-revision", "2", "--agent", "worker-idle"]);
-  assert.deepEqual(Object.keys(removed.removedWorkers), ["worker-idle"]);
   // Command history comes from the managed records only, with delivery state and target run; internal references stay out.
   const entries = await client.listProjectTasks();
   const live = entries.find(entry => entry.id === "flow-live" && entry.workAgentId === "worker-live");
@@ -546,13 +472,12 @@ test("worker control messages are validated before reaching the host", async () 
   const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
   const ok = [{ type: "worker.command", agentId: "worker-a", text: "Do this\nnow", commandId: "cmd-12345678" },
     { type: "worker.command", agentId: "worker-a", text: "x", commandId: "cmd-12345678", loopId: "loop-a", runId: "run-a" },
-    { type: "worker.stop", agentId: "worker-a", loopId: "loop-a", workflowId: "flow-a", taskId: "task-a" },
-    { type: "worker.remove", agentId: "worker-a", revision: 0 }];
+    { type: "worker.stop", agentId: "worker-a", loopId: "loop-a", workflowId: "flow-a", taskId: "task-a" }];
   for (const message of ok) assert.deepEqual(parseClientMessage({ ...message, extra: 1 }), message);
   for (const message of [{ type: "worker.command", agentId: "worker-a", text: "  ", commandId: "cmd-12345678" },
     { type: "worker.command", agentId: "../a", text: "x", commandId: "cmd-12345678" }, { type: "worker.command", agentId: "a", text: "x", commandId: "bad id" },
     { type: "worker.command", agentId: "a", text: "x".repeat(20001), commandId: "cmd-12345678" }, { type: "worker.stop", agentId: "a", loopId: "../x", workflowId: "f", taskId: "t" },
-    { type: "worker.remove", agentId: "a", revision: -1 }, { type: "worker.remove", agentId: "a" }]) {
+    { type: "worker.remove", agentId: "a", revision: 0 }]) {
     assert.equal(parseClientMessage(message), undefined, JSON.stringify(message).slice(0, 80));
   }
 });
@@ -641,16 +566,6 @@ test("provider handoff runs loop.py handoff as the Human for an unfinished loop;
     fromModel: "m0", toModel: "m1", reason: "earlier", actor: "human", createdAt: "2026-10-09T00:00:00Z" }]);
 });
 
-
-test("domain projection drops removed session-limit fields and refuses capacity edits", async () => {
-  const { projectDomains } = await importTypeScript("src/infrastructure/agent-factory/projects/project-tasks.ts");
-  const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
-  const id = "domain-123456abcdef";
-  const projected = projectDomains({ revision: 4, domains: [{ id, name: "Work", maxSessions: 3, operatingAgentIds: ["worker-a"] }], assignments: {} });
-  assert.equal(projected.domains[0].maxSessions, undefined);
-  assert.equal(projected.domains[0].operatingAgentIds, undefined);
-  assert.equal(parseClientMessage({ type: "domain.capacity", domainId: id, maxSessions: 2, revision: 4 }), undefined);
-});
 
 test("the task list hands only loops that may have lost their driver to heal, once per interval", async t => {
   // Observed 2026-10-29: Work completed while its loop stayed `work-running`; no observer advanced it.

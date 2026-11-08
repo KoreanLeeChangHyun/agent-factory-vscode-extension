@@ -367,8 +367,9 @@ export class ChatPanelManager implements vscode.Disposable {
     if (state.projectRoot) this.controlCenters?.renameFlowChat(state.projectRoot, state.panelId, state.title, this.flowSessionRole(state));
   }
 
-  private flowSessionRole(state: ChatPanelState): "conductor" | "soloist" | undefined {
-    return (state.role ?? "main") === "main" ? this.isConductorChat(state) ? "conductor" : "soloist" : undefined;
+  private flowSessionRole(state: ChatPanelState): "conductor" | "soloist" | "performer" {
+    // A Work/Verification agent's chat was recorded without a role and drawn as a conductor row (observed 2026-11-02).
+    return (state.role ?? "main") === "main" ? this.isConductorChat(state) ? "conductor" : "soloist" : "performer";
   }
 
   /** Refuses renaming the conductor chat, or giving another chat its name; true when refused. */
@@ -547,7 +548,7 @@ export class ChatPanelManager implements vscode.Disposable {
    * limit ran out takes the same role's model on a provider with quota left. Undefined when nothing switches.
    */
   private async providerSwitch(managed: ManagedPanel, current: { readonly model?: string; readonly reasoningEffort?: string;
-    readonly fast?: boolean; readonly agentModels?: AgentModels }): Promise<{ model?: string; reasoningEffort?: AgentModelSetting["reasoningEffort"]; fast?: boolean; agentModels: AgentModels } | undefined> {
+    readonly fast?: boolean; readonly agentModels?: AgentModels }): Promise<{ model?: string; reasoningEffort?: AgentModelSetting["reasoningEffort"]; fast?: boolean; agentModels: AgentModels; switches: readonly ProviderSwitch[] } | undefined> {
     const exhausted = this.exhaustedProviders();
     if (!exhausted.size) { await this.announceProviderSwitch(managed, []); return undefined; }
     const main = current.model ? { model: current.model, ...(current.reasoningEffort ? { reasoningEffort: current.reasoningEffort as AgentModelSetting["reasoningEffort"] } : {}),
@@ -563,7 +564,7 @@ export class ChatPanelManager implements vscode.Disposable {
     const { models, switches } = switchRoleModels(roles, exhausted, available);
     if (!switches.length) return undefined;
     const { main: switched, ...agentModels } = models;
-    return { model: switched?.model, reasoningEffort: switched?.reasoningEffort, fast: switched?.fast, agentModels: agentModels as AgentModels };
+    return { model: switched?.model, reasoningEffort: switched?.reasoningEffort, fast: switched?.fast, agentModels: agentModels as AgentModels, switches };
   }
 
   /** Each change of the switch is told once in the chat: which provider ran out and what each role uses now. */
@@ -616,10 +617,18 @@ export class ChatPanelManager implements vscode.Disposable {
   public debugHost(): DebugBridgeHost {
     const open = (panelId: string) => { const managed = this.panels.get(panelId); return managed && !managed.disposed ? managed : undefined; };
     return {
-      chats: async (): Promise<DebugChat[]> => (await this.sidebarAgents()).map(({ state }) =>
-        ({ panelId: state.panelId, title: state.title, ...(state.agentId ? { agentId: state.agentId } : {}), open: Boolean(open(state.panelId)),
-          tabs: this.chatTabs(state.title).length,
-          tabPlaces: this.chatTabs(state.title).map(tab => `group ${tab.group.viewColumn} ${tab.isActive ? "shown" : "hidden"}`) })),
+      chats: async (): Promise<DebugChat[]> => {
+        const states = (await this.sidebarAgents()).map(({ state }) => state);
+        // Tabs are matched by title, so chats sharing a title (two new 단독자 chats) each see the others' tabs:
+        // only tabs beyond one per same-titled chat are duplicates.
+        const sharing = (title: string) => states.filter(state => state.title === title).length;
+        return states.map(state => {
+          const tabs = this.chatTabs(state.title);
+          return { panelId: state.panelId, title: state.title, ...(state.agentId ? { agentId: state.agentId } : {}), open: Boolean(open(state.panelId)),
+            tabs: Math.max(0, tabs.length - (sharing(state.title) - 1)),
+            tabPlaces: tabs.map(tab => `group ${tab.group.viewColumn} ${tab.isActive ? "shown" : "hidden"}`) };
+        });
+      },
       open: async (panelId: string, forInput = false): Promise<boolean> => {
         if (!open(panelId)) {
           const state = (await this.sidebarAgents()).map(agent => agent.state).find(candidate => candidate.panelId === panelId);
@@ -810,11 +819,7 @@ export class ChatPanelManager implements vscode.Disposable {
       if (!connection.available) throw new Error(connection.diagnostic);
       if (!connection.client.listProjectTasks) throw new Error("Project task records are unavailable in this runtime");
       return connection.client.listProjectTasks();
-    }, (projectRoot, action) => this.openProjectTask(projectRoot, action), async projectRoot => {
-      const connection = await this.controlCenterRuntime(projectRoot);
-      if (!connection.available) throw new Error(connection.diagnostic);
-      return connection.client.listProjectDomains?.();
-    }, (projectRoot, edit) => this.editProjectDomains(projectRoot, edit), {
+    }, (projectRoot, action) => this.openProjectTask(projectRoot, action), {
       openChat: (projectRoot, agentId, runId) => this.openPerformerChat(projectRoot, agentId, runId),
       command: async (projectRoot, action) => {
         const client = await this.controlCenterClient(projectRoot);
@@ -825,12 +830,6 @@ export class ChatPanelManager implements vscode.Disposable {
         const client = await this.controlCenterClient(projectRoot);
         if (!client.stopWorkerTask) throw Object.assign(new Error("Force stop is unavailable in this runtime"), { code: "worker_control_unavailable" });
         await client.stopWorkerTask(action.agentId, action.loopId, action.workflowId, action.taskId);
-        return {};
-      },
-      remove: async (projectRoot, action) => {
-        const client = await this.controlCenterClient(projectRoot);
-        if (!client.removeWorker) throw Object.assign(new Error("Worker removal is unavailable in this runtime"), { code: "worker_control_unavailable" });
-        await client.removeWorker(action.agentId, action.revision);
         return {};
       },
       handoff: async (projectRoot, action, reference) => {
@@ -1145,13 +1144,6 @@ export class ChatPanelManager implements vscode.Disposable {
     const connection = await this.controlCenterRuntime(projectRoot);
     if (!connection.available) throw new Error(connection.diagnostic);
     return connection.client;
-  }
-
-  private async editProjectDomains(projectRoot: string, edit: import("../../../protocol/messages").ProjectDomainEdit | import("../../../protocol/messages").ConductorLabelEdit): Promise<import("../../../protocol/messages").ProjectDomains> {
-    const connection = await this.controlCenterRuntime(projectRoot);
-    if (!connection.available) throw new Error(connection.diagnostic);
-    if (!connection.client.editProjectDomains) throw new Error("Project domains are unavailable in this runtime");
-    return connection.client.editProjectDomains(edit);
   }
 
   private async controlCenterRuntime(projectRoot: string): Promise<RuntimeConnection> {
@@ -2362,9 +2354,13 @@ export class ChatPanelManager implements vscode.Disposable {
       case "composer.settings": {
         const locked = managed.state.agentSettingsScope === "global" && message.agentSettingsScope === "global";
         try {
+          // The composer saves the Conductor model with every message, but a direct message runs on the performer
+          // model and a message on another provider goes to that provider's session (sendOnProvider). A provider lock
+          // here rejected every save of a chat whose Conductor and performer providers differ, posting the notice on
+          // each message (observed 2026-11-05), so composer saves skip the provider check.
           await this.assertAgentSettingsCompatible(managed, {
             [managed.state.role ?? "main"]: { model: message.model, reasoningEffort: message.reasoning }
-          });
+          }, false);
         } catch (cause) {
           await this.post(managed.panel, { type: "host.notice", level: "error", text: cause instanceof Error ? cause.message : String(cause) });
           return;
@@ -2658,54 +2654,10 @@ export class ChatPanelManager implements vscode.Disposable {
         await this.openControlCenter(managed.state, selection);
         return;
       }
-      case "domains.request": {
-        // The settings screen lists the project's domains with their session caps.
-        const root = managed.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        try {
-          if (!root) throw new Error(localize("ui.no.workspace"));
-          const connection = await this.controlCenterRuntime(root);
-          if (!connection.available) throw new Error(connection.diagnostic);
-          await this.post(managed.panel, { type: "project.domains", domains: await connection.client.listProjectDomains?.() });
-        } catch (error) {
-          await this.post(managed.panel, { type: "project.domains", error: error instanceof Error ? error.message : String(error) });
-        }
-        return;
-      }
-      case "domain.accept":
-      case "domain.archive":
-      case "domain.merge":
-      case "domain.delete": {
-        // A settings edit answers with the updated list, or the error beside its domain.
-        const root = managed.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        try {
-          if (!root) throw new Error(localize("ui.no.workspace"));
-          const domains = await this.editProjectDomains(root, message);
-          await this.post(managed.panel, { type: "project.domains", domains, domainId: message.domainId });
-        } catch (error) {
-          await this.post(managed.panel, { type: "project.domains", domainId: message.domainId, error: error instanceof Error ? error.message : String(error) });
-        }
-        return;
-      }
-      case "domain.create":
-      case "domain.rename":
-      case "domain.assign": {
-        // The control center and the settings tab share this Human edit path; settings shows the result or error.
-        const root = managed.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        if (!root) throw new Error(localize("ui.no.workspace"));
-        const target = message.type === "domain.create" ? "new" : message.domainId;
-        try {
-          await this.post(managed.panel, { type: "project.domains", domains: await this.editProjectDomains(root, message), domainId: target });
-        } catch (error) {
-          await this.post(managed.panel, { type: "project.domains", domainId: target, error: error instanceof Error ? error.message : String(error) });
-        }
-        return;
-      }
       case "worker.command":
       case "worker.stop":
-      case "worker.remove":
       case "worker.handoff":
       case "worker.visibility":
-      case "domain.order":
       case "worker.order":
       case "control.tabs.order":
       case "control.flow.collapsed":
@@ -3027,6 +2979,14 @@ export class ChatPanelManager implements vscode.Disposable {
     return uniqueChildren((await Promise.all(sessionIds.map(sessionId => client.listChildSessions(sessionId)))).flat());
   }
 
+  /** Why a finished workflow's report waits, logged once per change so a report that never arrives can be traced. */
+  private readonly reportDeferrals = new Map<string, string>();
+  private deferReport(loopId: string, reason: string, detail: Record<string, unknown> = {}): void {
+    if (this.reportDeferrals.get(loopId) === reason) return;
+    this.reportDeferrals.set(loopId, reason);
+    hostLog.info("workflow.report.deferred", { loopId, reason, ...detail });
+  }
+
   private async reportWorkflowResults(managed: ManagedPanel, workflows: readonly Record<string, unknown>[], owner: object = this): Promise<void> {
     owner = this.deliveries.projectDeliveryOwner(managed.state, owner);
     const agentId = managed.state.agentId;
@@ -3046,11 +3006,14 @@ export class ChatPanelManager implements vscode.Disposable {
       // delegation context (observed 2026-10-18: a -c6 workflow was never reported).
       const session = typeof flow.parentAgentId === "string" ? flow.parentAgentId : agentId;
       const internal = Boolean(agentId && session !== agentId && session?.startsWith(agentId + "-c") && isInternalMainSession(session));
-      if (!eligible() || !session || (session !== agentId && !internal)) continue;
+      if (!eligible() || !session || (session !== agentId && !internal)) { this.deferReport(flow.loopId, "not-this-chat", { session }); continue; }
       // Internal sessions reset with their primary but keep their own conversation identity.
       const sessionConversation = internal ? await this.connectPanelRuntime(managed)
         .then(connection => connection.available ? connection.client.sessionConversationId?.(session) : undefined).catch(() => null) : conversationId;
-      if (sessionConversation === null || (flow.parentConversationId ?? undefined) !== sessionConversation) continue;
+      if (sessionConversation === null || (flow.parentConversationId ?? undefined) !== sessionConversation) {
+        this.deferReport(flow.loopId, "conversation-mismatch", { session, sessionConversation, parentConversationId: flow.parentConversationId });
+        continue;
+      }
       const identity = workflowDeliveryIdentity(flow);
       const eventIdentity = workflowDeliveryEvent;
       const states = { ...this.context.workspaceState?.get<Record<string, Delivery | string>>(key) };
@@ -3097,7 +3060,11 @@ export class ChatPanelManager implements vscode.Disposable {
         }
       }
       if (!eligible() || managed.backgroundContinuation || managed.controller?.running ||
-          managed.pendingMessageIds?.size || !managed.controller || managed.controller.conversationResetBlockedReason) continue;
+          managed.pendingMessageIds?.size || !managed.controller || managed.controller.reportBlockedReason(internal ? session : undefined)) {
+        this.deferReport(flow.loopId, "chat-busy", { session, backgroundContinuation: Boolean(managed.backgroundContinuation), running: Boolean(managed.controller?.running),
+          pendingMessages: managed.pendingMessageIds?.size ?? 0, blocked: managed.controller?.reportBlockedReason(internal ? session : undefined) });
+        continue;
+      }
       const releaseClaim = this.deliveries.claimTerminalDelivery(owner, `${managed.state.agentId}:workflow:${eventIdentity(identity)}`);
       if (!releaseClaim) continue;
       const attempt = previous?.attempt ?? 1;
@@ -3230,10 +3197,13 @@ ${WORKFLOW_REPORT_GUIDANCE}${flow.pendingDecision ? "\n" + WORKFLOW_DECISION_GUI
       Object.assign(states, this.context.workspaceState?.get<Record<string, string | Delivery>>(key));
     }
     if (!current() || managed.backgroundContinuation || managed.controller?.running ||
-        managed.pendingMessageIds?.size || !managed.controller || managed.controller.conversationResetBlockedReason || !pending.length) return;
+        managed.pendingMessageIds?.size || !managed.controller || !pending.length) return;
+    const reporter = managed.controller;
     const child = pending.find(child => {
       const stored = states[`${child.agentId}/${child.runId}`];
-      return child.taskMode && child.taskMode !== "direct" &&
+      // An open Human decision holds only the reports of the session that asked it.
+      const reportSession = child.parentAgentId && child.parentAgentId !== agentId ? child.parentAgentId : undefined;
+      return child.taskMode && child.taskMode !== "direct" && !reporter.reportBlockedReason(reportSession) &&
         !(typeof stored === "object" && !differentStatus(stored, child) && ["accepted", "blocked"].includes(stored.state));
     });
     if (!child) return;
@@ -3446,7 +3416,7 @@ ${CHILD_REPORT_GUIDANCE}`;
     return managed.state.model;
   }
 
-  private async assertAgentSettingsCompatible(managed: ManagedPanel, settings: AgentDefaults): Promise<void> {
+  private async assertAgentSettingsCompatible(managed: ManagedPanel, settings: AgentDefaults, checkProvider = true): Promise<void> {
     if (!managed.state.agentId) return;
     const role = managed.state.role ?? "main";
     const next = settings[role];
@@ -3457,7 +3427,7 @@ ${CHILD_REPORT_GUIDANCE}`;
     if (!resolved) return;
     const capabilities = resolved.send;
     const lockedProvider = capabilities.sessionProvider;
-    if (next.model && lockedProvider && modelProvider(next.model) !== lockedProvider) {
+    if (checkProvider && next.model && lockedProvider && modelProvider(next.model) !== lockedProvider) {
       throw new Error(localize("ui.model.provider.fixed"));
     }
     if (next.model && next.model !== managed.state.model && capabilities.model !== true) {
@@ -4397,6 +4367,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       : undefined;
     if (switched) execution = { ...execution, ...(switched.model ? { model: switched.model, reasoningEffort: switched.reasoningEffort as typeof execution.reasoningEffort,
       fast: switched.fast === true } : {}), agentModels: switched.agentModels as typeof execution.agentModels };
+    const providerSwitch = switched?.switches.filter(item => item.role !== "main") ?? [];
     // Main messages carry the chat's proposal numbers: selected and typed references with their original text.
     const proposalContext = (managed.state.role ?? "main") === "main"
       ? proposalReferenceContext(text, execution.proposalReferences ?? [], managed.state.agentId
@@ -4420,6 +4391,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       ...(execution.conversationTarget ? { conversationTarget: execution.conversationTarget } : {}),
       ...(execution.proposalReferences?.length ? { proposalReferences: execution.proposalReferences } : {}),
       ...(proposalContext ? { proposalContext } : {}),
+      ...(providerSwitch.length ? { providerSwitch } : {}),
       ...((managed.state.role ?? "main") !== "main" ? { actor: "human" as const } : {}),
       ...(managed.state.verifiedWorkRunId ? { verifiedWorkRunId: managed.state.verifiedWorkRunId } : {})
     }, (submission) => {

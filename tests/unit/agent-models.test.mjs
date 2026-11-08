@@ -24,7 +24,7 @@ test('role settings survive protocol and restoration independently of Main', () 
 });
 
 
-test('router and editor preserve independent settings from protocol to actual inference and exclude delegation', async () => {
+test('router preserves independent inference settings while output layout never invokes an editor', async () => {
   const { selectSession } = await importTypeScript('src/modules/chat/semantic-dialogue.ts');
   const { ChatOutputPresenter } = await importTypeScript('src/modules/chat/output-presenter.ts');
   const { delegatedModelGuidance } = await importTypeScript('src/modules/chat/delegation-guidance.ts');
@@ -47,16 +47,16 @@ test('router and editor preserve independent settings from protocol to actual in
   };
   await selectSession(infer, 'continue', [{ agentId: 'main', messages: [], busy: true }], [], send.execution, new AbortController().signal);
   assert.deepEqual(calls[0], { role: 'router', execution: { ...send.execution, ...roles.router } });
-  const output = new ChatOutputPresenter(() => {}, infer);
+  const snapshots = [];
+  const output = new ChatOutputPresenter(value => snapshots.push(value));
   output.start('main', 'a', 'A', [], send.execution);
   output.relate('mb', ['output-a']);
   output.start('main-c1', 'b', 'B', ['mb']);
   output.finish('a', 'completed', 'First'); output.finish('b', 'completed', 'Second');
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls.at(-1).role, 'editor');
-  assert.equal(calls.at(-1).execution.model, 'claude-editor');
-  assert.equal(calls.at(-1).execution.reasoningEffort, 'high');
-  assert.equal(calls.at(-1).execution.fast, undefined);
+  assert.equal(calls.length, 1, 'Only routing invokes a model');
+  assert.equal(snapshots.at(-1).runs[0].text, 'Second');
+  assert.equal(snapshots.at(-1).editor.reason, 'layout-only');
   assert.doesNotMatch(delegatedModelGuidance(roles), /gpt-router|claude-editor|"router"|"editor"/);
   assert.match(delegatedModelGuidance(roles), /worker-model/);
   const defaults = { main: { model: 'gpt-main', reasoningEffort: 'medium', fast: true },
@@ -106,4 +106,17 @@ test('performer (direct) settings start from one Conductor copy and stay indepen
   const guidance = delegatedModelGuidance({ direct: { model: 'direct-only-model' }, work: { model: 'expert-model' } });
   assert.match(guidance, /expert-model/);
   assert.doesNotMatch(guidance, /direct-only-model/);
+});
+
+test('an automatic provider switch is told to Main as a quota switch, not a Human setting change', async () => {
+  // Observed 2026-11-07 (provider-switch): Main saw only the new Worker model and asked whether to keep the old session.
+  const { delegatedModelGuidance } = await importTypeScript('src/modules/chat/delegation-guidance.ts');
+  const { mergePendingSends } = await importTypeScript('src/modules/chat/pending-sends.ts');
+  const switched = [{ role: 'workLight', from: 'claude-sonnet-5-5', to: 'gpt-6.1-sol', provider: 'claude' }];
+  const guidance = delegatedModelGuidance({ workLight: { model: 'gpt-6.1-sol' } }, false, false, switched);
+  assert.match(guidance, /switched workLight claude-sonnet-5-5 → gpt-6\.1-sol automatically because claude ran out of usage/);
+  assert.match(guidance, /A correction or addition for a session on claude starts a new brief on the switched model/);
+  assert.doesNotMatch(delegatedModelGuidance({ workLight: { model: 'gpt-6.1-sol' } }), /ran out of usage/);
+  const merged = mergePendingSends([{ text: 'add a line', attachments: [], execution: { taskMode: 'orchestrate', agentModels: { workLight: { model: 'gpt-6.1-sol' } }, providerSwitch: switched } }]);
+  assert.match(merged.text, /because claude ran out of usage/);
 });

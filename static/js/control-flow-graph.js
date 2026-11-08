@@ -276,7 +276,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     request = flow.id; selected = undefined; detailOpen = false; paint(); showDetail(); viewport.scrollLeft = viewport.scrollTop = 0;
     viewport.querySelector("[data-node-id]")?.focus({ preventScroll: true });
   }
-  const workList = host.openDetail && globalThis.AgentFactoryWorkList({ t, stateOf, requestActions, vscode, teamRooms: host.teamRooms, registry: host.registry,
+  const workList = host.openDetail && globalThis.AgentFactoryWorkList({ t, stateOf, requestActions, vscode, teamRooms: host.teamRooms,
     pendingLimit: host.pendingLimit, persistPendingLimit: host.persistPendingLimit,
     openDetail(item, tab) { selected = item.id; host.openDetail(item, tab); },
     isFolded(id, empty) { return collapsed.has(id) || grouping === "domain" && empty && !expandedDomains.has(id); },

@@ -236,10 +236,8 @@
         return agentId && runId ? { agentId, runId, role, model: item[role + "Model"], ...(role === "work" ? { workProfile: item.workProfile } : {}),
           status: item[role + "Status"], ...source } : undefined;
       };
-      const recorded = item.allocation?.domain, linked = (loop || taskFlow)?.domainLinks?.work;
-      const fold = value => String(value || "").split(/\s+/).filter(Boolean).join(" ").toLocaleLowerCase();
       return { id: item.id || item.taskId, title: item.title, description: item.description, criteria: item.completionCriteria,
-        domain: recorded, ...(linked?.domainId && fold(linked.allocationDomain) === fold(recorded) ? { domainId: linked.domainId } : {}), work: child?.role === "work" && !loop ? child : run("work"),
+        work: child?.role === "work" && !loop ? child : run("work"),
         verification: child?.role === "verification" && !loop ? child : run("verification") };
     });
     const selected = loop && Number.isInteger(loop.workflow?.index)
@@ -296,36 +294,5 @@
     return [{ skill: "agent", script: operation.script, action: operation.action, path: "", args: [] }];
   }
 
-  /**
-   * The one domain label every view shows for a task or worker. A recorded domain ID wins (following merges), then the
-   * worker's placement, then the recorded name matched by current, former or merged name; an unmatched name is shown
-   * as recorded. `prefer: "membership"` puts the worker's placement first for worker-centred views.
-   */
-  function domainLabel(registry, { domainId, agentId, recorded } = {}, prefer = "record") {
-    // A legacy provisional domain is found by ID (placement) but never by name.
-    const all = registry?.domains || [], domains = all.filter(domain => !domain.provisional);
-    const merged = registry?.mergedDomains || {};
-    const byId = id => {
-      for (const seen = new Set(); id && !seen.has(id); id = merged[id]?.mergedInto) {
-        seen.add(id);
-        const domain = all.find(item => item.id === id);
-        if (domain) return domain;
-      }
-      return undefined;
-    };
-    const name = typeof recorded === "string" ? recorded.trim() : "";
-    const fold = value => String(value || "").split(/\s+/).filter(Boolean).join(" ").toLocaleLowerCase();
-    const label = (domain, basis) => ({ domainId: domain.id, name: domain.name, basis, ...(name && fold(name) !== fold(domain.name) ? { recorded: name } : {}),
-      ...(domain.proposed ? { proposed: true } : {}), ...(domain.archived ? { archived: true } : {}) });
-    const membership = agentId ? byId(registry?.assignments?.[agentId]?.domainId) : undefined;
-    const record = byId(domainId);
-    const first = prefer === "membership" ? [[membership, "membership"], [record, "record"]] : [[record, "record"], [membership, "membership"]];
-    for (const [domain, basis] of first) if (domain) return label(domain, basis);
-    if (!name) return { name: "", basis: "none" };
-    const matched = domains.find(domain => [domain.name, ...(domain.aliases || [])].some(value => fold(value) === fold(name)))
-      || byId(Object.entries(merged).find(([, item]) => [item.name, ...(item.aliases || [])].some(value => fold(value) === fold(name)))?.[0]);
-    return matched ? label(matched, "name") : { name, basis: "unmatched" };
-  }
-
-  globalThis.agentFactoryExecutionReferences = Object.freeze({ extract, managedCommand, managedView, skillDocuments, scriptInvocations, commandOutcome, runtimeScripts, domainLabel });
+  globalThis.agentFactoryExecutionReferences = Object.freeze({ extract, managedCommand, managedView, skillDocuments, scriptInvocations, commandOutcome, runtimeScripts });
 })();

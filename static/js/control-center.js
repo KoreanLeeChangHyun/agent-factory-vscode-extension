@@ -2,7 +2,7 @@
   "use strict";
   const vscode = acquireVsCodeApi();
   const saved = vscode.getState() || {};
-  const state = { centerSelection: saved.centerSelection, centerFilter: saved.centerFilter, centerView: "domains", centerViewVersion: 3, centerCollapsed: saved.centerCollapsed || {}, centerDetailOpen: saved.centerDetailOpen !== false, centerListWidth: Number.isFinite(saved.centerListWidth) ? saved.centerListWidth : undefined, domainDetailWidth: Number.isFinite(saved.domainDetailWidth) ? saved.domainDetailWidth : undefined, centerScope: ["active", "all"].includes(saved.centerScope) ? saved.centerScope : undefined, centerCommandLog: Array.isArray(saved.centerCommandLog) ? saved.centerCommandLog : [], projectRoot: typeof saved.projectRoot === "string" ? saved.projectRoot : undefined, workerOrder: Array.isArray(saved.workerOrder) ? saved.workerOrder : undefined, domainOrder: Array.isArray(saved.domainOrder) ? saved.domainOrder : undefined, projectTasks: [], timeline: [] };
+  const state = { centerSelection: saved.centerSelection, centerFilter: saved.centerFilter, centerView: "domains", centerViewVersion: 3, centerCollapsed: saved.centerCollapsed || {}, centerDetailOpen: saved.centerDetailOpen !== false, centerListWidth: Number.isFinite(saved.centerListWidth) ? saved.centerListWidth : undefined, domainDetailWidth: Number.isFinite(saved.domainDetailWidth) ? saved.domainDetailWidth : undefined, centerScope: ["active", "all"].includes(saved.centerScope) ? saved.centerScope : undefined, centerCommandLog: Array.isArray(saved.centerCommandLog) ? saved.centerCommandLog : [], projectRoot: typeof saved.projectRoot === "string" ? saved.projectRoot : undefined, workerOrder: Array.isArray(saved.workerOrder) ? saved.workerOrder : undefined, projectTasks: [], timeline: [] };
   const language = globalThis.AgentFactoryI18n.locale("auto", document.documentElement.dataset.hostLanguage);
   const t = (key, ...args) => globalThis.AgentFactoryI18n.format(key, language, ...args);
   let notes, workDetail;
@@ -114,13 +114,11 @@
   const workMenu = document.createElement("details"); workMenu.className = "work-menu";
   const menuToggle = document.createElement("summary"); menuToggle.textContent = "⋯"; menuToggle.setAttribute("aria-label", t("work.actions")); menuToggle.title = t("work.actions");
   const menuBody = document.createElement("div"); menuBody.className = "work-menu-body";
-  const addDomain = document.createElement("button"); addDomain.type = "button"; addDomain.className = "maestro-button"; addDomain.textContent = t("maestro.domainAdd");
-  addDomain.addEventListener("click", () => { workMenu.open = false; workDetail.select({ kind: "create-domain", id: "create-domain", title: t("maestro.domainAdd") }); });
   const hiddenLabel = document.createElement("label"), showHidden = document.createElement("input"); showHidden.type = "checkbox";
   hiddenLabel.append(showHidden, document.createTextNode(t("maestro.showHidden")));
   showHidden.checked = saved.workShowHidden === true;
   showHidden.addEventListener("change", () => { flows.setShowHidden(showHidden.checked); persist(); });
-  menuBody.append(addDomain, hiddenLabel); workMenu.append(menuToggle, menuBody); tools.before(workMenu);
+  menuBody.append(hiddenLabel); workMenu.append(menuToggle, menuBody); tools.before(workMenu);
   function positionWorkMenu() {
     if (!workMenu.open) return;
     const anchor = menuToggle.getBoundingClientRect(), box = menuBody.getBoundingClientRect();
@@ -158,7 +156,7 @@
     if (docsTools) docsTools.hidden = !docsVisible;
     if (flowTools) flowTools.hidden = !flowsVisible;
     refreshButton.hidden = logsVisible || dashboardVisible || docsVisible || controlView === "tools" || controlView === "connections";
-    for (const selector of ["#maestro-scope-switch", ".maestro-header > .maestro-search", ".maestro-filter-menu", "#maestro-domain-add"]) {
+    for (const selector of ["#maestro-scope-switch", ".maestro-header > .maestro-search", ".maestro-filter-menu"]) {
       const node = document.querySelector(selector); if (node) node.style.display = "none";
     }
   }
@@ -208,17 +206,11 @@
     if (message.type === "project.tasks") {
       if (!message.error) {
         state.projectTasks = Array.isArray(message.entries) ? message.entries : [];
-        // The editable domain list arrives with the tasks; a failed domain read keeps the last list and is reported.
-        if (message.domains && typeof message.domains === "object") state.projectDomains = message.domains;
-        else if (!message.domainsError) state.projectDomains = undefined;
-        state.domainsError = message.domainsError;
         // Team records (loop.py team-roster) when the runtime has them; an older runtime says "unsupported".
         state.team = message.team && typeof message.team === "object" ? message.team : undefined;
       }
       center.receive(message);
       showView();
-    } else if (message.type === "project.tasks.preview") {
-      // Only the domain view draws a first-view preview; other views wait for the complete state.
     } else if (message.type === "project.tasks.unchanged") {
       center.observed();
     } else if (message.type === "team.history") {
@@ -242,10 +234,6 @@
       center.workerVisibilityResult(message);
     } else if (message.type === "worker.order.result") {
       center.workerOrderResult(message);
-    } else if (message.type === "domain.order.result") {
-      center.domainOrderResult(message);
-    } else if (message.type === "domain.result") {
-      center.domainResult(message);
     } else if (message.type === "host.notice") {
       center.showNotice(message.text);
     } else if (message.type === "conductor.state" || message.type === "conductor.snapshot" || message.type === "conductor.feed") {

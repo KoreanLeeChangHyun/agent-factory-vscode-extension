@@ -180,3 +180,15 @@ test('a task whose loop stopped at runtime-error no longer waits for a performer
   assert.notEqual(tracked.reason, 'performer-running');
   assert.deepEqual([tracked.stage, tracked.next], ['waiting-internal', 'conductor'], 'The stop is reported to the conductor like any ended task');
 });
+
+test('a recovery attempt during the report turn does not reopen a stopped task', () => {
+  // Observed 2026-11-07 (worker-crash): the worker run failed at 3, the report started at 10 and tried to heal the loop,
+  // which moved the stopped loop's updatedAt to 11. The run's own end dates the task, so the report settles the request.
+  const r2 = runId(2, 'two'), r10 = runId(10, 'report');
+  const report = route('report', 10, { request: '[Engine workflow result — not a new Human request]\n' + JSON.stringify({ parentAgentId: 'main-a', parentRunId: r2 }) });
+  const flows = [{ chatId: 'chat', title: 'Main', routes: [route('build', 2), report],
+    outputs: [output(run(r2, ['build'], 'completed')), output(run(r10, ['report'], 'completed'))] }];
+  const healed = [{ id: 'wf', mainAgentId: 'main-a', status: 'runtime-error', updatedAt: at(11), tasks: [task('impl', r2, 'failed', 3)] }];
+  const tracked = byMessage(trackRequests({ flows, entries: healed })).build;
+  assert.deepEqual([tracked.stage, tracked.reason], ['result-check', 'result-reported']);
+});

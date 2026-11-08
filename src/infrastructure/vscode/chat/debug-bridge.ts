@@ -392,10 +392,12 @@ export class DebugBridge implements DebugTap {
    * for its output (observed 2026-10-18: the test settled before the combined answer arrived), and the chat is idle.
    */
   private settledState(session: Session): "settled" | "decision" | undefined {
-    if (session.decisionRunId) {
+    // Only a question from this test's own runs settles it: an earlier test's open question is replayed on reconnect
+    // (observed 2026-11-07: provider-switch "settled" as a decision in 11 s on the previous test's question).
+    const asking = [...session.messages, ...session.followUps].filter(item => item.runs.some(run => run.runId === session.decisionRunId));
+    if (session.decisionRunId && asking.length) {
       // A source can ask a question before Output has delivered it. Observe the actual question delivery first.
-      const pending = [...session.messages, ...session.followUps].some(item => item.runs.some(run => run.runId === session.decisionRunId) &&
-        (item.delivery === "pending" || item.editor?.status === "pending"));
+      const pending = asking.some(item => item.delivery === "pending" || item.editor?.status === "pending");
       return pending ? undefined : "decision";
     }
     const activity = session.chat ? this.host.activity(session.chat.panelId) : undefined;

@@ -215,7 +215,7 @@ async function checkControlLauncher(page) {
   const reasoning = page.locator('#global-agent-settings .agent-model-row[data-agent-role="main"] input[data-field="reasoningEffort"]');
   await reasoning.focus(); await reasoning.press('ArrowRight');
   assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.preset.field').at(-1)), { type: 'agent.preset.field', scope: 'global', name: 'Editable', role: 'main', field: 'reasoningEffort', value: 'high' });
-  for (const category of ['providers', 'status', 'domains', 'bot']) {
+  for (const category of ['providers', 'status', 'bot']) {
     await page.locator('#settings-tab-' + category).click();
     assert.equal(await page.locator('#settings-panel-' + category).isVisible(), true, category + ' remains available');
   }

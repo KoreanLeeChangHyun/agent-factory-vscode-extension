@@ -8,7 +8,7 @@ globalThis.AgentFactorySettingsHome = {
       "general.set", "docsAudit.set", "workIsolation.set", "models.request", "testing.request", "status.reorder",
       "providers.request", "providers.detect", "providers.configure", "providers.pick", "providers.updateMode.select", "providers.update", "providers.cli.install",
       "providers.auth.request", "providers.login", "providers.versions.request", "providers.setup", "providers.dependencies.detect", "providers.dependencies.configure", "providers.dependencies.pick", "providers.testTools.detect", "providers.testTools.setup", "providers.managed.install",
-      "domains.request", "domain.create", "domain.rename", "domain.accept", "domain.archive", "domain.merge", "domain.delete", "bots.configure", "bot.character.save", "bot.model.save", "bot.prompt.save"].includes(message.type);
+      "bots.configure", "bot.character.save", "bot.model.save", "bot.prompt.save"].includes(message.type);
   },
   mount(host) {
     const { vscode, state, selectTab, saved, persist, t } = host;
@@ -27,7 +27,6 @@ globalThis.AgentFactorySettingsHome = {
       agents: 'M5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4M1.5 13c.3-2 1.5-3 3.5-3s3.2 1 3.5 3M10 3a2 2 0 0 1 0 4M10.5 10c2 0 3 1 3.5 3',
       providers: 'm6 5-2-2-2 2 3 3m5 3 2 2 2-2-3-3M5 11l6-6',
       status: 'M2 3h12v10H2zM4 10h2M8 10h4',
-      domains: 'M2 2h4v4H2zM10 10h4v4h-4zM10 2h4v4h-4zM6 4h4M4 6v6h6',
       bot: 'M4 5h8v8H4zM8 2v3M2 8v3M14 8v3M6 8h.1M10 8h.1M6 11h4'
     };
     for (const tab of tabs) {

@@ -173,7 +173,7 @@ export class ChatSessionController {
     private readonly options: SessionControllerOptions = {}
   ) {
     this.agentId = agentId;
-    this.output = new ChatOutputPresenter(value => this.events.onOutput?.(value), options.semanticInference);
+    this.output = new ChatOutputPresenter(value => this.events.onOutput?.(value));
   }
 
   public get running(): boolean {
@@ -368,10 +368,8 @@ export class ChatSessionController {
           }
           const candidates: SessionTopic[] = [...inventory]
             .filter(([agentId, messages]) => messages.length || this.options.sessionLabel?.(agentId))
-            .map(([agentId, messages]) => ({
-              agentId, label: this.options.sessionLabel?.(agentId), messages,
-              busy: agentId === this.agentId ? this.busy : this.lanes.some(lane => lane.agentId === agentId && lane.busy)
-            }));
+            .map(([agentId, messages]) => ({ agentId, label: this.options.sessionLabel?.(agentId), messages,
+              busy: agentId === this.agentId ? this.busy : this.lanes.some(lane => lane.agentId === agentId && lane.busy) }));
           this.traceRoute(item.execution, candidates.length ? { status: "running", model: semanticExecution(item.execution, "router").model }
             : { status: "skipped", reason: "no-candidates" });
           let fallback: "router-stalled" | "router-unavailable" | undefined;
@@ -387,7 +385,7 @@ export class ChatSessionController {
               reason: localize(fallback === "router-stalled" ? "routing.fallback.stalled" : "routing.fallback.unavailable") };
           });
           if (queued.abort.signal.aborted || this.disposed) return;
-          if (item.execution.messageId) this.output.relate(item.execution.messageId, selected.relatedOutputIds ?? []);
+          if (item.execution.messageId) this.output.relate(item.execution.messageId, selected.displayGroupOutputIds ?? []);
           if (selected.agentId) {
             queued.target = selected.agentId;
             // A shared topic alone does not bind an independent message to a busy owner (Human decision 2026-10-17).
@@ -408,6 +406,7 @@ export class ChatSessionController {
             candidateIds: candidates.map(candidate => candidate.agentId), relatedOutputIds: selected.relatedOutputIds ?? [] });
           this.traceRoute(item.execution, { status: candidates.length ? "completed" : "skipped", agentId: queued.target,
             selection: selected.agentId ? "existing" : "new", explanation: selected.reason, ...(fallback ? { reason: fallback } : {}),
+            displayGroupOutputIds: selected.displayGroupOutputIds ?? [],
             topic: (inventory.get(queued.target!)?.find(message => message.role === "user")?.text || item.text).slice(0, 100) });
           this.routedSends.splice(this.routedSends.indexOf(queued), 1);
           this.assignedSends.push(queued);
@@ -550,7 +549,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     let started = false;
     try {
       const advertised = await this.delegationCapabilities(item.execution);
-      const merged = mergePendingSends([item], advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.taskDomain, advertised.projectDomains, advertised.modelRecommendation, advertised.conductorGuidance);
+      const merged = mergePendingSends([item], advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
       const { workIsolation, ...withoutIsolation } = merged.execution;
       const execution = advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation;
       const request = merged.text + (decisionAnswer || item.routing?.routingOnly ? "" : await this.laneContext(lane, execution))
@@ -724,11 +723,24 @@ Answer the Human's message above on its own. If that message explicitly tells yo
   }
 
   public get conversationResetBlockedReason(): string | undefined {
+    return this.blockedReason(Boolean(this.pendingDecisionRunId || this.laneDecision));
+  }
+
+  /**
+   * Why a background report to this chat session must wait. An open Human decision holds only the session that asked
+   * it: the primary's question held every other session's reports (observed 2026-11-07, provider-switch scenario).
+   */
+  public reportBlockedReason(sessionAgentId?: string): string | undefined {
+    const internal = Boolean(sessionAgentId && sessionAgentId !== this.agentId);
+    return this.blockedReason(internal ? this.laneDecision?.lane.agentId === sessionAgentId : Boolean(this.pendingDecisionRunId));
+  }
+
+  private blockedReason(decision: boolean): string | undefined {
     if (this.worktreeInFlight) return localize("worktree.busy");
     if (this.conversationResetInFlight) return localize("ui.a.conversation.reset.is.already.processing");
     if (this.running || this.currentRunId) return localize("ui.finish.or.cancel.the.current.run.first");
     if (this.queueLength) return localize("ui.send.restore.or.remove.queued.messages.first");
-    if (this.pendingDecisionRunId || this.laneDecision) return localize("ui.resolve.the.pending.human.decision.first");
+    if (decision) return localize("ui.resolve.the.pending.human.decision.first");
     if (this.goalControlPending) return localize("ui.wait.for.the.goal.control.request.to.finish");
     return undefined;
   }
@@ -1104,7 +1116,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         log.info("batch.dispatch", { agentId: this.agentId, size: next.length, messageIds: next.map(item => item.execution.messageId), taskMode: next[0]!.execution.taskMode,
           businessMode: next[0]!.execution.businessMode, priorityAnswer, remainingQueued: this.queuedSends.length });
         const advertised = await this.delegationCapabilities(next[0]!.execution);
-        const merged = mergePendingSends(next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.taskDomain, advertised.projectDomains, advertised.modelRecommendation, advertised.conductorGuidance);
+        const merged = mergePendingSends(next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
         if (next.length > 1) this.events.onProgress(localize("ui.submitting.0.queued.messages.as.one.request.task.mode.model.and.reasoning.use.the.first.message.settings.permissions.use.their.common.allowed.scope", next.length));
         // An older runtime rejects the unknown flag; the guidance then reports the limitation instead.
         const { workIsolation, ...withoutIsolation } = merged.execution;
@@ -1215,16 +1227,14 @@ Answer the Human's current question without cancelling these workflows. For task
   }
 
   /** What the installed runtime advertises: it accepts `--work-profile` (an older one rejects the unknown flag) and reports `failureClass`. */
-  private async delegationCapabilities(execution: ExecutionOptions): Promise<{ readonly workProfile: boolean; readonly failureClass: boolean; readonly taskWorkspaces: boolean; readonly workIsolation: boolean; readonly restrictedWorkProfiles: boolean; readonly roleDirectExceptions: boolean; readonly taskAllocation: boolean; readonly taskDomain: boolean; readonly projectDomains: boolean; readonly modelRecommendation: boolean; readonly conductorGuidance: boolean }> {
-    const none = { workProfile: false, failureClass: false, taskWorkspaces: false, workIsolation: false, restrictedWorkProfiles: false, roleDirectExceptions: false, taskAllocation: false, taskDomain: false, projectDomains: false, modelRecommendation: false, conductorGuidance: false };
+  private async delegationCapabilities(execution: ExecutionOptions): Promise<{ readonly workProfile: boolean; readonly failureClass: boolean; readonly taskWorkspaces: boolean; readonly workIsolation: boolean; readonly restrictedWorkProfiles: boolean; readonly roleDirectExceptions: boolean; readonly taskAllocation: boolean; readonly modelRecommendation: boolean; readonly conductorGuidance: boolean }> {
+    const none = { workProfile: false, failureClass: false, taskWorkspaces: false, workIsolation: false, restrictedWorkProfiles: false, roleDirectExceptions: false, taskAllocation: false, modelRecommendation: false, conductorGuidance: false };
     if ((execution.taskMode ?? "direct") === "direct") return none;
     // Same cached probe the dispatch itself uses; a failed probe only omits the instructions.
     try {
       const { submit } = await this.runtime.capabilities(this.agentId, execution.model);
       return { workProfile: submit.workProfile === true, failureClass: submit.failureClass === true, taskWorkspaces: submit.taskWorkspaces === true, workIsolation: submit.workIsolation === true,
         restrictedWorkProfiles: submit.workProfile === true && submit.restrictedWorkProfiles === true, roleDirectExceptions: submit.roleDirectExceptions === true, taskAllocation: submit.taskAllocation === true,
-        taskDomain: submit.taskAllocation === true && submit.taskDomain === true,
-        projectDomains: submit.taskAllocation === true && submit.taskDomain === true && submit.projectDomains === true,
         modelRecommendation: submit.taskAllocation === true && submit.modelRecommendation === true,
         conductorGuidance: submit.conductorGuidance === true };
     } catch { return none; }

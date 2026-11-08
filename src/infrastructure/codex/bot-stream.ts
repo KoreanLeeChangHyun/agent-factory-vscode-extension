@@ -162,7 +162,10 @@ export async function streamBotTurn(provider: "codex" | "claude", prompt: string
             message(item.id ?? "", item.phase).text = item.text;
             emitMessage();
           } else if (event.method === "turn/completed") {
-            finish(event.params.turn.status === "completed" && (!settings?.compact || compacted) ? undefined : new Error("Bot turn failed"));
+            // Keep the provider's own reason (observed 2026-11-07: a 400 invalid_json_schema hid behind "Bot turn failed").
+            const reason = event.params.turn.error?.message;
+            finish(event.params.turn.status === "completed" && (!settings?.compact || compacted) ? undefined
+              : new Error("Bot turn failed" + (typeof reason === "string" && reason.trim() ? ": " + reason.trim().slice(0, 600) : "")));
           } else if (event.id !== undefined && event.method) {
             send({ id: event.id, error: { code: -32601, message: "Bot tools are unavailable" } });
           }

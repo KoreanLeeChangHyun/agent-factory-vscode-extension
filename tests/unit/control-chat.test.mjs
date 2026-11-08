@@ -219,51 +219,35 @@ test("records the plugin could not read are reported above the conversation, not
 });
 
 test("the project room comes first by name, shows the status board and labels claims, conflicts and change notices", () => {
+  // Work-area domains were removed (Human decision 2026-11-05): conductors are named by their chat label, else their id.
   const { container, view, posted } = chatView();
-  const ui = "domain-aaaaaaaaaaaa";
   view.receive({ type: "team.rooms", rooms: [
-    { room: "project", kind: "project", entries: 3, lastAt: "2026-10-29T10:02:00Z", lastFrom: "main-plugin", lastFromName: "플러그인 런타임", lastText: "kind 추가" },
-    { room: ui, kind: "domain", name: "확장 UI", entries: 1, lastAt: "2026-10-29T09:00:00Z", lastFrom: "runtime", lastKind: "signal", lastText: "Conductor sessions ..." }] });
+    { room: "project", kind: "project", entries: 3, lastAt: "2026-10-29T10:02:00Z", lastFrom: "main-plugin", lastText: "kind 추가" },
+    { room: "main-ui", kind: "session", label: "화면 작업", entries: 1, lastAt: "2026-10-29T09:00:00Z", lastFrom: "work-ui", lastText: "필드 확인" }] });
   const titles = byClass(container, "agent-chat-room-name").map(n => n.textContent);
-  assert.deepEqual(titles, ["프로젝트", "확장 UI"]);
-  assert.deepEqual(byClass(container, "agent-chat-room-preview").map(n => n.textContent), ["플러그인 런타임: kind 추가", "런타임: 경계 신호"],
-    "a conductor previews by its domain; a runtime notice by its form");
+  assert.deepEqual(titles, ["프로젝트", "화면 작업"]);
+  assert.deepEqual(byClass(container, "agent-chat-room-preview").map(n => n.textContent), ["main-plugin: kind 추가", "work-ui: 필드 확인"]);
   assert.deepEqual(posted, [{ type: "team.room.request", room: "project" }]);
   const status = [
-    { domainId: "domain-000000000000", name: "공통", common: true, conductor: "main-common", active: false, performers: 0, working: [], claims: [] },
-    { domainId: ui, name: "확장 UI", common: false, conductor: "main-ui", active: true, performers: 2, working: ["work-ui"],
+    { conductor: "main-plugin", active: false, performers: 0, working: [], claims: [] },
+    { conductor: "main-ui", active: true, performers: 2, working: ["work-ui"],
       claims: [{ id: "msg-1", paths: ["extension/static/js/chat.js"], text: "채팅 화면 수정" }] }];
   view.receive({ type: "team.room.result", room: "project", status, profiles: { "main-ui": { role: "main" }, "main-plugin": { role: "main" } }, entries: [
-    { id: "msg-1", kind: "claim", from: { agentId: "main-ui", role: "main" }, domainId: ui, paths: ["extension/static/js/chat.js"], text: "채팅 화면 수정", createdAt: "2026-10-29T10:00:00Z" },
-    { id: "msg-2", kind: "conflict", from: { actor: "runtime" }, domains: [ui, "domain-bbbbbbbbbbbb"], paths: ["extension/static/js"], text: "Work claims overlap.", createdAt: "2026-10-29T10:01:00Z" },
+    { id: "msg-1", kind: "claim", from: { agentId: "main-ui", role: "main" }, paths: ["extension/static/js/chat.js"], text: "채팅 화면 수정", createdAt: "2026-10-29T10:00:00Z" },
+    { id: "msg-2", kind: "conflict", from: { actor: "runtime" }, sessions: ["main-plugin", "main-ui"], paths: ["extension/static/js"], text: "Work claims overlap.", createdAt: "2026-10-29T10:01:00Z" },
     { id: "msg-3", kind: "change", from: { agentId: "main-plugin", role: "main" }, paths: ["extension/src/protocol/messages.ts"], text: "kind 추가", createdAt: "2026-10-29T10:02:00Z" }] });
   const rows = byClass(container, "agent-chat-board-row");
   assert.equal(rows.length, 2);
-  assert.match(rows[1].text(), /확장 UI.*작업 중.*수행자 1\/2 작업 중.*extension\/static\/js\/chat\.js/s);
-  assert.match(rows[0].text(), /공통.*쉬는 중.*선언 없음/s);
+  assert.match(rows[1].text(), /화면 작업.*작업 중.*수행자 1\/2 작업 중.*extension\/static\/js\/chat\.js/s);
+  assert.match(rows[0].text(), /main-plugin.*쉬는 중.*선언 없음/s);
   const messages = byClass(container, "agent-chat-message");
   assert.deepEqual(messages.map(m => m.dataset.form), ["claim", "conflict", "change"]);
   assert.deepEqual(messages.map(m => byClass(m, "agent-chat-form")[0].textContent), ["작업 선언", "선언 충돌", "변경 완료"]);
-  assert.equal(byClass(messages[0], "agent-chat-sender")[0].textContent, "확장 UI", "a conductor is named by its domain from the board");
-  assert.equal(byClass(messages[2], "agent-chat-sender")[0].textContent, "main-plugin", "a conductor missing from the board keeps its id");
+  assert.equal(byClass(messages[0], "agent-chat-sender")[0].textContent, "화면 작업", "a conductor is named by its chat label");
+  assert.equal(byClass(messages[2], "agent-chat-sender")[0].textContent, "main-plugin", "a conductor without a label keeps its id");
   assert.deepEqual(byClass(messages[2], "agent-chat-paths")[0].all(n => n.tagName === "code").map(n => n.textContent), ["extension/src/protocol/messages.ts"]);
   assert.equal(byClass(container, "agent-chat-people").length, 0, "the board already lists the conductors");
   const conflict = byClass(messages[1], "agent-chat-text")[0];
-  assert.match(conflict.textContent, /^확장 UI, domain-bbbbbbbbbbbb 도메인의 작업 선언이 겹칩니다/, "a runtime notice shows a short summary");
+  assert.match(conflict.textContent, /^main-plugin, 화면 작업의 작업 선점이 겹칩니다/, "a runtime notice shows a short summary");
   assert.equal(conflict.title, "Work claims overlap.", "the agents' original stays on hover");
-});
-
-test("in a domain room the conductor is named by the domain and its lines stand apart", () => {
-  const { container, view } = chatView();
-  const ui = "domain-aaaaaaaaaaaa";
-  view.receive({ type: "team.rooms", rooms: [{ room: ui, kind: "domain", name: "확장 UI", entries: 2, lastAt: "2026-10-29T10:00:00Z" }] });
-  view.receive({ type: "team.room.result", room: ui, profiles: { "main-ui-c5": { role: "main" }, "work-ui": { role: "work", workProfile: "workLight" } }, entries: [
-    { id: "msg-1", kind: "room-post", from: { agentId: "main-ui-c5", role: "main" }, text: "필드 맞춰 주세요", createdAt: "2026-10-29T10:00:00Z" },
-    { id: "msg-2", kind: "room-direct", from: { agentId: "work-ui", role: "work" }, to: "main-ui-c5", text: "확인", createdAt: "2026-10-29T10:01:00Z" }] });
-  const title = byClass(container, "agent-chat-title")[0];
-  assert.deepEqual([title.textContent, byClass(title, "agent-chat-room-id")[0].textContent], ["확장 UI", ui], "named by the domain, its id beside");
-  const messages = byClass(container, "agent-chat-message");
-  assert.equal(byClass(messages[0], "agent-chat-sender")[0].textContent, "확장 UI");
-  assert.equal(messages[0].dataset.lead, "true");
-  assert.match(messages[1].text(), /→ 확장 UI/);
 });

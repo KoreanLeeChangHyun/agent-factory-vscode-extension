@@ -103,17 +103,8 @@ const clientMessageTypes = new Set([
   "contract.open",
   "contracts.request",
   "project.tasks.request",
-  "domains.request",
-  "domain.create",
-  "domain.rename",
-  "domain.accept",
-  "domain.archive",
-  "domain.merge",
-  "domain.delete",
-  "domain.assign",
   "worker.command",
   "worker.stop",
-  "worker.remove",
   "worker.handoff",
   "supervision.request",
   "team.history.request",
@@ -122,7 +113,6 @@ const clientMessageTypes = new Set([
   "team.room.request",
   "handoff.models.request",
   "worker.order",
-  "domain.order",
   "worker.visibility",
   "conductor.control",
   "conductor.resync",
@@ -529,7 +519,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "conversation.clear":
     case "contracts.request":
     case "project.tasks.request":
-    case "domains.request":
     case "conversations.request":
     case "sessions.request":
     case "models.request":
@@ -726,31 +715,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (typeof value.workflowId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.workflowId)
           || typeof value.taskId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.taskId)) return undefined;
       return { type: value.type, workflowId: value.workflowId, taskId: value.taskId };
-    case "domain.create":
-    case "domain.rename":
-    case "domain.accept":
-    case "domain.archive":
-    case "domain.merge":
-    case "domain.delete":
-    case "domain.assign": {
-      // The plugin validates again under its lock; this rejects malformed edits before they leave the webview.
-      const revision = value.revision;
-      if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return undefined;
-      const name = (candidate: unknown) => typeof candidate === "string" && candidate.length > 0 && candidate.length <= 80 && candidate === candidate.trim()
-        && !/[\u0000-\u001f\u007f]/.test(candidate);
-      const domainId = (candidate: unknown) => typeof candidate === "string" && /^domain-[0-9a-f]{12}$/.test(candidate);
-      // A new domain always has a real name, and a worker is only ever placed in a domain (no unclassified choice).
-      if (value.type === "domain.create") return name(value.name) && value.placeholder === undefined ? { type: value.type, name: value.name as string, revision } : undefined;
-      if (value.type === "domain.rename") return domainId(value.domainId) && name(value.name)
-        ? { type: value.type, domainId: value.domainId as string, name: value.name as string, revision } : undefined;
-      if (value.type === "domain.accept" || value.type === "domain.delete") return domainId(value.domainId) ? { type: value.type, domainId: value.domainId as string, revision } : undefined;
-      if (value.type === "domain.archive") return domainId(value.domainId) && typeof value.restore === "boolean"
-        ? { type: value.type, domainId: value.domainId as string, restore: value.restore, revision } : undefined;
-      if (value.type === "domain.merge") return domainId(value.domainId) && domainId(value.targetId) && value.domainId !== value.targetId
-        ? { type: value.type, domainId: value.domainId as string, targetId: value.targetId as string, revision } : undefined;
-      if (!isRuntimeId(value.agentId) || !domainId(value.domainId)) return undefined;
-      return { type: value.type, agentId: value.agentId as string, domainId: value.domainId as string, revision };
-    }
     case "worker.command": {
       // Natural-language instruction for a worker, never a shell command line; the host binds the exact session.
       if (!isRuntimeId(value.agentId) || typeof value.text !== "string" || !value.text.trim() || value.text.length > 20_000
@@ -792,20 +756,12 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "worker.visibility":
       if (!isRuntimeId(value.agentId) || typeof value.hidden !== "boolean") return undefined;
       return { type: value.type, agentId: value.agentId, hidden: value.hidden };
-    case "domain.order": {
-      const order = value.order;
-      if (!Array.isArray(order) || !order.every(id => typeof id === "string" && /^domain-[0-9a-f]{12}$/.test(id)) || new Set(order).size !== order.length) return undefined;
-      return { type: value.type, order: [...order] };
-    }
     case "worker.order": {
       // Agent IDs only, each once; the host keeps this list as display data and never acts on it.
       const order = value.order;
       if (!Array.isArray(order) || order.length > 10_000 || !order.every(isRuntimeId) || new Set(order).size !== order.length) return undefined;
       return { type: value.type, order: [...order] };
     }
-    case "worker.remove":
-      if (!isRuntimeId(value.agentId) || typeof value.revision !== "number" || !Number.isSafeInteger(value.revision) || value.revision < 0) return undefined;
-      return { type: value.type, agentId: value.agentId as string, revision: value.revision };
     case "project.task.open":
       if (typeof value.workflowId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.workflowId)
           || typeof value.taskId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.taskId)

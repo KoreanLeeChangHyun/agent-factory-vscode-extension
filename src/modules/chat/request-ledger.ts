@@ -104,8 +104,11 @@ function taskStates(entries: readonly ProjectTaskEntry[]): Map<string, TaskState
       const status = TERMINAL.has(entry.status) ? entry.status : entry.status === "runtime-error" ? "failed"
         : task.verificationStatus === "running" ? "running" : task.workStatus ?? runs.at(-1)?.status ?? "unknown";
       const ended = runs.filter(run => TERMINAL.has(run.status)).map(run => run.at);
-      // A stopped loop can stop while its run is still recorded as running: the stop itself is the end.
-      const endedAt = !TERMINAL.has(status) ? undefined : entry.status === "runtime-error" ? latest(...ended, time(entry.updatedAt)) : latest(...ended);
+      // A stopped loop can stop while its run is still recorded as running: the stop itself is the end. Once every run has
+      // ended, the runs date the end: a later recovery attempt only touches the loop (observed 2026-11-07: a conductor's heal
+      // during its report turn moved the loop's updatedAt past the report start, leaving the request awaiting a report).
+      const endedAt = !TERMINAL.has(status) ? undefined
+        : entry.status === "runtime-error" && (!runs.length || runs.some(run => !TERMINAL.has(run.status))) ? latest(...ended, time(entry.updatedAt)) : latest(...ended);
       const state: TaskState = { status, runs, endedAt, updatedAt: latest(...runs.map(run => run.at), time(entry.updatedAt)) };
       for (const parent of new Set(runs.map(run => run.parentRunId).filter((id): id is string => Boolean(id)))) {
         const key = JSON.stringify([entry.mainAgentId, parent]);

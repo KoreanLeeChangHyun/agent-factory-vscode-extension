@@ -35,7 +35,7 @@ function panel(title = "Main") {
 function managed(root = "/projects/A", agentId = "same-main", panelId = root ?? "rootless") {
   const view = panel(); view.webview.owner = view;
   return { state: { panelId, title: "Main", role: "main", agentId, conversationId: "conversation-current", ...(root ? { projectRoot: root } : {}) },
-    panel: view, pendingMessageIds: new Set(), controller: { running: false, queueLength: 0 }, disposed: false };
+    panel: view, pendingMessageIds: new Set(), controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: false, queueLength: 0 }, disposed: false };
 }
 function fixture(connect) {
   const storage = new Map();

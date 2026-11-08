@@ -37,6 +37,8 @@ function fixture(options = {}) {
       if (message.type === "debug.input") {
         const id = `m${++state.sent}`;
         setTimeout(() => {
+          // An earlier test's open question is replayed when the chat reconnects (observed 2026-11-07).
+          if (options.staleDecision) bridge.outbound(panelId, { type: "decision.pending", runId: "run-earlier-test" });
           bridge.inbound(panelId, { type: "chat.send", id, text: message.text });
           report({ messageId: id, text: message.text });
           state.running = true;
@@ -362,4 +364,17 @@ test("sandbox observation reset carries explicit authorization without reopening
   assert.deepEqual(references, ["message:reset"]);
   assert.deepEqual(state.opened, []);
   assert.deepEqual(state.delivered, []);
+});
+
+test("an earlier test's open question does not settle a new send as a decision", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { state, host } = fixture({ staleDecision: true });
+  const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
+  t.after(() => bridge.dispose());
+  await bridge.start();
+  await writeFile(join(directory, "requests", "t1.json"), JSON.stringify({ schemaVersion: 1, id: "t1", action: "send", messages: ["새 요청"], gapMs: 20 }));
+  const result = await until(async () => { const value = JSON.parse(await readFile(join(directory, "results", "t1.json"), "utf8")); return value.status !== "running" && value; }, "settled result");
+  assert.equal(result.status, "settled");
+  assert.equal(result.messages[0].runs[0].answer, "answer to 새 요청");
 });

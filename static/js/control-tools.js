@@ -6,7 +6,7 @@
   const GROUPS = [["image", ["imagegen"]], ["messages", ["messages"]], ["memory", ["memory"]],
     ["documents", ["search_documents", "catalog_documents", "experience", "sync_documents", "export_documents"]],
     ["lessons", ["lessons"]], ["runs", ["exec", "operation_records"]], ["evidence", ["evidence"]], ["testing", ["testing"]],
-    ["diagrams", ["archify"]], ["conductor", ["loop", "coordination", "commit"]], ["domains", ["domains"]]];
+    ["diagrams", ["archify"]], ["conductor", ["loop", "coordination", "commit"]]];
   const ROLES = ["main", "work", "explore", "verification"];
   globalThis.AgentFactoryControlTools = function ({ container, vscode, t }) {
     const node = (tag, text, className) => { const el = document.createElement(tag); if (text) el.textContent = text; if (className) el.className = className; return el; };

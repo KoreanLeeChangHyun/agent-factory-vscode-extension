@@ -34,10 +34,6 @@ export interface ExecutionCapabilities {
   readonly roleDirectExceptions?: boolean;
   /** Optional allocation evidence is validated and retained in taskBinding. */
   readonly taskAllocation?: boolean;
-  /** Allocation evidence also accepts an optional `domain` work-area name. */
-  readonly taskDomain?: boolean;
-  /** domains.py keeps the shared editable project domain list; loop start links the allocation domain. */
-  readonly projectDomains?: boolean;
   /** Allocation taskType with a host modelCatalog file yields a recorded detected-model recommendation. */
   readonly modelRecommendation?: boolean;
   /** loop.py handoff moves the current Work task to a new linked session on another provider or model. */
@@ -102,6 +98,11 @@ export interface ExecutionOptions {
   readonly proposalReferences?: readonly string[];
   /** Host-built proposal reference block appended after the message text; never accepted from the view. */
   readonly proposalContext?: string;
+  /**
+   * Host-owned: the delegated roles this send moved off a used-up provider (Human decision 2026-10-18). Main is told,
+   * so a follow-up for a session on that provider starts on the switched model instead of asking; never from the view.
+   */
+  readonly providerSwitch?: readonly { readonly role: string; readonly from: string; readonly to: string; readonly provider: string }[];
 }
 
 export interface NativeGoal {

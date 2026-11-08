@@ -121,7 +121,7 @@ test("control center binds searches and selections to its own project and only s
     experience: async (...args) => { calls.push(args); return { title: "기존 해결 근거", documentContext: context }; },
     stageEvidence: async (...args) => { staged.push(args); return true; }
   };
-  const windows = new module.exports.ControlCenterWindows({}, async () => [], async () => {}, undefined, undefined, undefined,
+  const windows = new module.exports.ControlCenterWindows({}, async () => [], async () => {}, undefined,
     undefined, undefined, undefined, undefined, undefined, access);
   const center = { closed: false, panel: { webview: { postMessage: async reply => replies.push(reply) } } };
   await windows.experience("/project", center, { type: "experience.request", requestId: 1, action: "runs", input: { query: "근거" } });

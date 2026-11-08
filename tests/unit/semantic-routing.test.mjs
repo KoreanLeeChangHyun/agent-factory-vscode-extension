@@ -23,6 +23,11 @@ test("session routing asks whether a message continues its owner's request and n
   const base = { agentId: "main", question: "", reason: "", relatedOutputIds: [], newSession: false, routingOnly: false };
   assert.equal((await route({ ...base, continuation: false })).continuation, false);
   assert.ok(required.includes("continuation"));
+  // Strict structured output rejects a schema whose required list misses a property (observed 2026-11-07).
+  let properties;
+  await selectSession(async (_prompt, schema) => { properties = Object.keys(schema.properties); required = schema.required; return { ...base, continuation: false }; },
+    "message", sessions, [], {}, new AbortController().signal, outputs);
+  assert.deepEqual([...required].sort(), [...properties].sort(), "every routing property is required");
   assert.equal((await route({ ...base, continuation: true })).continuation, true);
   assert.equal((await route({ ...base, continuation: false, relatedOutputIds: ["output-a"] })).continuation, true, "related outputs make the message a continuation");
   const fresh = await route({ ...base, continuation: true, newSession: true, routingOnly: true });

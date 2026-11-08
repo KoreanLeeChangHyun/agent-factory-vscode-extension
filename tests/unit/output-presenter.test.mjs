@@ -7,7 +7,6 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 const { ChatOutputPresenter } = await importTypeScript('src/modules/chat/output-presenter.ts');
 const source = await readFile(new URL('../../static/js/chat/output-presenter.js', import.meta.url), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
-const tick = () => new Promise(resolve => setImmediate(resolve));
 
 test('controller publishes tool observations to the output consumed by the conductor screen', async () => {
   const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
@@ -63,50 +62,7 @@ test('output snapshots keep the captured session mode through streaming, complet
   assert.equal(snapshots.at(-1).runs[0].reasoningEffort, undefined, 'Missing settings never inherit the previous execution model or effort');
 });
 
-test('the editor reads a related earlier answer only once it has finished, cites only its own output and drops stale edits', async () => {
-  // Human decision 2026-10-18 (message 08676610): one queue; the editor takes finished answers one at a time.
-  const snapshots = [], pending = [];
-  const output = new ChatOutputPresenter(value => snapshots.push(value), (prompt, schema, execution, signal) =>
-    new Promise(resolve => pending.push({ prompt, schema, execution, signal, resolve })));
-  const latest = id => snapshots.filter(item => item.id === id).at(-1);
-  output.start('main', 'a', 'Storage findings', ['ma'], { model: 'chosen-model', fast: false });
-  output.relate('mb', ['output-a']);
-  output.start('main-c1', 'b', 'Related latency findings', ['mb'], { model: 'chosen-model', fast: false });
-  output.finish('b', 'completed', 'Latency follows storage.');
-  assert.equal(pending.length, 0, 'the editor never reads an answer that is still running');
-  assert.deepEqual(plain(latest('output-b').editor), { status: 'waiting' });
-  output.finish('a', 'completed', 'The queue waits on storage.');
-  assert.equal(pending.length, 1);
-  assert.equal(pending[0].execution.model, 'chosen-model');
-  assert.match(pending[0].prompt, /Earlier answers \(context only\).*The queue waits on storage/s);
-  assert.deepEqual(plain(pending[0].schema.properties.sources.items.enum), ['b'], 'only this output is numbered and cited');
-  assert.equal(latest('output-a').synthesis, undefined, 'the earlier answer is never edited or moved');
-  assert.deepEqual(plain(latest('output-a').runs.map(run => run.runId)), ['a']);
-  output.finish('b', 'completed', 'Contradictory source replay');
-  assert.equal(pending.length, 1, 'the replacement waits for the aborted provider call to settle');
-  assert.equal(pending[0].signal.aborted, true);
-  pending[0].resolve({ reply: 'Stale answer', sources: ['b'] });
-  await tick();
-  assert.equal(pending.length, 2, 'a changed answer is edited again after the previous call settles');
-  assert.notEqual(latest('output-b').synthesis?.status, 'ready');
-  pending[1].resolve({ reply: 'Latency follows storage [1].', sources: ['b'] });
-  await tick();
-  assert.equal(latest('output-b').synthesis.status, 'ready');
-  assert.match(latest('output-b').synthesis.text, /Latency follows storage/);
-  output.clear();
-});
 
-test('summary inference failure or omitted evidence preserves originals and never changes decision state', async () => {
-  const snapshots = [];
-  const output = new ChatOutputPresenter(value => snapshots.push(value), async () => ({ reply: 'Everything done', sources: [] }));
-  output.start('main', 'a', 'A', ['ma']); output.relate('mb', ['output-a']); output.start('lane', 'b', 'B', ['mb']);
-  output.finish('a', 'completed', 'Actual A'); output.finish('b', 'needs-human-decision', 'Choose B');
-  await tick();
-  const latest = id => snapshots.filter(item => item.id === id).at(-1);
-  assert.equal(latest('output-b').synthesis.status, 'failed');
-  assert.deepEqual(plain(latest('output-b').runs.map(run => [run.status, run.text])), [['needs-human-decision', 'Choose B']]);
-  assert.deepEqual(plain(latest('output-a').runs.map(run => [run.status, run.text])), [['completed', 'Actual A']]);
-});
 
 function fixture(timeline = []) {
   const state = { timeline };
@@ -131,8 +87,8 @@ test('merged cached outputs keep host citation order and refreshed request metad
     synthesis: { status: 'ready', sourceKey: outputSourceKey(runs), text: 'B [1] explains A [2]' } });
   assert.equal(state.timeline.length, 1);
   assert.equal(state.timeline[0].id, 'output-b');
-  assert.equal(state.timeline[0].presentation.editor.status, 'completed');
-  assert.equal(state.timeline[0].text, 'B [1] explains A [2]');
+  assert.equal(state.timeline[0].presentation.editor.status, 'skipped');
+  assert.equal(state.timeline[0].text, 'b answer\n\na answer');
   assert.deepEqual(plain(state.timeline[0].presentation.runs.map(item => item.runId)), ['b', 'a']);
 });
 
@@ -212,79 +168,8 @@ test('a different historical final is preserved as conflicting evidence when the
   assert.equal(JSON.parse(state.timeline[0].presentation.runs[0].conflicts[0]).text, 'Historical final');
 });
 
-test('editor observation distinguishes no call, waiting, invoked model, completion and failure', async () => {
-  const snapshots = [], pending = [];
-  const output = new ChatOutputPresenter(value => snapshots.push(value), (prompt, schema) =>
-    new Promise((resolve, reject) => pending.push({ resolve, reject, sources: schema.properties.sources.items.enum })));
-  const latest = id => snapshots.filter(item => item.id === id).at(-1);
-  const execution = { model: 'gpt-main', agentModels: { editor: { model: 'gpt-editor' } } };
-  output.start('main', 'a', 'A', ['ma'], execution);
-  assert.deepEqual(plain(latest('output-a').editor), { status: 'skipped', reason: 'single-source' });
-  output.relate('mb', ['output-a']); output.start('lane', 'b', 'B', ['mb'], execution);
-  assert.deepEqual(plain(latest('output-b').editor), { status: 'waiting' });
-  output.finish('a', 'completed', 'A result');
-  assert.deepEqual(plain(latest('output-b').editor), { status: 'waiting' }, 'B is still running');
-  output.finish('b', 'completed', 'B result');
-  assert.deepEqual(plain(latest('output-b').editor), { status: 'running', model: 'gpt-editor', startedAt: latest('output-b').editor.startedAt });
-  assert.ok(Number.isFinite(Date.parse(latest('output-b').editor.startedAt)));
-  pending[0].resolve({ reply: 'B builds on A', sources: pending[0].sources });
-  await tick();
-  assert.equal(latest('output-b').editor.status, 'completed');
-  output.relate('mc', ['output-a']); output.start('lane', 'c', 'C', ['mc'], execution);
-  output.finish('c', 'failed', 'C failed');
-  pending[1].reject(new Error('provider error'));
-  await tick();
-  assert.equal(latest('output-c').editor.status, 'failed');
-  assert.equal(latest('output-c').runs[0].text, 'C failed');
-});
 
-test('the editor takes one finished output at a time, in the order they finished', async () => {
-  const snapshots = [], pending = [];
-  const output = new ChatOutputPresenter(value => snapshots.push(value), (prompt, schema) =>
-    new Promise(resolve => pending.push({ resolve, sources: schema.properties.sources.items.enum })));
-  const latest = id => snapshots.filter(item => item.id === id).at(-1);
-  output.start('main', 'a', 'A', ['ma']); output.finish('a', 'completed', 'A');
-  for (const id of ['b', 'c']) { output.relate('m' + id, ['output-a']); output.start('lane-' + id, id, id.toUpperCase(), ['m' + id]); }
-  output.finish('c', 'completed', 'C'); output.finish('b', 'completed', 'B');
-  assert.equal(pending.length, 1, 'one edit at a time');
-  assert.deepEqual(plain(pending[0].sources), ['c'], 'the first to finish is edited first');
-  assert.equal(latest('output-b').editor.status, 'waiting');
-  pending[0].resolve({ reply: 'C edited', sources: ['c'] });
-  await tick();
-  assert.equal(pending.length, 2);
-  assert.deepEqual(plain(pending[1].sources), ['b']);
-  pending[1].resolve({ reply: 'B edited', sources: ['b'] });
-  await tick();
-  assert.deepEqual([latest('output-c').synthesis.text, latest('output-b').synthesis.text], ['C edited', 'B edited']);
-});
 
-test('all final conductor answers pass through one output queue; unprepared sources never occupy its worker', async () => {
-  const snapshots = [], pending = [];
-  const output = new ChatOutputPresenter(value => snapshots.push(value), (prompt, schema) => new Promise(resolve => pending.push({ resolve, schema })));
-  const latest = id => snapshots.filter(item => item.id === 'output-' + id).at(-1);
-  const execution = { taskMode: 'orchestrate' };
-  output.start('owner', 'base', 'Base', ['base'], execution);
-  output.finish('base', 'completed', 'Base');
-  assert.equal(latest('base').delivery, 'ready');
-  output.relate('slow', ['output-base']); output.start('owner', 'slow', 'Slow edit', ['slow'], execution);
-  output.finish('slow', 'completed', 'Slow');
-  output.start('peer', 'plain', 'No synthesis', ['plain'], execution);
-  output.finish('plain', 'completed', 'Plain answer');
-  assert.equal(latest('plain').delivery, 'pending', 'passthrough cannot overtake the answer Output is processing');
-  pending[0].resolve({ reply: 'Edited slow', sources: ['slow'] }); await tick();
-  assert.equal(latest('plain').delivery, 'ready');
-  const ready = snapshots.filter(item => item.delivery === 'ready').map(item => item.id);
-  assert.ok(ready.indexOf('output-slow') < ready.indexOf('output-plain'));
-  // A future result that still needs a running source is outside the ready queue, not a waiting output worker.
-  output.start('owner', 'unfinished', 'Still executing', ['unfinished'], execution);
-  output.relate('dependent', ['output-unfinished']); output.start('peer', 'dependent', 'Needs source', ['dependent'], execution);
-  output.finish('dependent', 'completed', 'Dependent');
-  output.start('peer', 'independent', 'Ready now', ['independent'], execution); output.finish('independent', 'completed', 'Independent');
-  assert.equal(latest('dependent').delivery, 'pending');
-  assert.equal(latest('independent').delivery, 'ready', 'Output takes a ready result immediately');
-  assert.equal(pending.length, 1, 'no inference starts against an unfinished source');
-  output.clear();
-});
 
 test('routing snapshot rejects older events and restores unknown activity without inventing completion', () => {
   const { state, view } = fixture();
@@ -316,24 +201,36 @@ test('relations never move or merge earlier answers; every output keeps its own 
   assert.equal(state.timeline[1].presentation.runs[0].status, 'failed');
 });
 
-test('with no editor model on this host the original answers are shown without a failure notice or retries', async () => {
+
+test('layout delivery preserves related answers immediately, including unfinished context and decision wording', () => {
   const snapshots = [];
-  let calls = 0;
-  const output = new ChatOutputPresenter(value => snapshots.push(value), async () => {
-    calls++;
-    throw Object.assign(new Error('Semantic routing/presentation requires a selected Codex or Claude model'), { code: 'semantic_unavailable' });
-  });
-  output.start('main', 'a', 'A', ['ma']);
-  output.relate('mb', ['output-a']);
-  output.start('main-c1', 'b', 'B', ['mb']);
-  output.finish('a', 'completed', 'first answer');
-  output.finish('b', 'completed', 'second answer');
-  await tick();
-  output.finish('b', 'completed', 'a conflicting replay');
-  await tick();
-  const last = plain(snapshots.filter(item => item.id === 'output-b').at(-1));
-  assert.equal(last.synthesis, undefined, 'no failed synthesis is recorded');
-  assert.deepEqual(last.editor, { status: 'skipped', reason: 'unavailable' });
-  assert.deepEqual(last.runs.map(run => run.text), ['second answer']);
-  assert.equal(calls, 1, 'an unavailable editor is not asked again for the same output');
+  const output = new ChatOutputPresenter(value => snapshots.push(value));
+  const latest = id => snapshots.filter(item => item.id === 'output-' + id).at(-1);
+  for (const mode of ['direct', 'orchestrate']) {
+    output.start('main', mode + '-context', 'Context still running', [], { taskMode: mode });
+    output.relate('message-' + mode, ['output-' + mode + '-context']);
+    output.start('peer', mode, 'Follow-up', ['message-' + mode], { taskMode: mode });
+    const original = '**Exact answer**\n\n- /path/a.ts\n  코드 \`x\` <tag>\n'.repeat(1000);
+    output.finish(mode, 'needs-human-decision', original);
+    assert.equal(latest(mode).runs[0].text, original);
+    assert.equal(latest(mode).runs[0].status, 'needs-human-decision');
+    assert.equal(latest(mode).synthesis, undefined);
+    assert.equal(latest(mode).editor.reason, 'layout-only');
+    if (mode === 'orchestrate') assert.equal(latest(mode).delivery, 'ready');
+    assert.equal(latest(mode + '-context').runs[0].final, false);
+    output.replay();
+    assert.equal(latest(mode).runs[0].text, original);
+  }
+});
+
+test('cached rewrite is retained as history but source text is used on restoration and stale pending delivery is visible', () => {
+  const run = { agentId: 'main', runId: 'old', text: 'Original source', final: true, status: 'completed', conflicts: [] };
+  const item = { type: 'assistant', id: 'old-output', text: 'Rewritten', presentation: { runs: [run], delivery: 'pending',
+    editor: { status: 'running' }, synthesis: { status: 'ready', text: 'Rewritten' } } };
+  const { state, view } = fixture([item]);
+  assert.equal(state.timeline[0].text, run.text);
+  assert.equal(state.timeline[0].presentation.synthesis.text, 'Rewritten');
+  assert.equal(state.timeline[0].presentation.editor.status, 'skipped');
+  assert.equal(view.visible(item), true);
+  assert.equal(view.visible({ presentation: { runs: [{ ...run, text: '', final: false }] } }), false);
 });

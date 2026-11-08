@@ -24,7 +24,7 @@ export interface PendingSend {
   readonly onFailure?: (error: unknown) => void;
 }
 
-export function mergePendingSends(items: readonly PendingSend[], workProfileRecorded = false, failureClassReported = false, taskWorkspaces = false, workIsolation = false, restrictedProfiles = false, roleDirectExceptions = false, taskAllocation = false, taskDomain = false, projectDomains = false, modelRecommendation = false, conductorGuidance = false): Pick<PendingSend, "text" | "attachments" | "execution"> & { submissions: MessageSubmission[] } {
+export function mergePendingSends(items: readonly PendingSend[], workProfileRecorded = false, failureClassReported = false, taskWorkspaces = false, workIsolation = false, restrictedProfiles = false, roleDirectExceptions = false, taskAllocation = false, modelRecommendation = false, conductorGuidance = false): Pick<PendingSend, "text" | "attachments" | "execution"> & { submissions: MessageSubmission[] } {
   const first = items[0]!;
   if (items.length > 1 && items.some(item => item.execution.intentAnswer)) {
     throw new Error("A linked clarification answer must retain its own request and source message");
@@ -37,10 +37,10 @@ export function mergePendingSends(items: readonly PendingSend[], workProfileReco
   // only the Human-selected settings, so each rule reaches Main once.
   const routeOwnsConductor = mode === "orchestrate" && conductorGuidance;
   const routeGuidance = mode !== "orchestrate" ? backgroundWorkflowGuidance
-    : routeOwnsConductor ? "" : orchestratorModeGuidance(workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions, taskAllocation, taskDomain, projectDomains, modelRecommendation);
+    : routeOwnsConductor ? "" : orchestratorModeGuidance(workProfileRecorded, failureClassReported, restrictedProfiles, roleDirectExceptions, taskAllocation, modelRecommendation);
   const modelGuidance = mode === "direct" || items.every(item => item.routing?.routingOnly)
     ? ""
-    : routeGuidance + delegatedModelGuidance(first.execution.agentModels, workProfileRecorded, routeOwnsConductor) + delegatedPermissionGuidance(first.execution.agentPermissions) + isolationGuidance;
+    : routeGuidance + delegatedModelGuidance(first.execution.agentModels, workProfileRecorded, routeOwnsConductor, first.execution.providerSwitch) + delegatedPermissionGuidance(first.execution.agentPermissions) + isolationGuidance;
   const inspectionGuidance = first.execution.inspectionOnly ? withInspectionGuidance("") : "";
   const workflowGuidanceParts: string[] = [];
   const submissions = items.map(item => {

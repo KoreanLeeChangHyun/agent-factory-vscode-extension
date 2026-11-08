@@ -58,7 +58,7 @@ globalThis.AgentFactoryWorkList = function (host) {
   pendingInput.addEventListener("blur", () => { pendingInput.value = String(pendingLimit); });
   function conductorName(item) {
     const identity = item.sessionId || item.identity || item.agentId || item.id;
-    const savedName = item.chatTitle || item.title;
+    const savedName = item.displayName || item.chatTitle || item.title;
     const defaultName = !savedName || ["Main Agent", "Conductor", "지휘자", identity, item.agentId].includes(savedName);
     return defaultName ? t("conductorFlow.conductorName") : savedName;
   }
@@ -103,24 +103,15 @@ globalThis.AgentFactoryWorkList = function (host) {
   teamRooms?.subscribe(() => { if (latestRender) repaint(); });
   const labelEdits = new Map();
   const labelKey = item => JSON.stringify([item.chatId, item.agentId]);
-  // A conductor session's label is a domain (Human decision 2026-10-28): pick a listed domain, name a new one or clear
-  // it. The runtime record keeps it as the Human's (Main labels sessions there too); routing still matches by name.
-  const registryOf = () => host.registry?.() || undefined;
-  const labelOf = item => item.sessionLabel ? globalThis.agentFactoryExecutionReferences?.domainLabel(registryOf(), { recorded: item.sessionLabel }) : undefined;
+  // A conductor session's label is a name the Human gives it in this window; routing matches it by name.
+  // Work-area domains, which labels became on 2026-10-28, were removed (Human decision 2026-11-05).
   function editLabel(item) {
     const key = labelKey(item), existing = labelEdits.get(key);
     if (existing) { existing.input.focus(); return; }
-    const element = node("div", "", "work-label-editor"), input = node("select"), name = node("input"), error = node("p", "", "work-label-error");
+    const element = node("div", "", "work-label-editor"), input = node("input"), error = node("p", "", "work-label-error");
     element.addEventListener("click", event => event.stopPropagation());
-    const registry = registryOf(), current = labelOf(item);
-    const open = (registry?.domains || []).filter(domain => !domain.provisional && !domain.archived);
-    const option = (value, text) => { const entry = node("option", text); entry.value = value; return entry; };
-    input.append(option("", t("work.sessionLabel.none")), ...open.map(domain => option(domain.id, domain.name)), option("new", t("card.domainNew")));
-    input.value = current?.domainId && open.some(domain => domain.id === current.domainId) ? current.domainId : item.sessionLabel ? "new" : "";
+    input.type = "text"; input.maxLength = 80; input.value = item.sessionLabel || "";
     input.setAttribute("aria-label", t("work.sessionLabel.input", conductorName(item)));
-    name.type = "text"; name.maxLength = 80; name.placeholder = t("ui.domains.newName"); name.setAttribute("aria-label", t("ui.domains.newName"));
-    name.value = input.value === "new" ? item.sessionLabel || "" : ""; name.hidden = input.value !== "new";
-    input.addEventListener("change", () => { name.hidden = input.value !== "new"; if (!name.hidden) name.focus(); });
     error.setAttribute("role", "alert");
     const edit = { element, input, error, saving: false };
     const close = () => {
@@ -129,21 +120,18 @@ globalThis.AgentFactoryWorkList = function (host) {
     };
     const save = () => {
       if (edit.saving) return;
-      const chosen = open.find(domain => domain.id === input.value);
-      const label = input.value === "new" ? name.value.trim() : chosen ? chosen.name : "";
-      if (input.value === "new" && !label) { name.focus(); return; }
       edit.saving = true; error.textContent = "";
-      for (const control of element.querySelectorAll("input, select, button")) control.disabled = true;
+      for (const control of element.querySelectorAll("input, button")) control.disabled = true;
       element.setAttribute("aria-busy", "true");
-      // The label write reuses the domain of that name or creates it (domains.py label-conductor).
-      vscode.postMessage({ type: "work.session.label", chatId: item.chatId, agentId: item.agentId, label });
+      // An empty name clears the label.
+      vscode.postMessage({ type: "work.session.label", chatId: item.chatId, agentId: item.agentId, label: input.value.trim() });
     };
-    for (const control of [input, name]) control.addEventListener("keydown", event => {
+    input.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); save(); }
       if (event.key === "Escape" && !edit.saving) { event.preventDefault(); event.stopPropagation(); close(); }
     });
-    element.append(input, name, button(t("work.sessionLabel.save"), save), button(t("ui.cancel"), close));
+    element.append(input, button(t("work.sessionLabel.save"), save), button(t("ui.cancel"), close));
     element.append(error); labelEdits.set(key, edit); repaint(); input.focus();
   }
   function popup(trigger, actions, className = "work-cell-menu") {
@@ -338,6 +326,25 @@ globalThis.AgentFactoryWorkList = function (host) {
     });
     head.append(status, text, ...cells);
   }
+  // The performers a conductor called, under its queries: the group row names how many there are and their states.
+  function performerGroupHead(head, item, folded, toggle) {
+    head.replaceChildren(); head.classList.add("work-fields-head", "work-query-group-head", "work-performer-group-head");
+    const workers = item.workers || [], counts = new Map();
+    const priority = ["input", "failed", "running", "waiting", "unknown", "cancelled", "completed"];
+    for (const worker of [...workers].sort((a, b) => priority.indexOf(stateOf(a).tone) - priority.indexOf(stateOf(b).tone))) {
+      const label = stateOf(worker).label; counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    const name = t("work.performers", workers.length), summary = [...counts].map(([label, count]) => label + " " + count).join(" · ");
+    const status = node("div", "", "work-query-status"), icon = node("span", "", "work-state work-query-icon");
+    icon.append(...stateMark(stateOf(item))); icon.title = summary;
+    status.append(foldButton(folded, toggle, name), node("span", "", "work-review-space"), icon);
+    const title = button(name, toggle, "work-query-title"); title.title = name + "\n" + summary;
+    const text = node("div", "", "work-query-text"); text.append(title, node("span", summary, "work-group-summary"));
+    const cells = ["work-query-performers", "work-query-doc", "work-query-doc"].map(className => {
+      const cell = node("div", "", className); cell.append(node("span", "", "work-cell-empty")); return cell;
+    });
+    head.append(status, text, ...cells);
+  }
   function render(view, options) {
     latestRender = { view, options };
     const active = document.activeElement, editing = active?.closest(".work-label-editor");
@@ -383,12 +390,9 @@ globalThis.AgentFactoryWorkList = function (host) {
         const title = selectable || session ? button(name, () => select(), "work-session-name") : node("span", name, "work-session-name");
         title.title = conductor ? [item.chatTitle || item.title, item.sessionId || item.identity || item.agentId].filter(Boolean).join(" · ") : [name, item.agentId].filter(Boolean).join(" · "); head.append(title);
         if (sessionRow && item.chatId && item.agentId) {
-          const domainLabel = labelOf(item);
-          const label = button(domainLabel?.name || t("work.sessionLabel.add"), event => { event.stopPropagation(); editLabel(item); }, "work-session-label");
+          const label = button(item.sessionLabel || t("work.sessionLabel.add"), event => { event.stopPropagation(); editLabel(item); }, "work-session-label");
           label.toggleAttribute("data-empty", !item.sessionLabel);
-          // A label that names no listed domain (one saved before labels were domains) stays visible and is marked.
-          label.toggleAttribute("data-unlisted", Boolean(item.sessionLabel && !domainLabel?.domainId));
-          label.title = !item.sessionLabel ? t("work.sessionLabel.add") : domainLabel?.domainId ? domainLabel.name + (domainLabel.recorded ? " · " + t("card.domainRecorded", domainLabel.recorded) : "") : t("work.sessionLabel.unlisted", item.sessionLabel);
+          label.title = item.sessionLabel || t("work.sessionLabel.add");
           label.setAttribute("aria-label", t("work.sessionLabel.edit", name)); head.append(label);
         }
         if (conductor || worker) {
@@ -426,6 +430,7 @@ globalThis.AgentFactoryWorkList = function (host) {
         if (request) queryHead(head, item, actions, { children, folded, toggle });
         if (worker || item.kind === "attempt") executionHead(head, item, actions, { children, folded, toggle });
         if (item.kind === "query-group") queryGroupHead(head, item, folded, toggle);
+        if (item.kind === "performer-group") performerGroupHead(head, item, folded, toggle);
         el.append(head);
         if (labelEdit) el.append(labelEdit.element);
         if (history) el.title = t("work.previousAttempt");
@@ -453,6 +458,11 @@ globalThis.AgentFactoryWorkList = function (host) {
       const { item, attempts = [], queries = [] } = value;
       let children = value.children || [];
       if (item.kind === "unassigned") return;
+      // A conductor's performer list shows one row per performer; its earlier runs open from that row's attempts control.
+      if (item.kind === "performer-group") children = (item.workers || []).map(worker => ({
+        item: { ...worker, id: JSON.stringify(["session-worker", item.id, worker.agentId || worker.id]), sourceId: worker.id, taskTitle: worker.title },
+        attempts: (worker.attempts || []).map(run => ({ ...run, id: JSON.stringify(["session-attempt", item.id, run.id]), sourceId: run.id, runItem: run, kind: "attempt" }))
+      }));
       if (item.kind === "request") children = (item.workers || []).map(worker => ({
         item: { ...worker, id: JSON.stringify(["query-worker", item.id, worker.agentId || worker.id]), sourceId: worker.id, taskTitle: worker.title },
         children: attemptsOf(worker).map((run, index) => ({ item: { ...run, kind: "attempt", id: JSON.stringify(["query-attempt", item.id, run.id]), sourceId: run.id, round: index + 1, runItem: run } }))

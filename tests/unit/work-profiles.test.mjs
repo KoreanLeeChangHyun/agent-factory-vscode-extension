@@ -554,56 +554,17 @@ test("allocation evidence guidance requires an explicit installed runtime capabi
   assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true), /--allocation-file/);
 });
 
-test("Main requires a real allocation domain only when the runtime accepts it", async () => {
-  const { ChatSessionController, orchestratorModeGuidance } = await importTypeScript("src/modules/chat/session-controller.ts");
-  assert.match(orchestratorModeGuidance(true, true, true, true, true, true), /Every worker must belong to a real domain before dispatch/);
-  assert.match(orchestratorModeGuidance(true, true, true, true, true, true), /only when the worker already has a valid domain membership/);
-  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, true, true), /Omit it when the area is unclear/);
-  assert.match(orchestratorModeGuidance(true, true, true, true, true, true), /not a profile, role or model/);
-  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, true, false), /allocation domain/);
-  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, false, true), /allocation domain/, "No domain without allocation support");
-  const events = { onBound() {}, onRunningChanged() {}, onAssistantText() {}, onProgress() {}, onActivity() {}, onUsage() {}, onError() {} };
-  for (const [taskAllocation, taskDomain, expected] of [[true, true, true], [true, false, false], [true, undefined, false], [false, true, false]]) {
-    const sent = [];
-    const runtime = { async capabilities() { return { submit: { taskAllocation, taskDomain }, send: {} }; },
-      async activeRun() {}, async send(agentId, text) { sent.push(text); return { agentId, runId: "run-one" }; },
-      async updates() { return { cursor: 0, updates: [] }; }, async status() { return { status: "completed" }; },
-      async result() { return { status: "completed", text: "done" }; } };
-    const controller = new ChatSessionController(runtime, events, "main-existing", { pollIntervalMs: 0 });
-    await controller.send("Implement assigned change", [], { taskMode: "orchestrate" });
-    assert.equal(sent[0].includes("Every worker must belong to a real domain before dispatch"), expected);
-  }
-});
-
-test("Main reads and reuses the shared domain list only when the runtime provides it", async () => {
-  const { ChatSessionController, orchestratorModeGuidance } = await importTypeScript("src/modules/chat/session-controller.ts");
-  const full = orchestratorModeGuidance(true, true, true, true, true, true, true);
-  assert.match(full, /domains\.py list/);
-  assert.match(full, /never rename or move them/);
-  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, true, true, false), /domains\.py/);
-  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, true, false, true), /domains\.py/, "No list guidance without the domain field");
-  const events = { onBound() {}, onRunningChanged() {}, onAssistantText() {}, onProgress() {}, onActivity() {}, onUsage() {}, onError() {} };
-  for (const [projectDomains, expected] of [[true, true], [false, false], [undefined, false]]) {
-    const sent = [];
-    const runtime = { async capabilities() { return { submit: { taskAllocation: true, taskDomain: true, projectDomains }, send: {} }; },
-      async activeRun() {}, async send(agentId, text) { sent.push(text); return { agentId, runId: "run-one" }; },
-      async updates() { return { cursor: 0, updates: [] }; }, async status() { return { status: "completed" }; },
-      async result() { return { status: "completed", text: "done" }; } };
-    const controller = new ChatSessionController(runtime, events, "main-existing", { pollIntervalMs: 0 });
-    await controller.send("Implement assigned change", [], { taskMode: "orchestrate" });
-    assert.equal(sent[0].includes("domains.py list"), expected);
-  }
-});
-
 test("automatic model allocation is explained only with allocation and a runtime that records recommendations", async () => {
   const { orchestratorModeGuidance } = await importTypeScript("src/modules/chat/session-controller.ts");
   const added = / Set allocation taskType \(research, small-change, design-diagnosis or documentation\), save the preparation modelCatalog as a JSON file in this run and pass --model-catalog-file FILE; the runtime records a detected-model recommendation\. A Human-specified model always wins\./;
-  const guided = orchestratorModeGuidance(true, true, true, true, true, true, true, true);
+  const guided = orchestratorModeGuidance(true, true, true, true, true, true);
   assert.match(guided, added);
   // The other guidance is unchanged around the one added sentence.
-  assert.equal(guided.replace(added, ""), orchestratorModeGuidance(true, true, true, true, true, true, true));
-  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, false, false, false, true), /--model-catalog-file/, "No allocation, no taskType");
-  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, true, true, true, false), /--model-catalog-file/);
+  assert.equal(guided.replace(added, ""), orchestratorModeGuidance(true, true, true, true, true));
+  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, false, true), /--model-catalog-file/, "No allocation, no taskType");
+  assert.doesNotMatch(orchestratorModeGuidance(true, true, true, true, true, false), /--model-catalog-file/);
+  // Work-area domains were removed (Human decision 2026-11-05): no runtime variant asks for a domain.
+  assert.doesNotMatch(guided, /domain/i);
 });
 
 test("a single-fact web lookup stays with Main in both runtime variants; broader research is delegated", async () => {

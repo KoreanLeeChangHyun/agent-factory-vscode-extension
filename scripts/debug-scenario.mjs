@@ -14,7 +14,7 @@
 // screenshot of the chat after each scenario beside it.
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -99,7 +99,7 @@ function changedPaths(before, after) {
 
 class Scenario {
   constructor(run, name, project, primary) {
-    Object.assign(this, { run, name, project, primary, checks: [], tests: [], outcomes: [], files: new Set(), notes: [], interrupted: false });
+    Object.assign(this, { run, name, project, primary, checks: [], tests: [], outcomes: [], files: new Set(), notes: [], interrupted: false, startedAt: Date.now() });
     this.tag = `시나리오 ${name}·${run.slice(-6)}`;
   }
   check(name, ok, detail = "") {
@@ -237,14 +237,10 @@ class Scenario {
   expectAbsent(path) {
     this.check(`${basename(path)} 없음`, !existsSync(join(this.project.root, path)));
   }
-  /** The domain the project's shared list places a worker in, by name. */
-  memberDomain(agentId) {
-    let document; try { document = readJson(join(dirname(this.project.agents), "domains.json")); } catch { return undefined; }
-    const id = document.assignments?.[agentId]?.domainId;
-    return (document.domains ?? []).find(domain => domain.id === id)?.name;
+  /** Whether the removed domain list changed since this scenario started (it must stay as it was). */
+  domainsTouched() {
+    try { return statSync(join(dirname(this.project.agents), "domains.json")).mtimeMs > this.startedAt; } catch { return false; }
   }
-  /** The domain Main recorded in the run's allocation when it was accepted. */
-  allocationDomain(agentId, runId) { return this.runState(agentId, runId)?.taskBinding?.allocation?.domain; }
   /** The provider a chat session runs on, from its session record. */
   sessionProvider(agentId) { try { return readJson(join(this.project.agents, agentId, "session.json")).provider; } catch { return undefined; } }
   /**
@@ -252,7 +248,14 @@ class Scenario {
    * touch), so the recorded edits decide, not the request text.
    */
   runEditing(runs, path) {
-    return runs.find(run => this.runActions(run.agentId, run.runId).some(action => action.startsWith("edit ") && action.includes(path)));
+    return runs.find(run => this.runActions(run.agentId, run.runId).some(action => action.startsWith("edit ") && action.includes(path)))
+      // Claude runs keep no Codex item events; their brief's own part (`### Do`) names the file each performer owns.
+      ?? runs.find(run => this.ownPart(run.agentId, run.runId).includes(path));
+  }
+  /** The `### Do` part of a run's brief: the performer's own step of the Human's message. */
+  ownPart(agentId, runId) {
+    let request = ""; try { request = readFileSync(join(this.runDir(agentId, runId), "request.md"), "utf8"); } catch { return ""; }
+    return request.split(/^### Do\s*$/m)[1]?.split(/^### Do not\s*$/m)[0] ?? "";
   }
   /**
    * The work tree as drawn: the row whose title starts with this scenario's tag and its session header, read from the
@@ -408,34 +411,77 @@ const SCENARIOS = {
       s.check("지휘자 보고에 합의 필드가 들어감", defined.length > 0 && defined.every(field => report?.answer?.includes(field)), defined.join(", "));
     }
   },
-  "multi-domain": {
-    summary: "서로 다른 두 도메인(문서 관리·테스트 도구)의 작업을 동시에 맡기고, 한 도메인에 이어 맡기면 그 도메인의 수행자가 받는다",
+  "multi-performer": {
+    summary: "한 메시지의 독립된 두 작업을 두 수행자에게 동시에 맡기고, 한 작업에 이어 맡기면 그 작업의 수행자가 받는다 (도메인 없음, 2026-11-05)",
     async run(s) {
-      const tasks = [{ slug: "domain-docs", domain: "문서 관리" }, { slug: "domain-tests", domain: "테스트 도구" }].map(task => ({ ...task, path: s.file(task.slug) }));
+      const tasks = [{ slug: "parallel-docs", name: "문서" }, { slug: "parallel-tests", name: "테스트" }].map(task => ({ ...task, path: s.file(task.slug) }));
       const [docs, tests] = tasks;
-      const result = await s.send(`${s.tag}: 서로 다른 도메인의 두 작업을 작업자 두 명에게 동시에 나눠 맡겨 주세요. (A) ${docs.domain} 도메인 작업: sandbox의 ${docs.path} 파일을 새로 만들고 \`${s.line(docs.slug)}\` 한 줄만 작성 (B) ${tests.domain} 도메인 작업: sandbox의 ${tests.path} 파일을 새로 만들고 \`${s.line(tests.slug)}\` 한 줄만 작성. 각 작업의 도메인은 위에 적은 이름 그대로 기록해 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
+      const result = await s.send(`${s.tag}: 독립된 두 작업을 작업자 두 명에게 동시에 나눠 맡겨 주세요. (A) ${docs.name} 작업: sandbox의 ${docs.path} 파일을 새로 만들고 \`${s.line(docs.slug)}\` 한 줄만 작성 (B) ${tests.name} 작업: sandbox의 ${tests.path} 파일을 새로 만들고 \`${s.line(tests.slug)}\` 한 줄만 작성. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
       const runs = s.delegated(result, { status: "completed", min: 2 });
       for (const task of tasks) {
         const run = s.runEditing(runs, task.path);
         task.run = run;
-        s.check(`${task.domain} 작업의 수행 기록 도메인`, run && s.allocationDomain(run.agentId, run.runId) === task.domain, run ? `${run.agentId}: ${s.allocationDomain(run.agentId, run.runId) ?? "-"}` : "실행 없음");
-        s.check(`${task.domain} 작업의 수행자가 그 도메인에 속함`, run && s.memberDomain(run.agentId) === task.domain, run ? `${run.agentId}: ${s.memberDomain(run.agentId) ?? "-"}` : "실행 없음");
+        s.check(`${task.name} 작업이 실행됨`, Boolean(run), run ? run.agentId : "실행 없음");
+        s.check(`${task.name} 작업의 수행 기록에 도메인이 없음`, run && s.runState(run.agentId, run.runId)?.taskBinding?.allocation?.domain === undefined);
         s.expectFile(task.path, [s.line(task.slug)]);
       }
-      s.check("두 도메인의 작업이 서로 다른 수행자에게 배정됨", docs.run && tests.run && docs.run.agentId !== tests.run.agentId, `${docs.run?.agentId} / ${tests.run?.agentId}`);
+      s.check("두 작업이 서로 다른 수행자에게 배정됨", docs.run && tests.run && docs.run.agentId !== tests.run.agentId, `${docs.run?.agentId} / ${tests.run?.agentId}`);
       const spans = tasks.map(task => task.run && s.runState(task.run.agentId, task.run.runId)).filter(Boolean).map(state => [Date.parse(state.startedAt ?? ""), Date.parse(state.finishedAt ?? "")]);
-      s.check("두 도메인의 작업이 동시에 실행됨", spans.length === 2 && spans.every(span => span.every(Number.isFinite)) && Math.max(spans[0][0], spans[1][0]) < Math.min(spans[0][1], spans[1][1]));
+      s.check("두 작업이 동시에 실행됨", spans.length === 2 && spans.every(span => span.every(Number.isFinite)) && Math.max(spans[0][0], spans[1][0]) < Math.min(spans[0][1], spans[1][1]));
       s.reported(result);
-      // A follow-up in one domain goes to a performer of that domain, without naming the performer.
-      const more = await s.send(`${s.tag} 추가: ${docs.domain} 도메인 작업으로 맡겨 주세요. ${basename(docs.path)} 파일 끝에 \`${s.line("domain-docs-append")}\` 한 줄을 추가합니다. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
+      // A follow-up to one task goes to that task's performer, without naming the performer.
+      const more = await s.send(`${s.tag} 추가: 방금 ${docs.name} 작업에 이어서 ${basename(docs.path)} 파일 끝에 \`${s.line("parallel-docs-append")}\` 한 줄을 추가해 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
       const [again] = s.delegated(more, { status: "completed" });
-      s.check(`이어 맡긴 작업이 ${docs.domain} 도메인 수행자에게 감`, again && s.memberDomain(again.agentId) === docs.domain && s.allocationDomain(again.agentId, again.runId) === docs.domain,
-        again ? `${again.agentId}: ${s.memberDomain(again.agentId) ?? "-"} / ${s.allocationDomain(again.agentId, again.runId) ?? "-"}` : "실행 없음");
-      if (again && docs.run) s.note(again.agentId === docs.run.agentId ? "같은 수행자가 이어 받음" : `같은 도메인의 다른 수행자 ${again.agentId}가 받음`);
+      s.check(`이어 맡긴 작업이 ${docs.name} 작업의 수행자에게 감`, again && docs.run && again.agentId === docs.run.agentId, again ? again.agentId : "실행 없음");
       s.reported(more);
-      s.expectFile(docs.path, [s.line(docs.slug), s.line("domain-docs-append")]);
+      s.expectFile(docs.path, [s.line(docs.slug), s.line("parallel-docs-append")]);
       s.expectFile(tests.path, [s.line(tests.slug)]);
-      await s.captureView("performers", "multi-domain-performers");
+      s.check("도메인 목록이 새로 쓰이지 않음", !s.domainsTouched(), "domains.json");
+      await s.captureView("performers", "multi-performer-performers");
+    }
+  },
+  "cause-question": {
+    summary: "원인을 묻는 질문에 '모른다'로 끝내지 않고, 읽기 전용으로 조사한 뒤 원인과 근거로 답하며 아무것도 바꾸지 않는다 (2026-11-01)",
+    async run(s) {
+      const base = s.file("cause-base"), limit = s.file("cause-limit");
+      const baseText = "BASE = 21\n", limitText = `# ${basename(base)}의 BASE 값을 가져와 씁니다.\nlimit = BASE * 2\n`;
+      writeFileSync(join(s.project.root, base), baseText);
+      writeFileSync(join(s.project.root, limit), limitText);
+      const result = await s.send(`${s.tag}: sandbox의 ${limit} 에서 limit 값이 왜 42가 되는지 원인을 찾아서 알려 주세요. 파일은 수정하지 마세요.`);
+      const answers = [...(result?.messages ?? []).flatMap(message => (message.runs ?? []).map(run => run.answer ?? "")),
+        ...(result?.followUps ?? []).flatMap(followUp => followUp.runs.map(run => run.answer ?? ""))].filter(Boolean);
+      const answer = answers.join("\n");
+      s.check("답변이 원인(BASE = 21)을 근거와 함께 말함", /21/.test(answer) && /BASE/.test(answer), answer.replace(/\s+/g, " ").slice(0, 200));
+      s.check("원인을 '모른다'로 끝내지 않음", !/(원인|이유)[^.\n]{0,20}(모릅니다|알 수 없습니다|확인하지 못했습니다)/.test(answers.at(-1) ?? ""), (answers.at(-1) ?? "").replace(/\s+/g, " ").slice(0, 160));
+      for (const run of result?.delegation?.runs ?? []) s.note(`조사 위임: ${run.agentId} ${run.profile ?? "-"} ${run.status}`);
+      s.check("파일을 바꾸지 않음", readFileSync(join(s.project.root, base), "utf8") === baseText && readFileSync(join(s.project.root, limit), "utf8") === limitText);
+    }
+  },
+  "research-then-implement": {
+    summary: "'조사한 다음 구현'을 한 번에 맡기면, 조사 결과가 오자마자 사용자님 지시 없이 다른 수행자에게 구현을 이어 맡긴다 (2026-11-01)",
+    async run(s) {
+      const source = s.file("plan-source"), target = s.file("plan-target"), phrase = s.line("plan-phrase"), since = Date.now();
+      writeFileSync(join(s.project.root, source), `필요한 문구: ${phrase}\n`);
+      const result = await s.send(`${s.tag}: 먼저 탐색자에게 sandbox의 ${source} 파일에 적힌 '필요한 문구'가 무엇인지 조사하게 하고, 그 결과로 작업자에게 sandbox의 ${target} 파일을 새로 만들어 그 문구 한 줄만 적게 해 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
+      // The follow-up turn that receives the research result starts the implementation itself; wait for it if the
+      // first test result settled before that step finished.
+      const built = await s.waitFor(() => s.workRunsNaming(target, since).find(run => run.state.workProfile !== "explore" && TERMINAL.has(run.state.status)), "the implementation step", 1500).catch(error => { s.note(String(error.message)); return undefined; });
+      const runs = s.workRunsNaming(target, since);
+      const research = runs.find(run => run.state.workProfile === "explore");
+      s.check("조사를 탐색자가 맡음", Boolean(research), runs.map(run => `${run.agentId} ${run.state.workProfile} ${run.state.status}`).join(", ") || "실행 없음");
+      s.check("구현을 탐색자가 아닌 수행자가 맡음", Boolean(built), built ? `${built.agentId} ${built.state.workProfile} ${built.state.status}` : "구현 실행 없음");
+      // The research result reaches the conductor either as the explorer's report or, earlier, as its team message.
+      const lead = research && s.runState(research.agentId, research.runId)?.parentAgentId;
+      const told = lead ? s.roomEntries(lead).filter(entry => entry.from?.agentId === research.agentId && entry.to === lead && String(entry.text).includes(phrase))
+        .map(entry => Date.parse(entry.createdAt)).filter(Number.isFinite) : [];
+      const known = Math.min(Date.parse(s.runState(research.agentId, research.runId)?.finishedAt ?? "") || Infinity, ...told);
+      s.check("구현은 조사 결과를 받은 뒤 시작함", research && built && Date.parse(built.state.acceptedAt) >= known,
+        research && built ? `${Number.isFinite(known) ? new Date(known).toISOString() : "결과 없음"} → ${built.state.acceptedAt}` : "");
+      const humanTurns = (result?.messages ?? []).length;
+      s.check("사용자님 추가 지시 없이 이어 감", humanTurns === 1, `${humanTurns} message(s)`);
+      await s.waitFor(() => existsSync(join(s.project.root, target)), "the target file", 120).catch(() => undefined);
+      s.expectFile(target, [phrase]);
+      s.reported(result);
     }
   },
   "provider-switch": {

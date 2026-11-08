@@ -13,7 +13,7 @@ import { modelSelectionCatalog } from "../../agent-factory/providers/model-catal
 import { readProviderAccountUsage } from "../../agent-factory/providers/provider-account-usage";
 import type { ModelAliases } from "../../agent-factory/providers/model-aliases";
 import { parseClientMessage } from "../../../protocol/validator";
-import type { ClientMessage, ConductorLabelEdit, ProjectDomainEdit, ProjectDomains, ProjectTaskEntry, TeamHistory, TeamMemberProfile, TeamRoomEntry, TeamRoomSummary, TeamRoster, TeamStatusRow } from "../../../protocol/messages";
+import type { ClientMessage, ProjectTaskEntry, TeamHistory, TeamMemberProfile, TeamRoomEntry, TeamRoomSummary, TeamRoster, TeamStatusRow } from "../../../protocol/messages";
 import type { RequestView, ToolCatalogEntry } from "../../../protocol/messages";
 import { localize, localizeIn } from "../../../common/localization";
 import { describeError, diagnostics } from "../../../common/diagnostics";
@@ -91,14 +91,13 @@ const centerKey = (root: string, view: ControlCenterView) => normalizedRoot(root
 const debugTargetId = (root: string, view: ControlCenterView) => `control-center:${view}:${root}`;
 type Selection = { readonly workflowId: string; readonly taskId: string };
 type TaskAction = Extract<ClientMessage, { type: "project.task.open" }>;
-type WorkerAction = Extract<ClientMessage, { type: "worker.command" | "worker.stop" | "worker.remove" | "worker.handoff" }>;
+type WorkerAction = Extract<ClientMessage, { type: "worker.command" | "worker.stop" | "worker.handoff" }>;
 /** Host operations behind the worker actions; each re-checks the exact project, worker, loop and run. */
 export interface WorkerControl {
   command(root: string, action: Extract<WorkerAction, { type: "worker.command" }>): Promise<unknown>;
   /** Navigation only: reveal or open the performer's chat for viewing. */
   openChat?(root: string, agentId: string, runId: string): Promise<void>;
   stop(root: string, action: Extract<WorkerAction, { type: "worker.stop" }>): Promise<unknown>;
-  remove(root: string, action: Extract<WorkerAction, { type: "worker.remove" }>): Promise<unknown>;
   handoff?(root: string, action: Extract<WorkerAction, { type: "worker.handoff" }>, reference: string): Promise<unknown>;
   /** Read-only supervision verdicts of the project's unfinished loops. */
   supervise?(root: string): Promise<unknown>;
@@ -107,7 +106,6 @@ export interface WorkerControl {
 }
 /** Where the control center keeps each project's worker display order (VS Code storage, never the project's records). */
 export const HIDDEN_WORKERS_KEY = "agentFactory.controlCenter.hiddenWorkers";
-export const DOMAIN_ORDER_KEY = "agentFactory.controlCenter.domainOrder";
 export const WORKER_ORDER_KEY = "agentFactory.controlCenter.workerOrder";
 export const TAB_ORDER_KEY = "agentFactory.controlCenter.tabOrder";
 export const FLOW_COLLAPSED_KEY = "agentFactory.controlCenter.flowCollapsed";
@@ -207,9 +205,6 @@ export class ControlCenterWindows implements vscode.Disposable {
   private flowWrite: Promise<void> = Promise.resolve();
   private readonly documentSyncs = new Map<string, Promise<{ data?: Record<string, unknown>; error?: string }>>();
   private labelWrite: Promise<void> = Promise.resolve();
-  /** Conductor session labels from the runtime domain record, by project: agent ID → domain name. */
-  private readonly conductorLabels = new Map<string, ReadonlyMap<string, string>>();
-  private readonly labelsMigrated = new Set<string>();
   private readonly flowSettling = new Set<string>();
   private requestBridge?: RequestBridge;
   private workChat?: (root: string, panel: vscode.WebviewPanel, request: import("../../../protocol/work-chat").WorkChatRequest) => Promise<void>;
@@ -243,67 +238,13 @@ export class ControlCenterWindows implements vscode.Disposable {
     return Boolean(this.flowStore(root).pending(chatId, messageId));
   }
 
-  /** A session's label: the domain it carries in the runtime record (set by the Human or Main), else an older host-only label. */
+  /** A session's label: the name the Human gave that session in this window. */
   public sessionLabel(root: string, chatId: string, agentId: string): string | undefined {
-    return this.conductorLabels.get(root)?.get(agentId) ?? this.flowStore(root).sessionLabel(chatId, agentId);
+    return this.flowStore(root).sessionLabel(chatId, agentId);
   }
 
-  /** Read the runtime's conductor labels again, so routing and the work list see a label Main has just set. */
-  public async refreshConductorLabels(root: string): Promise<void> {
-    const read = await this.readDomains(root).catch(() => undefined);
-    if (!read) return;
-    if (this.noteConductorLabels(root, await this.migrateSessionLabels(root, read))) {
-      const center = this.centers.get(centerKey(root, "flow"));
-      if (center?.ready && !center.closed) await this.deliverFlows(root, center);
-    }
-  }
-
-  /** Keep each labeled session's domain name; true when a label changed. A merged domain's label follows the merge. */
-  private noteConductorLabels(root: string, domains: ProjectDomains | undefined): boolean {
-    if (!domains) return false;
-    const named = new Map<string, string>();
-    for (const [agentId, label] of Object.entries(domains.conductors ?? {})) {
-      let domainId: string | undefined = label.domainId;
-      for (let step = 0; domainId && step < 16; step++) {
-        const domain = domains.domains.find(item => item.id === domainId);
-        if (domain) { named.set(agentId, domain.name); break; }
-        domainId = domains.mergedDomains?.[domainId]?.mergedInto;
-      }
-    }
-    const before = this.conductorLabels.get(root);
-    this.conductorLabels.set(root, named);
-    return !before || before.size !== named.size || [...named].some(([agentId, name]) => before.get(agentId) !== name);
-  }
-
-  /**
-   * Labels the Human gave before labels lived in the runtime record move there once, as the Human's, so Main cannot
-   * relabel those sessions; one Main wrote before this move gives way to the Human's. A session the runtime does not
-   * know keeps its host-only label.
-   */
-  private async migrateSessionLabels(root: string, domains: ProjectDomains): Promise<ProjectDomains> {
-    if (!this.editDomains) return domains;
-    for (const chat of this.flowStore(root).snapshot()) {
-      for (const [agentId, label] of Object.entries(chat.sessionLabels ?? {})) {
-        const key = JSON.stringify([root, agentId]);
-        if (domains.conductors?.[agentId]?.setBy.actor === "human" || this.labelsMigrated.has(key)) continue;
-        this.labelsMigrated.add(key);
-        await this.editDomains(root, { type: "conductor.label", agentId, name: label }).then(updated => { domains = updated; }, () => undefined);
-      }
-    }
-    return domains;
-  }
-
-  /** The recorded flows with each session's current label, as the work list and room names show them. */
-  private labeledFlows(root: string): readonly ConversationFlow[] {
-    const chats = this.flowStore(root).snapshot(), labels = this.conductorLabels.get(root);
-    if (!labels?.size) return chats;
-    return chats.map(chat => {
-      if (chat.sessionRole === "soloist") return chat;
-      const agents = new Set([...chat.routes.map(route => route.agentId), ...chat.outputs.flatMap(output => output.runs.map(run => run.agentId))]);
-      const found = [...labels].filter(([agentId]) => agents.has(agentId));
-      return found.length ? { ...chat, sessionLabels: { ...chat.sessionLabels, ...Object.fromEntries(found) } } : chat;
-    });
-  }
+  /** Session labels live in this window's flow store, so routing reads them directly; nothing to refresh. */
+  public async refreshConductorLabels(_root: string): Promise<void> { /* labels are host-only */ }
 
   private async editSessionLabel(root: string, center: Center, message: import("../../../protocol/work-chat").SessionLabelRequest): Promise<void> {
     const result = { ...message, type: "work.session.label.result" as const };
@@ -314,13 +255,6 @@ export class ControlCenterWindows implements vscode.Disposable {
       const writing = this.flowWrite.then(async () => {
         const store = this.flowStore(root), draft = new MessageFlowStore(store.snapshot());
         if (!draft.setSessionLabel(message.chatId, message.agentId, message.label)) throw new Error(localize("work.sessionLabel.unavailable"));
-        // The runtime record is the label Main and routing read; the plugin reuses or creates the named domain.
-        if (this.editDomains) {
-          const label = message.label.trim();
-          this.labelsMigrated.add(JSON.stringify([root, message.agentId]));
-          this.noteConductorLabels(root, await this.editDomains(root, label
-            ? { type: "conductor.label", agentId: message.agentId, name: label } : { type: "conductor.label", agentId: message.agentId, clear: true }));
-        }
         const sessionLabels = draft.snapshot().find(chat => chat.chatId === message.chatId)!.sessionLabels;
         const key = "agentFactory.controlCenter.messageFlows";
         const snapshots = Object.fromEntries([...this.flows].map(([project, flow]) => [project, flow.snapshot().map(chat =>
@@ -556,7 +490,7 @@ export class ControlCenterWindows implements vscode.Disposable {
   }
 
   private async deliverFlows(root: string, center: Center): Promise<void> {
-    await center.panel.webview.postMessage({ type: "control.flow.snapshot", chats: this.labeledFlows(root) });
+    await center.panel.webview.postMessage({ type: "control.flow.snapshot", chats: this.flowStore(root).snapshot() });
     // A newly opened screen always receives the tracked requests, even when they did not change.
     this.requestsPosted.delete(root);
     this.publishRequests(root);
@@ -598,8 +532,6 @@ export class ControlCenterWindows implements vscode.Disposable {
     private readonly templates: ChatTemplateRenderer,
     private readonly readTasks: (root: string) => Promise<readonly ProjectTaskEntry[]>,
     private readonly openTask: (root: string, action: TaskAction) => Promise<void>,
-    private readonly readDomains: (root: string) => Promise<ProjectDomains | undefined> = async () => undefined,
-    private readonly editDomains?: (root: string, edit: ProjectDomainEdit | ConductorLabelEdit) => Promise<ProjectDomains>,
     private readonly workers?: WorkerControl,
     private readonly orderStore?: OrderStore,
     private readonly team?: TeamRecords,
@@ -1118,12 +1050,10 @@ export class ControlCenterWindows implements vscode.Disposable {
       else if (message.type === "team.room.request") void this.teamRoom(root, center, message.room);
       else if (message.type === "team.run.open") void this.openTeamRun(root, message.agentId, message.runId, message.document, message.raw).catch(error => this.notice(center, error));
       else if (message.type === "project.task.open") void this.openTask(root, message).catch(error => this.notice(center, error));
-      else if (message.type === "domain.create" || message.type === "domain.rename" || message.type === "domain.assign") void this.editDomain(root, center, message);
-      else if (message.type === "worker.command" || message.type === "worker.stop" || message.type === "worker.remove" || message.type === "worker.handoff") void this.workerAction(root, center, message);
+      else if (message.type === "worker.command" || message.type === "worker.stop" || message.type === "worker.handoff") void this.workerAction(root, center, message);
       else if (message.type === "supervision.request") void this.supervise(root, center);
       else if (message.type === "handoff.models.request") void this.handoffModels(root, center);
       else if (message.type === "worker.visibility") void this.saveWorkerVisibility(root, center, message.agentId, message.hidden);
-      else if (message.type === "domain.order") void this.saveDisplayOrder(root, center, message.order, "domain");
       else if (message.type === "worker.order") void this.saveDisplayOrder(root, center, message.order, "worker");
       else if (message.type === "control.tabs.order") void this.saveDisplayOrder(root, center, message.order, "tab");
       else if (message.type === "control.flow.collapsed" && view === "flow") void this.saveFlowCollapsed(root, message.ids).catch(error => this.notice(center, error));
@@ -1219,24 +1149,6 @@ export class ControlCenterWindows implements vscode.Disposable {
     }
   }
 
-  /** One edit at a time per tab; the result (or the plugin's error code) returns to the editing field, then all tabs refresh. */
-  private async editDomain(root: string, center: Center, edit: ProjectDomainEdit): Promise<void> {
-    let result: Record<string, unknown>;
-    try {
-      if (!this.editDomains) throw Object.assign(new Error("Project domains are unavailable in this runtime"), { code: "domains_unavailable" });
-      const updated = await this.editDomains(root, edit);
-      this.noteConductorLabels(root, updated);
-      result = { type: "domain.result", edit: edit.type, ...(updated.changedDomainId ? { domainId: updated.changedDomainId } : {}) };
-    } catch (error) {
-      const code = error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string" ? (error as { code: string }).code : "";
-      const message = error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string" ? (error as { message: string }).message : String(error);
-      result = { type: "domain.result", edit: edit.type, error: message, code };
-    }
-    if (!center.closed) await Promise.resolve(center.panel.webview.postMessage(result)).catch(() => false);
-    const same = this.centers.get(centerKey(root, "performers"));
-    if (same && !same.closed) await this.refresh(root, same, true);
-  }
-
   private async workerAction(root: string, center: Center, action: WorkerAction): Promise<void> {
     const key = root + "\0" + action.agentId;
     const reply = (fields: Record<string, unknown>) => center.closed ? undefined
@@ -1246,17 +1158,16 @@ export class ControlCenterWindows implements vscode.Disposable {
     this.workerActions.add(key);
     try {
       if (!this.workers) throw Object.assign(new Error("Worker control is unavailable in this runtime"), { code: "worker_control_unavailable" });
-      // Stopping and removing change real records, so the Human confirms the exact worker and task first.
+      // Stopping and handing off change real records, so the Human confirms the exact worker and task first.
       if (action.type !== "worker.command") {
         const prompt = action.type === "worker.stop" ? localize("maestro.confirmStop", action.agentId, action.taskId)
-          : action.type === "worker.handoff" ? localize("maestro.confirmHandoff", action.agentId, action.loopId, action.toModel) : localize("maestro.confirmRemove", action.agentId);
-        const accept = localize(action.type === "worker.stop" ? "maestro.forceStop" : action.type === "worker.handoff" ? "maestro.providerSwitch" : "maestro.removeWorker");
+          : localize("maestro.confirmHandoff", action.agentId, action.loopId, action.toModel);
+        const accept = localize(action.type === "worker.stop" ? "maestro.forceStop" : "maestro.providerSwitch");
         if (await vscode.window.showWarningMessage(prompt, { modal: true }, accept) !== accept) { await reply({ cancelled: true }); return; }
       }
       let result: unknown;
       if (action.type === "worker.command") result = await this.workers.command(root, action);
       else if (action.type === "worker.stop") result = await this.workers.stop(root, action);
-      else if (action.type === "worker.remove") result = await this.workers.remove(root, action);
       else {
         if (!this.workers.handoff) throw Object.assign(new Error("Provider handoff is unavailable in this runtime"), { code: "worker_control_unavailable" });
         // The Human's click in this tab is the authorization; the reference names the exact screen action.
@@ -1314,7 +1225,6 @@ export class ControlCenterWindows implements vscode.Disposable {
     this.orderWrite = write.catch(error => log.warn("tabs.position.save.failed", { root, view, error }));
   }
 
-  private domainOrder(root: string): string[] { return this.displayOrder(root, DOMAIN_ORDER_KEY); }
   private displayOrder(root: string, key: string): string[] {
     const saved = this.orderStore?.get<Record<string, unknown>>(key)?.[root];
     return Array.isArray(saved) ? saved.filter((id, index): id is string => typeof id === "string" && saved.indexOf(id) === index) : [];
@@ -1366,13 +1276,13 @@ export class ControlCenterWindows implements vscode.Disposable {
   }
 
   /** Stores the order the tab sent (already validated) and returns what is now saved, or the kept order with the error. */
-  private saveDisplayOrder(root: string, center: Center, order: readonly string[], kind: "worker" | "domain" | "tab"): Promise<void> {
-    const key = kind === "tab" ? TAB_ORDER_KEY : kind === "worker" ? WORKER_ORDER_KEY : DOMAIN_ORDER_KEY;
-    const type = kind === "tab" ? "control.tabs.order.result" : kind === "worker" ? "worker.order.result" : "domain.order.result";
+  private saveDisplayOrder(root: string, center: Center, order: readonly string[], kind: "worker" | "tab"): Promise<void> {
+    const key = kind === "tab" ? TAB_ORDER_KEY : WORKER_ORDER_KEY;
+    const type = kind === "tab" ? "control.tabs.order.result" : "worker.order.result";
     const write = this.orderWrite.then(async () => {
       let reply: Record<string, unknown>;
       try {
-        if (!this.orderStore) throw new Error(`${kind === "tab" ? "Tab" : kind === "worker" ? "Worker" : "Domain"} order storage is unavailable in this runtime`);
+        if (!this.orderStore) throw new Error(`${kind === "tab" ? "Tab" : "Worker"} order storage is unavailable in this runtime`);
         const all = this.orderStore.get<Record<string, unknown>>(key);
         await this.orderStore.update(key, { ...(all && typeof all === "object" && !Array.isArray(all) ? all : {}), [root]: [...order] });
         reply = { type, order: this.displayOrder(root, key) };
@@ -1412,37 +1322,21 @@ export class ControlCenterWindows implements vscode.Disposable {
       // The chat screen reads only the team rooms; an open room re-reads itself when its entry count changes.
       if (center.view === "chat") { await this.publishRooms(root, center); center.forcePost = false; return; }
       // Independent reads run together; each still fails or succeeds on its own.
-      const firstView = center.lastPosted === undefined;
-      let tasksDone = false, teamDone = false, complete = false;
-      const tasksRead = this.readTasks(root).finally(() => { tasksDone = true; });
-      // Domains are optional display data: a failed read keeps the task list and reports the domain error separately.
-      const domainsRead = this.readDomains(root).then(async read => {
-        const value = read && await this.migrateSessionLabels(root, read);
-        if (this.noteConductorLabels(root, value) && center.view === "flow") void this.deliverFlows(root, center);
-        return { domains: value };
-      }, (error: unknown) => ({ domainsError: String(error) }));
+      const tasksRead = this.readTasks(root);
       const aliasesRead = this.readModelAliases?.().catch(() => undefined);
       // Without a reusable roster (first read or a manual refresh) the roster is read alongside the tasks.
       const rosterRead = this.team && (!center.team || center.forcePost)
-        ? this.team.roster(root).catch((error: unknown): TeamRoster => ({ status: "error", error: String(error) })).finally(() => { teamDone = true; })
+        ? this.team.roster(root).catch((error: unknown): TeamRoster => ({ status: "error", error: String(error) }))
         : undefined;
-      if (!rosterRead) teamDone = true;
-      // The first view shows the domain names as soon as they are known; tasks and performer records fill in after.
-      if (firstView) void domainsRead.then(domains => {
-        const pending = [...(tasksDone ? [] : ["tasks"]), ...(teamDone ? [] : ["team"])];
-        if (complete || center.closed || !("domains" in domains) || !pending.length) return;
-        return Promise.resolve(center.panel.webview.postMessage({ type: "project.tasks.preview", domains: domains.domains, pending })).then(() => undefined, () => undefined);
-      });
-      const [entries, domains, modelAliases] = await Promise.all([tasksRead, domainsRead, aliasesRead]);
+      const [entries, modelAliases] = await Promise.all([tasksRead, aliasesRead]);
       void this.publishRooms(root, center);
       // Request tracking reads the same task records; it publishes only when a tracked state changed.
       this.requestEntries.set(root, { entries, readAt: Date.now() }); this.scheduleRequests(root);
-      const basis = JSON.stringify([entries, domains]);
+      const basis = JSON.stringify([entries]);
       const team = rosterRead
         ? await rosterRead.then(roster => { center.team = { roster, readAt: Date.now(), basis }; return roster; })
         : await this.readTeam(root, center, basis);
-      complete = true;
-      const payload = { type: "project.tasks", entries, ...domains, ...(team ? { team } : {}), ...(modelAliases ? { modelAliases } : {}), ...(this.orderStore ? { workerOrder: this.workerOrder(root), domainOrder: this.domainOrder(root), hiddenWorkers: this.hiddenWorkers(root) } : {}) };
+      const payload = { type: "project.tasks", entries, ...(team ? { team } : {}), ...(modelAliases ? { modelAliases } : {}), ...(this.orderStore ? { workerOrder: this.workerOrder(root), hiddenWorkers: this.hiddenWorkers(root) } : {}) };
       const serialized = JSON.stringify(payload);
       const force = center.forcePost; center.forcePost = false;
       if (center.closed) return;
@@ -1499,11 +1393,11 @@ export class ControlCenterWindows implements vscode.Disposable {
   }
 
   /** A session room is named after its lead's chat: the label the user gave that session, else the chat's title.
-   * Domain rooms carry their domain's name and the project room its own name. */
+   * The project room keeps its own name. */
   private labelRooms(root: string, rooms: readonly TeamRoomSummary[]): readonly TeamRoomSummary[] {
-    const chats = this.labeledFlows(root);
+    const chats = this.flowStore(root).snapshot();
     return rooms.map(room => {
-      if (room.kind === "project" || room.kind === "domain") return room;
+      if (room.kind === "project") return room;
       const chat = chats.find(item => item.routes.some(route => route.agentId === room.room)
         || item.outputs.some(output => output.runs.some(run => run.agentId === room.room)));
       const label = chat ? chat.sessionLabels?.[room.room] ?? chat.title : undefined;

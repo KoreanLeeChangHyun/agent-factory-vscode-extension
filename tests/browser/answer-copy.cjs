@@ -19,45 +19,32 @@ async function checkAnswerCopy(page) {
   await emit({ type: 'chat.output', output: { id: 'copy-output', producer: 'copy-check', revision: 1, runs: [run('copy-first', first), run('copy-second', second)] } });
   const firstButton = page.locator('[data-run-id="copy-first"] .answer-copy');
   const secondButton = page.locator('[data-run-id="copy-second"] .answer-copy');
-  const owner = button => button.evaluateHandle(element => element.closest('.answer-copy-host') || element.parentElement);
-  const scrollTo = async (button, fraction) => {
-    const handle = await owner(button);
-    await handle.evaluate(element => element.closest('article').scrollIntoView({ block: 'start' }));
-    await settle();
-    await handle.evaluate((element, fraction) => {
-      const timeline = document.querySelector('#timeline');
-      const box = element.getBoundingClientRect();
-      timeline.scrollTop += box.top - timeline.getBoundingClientRect().top + box.height * fraction;
-    }, fraction);
-    await settle();
-    await handle.dispose();
-  };
   const measure = button => button.evaluate(element => {
-    const host = element.closest('.answer-copy-host') || element.parentElement;
-    const timeline = document.querySelector('#timeline');
-    const box = element.getBoundingClientRect(), bounds = host.getBoundingClientRect(), viewport = timeline.getBoundingClientRect();
-    const paragraphs = [...host.querySelectorAll('p')].map(p => p.getBoundingClientRect());
-    return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, hostTop: bounds.top, hostBottom: bounds.bottom,
-      viewportTop: viewport.top, stickyTop: viewport.top + parseFloat(getComputedStyle(timeline).paddingTop), viewportBottom: viewport.bottom, textRight: Math.max(...paragraphs.map(p => p.right)),
-      hit: element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) };
+    const host = element.closest('.answer-copy-host');
+    const rail = element.closest('.answer-copy-rail');
+    const firstAnswerBlock = [...host.children].find(child => child !== rail);
+    const buttonBox = element.getBoundingClientRect(), railBox = rail.getBoundingClientRect();
+    const answerBox = firstAnswerBlock.getBoundingClientRect();
+    return { buttonTop: buttonBox.top, buttonBottom: buttonBox.bottom, railBottom: railBox.bottom,
+      answerTop: answerBox.top, buttonRight: buttonBox.right, hostRight: host.getBoundingClientRect().right,
+      hostWidth: host.clientWidth, hit: element.contains(document.elementFromPoint(buttonBox.left + buttonBox.width / 2, buttonBox.top + buttonBox.height / 2)),
+      viewport: { width: innerWidth, height: innerHeight, scrollY: scrollY } };
   });
   for (const [width, fontSize] of [[795, 13], [360, 13], [360, 20]]) {
     await page.setViewportSize({ width, height: 600 });
     await page.locator('#timeline').evaluate((element, size) => { element.style.fontSize = size + 'px'; }, fontSize);
-    await scrollTo(firstButton, 0.45);
-    let geometry = await measure(firstButton);
-    await page.screenshot({ path: path.join(directory, `answer-copy-middle-${width}-${fontSize}.png`) });
-    assert.ok(Math.abs(geometry.top - geometry.stickyTop) <= 1, `Copy stays visible while reading the middle of its answer: ${JSON.stringify(geometry)}`);
-    assert.ok(geometry.hostTop < geometry.viewportTop, 'The answer start is above the viewport');
-    assert.ok(geometry.textRight <= geometry.left, 'The copy button stays outside the body text');
-    assert.ok(geometry.hit, 'The visible copy button can receive a pointer click');
+    await page.locator('#timeline').evaluate(element => { element.scrollTop = 0; });
+    await settle();
+    const geometry = await measure(firstButton);
+    await page.screenshot({ path: path.join(directory, `answer-copy-above-${width}-${fontSize}.png`) });
+    assert.ok(geometry.railBottom <= geometry.answerTop, `Copy action is above the entire answer: ${JSON.stringify(geometry)}`);
+    assert.ok(Math.abs(geometry.buttonRight - geometry.hostRight) <= 1, 'Copy action aligns to the answer right edge');
+    assert.ok(geometry.hit, `The copy button receives pointer clicks: ${JSON.stringify(geometry)}`);
+    assert.ok(geometry.hostWidth > 0);
     await firstButton.click();
     assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: first });
-    await scrollTo(firstButton, 1);
-    geometry = await measure(firstButton);
-    assert.ok(geometry.bottom <= geometry.hostBottom + 1, 'The button stops at its own answer boundary');
-    assert.ok(geometry.bottom <= geometry.viewportTop + 1, 'The previous answer button leaves the viewport');
-    await scrollTo(secondButton, 0.4);
+    const secondGeometry = await measure(secondButton);
+    assert.ok(secondGeometry.railBottom <= secondGeometry.answerTop, 'Each answer has its own top action rail');
     await secondButton.focus();
     await page.keyboard.press('Enter');
     assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: second }, 'Each grouped answer copies only its own full source');
@@ -69,7 +56,7 @@ async function checkAnswerCopy(page) {
   await emit({ type: 'chat.delta', runId: 'copy-stream', stream: 'final', id: 'copy-stream', text: '\n\n마지막으로 추가된 문장입니다.' });
   await page.waitForFunction(() => [...document.querySelectorAll('.message-assistant')].some(element => element.textContent.includes('마지막으로 추가된 문장입니다.')));
   assert.equal(await streamed.locator('.answer-copy').count(), 1);
-  await scrollTo(streamed.locator('.answer-copy'), 0.4);
+  await page.locator('.message-assistant').filter({ hasText: 'STREAM-COPY:' }).scrollIntoViewIfNeeded();
   await streamed.locator('.answer-copy').click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: partial + '\n\n마지막으로 추가된 문장입니다.' });
 }

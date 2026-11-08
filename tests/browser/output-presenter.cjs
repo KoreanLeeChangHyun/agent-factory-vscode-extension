@@ -47,7 +47,7 @@ async function checkOutputPresenter(page) {
     runs: [run('c', 'Third', 'completed', 'Shared answer'), run('d', 'Fourth', 'completed', 'Shared answer')] } };
   await emit(duplicates);
   const same = page.locator('[data-id="output-c"]');
-  assert.match(await same.innerText(), /Same response as request 1/);
+  assert.equal(await same.locator('.output-response').count(), 2);
   await page.waitForFunction(() => window.saved.timeline.some(item => item.id === 'output-c'));
   assert.equal(await page.evaluate(() => window.saved.timeline.find(item => item.id === 'output-c').presentation.runs[1].text), 'Shared answer');
 
@@ -57,9 +57,10 @@ async function checkOutputPresenter(page) {
   await emit({ type: 'chat.output', output: { id: 'output-s1', producer: 'host-one', revision: 1, runs: synthesisRuns,
     synthesis: { status: 'ready', sourceKey, text: '**The storage wait explains the queue delay** [1]. Measurement still needs approval [2].' } } });
   const synthesized = page.locator('[data-id="output-s1"]');
-  assert.equal(await synthesized.locator('.output-synthesis strong').innerText(), 'The storage wait explains the queue delay');
+  assert.equal(await synthesized.locator('.output-synthesis').count(), 0);
+  assert.match(await synthesized.innerText(), /Storage blocks the queue/);
   assert.equal(await synthesized.locator('.output-synthesis .decision-actions').count(), 0);
-  assert.equal(await synthesized.locator('details [data-run-id="s1"]').count(), 1, 'Original evidence is retained');
+  assert.equal(await synthesized.locator('[data-run-id="s1"]').isVisible(), true, 'Original evidence is visible');
   assert.equal(await synthesized.locator('details [data-run-id="s2"]').count(), 0, 'Pending questions are never hidden');
   assert.equal(await synthesized.locator('[data-run-id="s2"]').isVisible(), true);
   await emit({ type: 'decision.pending', runId: 's2', canApprove: true, approval: { request: synthesisRuns[1].text, irreversible: [] } });
@@ -75,15 +76,64 @@ async function checkOutputPresenter(page) {
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   await page.locator('[data-id="output-c"]').waitFor();
-  assert.match(await page.locator('[data-id="output-c"]').innerText(), /Same response as request 1/);
+  assert.equal(await page.locator('[data-id="output-c"] .output-response').count(), 2);
   assert.match(await page.locator('[data-id="output-a"]').innerText(), /Conflicting results/);
-  assert.match(await page.locator('[data-id="output-s1"] .output-synthesis').innerText(), /storage wait explains/);
+  assert.equal(await page.locator('[data-id="output-s1"] .output-synthesis').count(), 0);
+  assert.match(await page.locator('[data-id="output-s1"]').innerText(), /Storage blocks the queue/);
   await checkOutputPlacement(page);
   await checkTurnSeparators(page);
   await checkDirectSessionOutput(page);
+  await checkHistoricalEmptySessions(page);
+  await checkRelatedConversationGrouping(page);
 }
 
 module.exports = { checkOutputPresenter };
+
+async function checkRelatedConversationGrouping(page) {
+  await page.goto(new URL('/?lang=ko', page.url()).href);
+  const emit = data => page.evaluate(data => {
+    window.dispatchEvent(new MessageEvent('message', { data }));
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, data);
+  await emit({ type: 'host.initialize', panelId: 'related-grouping', role: 'main', runtimeAvailable: true });
+  const started = (id, text) => ({ type: 'chat.started', id, text, attachments: [], submission: { taskMode: 'orchestrate', runId: 'run-' + id } });
+  const output = (id, messageId, runId, request, text) => ({ type: 'chat.output', output: { id, producer: 'host', revision: 1,
+    runs: [{ agentId: 'main', runId, request, messageIds: [messageId], status: 'completed', text, final: true, conflicts: [] }] } });
+  await emit(started('root-question', 'Original root question'));
+  await emit(output('output-root', 'root-question', 'run-root', 'Original root question', 'Original root answer verbatim.'));
+  // Place the related question beyond the normal 200-row page while keeping it in the same loaded history.
+  for (let index = 0; index < 205; index++) await emit(started('filler-' + index, 'Independent message ' + index));
+  await emit({ type: 'chat.route', route: { messageId: 'child-question', producer: 'host', revision: 1,
+    observedAt: '2026-11-01T13:40:00Z', status: 'completed', agentId: 'main', displayGroupOutputIds: ['output-root'] } });
+  await emit(started('child-question', 'Related follow-up question'));
+  await emit(output('output-child', 'child-question', 'run-child', 'Related follow-up question', 'Original follow-up answer verbatim.'));
+
+  const ids = await page.locator('#timeline article[data-id]').evaluateAll(elements => elements.map(element => element.dataset.id));
+  const groupedIds = ['root-question', 'output-root', 'child-question', 'output-child'];
+  assert.deepEqual(ids.filter(id => groupedIds.includes(id)), groupedIds, 'A related Q&A outside the current 200-event page is shown with its earlier topic root');
+  assert.equal(await page.locator('[data-id="root-question"]').getAttribute('data-thread-root'), 'output-root');
+  assert.equal(await page.locator('[data-id="output-root"]').getAttribute('data-thread-root'), 'output-root');
+  for (const id of ['child-question', 'output-child']) {
+    assert.equal(await page.locator('[data-id="' + id + '"]').getAttribute('data-thread-root'), 'output-root');
+    assert.equal(await page.locator('[data-id="' + id + '"]').evaluate(element => element.classList.contains('message-thread-reply')), true);
+  }
+  assert.equal(await page.locator('[data-id="filler-204"]').getAttribute('data-thread-root'), null, 'Unrelated messages stay outside the group');
+  assert.match(await page.locator('[data-id="output-root"]').innerText(), /Original root answer verbatim\./);
+  assert.match(await page.locator('[data-id="output-child"]').innerText(), /Original follow-up answer verbatim\./);
+  await page.waitForFunction(() => window.saved.messageRoutes?.['child-question']?.displayGroupOutputIds?.[0] === 'output-root'
+    && window.saved.timeline.some(item => item.id === 'output-child'));
+  const saved = await page.evaluate(() => ({ routes: window.saved.messageRoutes,
+    childAnswer: window.saved.timeline.find(item => item.id === 'output-child').presentation.runs[0].text }));
+  assert.deepEqual(saved.routes['child-question'].displayGroupOutputIds, ['output-root']);
+  assert.equal(saved.childAnswer, 'Original follow-up answer verbatim.', 'Layout grouping preserves the saved answer string');
+  for (const width of [721, 360]) {
+    await page.setViewportSize({ width, height: 600 });
+    for (const id of ['child-question', 'output-child']) {
+      assert.equal(await page.locator('[data-id="' + id + '"]').evaluate(element => element.scrollWidth > element.clientWidth + 1), false,
+        'Related thread item fits at ' + width);
+    }
+  }
+}
 
 async function checkMessageFlow(page) {
   const emit = message => page.evaluate(message => window.dispatchEvent(new MessageEvent('message', { data: message })), message);
@@ -195,7 +245,7 @@ async function checkOutputPlacement(page) {
   await emit({ type: 'host.initialize', panelId: 'placement', role: 'main', runtimeAvailable: true });
   await emit(output('output-r1', [run('r1', 'm1')]));
   await emit(started('m1'));
-  assert.deepEqual(await order(), ['m1', 'output-r1'], 'an output published before the acceptance still follows its message');
+  assert.deepEqual(await order(), ['m1'], 'an empty output stays in state without a placeholder row');
   await emit({ type: 'chat.assistant', runId: 'r1', phase: 'commentary', text: 'thinking about m1' });
   await emit(output('output-r1', [run('r1', 'm1', 'completed', 'answer one')]));
   const tail = await page.evaluate(() => [...document.querySelectorAll('#timeline article[data-id]')].slice(-3).map(element => [element.dataset.id, element.classList.contains('message-commentary')]));
@@ -254,6 +304,7 @@ async function checkOutputPlacement(page) {
   await page.setViewportSize({ width: 360, height: 556 });
   assert.equal(await mark.evaluate(element => element.scrollWidth <= element.closest('article').clientWidth), true, 'the mark fits a narrow chat');
   if (process.env.ASSIGNMENT_SCREENSHOT) await page.screenshot({ path: process.env.ASSIGNMENT_SCREENSHOT });
+  await page.waitForFunction(agentId => window.saved.messageRoutes?.m4?.agentId === agentId, primary + '-c1');
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   await page.locator('[data-id="m4"] .message-assignment').waitFor();
@@ -410,4 +461,38 @@ async function checkDirectSessionOutput(page) {
   await shot('conductor-running.png');
   await conductor({ ...conducted, status: 'failed', final: true, text: '' });
   assert.equal(await answer.locator('.output-session-status').isVisible(), true, 'a failed conductor answer keeps its status');
+}
+
+async function checkHistoricalEmptySessions(page) {
+  await page.goto(new URL('/center?lang=ko&view=flow', page.url()).href);
+  const emit = data => page.evaluate(data => {
+    window.dispatchEvent(new MessageEvent('message', { data }));
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, data);
+  await emit({ type: 'control.center.project', view: 'flow' });
+  const chats = Array.from({ length: 30 }, (_, i) => ({ chatId: 'internal-chat-' + i, title: '지휘자', routes: [],
+    outputs: [{ id: 'internal-output-' + i, producer: 'old', revision: 1, runs: [{ agentId: 'main-internal-' + i,
+      runId: 'internal-run-' + i, request: '', messageIds: [], status: 'running', text: '', final: false, conflicts: [] }] }] }));
+  const own = (id, sessionRole = 'conductor') => ({ chatId: 'chat-' + id, title: '지휘자', sessionRole,
+    routes: [{ messageId: id, agentId: 'main-' + id, status: 'completed', request: '원문 질문 ' + id }],
+    outputs: [{ id: 'output-' + id, producer: 'host', revision: 1, editor: { status: 'running' }, delivery: 'pending',
+      synthesis: { status: 'ready', text: 'Changed answer' }, runs: [{ agentId: 'main-' + id, runId: 'run-' + id,
+        messageIds: [id], request: '원문 질문 ' + id, status: 'completed', text: 'Original ' + id, final: true, conflicts: [], taskMode: 'direct' }] }] });
+  chats.push(own('a'), own('b'), own('solo', 'soloist'));
+  await emit({ type: 'control.flow.snapshot', chats });
+  await emit({ type: 'project.tasks', entries: [], team: { status: 'ok', workers: [] } });
+  const rows = page.locator('.flow-graph .work-session[data-kind="conductor"]');
+  assert.equal(await rows.count(), 2, 'Only sessions with a user query appear; soloist and internal records do not create waiting rows');
+  assert.equal(await page.locator('.flow-graph [data-session-id^="main-internal-"]').count(), 0);
+  const titles = await rows.locator('.work-session-name').allTextContents();
+  // Both sessions remain distinct even though their saved names match.
+  assert.equal(new Set(titles).size, 2);
+  const recorded = await page.evaluate(chats => {
+    const model = window.AgentFactoryConductorFlowModel({ chats });
+    return { sessions: model.nodes.filter(item => item.kind === 'conductor').length,
+      source: model.nodes.find(item => item.kind === 'output' && item.runId === 'run-a')?.resultText };
+  }, chats);
+  assert.equal(recorded.sessions, 33, 'All historical records remain available in the underlying projection');
+  assert.equal(recorded.source, 'Original a');
+  await page.screenshot({ path: require('node:path').join(artifactDirectory('original-answer-layout'), 'historical-sessions.png') });
 }

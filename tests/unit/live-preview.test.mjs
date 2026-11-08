@@ -87,6 +87,8 @@ test("missing or mismatched latest final previews append completion without movi
 function fakeElement() {
   const element = { children: [], className: "", classList: { add() {}, toggle() {} }, innerHTML: "",
     append(...nodes) { element.children.push(...nodes); }, replaceChildren(...nodes) { element.children = nodes; },
+    // The copy rail is placed before the answer text.
+    insertBefore(node) { element.children.unshift(node); return node; }, get firstChild() { return element.children[0] ?? null; },
     get childNodes() { return element.innerHTML ? [element.innerHTML] : []; }, querySelectorAll: () => [], querySelector: () => null,
     // Every rendered answer carries a copy button.
     setAttribute() {}, addEventListener() {} };

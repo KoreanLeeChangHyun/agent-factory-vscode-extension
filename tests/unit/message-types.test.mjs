@@ -104,12 +104,8 @@ const dynamicSends = {
   'static/js/chat/work-units.js { type: "worktree." + action }': ["worktree.create", "worktree.merge", "worktree.refresh"],
   // task-flow.js: target holds only the validated task-deletion target fields.
   'static/js/chat/task-flow.js { type: "task.delete", ...target }': ["task.delete"],
-  // maestro.js sendDomainEdit: `edit` is one of the three literal domain edits built by its callers.
-  'static/js/chat/maestro.js { ...edit, revision: registry().revision }': ["domain.create", "domain.rename", "domain.assign"],
-  // chat.js domainSettings send: its callers pass literal domain review, rename, merge and create requests.
-  'static/js/chat.js { ...message, revision: revision ?? 0 }': ["domain.accept", "domain.archive", "domain.delete", "domain.rename", "domain.merge", "domain.create"],
   // maestro.js workerAction: `message` is one of the literal worker actions built by the worker detail.
-  'static/js/chat/maestro.js message': ["worker.command", "worker.stop", "worker.remove", "worker.handoff"]
+  'static/js/chat/maestro.js message': ["worker.command", "worker.stop", "worker.handoff"]
 };
 
 const usedDynamicSends = new Set();
@@ -266,9 +262,8 @@ test("every chat request type is sent, validated, handled and declared under the
   const sendingScripts = scripts.filter(path => /\bpostMessage\b/.test(parse(path).text));
   // A new script that posts messages must be assigned to a channel before its types can be checked.
   // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
-  // domain-center.js posts control-center messages, checked with the center's own types.
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
-  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/domain-center.js"].flatMap(sentTypes));
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
+  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");
 

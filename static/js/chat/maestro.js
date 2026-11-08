@@ -1,5 +1,5 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
-// The request dialog and domain history share the same inert Markdown rendering.
+// The request dialog and worker history share the same inert Markdown rendering.
 globalThis.AgentFactoryChat.requestMarkdown = function (text, tableLabel) {
   const body = document.createElement("div"); body.className = "maestro-request-markdown";
   if (!globalThis.markdownit) { body.textContent = text; body.classList.add("maestro-request-text"); return body; }
@@ -55,33 +55,16 @@ globalThis.AgentFactoryChat.maestroStatus = function (entry, task) {
   return "unknown";
 };
 // Worker relationships are keyed by recorded agent IDs, never by model or task title.
-// A brief without domain metadata records no domain name; the worker's membership is the domain list's.
 globalThis.AgentFactoryChat.maestroWorkers = function (entries) {
   return entries.flatMap(entry => entry.tasks.flatMap(task => {
     const agents = new Set([task.workAgentId, task.verificationAgentId,
       ...(task.runs || []).map(run => run.agentId)].filter(Boolean));
     return [...agents].map(agentId => ({ entry, task, agentId,
-      domain: typeof task.domain === "string" && task.domain.trim() ? task.domain : "",
       runs: (task.runs || []).filter(run => run.agentId === agentId) }));
   }));
 };
-// Display domain of a worker's task. The editable project list wins: a worker the Human or Main placed shows under that
-// domain. Otherwise the name Main recorded in the accepted allocation is used, matched to the list by current or former
-// name so a renamed domain keeps its tasks; an unmatched recorded name is shown as-is. Nothing is inferred.
-globalThis.AgentFactoryChat.maestroDomain = function (registry, agentId, task) {
-  const membership = agentId ? registry?.assignments?.[agentId] : undefined;
-  // The shared label resolver (execution-references.js) follows the recorded domain ID and merges, then names.
-  const label = globalThis.agentFactoryExecutionReferences.domainLabel(registry, { domainId: task?.domainId, agentId, recorded: task?.domain }, "membership");
-  if (membership) {
-    return label.basis === "membership" ? { key: label.domainId, name: label.name, domainId: label.domainId, basis: "membership", setBy: membership.setBy }
-      : { key: "", name: "", basis: "membership", setBy: membership.setBy };
-  }
-  const recorded = typeof task?.domain === "string" ? task.domain.trim() : "";
-  if (label.domainId) return { key: label.domainId, name: label.name, domainId: label.domainId, basis: "allocation", recorded };
-  return recorded ? { key: "name:" + recorded, name: recorded, basis: "allocation", recorded } : { key: "", name: "", basis: "none" };
-};
 // One entry per worker from its assignment rows: newest task first, its most urgent open task as the worker's state.
-globalThis.AgentFactoryChat.maestroWorkerIndex = function (assignments, registry) {
+globalThis.AgentFactoryChat.maestroWorkerIndex = function (assignments) {
   const byAgent = new Map();
   for (const value of assignments) byAgent.set(value.agentId, [...(byAgent.get(value.agentId) || []), value]);
   return [...byAgent].map(([agentId, rows]) => {
@@ -90,11 +73,6 @@ globalThis.AgentFactoryChat.maestroWorkerIndex = function (assignments, registry
     // The Loops still running for this worker; only these can receive an addition or be force-stopped.
     const active = rows.filter(value => value.entry.status === "active" && value.entry.loopId && value.entry.workAgentId === agentId
       && ["running", "waiting", "blocked", "decision"].includes(value.status));
-    // Responsibility shown instead of the agent ID: the work area Main recorded on this worker's newest task, when it
-    // names something narrower than the group the worker sits in. Nothing is inferred from IDs, titles or roles.
-    const fold = value => String(value || "").split(/\s+/).filter(Boolean).join(" ").toLocaleLowerCase();
-    const recorded = rows.find(value => typeof value.task.domain === "string" && value.task.domain.trim())?.task.domain.trim();
-    const responsibility = recorded && fold(recorded) !== fold(latest.domainName) ? recorded : "";
     // The model that executed this worker's newest recorded run; a run without one used its provider's default.
     const modelRun = rows.find(value => value.run?.model) || rows.find(value => value.run?.provider);
     // Purpose: the task this worker was first assigned (its oldest assignment) and the reason Main recorded for it.
@@ -110,9 +88,9 @@ globalThis.AgentFactoryChat.maestroWorkerIndex = function (assignments, registry
     // and the time all describe this one task; the first assignment stays the detail's "assigned for".
     const primary = current[0] || latest;
     return { agentId, rows, latest, primary, primaryTitle: primary.task.title || "", primaryShort: globalThis.AgentFactoryChat.maestroPurpose(primary.task.title),
-      run: latest.run, status: primary.status, latestStatus: latest.status, responsibility, at: latest.at, domain: latest.domain, domainName: latest.domainName,
+      run: latest.run, status: primary.status, latestStatus: latest.status, at: latest.at,
       model: modelRun?.run.model || "", provider: modelRun?.run.provider || "", origin, purpose: origin.task.title || "", purposeShort: globalThis.AgentFactoryChat.maestroPurpose(origin.task.title), purposeReason: typeof reason === "string" ? reason.trim() : "",
-      current, ended, active, removed: Boolean(registry?.removedWorkers?.[agentId]) };
+      current, ended, active };
   });
 };
 // Short assignment purpose from a recorded task title, by rule only: nothing is added, guessed or counted.
@@ -187,21 +165,6 @@ globalThis.AgentFactoryChat.maestroRelative = function (value, now, language) {
   }
   return format.format(0, "second");
 };
-// A worker's membership. Every worker belongs to one real (listed, named) domain; anything else needs the Human to pick
-// one: no entry, the legacy null ("unclassified") entry, a domain ID no longer listed, or a legacy unnamed domain.
-// The name Main recorded on the worker's task is only a suggestion here: it never counts as a membership.
-globalThis.AgentFactoryChat.maestroMembership = function (registry, agentId, recorded) {
-  const domains = registry?.domains || [];
-  const entry = agentId ? registry?.assignments?.[agentId] : undefined;
-  const domain = entry && typeof entry.domainId === "string" ? domains.find(item => item.id === entry.domainId) : undefined;
-  if (domain && !domain.provisional) return { state: "placed", domainId: domain.id, name: domain.name, setBy: entry.setBy };
-  const reason = !entry ? "missing" : entry.domainId === null || entry.domainId === undefined ? "legacy-unclassified" : domain ? "unnamed-domain" : "missing-domain";
-  const name = typeof recorded === "string" ? recorded.trim() : "";
-  const fold = value => value.split(/\s+/).filter(Boolean).join(" ").toLocaleLowerCase();
-  const linked = name && domains.find(item => !item.provisional && [item.name, ...(item.aliases || [])].some(other => fold(other) === fold(name)));
-  return { state: "required", reason, ...(domain ? { unnamedDomainId: domain.id } : {}),
-    ...(linked ? { suggestion: { domainId: linked.id, name: linked.name } } : name ? { suggestion: { name } } : {}) };
-};
 // Display order of a group's workers from the Human's saved order, by agent ID only (never by model or title).
 // Workers without a saved place (new ones) lead in their usual order; the others follow the saved order.
 globalThis.AgentFactoryChat.maestroArrange = function (workers, order) {
@@ -235,7 +198,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   const statusSummary = document.getElementById("maestro-status-summary");
   const showHidden = document.getElementById("maestro-show-hidden");
   const search = document.getElementById("maestro-search");
-  const domain = document.getElementById("maestro-domain");
   const workerView = document.getElementById("maestro-workers-view");
   const taskView = document.getElementById("maestro-tasks-view");
   const workerCount = document.getElementById("maestro-workers-count");
@@ -247,7 +209,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   const scopeAll = document.getElementById("maestro-scope-all");
   // Team history per worker (loop.py team-history): the latest request ID wins, so a slower, older reply is dropped.
   let teamHistory = {}, teamHistoryRequest = 0, teamHistoryVersion = 0;
-  const domainAdd = document.getElementById("maestro-domain-add");
   function setFilterPopover(open, returnFocus = false) {
     filterPopover.hidden = !open;
     filterToggle.setAttribute("aria-expanded", String(open));
@@ -275,35 +236,24 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   window.addEventListener("resize", positionFilterPopover);
   function updateFilterCount() {
     const selected = selectedStatuses();
-    const count = [selected.length, scope.value, domain?.value || "", showHidden?.checked].filter(Boolean).length;
+    const count = [selected.length, scope.value, showHidden?.checked].filter(Boolean).length;
     filterCount.textContent = count ? String(count) : "";
     filterCount.hidden = count === 0;
     const summary = selected.length ? selected.map(filterStatusLabel).join(" · ") : t("maestro.all");
     if (statusSummary) statusSummary.textContent = summary;
     filterToggle.setAttribute("aria-label", t("maestro.filtersApplied", count) + " · " + t("maestro.status") + ": " + summary);
   }
-  // "New domain" asks for the work area's real name first; nothing is created under a placeholder name.
-  domainAdd?.addEventListener("click", () => {
-    domainEditor = { origin: "create", value: "" }; domainEditError = undefined; renderKey = undefined; render();
-    center.querySelector("[data-domain-input=\"create\"]")?.focus();
-  });
-  // A worker placed into a domain that is created for it: the placement follows once the domain exists.
-  let placeAfterCreate;
   // Supervision report: verdicts of unfinished loops, read once per click (operation_records.py supervise --dry-run).
   document.getElementById("maestro-supervision")?.addEventListener("click", requestSupervision);
   const statuses = ["running", "verifying", "waiting", "blocked", "decision", "completed", "failed", "cancelled", "unknown"];
   const sections = ["attention", "active", "recent", "earlier"];
   const PROFILE_ROLES = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe", designer: "designer" };
   let observedAt, error, notice, loading = true;
-  // Domain edits: one at a time; its error stays beside the field that sent it.
-  let domainEdit, domainEditError, domainEditor, domainFocus;
-  const inlineDomainDrafts = new Map();
   // Worker actions in flight per worker and type; their errors stay on that worker's detail.
   let workerPending = {}, workerNotice = {}, visibilityPending;
-  let dragWorker, dragDomain;
+  let dragWorker;
   // Order saves still waiting for the host; until they return, a periodic refresh keeps the order shown on screen.
   let orderPending = 0, orderError;
-  let domainOrderPending = 0, domainOrderError;
   const workerOrder = () => Array.isArray(state.workerOrder) ? state.workerOrder : [];
   const reworkDrafts = {};
   // Provider handoff: the open form per worker, its typed reason, and the detected models once read.
@@ -348,7 +298,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   document.getElementById("maestro-refresh").addEventListener("click", request);
   function changeView(view) {
     state.centerView = view;
-    state.centerFilter = { ...state.centerFilter, status: [], domain: "" };
+    state.centerFilter = { ...state.centerFilter, status: [] };
     renderKey = undefined; render(); persist(false);
   }
   workerView?.addEventListener("click", () => changeView("workers"));
@@ -373,8 +323,8 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       : items[Math.min(items.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))];
     target?.focus();
   });
-  for (const element of [scope, search, domain].filter(Boolean)) element.addEventListener("input", function () {
-    state.centerFilter = { ...state.centerFilter, scope: scope.value, search: search.value, domain: domain?.value || "" };
+  for (const element of [scope, search].filter(Boolean)) element.addEventListener("input", function () {
+    state.centerFilter = { ...state.centerFilter, scope: scope.value, search: search.value };
     updateFilterCount();
     renderKey = undefined;
     render();
@@ -411,64 +361,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     renderKey = undefined; render(); persist(false);
     if (!message.error && !host.inline) filterToggle?.focus();
   }
-  const registry = () => state.projectDomains;
-  const editable = () => Boolean(registry()) && !state.domainsError;
-  function sendDomainEdit(edit, origin) {
-    if (domainEdit || !registry()) return;
-    domainEdit = { ...edit, origin };
-    domainEditError = undefined;
-    vscode.postMessage({ ...edit, revision: registry().revision });
-    renderKey = undefined; render();
-  }
-  function domainResult(message) {
-    const origin = domainEdit?.origin;
-    const agentId = domainEdit?.agentId;
-    domainEdit = undefined;
-    domainEditError = message.error ? { origin, agentId, text: message.code === "domain_name_taken" ? t("maestro.domainTaken")
-      : message.code === "domain_conflict" ? t("maestro.domainConflict") : message.code === "domain_name_reserved" ? t("maestro.domainReserved")
-        : message.code === "domain_membership_required" || message.code === "domain_name_required" ? t("maestro.membershipRequiredError")
-          : t("maestro.domainFailed", message.error) } : undefined;
-    if (!message.error) { domainEditor = undefined; inlineDomainDrafts.delete(origin); }
-    // A domain created for a worker: place it once the refreshed list (with its revision) shows the new domain.
-    if (placeAfterCreate?.origin === origin) {
-      if (message.error || !message.domainId) placeAfterCreate = undefined;
-      else placeAfterCreate = { ...placeAfterCreate, domainId: message.domainId };
-    }
-    renderKey = undefined; render();
-    if (message.error && origin) center.querySelector("[data-domain-input=\"" + origin + "\"]")?.focus();
-  }
-  function changeLabel(change) {
-    if (!change?.actor) return "";
-    return t(change.actor === "human" ? "maestro.domainByHuman" : "maestro.domainByAi") + (change.at ? " · " + app.maestroRelative(change.at, Date.now(), language) : "");
-  }
-  // Inline name field shared by "new domain" and "rename"; Enter saves, Escape cancels.
-  function domainNameEditor(origin, initial, submit) {
-    const form = node("form", undefined, "maestro-domain-editor");
-    const input = node("input");
-    input.type = "text"; input.value = host.inline && inlineDomainDrafts.has(origin) ? inlineDomainDrafts.get(origin) : initial; input.maxLength = 80; input.dataset.domainInput = origin;
-    input.setAttribute("aria-label", t("maestro.domainName"));
-    const save = button(t("maestro.save"), () => {}, "maestro-button is-primary");
-    save.type = "submit";
-    const cancel = button(t("maestro.cancel"), () => { domainEditor = undefined; domainEditError = undefined; inlineDomainDrafts.delete(origin); if (host.inline && origin === "create") { host.onClose?.(); return; } renderKey = undefined; render(); }, "maestro-button");
-    form.append(input, save, cancel);
-    const busy = host.inline ? Boolean(domainEdit) : domainEdit?.origin === origin;
-    input.disabled = save.disabled = busy;
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      const name = input.value.trim();
-      if (!name) { domainEditError = { origin, text: t("maestro.domainEmpty") }; renderKey = undefined; render(); center.querySelector("[data-domain-input=\"" + origin + "\"]")?.focus(); return; }
-      domainEditor = { ...domainEditor, value: name };
-      submit(name);
-    });
-    input.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel.click(); } });
-    input.addEventListener("input", () => { domainEditor = { ...domainEditor, value: input.value }; if (host.inline) inlineDomainDrafts.set(origin, input.value); });
-    if (domainEditError?.origin === origin) {
-      const problem = node("p", domainEditError.text, "maestro-error maestro-domain-error");
-      problem.setAttribute("role", "alert");
-      form.append(problem);
-    }
-    return form;
-  }
   // An unchanged host read: only the observation time moves; rows, scroll, selection and focus stay as they are.
   function observed() { if (!error) observedAt = Date.now(); }
   function requestTeamHistory(agentId, basis) {
@@ -497,19 +389,13 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   function receive(message) {
     if (Array.isArray(message.hiddenWorkers)) state.hiddenWorkers = message.hiddenWorkers;
     if (Array.isArray(message.workerOrder) && !orderPending) state.workerOrder = message.workerOrder;
-    if (Array.isArray(message.domainOrder) && !domainOrderPending) state.domainOrder = message.domainOrder;
-    const pendingPlace = placeAfterCreate;
-    if (pendingPlace?.domainId && !domainEdit && registry()?.domains.some(item => item.id === pendingPlace.domainId)) {
-      placeAfterCreate = undefined;
-      sendDomainEdit({ type: "domain.assign", agentId: pendingPlace.agentId, domainId: pendingPlace.domainId }, pendingPlace.origin);
-    }
     loading = false;
     error = message.error;
     observedAt = error ? observedAt : Date.now();
     renderKey = undefined;
     render();
   }
-  // Reordering changes only the display order: selection, drafts, runs and domains stay keyed by agent ID.
+  // Reordering changes only the display order: selection, drafts and runs stay keyed by agent ID.
   function saveWorkerOrder(order, focusId) {
     state.workerOrder = order;
     orderError = undefined;
@@ -526,18 +412,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     orderError = message.error ? t("maestro.orderFailed", message.error) : undefined;
     persist(false);
     renderKey = undefined; render();
-  }
-  function saveDomainOrder(order) {
-    state.domainOrder = order;
-    domainOrderError = undefined; domainOrderPending++;
-    vscode.postMessage({ type: "domain.order", order });
-    persist(false); renderKey = undefined; render();
-  }
-  function domainOrderResult(message) {
-    domainOrderPending = Math.max(0, domainOrderPending - 1);
-    if (!domainOrderPending && Array.isArray(message.order)) state.domainOrder = message.order;
-    domainOrderError = message.error ? t("maestro.domainOrderFailed", message.error) : undefined;
-    persist(false); renderKey = undefined; render();
   }
   function clearReorderMarks() {
     for (const target of list.querySelectorAll(".is-reorder-target, .is-drag-source")) {
@@ -830,44 +704,8 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     vscode.postMessage(message);
     renderKey = undefined; render();
   }
-  // The membership menu of one worker: only listed, named domains. A worker still needing one starts on a disabled
-  // "choose" entry, so nothing is placed until the Human picks; a recorded but unlisted name can be created and used.
-  function membershipSelect(agentId, membership, origin) {
-    const select = node("select");
-    select.dataset.domainAssign = agentId;
-    select.setAttribute("aria-label", t("maestro.domainMembership", agentId));
-    if (membership.state !== "placed") {
-      const choose = node("option", t("maestro.membershipChoose")); choose.value = ""; choose.disabled = true; select.append(choose);
-    }
-    const suggested = membership.suggestion?.domainId;
-    for (const item of registry().domains.filter(item => !item.provisional).sort((left, right) => left.name.localeCompare(right.name))) {
-      const option = node("option", item.id === suggested ? t("maestro.membershipRecordedOption", item.name) : item.name);
-      option.value = item.id; select.append(option);
-    }
-    if (membership.suggestion && !suggested) {
-      const option = node("option", t("maestro.membershipCreate", membership.suggestion.name));
-      option.value = "create:" + membership.suggestion.name; select.append(option);
-    }
-    select.value = membership.state === "placed" ? membership.domainId : "";
-    select.disabled = Boolean(domainEdit) || Boolean(placeAfterCreate);
-    select.addEventListener("change", () => {
-      if (!select.value) return;
-      if (select.value.startsWith("create:")) {
-        placeAfterCreate = { agentId, origin };
-        sendDomainEdit({ type: "domain.create", name: select.value.slice(7) }, origin);
-      } else sendDomainEdit({ type: "domain.assign", agentId, domainId: select.value }, origin);
-    });
-    const wrap = node("span", undefined, "maestro-select");
-    wrap.append(select, icon("M4 6l4 4 4-4"));
-    return wrap;
-  }
-  const recordedDomain = rows => rows.map(value => value.task?.domain).find(value => typeof value === "string" && value.trim()) || "";
-  function membershipNote(membership) {
-    if (membership.state === "placed") return "";
-    return t("maestro.membershipReason." + membership.reason) + (membership.suggestion ? " · " + t("maestro.domainRecorded", membership.suggestion.name) : "");
-  }
   // Performer detail: header actions and fixed assignment facts, then independently scrolling history.
-  function renderWorkerDetail(worker, removed) {
+  function renderWorkerDetail(worker) {
     detail.replaceChildren();
     delete detail.dataset.workflowId; delete detail.dataset.taskId;
     detail.dataset.workerId = worker.agentId;
@@ -880,7 +718,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const titleRow = node("div", undefined, "maestro-detail-title");
     const name = workerName(worker);
     titleRow.append(node("h2", name, worker.model ? "" : "is-unset"), back);
-    const management = manageSection(worker, removed, pending);
+    const management = manageSection(worker, pending);
     const session = worker.current.find(value => value.run) || worker.latest;
     const sessionRun = session.task.runs?.find(run => run.agentId === worker.agentId && run.runId === session.run?.runId) || session.run;
     const open = button(t("maestro.openModelSession"), () => openMessage(session.entry, session.task, "run", sessionRun), "maestro-button");
@@ -895,10 +733,8 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const reason = worker.active.length ? waitReason(worker, worker.active[0]) : "";
     if (reason && reason !== stateLabel(worker.status)) meta.append(node("span", reason, "maestro-worker-wait"));
     const facts = node("dl", undefined, "maestro-facts maestro-worker-assignment");
-    field(facts, t("maestro.taskDomain"), worker.responsibility || t("maestro.unrecorded"));
     field(facts, t("maestro.assignedFor"), worker.purpose || t("maestro.purposeUnset"));
     header.append(titleRow, management, meta, facts);
-    if (removed[worker.agentId]) header.append(node("p", t("maestro.removedWorker"), "maestro-freshness"));
     const history = workerHistorySection(worker);
     history.tabIndex = 0;
     history.setAttribute("aria-label", t("maestro.workerTasks"));
@@ -907,26 +743,13 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     detail.append(header, history);
   }
   // Header management actions retain host confirmation and exact task bindings.
-  function manageSection(worker, removed, pending) {
+  function manageSection(worker, pending) {
     const section = node("section", undefined, "maestro-block maestro-manage");
-    const facts = node("dl", undefined, "maestro-facts");
-    const membership = registry() ? app.maestroMembership(registry(), worker.agentId, recordedDomain(worker.rows)) : undefined;
-    const resolved = app.maestroDomain(registry(), worker.agentId, worker.latest.task);
-    const domainField = field(facts, t("maestro.domain"), membership ? membership.name || t("maestro.membershipRequired") : resolved.name || t("maestro.membershipUnknown"));
-    domainField.classList.add("maestro-domain-field");
-    if (membership && editable()) {
-      domainField.replaceChildren(membershipSelect(worker.agentId, membership, "assign"));
-      if (domainEditError?.origin === "assign" && (!host.inline || domainEditError.agentId === worker.agentId)) { const problem = node("span", domainEditError.text, "maestro-error"); problem.setAttribute("role", "alert"); domainField.append(problem); }
-    }
-    const basis = membership?.state === "placed" ? [changeLabel(membership.setBy), worker.latest.task.domain && t("maestro.domainRecorded", worker.latest.task.domain)]
-      : membership ? [membershipNote(membership)] : resolved.basis === "allocation" ? [t("maestro.domainRecorded", resolved.recorded)] : [];
-    domainField.title = basis.filter(Boolean).join(" · ");
     const actions = node("div", undefined, "maestro-actions");
     if (host.inline) {
       actions.append(visibilityButton(worker.agentId));
       const known = [...new Set([...app.maestroWorkers(state.projectTasks || []).map(item => item.agentId), ...(state.team?.workers || []).map(item => item.agentId)])];
-      const groupId = registry()?.assignments?.[worker.agentId]?.domainId;
-      const group = known.filter(id => registry()?.assignments?.[id]?.domainId === groupId);
+      const group = known;
       const ordered = [...group.filter(id => !(state.workerOrder || []).includes(id)), ...(state.workerOrder || []).filter(id => group.includes(id))], index = ordered.indexOf(worker.agentId);
       for (const [delta, key] of [[-1, "work.moveUp"], [1, "work.moveDown"]]) {
         const control = button(t(key), () => { const next = [...ordered]; [next[index], next[index + delta]] = [next[index + delta], next[index]]; saveWorkerOrder([...next, ...(state.workerOrder || []).filter(id => !next.includes(id))]); }, "maestro-button");
@@ -945,12 +768,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       stop.setAttribute("aria-label", stop.textContent + " · " + stop.title);
       actions.append(stop);
     }
-    const removing = pending("worker.remove");
-    const remove = button(t(removing ? "maestro.removing" : "maestro.removeWorker"), () => workerAction({ type: "worker.remove", agentId: worker.agentId, revision: registry().revision }), "maestro-button maestro-danger");
-    remove.dataset.removeWorker = worker.agentId;
-    remove.disabled = Boolean(removing) || worker.active.length > 0 || ["busy", "queued", "waiting-human"].includes(worker.team?.availability) || !editable() || Boolean(removed[worker.agentId]);
-    if (worker.active.length) remove.title = t("maestro.removeBlocked");
-    actions.append(remove);
     // Provider handoff: only a loop of this worker that has not ended can move to a new session.
     const movable = [...new Map(worker.rows.filter(value => value.entry.loopId && value.entry.workAgentId
       && !["completed", "cancelled"].includes(value.entry.status) && (value.task.workAgentId || value.entry.workAgentId) === worker.agentId)
@@ -964,10 +781,10 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     }, "maestro-button");
     handoff.dataset.handoffWorker = worker.agentId;
     handoff.setAttribute("aria-expanded", String(Boolean(handoffOpen[worker.agentId])));
-    handoff.disabled = Boolean(handing) || !movable.length || Boolean(removed[worker.agentId]);
+    handoff.disabled = Boolean(handing) || !movable.length;
     if (!movable.length) handoff.title = t("maestro.handoffNone");
     actions.append(handoff);
-    section.append(actions, facts);
+    section.append(actions);
     if (handoffOpen[worker.agentId] && movable.length) section.append(handoffForm(worker, movable, Boolean(handing)));
     if (workerNotice[worker.agentId]) { const notice = node("p", workerNotice[worker.agentId], "maestro-error maestro-worker-notice"); notice.setAttribute("role", "alert"); section.append(notice); }
     return section;
@@ -1064,7 +881,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       }
       persist(false);
     }
-    if (message.action === "worker.remove" && !message.error && !message.cancelled && state.centerSelection?.agentId === message.agentId) state.centerDetailOpen = false;
     // A completed handoff closes its form; the recorded handoff arrives with the next task refresh.
     if (message.action === "worker.handoff" && !message.error && !message.cancelled) {
       for (const agentId of Object.keys(handoffOpen)) if (handoffDrafts[agentId]?.loopId === sent?.loopId || agentId === message.agentId) { handoffOpen[agentId] = false; handoffDrafts[agentId] = undefined; }
@@ -1106,7 +922,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const sending = agentId && workerPending[agentId + "/worker.command"];
     const send = button(t(sending ? "maestro.commandSending" : "maestro.reworkSend"), () => {}, "maestro-button is-primary");
     send.type = "submit";
-    input.disabled = send.disabled = !agentId || busy || Boolean(sending) || Boolean(registry()?.removedWorkers?.[agentId]);
+    input.disabled = send.disabled = !agentId || busy || Boolean(sending);
     const target = node("p", !agentId ? t("maestro.reworkNoWorker") : busy ? t("maestro.reworkBusy") : t("maestro.reworkTarget", agentId), "maestro-freshness maestro-command-target");
     form.append(label, input, target, send);
     form.addEventListener("submit", event => {
@@ -1174,22 +990,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     detail.append(controls, taskSummary(task));
     const facts = node("dl", undefined, "maestro-facts");
     if (workers) field(facts, t("maestro.workers"), selectedAgent, "maestro-identity");
-    const placedAgent = selectedAgent || run?.agentId || task.workAgentId;
-    const membership = placedAgent && registry() ? app.maestroMembership(registry(), placedAgent, task.domain) : undefined;
-    const resolved = app.maestroDomain(registry(), placedAgent, task);
-    const domainField = field(facts, t("maestro.domain"), membership ? membership.name || t("maestro.membershipRequired") : resolved.name || t("maestro.membershipUnknown"));
-    domainField.classList.add("maestro-domain-field");
-    // The worker's membership is editable; the accepted allocation name stays as recorded evidence.
-    if (membership && editable()) {
-      domainField.replaceChildren(membershipSelect(placedAgent, membership, "assign"));
-      if (domainEditError?.origin === "assign" && (!host.inline || domainEditError.agentId === placedAgent)) { const problem = node("span", domainEditError.text, "maestro-error"); problem.setAttribute("role", "alert"); domainField.append(problem); }
-    }
-    if (membership?.state === "placed") {
-      if (changeLabel(membership.setBy)) domainField.append(node("span", changeLabel(membership.setBy), "maestro-domain-basis"));
-      // The accepted allocation keeps Main's name; a changed membership does not rewrite that evidence.
-      if (task.domain) domainField.append(node("span", t("maestro.domainRecorded", task.domain), "maestro-domain-basis"));
-    } else if (membership) domainField.append(node("span", membershipNote(membership), "maestro-domain-basis maestro-membership-note"));
-    else if (resolved.basis === "allocation") domainField.append(node("span", t("maestro.domainRecorded", resolved.recorded), "maestro-domain-basis"));
     field(facts, t("maestro.workState"), stateLabel(task.workStatus));
     field(facts, t("maestro.verificationState"), verificationLabel(task));
     field(facts, t("maestro.integrationState"), integrationSummary(task));
@@ -1198,7 +998,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const updated = field(facts, t("maestro.updated"), app.maestroRelative(entry.updatedAt, Date.now(), language));
     updated.title = absolute(entry.updatedAt);
     detail.append(facts);
-    if (registry()?.removedWorkers?.[selectedAgent || task.workAgentId]) detail.append(node("p", t("maestro.removedWorker"), "maestro-freshness"));
     if (task.commands?.length) {
       const items = node("ul", undefined, "maestro-commands");
       for (const command of task.commands) items.append(commandItem(command, ""));
@@ -1258,14 +1057,14 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     item.dataset.centerWorker = worker.agentId;
     item.setAttribute("role", "row");
     item.addEventListener("click", event => { if (!event.target.closest("button")) selectWorker(worker.agentId); });
-    // Drag moves the whole worker (its membership only) to another domain; the detail's domain menu is the keyboard path.
-    // Dropped on another worker of its own group, it takes that place instead (display order only). While searching or filtering some workers are hidden, so dragging waits until the full list is shown.
-    const filteredList = Boolean(state.centerFilter?.search || selectedStatuses().length || state.centerFilter?.scope || state.centerFilter?.domain);
-    item.draggable = !filteredList && !domainEdit;
-    item.dataset.dragState = filteredList ? "filtered" : domainEdit ? "saving" : "ready";
+    // Dropped on another worker, a dragged worker takes that place (display order only). While searching or filtering
+    // some workers are hidden, so dragging waits until the full list is shown.
+    const filteredList = Boolean(state.centerFilter?.search || selectedStatuses().length || state.centerFilter?.scope);
+    item.draggable = !filteredList;
+    item.dataset.dragState = filteredList ? "filtered" : "ready";
     if (filteredList) item.title = t("maestro.dragFiltered");
     item.addEventListener("dragstart", event => {
-      dragWorker = { agentId: worker.agentId, from: worker.domain || "" };
+      dragWorker = { agentId: worker.agentId };
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("application/x-agent-factory-worker", worker.agentId);
       event.dataTransfer.setData("text/plain", worker.agentId);
@@ -1274,7 +1073,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     });
     // Ending without a drop (Escape, or released outside a target) changes nothing.
     item.addEventListener("dragend", () => { dragWorker = undefined; list.classList.remove("is-dragging"); clearReorderMarks(); for (const target of list.querySelectorAll(".is-drop-target")) target.classList.remove("is-drop-target"); renderKey = undefined; render(); });
-    const sameGroup = () => dragWorker && dragWorker.from === (worker.domain || "") && place?.group.includes(dragWorker.agentId);
+    const sameGroup = () => dragWorker && place?.group.includes(dragWorker.agentId);
     item.addEventListener("dragover", event => {
       if (!sameGroup()) return;
       if (dragWorker.agentId === worker.agentId) { event.preventDefault(); event.dataTransfer.dropEffect = "none"; clearReorderMarks(); item.classList.add("is-drag-source"); return; }
@@ -1335,15 +1134,15 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const controls = node("span", undefined, "maestro-worker-controls");
     controls.append(roleBadge(worker.run, worker.latest.task, worker.agentId), visibilityButton(worker.agentId), openSession);
     who.append(controls, name);
-    // Column 2 starts with the recorded sub-domain; the current/latest task is on the line below.
+    // Column 2 starts with what the worker was assigned for; the current/latest task is on the line below.
     const title = node("span", undefined, "maestro-worker-title");
     title.setAttribute("role", "cell");
     const select = button("", () => selectWorker(worker.agentId), "maestro-worker-select");
     select.dataset.selectWorker = worker.agentId;
-    const area = node("span", worker.responsibility || t("maestro.unrecorded"), "maestro-worker-area" + (worker.responsibility ? "" : " is-empty"));
+    const area = node("span", worker.purposeShort || t("maestro.purposeUnset"), "maestro-worker-area" + (worker.purposeShort ? "" : " is-empty"));
     select.append(area);
     select.setAttribute("aria-label", t("maestro.openWorker", label + " · " + worker.agentId, worker.primaryTitle || t("maestro.purposeUnset")));
-    title.title = [worker.responsibility || t("maestro.unrecorded"), worker.primaryTitle || t("maestro.purposeUnset"),
+    title.title = [worker.primaryTitle || t("maestro.purposeUnset"),
       worker.purpose && worker.purpose !== worker.primaryTitle && t("maestro.assignedFor") + ": " + worker.purpose,
       worker.purposeReason && t("maestro.purposeReason", worker.purposeReason)].filter(Boolean).join("\n");
     title.append(select);
@@ -1360,8 +1159,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     status.append(badge, separator, time);
     item.append(who, title, status);
     item.append(workerWork(worker));
-    // Placing a worker in a domain is done by dragging it onto a domain header (or from its detail's domain menu);
-    // the row carries no membership line of its own.
     return item;
   }
   function workerName(worker) {
@@ -1686,7 +1483,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const title = node("span", task.title || task.id, "maestro-card-title");
     title.title = task.title || task.id;
     const meta = node("span", undefined, "maestro-card-meta");
-    meta.append(node("span", value.domainName || t("maestro.membershipRequired"), value.domainName ? "maestro-domain" : "maestro-membership-required"), roleBadge(work, task));
+    meta.append(roleBadge(work, task));
     const owner = node("span", agents.join(" · ") || t("maestro.unassigned"), agents.length ? "maestro-identity" : "maestro-unassigned");
     owner.title = owner.textContent;
     const result = node("span", work ? resultSummary(work) : t("maestro.executionMissing"), "maestro-card-result");
@@ -1695,7 +1492,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const state = stateBadge(value.status, stateLabel(value.status), t("maestro.status." + value.status));
     footer.append(state, timeLabel(work, value.at));
     card.append(title, meta, owner, result, footer);
-    card.setAttribute("aria-label", [task.title, stateLabel(value.status), value.domainName || t("maestro.membershipRequired"), agents.join(" ") || t("maestro.unassigned")].join(" · "));
+    card.setAttribute("aria-label", [task.title, stateLabel(value.status), agents.join(" ") || t("maestro.unassigned")].join(" · "));
     return card;
   }
   function groupHeader(key, label, count, open, extra) {
@@ -1711,13 +1508,12 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     return toggle;
   }
   function render() {
-    if (host.inline && (state.centerSelection?.domainId || state.centerSelection?.createDomain)) { renderDomainControls(); return; }
     // Keep the native drag source attached while a periodic host refresh arrives.
-    if (dragWorker || dragDomain) return;
+    if (dragWorker) return;
     const entries = state.projectTasks || [];
     const filter = state.centerFilter || {};
     const workers = state.centerView === "workers";
-    const key = [entries, state.projectDomains, state.domainsError, state.centerSelection, state.centerFilter, state.centerView, state.centerDetailOpen, state.workerOrder, orderError, state.domainOrder, domainOrderError, loading, error, notice, observedAt, t("maestro.center"), state.team, state.centerScope, state.hiddenWorkers, teamHistoryVersion];
+    const key = [entries, state.centerSelection, state.centerFilter, state.centerView, state.centerDetailOpen, state.workerOrder, orderError, loading, error, notice, observedAt, t("maestro.center"), state.team, state.centerScope, state.hiddenWorkers, teamHistoryVersion];
     if (renderKey && key.every((value, i) => value === renderKey[i])) return;
     // Native <details> toggle events are queued; capture actual open state before a fast refresh replaces nodes.
     for (const group of detail.querySelectorAll(".maestro-group")) {
@@ -1729,8 +1525,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const selected = state.centerSelection;
     const focused = document.activeElement;
     const focusTask = focused?.dataset?.centerTask, focusAgent = focused?.dataset?.centerAgent, focusGroup = focused?.dataset?.centerGroup;
-    // A periodic refresh must not take the caret away from a name being typed.
-    const focusInput = focused?.dataset?.domainInput, caret = focusInput ? focused.selectionStart : undefined;
     const sessionFocusInDetail = detail.contains(focused) && Boolean(focused?.dataset?.openSession);
     const detailFocus = detail.contains(focused) ? [...detail.querySelectorAll("button, summary")].indexOf(focused) : -1;
     // A field being written in the detail (rework, handoff reason) keeps its focus, caret and own scroll.
@@ -1741,14 +1535,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const historyFocused = focused?.classList?.contains("maestro-worker-history-block");
     const mainIds = [...new Set(entries.map(entry => entry.mainAgentId).filter(Boolean))];
     const assignments = app.maestroWorkers(entries);
-    const resolveDomain = (agentId, task) => app.maestroDomain(registry(), agentId, task);
-    // With the domain list, a worker's group is its real membership only; without it, the recorded name is shown as-is.
-    // A worker without a real membership has the empty key: the "membership required" section, never a domain.
-    const placedDomain = (agentId, recorded, task) => {
-      if (!registry()) return resolveDomain(agentId, task);
-      const membership = app.maestroMembership(registry(), agentId, recorded);
-      return membership.state === "placed" ? { key: membership.domainId, name: membership.name } : { key: "", name: "" };
-    };
     function options(element, values, value) {
       if (!element) return;
       if (element.options.length !== values.length || values.some(([id, label], index) => element.options[index]?.value !== id || element.options[index]?.textContent !== label)) {
@@ -1756,18 +1542,10 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       }
       element.value = value || "";
     }
-    // The Domains tab (domain-center.js) owns its own selection; these two tabs reflect only their own views.
     workerView?.setAttribute("aria-selected", String(workers)); taskView?.setAttribute("aria-selected", String(state.centerView === "tasks"));
     workerView?.setAttribute("tabindex", workers ? "0" : "-1"); taskView?.setAttribute("tabindex", state.centerView === "tasks" ? "0" : "-1");
     list.setAttribute("aria-label", t(workers ? "maestro.workers" : "maestro.tasks"));
     list.classList.toggle("is-workers", workers);
-    // Groups are the listed domains; a worker without a real membership is listed under "membership required".
-    if (domain) document.getElementById("maestro-domain-filter").hidden = false;
-    if (domainAdd) { domainAdd.hidden = !workers || !editable(); domainAdd.disabled = Boolean(domainEdit); }
-    // Filter values are domain IDs (or a recorded name not yet in the list), so a rename keeps the filter.
-    // A legacy unnamed domain kept its former placeholder text; that is not a name, so it is shown as unnamed.
-    const domainChoices = new Map((registry()?.domains || []).map(item => [item.id, item.provisional ? t("maestro.domainUnnamed") : item.name]));
-    const provisional = new Set((registry()?.domains || []).filter(item => item.provisional).map(item => item.id));
     options(scope, [["", t("maestro.scope") + ": " + t("maestro.all")], ...mainIds.map(id => [id, id])], filter.scope);
     if (statusOptions && !statusOptions.children.length) {
       for (const id of ["", ...statuses]) {
@@ -1783,37 +1561,22 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const rows = entries.flatMap(entry => entry.tasks.map(task => {
       const latest = latestRun(task.runs);
       const owner = task.workAgentId || task.runs?.find(run => run.role === "work")?.agentId;
-      const placed = placedDomain(owner, task.domain, task);
-      return { entry, task, domain: placed.key, domainName: placed.name, status: app.maestroStatus(entry, task), run: latest, at: activityTime(latest) || entry.updatedAt };
+      return { entry, task, owner, status: app.maestroStatus(entry, task), run: latest, at: activityTime(latest) || entry.updatedAt };
     }));
     const needle = (filter.search || "").toLocaleLowerCase();
     const matches = value => (!filter.scope || value.entry.mainAgentId === filter.scope) && (!needle ||
-      [value.task.title, value.task.id, value.entry.id, value.entry.title, value.agentId, value.domainName, value.task.domain,
+      [value.task.title, value.task.id, value.entry.id, value.entry.title, value.agentId,
         ...(value.runs || value.task.runs || []).map(run => [run.agentId, run.runId, run.model, run.result?.summary].join(" "))]
         .join(" ").toLocaleLowerCase().includes(needle));
-    const visible = rows.filter(value => matches(value) && (!filter.domain || (value.domain || "__required") === filter.domain)
+    const visible = rows.filter(value => matches(value)
       && (!selectedStatuses().length || selectedStatuses().includes(value.status)));
     const workerRows = assignments.map(value => {
       const run = latestRun(value.runs);
-      const placed = placedDomain(value.agentId, value.task.domain, value.task);
-      return { ...value, run, domain: placed.key, domainName: placed.name, status: app.maestroAssignment(value.task, run), at: activityTime(run) || value.entry.updatedAt };
+      return { ...value, run, status: app.maestroAssignment(value.task, run), at: activityTime(run) || value.entry.updatedAt };
     });
-    for (const value of [...rows, ...workerRows]) if (value.domain && !domainChoices.has(value.domain)) domainChoices.set(value.domain, value.domainName);
-    options(domain, [["", t("maestro.domain") + ": " + t("maestro.all")],
-      ...[...domainChoices].sort((left, right) => left[1].localeCompare(right[1]))
-        .map(([id, name]) => [id, name]),
-      ...([...rows, ...workerRows].some(value => !value.domain) ? [["__required", t("maestro.membershipRequired")]] : [])], filter.domain);
     updateFilterCount();
     positionFilterPopover();
-    // Each worker's membership, from its recorded agent ID; the recorded allocation name is only a suggestion.
-    const workerIndex = app.maestroWorkerIndex(workerRows, registry()).map(worker => {
-      if (!registry()) return worker;
-      const membership = app.maestroMembership(registry(), worker.agentId, recordedDomain(worker.rows));
-      // A worker needing a domain shows its recorded name once, in its membership line, not again as a work-area tag.
-      return { ...worker, membership, domain: membership.state === "placed" ? membership.domainId : "", domainName: membership.name || "",
-        ...(membership.state === "placed" ? {} : { responsibility: "" }) };
-    });
-    const removed = registry()?.removedWorkers || {};
+    const workerIndex = app.maestroWorkerIndex(workerRows);
     // The plugin's team roster (when the runtime has it) adds what the task records cannot say: who is held by a decision
     // or a failed loop, queued work, and the model of runs outside tasks. Only recorded values are used.
     const roster = state.team?.status === "ok" ? new Map(state.team.workers.map(item => [item.agentId, item])) : undefined;
@@ -1827,29 +1590,27 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     // "Active" = something to watch or act on: open tasks, a decision, queued or uncertain records, or a failed loop.
     const isActive = worker => worker.current.length > 0 || ["running", "waiting", "blocked", "decision"].includes(worker.status)
       || (worker.team ? ["busy", "queued", "waiting-human", "uncertain"].includes(worker.team.availability) || worker.team.failed.length > 0 : worker.status === "failed");
-    const listedWorkers = teamWorkers.filter(worker => !removed[worker.agentId]);
+    const listedWorkers = teamWorkers;
     const activeCount = listedWorkers.filter(isActive).length;
     // The first visit opens on active work when there is any; a chosen scope is kept. A search always looks at everyone.
     const scopeChoice = state.centerScope || (activeCount ? "active" : "all");
     const activeOnly = workers && scopeChoice === "active" && !needle;
-    // A worker is listed once, under its membership (or its latest task's domain), when any of its tasks matches.
-    const visibleWorkers = teamWorkers.filter(worker => !removed[worker.agentId]
-      && (!activeOnly || isActive(worker))
+    // A worker is listed once when any of its tasks matches.
+    const visibleWorkers = teamWorkers.filter(worker => (!activeOnly || isActive(worker))
       && worker.rows.some(matches)
       && (!selectedStatuses().length || selectedStatuses().includes(worker.status))
-      && (filter.showHidden || !(state.hiddenWorkers || []).includes(worker.agentId))
-      && (!filter.domain || (worker.domain || "__required") === filter.domain));
+      && (filter.showHidden || !(state.hiddenWorkers || []).includes(worker.agentId)));
     // Workers with team records but no task records (direct runs): listed under their own group, never dropped.
     const listedIds = new Set(teamWorkers.map(worker => worker.agentId));
-    const teamOnly = workers && roster ? state.team.workers.filter(item => item.role !== "main" && !item.removed && !listedIds.has(item.agentId) && !removed[item.agentId]
+    const teamOnly = workers && roster ? state.team.workers.filter(item => item.role !== "main" && !listedIds.has(item.agentId)
       && (!activeOnly || ["busy", "queued", "waiting-human", "uncertain"].includes(item.availability) || item.failed.length > 0)
-      && (!needle || [item.agentId, item.model, item.lastModel, item.latestRun?.model, item.domain?.name].join(" ").toLocaleLowerCase().includes(needle))
+      && (!needle || [item.agentId, item.model, item.lastModel, item.latestRun?.model].join(" ").toLocaleLowerCase().includes(needle))
       && (filter.showHidden || !(state.hiddenWorkers || []).includes(item.agentId))
-      && (!selectedStatuses().length || selectedStatuses().includes(item.availability === "waiting-human" ? "decision" : app.maestroActivity(item.latestRun))) && !filter.domain && !filter.scope) : [];
+      && (!selectedStatuses().length || selectedStatuses().includes(item.availability === "waiting-human" ? "decision" : app.maestroActivity(item.latestRun))) && !filter.scope) : [];
     if (scopeSwitch) {
       scopeSwitch.hidden = !workers;
       scopeActive.textContent = t("maestro.scopeActive", activeCount);
-      scopeAll.textContent = t("maestro.scopeAll", listedWorkers.length + (roster ? state.team.workers.filter(item => item.role !== "main" && !item.removed && !listedIds.has(item.agentId)).length : 0));
+      scopeAll.textContent = t("maestro.scopeAll", listedWorkers.length + (roster ? state.team.workers.filter(item => item.role !== "main" && !listedIds.has(item.agentId)).length : 0));
       scopeActive.setAttribute("aria-pressed", String(scopeChoice === "active")); scopeAll.setAttribute("aria-pressed", String(scopeChoice !== "active"));
       scopeSwitch.dataset.searching = String(Boolean(needle));
       scopeSwitch.title = needle ? t("maestro.scopeSearchAll") : "";
@@ -1877,131 +1638,16 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       problem.setAttribute("role", "status");
       list.append(problem);
     }
-    if (state.domainsError) {
-      const problem = node("p", t("maestro.domainsUnavailable", state.domainsError), "maestro-error maestro-list-notice");
-      problem.setAttribute("role", "status");
-      list.append(problem);
-    }
-    const filtered = Boolean(filter.search || selectedStatuses().length || filter.scope || filter.domain);
+    const filtered = Boolean(filter.search || selectedStatuses().length || filter.scope);
     const order = (left, right) => String(right.at || "").localeCompare(String(left.at || ""));
     const sectionOf = value => app.maestroSection(value.status, value.at, now);
     const rank = value => sections.indexOf(sectionOf(value));
-    // Worker view: domain → worker → assigned task and result. Status and time only order rows inside a worker;
-    // they never replace the domain/worker grouping.
-    // Workers still needing a domain lead (they need the Human), then named domains, then legacy unnamed ones.
-    const domainPlaces = new Map((Array.isArray(state.domainOrder) ? state.domainOrder : []).map((id, index) => [id, index]));
-    const groupOrder = (left, right) => Number(Boolean(left)) - Number(Boolean(right)) || Number(provisional.has(left)) - Number(provisional.has(right))
-      || (domainPlaces.has(left) && domainPlaces.has(right) ? domainPlaces.get(left) - domainPlaces.get(right)
-        : domainPlaces.has(left) ? -1 : domainPlaces.has(right) ? 1 : (domainChoices.get(left) || "").localeCompare(domainChoices.get(right) || ""));
-    const domainGroups = workers ? [...new Set(shown.map(value => value.domain || ""))].sort(groupOrder) : [];
-    // A new domain starts in the editor; it has no workers until one is placed in it.
+    // Worker view: one list of workers, each with its assigned task and result. Work-area domains were removed
+    // (Human decision 2026-11-05); status and time order the rows, and a saved order (moved by the Human) wins.
     if (workers && orderError) { const problem = node("p", orderError, "maestro-error maestro-drag-error maestro-order-error"); problem.setAttribute("role", "alert"); list.append(problem); }
-    if (workers && domainOrderError) { const problem = node("p", domainOrderError, "maestro-error maestro-domain-order-error"); problem.setAttribute("role", "alert"); list.append(problem); }
-    if (workers && editable()) {
-      if (domainEditError?.origin === "drag") { const problem = node("p", domainEditError.text, "maestro-error maestro-domain-error maestro-drag-error"); problem.setAttribute("role", "alert"); list.append(problem); }
-      // A new domain is named before it exists.
-      if (domainEditor?.origin === "create") list.append(domainNameEditor("create", domainEditor.value ?? "", name => sendDomainEdit({ type: "domain.create", name }, "create")));
-      else if (domainEditError?.origin === "create") { const problem = node("p", domainEditError.text, "maestro-error maestro-domain-error"); problem.setAttribute("role", "alert"); list.append(problem); }
-      // Every listed domain stays visible (and droppable) even while empty; there is no fallback group.
-      for (const item of registry().domains) if (!filtered && !domainGroups.includes(item.id)) domainGroups.push(item.id);
-      domainGroups.sort(groupOrder);
-    }
-    if (workers && domainGroups.length) list.append(workerListHeader());
-    for (const domainId of domainGroups) {
-      const members = shown.filter(value => (value.domain || "") === domainId);
-      const domainKey = JSON.stringify(["domain", domainId]);
-      const domainOpen = filtered || !state.centerCollapsed?.[domainKey];
-      const domainName = domainChoices.get(domainId) || "";
-      // The empty key is not a domain: it lists workers whose membership the Human still has to choose.
-      const header = groupHeader(domainKey, domainId ? domainName : t("maestro.membershipRequired"), members.length, domainOpen,
-        [provisional.has(domainId) ? t("maestro.domainProvisional") : "", t("maestro.assignments", members.reduce((sum, value) => sum + value.rows.length, 0))].filter(Boolean).join(" · "));
-      if (provisional.has(domainId)) header.dataset.provisional = "true";
-      header.classList.add("maestro-domain-toggle");
-      header.children[1].classList.add("maestro-domain-name");
-      header.querySelector(".maestro-count").textContent = " · " + t("maestro.domainWorkers", members.length);
-      const summary = header.querySelector(".maestro-group-summary");
-      if (summary) summary.textContent = " · " + summary.textContent;
-      header.dataset.domain = domainId ? domainName : "__required";
-      if (domainId) header.dataset.domainKey = domainId;
-      else header.dataset.membershipRequired = "true";
-      // Drop targets: listed, named domains only (by ID, including empty or collapsed ones). A legacy unnamed domain is
-      // named first; nothing can be dropped back into "membership required".
-      const droppable = editable() && !filtered && Boolean(domainId) && registry().domains.some(item => item.id === domainId && !item.provisional);
-      if (droppable) {
-        header.dataset.dropTarget = domainId;
-        header.draggable = !domainEdit;
-        header.addEventListener("dragstart", event => {
-          dragDomain = domainId;
-          event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData("application/x-agent-factory-domain", domainId);
-          event.dataTransfer.setData("text/plain", domainId);
-          header.classList.add("is-drag-source"); list.classList.add("is-domain-dragging");
-        });
-        header.addEventListener("dragend", () => {
-          dragDomain = undefined; list.classList.remove("is-domain-dragging"); clearReorderMarks();
-          renderKey = undefined; render();
-        });
-        header.addEventListener("dragover", event => {
-          if (dragDomain) {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = dragDomain === domainId ? "none" : "move";
-            if (dragDomain === domainId) return;
-            const box = header.getBoundingClientRect();
-            const after = event.clientY > box.top + box.height / 2;
-            for (const other of list.querySelectorAll(".maestro-domain-toggle.is-reorder-target")) if (other !== header) {
-              other.classList.remove("is-reorder-target"); delete other.dataset.dropPosition;
-            }
-            header.classList.add("is-reorder-target"); header.dataset.dropPosition = after ? "after" : "before";
-            return;
-          }
-          if (!dragWorker) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = dragWorker.from === domainId ? "none" : "move";
-          header.classList.toggle("is-drop-target", dragWorker.from !== domainId);
-        });
-        header.addEventListener("dragleave", event => {
-          if (header.contains(event.relatedTarget)) return;
-          header.classList.remove("is-drop-target", "is-reorder-target"); delete header.dataset.dropPosition;
-        });
-        header.addEventListener("drop", event => {
-          event.preventDefault();
-          if (dragDomain) {
-            const moving = dragDomain, after = header.dataset.dropPosition === "after";
-            dragDomain = undefined; list.classList.remove("is-domain-dragging"); clearReorderMarks();
-            const ids = domainGroups.filter(id => registry().domains.some(item => item.id === id && !item.provisional));
-            const order = app.maestroReorder(ids, state.domainOrder || [], moving, domainId, after, registry().domains.map(item => item.id));
-            if (order && !domainEdit) saveDomainOrder(order);
-            return;
-          }
-          header.classList.remove("is-drop-target");
-          const moving = dragWorker; dragWorker = undefined; list.classList.remove("is-dragging");
-          // Dropping on the worker's own group, or with an edit still saving, changes nothing.
-          if (!moving || moving.from === domainId || domainEdit) return;
-          sendDomainEdit({ type: "domain.assign", agentId: moving.agentId, domainId }, "drag");
-        });
-      }
-      header.disabled = filtered;
-      const listed = registry()?.domains.find(item => item.id === domainId);
-      if (listed) header.title = changeLabel(listed.nameSetBy);
-      if (domainEditor?.origin === "rename:" + domainId) {
-        list.append(domainNameEditor("rename:" + domainId, domainEditor.value ?? (provisional.has(domainId) ? "" : domainName), name => sendDomainEdit({ type: "domain.rename", domainId, name }, "rename:" + domainId)));
-      } else if (domainEditor?.origin === "adopt:" + domainId) {
-        list.append(domainNameEditor("adopt:" + domainId, domainEditor.value ?? domainName, name => sendDomainEdit({ type: "domain.create", name }, "adopt:" + domainId)));
-      } else {
-        list.append(header);
-        // Listed domains are renamed; a recorded name not yet listed is added to the list under that name.
-        if (domainId && editable()) {
-          const edit = button("", () => { domainEditor = { origin: (listed ? "rename:" : "adopt:") + domainId, value: provisional.has(domainId) ? "" : domainName }; domainEditError = undefined; renderKey = undefined; render();
-            center.querySelector("[data-domain-input]")?.focus(); }, "maestro-icon-button maestro-domain-edit");
-          edit.append(icon(listed ? "M11 2.5l2.5 2.5L6 12.5H3.5V10z" : "M8 3v10M3 8h10"));
-          const label = t(listed ? "maestro.domainRename" : "maestro.domainAdopt", domainName);
-          edit.setAttribute("aria-label", label); edit.title = label;
-          edit.disabled = Boolean(domainEdit);
-          header.classList.add("has-edit");
-          list.append(edit);
-        }
-      }
-      if (!domainOpen) continue;
+    if (workers && shown.length) {
+      list.append(workerListHeader());
+      const members = shown.slice();
       // One row per worker: the worker first, then its latest task; running work leads, then the latest activity.
       // A saved order (moved by the Human) wins over that; workers it does not name yet keep the usual order and lead.
       const sorted = members.sort((left, right) => rank(left) - rank(right) || order(left, right));
@@ -2018,15 +1664,15 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       const place = { group: arranged.map(worker => worker.agentId), known: workerIndex.map(worker => worker.agentId) };
       for (const worker of arranged) list.append(workerRowFor({ ...worker, duplicate: duplicate.get(worker.agentId) }, selected, place));
     }
-    // Workers known only from team records (runs outside any task): one collapsible group after the domains.
+    // Workers known only from team records (runs outside any task): one collapsible group after the listed workers.
     if (teamOnly.length) {
       const key = JSON.stringify(["team-only"]);
       const open = Boolean(needle) || state.centerCollapsed?.[key] === false;
-      if (!domainGroups.length) list.append(workerListHeader());
+      if (!(workers && shown.length)) list.append(workerListHeader());
       list.append(groupHeader(key, t("maestro.teamOnly"), teamOnly.length, open, t("maestro.teamOnlyNote")));
       if (open) for (const item of teamOnly) list.append(teamOnlyRow(item));
     }
-    // Task view: a kanban board with one column per recorded task state; domain and assignees are card details.
+    // Task view: a kanban board with one column per recorded task state; assignees are card details.
     if (!workers && shown.length) {
       const board = node("div", undefined, "maestro-board");
       board.setAttribute("role", "group");
@@ -2076,7 +1722,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     if (open) applyListWidth();
     delete detail.dataset.view;
     if (open && chosenSupervision) renderSupervision(rows);
-    else if (open && chosenWorker) renderWorkerDetail(chosenWorker, removed);
+    else if (open && chosenWorker) renderWorkerDetail(chosenWorker);
     else if (open && chosenTeam) {
       detail.replaceChildren(); detail.dataset.workerId = chosenTeam.agentId;
       delete detail.dataset.workflowId; delete detail.dataset.taskId;
@@ -2086,11 +1732,10 @@ globalThis.AgentFactoryChat.maestro = function (host) {
       const title = node("div", undefined, "maestro-detail-title");
       title.append(node("h2", chosenTeam.latestRun?.model || chosenTeam.model || chosenTeam.agentId), close);
       const facts = node("dl", undefined, "maestro-facts maestro-worker-assignment");
-      field(facts, t("maestro.taskDomain"), t("maestro.unrecorded"));
       field(facts, t("maestro.assignedFor"), t("maestro.purposeUnset"));
       const empty = { entry: {}, task: {}, run: chosenTeam.latestRun };
       const worker = { agentId: chosenTeam.agentId, team: chosenTeam, rows: [], active: [], current: [], latest: empty };
-      header.append(title, host.inline ? manageSection(worker, removed, type => workerPending[chosenTeam.agentId + "/" + type]) : node("span"), facts);
+      header.append(title, host.inline ? manageSection(worker, type => workerPending[chosenTeam.agentId + "/" + type]) : node("span"), facts);
       const history = workerHistorySection({ agentId: chosenTeam.agentId, team: chosenTeam, rows: [], active: [] });
       history.tabIndex = 0; history.setAttribute("aria-label", t("maestro.workerTasks"));
       if (chosenTeam.latestRun) history.append(teamDocuments(chosenTeam.agentId, chosenTeam.latestRun));
@@ -2101,11 +1746,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const history = detail.querySelector(".maestro-worker-history-block");
     if (history) history.scrollTop = historyScroll;
     restoreListAnchor(anchor, listScroll);
-    const typing = focusInput && [...center.querySelectorAll("[data-domain-input]")].find(value => value.dataset.domainInput === focusInput);
-    const opened = domainFocus && [...center.querySelectorAll("[data-domain-input]")].find(value => value.dataset.domainInput === domainFocus);
-    if (opened) { domainFocus = undefined; opened.focus(); opened.select(); }
-    else if (typing) { typing.focus(); typing.setSelectionRange(caret, caret); }
-    else if (fieldFocus && detail.querySelector("#" + CSS.escape(fieldFocus.id))?.disabled === false) {
+    if (fieldFocus && detail.querySelector("#" + CSS.escape(fieldFocus.id))?.disabled === false) {
       const field = detail.querySelector("#" + CSS.escape(fieldFocus.id));
       field.focus({ preventScroll: true });
       if (typeof fieldFocus.start === "number") field.setSelectionRange(fieldFocus.start, fieldFocus.end);
@@ -2330,34 +1971,12 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     dialog.addEventListener("close", () => { dialog.remove(); if (priorFocus?.isConnected) priorFocus.focus(); else document.getElementById("maestro-refresh")?.focus(); });
     center.append(dialog); dialog.showModal(); close.focus();
   }
-  function renderDomainControls() {
-    const chosen = registry()?.domains.find(item => item.id === state.centerSelection?.domainId);
-    const create = state.centerSelection?.createDomain;
-    const focus = document.activeElement?.dataset?.domainInput, caret = document.activeElement?.selectionStart;
-    detail.hidden = false; detail.replaceChildren(); detail.dataset.view = "domain";
-    if (!editable() || !chosen && !create) { detail.append(node("p", state.domainsError || t("maestro.membershipUnknown"))); return; }
-    const origin = create ? "create" : "rename:" + chosen.id;
-    if (domainEditor?.origin !== origin) domainEditor = { origin, value: create ? "" : chosen.name };
-    detail.append(domainNameEditor(origin, domainEditor?.origin === origin ? domainEditor.value : create ? "" : chosen.name,
-      name => sendDomainEdit(create ? { type: "domain.create", name } : { type: "domain.rename", domainId: chosen.id, name }, origin)));
-    if (!create) {
-      const order = [...new Set([...(state.domainOrder || []), ...registry().domains.map(item => item.id)])].filter(id => registry().domains.some(item => item.id === id));
-      const index = order.indexOf(chosen.id), actions = node("div", undefined, "maestro-actions");
-      for (const [delta, key] of [[-1, "work.moveUp"], [1, "work.moveDown"]]) {
-        const buttonNode = button(t(key), () => { const next = [...order]; [next[index], next[index + delta]] = [next[index + delta], next[index]]; saveDomainOrder(next); }, "maestro-button");
-        buttonNode.disabled = Boolean(domainOrderPending) || index + delta < 0 || index + delta >= order.length; actions.append(buttonNode);
-      }
-      detail.append(actions); if (domainOrderError) detail.append(node("p", domainOrderError, "maestro-error"));
-    }
-    if (focus) { const input = detail.querySelector("[data-domain-input]"); input?.focus({ preventScroll: true }); if (typeof caret === "number") input?.setSelectionRange(caret, caret); }
-  }
   function showControls(item) {
     state.centerFilter = {}; state.centerScope = "all"; state.centerDetailOpen = true;
     state.centerView = item.kind === "task" ? "tasks" : "workers";
-    state.centerSelection = item.kind === "domain" ? { domainId: item.domainId } : item.kind === "create-domain" ? { createDomain: true }
-      : item.kind === "task" && item.workflowId && item.taskId ? { workflowId: item.workflowId, taskId: item.taskId, agentId: item.agentId }
+    state.centerSelection = item.kind === "task" && item.workflowId && item.taskId ? { workflowId: item.workflowId, taskId: item.taskId, agentId: item.agentId }
         : ["performer", "verification"].includes(item.kind) && item.agentId ? { agentId: item.agentId } : undefined;
     renderKey = undefined; render();
   }
-  return { render, receive, observed, showControls, teamHistoryResult, domainResult, workerResult, showNotice, supervisionResult, handoffModelsResult, workerOrderResult, domainOrderResult, workerVisibilityResult, requestView };
+  return { render, receive, observed, showControls, teamHistoryResult, workerResult, showNotice, supervisionResult, handoffModelsResult, workerOrderResult, workerVisibilityResult, requestView };
 };

@@ -607,6 +607,15 @@ button.act-row { cursor: pointer; }
 .timeline > article.message-user.message-session-continuation { margin-top: 0.25em; }
 .timeline > article.message-user.message-session-continuation::before { content: none; }
 
+/* Related questions and their original answers form a visual thread under the selected topic answer. */
+.timeline > article.message-thread-reply {
+  width: calc(100% - 12px);
+  margin-left: 12px;
+  padding-left: 10px;
+  border-left: 2px solid var(--vscode-panel-border); }
+.timeline > article.message-thread-reply.message-user { padding-right: 40px; }
+.timeline > article.message-thread-root { margin-bottom: 0.5em; }
+
 .vscode-light .timeline,
 .vscode-high-contrast-light .timeline {
   --af-cli-user-background: color-mix(in srgb, var(--af-cli-background) 94%, black);
@@ -935,10 +944,10 @@ button.act-row { cursor: pointer; }
 /* Transcript text remains selectable; action labels stay outside copied selections. */
 .timeline .message-content { user-select: text; }
 .timeline .message-content button { user-select: none; }
-/* Each answer owns its copy gutter, including separate answers in a grouped response. */
-.answer-copy-host { position: relative; min-height: 26px; padding-right: 40px; }
-.answer-copy-rail { position: absolute; top: 0; bottom: 0; right: 6px; width: 26px; pointer-events: none; }
-.answer-copy.setting-button { position: sticky; top: 0; display: grid; place-items: center; place-content: center; gap: 0; width: 26px; height: 26px; min-width: 0; padding: 0; margin: 0; color: var(--af-muted); pointer-events: auto; }
+/* Keep answer actions above the complete rendered answer so report cards and tables retain full width. */
+.answer-copy-host { min-width: 0; }
+.answer-copy-rail { display: flex; justify-content: flex-end; width: 100%; min-height: 26px; margin: 0 0 4px; }
+.answer-copy.setting-button { display: grid; place-items: center; place-content: center; gap: 0; width: 26px; height: 26px; min-width: 0; padding: 0; margin: 0; color: var(--af-muted); }
 .answer-copy svg { display: block; width: 15px; height: 15px; }
 .answer-copy:hover { color: var(--af-foreground); background: var(--af-hover-background); }
 /* Provider image artifacts are independent of assistant Markdown/report cards. */

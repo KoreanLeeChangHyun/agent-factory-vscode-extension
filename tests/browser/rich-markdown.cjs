@@ -56,10 +56,18 @@ async function checkReportCard(page) {
   const fs = require('node:fs'), path = require('node:path');
   const directory = require('../support/artifact-output.cjs').artifactDirectory('report-card');
   fs.mkdirSync(directory, { recursive: true });
+  const copyButton = page.locator('#timeline .message-assistant').last().locator('.answer-copy');
   for (const width of [795, 465]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = await card.boundingBox();
+    const copyBounds = await copyButton.boundingBox();
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, 'the card stays within the viewport');
+    assert.ok(copyBounds.y + copyBounds.height <= bounds.y, 'the copy button sits above the complete report card');
+    assert.equal(await card.locator('tbody tr:last-child td:last-child').innerText(), '없음', 'the final report cell remains available');
+    const tableSize = await card.locator('table').evaluate(table => ({ scrollWidth: table.scrollWidth, clientWidth: table.clientWidth,
+      cardWidth: table.closest('.work-doc-card').clientWidth, overflow: getComputedStyle(table).overflowX }));
+    assert.equal(tableSize.overflow, 'auto', 'the full table remains horizontally reachable inside its card when needed');
+    assert.ok(tableSize.scrollWidth >= tableSize.clientWidth, `the table keeps its full content width: ${JSON.stringify(tableSize)}`);
     assert.equal(await card.evaluate(node => getComputedStyle(node).borderTopWidth), '1px');
     await card.screenshot({ path: path.join(directory, 'report-card-' + width + '.png') });
   }

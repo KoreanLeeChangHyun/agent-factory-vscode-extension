@@ -477,11 +477,13 @@ test("the previous reference-index instructions remain restorable after further 
 
 test("report notifications recorded with earlier report guidance stay hidden in restored history", () => {
   // 2026-10-18: the report guidance gained the report run's own status, then the result-alignment check; 2026-10-20 replaced
-  // that check with relaying the result as reported. Records written with each earlier wording keep restoring as background reports.
-  const { WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_READ_GUIDANCE, WORKFLOW_REPORT_GUIDANCE, CHILD_REPORT_GUIDANCE } = notificationContext;
+  // that check with relaying the result as reported; 2026-11-01 (message 05cc11d6) added continuing the request's plan after it.
+  // Records written with each earlier wording keep restoring as background reports.
+  const { WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_READ_GUIDANCE, WORKFLOW_REPORT_GUIDANCE, CHILD_REPORT_GUIDANCE,
+    RELAY_ONLY_WORKFLOW_REPORT_GUIDANCE, RELAY_ONLY_CHILD_REPORT_GUIDANCE } = notificationContext;
   for (const guidance of [WORKFLOW_REPORT_GUIDANCE, CHILD_REPORT_GUIDANCE]) {
-    assert.match(guidance, /Report the performer's result exactly as reported[\s\S]*Your status is this report's/);
-    assert.doesNotMatch(guidance, /compare its brief's Done|loop\.py revise/);
+    assert.match(guidance, /Report the performer's result exactly as reported[\s\S]*Then continue the request's plan[\s\S]*Your status is this report's/);
+    assert.doesNotMatch(guidance, /compare its brief's Done|Do not redispatch|revise the task on your own initiative/);
   }
   const aligned = { workflow: "Reference index only. The engine owns execution. Read omitted task and run details from statePath. Before reporting a completed task, compare its brief's Done (the task's requestPath) with evidence you can read: the result and receipt, changed paths in read-only Git, the named files and records, and the captures and logs the result cites. Do not review implementation or rerun tests. On a gap, at most twice per task (userRevisionCount), run loop.py revise with actor main, the Human's source message from the brief's References as authorization and the exact gap as message; this re-runs the same task and is not a new dispatch. Tell the Human in one line. Otherwise report the outcome with the evidence checked. Distinguish work, Verification, integration, preservation, cleanup and blockers; Goal completion alone is not a pass. Do not restart, redispatch or grant approval. Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it.",
     child: "Use installed exec.py with agentId and runId to read needed state/result/receipt records. Before reporting a completed task, compare its brief's Done (the task's requestPath) with evidence you can read: the result and receipt, changed paths in read-only Git, the named files and records, and the captures and logs the result cites. Do not review implementation or rerun tests. Report a gap with its evidence. The engine owns transitions; do not reconcile or advance the loop; do not automatically grant approval or retry failed work. Do not redispatch. Report the captured route's stage or result, failures and required input; work or Goal completion is not a Verification pass. Preserve IDs and pending user questions. Record terminal tasks and evidence in bound Main progress. Your status is this report's: completed once you reported the outcome, even a failure or cancellation; failed only if you could not report it." };
@@ -491,7 +493,7 @@ test("report notifications recorded with earlier report guidance stay hidden in 
   const engine = (guidance, id) => `[Engine workflow result — not a new Human request]\n{"loopId":"${id}","status":"failed"}\n` + WORKFLOW_REPORT_READ_GUIDANCE + guidance;
   const child = guidance => '[Background workflow continuation — not a new Human request]\n{"agentId":"worker","runId":"old-run","status":"failed"}\n' + CHILD_REPORT_READ_GUIDANCE + guidance;
   for (const raw of [engine(beforeStatus(withStatus.workflow), "a"), engine(withStatus.workflow, "b"), engine(WORKFLOW_REPORT_GUIDANCE, "c"),
-    engine(aligned.workflow, "d"), child(aligned.child),
+    engine(aligned.workflow, "d"), child(aligned.child), engine(RELAY_ONLY_WORKFLOW_REPORT_GUIDANCE, "e"), child(RELAY_ONLY_CHILD_REPORT_GUIDANCE),
     child(beforeStatus(withStatus.child)), child(withStatus.child), child(CHILD_REPORT_GUIDANCE)]) {
     const restored = historyPresentation(raw, "direct", false);
     assert.equal(restored.text, "", raw.slice(0, 80));

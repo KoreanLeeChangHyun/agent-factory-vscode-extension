@@ -234,7 +234,10 @@ test('Codex request errors reject instead of returning completed earlier text', 
 });
 
 // A stream that stops mid-answer is reported as stalled; silence while the model is still reasoning is not.
-test('answer stall detection bounds only silence after answer text started', async () => {
+test('answer stall detection bounds only silence after answer text started', async t => {
+  // A real child process keeps the loop alive; this EventEmitter double has no OS handle.
+  const childHandle = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(childHandle));
   const run = (events, provider = 'codex', answerStallMs = 30) => {
     let killed = false;
     const { streamBotTurn } = load(() => {

@@ -4,8 +4,8 @@ globalThis.AgentFactoryControlFlow = function (host) {
   const { container, vscode, t, show } = host;
   const chats = new Map();
   const projection = new Map();
-  const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode, saved: host.saved, perSession: host.perSession, persistPerSession: host.persistPerSession, pendingLimit: host.pendingLimit, persistPendingLimit: host.persistPendingLimit, persist: host.persist, openDetail: host.openDetail, teamRooms: host.teamRooms, registry: () => registry });
-  let entries = [], team, teamError, tasksError, registry, pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [], domainOrder = [], queueEnabled = false, disconnected = false, snapshotPending = false, buffered = [], cursor = 0;
+  const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode, saved: host.saved, perSession: host.perSession, persistPerSession: host.persistPerSession, pendingLimit: host.pendingLimit, persistPendingLimit: host.persistPendingLimit, persist: host.persist, openDetail: host.openDetail, teamRooms: host.teamRooms });
+  let entries = [], team, teamError, tasksError, pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [], queueEnabled = false, disconnected = false, snapshotPending = false, buffered = [], cursor = 0;
   let selection, visible = false, tracked = [];
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
@@ -27,10 +27,8 @@ globalThis.AgentFactoryControlFlow = function (host) {
     }
     if (message.type === "project.tasks") {
       if (message.modelAliases) modelAliases = message.modelAliases;
-      if (message.domains) registry = message.domains;
       if (Array.isArray(message.hiddenWorkers)) hiddenWorkers = message.hiddenWorkers;
       if (Array.isArray(message.workerOrder)) workerOrder = message.workerOrder;
-      if (Array.isArray(message.domainOrder)) domainOrder = message.domainOrder;
       tasksError = message.error;
       if (!message.error) {
         entries = message.entries || [];
@@ -41,7 +39,6 @@ globalThis.AgentFactoryControlFlow = function (host) {
     }
     if (message.type === "worker.visibility.result" && Array.isArray(message.hiddenWorkers)) { hiddenWorkers = message.hiddenWorkers; render(); return false; }
     if (message.type === "worker.order.result" && Array.isArray(message.order)) { workerOrder = message.order; render(); return false; }
-    if (message.type === "domain.order.result" && Array.isArray(message.order)) { domainOrder = message.order; render(); return false; }
     if (message.type === "conductor.state") {
       if (message.enabled && !queueEnabled) snapshotPending = true;
       queueEnabled = message.enabled;
@@ -107,7 +104,7 @@ globalThis.AgentFactoryControlFlow = function (host) {
   function render() {
     if (!visible) return;
     const error = tasksError || teamError || (team?.status === "error" ? team.error : "") || (disconnected ? t("conductorFlow.disconnected") : "");
-    const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, team, registry, pools, performers, modelAliases, hiddenWorkers, workerOrder, domainOrder,
+    const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, team, pools, performers, modelAliases, hiddenWorkers, workerOrder,
       rows: queueEnabled ? [...projection.values()] : [], disconnected, tasksError: Boolean(tasksError || teamError || team?.status === "error"), tracked });
     host.onModel?.(model);
     const surface = graph.render(model, error);

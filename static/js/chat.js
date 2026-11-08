@@ -526,8 +526,6 @@
     .map(run => ({ agentId: run.agentId, runId: run.runId }));
   vscode.postMessage({ type: "client.ready", pendingMessageIds: state.pendingRequests.map(item => item.id), pendingRequests: chatPendingQueue.requestSnapshots(),
     ...(unfinishedRuns.length ? { unfinishedRuns } : {}) });
-  // Task labels name their domain from the project list; the chat reads it once and after each domain edit.
-  if (!settingsHome) vscode.postMessage({ type: "domains.request" });
   const restoreImages = state.attachments.filter(function (item) { return item.kind === "image"; })
     .map(function (item) { return { id: item.id, name: item.name, target: "composer" }; });
   for (const event of [...state.timeline, ...state.pendingRequests]) {
@@ -1542,18 +1540,6 @@
         state.draft = prompt.value;
         resizePrompt(); updateSendButton(); persist(false); prompt.focus();
         break;
-      case "project.domains":
-        domainSettings.receive(message);
-        if (message.domains && typeof message.domains === "object") {
-          state.projectDomains = message.domains;
-          state.projectDomainsVersion = (state.projectDomainsVersion || 0) + 1;
-          // A domain created from a task label is then attached to that task's worker.
-          const pending = state.domainLabelPending, fold = value => String(value || "").split(/\s+/).filter(Boolean).join(" ").toLocaleLowerCase();
-          const created = pending && message.domains.domains?.find(domain => fold(domain.name) === fold(pending.name));
-          if (created) { state.domainLabelPending = undefined; vscode.postMessage({ type: "domain.assign", agentId: pending.agentId, domainId: created.id, revision: message.domains.revision ?? 0 }); }
-          if (!settingsHome) renderTimeline();
-        } else if (message.error && state.domainLabelPending && message.domainId === "new") state.domainLabelPending = undefined;
-        break;
       case "project.tasks":
         if (!message.error) state.projectTasks = Array.isArray(message.entries) ? message.entries : [];
         if (contractListMessage) renderContractList();
@@ -2432,7 +2418,7 @@
       copy.append(createModeIcon("M9 9h12v12H9z M6 15H3V3h12v3", "message-copy-icon"));
       copy.addEventListener("click", () => vscode.postMessage({ type: "message.copy", text: copyText }));
       rail.append(copy);
-      content.append(rail);
+      content.insertBefore(rail, content.firstChild);
     }
 
     if (!event.streaming && event.runId && event.runId === state.pendingDecisionRunId && event.phase !== "commentary") {
@@ -2657,6 +2643,7 @@
     if (document.hidden) return;
     if (state.timeline.length && hasTranscriptSelection()) { selectionRenderPending = true; return; }
     selectionRenderPending = false;
+    const renderStartedAt = performance.now();
     chatConductorUi.prepareTimeline?.();
     cancelAnimationFrame(previewFrame);
     previewFrame = undefined;
@@ -2671,7 +2658,8 @@
     const endIndex = timelineEndId ? projectedTimeline.findIndex(item => item.id === timelineEndId) + 1 : projectedTimeline.length;
     const end = endIndex > 0 ? endIndex : projectedTimeline.length;
     const start = Math.max(0, end - 200);
-    const visibleEvents = projectedTimeline.slice(start, end);
+    const pageEvents = projectedTimeline.slice(start, end);
+    const visibleEvents = chatOutputPresenter.groupRelatedTimeline?.(pageEvents, projectedTimeline) || pageEvents;
     const retainedIds = new Set();
     let previousMessage = emptyState;
     const displayStates = messageViewStates;
@@ -2800,7 +2788,8 @@
       const managedView = managedGroup && globalThis.agentFactoryExecutionReferences.managedView(managedGroup.managed, state.childAgents, state.workflows);
       retainedIds.add(event.id);
       const existing = existingMessages.get(event.id);
-      const renderKey = [secureMessage(event), eventVersion(event), chatSyntax.syntaxRevision, uiLocale(), sessionContinuation,
+      const threadInfo = chatOutputPresenter.threadInfo?.(event);
+      const renderKey = [secureMessage(event), eventVersion(event), chatSyntax.syntaxRevision, uiLocale(), sessionContinuation, threadInfo?.kind, threadInfo?.rootId,
         event.images ? JSON.stringify(event.images) : null,
         event.presentation ? JSON.stringify([event.presentation, state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
         chatConductorUi.key?.(event),
@@ -2813,7 +2802,6 @@
         managedGroup ? state.role + ":" + (commandContexts.get(managedGroup.managed.agentId) || "") : null,
         managedGroup ? JSON.stringify([managedGroup.managed, managedGroup.events.map(eventVersion)]) : null,
         managedGroup ? JSON.stringify(managedView) : null,
-        managedGroup ? state.projectDomainsVersion : null,
         event.type === "activity" && event.phase === "started" ? state.running : null];
       const previousKey = existing && messageRenderKeys.get(existing);
       if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
@@ -2836,6 +2824,11 @@
       const message = document.createElement("article");
       message.className = "message message-" + (event.type === "interview" ? "assistant" : event.type);
       message.dataset.id = event.id;
+      if (threadInfo) {
+        message.classList.add(threadInfo.kind === "root" ? "message-thread-root" : "message-thread-reply");
+        message.dataset.threadRoot = threadInfo.rootId;
+        message.setAttribute("aria-label", threadInfo.kind === "reply" ? t("messageFlow.relatedTurn") : t("messageFlow.relatedGroup"));
+      }
       if (sessionContinuation) message.classList.add("message-session-continuation");
       const compaction = event.type === "activity" && event.category === "tool" &&
         ["Context compaction", "컨텍스트 압축", t("ui.context.compaction")].includes(event.title);
@@ -2981,6 +2974,10 @@
     chatNavigation.updateQuestionControl();
     timeline.setAttribute("aria-busy", String(state.running));
     chatConductorUi.finishTimeline?.();
+    const durationMs = Math.round(performance.now() - renderStartedAt);
+    if (durationMs >= 50) vscode.postMessage({ type: "client.log", level: "warn", event: "timeline.render.slow",
+      detail: JSON.stringify({ durationMs, total: state.timeline.length, projected: projectedTimeline.length,
+        mounted: messageElements.size, role: state.role, conductor: state.orchestrateMode }) });
     if (shouldFollowLatest) {
       autoScrollFrame = requestAnimationFrame(function () {
         // Recheck both the preference and reading position before following.
@@ -3161,169 +3158,6 @@
     statusSettings.hidden = false;
     selectSettingsTab(document.getElementById("settings-tab-general"));
   }
-  /** Settings → Domains: review actions are visible in each row; rename and merge editors stay inline. */
-  const domainSettings = (() => {
-    const root = document.getElementById("domain-settings");
-    let domains, assignments = {}, revision, error = "", pending, failed = {}, editing;
-    const drafts = {}, renames = {}, targets = {};
-    const make = (tag, props) => Object.assign(document.createElement(tag), props || {});
-    function send(domainId, message) {
-      if (pending !== undefined) return;
-      pending = domainId; delete failed[domainId]; render();
-      vscode.postMessage({ ...message, revision: revision ?? 0 });
-    }
-    function action(text, domainId, message, options = {}) {
-      const button = make("button", { type: "button", className: "maestro-button af-button--small", textContent: text });
-      button.disabled = pending !== undefined || options.disabled === true;
-      if (options.title) button.title = options.title;
-      button.addEventListener("click", () => send(domainId, message));
-      return button;
-    }
-    function problem(domainId) {
-      if (!failed[domainId]) return [];
-      const node = make("span", { className: "provider-error", textContent: t("ui.domains.failed", failed[domainId]) });
-      node.setAttribute("role", "alert");
-      return [node];
-    }
-    function members(domain) { return Object.values(assignments).filter(item => item?.domainId === domain.id).length; }
-    function nameCell(domain) {
-      const cell = make("span", { className: "domain-setting-name" });
-      cell.append(make("span", { textContent: domain.name, title: domain.aliases?.length ? t("ui.domains.aliases", domain.aliases.join(", ")) : domain.name }));
-      if (domain.proposed) cell.append(make("span", { className: "domain-setting-badge", textContent: t("ui.domains.proposed"), title: t("ui.domains.proposedHint") }));
-      return cell;
-    }
-    function focusControl(key) {
-      const control = [...root.querySelectorAll("[data-domain-focus]")].find(node => node.dataset.domainFocus === key);
-      control?.focus();
-      return control;
-    }
-    function editButton(domain, kind) {
-      const button = make("button", { type: "button", className: "maestro-button af-button--small", textContent: t("ui.domains." + kind) });
-      button.dataset.domainFocus = domain.id + ":" + kind;
-      button.disabled = pending !== undefined;
-      button.setAttribute("aria-expanded", String(editing?.domainId === domain.id && editing.kind === kind));
-      button.setAttribute("aria-controls", "domain-editor-" + domain.id);
-      button.addEventListener("click", () => {
-        editing = { domainId: domain.id, kind };
-        render();
-        const input = focusControl(domain.id + ":input");
-        if (kind === "rename") input?.select();
-      });
-      return button;
-    }
-    function editor(domain, open) {
-      const rename = editing.kind === "rename";
-      const form = make("form", { className: rename ? "domain-setting-rename" : "domain-setting-editor" });
-      form.id = "domain-editor-" + domain.id;
-      const input = rename ? make("input", { type: "text", maxLength: 80, required: true, value: renames[domain.id] ?? domain.name }) : make("select");
-      input.dataset.domainFocus = domain.id + ":input";
-      input.disabled = pending !== undefined;
-      input.setAttribute("aria-label", `${domain.name} · ${t(rename ? "ui.domains.renameLabel" : "ui.domains.mergeTarget")}`);
-      if (!rename) {
-        input.append(make("option", { value: "", textContent: t("ui.domains.mergeTarget") }), ...open.filter(other => other.id !== domain.id).map(other => make("option", { value: other.id, textContent: other.name })));
-        input.value = targets[domain.id] ?? "";
-      }
-      const save = make("button", { type: "submit", className: "maestro-button af-button--small", textContent: t(rename ? "ui.domains.save" : "ui.domains.merge") });
-      const update = () => { save.disabled = pending !== undefined || !input.value.trim() || (rename && input.value.trim() === domain.name); };
-      input.addEventListener(rename ? "input" : "change", () => { (rename ? renames : targets)[domain.id] = input.value; update(); });
-      update();
-      if (!rename) save.title = t("ui.domains.mergeHint");
-      const cancel = make("button", { type: "button", className: "maestro-button af-button--small", textContent: t("ui.domains.cancel") });
-      cancel.disabled = pending !== undefined;
-      const close = () => {
-        if (pending !== undefined) return;
-        const kind = editing.kind;
-        delete renames[domain.id]; delete targets[domain.id];
-        editing = undefined; render(); focusControl(domain.id + ":" + kind);
-      };
-      cancel.addEventListener("click", close);
-      form.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); } });
-      form.addEventListener("submit", event => {
-        event.preventDefault();
-        if (save.disabled) return;
-        send(domain.id, rename ? { type: "domain.rename", domainId: domain.id, name: input.value.trim() }
-          : { type: "domain.merge", domainId: domain.id, targetId: input.value });
-      });
-      form.append(input, save, cancel);
-      return form;
-    }
-    function actions(domain, count) {
-      const panel = make("div", { className: "domain-setting-actions" });
-      if (domain.proposed) panel.append(action(t("ui.domains.accept"), domain.id, { type: "domain.accept", domainId: domain.id }));
-      if (editing?.domainId !== domain.id || editing.kind !== "rename") panel.append(editButton(domain, "rename"));
-      // The common domain stays in every project: it is never merged away or deleted.
-      if (!domain.common) panel.append(editButton(domain, "merge"));
-      panel.append(action(t("ui.domains.archive"), domain.id, { type: "domain.archive", domainId: domain.id, restore: false }, { title: t("ui.domains.archiveHint") }));
-      if (!domain.common) panel.append(action(t("ui.domains.delete"), domain.id, { type: "domain.delete", domainId: domain.id }, { disabled: count > 0, title: count > 0 ? t("ui.domains.deleteBlocked") : "" }));
-      return panel;
-    }
-    function render() {
-      const active = root.contains(document.activeElement) ? document.activeElement : undefined;
-      const focusKey = active?.dataset.domainFocus;
-      const selection = active?.tagName === "INPUT" ? [active.selectionStart, active.selectionEnd] : undefined;
-      const children = [make("p", { className: "status-settings-hint", textContent: t("ui.domains.note") })];
-      if (error && !domains) children.push(make("p", { className: "provider-error", textContent: t("ui.domains.failed", error) }));
-      else if (!domains) children.push(globalThis.AgentFactoryLoading.indicator(t("ui.domains.loading"), "status-settings-hint"));
-      if (domains) {
-        const create = make("form", { className: "domain-create" });
-        const name = make("input", { type: "text", maxLength: 80, required: true, placeholder: t("ui.domains.newName"), value: drafts.new ?? "" });
-        name.setAttribute("aria-label", t("ui.domains.newName"));
-        name.dataset.domainFocus = "new";
-        name.addEventListener("input", () => { drafts.new = name.value; });
-        const add = make("button", { type: "submit", className: "maestro-button af-button--small", textContent: t(pending === "new" ? "ui.domains.saving" : "ui.domains.create") });
-        add.disabled = pending !== undefined;
-        create.append(name, add, ...problem("new"));
-        create.addEventListener("submit", event => { event.preventDefault(); const value = name.value.trim(); if (value) send("new", { type: "domain.create", name: value }); });
-        children.push(create);
-        if (!domains.length) children.push(make("p", { className: "status-settings-hint", textContent: t("ui.domains.empty") }));
-      }
-      const open = (domains || []).filter(domain => !domain.archived), closed = (domains || []).filter(domain => domain.archived);
-      for (const domain of open) {
-        const count = members(domain);
-        const row = make("div", { className: "domain-setting" }); row.dataset.domainId = domain.id;
-        const current = editing?.domainId === domain.id;
-        row.append(current && editing.kind === "rename" ? editor(domain, open) : nameCell(domain),
-          make("span", { className: "domain-setting-count", textContent: t("ui.domains.members", count) }), actions(domain, count));
-        if (current && editing.kind === "merge") row.append(editor(domain, open));
-        row.append(...problem(domain.id));
-        children.push(row);
-      }
-      if (closed.length) children.push(make("h3", { className: "domain-archived-heading", textContent: t("ui.domains.archived") }));
-      for (const domain of closed) {
-        const count = members(domain);
-        const row = make("div", { className: "domain-setting is-archived" }); row.dataset.domainId = domain.id;
-        const controls = make("div", { className: "domain-setting-actions" });
-        controls.append(action(t("ui.domains.restore"), domain.id, { type: "domain.archive", domainId: domain.id, restore: true }));
-        if (!domain.common) controls.append(action(t("ui.domains.delete"), domain.id, { type: "domain.delete", domainId: domain.id }, { disabled: count > 0, title: count > 0 ? t("ui.domains.deleteBlocked") : "" }));
-        row.append(nameCell(domain), make("span", { className: "domain-setting-count", textContent: t("ui.domains.members", count) }), controls, ...problem(domain.id));
-        children.push(row);
-      }
-      root.replaceChildren(...children);
-      if (focusKey) {
-        const control = focusControl(focusKey);
-        if (control?.tagName === "INPUT" && selection) control.setSelectionRange(...selection);
-      }
-    }
-    return {
-      open() { vscode.postMessage({ type: "domains.request" }); render(); },
-      receive(message) {
-        if (message.domainId && message.domainId === pending) pending = undefined;
-        if (message.error && message.domainId) failed[message.domainId] = message.error;
-        else if (message.error) error = message.error;
-        if (message.domains && typeof message.domains === "object") {
-          error = ""; revision = message.domains.revision;
-          domains = (message.domains.domains || []).filter(domain => !domain.provisional);
-          assignments = message.domains.assignments || {};
-          if (message.domainId && !message.error) {
-            delete drafts[message.domainId]; delete renames[message.domainId]; delete targets[message.domainId];
-            if (editing?.domainId === message.domainId) editing = undefined;
-          }
-          if (editing && !domains.some(domain => domain.id === editing.domainId && !domain.archived)) editing = undefined;
-        }
-        render();
-      }
-    };
-  })();
   if (settingsHome) {
     document.getElementById("settings-tab-testing").remove();
     document.getElementById("settings-panel-testing").remove();
@@ -3339,7 +3173,6 @@
       document.getElementById(item.getAttribute("aria-controls")).hidden = !selected;
     }
     chatStatusBar.renderStatusCatalog();
-    if (tab.dataset.settingsTab === "domains") domainSettings.open();
     if (tab.dataset.settingsTab === "testing") chatTestEnvironment.open();
     if (tab.dataset.settingsTab === "providers" && !chatProviders.providerVersionsRequested) {
       chatProviders.providerVersionsRequested = true;

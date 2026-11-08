@@ -11,7 +11,7 @@ globalThis.AgentFactoryConductorFlowStatus = function (item) {
 /* Read-only graph projection. Only recorded identities establish ownership or request relationships. */
 globalThis.AgentFactoryConductorFlowModel = function (source) {
   "use strict";
-  const { chats = [], entries = [], team, rows = [], disconnected = false, tasksError = false, tracked = [], registry, pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [], domainOrder = [] } = source;
+  const { chats = [], entries = [], team, rows = [], disconnected = false, tasksError = false, tracked = [], pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [] } = source;
   const nodes = new Map(), edges = new Map(), runRequests = new Map(), messageRequests = new Map();
   const key = (...parts) => JSON.stringify(parts);
   function bindMessage(agentId, messageId, requestId) {
@@ -94,10 +94,10 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
             model: run.model, reasoningEffort: run.reasoningEffort,
             status, resultText: run.text, activity: status === "running" && !run.final ? run.activity?.text || run.commentary : undefined,
             updatedAt: newest(output.observedAt, run.updatedAt, run.finishedAt, run.startedAt) });
-          if (run.final || run.text || output.synthesis?.status === "ready") {
+          if (run.final || run.text) {
             const result = add({ id: key("output", chat.chatId, output.id), kind: "output", rank: 4, title: chat.title, status,
               requests: [followed], chatId: chat.chatId, messageId, agentId: run.agentId, runId: run.runId, identity: output.id,
-              resultText: output.synthesis?.text || run.text, detail: output.synthesis?.text || run.text, updatedAt: original.updatedAt });
+              resultText: run.text, detail: run.text, updatedAt: original.updatedAt });
             connect(owner.id, result.id, "answer", [followed], result.status);
           }
         }
@@ -138,11 +138,11 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       if (activity || run?.commentary) owner.detail = activity || run.commentary;
       connect(id, owner.id, "assigned", requests, request.status);
       if (run) runRequests.set(key(agentId, run.runId), requests.concat(runRequests.get(key(agentId, run.runId)) || []));
-      if (output && (run.final || run.text || output.synthesis?.status === "ready")) {
+      if (output && (run.final || run.text)) {
         const result = add({ id: key("output", chat.chatId, output.id), kind: "output", rank: 4, title: chat.title,
-          status: output.editor?.status === "running" ? "running" : output.delivery === "pending" || output.editor?.status === "waiting" ? "waiting" : observed(run.status, output.restored),
+          status: observed(run.status, output.restored),
           requests, chatId: chat.chatId, messageId, agentId: output.runs[0].agentId, runId: output.runs[0].runId, identity: output.id,
-          detail: output.synthesis?.text || run.text, resultText: output.synthesis?.text || run.text, delivered: output.delivery !== "pending" && run.final, updatedAt: request.updatedAt });
+          detail: run.text, resultText: run.text, delivered: output.delivery !== "pending" && run.final, updatedAt: request.updatedAt });
         if (!["running", "waiting"].includes(result.status)) result.status = aggregate([result.status, observed(run.status, output.restored)]);
         connect(owner.id, result.id, "answer", requests, result.status);
       }
@@ -169,7 +169,8 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       const requests = [...parentRequests, ...(!taskRuns.length || taskRuns.some(run => !requestsOfRun(run).length) ? [taskId] : [])];
       const taskStatus = stopped(entry.status) ? statusOf(entry.status) : statusOf(task.verificationStatus === "running" ? "running" : task.workStatus);
       const item = add({ id: taskId, kind: "task", rank: 2, title: task.title, status: tasksError && !terminal(taskStatus) ? "unknown" : taskStatus,
-        requests, workflowId: entry.id, taskId: task.id, workDomainId: task.domainId || task.domain, identity: task.id, detail: task.description, updatedAt: entry.updatedAt });
+        requests, workflowId: entry.id, taskId: task.id, identity: task.id, detail: task.description, updatedAt: entry.updatedAt,
+        workAgentId: task.workAgentId || entry.workAgentId, started: taskRuns.length > 0 });
       for (const requestId of parentRequests) nodes.get(requestId)?.children.push(item.status);
       owner.requests = [...new Set([...owner.requests, ...requests])];
       connect(owner.id, item.id, "delegated", requests, item.status);
@@ -180,7 +181,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
         const state = tasksError && !terminal(run.status) ? "unknown" : statusOf(live?.status || run.status);
         const worker = add({ id: key("run", run.agentId, run.runId), kind: run.role === "verification" ? "verification" : "performer", rank: 3,
           title: task.title, status: state, requests, agentId: run.agentId, runId: run.runId, identity: run.agentId,
-          workflowId: entry.id, taskId: task.id, workDomainId: task.domainId || task.domain, progressKey: live?.progressKey, resultRecorded: run.result?.availability === "recorded" || Boolean(run.receipt) || live?.report === "present", resultText: run.result?.summary,
+          workflowId: entry.id, taskId: task.id, progressKey: live?.progressKey, resultRecorded: run.result?.availability === "recorded" || Boolean(run.receipt) || live?.report === "present", resultText: run.result?.summary,
           startedAt: run.startedAt, finishedAt: run.finishedAt,
           detail: live?.liveActivity?.title || live?.liveActivity?.text || run.result?.summary,
           updatedAt: live?.updatedAt || run.updatedAt || run.finishedAt || run.startedAt });
@@ -283,35 +284,21 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       agentId: worker.agentId, runId: run?.runId, identity: worker.agentId,
       relationship: "unconfirmed", detail: "", updatedAt: run?.updatedAt });
   }
-  // Configuration targets share the same list. Empty domains and pool areas are still selectable.
+  // The experimental conductor queue's areas are configuration targets; work-area domains were removed (2026-11-05).
   const domains = new Map();
-  for (const domain of registry?.domains || []) if (!domain.provisional) domains.set(domain.id, { domainId: domain.id, title: domain.name });
   for (const domain of performers?.domains || []) if (!domains.has(domain.domainId)) domains.set(domain.domainId, { domainId: domain.domainId, title: domain.domainName });
   for (const area of pools?.areas || []) {
     const existing = domains.get(area.id);
     domains.set(area.id, { ...existing, domainId: area.id, areaId: area.id, parentDomainId: area.domainId, title: existing?.title || area.name });
   }
-  for (const domain of [...domains.values()].sort((a, b) => domainOrder.indexOf(a.domainId) - domainOrder.indexOf(b.domainId))) {
+  for (const domain of domains.values()) {
     const id = key("domain", domain.domainId); add({ id, kind: "domain", rank: 0, status: "unknown", identity: domain.domainId, ...domain, requests: [id] });
-  }
-  // A task's recorded domain ID (following merges), else its recorded name by current, former or merged name.
-  for (const node of nodes.values()) if (node.workDomainId) {
-    const recordedId = /^domain-[0-9a-f]{12}$/.test(node.workDomainId) ? node.workDomainId : undefined;
-    const label = globalThis.agentFactoryExecutionReferences?.domainLabel(registry, recordedId ? { domainId: recordedId } : { recorded: node.workDomainId });
-    const matches = [...domains.values()].filter(domain => domain.title === node.workDomainId);
-    node.workDomainId = label?.domainId && domains.has(label.domainId) ? label.domainId : domains.has(node.workDomainId) ? node.workDomainId
-      : matches.length === 1 ? matches[0].domainId : undefined;
   }
   const recordedRuns = new Map(entries.flatMap(entry => entry.tasks || []).flatMap(task => task.runs || []).map(run => [key("run", run.agentId, run.runId), run]));
   const observedWorkers = new Map((team?.workers || []).map(worker => [worker.agentId, worker]));
   for (const node of nodes.values()) if (["performer", "verification"].includes(node.kind)) {
-    const assignment = registry?.assignments?.[node.agentId];
-    const explicit = assignment?.domainId && registry.domains?.some(domain => domain.id === assignment.domainId && !domain.provisional) ? assignment.domainId : undefined;
     const observedWorker = observedWorkers.get(node.agentId);
-    const observedDomain = observedWorker?.domain?.domainId;
-    node.domainId = assignment ? explicit : observedDomain;
     node.hidden = hiddenWorkers.includes(node.agentId);
-    node.domainName = registry?.domains?.find(domain => domain.id === node.domainId)?.name || observedWorker?.domain?.name;
     const recorded = recordedRuns.get(key("run", node.agentId, node.runId));
     const live = node.runId && observedWorker?.latestRun?.runId === node.runId ? observedWorker.latestRun : undefined;
     node.model = recorded?.model || live?.model;
@@ -392,38 +379,12 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
     if (filter.conductor && !owners.some(node => node.id === filter.conductor)) continue;
     if (!selectedStatuses.some(value => value === "all" || value === status)) continue;
     if (!periodMatches(updatedAt)) continue;
-    if (query && !nodes.some(node => [node.title, node.chatTitle, node.sessionLabel, node.detail, node.identity, node.agentId, node.runId, node.domainId, node.domainName, node.model, node.workProfile].some(value => String(value || "").toLocaleLowerCase().includes(query)))) continue;
+    if (query && !nodes.some(node => [node.title, node.chatTitle, node.sessionLabel, node.detail, node.identity, node.agentId, node.runId, node.model, node.workProfile].some(value => String(value || "").toLocaleLowerCase().includes(query)))) continue;
     const nodeIds = new Set(nodes.map(node => node.id));
     flows.push({ id, root, nodes, owners, status, updatedAt,
       edges: model.edges.filter(edge => edge.requests.includes(id) && nodeIds.has(edge.from) && nodeIds.has(edge.to)) });
   }
   const groups = new Map();
-  if (filter.grouping === "domain") {
-    const domains = model.nodes.filter(node => node.kind === "domain");
-    const domainById = new Map(domains.map(node => [node.domainId, node]));
-    const ensure = domainId => {
-      if (!groups.has(domainId)) groups.set(domainId, { owner: domainById.get(domainId), flows: [] });
-      return groups.get(domainId);
-    };
-    // Missing membership is not a domain. Preserve those requests under their real sessions
-    // (or in the routing footer) while the registry supplies actual worker assignments.
-    const domainOf = node => [node.workDomainId, node.domainId].find(id => domainById.has(id));
-    for (const flow of flows.filter(item => item.root.kind !== "domain")) {
-      const workers = flow.nodes.filter(node => ["performer", "verification"].includes(node.kind));
-      const domainIds = [...new Set(workers.length ? workers.map(domainOf) : [domainOf(flow.root)])];
-      for (const domainId of domainIds) {
-        const members = workers.filter(node => domainOf(node) === domainId);
-        const memberIds = new Set(members.map(node => node.id));
-        const taskIds = new Set(flow.edges.filter(edge => memberIds.has(edge.to)).map(edge => edge.from));
-        const nodes = flow.nodes.filter(node => !["performer", "verification"].includes(node.kind) ? node.kind !== "task" || !workers.length || taskIds.has(node.id) : memberIds.has(node.id));
-        ensure(domainId).flows.push({ ...flow, nodes });
-      }
-    }
-    if (selectedStatuses.includes("all") && selectedPeriods.includes("all")) for (const domain of domains) {
-      if (!query || [domain.title, domain.domainId].some(value => String(value || "").toLocaleLowerCase().includes(query))) ensure(domain.domainId);
-    }
-    return { flows, groups: [...groups.values()] };
-  }
   for (const flow of flows.filter(item => item.root.kind !== "domain")) for (const owner of flow.owners.length ? flow.owners : [undefined]) {
     const id = owner?.id || "";
     if (!groups.has(id)) groups.set(id, { owner, flows: [] });
@@ -438,7 +399,8 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
   return { flows, groups: [...groups.values()] };
 };
 
-/* Conductor parents with chronological query children; only recorded assignments supply performers. */
+/* Conductor parents with chronological query children, then the performers that conductor called with their current
+   state (Human request 2026-11-07, message d8bdae8d); only recorded assignments supply performers. */
 globalThis.AgentFactoryWorkTree = function (view) {
   "use strict";
   const time = value => new Date(typeof value === "number" ? value * 1000 : value || 0).getTime() || 0;
@@ -458,12 +420,12 @@ globalThis.AgentFactoryWorkTree = function (view) {
       const attempts = [...runs.values()].map((item, index) => ({ item, index }))
         .sort((a, b) => time(b.item.updatedAt) - time(a.item.updatedAt) || b.index - a.index).map(value => value.item);
       const item = attempts.find(item => ["running", "waiting", "needs-human-decision"].includes(item.status)) || attempts[0];
-      return { item, treeId: key("worker-session", owner.id, id), attempts: [item, ...attempts.filter(value => value !== item)] };
+      return { item, treeId: key("worker-session", owner.id, id), attempts: [item, ...attempts.filter(value => value !== item)], runs: [...runs.values()] };
     });
   }
   function sessions(flows) {
     const owners = new Map(), unassigned = [];
-    for (const flow of flows.filter(flow => !["report", "domain"].includes(flow.root.kind) && flow.root.sessionRole !== "soloist" && !flow.owners.some(owner => owner.sessionRole === "soloist"))) {
+    for (const flow of flows.filter(flow => !["report", "domain"].includes(flow.root.kind) && !["soloist", "performer"].includes(flow.root.sessionRole) && !flow.owners.some(owner => ["soloist", "performer"].includes(owner.sessionRole)))) {
       const conductors = flow.owners.filter(owner => owner.kind === "conductor");
       if (!conductors.length) {
         const status = ["running", "waiting", "failed", "cancelled"].includes(flow.root.routing?.status) ? flow.root.routing.status : "unknown";
@@ -474,38 +436,64 @@ globalThis.AgentFactoryWorkTree = function (view) {
         owners.get(owner.id).flows.set(flow.id, flow);
       }
     }
+    const active = status => ["running", "waiting", "needs-human-decision", "waiting-worker"].includes(status);
     const branches = [...owners.values()].map(({ owner, flows }) => {
-      const queries = [];
+      const queries = [], called = new Map();
       for (const flow of flows.values()) {
+        const workers = workersOf(flow, owner);
         if (flow.root.kind === "request" && flow.root.sourceMessage !== false) queries.push({ ...flow.root, assignedSessionId: owner.agentId || owner.identity,
-          workers: workersOf(flow, owner).map(branch => ({ ...branch.item, attempts: branch.attempts })) });
+          workers: workers.map(branch => ({ ...branch.item, attempts: branch.attempts })) });
+        // Every performer this conductor called, across all of its requests: one row per performer, its live or latest run first.
+        for (const branch of workers) {
+          const id = branch.item.agentId || branch.item.identity;
+          // Recorded order is kept so equal times resolve like a query's own performer cell (the later record first).
+          const runs = new Map([...(called.get(id) || []), ...branch.runs].map(run => [run.id, run]));
+          called.set(id, [...runs.values()]);
+        }
+        // A task assigned to a performer that has not started (queued, or stopped for a decision) still shows who holds it.
+        for (const task of flow.nodes.filter(item => item.kind === "task" && !item.started && item.workAgentId && !["completed", "failed", "cancelled"].includes(item.status)
+          && flow.edges.some(edge => edge.from === owner.id && edge.to === item.id))) {
+          if (called.has(task.workAgentId)) continue;
+          called.set(task.workAgentId, [{ id: key("assigned", task.id), kind: "performer", agentId: task.workAgentId, identity: task.workAgentId,
+            title: task.title, status: task.status, updatedAt: task.updatedAt, workflowId: task.workflowId, taskId: task.taskId, requests: task.requests }]);
+        }
       }
+      const performers = [...called.entries()].map(([id, runs]) => {
+        const attempts = runs.map((item, index) => ({ item, index })).sort((a, b) => time(b.item.updatedAt) - time(a.item.updatedAt) || b.index - a.index).map(value => value.item);
+        const item = attempts.find(run => active(run.status)) || attempts[0];
+        return { ...item, attempts: [item, ...attempts.filter(value => value !== item)], performerId: id };
+      }).sort((a, b) => Number(active(b.status)) - Number(active(a.status)) || time(b.updatedAt) - time(a.updatedAt));
       const ordered = chronological(queries), current = ordered.at(-1);
       const currentRun = ordered.findLast(query => query.agentId === owner.agentId);
       const item = { ...owner, requests: [...flows.keys()], sessionId: owner.agentId || owner.identity,
         chatId: current?.chatId || owner.chatId, agentId: owner.agentId,
         runId: currentRun?.runId || owner.runId, currentRequestId: current?.id, taskMode: currentRun?.taskMode,
         resultText: currentRun?.resultText };
-      return { item, queries: ordered, children: ordered.map(item => ({ item })) };
+      const group = performers.length ? [{ item: { id: key("performers", owner.id), kind: "performer-group", title: owner.agentId || owner.identity,
+        status: ["needs-human-decision", "running", "waiting", "failed"].find(status => performers.some(worker => worker.status === status)) || performers[0].status,
+        workers: performers } }] : [];
+      return { item, queries: ordered, children: [...ordered.map(item => ({ item })), ...group] };
     });
-    const names = branches.map(branch => branch.item.chatTitle || branch.item.title);
-    for (const branch of branches) {
+    // Internal continuation records remain in the graph/history, but a session with no
+    // user query is not an empty waiting row in the conversation tree. Cause (2026-11-01): every past Main session
+    // named only by a runtime loop record (project.tasks mainAgentId) became a "지휘자 · 모델 - · 대기" header.
+    // A session whose recorded task is still active stays visible so live work is never hidden.
+    const activeTask = owner => (owner.children || []).some(status => ["running", "waiting-worker", "needs-human-decision", "waiting"].includes(status));
+    const visibleBranches = branches.filter(branch => branch.queries.length || activeTask(branch.item));
+    const names = visibleBranches.map(branch => branch.item.chatTitle || branch.item.title);
+    for (const branch of visibleBranches) {
       const name = branch.item.chatTitle || branch.item.title;
-      if (names.filter(value => value === name).length > 1) branch.item.displayName = name + " · " + String(branch.item.sessionId).replace(/^main-/, "").slice(0, 8);
+      // Parallel sessions of one chat (`<session>-c2`, …) keep their lane suffix so they never look identical.
+      const session = String(branch.item.sessionId).replace(/^main-/, ""), lane = session.match(/-(c\d+)$/)?.[1];
+      if (names.filter(value => value === name).length > 1) branch.item.displayName = name + " · " + session.slice(0, 8) + (lane ? "-" + lane : "");
     }
     // An unassigned message may have failed or been cancelled; it is not necessarily waiting.
     for (const status of ["running", "waiting", "failed", "cancelled", "unknown"]) {
       const queries = unassigned.filter(item => item.assignmentKey === "work.routing." + status);
-      if (queries.length) branches.push({ item: { id: "work-unassigned-" + status, kind: "unassigned", titleKey: "work.routing." + status, status },
+      if (queries.length) visibleBranches.push({ item: { id: "work-unassigned-" + status, kind: "unassigned", titleKey: "work.routing." + status, status },
         children: chronological(queries).map(item => ({ item })) });
     }
-    return branches;
+    return visibleBranches;
   }
-  // Requests without a recorded domain stay under their real sessions, gathered below the domains under one heading.
-  if (!view.groups.some(group => group.owner?.kind === "domain")) return sessions(view.flows);
-  const domains = view.groups.filter(group => group.owner?.kind === "domain").map(group => ({ item: group.owner, children: sessions(group.flows) }));
-  const rest = sessions(view.groups.filter(group => group.owner?.kind !== "domain").flatMap(group => group.flows));
-  const placed = rest.filter(branch => branch.item.kind !== "unassigned");
-  return [...domains, ...(placed.length ? [{ item: { id: "work-no-domain", kind: "nodomain", titleKey: "work.noDomain", status: "unknown" }, children: placed }] : []),
-    ...rest.filter(branch => branch.item.kind === "unassigned")];
+  return sessions(view.flows);
 };

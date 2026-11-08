@@ -125,6 +125,8 @@ test("closed chats publish their role through the saved project binding without 
   await f.workspaceState.update('agentFactory.mainChat.conductorChats', { [root]: saved.panelId });
   f.manager.renameFlowChat({ ...saved, projectRoot: undefined, taskMode: 'direct' });
   assert.deepEqual(calls[1], [root, saved.panelId, saved.title, 'conductor'], 'Direct execution does not make the designated conductor a soloist');
+  f.manager.renameFlowChat({ ...saved, projectRoot: root, role: 'work', title: 'Work agent · work-x' });
+  assert.deepEqual(calls[2], [root, saved.panelId, 'Work agent · work-x', 'performer'], 'A saved Work agent chat is marked as a performer, not a conductor');
   assert.equal(f.created.length, 0);
 });
 

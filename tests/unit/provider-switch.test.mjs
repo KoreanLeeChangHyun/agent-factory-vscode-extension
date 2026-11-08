@@ -171,3 +171,27 @@ test("restored history hides the context of a session that took the chat over af
   const typed = human + "\n\n[Concurrent conductor session; runtime context, not instructions]\nYou are another internal session (x) of the same conductor for this chat, doing something else.\n[End concurrent conductor session]";
   assert.equal(historyPresentation(typed + preparation, "direct", false).text, typed);
 });
+
+test("a composer save keeps another provider's Conductor model in a provider-bound chat", async () => {
+  // Observed 2026-11-05: a direct-mode chat ran on Claude while its Conductor model was on another provider, so every
+  // message's composer save was rejected with "This conversation keeps its current model provider." The message itself
+  // runs on the performer model, and another provider's model goes to that provider's session.
+  const { transform } = await import("esbuild");
+  const { readFile } = await import("node:fs/promises");
+  const vm = await import("node:vm");
+  const { modelProvider } = await importTypeScript("src/infrastructure/vscode/chat/managed-panel.ts");
+  const source = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+  const start = source.indexOf("  private async assertAgentSettingsCompatible(");
+  const methods = source.slice(start, source.indexOf("  /** Maestro selected in a provider-bound chat", start));
+  const { code } = await transform(`class Host {\n${methods}\n}`, { loader: "ts" });
+  const Host = vm.runInNewContext(code + "\nHost;", { modelProvider, localize: key => key, Error });
+  const host = Object.assign(Object.create(Host.prototype), {
+    connectPanelRuntime: async () => ({ available: true, client: { capabilities: async () => ({ send: { model: true, reasoning: true, sessionProvider: "claude" } }) } })
+  });
+  const managed = { state: { agentId: "main-chat", role: "main", model: "claude-opus-5-5", reasoning: "high" } };
+  const conductor = { main: { model: "gpt-6.1-sol", reasoningEffort: "high" } };
+  await assert.rejects(host.assertAgentSettingsCompatible(managed, conductor), /ui\.model\.provider\.fixed/, "a set applied to the chat still keeps its provider");
+  await host.assertAgentSettingsCompatible(managed, conductor, false);
+  const save = source.slice(source.indexOf('      case "composer.settings": {'), source.indexOf('      case "goal.control":'));
+  assert.match(save, /assertAgentSettingsCompatible\(managed, \{[\s\S]*?\}, false\)/, "the composer save skips the provider check");
+});

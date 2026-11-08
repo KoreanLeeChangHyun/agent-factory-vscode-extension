@@ -123,10 +123,6 @@ export interface ProjectTaskCommand {
 export interface ProjectTaskDetail {
   readonly id: string;
   readonly title: string;
-  /** Work area recorded in Main's allocation; current membership also comes from the project domain registry. */
-  readonly domain?: string;
-  /** The domain ID linked when the task started; views follow it (and merges) before the recorded name. */
-  readonly domainId?: string;
   readonly description?: string;
   readonly completionCriteria?: string;
   readonly userRevisionCount?: number;
@@ -140,9 +136,6 @@ export interface ProjectTaskDetail {
   readonly runs?: readonly ProjectTaskRun[];
   readonly commands?: readonly ProjectTaskCommand[];
 }
-/** Who changed an editable domain record, when, and the evidence (a Main run/loop or the control center). */
-export interface ProjectDomainChange { readonly actor: "human" | "ai"; readonly at: string; readonly source: string }
-/** The project's shared, editable domain list and worker memberships (plugin domains.py). Execution evidence is separate. */
 /** One task reference of the plugin's team roster (loop.py team-roster): what a worker holds now, waits for or failed. */
 export interface TeamTaskRef { readonly workflowId?: string; readonly taskId?: string; readonly title?: string; readonly state?: string; readonly latestRunId?: string; readonly parentAgentId?: string }
 /** Why a worker is held: a running/queued task, a decision it waits for, or a failed loop. Recorded fields only. */
@@ -167,7 +160,7 @@ export interface TeamRunRef { readonly runId: string; readonly role?: string; re
 /** A compact projection of one team-roster worker; the model is the recorded one (absent means unknown). */
 export interface TeamWorker {
   readonly agentId: string; readonly role?: string; readonly workProfile?: string; readonly provider?: string; readonly model?: string; readonly lastModel?: string;
-  readonly availability: string; readonly removed: boolean; readonly domain?: { readonly domainId?: string; readonly name?: string };
+  readonly availability: string;
   readonly current: readonly TeamTaskRef[]; readonly queued: readonly TeamTaskRef[]; readonly failed: readonly TeamTaskRef[];
   readonly holds: readonly TeamHold[]; readonly latestRun?: TeamRunRef; readonly taskCounts: Readonly<Record<string, number>>; readonly runCount: number;
 }
@@ -181,30 +174,26 @@ export interface TeamRoomSummary {
   readonly room: string; readonly entries: number; readonly lastAt?: string;
   /** The newest entry's sender (agent id, or "human"/"runtime") and the start of its text. */
   readonly lastFrom?: string; readonly lastText?: string;
-  /** The newest sender's domain when that sender is a conductor. */
-  readonly lastFromName?: string;
   /** The newest entry's form (a post, claim, change notice, release, conflict or signal). */
   readonly lastKind?: string;
   /** The lead's chat name in this window (its session label, else the chat title), when the host knows it. */
   readonly label?: string;
-  /** project: the conductors' room; domain: a domain's conductor and performers (named by the domain); session: a lead without a domain label. */
-  readonly kind?: "project" | "domain" | "session";
-  readonly name?: string;
+  /** project: the working conductors' room; session: a conductor and the performers it dispatched. */
+  readonly kind?: "project" | "session";
 }
 /** Who a room participant is, for naming it in a conversation. */
 export interface TeamMemberProfile { readonly role?: string; readonly workProfile?: string; readonly provider?: string; readonly model?: string }
-/** A room entry: a post, a direct message kept in the room, or a project room form (claim, release, change notice, runtime conflict or boundary signal). */
-export type TeamRoomEntryKind = "room-post" | "room-direct" | "claim" | "release" | "change" | "conflict" | "signal";
+/** A room entry: a post, a direct message kept in the room, or a project room form (claim, release, change notice or runtime conflict). */
+export type TeamRoomEntryKind = "room-post" | "room-direct" | "claim" | "release" | "change" | "conflict";
 export interface TeamRoomEntry {
   readonly id: string; readonly kind: TeamRoomEntryKind; readonly text: string; readonly createdAt?: string;
   readonly from: { readonly agentId?: string; readonly role?: string; readonly provider?: string; readonly actor?: string };
   readonly to?: string; readonly mentions?: readonly string[]; readonly replyTo?: string;
-  readonly domainId?: string; readonly paths?: readonly string[]; readonly claimIds?: readonly string[];
-  readonly domains?: readonly string[]; readonly sessions?: readonly string[];
+  readonly paths?: readonly string[]; readonly claimIds?: readonly string[]; readonly sessions?: readonly string[];
 }
-/** One domain on the project room's status board, read from the records. */
+/** One working conductor on the project room's status board, read from the records. */
 export interface TeamStatusRow {
-  readonly domainId: string; readonly name: string; readonly common: boolean; readonly conductor?: string; readonly active: boolean;
+  readonly conductor: string; readonly active: boolean;
   readonly lastActivity?: string; readonly performers: number; readonly working: readonly string[];
   readonly claims: readonly { readonly id: string; readonly paths: readonly string[]; readonly text: string; readonly createdAt?: string }[];
 }
@@ -229,36 +218,6 @@ export type TeamHistory =
   | { readonly status: "ok"; readonly agentId: string; readonly tasks: readonly TeamHistoryTask[] }
   | { readonly status: "unsupported"; readonly agentId: string }
   | { readonly status: "error"; readonly agentId: string; readonly error: string };
-export interface ProjectDomains {
-  readonly revision: number;
-  /** The domain the last edit created or changed, when the edit reports one. */
-  readonly changedDomainId?: string;
-  /** Workers the Human removed from the worker list; their records stay readable in task views. */
-  readonly removedWorkers?: Readonly<Record<string, { readonly removedBy: ProjectDomainChange }>>;
-  /** A merged domain's ID and names, kept so a task that recorded the ID follows mergedInto to the current domain. */
-  readonly mergedDomains?: Readonly<Record<string, { readonly name: string; readonly aliases: readonly string[]; readonly mergedInto: string }>>;
-  /** provisional: a legacy unnamed domain from the former placeholder "new domain"; workers in it still need a real domain. */
-  /** proposed: Main created it and the Human has not reviewed it; archived: kept with its workers, closed to new placements. */
-  /** common: the project's one common domain for cross-cutting work; it is never deleted or merged away. */
-  readonly domains: readonly { readonly id: string; readonly name: string; readonly provisional?: boolean; readonly proposed?: boolean; readonly common?: boolean; readonly archived?: ProjectDomainChange; readonly aliases: readonly string[]; readonly createdBy: ProjectDomainChange; readonly nameSetBy: ProjectDomainChange }[];
-  /** domainId null is legacy (the removed "unclassified" choice) and is read as a worker still needing a domain. */
-  readonly assignments: Readonly<Record<string, { readonly domainId: string | null; readonly setBy: ProjectDomainChange }>>;
-  /** Conductor (Main) session labels: each labeled session's domain, set by the Human or by Main (domains.py label-conductor). */
-  readonly conductors?: Readonly<Record<string, { readonly domainId: string; readonly setBy: ProjectDomainChange }>>;
-}
-/** The Human's label for one conductor session, written to the shared runtime record. Host-internal, never a screen message. */
-export type ConductorLabelEdit =
-  | { readonly type: "conductor.label"; readonly agentId: string; readonly name: string }
-  | { readonly type: "conductor.label"; readonly agentId: string; readonly clear: true };
-export type ProjectDomainEdit =
-  | { readonly type: "domain.create"; readonly name: string; readonly revision: number }
-  | { readonly type: "domain.rename"; readonly domainId: string; readonly name: string; readonly revision: number }
-  | { readonly type: "domain.accept"; readonly domainId: string; readonly revision: number }
-  | { readonly type: "domain.archive"; readonly domainId: string; readonly restore: boolean; readonly revision: number }
-  | { readonly type: "domain.merge"; readonly domainId: string; readonly targetId: string; readonly revision: number }
-  | { readonly type: "domain.delete"; readonly domainId: string; readonly revision: number }
-  /** Every worker belongs to a real domain: a placement only moves it to another listed, named domain. */
-  | { readonly type: "domain.assign"; readonly agentId: string; readonly domainId: string; readonly revision: number };
 export interface ProjectTaskRun {
   readonly agentId: string;
   readonly runId: string;
@@ -374,15 +333,12 @@ export type ClientMessage =
   | { readonly type: "contract.open"; readonly id: string }
   | { readonly type: "contracts.request" }
   | { readonly type: "project.tasks.request" }
-  | { readonly type: "domains.request" }
-  | ProjectDomainEdit
   | { readonly type: "worker.command"; readonly agentId: string; readonly text: string; readonly commandId: string; readonly loopId?: string; readonly runId?: string;
       /** Correction of this exact accepted task, preserving its identity and captured authority. */
       readonly rework?: { readonly workflowId: string; readonly taskId: string; readonly runId?: string } }
   | { readonly type: "worker.stop"; readonly agentId: string; readonly loopId: string; readonly workflowId: string; readonly taskId: string }
   /** Project-scoped display preference; never a runtime worker action. */
   | { readonly type: "worker.visibility"; readonly agentId: string; readonly hidden: boolean }
-  | { readonly type: "worker.remove"; readonly agentId: string; readonly revision: number }
   /** The Human moves the current Work task of this loop to a new session on the chosen detected model. */
   | { readonly type: "worker.handoff"; readonly agentId: string; readonly loopId: string; readonly toModel: string; readonly reason: string }
   /** Read-only supervision verdicts of unfinished loops (operation_records.py supervise --dry-run). */
@@ -397,9 +353,8 @@ export type ClientMessage =
   | { readonly type: "team.room.request"; readonly room: string }
   /** Detected models a provider handoff may target. */
   | { readonly type: "handoff.models.request" }
-  /** Display order of the control center's workers, by agent ID; it changes no worker, run or domain. */
+  /** Display order of the control center's workers, by agent ID; it changes no worker or run. */
   | { readonly type: "worker.order"; readonly order: readonly string[] }
-  | { readonly type: "domain.order"; readonly order: readonly string[] }
   | { readonly type: "project.task.open"; readonly workflowId: string; readonly taskId: string; readonly target: "chat" | "run" | "records" | "feedback" | "result" | "request"; readonly agentId?: string; readonly runId?: string }
   | { readonly type: "agent.preset"; readonly action: "save" | "apply" | "copy" | "update" | "delete" | "rename" | "default"; readonly scope: "global" | "project" | "chat"; readonly name: string; readonly newName?: string; readonly sourceName?: string }
   | { readonly type: "agent.defaults.save"; readonly scope: "global" | "project"; readonly role: import("../core/config/agent-settings").AgentRole; readonly field: "model" | "reasoningEffort" | "fast"; readonly value: string | boolean }
@@ -618,8 +573,7 @@ export type HostMessage =
   | { readonly type: "usage.accounts"; readonly accounts: Readonly<Record<string, AccountUsage>> }
   | { readonly type: "agent.preset.field.result"; readonly error?: string }
   | { readonly type: "contracts.list"; readonly contracts: readonly import("../infrastructure/filesystem/contracts").ContractEntry[]; readonly error?: string }
-  | { readonly type: "project.domains"; readonly domains?: ProjectDomains; readonly error?: string; readonly domainId?: string }
-  | { readonly type: "project.tasks"; readonly entries: readonly ProjectTaskEntry[]; readonly error?: string; readonly domains?: ProjectDomains; readonly domainsError?: string; readonly workerOrder?: readonly string[]; readonly domainOrder?: readonly string[]; readonly hiddenWorkers?: readonly string[]; readonly modelAliases?: Readonly<Record<string, string>> }
+  | { readonly type: "project.tasks"; readonly entries: readonly ProjectTaskEntry[]; readonly error?: string; readonly workerOrder?: readonly string[]; readonly hiddenWorkers?: readonly string[]; readonly modelAliases?: Readonly<Record<string, string>> }
   | { readonly type: "request.view"; readonly view: RequestView }
   | { readonly type: "team.rooms"; readonly rooms: readonly TeamRoomSummary[]; readonly error?: string }
   | { readonly type: "team.room.result"; readonly room: string; readonly members?: readonly string[]; readonly entries?: readonly TeamRoomEntry[]; readonly profiles?: Readonly<Record<string, TeamMemberProfile>>; readonly unreadable?: number; readonly status?: readonly TeamStatusRow[]; readonly error?: string }

@@ -4,8 +4,11 @@ import type { ChatOutput, MessageRoute, PresentedRun } from "./output-presenter"
 export interface ConversationFlow {
   readonly chatId: string;
   readonly title: string;
-  /** The chat's role, independent of a conductor choosing direct execution for one message. */
-  readonly sessionRole?: "conductor" | "soloist";
+  /**
+   * The chat's role, independent of a conductor choosing direct execution for one message. `performer` is a Work or
+   * Verification agent's own chat: it is not a conductor session and never becomes a work-tree session row.
+   */
+  readonly sessionRole?: "conductor" | "soloist" | "performer";
   /** User annotations for each exact Main session; these never change an execution identity or state. */
   readonly sessionLabels?: Readonly<Record<string, string>>;
   readonly routes: readonly FlowRoute[];
@@ -99,7 +102,7 @@ export class MessageFlowStore {
   /** Only an observed conductor of this chat can be annotated. An empty label removes the annotation. */
   public setSessionLabel(chatId: string, agentId: string, label: string): boolean {
     const chat = this.chats.get(chatId);
-    if (!chat || chat.sessionRole === "soloist" || typeof label !== "string" || /[\r\n\0]/.test(label)
+    if (!chat || chat.sessionRole === "soloist" || chat.sessionRole === "performer" || typeof label !== "string" || /[\r\n\0]/.test(label)
       || !chat.routes.some(route => route.agentId === agentId) && !chat.outputs.some(output => output.runs.some(run => run.agentId === agentId))) return false;
     const sessionLabels = { ...chat.sessionLabels };
     if (label.trim()) sessionLabels[agentId] = label.trim(); else delete sessionLabels[agentId];

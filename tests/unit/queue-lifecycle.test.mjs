@@ -238,6 +238,17 @@ test('reconnect restores the latest pending decision before conversation reset',
   assert.equal(controller.approveDecision('question', {}), false);
 });
 
+test("the primary session's open question holds only its own reports, not another session's", async () => {
+  // Observed 2026-11-07 (provider-switch): the primary's question held a -c7 session's workflow report indefinitely.
+  const controller = new ChatSessionController(runtime({
+    async pendingDecision() { return { runId: 'question' }; }
+  }), events(), 'main-existing', { pollIntervalMs: 0 });
+  await controller.reconnect();
+  assert.ok(controller.reportBlockedReason(), 'a report to the asking session waits for the answer');
+  assert.equal(controller.reportBlockedReason('main-existing-c7'), undefined, 'another session reports meanwhile');
+  assert.ok(controller.conversationResetBlockedReason, 'a conversation reset still waits for the answer');
+});
+
 test('polling loss preserves the current run and cannot dispatch queued input before reconnect completes', async () => {
   const broken = deferred(), recovered = deferred(), calls = [], promoted = [];
   let disconnected = true;

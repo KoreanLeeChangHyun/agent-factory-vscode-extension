@@ -140,7 +140,7 @@ test("conversation transition finishes while the completion notification remains
   const managed = {
     state: { role: "main", agentId: "main-test" },
     panel: { webview: { async postMessage(message) { posted.push(message); return true; } } },
-    controller: { async resetConversation() {
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async resetConversation() {
       return { conversationId: `conversation-${++resetCount}` };
     } }
   };
@@ -168,7 +168,7 @@ test("host sends approval only to current controller and rejects missing or stal
   const managed = {
     state: { role: "verification", verifiedWorkRunId: "work-run", model: "unsupported-model", fastMode: true },
     panel: { webview: { async postMessage(message) { posted.push(message); return true; } } },
-    controller: {
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; },
       approveDecision(runId, execution, language) { calls.push({ runId, execution, language }); return runId === "current-run"; }
     }
   };
@@ -202,7 +202,7 @@ test("inline execution mode selection supports bound idle sessions but not activ
   await manager.handleMessage(managed, { type: "execution.select", mode: "workspace-write" });
   assert.equal(managed.executionMode, "workspace-write");
   delete managed.state.agentId;
-  managed.controller = { running: true };
+  managed.controller = { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: true };
   await manager.handleMessage(managed, { type: "execution.select", mode: "bypass" });
   assert.equal(managed.executionMode, "workspace-write");
 });
@@ -241,7 +241,7 @@ test("host forwards chosen execution mode for new and existing Main sessions", a
   const managed = {
     state: { role: "main" },
     panel: { webview: { async postMessage() { return true; } } },
-    controller: { async send(_text, _attachments, execution) { calls.push(execution); } }
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async send(_text, _attachments, execution) { calls.push(execution); } }
   };
   const execution = { fast: false, goal: false };
   configuredMode = undefined;
@@ -282,7 +282,7 @@ test("conversation clear publishes its boundary before a racing chat is promoted
     state: { role: "main", panelId: "panel" },
     panel: { webview: { async postMessage(message) { posted.push(message); return true; } } },
     imageAttachments: new Map(),
-    controller: {
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; },
       async send(_text, _attachments, _execution, onStarted) { onStarted(submission); }
     }
   };
@@ -435,7 +435,7 @@ test("session transitions serialize concurrent selection and chat sends", async 
   }));
   const managed = {
     state: { panelId: "panel-one", role: "main" },
-    controller: { running: false, async send(text) { sent.push(text); } },
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: false, async send(text) { sent.push(text); } },
     panel: { webview: { async postMessage(message) { posted.push(message); return true; } } }
   };
   const selecting = manager.handleMessage(managed, { type: "session.select", agentId: "main-one" });
@@ -471,7 +471,7 @@ test("concurrent panels atomically claim one session identity", async () => {
   manager.reconnectController = async managed => { reconnected.push(managed.state.panelId); };
   const panels = ["one", "two"].map(panelId => ({
     state: { panelId, role: "main" },
-    controller: { running: false, dispose() {} },
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: false, dispose() {} },
     panel: {
       reveal() { reveals.push(panelId); },
       webview: { async postMessage() { return true; } }
@@ -510,7 +510,7 @@ test("disposing during session persistence prevents controller recreation", asyn
   manager.reconnectController = async () => { reconnects += 1; };
   const managed = {
     state: { panelId: "closing", role: "main" },
-    controller: { running: false, dispose() {} },
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: false, dispose() {} },
     panel: { webview: { async postMessage() { return true; } } }
   };
   manager.panels.set("closing", managed);
@@ -610,7 +610,7 @@ test("sidebar catalog merges runtime sessions with saved names and reuses an ope
     } }
   }));
   const state = { panelId: "draft-id", title: "My agent", role: "main", agentId: "main-existing" };
-  const managed = { state, controller: { running: false }, panel: {
+  const managed = { state, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: false }, panel: {
     reveal(...args) { revealed.push(args); },
     webview: { async postMessage(message) { posted.push(message); } }
   } };
@@ -653,7 +653,9 @@ test("stop on an unbound idle panel reconciles state without repeated notices", 
   for (const message of posted) assert.deepEqual(JSON.parse(JSON.stringify(message)), { type: "run.state", running: false });
 });
 
-test("Host rejects a provider-changing composer payload for a bound conversation", async () => {
+test("Host saves another provider's composer model for a bound conversation without a notice", async () => {
+  // Observed 2026-11-05: rejecting this save repeated "This conversation keeps its current model provider." on every
+  // message of a direct-mode chat whose Conductor model was on another provider. Sends route by provider themselves.
   const posted = [];
   const manager = new module.exports.ChatPanelManager({ globalState: { get() {}, async update() {} } }, {}, () => [], async () => ({
     available: true,
@@ -666,9 +668,9 @@ test("Host rejects a provider-changing composer payload for a bound conversation
   await manager.handleMessage(managed, {
     type: "composer.settings", model: "gpt-6-astra", reasoning: "high", fastMode: false, goalMode: false
   });
-  assert.equal(managed.state.model, "claude-opus-5-5");
-  assert.equal(managed.state.reasoning, "medium");
-  assert.match(posted.at(-1).text, /current model provider|현재 모델 공급자/);
+  assert.equal(managed.state.model, "gpt-6-astra");
+  assert.equal(managed.state.reasoning, "high");
+  assert.equal(posted.some(message => message.type === "host.notice"), false);
 });
 
 test("Host keeps a bound conversation on its provider when a set is selected", async () => {
@@ -741,7 +743,7 @@ test("background completion wakes Main once, waits for conversation, and survive
   const context = { workspaceState: { get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); } } };
   const manager = new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: false }));
   const calls = [];
-  const managed = { state: { agentId: "main-one", role: "main" }, controller: {
+  const managed = { state: { agentId: "main-one", role: "main" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; },
     running: false,
     async send(text, attachments, execution, accepted) { calls.push({ text, execution }); accepted(); }
   } };
@@ -763,7 +765,7 @@ test("background completion wakes Main once, waits for conversation, and survive
   assert.equal(calls[0].execution.taskMode, "direct");
   assert.match(calls[0].text, /"taskMode":"work-verification"/);
   assert.match(calls[0].text, /run-one/);
-  assert.match(calls[0].text, /do not reconcile or advance the loop/);
+  assert.match(calls[0].text, /do not reconcile or advance a running loop/);
   assert.match(calls[0].text, /review implementation or rerun tests/);
   const restored = new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: false }));
   await restored.continueBackgroundWork(managed, [child]);
@@ -771,7 +773,7 @@ test("background completion wakes Main once, waits for conversation, and survive
   await restored.continueBackgroundWork(managed, [{ ...child, runId: "run-two", status: "failed" }]);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 2);
-  assert.match(calls[1].text, /do not automatically grant approval or retry failed work/);
+  assert.match(calls[1].text, /do not reconcile or advance a running loop or automatically grant approval/);
 });
 
 test("initial background discovery does not replay historical completed work", async () => {
@@ -780,7 +782,7 @@ test("initial background discovery does not replay historical completed work", a
     get: key => storage.get(key), async update(key, value) { storage.set(key, value); }
   } }, {}, () => [], async () => ({ available: false }));
   let sends = 0;
-  await manager.continueBackgroundWork({ state: { agentId: "main-old" }, controller: { async send() { sends++; } } },
+  await manager.continueBackgroundWork({ state: { agentId: "main-old" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async send() { sends++; } } },
     [{ agentId: "work-old", runId: "run-old", status: "completed", taskMode: "work" }]);
   assert.equal(sends, 0);
 });
@@ -792,7 +794,7 @@ test("uncertain background acceptance is surfaced without automatic retry storms
   } }, {}, () => [], async () => ({ available: false }));
   let sends = 0;
   const managed = { state: { agentId: "main-one" }, panel: { webview: { async postMessage(message) { posted.push(message); } } },
-    controller: { async send() { sends++; } } };
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async send() { sends++; } } };
   const child = { agentId: "work-one", runId: "run-one", status: "completed", taskMode: "work" };
   await manager.continueBackgroundWork(managed, [child]);
   await new Promise(resolve => setImmediate(resolve));
@@ -870,7 +872,7 @@ test("fallback lookup loss and legacy unidentified failures never authorize anot
     const connect = async () => ({ available: mode !== "unavailable", client: mode === "unsupported" ? {} : {
       async dispatchAcceptance() { throw new Error("Observation unavailable"); }
     } });
-    const managed = { state: { agentId: "main-uncertain" }, controller: { async send() { sends++; } },
+    const managed = { state: { agentId: "main-uncertain" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async send() { sends++; } },
       panel: { webview: { async postMessage(message) { notices.push(message); } } } };
     const child = { agentId: "work", runId: "run", status: "completed", taskMode: "work" };
     for (let restore = 0; restore < 2; restore++) {
@@ -991,7 +993,7 @@ test("agent refresh waits from completion and backs off for idle or hidden panel
   assert.ok(managed.agentRefreshTimer._idleTimeout >= 14990 && managed.agentRefreshTimer._idleTimeout <= 15000);
   clearTimeout(managed.agentRefreshTimer);
   managed.agentRefreshTimer = undefined;
-  managed.controller = { running: true };
+  managed.controller = { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: true };
   manager.scheduleAgentList(managed);
   assert.ok(managed.agentRefreshTimer._idleTimeout >= 1990 && managed.agentRefreshTimer._idleTimeout <= 2000);
   clearTimeout(managed.agentRefreshTimer);
@@ -1013,7 +1015,7 @@ test("concurrent panels claim each terminal workflow delivery once and retry rec
   let fail = true;
   const panels = [1, 2].map(index => ({ state: { agentId: 'main-terminal' }, panel: { webview: {
     async postMessage() { return true; }
-  } }, controller: { runId: "report-run", async send(_text, _attachments, _execution, accepted) {
+  } }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, runId: "report-run", async send(_text, _attachments, _execution, accepted) {
     sends.push(index);
     if (fail) throw new Error('delivery failed');
     accepted();
@@ -1047,7 +1049,7 @@ function reportFixture() {
   const manager = new module.exports.ChatPanelManager(context, {}, () => [], connect);
   const managed = { state: { agentId: "main-report-recovery" }, panel: { webview: {
     async postMessage(message) { notices.push(message); return true; }
-  } }, controller: { runId: "run-report", async send(text, _attachments, execution, accepted) {
+  } }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, runId: "run-report", async send(text, _attachments, execution, accepted) {
     calls.push({ text, id: execution.deliveryId }); accepted();
   } } };
   const key = "agentFactory.workflowResults.main-report-recovery";
@@ -1106,7 +1108,7 @@ test("terminal child status changes deliver once each, including out-of-order re
   const client = { async dispatchAcceptance(_agent, id) { return accepted.get(id); } };
   const connect = async () => ({ available: true, client });
   const manager = new module.exports.ChatPanelManager(context, {}, () => [], connect);
-  const managed = { state: { agentId: "main-status" }, controller: { runId: "report-status", async send(text, _images, execution, started) {
+  const managed = { state: { agentId: "main-status" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, runId: "report-status", async send(text, _images, execution, started) {
     calls.push(JSON.parse(text.split("\n")[1]).status); accepted.set(execution.deliveryId, { runId: this.runId }); started();
   } } };
   const child = { agentId: "work-status", runId: "run-status", status: "needs-human-decision", taskMode: "work", role: "work" };
@@ -1438,7 +1440,7 @@ test("simultaneous terminal workflows retain both durable acknowledgements", asy
   const f = reportFixture();
   const update = f.context.workspaceState.update;
   f.context.workspaceState.update = async (...args) => { await new Promise(resolve => setImmediate(resolve)); return update(...args); };
-  const other = { ...f.managed, controller: { ...f.managed.controller } };
+  const other = { ...f.managed, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, ...f.managed.controller } };
   const flow2 = { ...f.flow, loopId: "loop-other", latestWorkRunId: "work-other" };
   await Promise.all([f.manager.reportWorkflowResults(f.managed, [f.flow]), f.manager.reportWorkflowResults(other, [flow2])]);
   for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve));
@@ -1475,7 +1477,7 @@ test("out-of-order duplicate completions use runtime acceptance even after the l
 
 test("concurrent diagnostic variants claim the same completion event", async () => {
   const f = reportFixture();
-  const other = { ...f.managed, controller: { ...f.managed.controller } };
+  const other = { ...f.managed, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, ...f.managed.controller } };
   await Promise.all([
     f.manager.reportWorkflowResults(f.managed, [{ ...f.flow, controlPlaneError: { code: "busy", message: "first" } }]),
     f.manager.reportWorkflowResults(other, [{ ...f.flow, controlPlaneError: { message: "second", code: "busy" } }])
@@ -1495,7 +1497,7 @@ test("concurrent panels claim a legacy terminal child delivery once", async () =
   manager.scheduleAgentList = () => {};
   const panels = [1, 2].map(index => ({ state: { agentId: 'main-child' }, panel: { webview: {
     async postMessage() { return true; }
-  } }, controller: { conversationResetBlockedReason: undefined, async send(_text, _attachments, _execution, accepted) {
+  } }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, conversationResetBlockedReason: undefined, async send(_text, _attachments, _execution, accepted) {
     sends.push(index); accepted();
   } } }));
   await Promise.all(panels.map(panel => manager.sendAgentList(panel)));
@@ -1542,7 +1544,7 @@ test("engine terminal notification reports the bound outcome once without re-exe
     } }, {}, () => [], async () => ({ available: true, client: {
       async result() { return { status: code === "failed" ? "failed" : "completed", text: "The exact outcome was reported" }; }
     } }));
-    const managed = { state: { agentId: "main-report" }, controller: { runId: "report-run",
+    const managed = { state: { agentId: "main-report" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, runId: "report-run",
       async send(text, attachments, execution, accepted) { calls.push({ text, execution }); accepted(); }
     } };
     const flow = { loopId: "bound-loop", status, terminalReason: { code }, latestWorkRunId: "exact-work" };
@@ -1562,7 +1564,7 @@ test('global bot setting disposes every companion and prevents inference while p
   const manager = new module.exports.ChatPanelManager(panelContext(), {}, () => [], async () => { throw new Error('not used'); });
   let disposed = 0, inferred = 0;
   const messages = [];
-  const controller = { running: true };
+  const controller = { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: true };
   for (const id of ['main', 'work', 'verification']) {
     manager.panels.set(id, { state: { panelId: id, role: id }, controller, panel: { webview: { async postMessage(m) { messages.push(m); return true; } } },
       lunaBot: { dispose() { disposed++; }, react() { inferred++; } } });
@@ -1686,7 +1688,7 @@ test('queue resume reaches the controller and coalesces concurrent button reques
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({}));
   const managed = {
     state: {}, panel: { webview: { async postMessage(message) { posted.push(message); } } },
-    controller: { async reconnect() { calls++; await pending; } }
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async reconnect() { calls++; await pending; } }
   };
   const first = manager.handleMessage(managed, { type: 'queue.resume' });
   await manager.handleMessage(managed, { type: 'queue.resume' });
@@ -1702,7 +1704,7 @@ test('queue answer reaches the controller and reports when nothing can be answer
   let answers = 0, accepted = true;
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({}));
   const managed = { state: {}, panel: { webview: { async postMessage(message) { posted.push(message); } } },
-    controller: { answerDecisionWithQueued() { answers++; return accepted; } } };
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, answerDecisionWithQueued() { answers++; return accepted; } } };
   await manager.handleMessage(managed, { type: 'queue.answer' });
   assert.equal(answers, 1);
   assert.equal(posted.length, 0);
@@ -1718,7 +1720,7 @@ test('queue resume failure is actionable and allows a subsequent retry', async (
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({}));
   const managed = {
     state: {}, panel: { webview: { async postMessage(message) { posted.push(message); } } },
-    controller: { async reconnect() { if (++calls === 1) throw new Error('fixture reconnect failure'); } }
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async reconnect() { if (++calls === 1) throw new Error('fixture reconnect failure'); } }
   };
   await manager.handleMessage(managed, { type: 'queue.resume' });
   assert.equal(posted.length, 1);
@@ -1921,7 +1923,7 @@ test("chat confirmation replay covers every accepted batch member after completi
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error("status must not connect runtime"); });
   const started = ["first", "second"].map(id => ({ type: "chat.started", id, text: id, attachments: [], submission: { taskMode: "work", businessMode: "planning", goal: false } }));
   const managed = { state: {}, panel: { webview: { async postMessage(message) { posted.push(message); return true; } } },
-    startedMessages: started, pendingMessageIds: new Set(["third"]), controller: { running: false } };
+    startedMessages: started, pendingMessageIds: new Set(["third"]), controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: false } };
   await manager.handleMessage(managed, { type: "chat.status", ids: ["first", "second", "third", "unknown", "first"] });
   assert.deepEqual(JSON.parse(JSON.stringify(posted)), [...started, { type: "chat.pending", id: "third" }, { type: "chat.rejected", id: "unknown" }]);
   posted.length = 0;
@@ -1981,7 +1983,7 @@ test("accepted identities remain recoverable beyond the old replay window", asyn
   manager.ensureController = async () => {};
   const managed = { state: { role: "work" }, imageAttachments: new Map(), pendingMessageIds: new Set(),
     panel: { webview: { async postMessage(message) { posted.push(message); return true; } } },
-    controller: { async send(_text, _attachments, _execution, started) { started({ taskMode: "direct", businessMode: "normal", goal: false }); } } };
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async send(_text, _attachments, _execution, started) { started({ taskMode: "direct", businessMode: "normal", goal: false }); } } };
   for (let index = 0; index < 201; index++) {
     await manager.sendChat(managed, `request ${index}`, [], { fast: false, goal: false }, `request-${index}`);
   }
@@ -2355,7 +2357,7 @@ test("a performer dispatched by an internal session is listed and its completion
   manager.reportWorkflowResults = async () => {};
   const managed = { state: { agentId: "main-one", role: "main", conversationId: "conversation-of-primary" },
     panel: { visible: true, webview: { async postMessage(message) { posted.push(message); return true; } } },
-    controller: { running: false, async send(text, attachments, execution, accepted) { calls.push({ text, execution }); accepted({ runId: "run-report" }); } } };
+    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: false, async send(text, attachments, execution, accepted) { calls.push({ text, execution }); accepted({ runId: "run-report" }); } } };
   await manager.sendAgentList(managed);
   assert.deepEqual([...posted.at(-1).agents].map(agent => agent.agentId), ["work-primary", "scribe-lane"], "the chat lists every session's performers");
   assert.equal(calls.length, 0, "running work is not reported");

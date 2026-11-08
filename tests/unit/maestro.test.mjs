@@ -93,7 +93,7 @@ function editorFixture({ supported = true, web = false, active = true, moveError
     setInterval(callback){const timer={callback,unref(){}};timers.push(timer);return timer;},
     clearInterval(timer){timer.cleared=true;}, require:name=>name==='vscode'?vscode:nodeRequire(name) });
   const windows = new module.exports.ControlCenterWindows({localResourceRoots:[],async render(_webview,name){assert.equal(name,'control-center.html');return '<html>Center</html>'; }},
-    async root=>{reads.push(root);return read?read(root):[{id:root,tasks:[]}];},async(root,message)=>{actions.push({root,message});},undefined,undefined,undefined,orderStore,undefined,undefined,notes);
+    async root=>{reads.push(root);return read?read(root):[{id:root,tasks:[]}];},async(root,message)=>{actions.push({root,message});},undefined,orderStore,undefined,undefined,notes);
   return {windows,panels,moves,actions,reads,timers,prompts,documents,answer:value=>{answer=value;},
     moveTab(){const group={tabs:mainGroup.tabs.splice(0),viewColumn:2};tabGroups.all=[group];
       for(const listener of groupListeners)listener({closed:[mainGroup],opened:[group],changed:[]});}};
@@ -278,28 +278,6 @@ test('tab movement and group closure do not dispose a surviving editor; reopenin
   assert.equal(f.moves.length,0);assert.equal(f.actions.length,0);f.windows.dispose();
 });
 
-
-test('worker relationships preserve stable IDs across tasks and explicit fixture domains without fabricating assignments',async()=>{
-  const context={};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
-  const rows=context.AgentFactoryChat.maestroWorkers([{id:'flow-a',tasks:[
-    {id:'one',domain:'API',workAgentId:'same-worker',runs:[{agentId:'same-worker',runId:'one',status:'completed',role:'work'},{agentId:'verifier',runId:'verify',role:'verification',status:'running'}]},
-    {id:'two',domain:'Extension',workAgentId:'same-worker',runs:[]},
-    {id:'three',title:'API fake domain',runs:[{agentId:'same-worker',model:'API-model',runId:'three',status:'running'}]},
-    {id:'unassigned',title:'No assignment'}]}]);
-  assert.deepEqual(Array.from(rows,row=>[row.task.id,row.agentId,row.domain]),[['one','same-worker','API'],['one','verifier','API'],['two','same-worker','Extension'],['three','same-worker','']]);
-  assert.equal(context.AgentFactoryChat.maestroActivity(undefined),'unknown');
-  assert.equal(context.AgentFactoryChat.maestroActivity({status:'completed'}),'completed');
-  assert.equal(context.AgentFactoryChat.maestroActivity({status:'needs-human-decision'}),'decision');
-  const {parseClientMessage}=await importTypeScript('src/protocol/validator.ts');
-  const request={type:'project.task.open',workflowId:'flow-a',taskId:'one',target:'result',agentId:'same-worker',runId:'one'};
-  assert.deepEqual(parseClientMessage(request),request);
-  assert.equal(parseClientMessage({...request,runId:'../other'}),undefined);
-  assert.equal(parseClientMessage({...request,agentId:undefined}),undefined);
-  // The work request opens like the report: only with the exact agent and run.
-  assert.deepEqual(parseClientMessage({...request,target:'request'}),{...request,target:'request'});
-  assert.equal(parseClientMessage({...request,target:'request',runId:undefined}),undefined);
-  assert.equal(parseClientMessage({...request,target:'request',agentId:'../x'}),undefined);
-});
 
 test('worker index names the model and first assignment, lists every open task and only the newest ended one',async()=>{
   const context={};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
@@ -493,32 +471,6 @@ test('control center restoration is registered for activation and VS Code serial
   assert.match(script,/projectRoot: state\.projectRoot/,'The webview keeps its project binding in the state VS Code restores');
 });
 
-test('domain edits from a tab return their result to it and refresh the shared list once more after an in-flight read', async()=>{
-  const json=value=>JSON.parse(JSON.stringify(value));let release;const edits=[];let revision=1;
-  const f=editorFixture();
-  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},
-    async()=>[{id:'flow',tasks:[]}],async()=>{},
-    async()=>{const value={revision,domains:[],assignments:{}};if(release)await release;return value;},
-    async(root,edit)=>{edits.push({root,edit});if(edit.name==='taken')throw Object.assign(new Error('already exists'),{code:'domain_name_taken'});revision++;return {revision,domains:[],assignments:{}};});
-  await windows.open('/projects/A');const panel=f.panels.at(-1);panel.send({type:'client.ready'});await settle();
-  assert.equal(panel.messages.filter(value=>value.type==='project.tasks').at(-1).domains.revision,1);
-  let unblock;release=new Promise(resolve=>{unblock=resolve;});
-  f.timers.at(-1).callback();await settle();
-  panel.send({type:'domain.create',name:'Docs',revision:1});await settle();
-  release=undefined;unblock();for(let i=0;i<5;i++)await settle();
-  assert.deepEqual(json(edits[0]),{root:'/projects/A',edit:{type:'domain.create',name:'Docs',revision:1}});
-  assert.deepEqual(json(panel.messages.find(value=>value.type==='domain.result')),{type:'domain.result',edit:'domain.create'});
-  assert.equal(panel.messages.filter(value=>value.type==='project.tasks').at(-1).domains.revision,2,'The read that raced the edit is followed by a fresh one');
-  panel.send({type:'domain.create',name:'taken',revision:2});for(let i=0;i<5;i++)await settle();
-  assert.deepEqual(json(panel.messages.filter(value=>value.type==='domain.result').at(-1)),{type:'domain.result',edit:'domain.create',error:'already exists',code:'domain_name_taken'});
-  const failing=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},async()=>{throw new Error('store invalid');});
-  await failing.open('/projects/B');const other=f.panels.at(-1);other.send({type:'client.ready'});await settle();
-  assert.deepEqual(json(other.messages.filter(value=>value.type==='project.tasks').at(-1)),{type:'project.tasks',entries:[],domainsError:'Error: store invalid'},'A domain read failure keeps the task list');
-  other.send({type:'domain.assign',agentId:'work-a',domainId:'domain-aaaaaaaaaaaa',revision:0});for(let i=0;i<5;i++)await settle();
-  assert.equal(other.messages.filter(value=>value.type==='domain.result').at(-1).code,'domains_unavailable');
-  windows.dispose();failing.dispose();f.windows.dispose();
-});
-
 test('team records join the list read; unchanged reads are not reposted; stale history replies and missing run files are handled', async()=>{
   const json=value=>JSON.parse(JSON.stringify(value));
   const f=editorFixture();let tasks=[{id:'flow',tasks:[]}];let rosterReads=0,roster={status:'ok',workers:[{agentId:'work-a',availability:'busy',removed:false,current:[],queued:[],failed:[],holds:[],taskCounts:{},runCount:1}]};
@@ -526,7 +478,7 @@ test('team records join the list read; unchanged reads are not reposted; stale h
   const team={async roster(){rosterReads++;return roster;},
     async history(root,agentId){return new Promise(resolve=>histories.push({agentId,resolve}));},
     async runDocument(root,agentId,runId,document){return runId==='run-present'?'/records/'+agentId+'/'+runId+'/'+document:undefined;}};
-  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>tasks,async()=>{},async()=>undefined,undefined,undefined,undefined,team);
+  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>tasks,async()=>{},undefined,undefined,team);
   await windows.open('/projects/T');const panel=f.panels.at(-1);panel.send({type:'client.ready'});for(let i=0;i<4;i++)await settle();
   const lists=()=>panel.messages.filter(value=>value.type==='project.tasks');
   assert.deepEqual(json(lists().at(-1).team),json(roster),'The roster arrives with the task records');
@@ -561,7 +513,7 @@ test('each periodic read follows running workers\' latest action without re-read
   const roster={status:'ok',workers:[{agentId:'work-a',availability:'busy',removed:false,current:[],queued:[],failed:[],holds:[],latestRun:{runId:'run-a',status:'running'},taskCounts:{},runCount:1}]};
   const team={async roster(){rosterReads++;return roster;},async history(){return {status:'ok',tasks:[]};},async runDocument(){return undefined;},
     async live(root,known){liveReads++;if(liveFails)throw new Error('events unavailable');return {...known,workers:known.workers.map(worker=>({...worker,latestRun:{...worker.latestRun,liveActivity:action}}))};}};
-  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[{id:'flow',tasks:[]}],async()=>{},async()=>undefined,undefined,undefined,undefined,team);
+  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[{id:'flow',tasks:[]}],async()=>{},undefined,undefined,team);
   await windows.open('/projects/L');const panel=f.panels.at(-1);panel.send({type:'client.ready'});for(let i=0;i<4;i++)await settle();
   const lists=()=>panel.messages.filter(value=>value.type==='project.tasks');
   assert.equal(rosterReads,1);assert.equal(liveReads,0,'A fresh roster read already carries the live part');
@@ -578,39 +530,12 @@ test('each periodic read follows running workers\' latest action without re-read
   windows.dispose();f.windows.dispose();
 });
 
-test('display domains prefer the editable membership, then the recorded allocation name through former names', async()=>{
-  const context={Intl,Date};
-  // The shared domain label resolver loads before maestro.js in the control center.
-  runInNewContext(await readFile(new URL('../../static/js/execution-references.js',import.meta.url),'utf8'),context);
-  runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
-  const resolve=context.AgentFactoryChat.maestroDomain;
-  const registry={revision:3,domains:[{id:'domain-aaaaaaaaaaaa',name:'Extension UI',aliases:['Extension']},{id:'domain-bbbbbbbbbbbb',name:'Docs',aliases:[]}],
-    assignments:{'work-moved':{domainId:'domain-bbbbbbbbbbbb',setBy:{actor:'human'}},'work-unset':{domainId:null,setBy:{actor:'human'}}}};
-  const plain=value=>JSON.parse(JSON.stringify(value));
-  assert.deepEqual(plain(resolve(registry,'work-moved',{domain:'Extension'})),{key:'domain-bbbbbbbbbbbb',name:'Docs',domainId:'domain-bbbbbbbbbbbb',basis:'membership',setBy:{actor:'human'}});
-  assert.deepEqual(plain(resolve(registry,'work-unset',{domain:'Extension'})),{key:'',name:'',basis:'membership',setBy:{actor:'human'}},'A Human unclassified choice wins over the record');
-  assert.deepEqual(plain(resolve(registry,'work-new',{domain:' extension '})),{key:'domain-aaaaaaaaaaaa',name:'Extension UI',domainId:'domain-aaaaaaaaaaaa',basis:'allocation',recorded:'extension'});
-  assert.deepEqual(plain(resolve(registry,'work-new',{domain:'Runtime'})),{key:'name:Runtime',name:'Runtime',basis:'allocation',recorded:'Runtime'});
-  assert.deepEqual(plain(resolve(undefined,'work-new',{domain:'Runtime'})),{key:'name:Runtime',name:'Runtime',basis:'allocation',recorded:'Runtime'});
-  assert.deepEqual(plain(resolve(registry,'work-new',{})),{key:'',name:'',basis:'none'});
-  // A provisional new domain named 미분류 never captures a task whose recorded name is 미분류; membership still places workers.
-  const withNew={...registry,domains:[...registry.domains,{id:'domain-cccccccccccc',name:'미분류',provisional:true,aliases:[]}],assignments:{'work-placed':{domainId:'domain-cccccccccccc',setBy:{actor:'human'}}}};
-  assert.deepEqual(plain(resolve(withNew,'work-new',{domain:'미분류'})),{key:'name:미분류',name:'미분류',basis:'allocation',recorded:'미분류'});
-  assert.equal(resolve(withNew,'work-placed',{}).key,'domain-cccccccccccc');
-  // A task's recorded domain ID follows a merge to the domain that holds it now.
-  const merged={...registry,mergedDomains:{'domain-dddddddddddd':{name:'Control screen',aliases:[],mergedInto:'domain-aaaaaaaaaaaa'}}};
-  assert.equal(resolve(merged,'work-new',{domainId:'domain-dddddddddddd',domain:'Control screen'}).name,'Extension UI');
-  assert.equal(resolve(merged,'work-new',{domain:'control screen'}).domainId,'domain-aaaaaaaaaaaa','merged names keep linking');
-});
-
-
-test('worker actions confirm stop and removal, never run twice at once, report failures and refresh', async()=>{
+test('worker actions confirm stop, never run twice at once, report failures and refresh', async()=>{
   const f=editorFixture();const json=value=>JSON.parse(JSON.stringify(value));
   let release;const calls=[];let reads=0;
   const control={async command(root,action){calls.push(['command',root,action.agentId,action.text]);if(release)await release;return {mode:'addition',loopId:'loop-a'};},
-    async stop(root,action){calls.push(['stop',action.loopId,action.taskId]);if(action.taskId==='bad')throw Object.assign(new Error('Only an exactly bound single-task Loop can be stopped'),{code:'loop_stop_scope'});return {};},
-    async remove(root,action){calls.push(['remove',action.agentId,action.revision]);throw Object.assign(new Error('Stop this worker\'s running task before removing it'),{code:'worker_running'});}};
-  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>{reads++;return [{id:'flow',tasks:[]}];},async()=>{},async()=>undefined,undefined,control);
+    async stop(root,action){calls.push(['stop',action.loopId,action.taskId]);if(action.taskId==='bad')throw Object.assign(new Error('Only an exactly bound single-task Loop can be stopped'),{code:'loop_stop_scope'});return {};}};
+  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>{reads++;return [{id:'flow',tasks:[]}];},async()=>{},control);
   await windows.open('/projects/A');const panel=f.panels.at(-1);panel.send({type:'client.ready'});await settle();
   const results=()=>json(panel.messages.filter(value=>value.type==='worker.result'));
   let unblock;release=new Promise(resolve=>{unblock=resolve;});
@@ -632,10 +557,7 @@ test('worker actions confirm stop and removal, never run twice at once, report f
   assert.deepEqual(calls.at(-1),['stop','loop-a','task']);assert.deepEqual(results().at(-1).result,{});
   panel.send({type:'worker.stop',agentId:'worker-a',loopId:'loop-a',workflowId:'flow',taskId:'bad'});for(let i=0;i<6;i++)await settle();
   assert.equal(results().at(-1).code,'loop_stop_scope');
-  panel.send({type:'worker.remove',agentId:'worker-a',revision:4});for(let i=0;i<6;i++)await settle();
-  assert.match(f.prompts.at(-1).text,/Remove worker-a from the agent list\? Its tasks, runs, results and artifacts are kept/);
-  assert.deepEqual(calls.at(-1),['remove','worker-a',4]);assert.equal(results().at(-1).code,'worker_running');
-  assert.ok(reads>before+3,'Every action refreshes the records afterwards');
+  assert.ok(reads>before+2,'Every action refreshes the records afterwards');
   const none=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{});
   await none.open('/projects/B');const other=f.panels.at(-1);other.send({type:'client.ready'});await settle();
   other.send({type:'worker.command',agentId:'worker-a',text:'x',commandId:'cmd-00000003'});for(let i=0;i<6;i++)await settle();
@@ -649,7 +571,7 @@ test('provider handoff is confirmed and carries a control-center reference; supe
     async handoff(root,action,reference){calls.push(['handoff',root,action.agentId,action.loopId,action.toModel,action.reason,reference]);return {id:'handoff-1'};},
     async supervise(root){calls.push(['supervise',root]);if(calls.filter(call=>call[0]==='supervise').length>1)throw new Error('supervise failed');return {verdicts:[{verdict:'stuck'}]};},
     async models(){return [{id:'claude-opus-5-5',provider:'claude'}];}};
-  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},async()=>undefined,undefined,control);
+  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},control);
   await windows.open('/projects/A');const panel=f.panels.at(-1);panel.send({type:'client.ready'});await settle();
   const of=type=>json(panel.messages.filter(value=>value.type===type));
   const action={type:'worker.handoff',agentId:'worker-a',loopId:'loop-a',toModel:'claude-opus-5-5',reason:'limit'};
@@ -732,34 +654,6 @@ test('control tab order validates all tabs and persists across screens and reope
   assert.deepEqual(f.actions,[]);f.windows.dispose();
 });
 
-test('domain order validates stable domain IDs and persists independently of worker order', async()=>{
-  const {parseClientMessage}=await importTypeScript('src/protocol/validator.ts');
-  const a='domain-aaaaaaaaaaaa', b='domain-bbbbbbbbbbbb', c='domain-cccccccccccc';
-  assert.deepEqual(parseClientMessage({type:'domain.order',order:[b,a]}),{type:'domain.order',order:[b,a]});
-  for(const order of [[a,a],['work-a'],['../escape'],[1],'domain-aaaaaaaaaaaa',undefined]) assert.equal(parseClientMessage({type:'domain.order',order}),undefined);
-  const values=new Map();let fail=false;
-  const orderStore={get:key=>values.get(key),async update(key,value){await settle();if(fail)throw new Error('Fixture storage failure');values.set(key,value);}};
-  const json=value=>JSON.parse(JSON.stringify(value));
-  const f=editorFixture({orderStore});await f.windows.open('/projects/A');const panel=f.panels[0];panel.send({type:'client.ready'});await settle();await settle();
-  panel.send({type:'worker.order',order:['work-a','work-b']});
-  panel.send(parseClientMessage({type:'domain.order',order:[b,a,c]}));
-  panel.send(parseClientMessage({type:'domain.order',order:[c,b,a]}));
-  for(let i=0;i<8;i++)await settle();
-  assert.deepEqual(json(values.get('agentFactory.controlCenter.domainOrder')),{'/projects/A':[c,b,a]});
-  assert.deepEqual(json(values.get('agentFactory.controlCenter.workerOrder')),{'/projects/A':['work-a','work-b']});
-  assert.deepEqual(json(panel.messages.filter(message=>message.type==='domain.order.result')),[{type:'domain.order.result',order:[b,a,c]},{type:'domain.order.result',order:[c,b,a]}]);
-  f.timers[0].callback();await settle();await settle();
-  assert.deepEqual(json(panel.messages.filter(message=>message.type==='project.tasks').at(-1).domainOrder),[c,b,a]);
-  fail=true;panel.send({type:'domain.order',order:[a,b,c]});for(let i=0;i<4;i++)await settle();
-  assert.deepEqual(json(panel.messages.at(-1)),{type:'domain.order.result',order:[c,b,a],error:'Fixture storage failure'});
-  fail=false;panel.dispose();await f.windows.open('/projects/A');const reopened=f.panels.at(-1);reopened.send({type:'client.ready'});await settle();await settle();
-  assert.deepEqual(json(reopened.messages.find(message=>message.type==='project.tasks').domainOrder),[c,b,a]);
-  await f.windows.open('/projects/B');const other=f.panels.at(-1);other.send({type:'client.ready'});await settle();await settle();
-  assert.deepEqual(json(other.messages.find(message=>message.type==='project.tasks').domainOrder),[]);
-  assert.deepEqual(f.actions,[],'Display order never edits domain membership, tasks or runs');
-  f.windows.dispose();
-});
-
 test('control center saves worker order per project in host storage and restores it on refresh and reopen', async()=>{
   const values=new Map();let fail=false;const writes=[];
   const orderStore={get:key=>values.get(key),async update(key,value){if(fail)throw new Error('Fixture storage failure');await settle();writes.push(value);values.set(key,value);}};
@@ -801,23 +695,6 @@ test('control center saves worker order per project in host storage and restores
   bare.windows.dispose();
 });
 
-test('every worker belongs to a real domain: legacy and missing memberships need the Human, recorded names only suggest', async()=>{
-  const context={Intl,Date};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
-  const membership=context.AgentFactoryChat.maestroMembership;
-  const plain=value=>JSON.parse(JSON.stringify(value));
-  const registry={revision:3,domains:[{id:'domain-aaaaaaaaaaaa',name:'Extension UI',aliases:['Extension']},{id:'domain-bbbbbbbbbbbb',name:'Docs',aliases:[]},
-    {id:'domain-cccccccccccc',name:'미분류',provisional:true,aliases:[]}],
-    assignments:{'work-placed':{domainId:'domain-bbbbbbbbbbbb',setBy:{actor:'human'}},'work-null':{domainId:null,setBy:{actor:'human'}},
-      'work-gone':{domainId:'domain-ffffffffffff',setBy:{actor:'ai'}},'work-unnamed':{domainId:'domain-cccccccccccc',setBy:{actor:'human'}}}};
-  assert.deepEqual(plain(membership(registry,'work-placed','Extension')),{state:'placed',domainId:'domain-bbbbbbbbbbbb',name:'Docs',setBy:{actor:'human'}},'A real membership wins over the record');
-  assert.deepEqual(plain(membership(registry,'work-null','Extension')),{state:'required',reason:'legacy-unclassified',suggestion:{domainId:'domain-aaaaaaaaaaaa',name:'Extension UI'}},'Legacy null is not placed; its record only suggests');
-  assert.deepEqual(plain(membership(registry,'work-gone')),{state:'required',reason:'missing-domain'},'A domain ID no longer listed is not a membership');
-  assert.deepEqual(plain(membership(registry,'work-unnamed','미분류')),{state:'required',reason:'unnamed-domain',unnamedDomainId:'domain-cccccccccccc',suggestion:{name:'미분류'}},'A legacy unnamed domain is not a real one');
-  assert.deepEqual(plain(membership(registry,'work-new',' Runtime ')),{state:'required',reason:'missing',suggestion:{name:'Runtime'}},'An unlisted recorded name is offered for creation');
-  assert.deepEqual(plain(membership(registry,'work-new')),{state:'required',reason:'missing'});
-  assert.deepEqual(plain(membership({revision:0,domains:[],assignments:{}},'work-first')),{state:'required',reason:'missing'},'With no domains yet, nothing is placed');
-});
-
 test('worker visibility is display-only, serialized per project and restored after reopening', async()=>{
   const values=new Map();let fail=false;
   const orderStore={get:key=>values.get(key),async update(key,value){if(fail)throw new Error('Fixture visibility storage failure');await settle();values.set(key,value);}};
@@ -844,21 +721,12 @@ test('worker visibility is display-only, serialized per project and restored aft
   f.windows.dispose();
 });
 
-test('worker sub-area display uses a recorded area distinct from its group and never invents one from the title',async()=>{
-  const context={};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
-  const row=(domain,domainName)=>({agentId:'worker-area',entry:{id:'flow-area',status:'completed'},task:{id:'task-area',title:'작업 목록 검사기 시험 범위 확장',...(domain?{domain}:{}),allocation:{profile:{id:'work'}}},domain:'group-area',domainName,status:'completed',at:'2026-10-12T15:52:00Z'});
-  const index=values=>context.AgentFactoryChat.maestroWorkerIndex(values)[0];
-  assert.equal(index([row('작업 목록','통제 화면')]).responsibility,'작업 목록');
-  assert.equal(index([row('작업 조율','작업 조율')]).responsibility,'');
-  assert.equal(index([row(undefined,'작업 조율')]).responsibility,'','A meaningful task title does not supply a missing sub-area');
-});
-
 test('control logs open the exact selected run and bind reads to the panel project, with explicit errors', async () => {
   const f = editorFixture(), reads = [];
   const team = { async roster() { return { status: 'ok', workers: [] }; }, async history() { return { status: 'ok' }; }, async runDocument() {},
     async logRuns(root) { reads.push({ root }); return { runs: [{ agentId: 'work-one', runId: 'run-old' }], issues: [] }; },
     async runLogs(root, query) { reads.push({ root, query }); if (query.search === 'fail') throw new Error('read denied'); return { rows: [], total: 0, issues: [{ source: 'trace.jsonl', status: 'missing' }] }; } };
-  const windows = new f.windows.constructor({ localResourceRoots: [], async render() { return '<html>Center</html>'; } }, async () => [], async () => {}, undefined, undefined, undefined, undefined, team);
+  const windows = new f.windows.constructor({ localResourceRoots: [], async render() { return '<html>Center</html>'; } }, async () => [], async () => {}, undefined, undefined, team);
   await windows.showLogs('/projects/logs', { agentId: 'work-one', runId: 'run-old' });
   const panel = f.panels.at(-1); panel.send({ type: 'client.ready' });
   for (let i = 0; i < 4; i++) await settle();
@@ -888,7 +756,7 @@ test('control logs open the exact selected run and bind reads to the panel proje
 test('dashboard account reads use host-owned authentication and preserve request identity', async () => {
   const f=editorFixture(),calls=[];
   const observation={provider:'codex',status:'ok',windows:[{id:'codex/10080',label:'codex',durationMinutes:10080,usedPercent:2}],checkedAt:'2026-10-18T09:05:00Z'};
-  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(9).fill(undefined),async force=>{calls.push(force);return [observation];});
+  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(7).fill(undefined),async force=>{calls.push(force);return [observation];});
   await windows.open('/projects/account',undefined,'dashboard');
   const panel=f.panels.at(-1);panel.send({type:'client.ready'});
   panel.send({type:'usage.account.request',requestId:71,force:true,token:'ignored',credentialPath:'/evil'});
@@ -900,7 +768,7 @@ test('dashboard account reads use host-owned authentication and preserve request
   let complete;
   const cachedReader=async()=>new Promise(resolve=>{complete=resolve;});
   cachedReader.snapshot=async()=>[observation];
-  const restored=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(9).fill(undefined),cachedReader);
+  const restored=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(7).fill(undefined),cachedReader);
   await restored.open('/projects/account',undefined,'dashboard');
   const reopened=f.panels.at(-1);reopened.send({type:'client.ready'});reopened.send({type:'usage.account.request',requestId:72});
   for(let i=0;i<4;i++)await settle();

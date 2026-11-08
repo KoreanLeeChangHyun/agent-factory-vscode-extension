@@ -23,7 +23,7 @@ test("conductor and performer entrypoints reuse one work editor without a separa
   assert.ok(!f.created[0].messages.some(message => message.type === "work.management.open"));
 });
 
-function fixture({ folders = [root], close, activate, render = async () => "<html></html>", readTasks = async () => [], readDomains = async () => undefined, editDomains, documents, notes, store, openSettings, team, workers, settingsAccess } = {}) {
+function fixture({ folders = [root], close, activate, render = async () => "<html></html>", readTasks = async () => [], documents, notes, store, openSettings, team, workers, settingsAccess } = {}) {
   const created = [], closed = [], groups = [], timers = [], actions = [], notices = [];
   let activeGroup;
   const group = column => {
@@ -111,7 +111,7 @@ function fixture({ folders = [root], close, activate, render = async () => "<htm
     clearInterval(timer) { timer.cleared = true; },
     require: name => name === "vscode" ? vscode : require(name)
   });
-  const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], render }, readTasks, async (...args) => { actions.push(args); }, readDomains, editDomains, workers, store, team, undefined, notes, undefined, documents, undefined, openSettings, settingsAccess);
+  const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], render }, readTasks, async (...args) => { actions.push(args); }, workers, store, team, undefined, notes, undefined, documents, undefined, openSettings, settingsAccess);
   return { windows, panel, created, closed, groups, timers, actions, notices, tabs: () => groups.flatMap(value => value.tabs) };
 }
 
@@ -171,62 +171,6 @@ test('session label messages persist per project and session, and failed saves r
   const removed = fixture({ store }); t.after(() => removed.windows.dispose());
   assert.equal(removed.windows.sessionLabel(root, 'chat-a', 'main-a'), undefined);
   assert.equal(removed.windows.sessionLabel(root, 'chat-a', 'main-a-c1'), '런타임');
-  assert.equal(f.actions.length, 0, 'Label edits do not start execution');
-});
-
-test('conductor labels live in the runtime domain record: older labels move there, Main labels reach routing, Human edits write it', async t => {
-  // The window runs in its own VM context; compare its objects as plain data.
-  const plain = value => JSON.parse(JSON.stringify(value));
-  const data = new Map(), store = { get: key => data.get(key), async update(key, value) { data.set(key, structuredClone(value)); } };
-  const by = actor => ({ actor, at: '2026-10-29T00:00:00Z', source: actor === 'human' ? 'control-center' : 'run-1' });
-  const common = { id: 'domain-000000000000', name: '공통', common: true, aliases: [], createdBy: by('ai'), nameSetBy: by('ai') };
-  const record = { revision: 1, domains: [common], assignments: {}, conductors: {} }, edits = [];
-  const readDomains = async () => structuredClone(record);
-  const editDomains = async (_root, edit) => {
-    edits.push(edit);
-    if (edit.clear) delete record.conductors[edit.agentId];
-    else {
-      let domain = record.domains.find(item => item.name === edit.name);
-      if (!domain) record.domains.push(domain = { id: `domain-${String(record.domains.length).padStart(12, 'a')}`, name: edit.name, aliases: [], createdBy: by('human'), nameSetBy: by('human') });
-      record.conductors[edit.agentId] = { domainId: domain.id, setBy: by('human') };
-    }
-    record.revision += 1;
-    return structuredClone(record);
-  };
-  // A label the Human gave while labels lived only in this host.
-  const before = fixture({ store }); t.after(() => before.windows.dispose());
-  for (const agentId of ['main-a', 'main-a-c1']) before.windows.recordFlow(root, 'chat-a', '지휘자', { route: {
-    messageId: agentId, request: agentId, agentId, status: 'completed', producer: 'host', revision: 1 } }, 'conductor');
-  await before.windows.open(root, undefined, 'flow');
-  before.created[0].send({ type: 'client.ready' });
-  before.created[0].send({ type: 'work.session.label', chatId: 'chat-a', agentId: 'main-a', label: '화면' });
-  await before.windows.labelWrite;
-  // Main labeled that session before the move; the Human's older label still wins.
-  record.conductors['main-a'] = { domainId: common.id, setBy: by('ai') };
-  const f = fixture({ store, readDomains, editDomains }); t.after(() => f.windows.dispose());
-  await f.windows.refreshConductorLabels(root);
-  assert.deepEqual(plain(edits), [{ type: 'conductor.label', agentId: 'main-a', name: '화면' }], 'An older label moves to the runtime once, as the Human\'s');
-  assert.equal(record.conductors['main-a'].setBy.actor, 'human');
-  assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a'), '화면');
-  await f.windows.refreshConductorLabels(root);
-  assert.equal(edits.length, 1);
-  // Main labels its other session through domains.py; the next routing reads it.
-  record.conductors['main-a-c1'] = { domainId: common.id, setBy: by('ai') };
-  assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a-c1'), undefined);
-  await f.windows.refreshConductorLabels(root);
-  assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a-c1'), '공통');
-  await f.windows.open(root, undefined, 'flow');
-  const panel = f.created.at(-1); panel.send({ type: 'client.ready' });
-  panel.send({ type: 'work.session.label', chatId: 'chat-a', agentId: 'main-a-c1', label: '런타임' });
-  await f.windows.labelWrite;
-  assert.deepEqual(plain(edits.at(-1)), { type: 'conductor.label', agentId: 'main-a-c1', name: '런타임' });
-  assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a-c1'), '런타임');
-  const shown = panel.messages.filter(message => message.type === 'control.flow.snapshot').at(-1);
-  assert.deepEqual(plain(shown.chats[0].sessionLabels), { 'main-a': '화면', 'main-a-c1': '런타임' });
-  panel.send({ type: 'work.session.label', chatId: 'chat-a', agentId: 'main-a-c1', label: '' });
-  await f.windows.labelWrite;
-  assert.deepEqual(plain(edits.at(-1)), { type: 'conductor.label', agentId: 'main-a-c1', clear: true });
-  assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a-c1'), undefined);
   assert.equal(f.actions.length, 0, 'Label edits do not start execution');
 });
 
@@ -566,9 +510,9 @@ test("restoration promotes a legacy open Notes popup to the independent Notes ed
 });
 
 test("home reads no project records, ignores polling and forwards settings navigation", async t => {
-  let reads = 0, domains = 0, catalog = 0;
+  let reads = 0, catalog = 0;
   const settings = [];
-  const f = fixture({ readTasks: async () => { reads++; return []; }, readDomains: async () => { domains++; },
+  const f = fixture({ readTasks: async () => { reads++; return []; },
     documents: { library: { list: async () => { catalog++; return []; }, watched: async () => [] } }, openSettings: async (...args) => { settings.push(args); } });
   t.after(() => f.windows.dispose());
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -576,7 +520,7 @@ test("home reads no project records, ignores polling and forwards settings navig
   const home = f.created[0]; home.send({ type: "client.ready" }); await flush();
   assert.equal(home.messages.some(message => ["project.tasks", "requests.state"].includes(message.type) || message.type.startsWith("control.home.")), false);
   f.timers[0]?.callback(); await flush();
-  assert.equal(reads, 0); assert.equal(domains, 0); assert.equal(catalog, 0);
+  assert.equal(reads, 0); assert.equal(catalog, 0);
   for (const type of ["control.home.request", "control.home.open", "control.home.session"]) home.send({ type, status: "running" });
   await flush(); assert.equal(f.created.length, 1, "removed session drill-down messages open nothing");
   home.send({ type: "control.home.settings", section: "providers" }); await flush(); assert.deepEqual(settings, [[root, "providers"]]);
