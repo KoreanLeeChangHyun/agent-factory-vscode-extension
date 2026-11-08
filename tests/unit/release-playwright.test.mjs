@@ -55,3 +55,39 @@ test('dry-run is read-only and explicit VSCE still requires credentials', t => {
   assert.equal(f.command('git', ['rev-parse', 'HEAD']), before);
   assert.equal(JSON.parse(readFileSync(path.join(f.root, 'package.json'))).version, '1.0.0');
 });
+
+test('held candidate stops before push and resumes only when promoted', t => {
+  const f = fixture(t);
+  const remoteBefore = f.command('git', ['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0];
+  assert.equal(f.release('--message', 'Candidate', '--hold', '--install').status, 1);
+  let r = f.release('--message', 'Candidate', '--hold', '--dry-run');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(JSON.parse(r.stdout).plan, /held candidate/);
+  r = f.release('--message', 'Candidate', '--hold');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /held-release-candidate/);
+  const held = f.state();
+  assert.equal(held.stage, 'committed');
+  assert.equal(held.hold, true);
+  assert.equal(f.command('git', ['rev-parse', 'HEAD']), held.commit);
+  assert.equal(f.command('git', ['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0], remoteBefore);
+  r = f.release('--resume');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /held candidate/);
+  assert.equal(f.release('--promote', '--message', 'x').status, 1);
+  r = f.release('--resume', '--promote');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.state().stage, 'awaiting-browser');
+  assert.equal(f.state().commit, held.commit);
+  assert.equal(f.state().sha256, held.sha256);
+  assert.equal(f.command('git', ['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0], held.commit);
+});
+
+test('held VSCE candidate needs no token until promotion', t => {
+  const f = fixture(t);
+  const r = f.release('--message', 'Candidate', '--hold', '--publish-via', 'vsce');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.state().stage, 'committed');
+  assert.match(f.release('--resume', '--promote').stderr, /VSCE_PAT/);
+  assert.equal(f.state().stage, 'committed');
+});

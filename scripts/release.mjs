@@ -30,7 +30,7 @@ function options(argv) {
   const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
-    if (!["--message", "--version", "--files", "--dry-run", "--resume", "--install", "--published", "--retry-publish", "--publish-via", "--browser-start", "--publication-evidence", "--help"].includes(key)) fail(`Unknown option: ${key}`);
+    if (!["--message", "--version", "--files", "--dry-run", "--resume", "--install", "--published", "--retry-publish", "--publish-via", "--browser-start", "--publication-evidence", "--hold", "--promote", "--help"].includes(key)) fail(`Unknown option: ${key}`);
     if (seen.has(key)) fail(`Repeated option: ${key}`);
     seen.add(key);
     if (key === "--files") {
@@ -46,6 +46,8 @@ function options(argv) {
   if (result.resume && result["publish-via"]) fail("--resume preserves the saved publication transport.");
   if (result["browser-start"] && (!result.resume || result.published || result["retry-publish"])) fail("--browser-start requires --resume and cannot confirm or retry publication.");
   if (result["publication-evidence"] && !result.published) fail("--publication-evidence requires --published.");
+  if (result.hold && (result.resume || result.install)) fail("--hold builds a new candidate only; it cannot resume or install.");
+  if (result.promote && !result.resume) fail("--promote applies only to --resume of a held candidate.");
   if (result.resume && (result.message || result.version || seen.has("--files"))) fail("--resume cannot change the original message, version or files.");
   if (!result.resume && !result.message?.trim()) fail("Provide --message for a new release.");
   if ((result.published || result["retry-publish"]) && !result.resume) fail("Publication recovery flags require --resume.");
@@ -98,7 +100,7 @@ let locked = false;
 try {
   const opts = options(process.argv.slice(2));
   if (opts.help) {
-    console.log("npm run release -- --message 'Release description' [--files file ...] [--version X.Y.Z] [--dry-run] [--install] [--publish-via playwright|vsce]\nnpm run release -- --resume [--dry-run] [--browser-start | --published --publication-evidence 'Marketplace receipt' | --retry-publish]\nSee README.md for recovery requirements.");
+    console.log("npm run release -- --message 'Release description' [--files file ...] [--version X.Y.Z] [--dry-run] [--install | --hold] [--publish-via playwright|vsce]\nnpm run release -- --resume [--promote] [--dry-run] [--browser-start | --published --publication-evidence 'Marketplace receipt' | --retry-publish]\nSee README.md for recovery requirements.");
   } else {
     if (realpathSync(git("rev-parse", "--show-toplevel")) !== root) fail("The extension must be the Git repository root.");
     if (git("branch", "--show-current") !== "main" || git("rev-parse", "--abbrev-ref", "@{upstream}") !== "origin/main") fail("Release requires main tracking origin/main.");
@@ -120,6 +122,8 @@ try {
       state.publishVia ??= "vsce"; // Historical releases used VSCE.
       if (!["committed", "pushing", "pushed", "awaiting-browser", "publishing", "published", "installing", "completed"].includes(state.stage)) fail(`Release stopped at ${state.stage}; inspect manifests, index and HEAD manually. Do not start another release until recovery is resolved. See README.`);
       if (state.root !== root || git("rev-parse", "HEAD") !== state.commit) fail("Saved release does not match this checkout HEAD.");
+      // A held candidate is promoted only by the parent release.py after its sandbox and project gates passed.
+      if (state.hold && state.stage === "committed" && !opts.promote) fail("This release is a held candidate; publish it with the parent `python3 release.py release` after its sandbox and project gates pass.");
       if (hash(state.vsix) !== state.sha256) fail("Saved VSIX has changed; refusing publication.");
       cleanIndex();
       scope([]);
@@ -138,7 +142,7 @@ try {
       const next = versionParts(version);
       const firstDifference = next.findIndex((part, i) => part !== current[i]);
       if (firstDifference < 0 || next[firstDifference] < current[firstDifference]) fail("Release version must increase.");
-      state = { root, stage: "planned", publishVia: opts["publish-via"] || "playwright", publisher: manifest.publisher, extension: manifest.name, version, files, message: opts.message, install: !!opts.install, base: git("rev-parse", "HEAD"), vsix: path.resolve(root, "../docs/artifact/release", `${manifest.name}-${version}.vsix`) };
+      state = { root, stage: "planned", publishVia: opts["publish-via"] || "playwright", publisher: manifest.publisher, extension: manifest.name, version, files, message: opts.message, install: !!opts.install, hold: !!opts.hold, base: git("rev-parse", "HEAD"), vsix: path.resolve(root, "../docs/artifact/release", `${manifest.name}-${version}.vsix`) };
       if (!/^[a-z0-9][a-z0-9-]*$/.test(manifest.publisher)) fail("Unsafe publisher name.");
       if (!/^[a-z0-9][a-z0-9-]*$/.test(manifest.name)) fail("Unsafe extension name.");
       if (!existsSync(path.dirname(state.vsix)) || !lstatSync(path.dirname(state.vsix)).isDirectory()) fail("Release artifact directory must already exist.");
@@ -152,15 +156,15 @@ try {
     if (opts.published && state.publishVia === "playwright" && !opts["publication-evidence"]?.trim()) fail("Record the publisher page URL, exact version and observed acceptance with --publication-evidence.");
     if (opts.install && opts.resume && !state.install) fail("Installation was not selected for the saved release; install the recorded VSIX manually if needed.");
     if (opts["dry-run"]) {
-      console.log(JSON.stringify({ ...state, plan: `typecheck → static checks → build → package → exact staging → commit → push origin main → publish saved VSIX using ${state.publishVia} → optional install`, note: "Read-only plan; credentials and remote freshness are checked only in live mode." }, null, 2));
-    } else {
-      if (state.publishVia === "vsce" && !process.env.VSCE_PAT?.trim()) fail("Set VSCE_PAT to a Marketplace token authorized for this publisher.");
+      console.log(JSON.stringify({ ...state, plan: state.hold && state.stage === "planned" ? "typecheck → static checks → build → package → exact staging → commit → stop as a held candidate (no push or publication)" : `typecheck → static checks → build → package → exact staging → commit → push origin main → publish saved VSIX using ${state.publishVia} → optional install`, note: "Read-only plan; credentials and remote freshness are checked only in live mode." }, null, 2));
+    } else live: {
+      if (state.publishVia === "vsce" && !opts.hold && !process.env.VSCE_PAT?.trim()) fail("Set VSCE_PAT to a Marketplace token authorized for this publisher.");
       writeFileSync(lockFile, `${process.pid}\n`, { flag: "wx", mode: 0o600 });
       locked = true;
       if (!opts.resume) {
         git("fetch", "origin", "main");
         if (git("rev-parse", "origin/main") !== state.base) fail("Remote main changed; integrate it before releasing.");
-        if (state.publishVia === "vsce") vsce("verify-pat", json("package.json").publisher);
+        if (state.publishVia === "vsce" && !state.hold) vsce("verify-pat", json("package.json").publisher);
         save("preparing");
         for (const file of ["package.json", "package-lock.json"]) {
           const data = json(file);
@@ -194,6 +198,10 @@ try {
         if (git("rev-parse", "HEAD^{tree}") !== state.tree || git("rev-parse", "HEAD^") !== state.base) fail("Commit hooks or concurrent changes altered the release commit; inspect it manually before publication.");
         if (hash(state.vsix) !== state.sha256) fail("VSIX changed during commit.");
         save("committed");
+        if (state.hold) {
+          console.log(JSON.stringify({ kind: "held-release-candidate", stage: state.stage, version: state.version, commit: state.commit, tree: state.tree, base: state.base, vsix: state.vsix, sha256: state.sha256, next: "Apply this exact candidate in the sandbox and the target project, then publish it with the parent release.py." }, null, 2));
+          break live;
+        }
       }
       cleanIndex();
       scope([]);
