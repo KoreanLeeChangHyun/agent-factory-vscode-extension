@@ -14,24 +14,17 @@
 
 .context-token-meter-fill { transition: width calc(180ms * var(--af-motion-scale)) ease-out; }
 
-.run-status-toggle { transition: color calc(140ms * var(--af-motion-scale)) ease; }
+.agent-progress.is-progressing .run-status-pulse, .task-flow-state[data-pulse="true"] > .run-status-pulse { animation: run-status-dot-breathe calc(1.8s * var(--af-motion-scale)) ease-in-out infinite; }
 
-.run-status.is-running > .run-status-toggle .run-status-pulse, .agent-progress.is-progressing .run-status-pulse, .task-flow-state[data-pulse="true"] > .run-status-pulse { animation: run-status-dot-breathe calc(1.8s * var(--af-motion-scale)) ease-in-out infinite; }
-
-.run-status.is-running > .run-status-toggle .run-status-pulse::before, .run-status.is-running > .run-status-toggle .run-status-pulse::after,
 .agent-progress.is-progressing .run-status-pulse::before, .agent-progress.is-progressing .run-status-pulse::after,
 .task-flow-state[data-pulse="true"] > .run-status-pulse::before, .task-flow-state[data-pulse="true"] > .run-status-pulse::after { animation: run-status-dot-ripple calc(1.8s * var(--af-motion-scale)) ease-out infinite; }
 
-.run-status.is-running > .run-status-toggle .run-status-pulse::after, .agent-progress.is-progressing .run-status-pulse::after, .task-flow-state[data-pulse="true"] > .run-status-pulse::after { animation-delay: calc(.9s * var(--af-motion-scale)); }
-
-
+.agent-progress.is-progressing .run-status-pulse::after, .task-flow-state[data-pulse="true"] > .run-status-pulse::after { animation-delay: calc(.9s * var(--af-motion-scale)); }
 
 @keyframes run-status-dot-breathe {
   0%, 100% { transform: scale(.85); box-shadow: 0 0 0 0 color-mix(in srgb, var(--run-status-active-color) 0%, transparent); }
   50% { transform: scale(1.1); box-shadow: 0 0 6px 1px color-mix(in srgb, var(--run-status-active-color) 55%, transparent); }
 }
-
-
 
 @keyframes run-status-dot-ripple {
   0% { transform: scale(1); opacity: .9; }
@@ -40,14 +33,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-.run-status.is-running > .run-status-toggle .run-status-pulse, .agent-progress.is-progressing .run-status-pulse, .task-flow-state[data-pulse="true"] > .run-status-pulse { animation: none; }
+.agent-progress.is-progressing .run-status-pulse, .task-flow-state[data-pulse="true"] > .run-status-pulse { animation: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
 .run-status-pulse::before, .run-status-pulse::after { animation: none !important; }
 }
-
-
 
 @keyframes run-status-text-scan {
   from {
@@ -65,14 +56,9 @@
 .agent-progress.is-progressing .run-status-label { animation: none; }
 }
 
-.run-status-chevron { transition: transform calc(140ms * var(--af-motion-scale)) ease; }
-
 @media (prefers-reduced-motion: reduce) {
 .run-status-label { animation: none; }
 }
-
-.run-stage-list .task-flow-step[data-worker-active="true"]:is([data-status="running"], [data-status="verifying"])::before { animation: task-flow-forward calc(900ms * var(--af-motion-scale)) linear infinite; }
-
 
 @keyframes task-flow-forward { from { background-position: 0 0; } to { background-position: 12px 0; } }
 
@@ -80,22 +66,9 @@
 .task-flow-step::before { animation: none !important; }
 }
 
-.task-history-disclosure > summary::before { transition: transform calc(.12s * var(--af-motion-scale)) ease; }
-
-@media (prefers-reduced-motion: reduce) {
-.task-history-disclosure > summary::before { transition: none; }
-}
-
-.run-stage-list :is(.task-flow-step, .task-flow-single)[data-worker-active="true"]:is([data-status="running"], [data-status="verifying"]) { animation: task-flow-active-sweep calc(2.4s * var(--af-motion-scale)) linear infinite; }
-
-
 @keyframes task-flow-active-sweep {
   from { background-position: 150% 0; }
   to { background-position: -150% 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-.run-stage-list :is(.task-flow-step, .task-flow-single) { animation: none !important; }
 }
 
 html[data-af-hidden="true"] *,
@@ -117,8 +90,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 .agent-progress:not(.is-progressing) .run-status-label { animation: none; }
 
 .attachment-image.is-loading::after { animation: attachment-spin calc(0.8s * var(--af-motion-scale)) linear infinite; }
-
-
 
 @keyframes attachment-spin {
   to { transform: rotate(360deg); }
@@ -150,7 +121,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 .astra-star:nth-child(15) { animation: astra-glint calc(5.4s * var(--af-motion-scale)) ease-in-out -2.8s infinite; }
 
-
 @keyframes astra-glint {
   0%, 65%, 100% {
     opacity: .28;
@@ -178,7 +148,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 .act-mark.is-running::before { animation: act-spin calc(0.9s * var(--af-motion-scale)) linear infinite; }
 
-
 @keyframes act-spin { to { transform: rotate(360deg); } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -186,8 +155,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 }
 
 .message-compaction[data-phase="started"] .compaction-indicator { animation: compaction-spin calc(900ms * var(--af-motion-scale)) linear infinite; }
-
-
 
 @keyframes compaction-spin { to { transform: rotate(360deg); } }
 
@@ -197,7 +164,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 }
 
 .managed-agent-card:is([data-status="running"], [data-status="active"], [data-status="starting"]) .managed-agent-status::before { animation: managed-agent-pulse calc(1.4s * var(--af-motion-scale)) ease-in-out infinite; }
-
 
 @keyframes managed-agent-pulse { 50% { opacity: 0.3; } }
 
@@ -217,7 +183,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 }
 
 .factory-bot[data-reacting="true"] > svg { animation: bot-click calc(700ms * var(--af-motion-scale)) ease-in-out; }
-
 
 @keyframes bot-click {
   0%, 100% { transform: none; }
@@ -243,20 +208,17 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 .factory-bot[data-state="complete"] .bot-arm-right .bot-arm-shape,
 .factory-bot[data-state="idle"][data-mood="cheerful"]:not([data-gesture]) .bot-arm-right .bot-arm-shape { animation: bot-arm-wave calc(2.4s * var(--af-motion-scale)) ease-in-out; }
 
-
 /* Raise once, wave at the wrist, then lower: the shoulder does not oscillate. */
 @keyframes bot-arm-wave {
   0%, 100% { d: var(--bot-arm-rest); }
   18%, 78% { d: var(--bot-arm-extend); }
 }
 
-
 @keyframes bot-wrist-wave {
   0%, 10%, 90%, 100% { opacity: 0; transform: rotate(0); }
   18%, 42%, 66% { opacity: 1; transform: rotate(-22deg); }
   30%, 54%, 78% { opacity: 1; transform: rotate(22deg); }
 }
-
 
 @keyframes bot-arm-flex {
   0%, 100% { d: var(--bot-arm-rest); }
@@ -277,9 +239,7 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 .factory-bot[data-state="sleeping"] .bot-body { animation: bot-sleep calc(4s * var(--af-motion-scale)) steps(30, end) infinite; }
 
-
 @keyframes bot-doze { 0%, 100% { transform: rotate(0); } 65%, 85% { transform: rotate(10deg) translateY(2px); } }
-
 
 @keyframes bot-sleep { 0%, 100% { transform: rotate(12deg) translateY(2px); } 50% { transform: rotate(12deg) translateY(1px); } }
 
@@ -343,12 +303,9 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 .factory-bot[data-state="idle"][data-gesture="read"] .bot-book-page { animation: bot-page-turn calc(4s * var(--af-motion-scale)) ease-in-out infinite; }
 
-
 @keyframes bot-sip { 0%, 15%, 85%, 100% { transform: none; } 40%, 60% { transform: translate(-7px, -6px); } }
 
-
 @keyframes bot-eat { 0%, 15%, 85%, 100% { transform: none; } 40%, 60% { transform: translate(-4px, -5px); } }
-
 
 @keyframes bot-page-turn { 0%, 25%, 85%, 100% { transform: scaleX(1); opacity: .7; } 55% { transform: scaleX(-1); opacity: .3; } }
 
@@ -370,49 +327,34 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 .factory-bot[data-state="idle"][data-glance="true"] .bot-eyes { animation: none; }
 
-
 @keyframes bot-greet { 0%, 100% { transform: rotate(0); } 18%, 78% { transform: rotate(-135deg); } }
-
 
 @keyframes bot-stretch-left { 0%, 100% { transform: rotate(0); } 35%, 65% { transform: rotate(145deg); } }
 
-
 @keyframes bot-stretch-right { 0%, 100% { transform: rotate(0); } 35%, 65% { transform: rotate(-145deg); } }
 
-
 @keyframes bot-peek { 0%, 100% { transform: rotate(0); } 25%, 40% { transform: rotate(-9deg); } 65%, 80% { transform: rotate(9deg); } }
-
 
 /* A shared beat keeps the side-to-side groove coordinated and below the face. */
 @keyframes bot-dance-arm-left { 0%, 50%, 100% { transform: rotate(0); } 25% { transform: rotate(28deg); } 75% { transform: rotate(8deg); } }
 
-
 @keyframes bot-dance-arm-right { 0%, 50%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 75% { transform: rotate(-28deg); } }
-
 
 @keyframes bot-balance-left { 0%, 100% { transform: rotate(0); } 25%, 65% { transform: rotate(60deg); } }
 
-
 @keyframes bot-balance-right { 0%, 100% { transform: rotate(0); } 25%, 65% { transform: rotate(-60deg); } }
-
 
 @keyframes bot-shy { 0%, 100% { transform: rotate(0); } 25%, 65% { transform: rotate(-155deg); } }
 
-
 @keyframes bot-dance { 0%, 50%, 100% { transform: none; } 25% { transform: translate(-1px, .5px) rotate(-5deg); } 75% { transform: translate(1px, .5px) rotate(5deg); } }
-
 
 @keyframes bot-bow { 0%, 80%, 100% { transform: none; } 35%, 55% { transform: translateY(3px) scaleY(.87); } }
 
-
 @keyframes bot-balance { 0%, 100% { transform: none; } 25% { transform: rotate(-12deg) translateY(-1px); } 65% { transform: rotate(12deg) translateY(-1px); } }
-
 
 @keyframes bot-read { 0%, 100% { transform: none; } 20% { transform: translate(-1px, 1px); } 70% { transform: translate(2px, 1px); } }
 
-
 @keyframes bot-dream { 0%, 100% { opacity: .25; } 50% { opacity: .9; transform: translateY(-1px); } }
-
 
 @keyframes bot-idle-sway {
   0%, 100% { transform: translateY(0) rotate(0); }
@@ -420,7 +362,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
   48%, 58% { transform: translateY(-1px) rotate(6deg); }
   78%, 88% { transform: translateY(0) rotate(0); }
 }
-
 
 @keyframes bot-idle-look {
   0%, 10%, 90%, 100% { transform: translateX(0) scaleY(1); }
@@ -430,25 +371,19 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
   76% { transform: translateX(0) scaleY(.1); }
 }
 
-
 @keyframes bot-idle-hand {
   0%, 58%, 86%, 100% { transform: rotate(0); }
   66%, 78% { transform: rotate(-65deg); }
   72% { transform: rotate(-40deg); }
 }
 
-
 @keyframes bot-blink { 0%, 44%, 48%, 100% { transform: scaleY(1); } 46% { transform: scaleY(.1); } }
-
 
 @keyframes bot-breathe { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
 
-
 @keyframes bot-type { from { transform: translateY(-1px); } to { transform: translateY(1px); } }
 
-
 @keyframes bot-signal { from { opacity: .4; } to { opacity: 1; } }
-
 
 @keyframes bot-wave { 0%, 100% { transform: rotate(0); } 18%, 78% { transform: rotate(-135deg); } }
 
@@ -464,9 +399,7 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 .factory-bot.sd-companion[data-animations="true"][data-interaction="play"] .companion-sprite,
 .factory-bot.sd-companion[data-animations="true"][data-interaction="call"] .companion-sprite { animation: companion-hop calc(800ms * var(--af-motion-scale)) ease-in-out 2; }
 
-
 @keyframes companion-nuzzle { 0%,100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg) scale(.98); } }
-
 
 @keyframes companion-hop { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
 
@@ -478,12 +411,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 @media (prefers-reduced-motion: reduce) {
 .performer-row-button { transition: none; }
-}
-
-.domain-performer-choice[data-status="running"] .domain-choice-state { animation: maestro-activity-pulse calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; }
-
-@media (prefers-reduced-motion: reduce), (forced-colors: active) {
-.domain-performer-choice[data-status="running"] .domain-choice-state { animation: none; }
 }
 
 .maestro-splitter::before { transition: background-color calc(120ms * var(--af-motion-scale)) ease; }
@@ -502,7 +429,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 .maestro-worker-activity.is-active::before { animation: maestro-activity-pulse calc(1.2s * var(--af-motion-scale)) ease-in-out infinite; }
 
-
 @keyframes maestro-activity-pulse { 50% { opacity: .35; } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -511,7 +437,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 .maestro-worker-status .maestro-state[data-status="running"]::before,
 .flow-node-state-dot { animation: maestro-status-dot-pulse calc(1.5s * var(--af-motion-scale)) ease-in-out infinite; }
-
 
 @keyframes maestro-status-dot-pulse {
   0%, 100% { opacity: .68; transform: scale(.92); }
@@ -525,17 +450,17 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 /* Work list: rows rise in when they first appear (staggered), a recorded state change flashes once,
    running states spin and the inline detail unfolds below its row. Geometry is never animated. */
-:is(.work-tree, .work-pending) .flow-node { transition: background-color calc(100ms * var(--af-motion-scale)) ease; }
+.work-tree .flow-node { transition: background-color calc(100ms * var(--af-motion-scale)) ease; }
 
-:is(.work-tree, .work-pending) .flow-node[data-enter] { animation: work-row-enter calc(200ms * var(--af-motion-scale)) ease-out both; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)); }
+.work-tree .flow-node[data-enter] { animation: work-row-enter calc(200ms * var(--af-motion-scale)) ease-out both; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)); }
 
 .work-tree .flow-node[data-enter] > .work-session-head { animation: work-row-rise calc(200ms * var(--af-motion-scale)) ease-out both; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)); }
 
-:is(.work-tree, .work-pending) .flow-node[data-changed] { animation: work-row-changed calc(1.4s * var(--af-motion-scale)) ease-out; }
+.work-tree .flow-node[data-changed] { animation: work-row-changed calc(1.4s * var(--af-motion-scale)) ease-out; }
 
-:is(.work-tree, .work-pending) .flow-node[data-changed]:not([data-state-tone="running"]) .work-state-symbol { animation: work-state-pop calc(420ms * var(--af-motion-scale)) cubic-bezier(.3, 1.6, .5, 1); }
+.work-tree .flow-node[data-changed]:not([data-state-tone="running"]) .work-state-symbol { animation: work-state-pop calc(420ms * var(--af-motion-scale)) cubic-bezier(.3, 1.6, .5, 1); }
 
-:is(.work-tree, .work-pending) .flow-node[data-state-tone="running"] .work-state-symbol { animation: orbit-spin calc(1s * var(--af-motion-scale)) linear infinite; }
+.work-tree .flow-node[data-state-tone="running"] .work-state-symbol { animation: orbit-spin calc(1s * var(--af-motion-scale)) linear infinite; }
 
 .work-tree .flow-node[data-kind="request"][data-state-tone="running"] { animation: work-row-scan calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; }
 
@@ -561,30 +486,22 @@ html[data-af-hidden="true"] .work-tree .flow-node[data-kind="request"][data-stat
 @keyframes work-detail-reveal { from { clip-path: inset(0 0 100% 0); opacity: .3; } }
 
 @media (prefers-reduced-motion: reduce) {
-:is(.work-tree, .work-pending) .flow-node[data-enter], .work-tree .flow-node[data-enter] > .work-session-head,
-:is(.work-tree, .work-pending) .flow-node[data-changed], :is(.work-tree, .work-pending) .work-state-symbol,
+.work-tree .flow-node[data-enter], .work-tree .flow-node[data-enter] > .work-session-head,
+.work-tree .flow-node[data-changed], .work-tree .work-state-symbol,
 .work-tree > .work-inline-slot, .work-tree .flow-node[data-kind="request"][data-state-tone="running"] { animation: none !important; }
 }
-
-
 
 @keyframes text-shimmer { from { background-position: 98% 0; } to { background-position: 2% 0; } }
 
 .variant-shimmer .status-label { animation: text-shimmer calc(2.4s * var(--af-motion-scale)) linear infinite; }
 
-
-
 @keyframes soft-pulse { 0%, 100% { transform: scale(.72); opacity: .55; box-shadow: 0 0 0 0 transparent; } 50% { transform: scale(1); opacity: 1; box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent); } }
 
 .variant-pulse .pulse-dot { animation: soft-pulse calc(1.65s * var(--af-motion-scale)) ease-in-out infinite; }
 
-
-
 @keyframes orbit-spin { to { transform: rotate(360deg); } }
 
 .orbit { animation: orbit-spin calc(1.25s * var(--af-motion-scale)) linear infinite; }
-
-
 
 @keyframes dot-rise { 0%, 60%, 100% { transform: translateY(1px); opacity: .35; } 30% { transform: translateY(-2px); opacity: 1; } }
 
@@ -593,8 +510,6 @@ html[data-af-hidden="true"] .work-tree .flow-node[data-kind="request"][data-stat
 .dots i:nth-child(2) { animation-delay: calc(.14s * var(--af-motion-scale)); }
 
 .dots i:nth-child(3) { animation-delay: calc(.28s * var(--af-motion-scale)); }
-
-
 
 @keyframes signal-wave { 0%, 100% { height: 3px; opacity: .45; } 50% { height: 10px; opacity: 1; } }
 
@@ -605,8 +520,6 @@ html[data-af-hidden="true"] .work-tree .flow-node[data-kind="request"][data-stat
 .signal i:nth-child(3) { animation-delay: calc(.24s * var(--af-motion-scale)); }
 
 .signal i:nth-child(4) { animation-delay: calc(.36s * var(--af-motion-scale)); }
-
-
 
 @keyframes track-slide { from { transform: translateX(-120%); } to { transform: translateX(520%); } }
 

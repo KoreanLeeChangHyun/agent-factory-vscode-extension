@@ -35,10 +35,12 @@
     <main class="chat-shell" aria-label="Conductor chat" data-i18n-aria-label="ui.main.agent.chat">
       <div class="timeline-region">
         <nav id="conductor-filters" class="conductor-filters" aria-label="Task filters" hidden></nav>
+        <nav id="session-tabs" class="session-tabs" role="tablist" aria-label="Sessions" hidden></nav>
+        <section id="owner-room" class="owner-room" aria-live="polite" aria-label="Owners' room" data-i18n-aria-label="sessionTabs.roomTitle" hidden></section>
         <section id="timeline" class="timeline" aria-live="polite" aria-label="Conversation" data-i18n-aria-label="ui.conversation">
           <!-- The welcome stage shows connected circles for the Conductor, or one circle for a soloist.
                chat.js sets data-role; welcome.css draws the stage. -->
-          <div id="empty-state" class="empty-state" data-role="conductor">
+          <div id="empty-state" class="empty-state" data-role="{{initialRole}}">
             <div class="hero-mark">
               <img class="role-art" data-role-only="conductor" src="{{conductorArtUri}}" alt="A distributor hub routing through multiple conductor sessions to eight performer nodes" aria-label="A distributor hub routing through multiple conductor sessions to eight performer nodes" data-i18n-aria-label="ui.hero.art.conductor" />
               <img class="role-art" data-role-only="performer" src="{{performerArtUri}}" alt="A single circle framed by softly glowing orbits" aria-label="A single circle framed by softly glowing orbits" data-i18n-aria-label="ui.hero.art.performer" />
@@ -101,6 +103,15 @@
                 <circle class="role-signal-hub-response" data-signal-group="2" cx="200" cy="200" r="11" />
                 <circle class="role-signal-hub-response" data-signal-group="3" cx="200" cy="200" r="11" />
               </svg>
+              <svg class="role-signals role-solo-signals" data-role-only="performer" viewBox="0 0 400 400" aria-hidden="true" focusable="false">
+                <g transform="translate(200 200)">
+                  <circle class="solo-signal-arcs" r="124" pathLength="100" />
+                  <circle class="solo-signal-ripple" r="82" />
+                  <circle class="solo-signal-core" r="62" />
+                  <path class="solo-signal-trail" pathLength="100" transform="rotate(-32)" d="M-140 0 A140 64 0 0 0 140 0" />
+                  <path class="solo-signal-orbit" pathLength="100" transform="rotate(-32)" d="M-140 0 A140 64 0 0 0 140 0" />
+                </g>
+              </svg>
             </div>
             <h1 class="hero-title">Agent Factory</h1>
             <p class="hero-tagline" data-role-only="conductor" data-i18n="ui.hero.tagline">Conduct your agents to reach your goals.</p>
@@ -141,15 +152,7 @@
                 <span class="run-status-meta" aria-hidden="true"><span id="run-elapsed">0s</span></span>
               </span>
             </div>
-        <div id="output-progress" class="agent-progress" role="status" aria-live="polite" hidden>
-          <span class="run-status-pulse run-flow" aria-hidden="true"><svg class="run-flow-glyph" viewBox="0 0 20 12" focusable="false">
-            <path class="run-flow-lane" d="m3.5 1.8 11.3 4.2M3.5 6h11.3M3.5 10.2 14.8 6"/>
-            <circle class="run-flow-target" cx="2.4" cy="1.8" r="1.4"/><circle class="run-flow-target" cx="2.4" cy="6" r="1.4"/><circle class="run-flow-target" cx="2.4" cy="10.2" r="1.4"/>
-            <circle class="run-flow-packet run-flow-packet-a" cx="2.4" cy="1.8" r="1.1"/><circle class="run-flow-packet run-flow-packet-b" cx="2.4" cy="6" r="1.1"/><circle class="run-flow-packet run-flow-packet-c" cx="2.4" cy="10.2" r="1.1"/>
-            <rect class="run-flow-hub" x="14.8" y="2.6" width="5" height="6.8" rx="1.1"/>
-          </svg></span>
-          <span class="run-status-copy"><span class="run-status-label"></span><span class="run-status-meta" aria-hidden="true"></span></span>
-        </div></div><p id="input-feedback" class="input-feedback" role="alert" hidden></p>
+        </div><p id="input-feedback" class="input-feedback" role="alert" hidden></p>
         <button id="pending-queue-toggle" class="pending-queue-toggle" type="button" aria-expanded="false" aria-controls="pending-message-queue" hidden>
           <span class="queue-flow" aria-hidden="true"><i></i><i></i><i></i></span>
           <span id="pending-queue-label">Queued 0</span>
@@ -161,6 +164,8 @@
         <div id="composer-evidence" class="composer-evidence" aria-label="Selected evidence" data-i18n-aria-label="experience.selected" hidden></div>
         <div class="composer">
           <div id="prompt-shortcut-menu" class="prompt-shortcut-menu" hidden></div>
+          <div id="session-mention-menu" class="prompt-shortcut-menu session-mention-menu" hidden></div>
+          <div id="secure-key-menu" class="prompt-shortcut-menu session-mention-menu secure-key-menu" hidden></div>
           <div id="drop-overlay" class="drop-overlay" hidden>
             <strong data-i18n="ui.drop.files.or.folders.to.attach">Drop files or folders to attach</strong>
           </div>
@@ -202,16 +207,6 @@
               placeholder="Ask Agent Factory"
               aria-label="Message to Conductor"
              data-i18n-aria-label="ui.message.to.main.agent" data-i18n-placeholder="ui.ask.agent.factory"></textarea>
-          </div>
-          <div id="secure-input-fields" class="secure-input-fields" hidden>
-            <div class="secure-input-row">
-              <svg class="secure-input-lock" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V6a4 4 0 0 1 8 0v4"></path></svg>
-              <input class="secure-input-key" type="text" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Secure key" aria-label="Secure value key" data-i18n-placeholder="secureInput.key" data-i18n-aria-label="secureInput.key.label">
-              <input class="secure-input-value" type="password" autocomplete="off" spellcheck="false" placeholder="Secure value" aria-label="Secure value" data-i18n-placeholder="secureInput.value" data-i18n-aria-label="secureInput.value.label">
-              <button class="secure-input-remove" type="button" title="Remove secure value" aria-label="Remove secure value" data-i18n-title="secureInput.remove" data-i18n-aria-label="secureInput.remove">
-                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4.5 4.5 7 7m0-7-7 7"></path></svg>
-              </button>
-            </div>
           </div>
           <div class="composer-actions">
             <div class="composer-actions-start">
@@ -293,8 +288,11 @@
                   </div>
                 </div>
               </div>
-              <button id="secure-input-toggle" class="icon-button circular-action" type="button" title="Add secure value" aria-label="Add secure value" aria-controls="secure-input-fields" data-i18n-title="secureInput.add" data-i18n-aria-label="secureInput.add">
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path id="secure-input-shackle" d="M8 10V6a4 4 0 0 1 8 0"></path><path d="M12 14v3"></path></svg>
+              <button id="secure-key-button" class="icon-button circular-action" type="button" title="Attach secure key" aria-label="Attach secure key" aria-haspopup="listbox" aria-expanded="false" aria-controls="secure-key-menu" data-i18n-title="secureKeys.attach" data-i18n-aria-label="secureKeys.attach">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4"></circle><path d="m10.8 12.2 8.7-8.7M16 7l2.5 2.5M13.5 9.5l2 2"></path></svg>
+              </button>
+              <button id="secure-input-toggle" class="icon-button circular-action" type="button" title="Secure keys" aria-label="Secure keys" data-i18n-title="secretManager.title" data-i18n-aria-label="secretManager.title">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V6a4 4 0 0 1 8 0"></path><path d="M12 14v3"></path></svg>
               </button>
               <button id="send-button" class="send-button circular-action" type="button" title="Send (Enter)" aria-label="Send message" data-i18n-title="ui.send.enter" data-i18n-aria-label="ui.send.message">
                 <svg id="send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"></path></svg>
@@ -535,6 +533,7 @@
     <script nonce="{{nonce}}" src="{{ansiScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{executionReferencesScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{localizationScriptUri}}"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/icon-set.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/loading-state.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-documents.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activities.js"></script>
@@ -569,11 +568,15 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/seal-for-host.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/sudo.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/secure-input.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/secure-key-picker.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/host-dialog.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/syntax.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/task-flow.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/terminal.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/topic-references.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/session-tabs.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/session-mentions.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/owner-room.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/request-tracker.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/work-units.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/debug-capture.js"></script>

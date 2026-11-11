@@ -427,7 +427,8 @@ test("conversation reset uses the runtime command and requires retained-history 
 
 test("composer shows only supported controls across draft and bound sessions", async function () {
   const script = await readChatSource();
-  const functions = script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function renderAgentDefaults(')) + '\n' + script.slice(script.indexOf('  function currentCapabilities()'), script.indexOf('  function openSetting(setting)'));
+  const functions = script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function renderAgentDefaults(')) + '\n' + script.slice(script.indexOf('  function currentCapabilities()'), script.indexOf('  function openSetting(setting)'))
+    + '\n' + script.slice(script.indexOf('  function conductorAllTab('), script.indexOf('  function workIsolationActive('));
   const iconFunction = script.slice(script.indexOf('  function executionModeExplanation(mode)'), script.indexOf('  function handleSettingMenuKeydown(event)'));
   const element = (namespaceURI, localName) => ({
     namespaceURI, localName, children: [], attributes: {}, dataset: {},
@@ -456,7 +457,7 @@ test("composer shows only supported controls across draft and bound sessions", a
     promptSurface: { classList: { toggle() {} } }, prompt: {},
     state: { role: 'main', businessMode: 'normal', taskMode: 'work', capabilities: { submit: { model: true }, send: {} }, model: 'gpt-6-astra', reasoning: 'medium', fastMode: true, goalMode: true },
     modelButton: button(), reasoningButton: button(), fastModeSetting: button(), fastModeButton: button(), fastModeValue: {}, orchestrateModeButton: button(), workIsolationButton: button(), goalModeButton: button(), workLoopButton: button(),
-    orchestrateAvailable: () => true, enterAction: () => context.state.orchestrateMode === false ? "direct" : "orchestrate",
+    orchestrateAvailable: () => true, enterAction: () => context.state.orchestrateMode === false ? "direct" : "orchestrate", singleSettings: () => context.state.orchestrateMode === false, conducting: () => context.state.orchestrateMode !== false,
     taskModeNames: { work: "Work" }, businessModeNames: { normal: "Normal" }, businessModeButton: button(),
     executionModeButton: button(), executionModeLabel: {}, modelLabel: {}, reasoningLabel: {}, openSettingId: undefined,
     goalPanel: { querySelectorAll() { return []; } }, goalStatus: {}, nativeGoal: null, goalError: undefined,
@@ -492,6 +493,30 @@ test("composer shows only supported controls across draft and bound sessions", a
   assert.equal(statusRenders, 2);
   assert.equal(clearButton.disabled, false);
   assert.equal(context.state.model, 'gpt-6-astra');
+  // A conductor chat's [전체] tab shows the conductor's model and no one session's Work isolation; a numbered tab shows
+  // that owner session's own isolation value (Human 2026-11-12, proposal "전체 탭을 지휘자 기준으로").
+  let tab = '';
+  Object.assign(context, { target: () => tab && !tab.startsWith('+') ? tab : undefined, newSession: () => tab === '+new', room: () => tab === '+room' });
+  Object.assign(context.state, { conductorChat: true, agentModels: { router: { model: 'gpt-6.1-terra', reasoningEffort: 'low' } }, sessionWorkIsolation: { 'owner-two': true } });
+  runInNewContext('updateModeControls();', context);
+  assert.match(context.modelLabel.textContent, /^gpt-6\.1-terra · /);
+  assert.match(context.modelButton.title, /^Conductor · /);
+  assert.equal(context.workIsolationButton.hidden, true);
+  tab = 'owner-two';
+  runInNewContext('updateModeControls();', context);
+  assert.match(context.modelLabel.textContent, /^gpt-6-astra · /);
+  assert.equal(context.workIsolationButton.hidden, false);
+  assert.equal(context.workIsolationButton.attributes['aria-pressed'], 'true');
+  tab = 'owner-three';
+  runInNewContext('updateModeControls();', context);
+  assert.equal(context.workIsolationButton.attributes['aria-pressed'], 'false');
+  tab = '+new';
+  runInNewContext('updateModeControls();', context);
+  assert.equal(context.workIsolationButton.hidden, false);
+  tab = '+room';
+  runInNewContext('updateModeControls();', context);
+  assert.equal(context.workIsolationButton.hidden, true);
+  context.state.conductorChat = undefined;
   context.state.role = 'work';
   runInNewContext('updateModeControls();', context);
   assert.equal(context.orchestrateModeButton.hidden, true);

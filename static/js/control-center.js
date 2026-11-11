@@ -7,19 +7,18 @@
   const t = (key, ...args) => globalThis.AgentFactoryI18n.format(key, language, ...args);
   let notes, workDetail;
   // Each editor tab shows one screen. Tabs saved before separate editors keep the section they showed.
-  const VIEWS = ["home", "performers", "dashboard", "flow", "chat", "logs", "docs", "notes", "tools", "connections"];
+  const VIEWS = ["home", "performers", "dashboard", "flow", "logs", "docs", "notes", "tools", "connections"];
   const initialView = document.body.dataset.controlView;
   let controlView = saved.controlView === "usage" ? "dashboard" : VIEWS.includes(saved.controlView) ? saved.controlView : VIEWS.includes(initialView) ? initialView
     : saved.flowsVisible === true ? "flow" : saved.usageVisible === true ? "dashboard" : saved.logsVisible === true ? "logs" : "home";
   if (controlView === "performers") controlView = "flow";
   let notesVisible = controlView === "notes";
-  let flowsVisible = controlView === "flow", logsVisible = controlView === "logs", dashboardVisible = controlView === "dashboard", docsVisible = controlView === "docs", chatVisible = controlView === "chat";
-  let docsState = saved.docs, dashboardState = saved.dashboard, chatState = saved.chat;
+  let flowsVisible = controlView === "flow", logsVisible = controlView === "logs", dashboardVisible = controlView === "dashboard", docsVisible = controlView === "docs";
+  let docsState = saved.docs, dashboardState = saved.dashboard;
   let logQuery = saved.logQuery;
   let flowCollapsed = Array.isArray(saved.flowCollapsed) ? saved.flowCollapsed : [];
   let flowPerSession = Number.isSafeInteger(saved.flowPerSession) && saved.flowPerSession > 0 ? saved.flowPerSession : 5;
-  let flowPendingLimit = Number.isSafeInteger(saved.flowPendingLimit) && saved.flowPendingLimit > 0 ? saved.flowPendingLimit : 5;
-  const persist = () => { vscode.setState({ controlView, workShowHidden: document.querySelector(".work-menu input")?.checked ?? saved.workShowHidden, work: workDetail?.state() || saved.work, flowCollapsed, flowPerSession, flowPendingLimit, dashboard: dashboardState, notesVisible, notesScope: notes?.selectedNotesScope ?? saved.notesScope, notesExplorerHidden: notes?.explorerHidden ?? saved.notesExplorerHidden, notesExplorerWidth: notes?.explorerWidth ?? saved.notesExplorerWidth, noteDraft: notes ? ((notes.noteDirty || notes.noteSending) ? notes.noteDraft : null) : saved.noteDraft, logsVisible, logQuery, docs: docsState, chat: chatState, centerViewVersion: 3, centerSelection: state.centerSelection, centerFilter: state.centerFilter, centerView: state.centerView, centerCollapsed: state.centerCollapsed, centerDetailOpen: state.centerDetailOpen, centerCommandLog: state.centerCommandLog, projectRoot: state.projectRoot, workerOrder: state.workerOrder, domainOrder: state.domainOrder, centerListWidth: state.centerListWidth, domainDetailWidth: state.domainDetailWidth, centerScope: state.centerScope }); };
+  const persist = () => { vscode.setState({ controlView, work: workDetail?.state() || saved.work, flowCollapsed, flowPerSession, dashboard: dashboardState, notesVisible, notesScope: notes?.selectedNotesScope ?? saved.notesScope, notesExplorerHidden: notes?.explorerHidden ?? saved.notesExplorerHidden, notesExplorerWidth: notes?.explorerWidth ?? saved.notesExplorerWidth, noteDraft: notes ? ((notes.noteDirty || notes.noteSending) ? notes.noteDraft : null) : saved.noteDraft, logsVisible, logQuery, docs: docsState, centerViewVersion: 3, centerSelection: state.centerSelection, centerFilter: state.centerFilter, centerView: state.centerView, centerCollapsed: state.centerCollapsed, centerDetailOpen: state.centerDetailOpen, centerCommandLog: state.centerCommandLog, projectRoot: state.projectRoot, workerOrder: state.workerOrder, domainOrder: state.domainOrder, centerListWidth: state.centerListWidth, domainDetailWidth: state.domainDetailWidth, centerScope: state.centerScope }); };
   document.documentElement.lang = language;
   globalThis.AgentFactoryI18n.apply(document, language);
   notes = globalThis.AgentFactoryChat.notes({ saved, persist, vscode, t });
@@ -66,9 +65,6 @@
   const dashboardSection = document.getElementById("control-dashboard");
   const dashboard = globalThis.AgentFactoryControlDashboard({ container: dashboardSection, vscode, t, language, saved: dashboardState,
     persist(value) { dashboardState = value; persist(); }, openLogs: showLogs });
-  const chatSection = document.getElementById("control-chat");
-  const chat = globalThis.AgentFactoryControlChat({ container: chatSection, vscode, t, language, saved: chatState,
-    persist(value) { chatState = value; persist(); } });
   const toolsScreen = globalThis.AgentFactoryControlTools({ container: document.getElementById("control-tools-panel"), vscode, t });
   const docsSection = document.getElementById("control-docs");
   const docs = globalThis.AgentFactoryControlDocs({ container: docsSection, vscode, t, language, saved: docsState,
@@ -88,8 +84,8 @@
     if (!VIEWS.includes(view) || view === controlView) return;
     hideNotes();
     controlView = view; flowsVisible = view === "flow"; logsVisible = view === "logs"; dashboardVisible = view === "dashboard"; docsVisible = view === "docs";
-    chatVisible = view === "chat"; notesVisible = view === "notes";
-    logs.setVisible(logsVisible); dashboard.setVisible(dashboardVisible); showView(); docs.setVisible(docsVisible); chat.setVisible(chatVisible); toolsScreen.setVisible(view === "tools");
+    notesVisible = view === "notes";
+    logs.setVisible(logsVisible); dashboard.setVisible(dashboardVisible); showView(); docs.setVisible(docsVisible); toolsScreen.setVisible(view === "tools");
     if (notesVisible) notes.setNotesOpen(true);
     persist();
   }
@@ -106,34 +102,14 @@
   function showFlows() { if (controlView === "flow") { hideNotes(); showView(); persist(); } }
   const teamRooms = globalThis.AgentFactoryTeamRooms({ vscode: documentVscode, t });
   const flows = globalThis.AgentFactoryControlFlow({ container: flowSection, vscode: documentVscode, t, show: showFlows, teamRooms, saved: flowCollapsed, perSession: flowPerSession, persistPerSession(value) { flowPerSession = value; persist(); }, openDetail(item, tab) { workDetail?.select(item, true, tab); }, onModel(model) { workDetail?.update(model); },
-    pendingLimit: flowPendingLimit, persistPendingLimit(value) { flowPendingLimit = value; persist(); },
     persist(value) { flowCollapsed = value; persist(); vscode.postMessage({ type: "control.flow.collapsed", ids: value }); } });
   workDetail = globalThis.AgentFactoryWorkDetail({ container: flowSection, vscode, t, language, saved: saved.work, persist,
     onSelection(item) { center.showControls(item); performers?.setContext(item); rolePools?.setContext(item); conductorQueue.setContext(item); },
     onClose() { state.centerDetailOpen = false; } });
-  const workMenu = document.createElement("details"); workMenu.className = "work-menu";
-  const menuToggle = document.createElement("summary"); menuToggle.textContent = "⋯"; menuToggle.setAttribute("aria-label", t("work.actions")); menuToggle.title = t("work.actions");
-  const menuBody = document.createElement("div"); menuBody.className = "work-menu-body";
-  const hiddenLabel = document.createElement("label"), showHidden = document.createElement("input"); showHidden.type = "checkbox";
-  hiddenLabel.append(showHidden, document.createTextNode(t("maestro.showHidden")));
-  showHidden.checked = saved.workShowHidden === true;
-  showHidden.addEventListener("change", () => { flows.setShowHidden(showHidden.checked); persist(); });
-  menuBody.append(hiddenLabel); workMenu.append(menuToggle, menuBody); tools.before(workMenu);
-  function positionWorkMenu() {
-    if (!workMenu.open) return;
-    const anchor = menuToggle.getBoundingClientRect(), box = menuBody.getBoundingClientRect();
-    menuBody.style.left = Math.max(6, Math.min(anchor.left, innerWidth - box.width - 6)) + "px";
-    menuBody.style.top = Math.max(6, Math.min(anchor.bottom + 4, innerHeight - box.height - 6)) + "px";
-  }
-  workMenu.addEventListener("toggle", positionWorkMenu);
-  window.addEventListener("resize", positionWorkMenu);
-  flows.setShowHidden(showHidden.checked);
-  document.addEventListener("pointerdown", event => { if (!event.composedPath().includes(workMenu)) workMenu.open = false; });
   // The conductor tools share the header row with the refresh button.
   const flowTools = flows.toolbar;
   if (flowTools) {
     flowTools.classList.add("control-tab-tools"); tools.insertBefore(flowTools, refreshButton);
-    const reviewed = flowTools.querySelector(".work-reviewed"); if (reviewed) menuBody.append(reviewed);
   }
   function showView() {
     document.body.dataset.controlView = controlView;
@@ -141,14 +117,12 @@
     workDetail.setVisible(workVisible);
     flowSection.hidden = !workVisible;
     flows.setVisible(workVisible);
-    workMenu.hidden = !flowsVisible;
     notes.notesPanel.hidden = !notesVisible;
     home.setVisible(controlView === "home");
     document.querySelector(".maestro-header").hidden = controlView === "home" || controlView === "notes";
     dashboardSection.hidden = !dashboardVisible;
     logSection.hidden = !logsVisible;
     docsSection.hidden = !docsVisible;
-    chatSection.hidden = !chatVisible;
     for (const view of ["tools", "connections"]) document.getElementById("control-" + view + "-panel").hidden = controlView !== view;
     workspace.style.display = "none";
     if (logTools) logTools.hidden = !logsVisible;
@@ -190,8 +164,8 @@
     if (workDetail.receive(message)) return;
     if (message.type === "work.selection") { showView(); workDetail.selectRecord({ kind: "performer", id: JSON.stringify([message.agentId, message.runId]), agentId: message.agentId, runId: message.runId, title: message.agentId }); return; }
     home.receive(message);
-    // The chat screen and the work list's room buttons read the same room messages; each tab shows one of them.
-    if (chatVisible ? chat.receive(message) : teamRooms.receive(message)) return;
+    // The work list's room buttons read the room messages.
+    if (teamRooms.receive(message)) return;
     if (flows.receive(message)) return;
     if (message.type === "control.notes.select") { showNotes(); notes.openStoredNote(message.scope, message.id); return; }
     if (message.type === "control.notes.open") { showNotes(message.draft, message.chatTitle); return; }
@@ -246,7 +220,6 @@
   if (docsVisible) docs.setVisible(true);
   if (controlView === "tools") toolsScreen.setVisible(true);
   if (dashboardVisible) dashboard.setVisible(true);
-  if (chatVisible) chat.setVisible(true);
   if (notesVisible) notes.setNotesOpen(true);
   vscode.postMessage({ type: "client.ready" });
 })();

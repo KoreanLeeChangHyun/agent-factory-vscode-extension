@@ -9,6 +9,8 @@ export class ChatTemplateRenderer {
   }
 
   public async render(webview: vscode.Webview, templateName: "chat.html" | "control-center.html" = "chat.html", options: { readonly controlView?: string; readonly nonce?: string;
+    /** The welcome art shown before the view initializes: a new soloist chat opens with its own art, not the Conductor's. */
+    readonly initialRole?: "conductor" | "performer";
     readonly embedded?: { readonly chatId: string; readonly state: unknown; readonly writable: boolean } } = {}): Promise<string> {
     const settingsHome = templateName === "control-center.html" && options.controlView === "home";
     const templateUri = vscode.Uri.joinPath(this.extensionUri, "templates", settingsHome ? "chat.html" : templateName);
@@ -36,6 +38,7 @@ export class ChatTemplateRenderer {
     const replacements: Readonly<Record<string, string>> = {
       "{{settingsHome}}": settingsHome ? "true" : "false",
       "{{controlView}}": options.controlView ?? "",
+      "{{initialRole}}": options.initialRole ?? "conductor",
     "{{localizationScriptUri}}": webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "static", "js", "localization.js")).toString(),
       "{{hostLanguage}}": vscode.env.language,
       "{{cspSource}}": webview.cspSource,

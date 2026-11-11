@@ -865,20 +865,10 @@ async function checkResolverMenu(page) {
   await emit({ type: 'models.list', models: ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'claude-fable-5-1', 'claude-opus-5-5'] });
   await emit({ type: 'agent.defaults', settings: { global: {}, project: { main: { model: 'gpt-6-astra' }, work: { model: 'gpt-6.1-sol' } }, projectAvailable: true } });
   await page.locator('#model-button').click();
-  // The model menu lists this chat's rows directly.
-  const row = page.locator('#model-menu .agent-model-row[data-agent-role="resolver"]');
-  assert.equal(await row.count(), 1, 'the chat menu has a Resolver row');
-  assert.match(await row.locator('button[data-field="model"]').innerText(), /gpt-6-astra/i, 'Codex chat shows the gpt-6-astra default');
-  await shot(page.locator('#model-menu'), 'resolver-chat-menu-codex-default');
-  await row.locator('button[data-field="model"]').click();
-  await row.locator('[data-vendor="anthropic"]').click();
-  await row.locator('.model-picker-option[data-value="claude-fable-5-1"]').click();
-  const saved = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'composer.settings').at(-1));
-  assert.equal(saved?.agentModels?.resolver?.model, 'claude-fable-5-1', 'an explicit Resolver is saved with the chat');
-  await page.keyboard.press('Escape');
-  await page.locator('#model-button').click();
-  assert.match(await page.locator('#model-menu .agent-model-row[data-agent-role="resolver"] button[data-field="model"]').innerText(), /claude-fable-5-1/i, 'reopened: the explicit value is kept');
-  await shot(page.locator('#model-menu'), 'resolver-chat-menu-explicit');
+  // The Resolver row is hidden for now (Human, 2026-11-10: "해결사는 일단 필요없고").
+  assert.equal(await page.locator('#model-menu .agent-model-row').count() > 0, true, 'the chat menu lists its rows');
+  assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role="resolver"]').count(), 0, 'the chat menu has no Resolver row');
+  await shot(page.locator('#model-menu'), 'resolver-chat-menu-hidden');
 }
 async function checkDomainPalette(page) {
   await page.goto(new URL('/center?lang=ko', page.url()).href);

@@ -123,7 +123,6 @@ async function checkSettingsFit(page) {
         }
       }
       const expected = await panel.evaluate(node => {
-        const hidden = [...node.querySelectorAll('[data-settings-page-off]')]; hidden.forEach(item => item.removeAttribute('data-settings-page-off'));
         const controls = [...node.querySelectorAll('button,input,select,textarea,summary')];
         controls.forEach((item, index) => { item.dataset.fitControl = String(index); });
         const ids = controls.filter(item => {
@@ -131,7 +130,7 @@ async function checkSettingsFit(page) {
           for (let parent = item.parentElement; parent; parent = parent.parentElement) if (parent.matches('details:not([open])') && !parent.querySelector(':scope > summary')?.contains(item)) return false;
           return true;
         }).map(item => item.dataset.fitControl);
-        hidden.forEach(item => item.setAttribute('data-settings-page-off', '')); return ids;
+        return ids;
       });
       const seen = new Set();
       await scrollToPage(page, 0);

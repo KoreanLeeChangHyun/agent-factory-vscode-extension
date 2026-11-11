@@ -961,7 +961,7 @@ test('all message actions retain queue identity and cannot merge across routes',
   assert.deepEqual(calls.slice(1).map(call => call.text.split('\n')[0]), actions);
 });
 
-test('direct requests omit delegated instructions while managed routes retain model overrides', async () => {
+test('direct requests get the expert settings without conductor guidance while managed routes retain model overrides', async () => {
   const calls = [], accepted = [];
   const agentModels = { work: { model: 'worker-one' }, verification: { model: 'review-two' } };
   const controller = new ChatSessionController(runtime({
@@ -973,8 +973,11 @@ test('direct requests omit delegated instructions while managed routes retain mo
     const call = calls.at(-1), submission = accepted.at(-1);
     assert.deepEqual(call.options.agentModels, agentModels);
     if (!taskMode || taskMode === 'direct') {
-      assert.equal(call.text, 'Hello');
-      assert.equal(submission.guidance, '');
+      // A direct session may start expert helpers (Human decision 2026-11-10), so it learns their settings only.
+      assert.match(call.text, /^Hello\n\n\[Delegated agent model settings for this request\]/);
+      assert.ok(call.text.includes(JSON.stringify(agentModels)));
+      assert.doesNotMatch(call.text, /\[Orchestrator mode\]|\[Conversation-based background workflow\]/);
+      assert.equal(call.text, 'Hello' + submission.guidance);
     } else {
       assert.match(call.text, /\[Delegated agent model settings for this request\]/);
       assert.ok(call.text.includes(JSON.stringify(agentModels)));
@@ -1296,6 +1299,8 @@ test('queue.remove is validated before it reaches the host', async () => {
   assert.deepEqual(parseClientMessage({ type: 'queue.remove', id: 'm1', extra: 1 }), { type: 'queue.remove', id: 'm1' });
   assert.equal(parseClientMessage({ type: 'queue.remove', id: '' }), undefined);
   assert.equal(parseClientMessage({ type: 'queue.remove', id: 'm1', restore: 'yes' }), undefined);
+  assert.deepEqual(parseClientMessage({ type: 'queue.remove', id: 'm1', dismiss: true, restore: true }), { type: 'queue.remove', id: 'm1', restore: true, dismiss: true });
+  assert.equal(parseClientMessage({ type: 'queue.remove', id: 'm1', dismiss: 1 }), undefined);
 });
 
 test('a delivered background report shows as a short label, not its runtime notification, and is not the Human\'s turn', async () => {

@@ -7,7 +7,7 @@ globalThis.AgentFactoryChat.requestTracker = function (host) {
   let pending, cursor;
   function show() {
     if (!pending) return;
-    const message = pending, found = reveal(message.messageId, message.runIds || [], message.focus === "decision");
+    const message = pending, found = reveal(message.messageId, message.runIds || [], message.focus === "decision", message.helper);
     const before = host.historyCursor?.();
     if (!found && before && before !== cursor && host.loadHistory) {
       cursor = before; host.loadHistory(before); return;

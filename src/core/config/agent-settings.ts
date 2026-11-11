@@ -33,7 +33,7 @@ export function semanticDefaultModel(main: AgentModelSetting | undefined): Agent
   return { ...main };
 }
 
-export function semanticProfileModels(settings: AgentDefaults): Pick<AgentDefaults, "router" | "editor"> {
+export function semanticProfileModels(settings: AgentDefaults): Pick<AgentDefaults, "router"> {
   return Object.fromEntries(SEMANTIC_MODEL_ROLES.map(role => {
     const own = settings[role] ?? {};
     const copied = own.model ? { ...own } : { ...semanticDefaultModel(settings.main), ...own };

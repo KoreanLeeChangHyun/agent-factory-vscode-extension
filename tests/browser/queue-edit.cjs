@@ -60,7 +60,13 @@ async function checkQueueEdit(page) {
   }
   const queued = (await sent('chat.send')).slice(1);
   for (const request of queued) await post({ type: 'chat.pending', id: request.id });
-  if (await page.locator('#pending-queue-toggle').getAttribute('aria-expanded') !== 'true') await page.locator('#pending-queue-toggle').click();
+  // Waiting messages appear in the conversation at once, after the running turn, instead of in a folded list.
+  const waitingRows = page.locator('#timeline > article.message-pending');
+  assert.deepEqual(await waitingRows.evaluateAll(rows => rows.map(row => row.dataset.pendingId)), queued.map(request => request.id));
+  assert.deepEqual(await waitingRows.evaluateAll(rows => rows.map(row => row.querySelector('.pending-request-feedback').textContent)), ['Queued', 'Queued', 'Queued', 'Queued']);
+  assert.equal(await page.locator('#timeline > article.message').last().evaluate(node => node.dataset.pendingId), queued.at(-1).id, 'waiting messages follow the latest output');
+  assert.equal(await page.locator('#pending-queue-toggle').isHidden(), true, 'nothing to recover: the list above the composer stays hidden');
+  await screenshot('queue-waiting-in-transcript');
   assert.equal(await page.locator('[data-queue-remove]').count(), 4);
   // Remove: the host confirms, the row disappears and focus moves to the next queued item.
   await page.getByRole('button', { name: 'Remove queued message: first queued' }).or(page.getByRole('button', { name: '대기 메시지 제거: first queued' })).click();

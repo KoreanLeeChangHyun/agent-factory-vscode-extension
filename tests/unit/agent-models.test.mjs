@@ -34,12 +34,16 @@ test('router preserves independent inference settings while output layout never 
     editor: { model: 'claude-editor', reasoningEffort: 'high' },
     work: settings.work
   };
+  // The Output (editor) role was removed on 2026-11-09: a saved or queued value is read without it, never rejected.
+  const { editor: retired, ...current } = roles;
   const send = parseClientMessage({ type: 'chat.send', id: 'semantic', text: 'continue', attachments: [],
     execution: { model: 'gpt-main', reasoningEffort: 'max', fast: true, goal: false, agentModels: roles } });
-  assert.deepEqual(send.execution.agentModels, roles);
+  assert.deepEqual(send.execution.agentModels, current);
   const saved = restoreChatState({ agentModels: roles, agentFastModes: { router: { 'gpt-router': false }, editor: { 'gpt-editor': true } } });
-  assert.deepEqual(saved.agentModels, roles);
-  assert.equal(saved.agentFastModes.editor['gpt-editor'], true);
+  assert.deepEqual(saved.agentModels, current);
+  assert.equal(saved.agentFastModes.editor, undefined);
+  assert.equal(saved.agentFastModes.router['gpt-router'], false);
+  assert.ok(retired);
   const calls = [];
   const infer = async (prompt, schema, execution, signal, role) => {
     calls.push({ execution, role });
@@ -59,18 +63,18 @@ test('router preserves independent inference settings while output layout never 
   assert.equal(snapshots.at(-1).editor.reason, 'layout-only');
   assert.doesNotMatch(delegatedModelGuidance(roles), /gpt-router|claude-editor|"router"|"editor"/);
   assert.match(delegatedModelGuidance(roles), /worker-model/);
-  const defaults = { main: { model: 'gpt-main', reasoningEffort: 'medium', fast: true },
-    editor: { model: 'gpt-editor', reasoningEffort: 'high', fast: true },
-    fastByRoleModel: { editor: { 'gpt-editor': false } } };
+  const defaults = { main: { model: 'gpt-main', reasoningEffort: 'medium', fast: true } };
   const copied = semanticProfileModels(defaults);
+  assert.deepEqual(Object.keys(copied), ['router'], 'the Router is the only inference role');
+  const chosen = semanticProfileModels({ ...defaults, router: { model: 'gpt-chosen', reasoningEffort: 'high', fast: true }, fastByRoleModel: { router: { 'gpt-chosen': false } } });
+  assert.deepEqual(chosen.router, { model: 'gpt-chosen', reasoningEffort: 'high', fast: false }, 'a selected model always wins');
   // An unset Router uses the provider's fast, affordable model, not the main model, with Luna's Fast tier
   // (cost and speed decisions 2026-10-17).
   assert.deepEqual(copied.router, { model: 'gpt-6-luna', reasoningEffort: 'low', fast: true });
-  assert.deepEqual(copied.editor, { model: 'gpt-editor', reasoningEffort: 'high', fast: false }, 'a selected model always wins');
   defaults.main.model = 'changed';
   assert.equal(copied.router.model, 'gpt-6-luna');
   assert.deepEqual(semanticProfileModels({ main: { model: 'claude-opus-5-5', reasoningEffort: 'high' } }).router, { model: 'claude-haiku-5-5', fast: false });
-  assert.deepEqual(semanticProfileModels({ main: { model: 'gemini-3.8-flash', reasoningEffort: 'low' } }).editor, { model: 'gemini-3.8-flash', reasoningEffort: 'low', fast: false },
+  assert.deepEqual(semanticProfileModels({ main: { model: 'gemini-3.8-flash', reasoningEffort: 'low' } }).router, { model: 'gemini-3.8-flash', reasoningEffort: 'low', fast: false },
     'providers without a semantic transport keep the main model');
   assert.deepEqual(semanticProfileModels({ main: { model: 'gpt-main' }, router: { reasoningEffort: 'medium' } }).router, { model: 'gpt-6-luna', reasoningEffort: 'medium', fast: true },
     'an own effort applies to the default model');

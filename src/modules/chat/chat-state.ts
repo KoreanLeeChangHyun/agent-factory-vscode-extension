@@ -40,6 +40,11 @@ export interface ChatPanelState {
   readonly agentSettingsScope?: "global" | "project" | "chat";
   readonly agentSettingsSet?: string;
   readonly fastMode?: boolean;
+  /**
+   * The model each owner session of a conductor chat runs on, by session agent ID (Human request 2026-11-09, message
+   * 9cc70399). A session without an entry follows the composer's model.
+   */
+  readonly sessionModels?: Readonly<Record<string, SessionModel>>;
   readonly goalMode?: boolean;
   readonly workLoopMode?: boolean;
   readonly taskMode?: TaskSelection;
@@ -52,6 +57,24 @@ export interface ChatPanelState {
   /** Unix seconds when each account window next refills. */
   readonly fiveHourResetsAt?: number;
   readonly weeklyResetsAt?: number;
+}
+
+export interface SessionModel {
+  readonly model: string;
+  readonly reasoningEffort?: ChatPanelState["reasoning"];
+}
+
+/** Stored per-session models: only well-formed entries for valid session identities survive. */
+export function readSessionModels(value: unknown): Record<string, SessionModel> | undefined {
+  if (!isRecord(value)) return undefined;
+  const entries = Object.entries(value).flatMap(([agentId, entry]) => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(agentId) || !isRecord(entry)) return [];
+    const model = readNonEmptyString(entry.model);
+    if (!model) return [];
+    const reasoningEffort = readReasoning(entry.reasoningEffort);
+    return [[agentId, { model, ...(reasoningEffort ? { reasoningEffort } : {}) }] as const];
+  });
+  return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
 export type ComposerPreferences = Pick<
@@ -117,6 +140,7 @@ export function restoreChatState(
     ...((parseAgentFastModes(value.agentFastModes) ?? preferences.agentFastModes) ? { agentFastModes: parseAgentFastModes(value.agentFastModes) ?? preferences.agentFastModes } : {}),
     ...((parseAgentPermissions(value.agentPermissions) ?? preferences.agentPermissions) ? { agentPermissions: parseAgentPermissions(value.agentPermissions) ?? preferences.agentPermissions } : {}),
     fastMode: typeof value.fastMode === "boolean" ? value.fastMode : preferences.fastMode === true,
+    ...(readSessionModels(value.sessionModels) ? { sessionModels: readSessionModels(value.sessionModels) } : {}),
     goalMode: false,
     maestroMode: value.maestroMode === true,
     businessMode: "normal",

@@ -28,7 +28,7 @@ import type { AgentDefaults } from "../../../core/config/agent-settings";
 export const MAESTRO_SET_ID = "factory-maestro";
 export const MAESTRO_SET_NAME = "Maestro";
 
-export type MaestroRole = "main" | "router" | "editor" | "work" | "workLight" | "verification" | "explore" | "scribe" | "designer" | "resolver";
+export type MaestroRole = "main" | "router" | "work" | "workLight" | "verification" | "explore" | "scribe" | "designer" | "resolver";
 type Candidate = AgentModelSetting & { readonly model: string };
 const c = (model: string, reasoningEffort?: AgentModelSetting["reasoningEffort"]): Candidate =>
   ({ model, ...(reasoningEffort ? { reasoningEffort } : {}), fast: false });
@@ -50,7 +50,6 @@ export const MAESTRO_CANDIDATES: Readonly<Record<MaestroRole, readonly Candidate
   // Every routed message waits on them, so GPT-6 Luna takes its Fast tier: at twice Luna's price it is still the
   // cheapest tier listed above (Human decision 2026-10-17, messages 101115f5 and 1f2fcf58). Haiku has no Fast tier here.
   router: [{ ...c("gpt-6-luna", "low"), fast: true }, c("claude-haiku-5-5")],
-  editor: [{ ...c("gpt-6-luna", "low"), fast: true }, c("claude-haiku-5-5")],
   work: [c("claude-opus-5-5", "high"), c("claude-sonnet-5-5", "high"), c("gpt-6-astra", "high"), c("gpt-6.1-sol", "high"), ag("claude-opus-5-5-high"),
     c("gemini-4-argon", "high"), ag("claude-sonnet-5-5-high"), c("gemini-3.8-flash", "high")],
   workLight: [c("claude-sonnet-5-5", "medium"), c("gpt-6.1-sol", "medium"), ag("claude-sonnet-5-5-medium"), c("gemini-3.8-flash", "high"), c("gpt-6-luna", "high")],

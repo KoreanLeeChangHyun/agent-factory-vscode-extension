@@ -86,7 +86,6 @@
 .dashboard-account-context { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dashboard-account-meta time { flex-shrink: 0; }
 .maestro-scope-switch.dashboard-quota-switch { order: 0; margin: 0; }
-.dashboard-account-checked { display: block; font-size: 10px; color: var(--af-muted); margin-top: 5px; }
 .dashboard-account-table { table-layout: fixed; }
 .dashboard-table.dashboard-account-table th, .dashboard-table.dashboard-account-table td { padding: 2px 8px; text-align: start; white-space: normal; vertical-align: middle; overflow-wrap: break-word; }
 .dashboard-account-table th:first-child { width: 28%; }

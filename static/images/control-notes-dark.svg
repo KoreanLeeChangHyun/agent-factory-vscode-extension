@@ -1,1 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#c5c5c5" stroke-linejoin="round"><path d="M4 1.5h6l3 3v10H4zM10 1.5v3h3M6 7h5M6 9.5h5M6 12h3"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">
+  <!-- Generated from static/js/icon-set.js ("notes") by scripts/generate-icons.mjs. -->
+  <path fill="none" stroke="#c5c5c5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M6 4h12a1 1 0 0 1 1 1v10l-5 5H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM19 15h-4a1 1 0 0 0-1 1v4M9 9h6M9 12.5h4"/>
+</svg>

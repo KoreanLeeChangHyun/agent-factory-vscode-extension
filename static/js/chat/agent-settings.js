@@ -36,7 +36,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   // message c1c85ffb): Anthropic models have no image generator.
   const DELEGATED_ROLES = ["work", "workLight", "verification", "explore", "scribe", "designer"];
   const IMAGE_ROLES = ["designer"];
-  const SEMANTIC_ROLES = ["router", "editor"];
+  // The Output (editor) role was removed on 2026-11-09 (Human, message c43ad6b4); the Router is the only inference row.
+  const SEMANTIC_ROLES = ["router"];
   // Same rule as semanticDefaultModel in src/core/config/agent-settings.ts: an unset Router/Editor uses the
   // provider's fast, affordable model, not the main model; GPT-6 Luna takes its Fast tier by default.
   function semanticDefaultModel(main) {
@@ -69,7 +70,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   function effectiveChatModels() {
     const models = currentSemanticModels();
     for (const role of SEMANTIC_ROLES) {
-      if (models[role].model && modelRoute(models[role].model) !== "codex") delete models[role].fast;
+      if (models[role].model && !fastCapable(models[role].model)) delete models[role].fast;
       // Empty controls mean unset; they are not model or reasoning identifiers.
       if (!models[role].model) delete models[role].model;
       if (!models[role].reasoningEffort) delete models[role].reasoningEffort;
@@ -112,7 +113,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   }
   // Capabilities of the bound Conductor session must not strip another provider's direct settings.
   function sessionSupports(field, performer) {
-    if (performer && state.role === "main") return field !== "fast" || modelRoute(sessionAgentValue("model", true)) === "codex";
+    if (performer && state.role === "main") return field !== "fast" || fastCapable(sessionAgentValue("model", true));
     return currentCapabilities()[field] === true;
   }
   /** The composer's Fast switch edits the settings of the mode the next message runs with, never the other mode's. */
@@ -137,11 +138,11 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       return [role, {
         model: model || undefined,
         reasoningEffort: effectiveAgentValue(role, "reasoningEffort") || (inherit ? inheritedAgentValue(role, "reasoningEffort") : "") || undefined,
-        ...(model && modelRoute(model) === "codex" ? { fast: effectiveAgentValue(role, "fast") } : {}),
+        ...(model && fastCapable(model) ? { fast: effectiveAgentValue(role, "fast") } : {}),
         // Registered candidates go with the role; Main chooses among them when the selection says so.
         ...(candidates.length > 1 ? { candidates: candidates.map(item => ({ model: item.model,
           ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {}),
-          ...(modelRoute(item.model) === "codex" ? { fast: item.fast === true } : {}) })),
+          ...(fastCapable(item.model) ? { fast: item.fast === true } : {}) })),
         selection: state.agentModels?.[role]?.selection === "fixed" ? "fixed" : "conductor" } : {})
       }];
     }));
@@ -151,7 +152,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
    * A delegated role keeps its own model as its first (default) candidate and may register more, each with its own
    * effort and Fast (Human request 2026-10-19, message a21da853). Without more candidates the role is exactly as before.
    */
-  const candidateDrafts = {};
   function registeredCandidates(role) {
     const own = state.agentModels?.[role];
     const extra = (own?.candidates || []).slice(1).filter(item => item?.model);
@@ -180,123 +180,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   function syncPrimaryCandidate(role) {
     const extra = (state.agentModels?.[role]?.candidates || []).slice(1);
     if (extra.length) saveCandidates(role, extra.filter(item => item.model !== state.agentModels[role].model));
-  }
-  function candidateIcon(path, className) {
-    return createModeIcon(path, className);
-  }
-  function createCandidateAdd(role, label, locked) {
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "agent-candidate-add";
-    add.dataset.agentRole = role;
-    add.append(candidateIcon("M12 5v14M5 12h14", "agent-candidate-icon"));
-    add.setAttribute("aria-label", label + " " + t("ui.model.candidate.add"));
-    add.title = t("ui.model.candidate.add");
-    add.disabled = locked || (candidateDrafts[role] || 0) > 0;
-    add.addEventListener("click", event => {
-      // Re-rendering removes the clicked button, so the click must not reach the outside-click handler.
-      event.stopPropagation();
-      candidateDrafts[role] = (candidateDrafts[role] || 0) + 1;
-      if (host.openSettingId === "model") renderModelSettings(modelMenu, true);
-      [...modelMenu.querySelectorAll(`.agent-model-candidate[data-agent-role="${role}"]`)].at(-1)?.querySelector('button[data-field="model"]')?.focus();
-    });
-    return add;
-  }
-  function renderCandidateRows(section, role, label, locked) {
-    const own = state.agentModels?.[role] || {};
-    const extra = (own.candidates || []).slice(1);
-    const drafts = candidateDrafts[role] || 0;
-    const rows = [...extra, ...Array.from({ length: drafts }, () => ({}))];
-    const rerender = () => { if (host.openSettingId === "model") renderModelSettings(modelMenu, true); };
-    const available = new Set(settingOptions.model.filter(Boolean));
-    rows.forEach((candidate, index) => {
-      const draft = index >= extra.length;
-      const name = t("ui.model.candidate.label", String(index + 2));
-      const row = document.createElement("div");
-      row.className = "agent-model-row agent-model-candidate";
-      row.dataset.agentRole = role;
-      row.dataset.candidate = String(index + 1);
-      row.setAttribute("role", "group");
-      row.setAttribute("aria-label", label + " " + name);
-      const unavailable = Boolean(candidate.model) && !available.has(candidate.model);
-      row.dataset.unavailable = String(unavailable);
-      const legend = document.createElement("span");
-      legend.className = "agent-model-name agent-candidate-name";
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "agent-candidate-remove";
-      remove.setAttribute("aria-label", label + " " + name + " " + t("ui.model.candidate.remove"));
-      remove.title = t("ui.model.candidate.remove");
-      remove.append(candidateIcon("m6 6 12 12M18 6 6 18", "agent-candidate-icon"));
-      // Re-rendering removes the clicked button, so the click must not reach the outside-click handler.
-      remove.addEventListener("click", event => {
-        event.stopPropagation();
-        if (draft) candidateDrafts[role] = Math.max(0, drafts - 1);
-        else saveCandidates(role, extra.filter((_item, position) => position !== index));
-        updateModeControls();
-        rerender();
-      });
-      const text = document.createElement("span");
-      text.textContent = name;
-      legend.append(remove, text);
-      if (unavailable) {
-        const note = document.createElement("span");
-        note.className = "agent-candidate-unavailable";
-        note.textContent = t("ui.model.candidate.unavailable");
-        legend.append(note);
-        row.title = t("ui.model.candidate.unavailable.hint");
-      }
-      row.append(legend);
-      const update = (field, value) => {
-        if (draft) {
-          if (field !== "model" || !value) return;
-          candidateDrafts[role] = Math.max(0, drafts - 1);
-          const used = [state.agentModels?.[role]?.model || effectiveAgentValue(role, "model") || inheritedAgentValue(role, "model"), ...extra.map(item => item.model)];
-          // A new candidate starts with the role's effort; its own effort and Fast are then edited apart.
-          const effort = state.agentModels?.[role]?.reasoningEffort || effectiveAgentValue(role, "reasoningEffort") || inheritedAgentValue(role, "reasoningEffort") || "medium";
-          if (!used.includes(value)) saveCandidates(role, [...extra, { model: value, reasoningEffort: effort, fast: false }]);
-        } else {
-          const next = extra.map((item, position) => position !== index ? item
-            : field === "model" ? { ...item, model: value } : { ...item, [field]: field === "fast" ? value === true : value || undefined });
-          // A model already registered for this role is not added twice.
-          if (field === "model" && (next.filter(item => item.model === value).length > 1 || value === state.agentModels?.[role]?.model)) { rerender(); return; }
-          saveCandidates(role, next);
-        }
-        updateModeControls();
-        if (field !== "reasoningEffort") rerender();
-      };
-      for (const field of ["model", "reasoningEffort", "fast"]) {
-        if (field === "fast" && (!candidate.model || modelRoute(candidate.model) !== "codex")) { row.append(createFastPlaceholder()); continue; }
-        if (field === "reasoningEffort" && draft) { row.append(createFastPlaceholder()); continue; }
-        const current = field === "fast" ? candidate.fast === true : candidate[field] || "";
-        row.append(createAgentSettingControl(role, label + " " + name, field, current, value => update(field, value), false));
-      }
-      for (const control of row.querySelectorAll("[data-field]")) control.dataset.candidate = String(index + 1);
-      if (locked) for (const control of row.querySelectorAll("input, button, select")) control.disabled = true;
-      section.append(row);
-    });
-    if (extra.length) {
-      const footer = document.createElement("div");
-      footer.className = "agent-candidate-footer";
-      footer.dataset.agentRole = role;
-      // The options name the choice; the select's accessible name carries the role and "choice".
-      const select = document.createElement("select");
-      select.className = "agent-candidate-selection";
-      select.dataset.role = role;
-      select.dataset.field = "selection";
-      select.setAttribute("aria-label", label + " " + t("ui.model.candidate.selection"));
-      for (const value of ["conductor", "fixed"]) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = t("ui.model.candidate.selection." + value);
-        select.append(option);
-      }
-      select.value = own.selection === "fixed" ? "fixed" : "conductor";
-      select.disabled = locked;
-      select.addEventListener("change", () => { saveCandidates(role, extra, select.value === "fixed" ? "fixed" : "conductor"); updateModeControls(); });
-      footer.append(select);
-      section.append(footer);
-    }
   }
   function createAgentSettingControl(role, label, field, current, onChange, lockRoute = true) {
     const wrapper = document.createElement(field === "fast" ? "div" : "label");
@@ -371,7 +254,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     } else {
       control.type = "button";
       control.id = "agent-model-" + role + "-" + createId();
-      renderModelPicker(wrapper, control, values, current || "", lockRoute && role === "main" ? currentCapabilities().sessionProvider : undefined);
+      renderModelPicker(wrapper, control, values, current || "", lockRoute && role === "main" ? lockedProvider() : undefined);
     }
     const selectedValue = () => isReasoning ? values[Number(control.value)] : control.value;
     const showEffort = () => {
@@ -419,6 +302,33 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     state.agentFastModes = {...state.agentFastModes, [storedRole]: {...state.agentFastModes?.[storedRole], [model]: enabled === true}};
     if (role === "main" && state.model === model) state.fastMode = enabled === true;
     else if (state.agentModels?.[role]?.model === model) state.agentModels = {...state.agentModels, [role]: {...state.agentModels[role], fast: enabled === true}};
+  }
+  // Providers whose account can run Fast now, from the host's model list; unknown until it arrives.
+  let fastProviders;
+  function setFastProviders(value) { fastProviders = Array.isArray(value) ? value : undefined; }
+  // Fast is Codex's service tier, or Claude Code's fast mode, which only Opus 5.5, Opus 5 and Opus 4.8 support
+  // (code.claude.com/docs/en/fast-mode, checked 2026-11-10); other Claude models and Antigravity have none.
+  // Claude's fast mode is billed to usage credits only, so its switch appears only for an account that turned them
+  // on (Human decision 2026-11-10).
+  function fastCapable(model) {
+    if (!model) return false;
+    const route = modelRoute(model);
+    if (route === "codex") return !fastProviders || fastProviders.includes("codex");
+    return route === "claude" && fastProviders?.includes("claude") === true
+      && /^claude-opus(?:-(?:5-5|5|4-8))?(?:$|\[|-\d{8})/.test(model);
+  }
+  // A runtime that can move a conversation to another provider leaves every provider selectable (Human 2026-11-10).
+  function lockedProvider() {
+    const capabilities = currentCapabilities();
+    return capabilities.providerMigration === true ? undefined : capabilities.sessionProvider;
+  }
+  /** Choosing a model on another provider for the row this chat's next message uses moves the conversation at once. */
+  function requestMigration(role, model) {
+    const capabilities = currentCapabilities();
+    const used = host.singleSettings?.() ? "direct" : "main";
+    if (role !== used || !model || capabilities.providerMigration !== true || !capabilities.sessionProvider || modelRoute(model) === capabilities.sessionProvider) return;
+    const reasoningEffort = sessionAgentValue("reasoningEffort", used === "direct");
+    vscode.postMessage({ type: "session.migrate", model, ...(reasoningEffort ? { reasoningEffort } : {}) });
   }
   function modelRoute(model) {
     return model.startsWith("antigravity/") || model.startsWith("gemini-") ? "antigravity" : model.startsWith("claude-") ? "claude" : "codex";
@@ -564,7 +474,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     const nextReasoning = nextOwn.reasoningEffort || state.reasoning || "medium";
     const capabilities = currentCapabilities();
     const started = hasStartedModelConversation();
-    const locked = capabilities.sessionProvider;
+    const locked = lockedProvider();
     if (locked && modelRoute(nextModel) !== locked) return t("ui.model.provider.fixed");
     if (started && capabilities.model !== true && nextModel !== state.model) return t("ui.model.change.unavailable.active.chat");
     if (started && capabilities.reasoning !== true && nextReasoning !== (state.reasoning || "medium")) return t("ui.reasoning.change.unavailable.active.chat");
@@ -660,15 +570,13 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       }
       container.append(columns);
     }
-    let section = container;
+    const section = container;
     for (const role of ROLE_GROUPS.flatMap(([, , members]) => members)) {
-      const group = ROLE_GROUPS.find(([, , members]) => members[0] === role);
-      if (group) container.append(section = createRoleSection(group[0], group[1]));
       const row = document.createElement("div"); row.className = "agent-model-row";
       row.dataset.agentRole = role;
       row.setAttribute("role", "group");
       row.setAttribute("aria-label", t("ui.role." + role));
-      const heading = document.createElement("strong"); heading.textContent = t("ui.role." + role); heading.className = "agent-model-name"; heading.prepend(createAgentRoleIcon(role)); row.append(heading);
+      const heading = document.createElement("strong"); heading.textContent = rowName(role); heading.className = "agent-model-name"; heading.prepend(createAgentRoleIcon(role)); row.append(heading);
       for (const field of ["model", "reasoningEffort", "fast"]) {
         // Unset optional profiles show the value they inherit (Worker from Expert, Explorer/Scribe from Worker).
         const inherited = name => {
@@ -681,7 +589,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
         };
         const selectedModel = inherited("model");
         const current = field === "fast" ? modelFastModeFromSettings(values, role, selectedModel, SEMANTIC_ROLES.includes(role) || role === "direct" ? inherited(field) : values?.[role]?.fast) : inherited(field);
-        if (field === "fast" && (!selectedModel || modelRoute(selectedModel) !== "codex")) { row.append(createFastPlaceholder()); continue; }
+        if (field === "fast" && !fastCapable(selectedModel)) { row.append(createFastPlaceholder()); continue; }
         row.append(createAgentSettingControl(role, t("ui.role." + role), field, current, value => {
           const nextSettings = field === "fast"
             ? {...(values || {}), fastByRoleModel: {...values?.fastByRoleModel, [role]: {...values?.fastByRoleModel?.[role], [selectedModel]: value === true}}}
@@ -814,30 +722,22 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     event.currentTarget.focus(); // Re-rendering moves the select; keep keyboard focus on it.
   });
 
+  /** Role rows and groups use the shared icon set (static/js/icon-set.js), as the tabs and settings tiles do. */
   function createAgentRoleIcon(role) {
-    const paths = {
-      // Group headings: the conductor (figure raising a baton) and the performers (people).
-      conductorGroup: "M7 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M4 21v-5a5.5 5.5 0 0 1 9-4.2M13 11.8 20 4M2.5 21h12",
-      performerGroup: "M6 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 20v-1a6 6 0 0 1 12 0v1M15.5 5.2a3 3 0 0 1 0 5.6M18 14.2a6 6 0 0 1 3 5.2v.6",
-      main: "M4 20 13.5 10.5M3.5 17.5l3 3M19 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm0 0V4l3 1.5",
-      direct: "M7 4.5v15L19 12 7 4.5Z",
-      router: "M4 12h5l6-6h5m-5 12h5M9 12l6 6M17.5 3.5 20 6l-2.5 2.5m0 7L20 18l-2.5 2.5",
-      editor: "M14 4H4v16h10M9 12h12m-4-4 4 4-4 4",
-      work: "M9 7V4h6v3M3 7h18v13H3V7Zm0 5h18m-11 0v3h4v-3",
-      workLight: "M9 7V4h6v3M3 7h18v13H3V7Zm5 7h8",
-      explore: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13Zm4.7 11.2L20 20",
-      scribe: "M6 3h9l4 4v14H6V3Zm9 0v4h4M9 12h7m-7 4h5",
-      // A framed picture: the Designer makes images.
-      designer: "M3 5h18v14H3V5Zm0 11 5-5 4 4 3-3 6 6M14.5 9a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0",
-      verification: "M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7l-9-4Zm-4 9 3 3 5-6",
-      resolver: "M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.1-.6-.6-2.1 2.5-2.5Z"
-    };
-    return createModeIcon(paths[role] || paths.main, "agent-role-icon");
+    const icons = globalThis.AgentFactoryIcons;
+    return createModeIcon(icons.paths[icons.roles[role] || "owner"], "agent-role-icon");
   }
 
   // Global presets contain every role. A chat shows only the roles used by its Conductor or Soloist identity.
-  const ROLE_GROUPS = [["conductor", "conductorGroup", ["main", "direct", "router", "editor"]],
-    ["performer", "performerGroup", ["work", "workLight", "explore", "scribe", "designer", "verification", "resolver"]]];
+  // Sessions: the conductor distributes, owners (main) and singles (direct) work; experts are their helpers
+  // (Human decision 2026-11-10, messages 117a5866 and eabc2758).
+  // The roles are listed in this order without group headings (Human 2026-11-09, message c84f435c: "구분자를 없애자").
+  const ROLE_GROUPS = [["conductor", "conductorGroup", ["router", "main", "direct"]],
+    // The Resolver row is hidden for now (Human, 2026-11-10: "해결사는 일단 필요없고"); its saved setting and default stay.
+    // Helpers in working order (Human 2026-11-10, messages b85a1870, f8809aaa): explore, fix, build, docs, image, verify.
+    ["performer", "performerGroup", ["explore", "workLight", "work", "scribe", "designer", "verification"]]];
+  // The rows have no group headings (message c84f435c), so a helper row keeps its full name, "보조자 · 탐색".
+  const rowName = role => t("ui.role." + role);
 
   function positionModelMenu() {
     if (modelMenu.hidden) return;
@@ -855,27 +755,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   modelPositionObserver.observe(document.querySelector(".composer-region"));
   modelPositionObserver.observe(document.getElementById("status-bar"));
 
-  function createRoleSection(group, icon) {
-    const section = document.createElement("section");
-    section.className = "agent-role-section";
-    section.dataset.group = group;
-    const heading = document.createElement("div");
-    heading.className = "agent-role-group";
-    heading.dataset.group = group;
-    heading.id = "agent-role-group-" + group + "-" + (++roleSectionCount);
-    heading.setAttribute("role", "heading");
-    heading.setAttribute("aria-level", "3");
-    const name = document.createElement("span");
-    name.textContent = t("ui.mode." + group);
-    const note = document.createElement("span");
-    note.className = "agent-role-group-note";
-    note.textContent = t("ui.mode." + group + ".note");
-    heading.append(createAgentRoleIcon(icon), name, note);
-    section.setAttribute("aria-labelledby", heading.id);
-    section.append(heading);
-    return section;
-  }
-  let roleSectionCount = 0;
 
   function renderModelSettings(menu, _preserveScope = false, globalEditor = false) {
     const active = menu.contains(document.activeElement) ? document.activeElement : undefined;
@@ -908,7 +787,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     const changedEditor = settingsEditor !== globalEditor;
     settingsEditor = globalEditor;
     const conductor = state.conductorChat ?? state.orchestrateMode;
-    const soloist = state.role === "main" && !conductor;
     if (changedEditor) presetNode("agent-preset-select").value = "";
     // Scope and default controls are persistent nodes; park them so they stay in the document.
     presetNode("agent-scope-parts").append(presetNode("agent-scope-row"), presetNode("agent-defaults-content"));
@@ -925,7 +803,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     scopeControl.append(option);
     scopeControl.value = option.value;
     presetNode("agent-scope-row").hidden = true;
-    if (globalEditor || !soloist) header.append(presetNode("agent-preset-picker"));
+    // A chat's own menu has no set picker: its rows are edited directly (Human 2026-11-09, message 8a51785c).
+    if (globalEditor) header.append(presetNode("agent-preset-picker"));
     if (globalEditor) header.append(presetNode("agent-preset-create"), presetNode("agent-preset-rename"), presetNode("agent-preset-delete"), presetNode("agent-preset-default"));
     if (globalEditor && host.settingsHome) {
       const duplicate = header.querySelector("#agent-preset-create > summary");
@@ -934,7 +813,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       caption.textContent = t("preset.new");
     }
     menu.classList.add("aligned-settings");
-    if (globalEditor || !soloist) menu.append(header);
+    if (globalEditor) menu.append(header);
     if (state.role !== "main" && state.capturedRun) {
       const captured = document.createElement("div");
       captured.className = "agent-captured-run";
@@ -948,13 +827,11 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       restoreFocus();
       return;
     }
-    let section = menu;
+    const section = menu;
     menu.dataset.chatRole = state.role === "main" ? (conductor ? "conductor" : "direct") : state.role;
     const chatRoles = conductor ? ROLE_GROUPS.flatMap(([, , members]) => members).filter(role => role !== "direct") : ["direct"];
-    const roles = state.role === "main" ? chatRoles.map(role => [role, t("ui.role." + role)]) : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
+    const roles = state.role === "main" ? chatRoles.map(role => [role, rowName(role)]) : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
     for (const [role, originalLabel] of roles) {
-      const group = state.role === "main" ? ROLE_GROUPS.find(([, , members]) => members[0] === role) : undefined;
-      if (group) menu.append(section = createRoleSection(group[0], group[1]));
       const label = host.conductorUI?.roleLabel?.(role) || originalLabel;
       const row = document.createElement("div");
       row.className = "agent-model-row";
@@ -971,7 +848,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
         // Optional Work profiles start from their fallback role (Worker from Expert, Explorer/Scribe from Worker), never from Main's model.
         const current = field === "fast" ? effectiveAgentValue(role, field) : own || effectiveAgentValue(role, field) || inheritedAgentValue(role, field);
         const selectedModel = field === "model" ? current : effectiveAgentValue(role, "model") || inheritedAgentValue(role, "model");
-        if (field === "fast" && (!selectedModel || modelRoute(selectedModel) !== "codex")) { row.append(createFastPlaceholder()); continue; }
+        if (field === "fast" && !fastCapable(selectedModel)) { row.append(createFastPlaceholder()); continue; }
         row.append(createAgentSettingControl(role, label, field, current, value => {
           state.agentSettingsScope = "chat";
           state.agentSettingsSet = "Chat";
@@ -989,19 +866,18 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
           updateModeControls();
           persist();
           saveComposerSettings();
+          if (field === "model" && (role === "main" || role === "direct")) requestMigration(role, value);
           if ((field === "model" || field === "fast") && host.openSettingId === "model") renderModelSettings(modelMenu, true);
         }, role !== "direct" && !SEMANTIC_ROLES.includes(role)));
       }
-      const locked = !soloist && state.agentSettingsScope === "global" && Boolean(state.agentSettingsSet);
+      // With no set picker in the chat menu a chat that once applied a named set is never locked: editing a row makes
+      // the settings the chat's own (Human 2026-11-09, message 8a51785c).
+      const locked = false;
       if (locked) {
         for (const control of row.querySelectorAll("input, button, select")) control.disabled = true;
       }
       section.append(row);
-      if (state.role === "main" && DELEGATED_ROLES.includes(role)) {
-        row.dataset.candidates = String(1 + (state.agentModels?.[role]?.candidates || []).slice(1).length);
-        legend.append(createCandidateAdd(role, label, locked));
-        renderCandidateRows(section, role, label, locked);
-      }
+
     }
     menu.append(presetNode("agent-preset-content"));
     restoreFocus();
@@ -1132,6 +1008,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     set pendingPresetAction(value) { pendingPresetAction = value; },
     applyAgentSettingsToChat, renderAgentDefaults, renderAgentPresets, renderModelSettings, positionModelMenu, setFallbackModels,
     effectiveDelegatedModels, effectiveChatModels, effectiveAgentValue, renderGeneralSettings, modelOptionLabel,
-    sessionAgentValue, sessionSupports, setSessionFast, presetNode
+    sessionAgentValue, sessionSupports, setSessionFast, setFastProviders, presetNode
   };
 };

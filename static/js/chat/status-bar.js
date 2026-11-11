@@ -8,7 +8,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     modelButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
-    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction
+    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction, singleSettings, conducting
   } = host;
 
   // One 16px outline icon per item, drawn in the item's own colour (Human request 2026-10-17, message 068cbc4a).
@@ -418,10 +418,13 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   // Either chat edits both lists (Human request 2026-10-19, message 5a31f38b).
   const statusScopes = ["conductor", "performer"];
   const conductorOnly = ["agents", "agentsTotal"];
+  const ACCOUNT_LIMIT_ITEMS = ["fiveHour", "fiveHourRemaining", "weekly", "weeklyRemaining", "fiveHourReset", "weeklyReset"];
   const mainChatOnly = ["task", "goal", "goalTokens", "goalTime", "goalBudget", "queue"];
   // The status bar this chat shows.
   function statusScope() {
-    return state.role !== "main" || enterAction() !== "orchestrate" ? "performer" : "conductor";
+    // A conductor chat keeps the conductor bar although its owner sessions work directly (Human decision 2026-11-10).
+    const conductor = typeof conducting === "function" ? conducting() : enterAction() === "orchestrate";
+    return state.role !== "main" || !conductor ? "performer" : "conductor";
   }
   function offered(id, scope = statusScope()) {
     return scope === "conductor" || (!conductorOnly.includes(id) && (state.role === "main" || !mainChatOnly.includes(id)));
@@ -435,6 +438,8 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       if (["status", "agents", "queue", "context"].includes(id)) return true;
       if (["agent", "role", "agentsTotal", "contextUsed", "contextRemainingTokens", "contextUsedPercent", "contextWindow", "elapsed", "goal", "goalTokens", "goalBudget", "goalTime"].includes(id)) return false;
     }
+    // The conductor chat's [전체] tab names no session, so no one provider's account limits (Human 2026-11-12).
+    if (host.conductorAllTab?.() && ACCOUNT_LIMIT_ITEMS.includes(id)) return false;
     const main = state.role === "main";
     const hasUsage = safeCountOrUndefined(state.contextUsedTokens) !== undefined;
     const hasWindow = state.contextWindowTokens > 0;
@@ -498,9 +503,9 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       elapsed: state.running && state.runStartedAt ? t("ui.elapsed") + formatElapsed(Math.max(0, Date.now() - state.runStartedAt)) : t("ui.elapsed.54e60c"),
       queue: t("ui.queue") + Math.max(state.queueCount, (state.pendingRequests || []).length),
       runtime: state.runtimeAvailable ? t("ui.runtime.online") : t("ui.runtime.offline"),
-      model: t("ui.model.b32422") + (state.role !== "main" ? state.capturedRun?.model || t("flow.model.unavailable") : supported.model ? host.chatAgentSettings.sessionAgentValue("model", enterAction() === "direct") || t("ui.default") : t("ui.unknown")),
-      reasoning: t("ui.reasoning.529e9c") + (supported.reasoning ? reasoningDisplayLabel(host.chatAgentSettings.sessionAgentValue("reasoningEffort", enterAction() === "direct")) : t("ui.unknown")),
-      fast: t("ui.fast.314aef") + (host.chatAgentSettings.sessionSupports("fast", enterAction() === "direct") ? host.chatAgentSettings.sessionAgentValue("fast", enterAction() === "direct") === true ? t("ui.on") : t("ui.off") : t("ui.unknown")),
+      model: t("ui.model.b32422") + (state.role !== "main" ? state.capturedRun?.model || t("flow.model.unavailable") : supported.model ? host.chatAgentSettings.sessionAgentValue("model", (typeof singleSettings === "function" ? singleSettings() : enterAction() === "direct")) || t("ui.default") : t("ui.unknown")),
+      reasoning: t("ui.reasoning.529e9c") + (supported.reasoning ? reasoningDisplayLabel(host.chatAgentSettings.sessionAgentValue("reasoningEffort", (typeof singleSettings === "function" ? singleSettings() : enterAction() === "direct"))) : t("ui.unknown")),
+      fast: t("ui.fast.314aef") + (host.chatAgentSettings.sessionSupports("fast", (typeof singleSettings === "function" ? singleSettings() : enterAction() === "direct")) ? host.chatAgentSettings.sessionAgentValue("fast", (typeof singleSettings === "function" ? singleSettings() : enterAction() === "direct")) === true ? t("ui.on") : t("ui.off") : t("ui.unknown")),
       task: main ? t("ui.task") + taskModeNames()[enterAction()]?.replaceAll(t("ui.verification"), t("ui.verify")) : t("ui.task.main.only"),
       execution: t("ui.perms") + (executionLabels[state.executionMode] || "—"),
       goal: !main ? t("ui.goal.main.only") : host.goalError ? t("ui.goal.0c4444") : host.nativeGoal ? t("ui.goal.8c9d70") + (goalLabels[host.nativeGoal.status] || "—") : t("ui.goal.8c9d70") + t("ui.off"),

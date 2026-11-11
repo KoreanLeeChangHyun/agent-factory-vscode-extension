@@ -259,8 +259,6 @@ test("running state appears above the composer in the accessible progress dock",
   assert.match(chatScript, /aria-busy/);
   assert.match(chatScript, /formatElapsed/);
   assert.match(chatStyles, /\.run-status/);
-  assert.match(chatStyles, /\.run-details/);
-  assert.match(chatStyles, /\.run-stage/);
   assert.doesNotMatch(template, /run-status-marker/);
   assert.doesNotMatch(chatStyles, /\.run-status-marker/);
   assert.match(chatStyles, /@keyframes run-status-text-scan\s*\{[\s\S]*?from\s*\{\s*background-position: 100% 0;[\s\S]*?to\s*\{\s*background-position: 0% 0;/);

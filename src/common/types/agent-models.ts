@@ -24,7 +24,12 @@ export interface AgentModelSetting {
  */
 export const DELEGATED_MODEL_ROLES = ["work", "workLight", "verification", "explore", "scribe", "designer"] as const;
 /** Tool-free chat roles, independent of managed performer profiles. */
-export const SEMANTIC_MODEL_ROLES = ["router", "editor"] as const;
+export const SEMANTIC_MODEL_ROLES = ["router"] as const;
+/**
+ * Roles that no longer exist. The Output (editor, 출력자) role was removed on 2026-11-09 (Human, message c43ad6b4): answers
+ * are shown as their sources wrote them. Settings saved before that are read without it instead of being rejected.
+ */
+const RETIRED_MODEL_ROLES: readonly string[] = ["editor"];
 export type SemanticModelRole = typeof SEMANTIC_MODEL_ROLES[number];
 /**
  * The chat's own settings for performer (direct) mode, apart from the Conductor's (Main's) and from every delegated
@@ -48,6 +53,7 @@ export function parseAgentModels(value: unknown): AgentModels | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const result: AgentModels = {};
   for (const [role, setting] of Object.entries(value)) {
+    if (RETIRED_MODEL_ROLES.includes(role)) continue;
     if (!(CHAT_MODEL_ROLES as readonly string[]).includes(role)) return undefined;
     if (typeof setting !== "object" || setting === null || Array.isArray(setting)) return undefined;
     const fields = setting as Record<string, unknown>;
@@ -95,6 +101,7 @@ export function parseAgentFastModes(value: unknown): AgentFastModes | undefined 
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const result: AgentFastModes = {};
   for (const [role, modes] of Object.entries(value)) {
+    if (RETIRED_MODEL_ROLES.includes(role)) continue;
     if (role !== "main" && !(CHAT_MODEL_ROLES as readonly string[]).includes(role)) return undefined;
     const parsed = parseModelFastModes(modes);
     if (!parsed) return undefined;

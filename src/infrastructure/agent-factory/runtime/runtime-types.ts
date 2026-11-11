@@ -127,6 +127,8 @@ export interface ConversationHistory {
     readonly submission?: import("../../../protocol/messages").MessageSubmission;
     readonly capturedRequest?: string;
     readonly images?: readonly import("../../../common/types/generated-image").GeneratedImage[];
+    /** The chat's Main session that holds this message, set by the host when it merges the chat's sessions. */
+    readonly agentId?: string;
   }[];
 }
 

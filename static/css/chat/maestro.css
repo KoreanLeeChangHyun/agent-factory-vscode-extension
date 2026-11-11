@@ -51,15 +51,12 @@
 .maestro-header .maestro-icon-button { width: var(--af-control-height); height: var(--af-control-height); }
 .maestro-header .maestro-scope-switch { padding: 0; border-radius: var(--af-control-radius); }
 .maestro-header > .maestro-icon-button { border-radius: var(--af-control-radius); }
-.maestro-title { flex: 0 0 auto; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .maestro-icon-button { display: grid; flex: 0 0 auto; width: 28px; height: 28px; padding: 0; place-items: center; }
 .maestro-icon-button svg {width: var(--af-icon-size);height: var(--af-icon-size); }
 .maestro-icon-button:focus-visible {--af-focus-offset: -1px; }
 
 /* Search uses the free toolbar width. Status, conversation and domain retain their native selects in one popover. */
 .maestro-search { position: relative; display: flex; flex: 1 1 120px; min-width: 120px; }
-.maestro-add { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding-inline: 8px 10px; }
-.maestro-add > svg {width: var(--af-icon-size-small);height: var(--af-icon-size-small); }
 .maestro-search > svg { position: absolute; left: 8px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); fill: none; stroke: var(--af-muted); stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
 .maestro-search input { width: 100%; min-width: 0; height: var(--settings-control-height); padding: 0 9px 0 28px; font-size: 12px; }
 .maestro-search input::placeholder { color: var(--vscode-input-placeholderForeground, var(--af-muted)); }
@@ -102,36 +99,15 @@
 .maestro-section-toggle:focus-visible {--af-focus-offset: -1px; }
 .maestro-section-toggle:disabled { cursor: default; color: var(--af-muted); background: transparent; }
 .maestro-count { color: var(--af-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-/* Domain groups lead the worker view; their history sub-group is indented one step under them. */
-.maestro-domain-toggle { margin-top: 12px; color: var(--af-foreground); font-size: 12px; }
 .maestro-group-summary { margin-inline-start: auto; color: var(--af-muted); font-weight: 400; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-/* Editable domain list: a rename/add icon beside each domain header and one inline name field. */
-.maestro-list > .maestro-domain-toggle.has-edit { grid-column: 1 / -2; }
-.maestro-list > .maestro-domain-edit { grid-column: -2; align-self: end; justify-self: end; width: 24px; height: 24px; opacity: .7; }
-.maestro-domain-toggle:hover + .maestro-domain-edit, .maestro-domain-edit:hover, .maestro-domain-edit:focus-visible { opacity: 1; }
-.maestro-domain-edit:disabled { opacity: .35; cursor: default; }
-.maestro-domain-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 4px; padding: 6px; border: 1px solid var(--maestro-separator); border-radius: 6px; }
-.maestro-domain-editor input { flex: 1 1 180px; min-width: 0; height: 26px; padding: 0 8px; font-size: 12px; }
-.maestro-domain-editor input:focus-visible {--af-focus-offset: -1px; }
-.maestro-domain-error { flex-basis: 100%; font-size: 11px; }
 #maestro-domain-add { min-height: var(--settings-control-height, 28px); white-space: nowrap; }
 @media (max-width: 600px) {
   .maestro-filter-menu { position: static; }
   .maestro-filter-popover { inset-inline: 12px; width: auto; }
 }
 @media (max-width: 479px) { .maestro-filter-popover { grid-template-columns: minmax(0, 1fr); } }
-.maestro-domain-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.maestro-domain-field .maestro-select { flex: 0 1 220px; }
 .maestro-handoff-form > .maestro-select { grid-column: 1 / -1; }
-:is(.maestro-domain-field, .maestro-handoff-form) select { width: 100%; height: 26px; font-size: 12px; }
-.maestro-domain-basis { color: var(--af-muted); font-size: 11px; }
-.maestro-worker-toggle { margin-top: 2px; padding-inline-start: 22px; font-family: var(--vscode-editor-font-family, monospace); font-weight: 400; color: var(--af-foreground); }
-.maestro-worker-toggle + .maestro-row, .maestro-domain-toggle + .maestro-worker-toggle, .maestro-domain-edit + .maestro-worker-toggle { border-top-color: transparent; }
-.maestro-worker-toggle ~ .maestro-row { padding-inline-start: 30px; }
-
-/* Worker rows: the agent identity is the title; the latest task is its summary line. */
-.maestro-identity-title { font-family: var(--vscode-editor-font-family, monospace); font-weight: 600; }
-.maestro-detail-title h2.maestro-identity-title { font-size: 13px; overflow-wrap: anywhere; }
+.maestro-handoff-form select { width: 100%; height: 26px; font-size: 12px; }
 .maestro-worker-row[data-running="true"] .maestro-row-title:not(.maestro-worker-model)::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-start: 6px; border-radius: 50%; vertical-align: middle; background: var(--vscode-textLink-foreground, var(--af-color-accent)); }
 /* Worker detail: instruction form, running tasks with their stop, history and delivered commands. */
 .maestro-command-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
@@ -182,14 +158,9 @@
 .maestro-card-meta, .maestro-card-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 11px; }
 .maestro-card-footer { justify-content: space-between; }
 .maestro-card .maestro-identity, .maestro-unassigned, .maestro-card-result { min-width: 0; overflow: hidden; color: var(--af-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.maestro-membership-required, .maestro-unassigned { color: var(--af-muted); font-style: italic; }
+.maestro-unassigned { color: var(--af-muted); font-style: italic; }
 .maestro-card .maestro-time { padding: 0; }
 .vscode-high-contrast .maestro-card[aria-current="true"] { outline: 1px dashed var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)); outline-offset: -1px; }
-
-.maestro-history-toggle { margin-top: 2px; padding-inline-start: 22px; font-weight: 400; }
-.maestro-worker-label { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; padding: 4px 8px 2px; border-top: 1px solid var(--maestro-separator); font-size: 11px; }
-.maestro-worker-label + .maestro-row { border-top: 0; }
-.maestro-worker-label ~ .maestro-row { margin-inline-start: 0; }
 
 .maestro-row {
   display: grid;
@@ -212,15 +183,11 @@
 .maestro-row:focus-visible {--af-focus-offset: -1px; }
 .maestro-row[aria-current="true"] { background: var(--maestro-selection); box-shadow: inset 2px 0 0 var(--af-color-accent); }
 .maestro-row-title { grid-column: 1; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
-.maestro-row-sub { grid-column: 1; grid-row: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); font-size: 11px; }
 .maestro-row > .maestro-role { grid-column: 2; grid-row: 1; justify-self: start; }
 .maestro-row > .maestro-model { grid-column: 2; grid-row: 2; }
 .maestro-row > .maestro-state { grid-column: 3; grid-row: 1; }
 .maestro-row > .maestro-time { grid-column: 3; grid-row: 2; padding-inline-start: 13px; }
-.maestro-separator { color: var(--af-muted); }
 .maestro-identity { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; color: var(--af-muted); overflow-wrap: anywhere; }
-.maestro-row-sub .maestro-identity { font-family: inherit; overflow-wrap: normal; }
-.maestro-domain { color: var(--af-foreground); }
 
 /* Role tag and model: the exact tints and border of Main's task rows. */
 .maestro-role { max-width: 14ch; padding: 0 6px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #666) 70%, transparent); color: var(--af-muted); font-size: 10px; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
@@ -304,7 +271,6 @@
   .maestro-row > .maestro-time { grid-column: 2; grid-row: 2; }
   .maestro-row > .maestro-role { grid-column: 1; grid-row: 3; }
   .maestro-row > .maestro-model { grid-column: 2; grid-row: 3; justify-self: end; }
-  .maestro-title { display: none; }
   .maestro-board { grid-auto-columns: minmax(78%, 1fr); scroll-snap-type: x proximity; }
   .maestro-column { scroll-snap-align: start; }
 }
@@ -326,8 +292,6 @@
 /* Worker drag and drop: the row shows it can be moved; a valid domain header is outlined while a worker is over it. */
 .maestro-worker-row[draggable="true"] { cursor: grab; }
 .maestro-worker-row[draggable="true"]:active { cursor: grabbing; }
-.maestro-list.is-dragging .maestro-domain-toggle[data-drop-target] { outline: 1px dashed color-mix(in srgb, var(--vscode-focusBorder, var(--af-color-accent)) 55%, transparent); outline-offset: -1px; }
-.maestro-domain-toggle.is-drop-target { outline: 1px solid var(--vscode-focusBorder, var(--af-color-accent)) !important; background: var(--maestro-selection); color: var(--af-foreground); }
 /* Reordering inside a group: a grip names the movable row; the place it will take is a 2px focus-colour line above or
    below the row under the pointer, and the row being moved dims. No coloured borders or backgrounds otherwise. */
 .maestro-worker-row.is-drag-source { opacity: .5; }
@@ -366,7 +330,7 @@
 .maestro-worker-row > .maestro-worker-status { grid-column: 3; }
 .maestro-worker-title.is-empty { color: var(--af-muted); font-style: italic; }
 .maestro-worker-model { min-width: 0; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; font-weight: 600; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.maestro-worker-model:focus-visible, .maestro-worker-select:focus-visible, .maestro-history-button:focus-visible, .maestro-worker-remove:focus-visible {--af-focus-offset: 1px; }
+.maestro-worker-model:focus-visible, .maestro-worker-select:focus-visible, .maestro-history-button:focus-visible {--af-focus-offset: 1px; }
 .maestro-history-button { min-height: 22px; padding: 1px 8px; font-size: 11px; white-space: nowrap; }
 .maestro-worker-row[data-running="true"] .maestro-model-label::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-start: 6px; border-radius: 50%; vertical-align: middle; background: var(--vscode-textLink-foreground, var(--af-color-accent)); }
 /* Narrow editors keep the columns and worker controls in the same order; only their content narrows. */
@@ -376,7 +340,6 @@
 .maestro-list[data-compact="true"] .maestro-history-button { padding: 1px 6px; }
 /* A worker is named by its model (monospace, like other identities); an unrecorded model reads as a quiet placeholder. */
 .maestro-worker-model.is-unset, .maestro-detail-title h2.is-unset { color: var(--af-muted); font-family: inherit; font-weight: 400; font-style: italic; }
-.maestro-worker-id { margin: 0; }
 /* Title column: the assignment purpose, after the narrower work area when one is recorded. */
 .maestro-worker-area { display: inline-block; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; margin-inline-end: 6px; padding: 0 5px; border: 1px solid var(--maestro-separator); border-radius: 4px; color: var(--af-muted); font-size: 11px; }
 .maestro-worker-title.is-empty .maestro-worker-area { font-style: normal; }
@@ -387,8 +350,6 @@
 /* A running worker's latest session action: the session row's glyph, then its words on one ellipsized line. */
 .maestro-activity-icon {width: 1em;height: 1em; margin-inline-end: 4px; vertical-align: -2px; color: var(--af-muted); }
 .maestro-worker-action[data-activity-phase="failed"] .maestro-activity-icon { color: var(--vscode-errorForeground); }
-.maestro-worker-purpose-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 2px 0 0; font-size: 12px; }
-.maestro-worker-purpose-line .is-empty { color: var(--af-muted); font-style: italic; }
 /* Lines under the row lie on the same four columns as the header and the first line (nested subgrids): kind under the
    worker, text from the title column's start up to the status column, a state in the status column, and the run's
    request · report from the task-history column's start. */
@@ -425,10 +386,6 @@
 /* The title opens the worker detail; it keeps the cell's single-line text look. */
 .maestro-worker-select { display: block; width: 100%; min-width: 0; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .maestro-worker-select:hover .maestro-worker-purpose { text-decoration: underline; }
-.maestro-worker-remove { width: 22px; height: 22px; border-radius: 6px; }
-.maestro-worker-remove svg { width: 14px; height: 14px; }
-.maestro-worker-remove:enabled:hover { color: var(--vscode-errorForeground); background: var(--af-hover-background); }
-.maestro-worker-remove:disabled { opacity: .4; cursor: default; }
 /* Exact-run documents at the end of each work line: request and report by name; a missing one is plain muted text. */
 .maestro-worker-docs { display: inline-flex; align-items: center; gap: 8px; }
 .maestro-worker-doc { padding: 0; font-size: 11px; white-space: nowrap; }
@@ -465,9 +422,7 @@ state shows its short form, so every cell of the line shares one centre line. */
 .maestro-team-history > *, .maestro-worker-tasks > * { min-width: 0; max-width: 100%; }
 .maestro-team-task-head > .maestro-state { flex: none; }
 .maestro-team-history .maestro-team-group > h4 { margin: 8px 0 4px; font-size: 12px; }
-.maestro-team-task { padding: 4px 0; border-top: 1px solid var(--maestro-separator); }
 .maestro-team-task-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
-.maestro-team-task-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .maestro-team-runs { margin: 2px 0 0; padding: 0; list-style: none; }
 .maestro-team-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 10px; padding: 2px 0 2px 12px; font-size: 11px; }
 .maestro-team-run-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
@@ -476,31 +431,12 @@ state shows its short form, so every cell of the line shares one centre line. */
 /* Worker detail. Titles, purposes, targets and identities wrap to their full text in the detail; nothing there is cut to an ellipsis. */
 .maestro-detail-title h2 { overflow-wrap: anywhere; }
 #maestro-detail .maestro-role { max-width: none; white-space: normal; }
-.maestro-worker-summary-block { display: grid; gap: 4px; min-width: 0; }
-.maestro-worker-current { display: grid; gap: 2px; margin: 0; }
-.maestro-worker-current-title { font-size: 13px; font-weight: 600; line-height: 19px; overflow-wrap: anywhere; }
-.maestro-worker-summary-block .maestro-worker-kind { display: block; margin: 0; font-size: 11px; }
-.maestro-worker-summary-block .maestro-worker-kind::after { content: none; }
-.maestro-worker-summary-block > .maestro-worker-purpose-line { display: grid; gap: 2px; margin: 0; }
-.maestro-worker-summary-block .maestro-worker-area { justify-self: start; white-space: normal; overflow-wrap: anywhere; }
-.maestro-worker-purpose-text { min-width: 0; line-height: 18px; overflow-wrap: anywhere; }
-.maestro-detail-header > .maestro-worker-info { border-top: 0; }
-.maestro-detail-header > .maestro-worker-info > summary { padding: 2px 0; font-weight: 400; }
-.maestro-worker-info > p { margin: 0 0 2px; }
 #maestro-detail .maestro-worker-task { align-items: flex-start; flex-wrap: wrap; column-gap: 8px; row-gap: 0; }
 #maestro-detail .maestro-worker-task-title { flex: 1 1 14em; white-space: normal; overflow: visible; overflow-wrap: anywhere; line-height: 18px; }
 #maestro-detail .maestro-worker-task > :is(.maestro-state, .maestro-time) { line-height: 18px; }
 #maestro-detail :is(.maestro-command-target, .maestro-command > .maestro-identity) { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 #maestro-detail .maestro-command-fold > summary { white-space: normal; overflow-wrap: anywhere; }
 #maestro-detail .maestro-worker-docs { flex-wrap: wrap; row-gap: 0; }
-/* The instruction area: target above the field, then one status line beside the send button, then the delivery record. */
-.maestro-instruction .maestro-command-form > :is(.maestro-command-target, .maestro-command-footer) { grid-column: 1 / -1; margin: 0; }
-.maestro-command-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
-.maestro-command-footer > .maestro-button { flex: none; }
-.maestro-command-status { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--af-muted); font-size: 11px; overflow-wrap: anywhere; }
-.maestro-command-status[data-state="failed"] { color: var(--vscode-errorForeground, #f85149); }
-.maestro-command-status[data-state="empty"] { color: var(--vscode-editorWarning-foreground, var(--af-foreground)); }
-.maestro-instruction > .maestro-command-log { border-top: 0; }
 .maestro-commands, .maestro-command, .maestro-command-fold { min-width: 0; }
 /* History: one entry per task, its runs indented under it; the current group sits on a faint surface, the opened task is marked. */
 .maestro-history-entry { display: grid; gap: 2px; min-width: 0; padding: 4px 6px; border-radius: 4px; }
@@ -514,9 +450,6 @@ state shows its short form, so every cell of the line shares one centre line. */
 /* Management sits last, under its own heading, apart from reading and instructing. */
 .maestro-manage { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--maestro-separator); }
 .maestro-manage > h3 { color: var(--af-muted); }
-.maestro-stop-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-width: 0; font-size: 12px; }
-.maestro-stop-target { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; }
-.maestro-stop-row > .maestro-button { flex: none; }
 /* The header wraps only when it must: on a narrow editor the scope switch moves to its own line under the tabs. */
 .maestro-header { flex-wrap: wrap; row-gap: 0; }
 @media (max-width: 600px) { .maestro-scope-switch { order: 9; margin: 0 0 6px; } }
@@ -653,13 +586,6 @@ state shows its short form, so every cell of the line shares one centre line. */
 .maestro-worker-history-block:focus-visible {--af-focus-offset: -1px; }
 .maestro-detail[data-view="worker"] .maestro-handoff-form { max-height: 25vh; overflow-y: auto; }
 
-/* The domain header is the native drag surface; no separate grip consumes a column. */
-.maestro-domain-toggle[draggable="true"] { cursor: grab; }
-.maestro-domain-toggle[draggable="true"]:active { cursor: grabbing; }
-.maestro-domain-toggle.is-drag-source { opacity: .5; }
-.maestro-domain-toggle.is-reorder-target[data-drop-position="before"] { box-shadow: inset 0 2px 0 var(--vscode-focusBorder, var(--af-color-accent)); }
-.maestro-domain-toggle.is-reorder-target[data-drop-position="after"] { box-shadow: inset 0 -2px 0 var(--vscode-focusBorder, var(--af-color-accent)); }
-
 /* List density: keep the role/model lines and controls, with status and its time read together. */
 .maestro-list.is-workers { column-gap: 8px; }
 .maestro-list.is-workers > .maestro-worker-row { grid-template-rows: minmax(20px, auto) auto; padding-block: 2px; }
@@ -667,11 +593,6 @@ state shows its short form, so every cell of the line shares one centre line. */
 .maestro-list.is-workers .maestro-worker-status { display: flex; align-items: center; justify-content: flex-start; gap: 4px; overflow: visible; }
 .maestro-list.is-workers .maestro-worker-status > * { flex: none; }
 .maestro-status-separator { color: var(--af-muted); }
-.maestro-list.is-workers > .maestro-domain-toggle { margin-top: 4px; min-height: 24px; box-sizing: border-box; padding-block: 2px; flex-wrap: wrap; row-gap: 0; }
-.maestro-list.is-workers .maestro-domain-toggle .maestro-group-summary { margin-inline-start: 0; flex: none; overflow: visible; white-space: normal; }
-.maestro-list.is-workers .maestro-domain-toggle .maestro-count { flex: none; }
-.maestro-list.is-workers > .maestro-domain-edit { align-self: center; }
-.maestro-domain-name { min-width: 0; overflow-wrap: anywhere; }
 /* Only narrow lists wrap status/time; nothing is omitted to fit their two-line content. */
 .maestro-list.is-workers[data-narrow="true"] { grid-template-columns: fit-content(30%) minmax(0, 1fr) minmax(0, 100px); }
 .maestro-list.is-workers[data-narrow="true"] .maestro-worker-status { min-width: 0; max-width: 100%; flex-wrap: wrap; row-gap: 0; }
@@ -680,6 +601,5 @@ state shows its short form, so every cell of the line shares one centre line. */
 
 /* The header can use the whole list width up to the separate 24px edit target and its 8px gap. */
 .maestro-list.is-workers { container-type: inline-size; }
-.maestro-list.is-workers > .maestro-domain-toggle.has-edit { width: calc(100cqw - 32px); }
 
 .maestro-list.is-workers[data-narrow="true"] .maestro-worker-status .maestro-time { white-space: normal; overflow-wrap: anywhere; }

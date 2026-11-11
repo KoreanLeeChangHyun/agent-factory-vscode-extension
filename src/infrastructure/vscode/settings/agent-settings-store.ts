@@ -224,7 +224,7 @@ function reconcileFactorySets(library: Library): void {
     const provider = factory.id.slice("factory-".length);
     const previousModel = provider === "codex" ? "gpt-6-astra" : provider === "claude" ? "claude-opus-5-5" : "gemini-3.8-flash";
     // The previous supplied sets predate the Explorer, Scribe, Designer, Resolver and direct rows.
-    const previous = mergeAgentSettings(Object.fromEntries(AGENT_ROLES.filter(role => role !== "explore" && role !== "scribe" && role !== "designer" && role !== "resolver" && role !== "router" && role !== "editor" && role !== "direct").map(role => [role, {
+    const previous = mergeAgentSettings(Object.fromEntries(AGENT_ROLES.filter(role => role !== "explore" && role !== "scribe" && role !== "designer" && role !== "resolver" && role !== "router" && role !== "direct").map(role => [role, {
       model: previousModel, reasoningEffort: provider === "antigravity" ? "high" : "medium", ...(provider === "codex" ? {fast: false} : {})
     }])));
     if (old && !settingsEqual(old.settings, factory.settings) &&
@@ -395,7 +395,7 @@ export function updateAgentPresetField(globalState: PresetState, workspaceState:
     const set = library.sets.find(item => item.name === name);
     if (!set) throw new Error(localize("preset.missing"));
     assertCustom(set);
-    const copied = role === "router" || role === "editor" ? semanticProfileModels(set.settings)[role] : {};
+    const copied = role === "router" ? semanticProfileModels(set.settings)[role] : {};
     set.settings = mergeAgentSettings(set.settings, {[role]: {...copied, [field]: value}});
     await writeLibrary(globalState, library);
   });
@@ -409,7 +409,7 @@ export function updateAgentPresetFastMode(globalState: PresetState, workspaceSta
     if (!set) throw new Error(localize("preset.missing"));
     assertCustom(set);
     set.settings.fastByRoleModel = {...set.settings.fastByRoleModel, [role]: {...set.settings.fastByRoleModel?.[role], [model]: value}};
-    if (role === "router" || role === "editor") set.settings[role] = semanticProfileModels(set.settings)[role];
+    if (role === "router") set.settings[role] = semanticProfileModels(set.settings)[role];
     await writeLibrary(globalState, library);
   });
 }

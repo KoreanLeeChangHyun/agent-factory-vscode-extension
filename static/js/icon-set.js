@@ -1,0 +1,59 @@
+/*
+ * The Agent Factory icon set (Human 2026-11-11, message aab0ac32: "SVG 아이콘 통일 및 멋진 아이콘으로 개선").
+ * Every role and screen icon is drawn once here on a 24-unit grid with round 1.5 strokes, and every place that shows the
+ * same thing uses the same entry: the agent settings rows, the settings home tiles and tabs, and the editor tab files that
+ * scripts/generate-icons.mjs writes from this file. Different things never share an icon.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.AgentFactoryIcons = api;
+})(globalThis, function () {
+  "use strict";
+  const paths = Object.freeze({
+    // A figure raising a baton (Human 2026-11-09, message 9fd8dcee).
+    conductor: "M7 5.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M4 21v-5a5.5 5.5 0 0 1 9-4.2M13 11.8 20 4M2.5 21h12",
+    // The owner's baton and note (Human 2026-11-09, message 5ff6439d).
+    owner: "M4 20 13.5 10.5M3.5 17.5l3 3M19 17.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm0 0V4l3 1.5",
+    // One performer in the spotlight: the soloist works on its own.
+    soloist: "M8 9a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0M4.5 20.5a7 7 0 0 1 14 0M19 1.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z",
+    performers: "M6 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 20v-1a6 6 0 0 1 12 0v1M15.5 5.2a3 3 0 0 1 0 5.6M18 14.2a6 6 0 0 1 3 5.2v.6",
+    explore: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13Zm4.7 11.2L20 20",
+    fix: "M15.5 4.5l4 4L9 19H5v-4L15.5 4.5ZM13 7l4 4",
+    build: "M8 7.5 3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5M13.5 5l-3 14",
+    docs: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5ZM14 3v5h5M9 13h6M9 17h4",
+    image: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 16l5-5 4 4 3-3 6 6M14.5 9a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0",
+    verify: "M12 3 4 6.5V12c0 4.5 3.5 7.6 8 9 4.5-1.4 8-4.5 8-9V6.5L12 3ZM8.5 12l2.5 2.5 4.5-5",
+    handoff: "M14 4H4v16h10M9 12h12m-4-4 4 4-4 4",
+    settings: "M4 6h8M16 6h4M4 12h2M10 12h10M4 18h10M18 18h2M14 4v4M8 10v4M16 16v4",
+    dashboard: "M4 18a8 8 0 1 1 16 0M12 18l3.5-4.5M4 21h16M11 18a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
+    logs: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9l3 3-3 3M13 15h4",
+    // A sticky note, so notes never look like documents.
+    notes: "M6 4h12a1 1 0 0 1 1 1v10l-5 5H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM19 15h-4a1 1 0 0 0-1 1v4M9 9h6M9 12.5h4",
+    tools: "M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.1-.6-.6-2.1 2.5-2.5Z",
+    connections: "M9 3v4M15 3v4M6 7h12v3a6 6 0 0 1-12 0V7ZM12 16v5",
+    providers: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+    secrets: "M6.5 11h11a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5v-7A1.5 1.5 0 0 1 6.5 11ZM8 11V7.5a4 4 0 0 1 8 0V11M12 15v2",
+    status: "M3 12h4l2.5-6 5 12 2.5-6h4",
+    bot: "M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM12 4v4M9 13v1M15 13v1M10 17h4"
+  });
+  /** Agent roles and setting groups to their icons. */
+  const roles = Object.freeze({
+    conductorGroup: "conductor", router: "conductor", performerGroup: "performers", main: "owner", direct: "soloist",
+    editor: "handoff", work: "build", workLight: "fix", explore: "explore", scribe: "docs", designer: "image",
+    verification: "verify", resolver: "tools"
+  });
+  /** The SVG element for one icon; colour and stroke come from CSS (currentColor). */
+  function svg(name, className) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    if (className) element.setAttribute("class", className);
+    element.setAttribute("viewBox", "0 0 24 24");
+    element.setAttribute("aria-hidden", "true");
+    element.setAttribute("focusable", "false");
+    const path = document.createElementNS(element.namespaceURI, "path");
+    path.setAttribute("d", paths[name] || paths.conductor);
+    element.append(path);
+    return element;
+  }
+  return Object.freeze({ paths, roles, svg });
+});

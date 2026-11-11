@@ -172,7 +172,7 @@
     form.append(value, save, button(t("secretManager.cancel"), "secret-secondary", function () { editing = null; hide(); render(); }));
     form.addEventListener("submit", async function (event) {
       event.preventDefault();
-      if (!value.value) { show(t("secureInput.missingValue"), value); return; }
+      if (!value.value) { value.focus(); return; }
       save.disabled = value.disabled = true;
       try {
         await store(name, value.value);
@@ -197,12 +197,28 @@
     addSubmit.textContent = t(exists ? "secretManager.replace" : "secretManager.add");
   }
 
-  addName.addEventListener("input", updateAddLabel);
+  /**
+   * The key field keeps only what a key may contain (letters, digits and underscores, not starting with a digit), so no
+   * format notice is needed (Human 2026-11-11, message d814f9ca: the notice was removed).
+   */
+  function cleanName() {
+    const before = addName.value, caret = addName.selectionStart ?? before.length;
+    const clean = text => text.replace(/[^A-Za-z0-9_]/g, "");
+    const cleaned = clean(before).replace(/^[0-9]+/, "");
+    if (cleaned !== before) {
+      const kept = Math.max(0, Math.min(cleaned.length, clean(before.slice(0, caret)).length - (clean(before).length - cleaned.length)));
+      addName.value = cleaned;
+      addName.setSelectionRange(kept, kept);
+    }
+    updateAddLabel();
+  }
+  addName.addEventListener("input", function (event) { if (!event.isComposing) cleanName(); });
+  addName.addEventListener("compositionend", cleanName);
   addForm.addEventListener("submit", async function (event) {
     event.preventDefault();
     const name = addName.value.trim();
-    if (!keyPattern.test(name)) { show(t("secureInput.invalidKey"), addName); return; }
-    if (!addValue.value) { show(t("secureInput.missingValue"), addValue); return; }
+    if (!keyPattern.test(name)) { addName.focus(); return; }
+    if (!addValue.value) { addValue.focus(); return; }
     hide();
     addSubmit.disabled = true;
     try {

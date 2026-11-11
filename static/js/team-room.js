@@ -4,6 +4,8 @@ globalThis.AgentFactoryTeamRooms = function (host) {
   const { vscode, t } = host;
   const node = (tag, text, className) => { const el = document.createElement(tag); if (text) el.textContent = text; if (className) el.className = className; return el; };
   const summaries = new Map(), contents = new Map(), open = new Set(), panels = new Map(), listeners = new Set();
+  // Rooms another view keeps in sight (the work tab's owners' rooms); they re-read when their entry count changes.
+  const watched = new Set();
   let listError = "";
   const changed = () => { for (const listener of listeners) listener(); };
   function request(room) {
@@ -18,12 +20,14 @@ globalThis.AgentFactoryTeamRooms = function (host) {
       summaries.clear();
       for (const room of message.rooms || []) summaries.set(room.room, room);
       // An open room follows new entries as they are recorded.
-      for (const room of open) if (summaries.get(room)?.entries !== previous.get(room)?.entries) request(room);
+      for (const room of new Set([...open, ...watched])) if (summaries.get(room)?.entries !== previous.get(room)?.entries) request(room);
       changed(); return true;
     }
     if (message.type === "team.room.result") {
       contents.set(message.room, { loading: false, error: message.error, members: message.members || [], entries: message.entries || [] });
-      paint(message.room); return true;
+      paint(message.room);
+      if (watched.has(message.room)) changed();
+      return true;
     }
     return false;
   }
@@ -96,5 +100,8 @@ globalThis.AgentFactoryTeamRooms = function (host) {
       panel.style.order = String(Number(row.style.order) + 1);
     }
   }
-  return { receive, button, place, signature: item => label(item.agentId) + (open.has(item.agentId) ? "+" : ""), subscribe(listener) { listeners.add(listener); } };
+  /** Keeps a room's entries current for another view; the first call reads them. */
+  function watch(room) { if (!watched.has(room)) { watched.add(room); if (summaries.has(room)) request(room); } }
+  return { receive, button, place, watch, summary: room => summaries.get(room), entries: room => contents.get(room)?.entries || [],
+    signature: item => label(item.agentId) + (open.has(item.agentId) ? "+" : ""), subscribe(listener) { listeners.add(listener); } };
 };

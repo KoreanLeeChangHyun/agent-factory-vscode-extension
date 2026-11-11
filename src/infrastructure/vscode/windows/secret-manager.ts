@@ -28,7 +28,9 @@ export class SecretManagerWindow {
       retainContextWhenHidden: false,
       localResourceRoots: [vscode.Uri.joinPath(extensionUri, "static")]
     });
-    panel.iconPath = new vscode.ThemeIcon("key");
+    // The lock of the shared icon set, as on the settings tile (static/js/icon-set.js, scripts/generate-icons.mjs).
+    const images = vscode.Uri.joinPath(extensionUri, "static", "images");
+    panel.iconPath = { light: vscode.Uri.joinPath(images, "control-secrets-light.svg"), dark: vscode.Uri.joinPath(images, "control-secrets-dark.svg") };
     this.panel = panel;
     const post = (message: HostMessage) => { void panel.webview.postMessage(message).then(undefined, () => undefined); };
     const list = () => post({ type: "secret.entries", entries: broker.entries() });

@@ -437,6 +437,22 @@ export class ProviderHub implements vscode.Disposable {
     const models = await readProviderModels(undefined, undefined, undefined, undefined, {
       codex: isProviderDetected("codex"), claude: isProviderDetected("claude"), antigravity: isProviderDetected("antigravity")
     });
-    if (models !== undefined) await this.host.post(managed.panel, { type: "models.list", models, fallbacks: providerFallbackModels(models, this.host.exhaustedProviders?.()) });
+    if (models !== undefined) await this.host.post(managed.panel, { type: "models.list", models, fallbacks: providerFallbackModels(models, this.host.exhaustedProviders?.()),
+      fastProviders: await this.fastProviders(managed) });
+  }
+
+  /**
+   * Providers whose account can run Fast now. Codex's Fast is a service tier its runtime checks per model; Claude's fast
+   * mode is billed to usage credits only, so its switch is enabled only for an account that turned them on (Human
+   * decision 2026-11-10). The runtime reads the account state Claude Code last observed; any failure counts as off.
+   */
+  private async fastProviders(managed: ManagedPanel): Promise<readonly string[]> {
+    const providers: string[] = isProviderDetected("codex") ? ["codex"] : [];
+    if (isProviderDetected("claude")) {
+      const connection = await this.host.connectPanelRuntime(managed).catch(() => undefined);
+      const claude = connection?.available ? await connection.client.capabilities(undefined, "claude-opus-5-5").catch(() => undefined) : undefined;
+      if (claude?.submit.fast === true) providers.push("claude");
+    }
+    return providers;
   }
 }

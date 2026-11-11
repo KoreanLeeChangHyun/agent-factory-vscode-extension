@@ -19,6 +19,22 @@ export function modelProvider(model: string | undefined): "codex" | "claude" | "
 }
 
 export interface ManagedPanel {
+  /** The session tab list last posted to this chat, so an unchanged list is not posted again. */
+  sessionsSignature?: string;
+  /** The owner numbers last recorded in this chat's owners' room, so an unchanged table is not written again. */
+  ownerNumbersSignature?: string;
+  /** Starts idle owners other owners name in the owners' room, within limits (owner-mentions.ts). */
+  ownerWaker?: import("../../../modules/chat/owner-mentions").OwnerMentionWaker;
+  /** Checks owners' reservations while the chat is open; the last list posted to it. */
+  reservationTimer?: ReturnType<typeof setTimeout>;
+  reservationWatch?: boolean;
+  reservationsSignature?: string;
+  /** Owners whose run ended since the last owners' room scan. */
+  ownersFinished?: Set<string>;
+  /** A pending owners' room scan, so finished runs close together read the room once. */
+  ownerScan?: ReturnType<typeof setTimeout>;
+  /** Owner sessions whose provider move is running; their model choice waits until it ends. */
+  migratingSessions?: Set<string>;
   /** The provider switch last told to the Human in this chat (role → model), so each change is told once. */
   providerSwitchSignature?: string;
   composerReady?: boolean;

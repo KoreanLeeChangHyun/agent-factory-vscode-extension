@@ -94,7 +94,7 @@ test("the performer status bar is kept apart from the conductor's and never offe
   const catalog = nodes.get('status-catalog');
   assert.deepEqual(shownIds(catalog, "performer"), ["model", "elapsed"]);
   assert.equal(availableRow(catalog, "performer", "agentsTotal"), undefined, "conductor-only items are never offered to the performer list");
-  assert.match(scopeColumn(catalog, "performer").children[0].textContent, /^Performer status bar · 2$/);
+  assert.match(scopeColumn(catalog, "performer").children[0].textContent, /^Single and helper status bar · 2$/);
   // Back in conductor mode the conductor list returns and edits go to it.
   context.enterAction = () => "orchestrate";
   assert.deepEqual(clean(run('activeStatusItems()')), ["status", "agents", "queue"]);

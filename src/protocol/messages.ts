@@ -4,6 +4,9 @@ import type { StatusItemId } from "../core/config/types";
 import type { AttachmentReference } from "../common/types/attachment";
 import type { InterviewQuestion } from "../common/types/business-mode";
 
+/** Why a send's acceptance could not be confirmed: no host record, not found in the run records, the lookup failed, or it belongs to another session. */
+export type ChatRejectionReason = "no-record" | "not-found" | "lookup-failed" | "other-session";
+
 export type TokenField = "inputTokens" | "cachedInputTokens" | "outputTokens" | "reasoningOutputTokens";
 export type TokenCounters = Record<TokenField, number | null>;
 export interface MeasurementAttempt {
@@ -304,13 +307,16 @@ export interface ToolCatalogEntry {
 export type ClientMessage =
   | import("./work-chat").WorkChatRequest
   | import("./work-chat").SessionLabelRequest
+  | import("./work-chat").SessionReopenRequest
+  /** Closes one owner session of this conductor chat after the Human confirms (Human 2026-11-10, message 79079e3b). */
+  | { readonly type: "session.close"; readonly agentId: string }
   | import("./test-environment").TestEnvironmentRequest
   | import("./control-home").ControlHomeMessage
   | { readonly type: "control.logs.open"; readonly agentId?: string; readonly runId?: string; readonly workflowId?: string; readonly taskId?: string;
       readonly provider?: string; readonly providers?: readonly string[]; readonly model?: string; readonly runFrom?: string; readonly runTo?: string }
   | { readonly type: "worker.chat.open"; readonly agentId: string; readonly runId: string }
   /** `secrets` opens the separate secure key management page, not a control-center screen. */
-  | { readonly type: "control.view.open"; readonly view: "home" | "performers" | "dashboard" | "flow" | "chat" | "logs" | "docs" | "notes" | "tools" | "connections" | "secrets" }
+  | { readonly type: "control.view.open"; readonly view: "home" | "performers" | "dashboard" | "flow" | "logs" | "docs" | "notes" | "tools" | "connections" | "secrets" }
   | { readonly type: "control.tabs.order"; readonly order: readonly string[] }
   /** Project-scoped conductor session folding; display data only. */
   | { readonly type: "control.flow.collapsed"; readonly ids: readonly string[] }
@@ -351,6 +357,17 @@ export type ClientMessage =
   | { readonly type: "team.run.result"; readonly agentId: string; readonly runId: string }
   /** One team room's entries, read for display (answered with `team.room.result`). */
   | { readonly type: "team.room.request"; readonly room: string }
+  /**
+   * A conductor chat's owners' room (Human decision 2026-11-10): read it. The Human speaks there only through standing
+   * announcements to every owner (messages 3900075d, 59bae57b), never as a chat post.
+   */
+  | { readonly type: "owners.room.request" }
+  | { readonly type: "owners.notice.add"; readonly text: string }
+  /** The user's own message in the owners' room, posted when it mentions several owners (Human 2026-11-10, message 18de6733). */
+  | { readonly type: "owners.room.post"; readonly text: string }
+  /** The user cancels an owner's pending reservation. */
+  | { readonly type: "owners.reservation.cancel"; readonly id: string }
+  | { readonly type: "owners.notice.remove"; readonly id: string }
   /** Detected models a provider handoff may target. */
   | { readonly type: "handoff.models.request" }
   /** Display order of the control center's workers, by agent ID; it changes no worker or run. */
@@ -423,6 +440,12 @@ export type ClientMessage =
         readonly goalObjective?: string;
         /** Sent while a request runs: "current" continues it; omitted or "new" is an independent message. */
         readonly conversationTarget?: "current" | "new";
+        /** The exact Main session chosen in this chat's session tab; it receives the message without routing. */
+        readonly sessionTarget?: string;
+        /** The owner numbers ("A01") one message mentioned together; each receives it and they answer in the owners' room. */
+        readonly mentionGroup?: readonly string[];
+        /** Sent from the "+" session tab: this message starts a new Main session of the chat without routing. */
+        readonly newSession?: true;
         /** Proposal numbers (`12-2`) selected in the composer; the host links their original text. */
         readonly proposalReferences?: readonly string[];
       };
@@ -442,7 +465,8 @@ export type ClientMessage =
   | { readonly type: "secret.delete"; readonly name: string }
   | { readonly type: "decision.approve"; readonly runId: string; readonly language?: "ko" | "en" }
   | { readonly type: "goal.control"; readonly action: import("../common/types/agent-runtime").GoalAction }
-  | { readonly type: "workIsolation.set"; readonly value: boolean }
+  /** Without agentId the project's value; with it, that owner session's own value in a conductor chat (Human 2026-11-12). */
+  | { readonly type: "workIsolation.set"; readonly value: boolean; readonly agentId?: string }
   /** The chat's current role, for its tab icon: a Main chat in conductor mode, or a performer. */
   | { readonly type: "chat.role"; readonly role: "conductor" | "performer" }
   | { readonly type: "general.set"; readonly key: keyof import("../common/types/general-settings").GeneralSettings; readonly value: import("../common/types/general-settings").GeneralSettings[keyof import("../common/types/general-settings").GeneralSettings] }
@@ -451,8 +475,14 @@ export type ClientMessage =
   | { readonly type: "queue.resume" }
   /** Send the waiting queued messages as the answer to the pending Human decision. */
   | { readonly type: "queue.answer" }
-  /** Withdraw a queued message before it runs; `restore` returns its text to the composer for editing. */
-  | { readonly type: "queue.remove"; readonly id: string; readonly restore?: boolean }
+  /**
+   * Withdraw a queued message before it runs; `restore` returns its text to the composer for editing.
+   * `dismiss` clears a send whose acceptance cannot be confirmed: its record is closed without resending or
+   * cancelling anything, so a run that did start keeps its result.
+   */
+  | { readonly type: "queue.remove"; readonly id: string; readonly restore?: boolean; readonly dismiss?: boolean }
+  /** The Human chose a model on another provider: move this chat's conversation there now (Human request 2026-11-10). */
+  | { readonly type: "session.migrate"; readonly model: string; readonly reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max" }
   | { readonly type: "conductor.control"; readonly action: "cancel" | "approve" | "resolve-input" | "answer-worker" | "answer-question" | "resolve-area" | "integrate-workspace" | "cleanup-workspace" | "revise"; readonly requestId?: string; readonly delegationId?: string;
       readonly inputId?: string; readonly questionId?: string; readonly area?: { readonly domainId: string }; readonly relation?: "new" | "followup"; readonly expectedVersion?: number; readonly chatId?: string; readonly text?: string }
   | { readonly type: "conductor.resync" }
@@ -484,7 +514,8 @@ export type ClientMessage =
   | { readonly type: "workflow.answer"; readonly workAgentId: string; readonly loopId: string; readonly decisionId: string; readonly questionHash: string; readonly answer: string }
   | { readonly type: "conversations.request" }
   | { readonly type: "conversation.read"; readonly conversationId: string | null; readonly before?: string; readonly requestId: string }
-  | { readonly type: "history.request"; readonly before: string }
+  /** One older page of the chat, or of one of its Main sessions for that session's tab (`before` omitted: its newest page). */
+  | { readonly type: "history.request"; readonly before?: string; readonly session?: string }
   | { readonly type: "agents.request" }
   | { readonly type: "agent.open"; readonly agentId: string; readonly runId?: string }
   | { readonly type: "attachments.pick" }
@@ -573,9 +604,13 @@ export type HostMessage =
   | { readonly type: "usage.accounts"; readonly accounts: Readonly<Record<string, AccountUsage>> }
   | { readonly type: "agent.preset.field.result"; readonly error?: string }
   | { readonly type: "contracts.list"; readonly contracts: readonly import("../infrastructure/filesystem/contracts").ContractEntry[]; readonly error?: string }
-  | { readonly type: "project.tasks"; readonly entries: readonly ProjectTaskEntry[]; readonly error?: string; readonly workerOrder?: readonly string[]; readonly hiddenWorkers?: readonly string[]; readonly modelAliases?: Readonly<Record<string, string>> }
+  | { readonly type: "project.tasks"; readonly entries: readonly ProjectTaskEntry[]; readonly error?: string; readonly helperNumbers?: Readonly<Record<string, Readonly<Record<string, number>>>>; readonly ownerContext?: Readonly<Record<string, { readonly usedTokens: number; readonly contextWindowTokens: number }>>; readonly workerOrder?: readonly string[]; readonly hiddenWorkers?: readonly string[]; readonly modelAliases?: Readonly<Record<string, string>> }
   | { readonly type: "request.view"; readonly view: RequestView }
   | { readonly type: "team.rooms"; readonly rooms: readonly TeamRoomSummary[]; readonly error?: string }
+  | { readonly type: "chat.notices"; readonly notices: readonly { readonly id: string; readonly text: string; readonly createdAt: string }[] }
+  /** Owners' pending reservations of their own later starts. */
+  | { readonly type: "chat.reservations"; readonly reservations: readonly { readonly id: string; readonly owner: string; readonly dueAt: string; readonly note: string; readonly importance?: "high" | "normal" | "low" }[] }
+  | { readonly type: "owners.room.result"; readonly room: string; readonly entries?: readonly TeamRoomEntry[]; readonly error?: string }
   | { readonly type: "team.room.result"; readonly room: string; readonly members?: readonly string[]; readonly entries?: readonly TeamRoomEntry[]; readonly profiles?: Readonly<Record<string, TeamMemberProfile>>; readonly unreadable?: number; readonly status?: readonly TeamStatusRow[]; readonly error?: string }
   | { readonly type: "agent.preset.result"; readonly scope?: import("../core/config/agent-settings").AgentPresetScope; readonly name?: string; readonly settings?: import("../core/config/agent-settings").AgentDefaults; readonly error?: string }
   | { readonly type: "agent.defaults"; readonly settings: import("../core/config/agent-settings").AgentDefaultsSnapshot }
@@ -606,7 +641,7 @@ export type HostMessage =
   | import("../modules/chat/desktop-bot").DesktopBotHostMessage
   | { readonly type: "bot.model.saved"; readonly model: string; readonly failed?: boolean }
   | { readonly type: "bot.prompt.saved"; readonly requestId: string; readonly prompt?: string; readonly failed?: boolean }
-  | { readonly type: "chat.rejected"; readonly id: string; readonly retryable?: boolean }
+  | { readonly type: "chat.rejected"; readonly id: string; readonly retryable?: boolean; readonly reason?: ChatRejectionReason }
   | { readonly type: "chat.restored"; readonly requests: readonly Extract<ClientMessage, { type: "chat.send" }>[] }
   | { readonly type: "chat.removed"; readonly id: string; readonly removed: boolean; readonly restore?: boolean }
   | { readonly type: "conductor.state"; readonly enabled: boolean; readonly targeting?: boolean; readonly role?: string; readonly error?: string }
@@ -620,14 +655,16 @@ export type HostMessage =
   | { readonly type: "syntax.theme"; readonly selection: import("../infrastructure/agent-factory/providers/cli-theme").CliTheme }
   | { readonly type: "branch.updated"; readonly branch?: string }
   | { readonly type: "goal.updated"; readonly goal: import("../common/types/agent-runtime").NativeGoal | null; readonly error?: string }
-  | { readonly type: "workIsolation.updated"; readonly value: boolean }
+  | { readonly type: "workIsolation.updated"; readonly value: boolean; readonly agentId?: string }
   | { readonly type: "general.updated"; readonly settings: import("../common/types/general-settings").GeneralSettings; readonly error?: string }
   | { readonly type: "notification.sound" }
   | ({ readonly type: "docsAudit.updated" } & import("../common/types/docs-audit").DocsAuditSchedule)
   | { readonly type: "docsAudit.due" }
   | { readonly type: "capabilities.updated"; readonly capabilities: { readonly submit: import("../common/types/agent-runtime").ExecutionCapabilities; readonly send: import("../common/types/agent-runtime").ExecutionCapabilities } }
   | { readonly type: "models.list"; readonly models: readonly string[];
-      readonly fallbacks?: Readonly<Record<string, Readonly<Record<string, import("../common/types/agent-models").AgentModelSetting>>>> }
+      readonly fallbacks?: Readonly<Record<string, Readonly<Record<string, import("../common/types/agent-models").AgentModelSetting>>>>;
+      /** Providers whose account can run Fast now; Claude's fast mode needs usage credits (Human decision 2026-11-10). */
+      readonly fastProviders?: readonly string[] }
   | {
       readonly type: "providers.status";
       readonly providers: readonly import("../infrastructure/agent-factory/providers/provider-detection").ProviderStatus[];
@@ -676,6 +713,8 @@ export type HostMessage =
       readonly capabilities?: { readonly submit: import("../common/types/agent-runtime").ExecutionCapabilities; readonly send: import("../common/types/agent-runtime").ExecutionCapabilities };
       /** Per-project Work isolation toggle; off unless the Human turned it on. */
       readonly workIsolation?: boolean;
+      /** A conductor chat's owner sessions that have their own Work isolation value; the others use workIsolation. */
+      readonly sessionWorkIsolation?: Readonly<Record<string, boolean>>;
       readonly generalSettings?: import("../common/types/general-settings").GeneralSettings;
       /** Per-project periodic documents check interval; off unless the Human turned it on. */
       readonly docsAuditInterval?: import("../common/types/docs-audit").DocsAuditInterval;
@@ -746,7 +785,7 @@ export type HostMessage =
   | { readonly type: "conversation.cleared"; readonly conversationId: string }
   | { readonly type: "conversations.list"; readonly conversations: readonly import("../common/types/agent-runtime").SavedConversation[]; readonly error?: string }
   | { readonly type: "conversation.read.result"; readonly requestId: string; readonly history?: import("../infrastructure/agent-factory/runtime/agent-client").ConversationHistory; readonly error?: string }
-  | { readonly type: "conversation.history"; readonly agentId: string; readonly history: import("../infrastructure/agent-factory/runtime/agent-client").ConversationHistory }
+  | { readonly type: "conversation.history"; readonly agentId: string; readonly history: import("../infrastructure/agent-factory/runtime/agent-client").ConversationHistory; readonly session?: string }
   | { readonly type: "sessions.open" }
   | {
       readonly type: "sessions.list";
@@ -760,6 +799,8 @@ export type HostMessage =
       readonly type: "agents.list";
       readonly workflows?: readonly Record<string, unknown>[];
       readonly workflowsComplete?: boolean;
+      /** Each owner session's helpers numbered by first dispatch (owner → helper → number), from the same loops. */
+      readonly helperNumbers?: Readonly<Record<string, Readonly<Record<string, number>>>>;
       readonly agents: readonly {
         readonly agentId: string;
         readonly role: "work" | "verification";
@@ -780,6 +821,8 @@ export type HostMessage =
   | { readonly type: "chat.human-decision"; readonly submission?: MessageSubmission; readonly text: string }
   | { readonly type: "chat.output"; readonly output: import("../modules/chat/output-presenter").ChatOutput }
   | { readonly type: "chat.route"; readonly route: import("../modules/chat/output-presenter").MessageRoute }
+  /** This conductor chat's Main sessions with their fixed numbers and roles, for its session tabs. */
+  | { readonly type: "chat.sessions"; readonly sessions: readonly { readonly agentId: string; readonly number?: string; readonly role?: string; readonly model?: string; readonly migrating?: boolean }[] }
   | { readonly type: "control.flow.snapshot"; readonly chats: readonly import("../modules/chat/message-flow").ConversationFlow[] }
   | { readonly type: "control.flow.selection"; readonly chatId: string; readonly messageId?: string }
   /** Tracked requests (one host computation shared by the conductor screen and the chat) and a request to reveal one. */

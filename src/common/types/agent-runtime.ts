@@ -94,6 +94,15 @@ export interface ExecutionOptions {
    * for it, as before); "new" (the default) is an independent message another session of the chat may answer meanwhile.
    */
   readonly conversationTarget?: "current" | "new";
+  /** The exact Main session of this chat chosen in its session tab; the message goes there without routing (Human 2026-11-08, "지휘자 세션 탭"). */
+  readonly sessionTarget?: string;
+  /**
+   * The owner numbers ("A01", "A02") one message mentioned together (Human 2026-11-10, message 18de6733): the same
+   * message goes to each of them and they share their answers in the owners' room.
+   */
+  readonly mentionGroup?: readonly string[];
+  /** Sent from the chat's "+" session tab: start a new Main session of this chat without routing (Human 2026-11-09). */
+  readonly newSession?: true;
   /** Proposal numbers (`12-2`) the Human attached to this message, recorded with its submission. */
   readonly proposalReferences?: readonly string[];
   /** Host-built proposal reference block appended after the message text; never accepted from the view. */

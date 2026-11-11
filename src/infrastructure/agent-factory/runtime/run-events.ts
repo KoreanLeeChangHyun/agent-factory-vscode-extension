@@ -221,36 +221,48 @@ export async function readLatestTokenCount(
   try {
     const info = await handle.stat();
     if (!info.isFile()) return undefined;
-    const length = Math.min(info.size, 2 * 1024 * 1024);
-    const bytes = Buffer.alloc(length);
-    await handle.read(bytes, 0, length, info.size - length);
-    for (const line of bytes.toString("utf8").split("\n").reverse()) {
-      let record: Record<string, unknown> | undefined;
-      try {
-        record = readRecordOrUndefined(JSON.parse(line));
-      } catch {
-        continue;
-      }
-      const payload = readRecordOrUndefined(record?.payload);
-      const infoRecord = readRecordOrUndefined(payload?.info);
-      const lastUsage = readRecordOrUndefined(infoRecord?.last_token_usage);
-      const usedTokens = readTokenCount(lastUsage?.input_tokens);
-      const contextWindowTokens = readTokenCount(infoRecord?.model_context_window);
-      if (payload?.type === "token_count" && usedTokens !== undefined && contextWindowTokens !== undefined) {
-        const weekly = readRateLimitWindow(payload.rate_limits, 7 * 24 * 60);
-        const fiveHour = readRateLimitWindow(payload.rate_limits, 5 * 60);
-        return {
-          usedTokens,
-          contextWindowTokens,
-          ...usageWindow("weekly", weekly?.usedPercent, weekly?.resetsAt),
-          ...usageWindow("fiveHour", fiveHour?.usedPercent, fiveHour?.resetsAt)
-        };
-      }
+    // The latest token_count is normally in the last few KB. Read a growing tail up to the same 2 MiB window
+    // instead of decoding the whole window on every poll; the widest pass is identical to a single full read.
+    const limit = Math.min(info.size, 2 * 1024 * 1024);
+    for (let length = Math.min(limit, 64 * 1024); ; length = Math.min(limit, length * 4)) {
+      const bytes = Buffer.alloc(length);
+      await handle.read(bytes, 0, length, info.size - length);
+      const lines = bytes.toString("utf8").split("\n");
+      // A narrower tail can start inside a line; only the widest pass keeps that fragment, as before.
+      if (length < limit) lines.shift();
+      const usage = latestTokenCount(lines);
+      if (usage || length >= limit) return usage;
     }
-    return undefined;
   } finally {
     await handle.close();
   }
+}
+
+function latestTokenCount(lines: readonly string[]): ContextUsage | undefined {
+  for (const line of [...lines].reverse()) {
+    let record: Record<string, unknown> | undefined;
+    try {
+      record = readRecordOrUndefined(JSON.parse(line));
+    } catch {
+      continue;
+    }
+    const payload = readRecordOrUndefined(record?.payload);
+    const infoRecord = readRecordOrUndefined(payload?.info);
+    const lastUsage = readRecordOrUndefined(infoRecord?.last_token_usage);
+    const usedTokens = readTokenCount(lastUsage?.input_tokens);
+    const contextWindowTokens = readTokenCount(infoRecord?.model_context_window);
+    if (payload?.type === "token_count" && usedTokens !== undefined && contextWindowTokens !== undefined) {
+      const weekly = readRateLimitWindow(payload.rate_limits, 7 * 24 * 60);
+      const fiveHour = readRateLimitWindow(payload.rate_limits, 5 * 60);
+      return {
+        usedTokens,
+        contextWindowTokens,
+        ...usageWindow("weekly", weekly?.usedPercent, weekly?.resetsAt),
+        ...usageWindow("fiveHour", fiveHour?.usedPercent, fiveHour?.resetsAt)
+      };
+    }
+  }
+  return undefined;
 }
 
 export function readRateLimitWindow(

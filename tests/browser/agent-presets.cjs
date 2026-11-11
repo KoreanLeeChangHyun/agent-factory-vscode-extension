@@ -80,27 +80,19 @@ async function checkAgentPresets(page) {
   await page.locator('#model-button').click();
   assert.equal(await page.locator('#model-menu #agent-default-scope').count(),0,'Chat has no scope selector');
   for(const id of ['create','rename','delete','default']) assert.equal(await page.locator('#model-menu #agent-preset-'+id).count(),0,'Set management is settings-only');
-  assert.deepEqual(await page.locator('#agent-preset-select option').evaluateAll(options=>options.map(o=>o.value)),['','Codex','Quality','Claude']);
+  // The chat menu has no set picker (Human 2026-11-09, message 8a51785c): its rows are edited directly.
+  assert.equal(await page.locator('#model-menu #agent-preset-select').count(),0,'Chat has no set picker');
   const beforeFields=(await messages('agent.preset.field')).length;
   await chooseModel(page.locator('#model-menu [data-agent-role="main"]'),'gpt-6-astra');
   assert.equal((await messages('agent.preset.field')).length,beforeFields,'Chat edits never write to a stored set');
   assert.equal((await messages('composer.settings')).at(-1).model,'gpt-6-astra');
-  await page.locator('#agent-preset-select').selectOption('Quality');
-  assert.deepEqual((await messages('agent.preset')).at(-1),{type:'agent.preset',action:'copy',scope:'global',name:'Quality'});
-  await emit({type:'agent.preset.result',scope:'global',name:'Quality',settings:quality});
-  assert.equal(await surfaces.chat.evaluate(()=>window.saved.model),'gpt-6-astra');
-  assert.equal(await page.locator('#model-menu [data-field="model"]').first().isDisabled(),true,'Named sets lock chat model controls');
-  assert.equal(await page.locator('#model-menu [data-field="reasoningEffort"]').first().isDisabled(),true);
-  assert.equal(await page.locator('#model-menu [data-field="fast"]').first().isDisabled(),true);
   await page.evaluate(()=>sessionStorage.setItem('submission-restoration-fixture',JSON.stringify(window.saved)));
+  // A chat that once applied a named set stays editable without a picker to leave the set.
   await page.reload();await initialize('preset-check','gpt-6-astra',{agentSettingsScope:'global',agentSettingsSet:'Quality',agentModels:{work:quality.work,workLight:quality.workLight,verification:quality.verification}});
   await emit({type:'models.list',models:['gpt-6-astra','gpt-6-sol','claude-opus-5-5']});await emit({type:'agent.defaults',settings});
   await page.locator('#model-button').click();
-  assert.equal(await page.locator('#agent-preset-select').inputValue(),'Quality');
-  assert.equal(await page.locator('#model-menu [data-field="model"]').first().isDisabled(),true,'Restoration retains named-set lock');
-  await page.locator('#agent-preset-select').selectOption('');
-  assert.equal(await page.locator('#model-menu [data-field="model"]').first().isDisabled(),false,'Chat mode unlocks independent editing');
-  assert.equal(await surfaces.chat.evaluate(()=>window.saved.model),'gpt-6-astra','Detaching preserves copied values');
+  assert.equal(await page.locator('#model-menu [data-field="model"]').first().isDisabled(),false,'A chat restored with a named set is not locked');
+  await chooseModel(page.locator('#model-menu [data-agent-role="work"]'),'gpt-6-astra');
   await emit({type:'agent.defaults' ,settings:{...settings,project:globalSet}});
   assert.equal(await surfaces.chat.evaluate(()=>window.saved.model),'gpt-6-astra','Later project edits do not change an existing chat');
   await emit({type:'agent.defaults',settings});

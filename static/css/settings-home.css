@@ -35,7 +35,7 @@ body.settings-home { --maestro-separator: var(--af-border); height: 100dvh; over
 .settings-home #status-settings .settings-tabs { grid-column: 1 / -1; grid-row: 1; display: flex; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 2px; margin: 0; padding: 2px 4px; border: 0; border-bottom: 1px solid var(--af-border); height: auto; overflow: hidden; }
 .settings-home #status-settings .settings-tabs > button { display: flex; align-items: center; justify-content: center; gap: 5px; flex: 0 0 auto; min-width: 28px; height: 28px; padding: 4px 7px; text-align: center; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-size: 12px; }
 .settings-home #status-settings .settings-tabs > button[aria-selected="true"] { border-bottom-color: var(--af-focus-color); background: var(--af-inactive-selection); color: var(--af-foreground); }
-.settings-home .settings-tabs svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.settings-home .settings-tabs svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: var(--af-icon-stroke-width); stroke-linecap: round; stroke-linejoin: round; }
 .settings-home .settings-tab-caption { white-space: nowrap; }
 .settings-home #status-settings .settings-panel { grid-column: 1 / -1; grid-row: 2; min-width: 0; min-height: 0; width: 100%; height: 100%; max-height: none; overflow: hidden auto; padding: 6px 8px; box-sizing: border-box; overscroll-behavior: contain; }
 .settings-home #status-settings .settings-panel[hidden] { display: none !important; }
@@ -60,7 +60,8 @@ body.settings-home { --maestro-separator: var(--af-border); height: 100dvh; over
 .settings-home #global-agent-settings #agent-preset-create { flex: 0 0 auto; }
 .settings-home #global-agent-settings #agent-preset-create > summary { width: auto; padding-inline: 6px; gap: 4px; border: 1px solid var(--af-border); color: var(--af-foreground); font-size: 11px; white-space: nowrap; }
 .settings-home #global-agent-settings .agent-settings-columns,
-.settings-home #global-agent-settings .agent-model-row { grid-template-columns: 80px minmax(0, 1fr) minmax(0, 1fr) minmax(130px, .85fr) 36px; gap: 6px; padding-inline: 4px; }
+/* The name column fits "전문가 · 심화" with its icon now that no group heading names the experts (2026-11-09). */
+.settings-home #global-agent-settings .agent-model-row { grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr) minmax(130px, .85fr) 36px; gap: 6px; padding-inline: 4px; }
 .settings-home .agent-fallback-model { min-width: 0; display: flex; flex-direction: column; justify-content: center; font-size: 12px; }
 .settings-home .agent-fallback-value { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-home .agent-fallback-caption { display: none; }
@@ -87,7 +88,7 @@ body.settings-home { --maestro-separator: var(--af-border); height: 100dvh; over
 #status-settings.is-local #settings-panel-bot > :not(.bot-settings-toggles),
 #status-settings.is-local .bot-settings-toggles > label:has(> #bots-disabled) { display: none !important; }
 @media (max-width: 1040px) {
-  .settings-home .control-home-shortcuts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .settings-home .control-home-shortcuts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
   .settings-home .control-home-shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); }

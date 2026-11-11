@@ -38,10 +38,12 @@ const validatedButNotHandled = [
   {type:"work.chat.open", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The unified work window binds an inline view to its exact session owner."},
   {type:"work.chat.message", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The unified work window forwards the registered session's messages to the same chat controller."},
   {type:"work.session.label", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Session labels are stored by the unified work window's flow store, not by a chat."},
+  {type:"work.session.reopen", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Closed owner sessions are reopened from the work tab, whose window keeps them in its flow store."},
   {type:"docs.sync.request", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Document context synchronization is served by the project control center window."},
   {type:"experience.request", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Run evidence and lesson searches are served by the project control center window."},
-  {type:"secret.list", source:secretManagerPath, reason:"Only the separate secure key management page lists registered keys."},
   {type:"secret.delete", source:secretManagerPath, reason:"Only the separate secure key management page deletes a key; chats never do."},
+  {type:"secret.prepare", source:secretManagerPath, reason:"Values are added in the secure key management page; the chat's lock button opens it."},
+  {type:"secret.store", source:secretManagerPath, reason:"Values are stored from the secure key management page; chats attach key names only."},
 ];
 /** Accepted by parseClientMessage but absent from ClientMessage, or declared there and never accepted. */
 const clientDeclarationDisagreements = [];
@@ -51,7 +53,8 @@ const handledButNotDeclared = [
 ];
 /** Declared in HostMessage and deliberately ignored by the chat webview. */
 const intentionallyUnhandled = [
-  {type:"secret.entries", source:secretManagerSource, reason:"Registered key names and times are shown by the secure key management page."},
+  {type:"secret.challenge", source:secretManagerSource, reason:"Only the secure key management page seals values."},
+  {type:"secret.stored", source:secretManagerSource, reason:"Store results are shown by the secure key management page."},
   {type:"secret.deleted", source:secretManagerSource, reason:"Deletion failures are shown by the secure key management page."},
   {type:"work.pending.result", source:"static/js/control-flow.js", reason:"The work screen settles its pending recovery buttons; the source chat receives normal queue events."},
   {type:"work.session.label.result", source:"static/js/control-flow.js", reason:"Only the work screen edits session labels and settles their save result."},
@@ -262,8 +265,8 @@ test("every chat request type is sent, validated, handled and declared under the
   const sendingScripts = scripts.filter(path => /\bpostMessage\b/.test(parse(path).text));
   // A new script that posts messages must be assigned to a channel before its types can be checked.
   // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
-  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-chat.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js"].flatMap(sentTypes));
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
+  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");
 

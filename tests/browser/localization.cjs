@@ -63,13 +63,7 @@ async function checkLocalization(page) {
   await emit({ type: 'decision.pending', runId: 'source-run', canApprove: false });
   assert.equal(await page.locator('.decision-actions').count(), 0);
   await emit({ type: 'decision.pending', runId: 'source-run', canApprove: true });
-  const approve = page.locator('.decision-actions').getByRole('button', { name: '제안대로 진행', exact: true });
-  assert.equal(await approve.count(), 1);
-  assert.equal(await page.locator('.decision-actions button').count(), 1);
-  assert.equal(await approve.isEnabled(), true);
-  assert.equal(await approve.textContent(), '제안대로 진행');
-  await approve.click();
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'decision.approve').at(-1)), { type: 'decision.approve', runId: 'source-run', language: 'ko' }, 'The Korean UI requests a Korean approval message');
+  assert.equal(await page.locator('.decision-actions').count(), 0, 'Approval is a typed reply, not a button');
   assert.match(await page.locator('#auto-scroll-button').getAttribute('title'), /자동 스크롤/);
   await emit({ type: 'attachments.add', attachments: [{ id: 'opaque', kind: 'file', name: 'Default.txt', uri: 'file:///tmp/Default.txt' }] });
   assert.equal(await page.locator('#attachment-list button').last().getAttribute('aria-label'), 'Default.txt · 첨부 제거');

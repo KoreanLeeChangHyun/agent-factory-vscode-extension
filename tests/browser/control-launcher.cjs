@@ -9,8 +9,8 @@ async function checkControlLauncher(page) {
   fs.mkdirSync(artifact, { recursive: true });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const views = ['flow', 'chat', 'dashboard', 'logs', 'docs', 'notes', 'tools', 'connections', 'secrets'];
-  const feature = { flow: '#control-flow', dashboard: '#control-dashboard', logs: '#control-logs', docs: '#control-docs', notes: '#notes-panel', chat: '#control-chat', tools: '#control-tools-panel', connections: '#control-connections-panel' };
+  const views = ['flow', 'dashboard', 'logs', 'docs', 'notes', 'tools', 'connections', 'secrets'];
+  const feature = { flow: '#control-flow', dashboard: '#control-dashboard', logs: '#control-logs', docs: '#control-docs', notes: '#notes-panel', tools: '#control-tools-panel', connections: '#control-connections-panel' };
   for (const [width, height] of [[879, 1049], [841, 700], [840, 700], [1280, 860], [721, 402], [465, 556], [320, 402]]) {
     await page.setViewportSize({ width, height });
     await page.goto(new URL('/center?lang=ko&view=home', page.url()).href);
@@ -28,9 +28,10 @@ async function checkControlLauncher(page) {
     });
     assert.equal(await page.locator('#control-home-project').textContent(), '제어화면 프로젝트');
     assert.deepEqual(await page.locator('.control-home-group h2').allTextContents(), ['도구 및 자료']);
-    assert.deepEqual(await page.locator('.control-home-session h2 span').allTextContents(), ['작업']);
-    assert.deepEqual(await page.locator('.control-home-secondary-link span').allTextContents(), ['채팅', '대시보드', '로그', '문서', '노트', '도구', '연결', '보안 키 관리']);
-    assert.equal(await page.locator('.control-home-secondary-link .control-home-icon[aria-hidden="true"]').count(), 8);
+    assert.deepEqual(await page.locator('.control-home-session h2 span').allTextContents(), ['담당자']);
+    // The 채팅 item is gone from the home (Human 2026-11-10, message 14644f45: "채팅 항목은 필요 없으니 제거").
+    assert.deepEqual(await page.locator('.control-home-secondary-link span').allTextContents(), ['대시보드', '로그', '문서', '노트', '도구', '연결', '보안 키 관리']);
+    assert.equal(await page.locator('.control-home-secondary-link .control-home-icon[aria-hidden="true"]').count(), 7);
     assert.equal(await page.locator('.control-home-icon').evaluateAll(icons => icons.every(icon => icon.getAttribute('aria-hidden') === 'true')), true);
     for (const id of ['control-home-summary', 'control-home-status', 'control-home-refresh']) assert.equal(await page.locator('#' + id).count(), 0, 'the home has no session summary line');
     assert.equal(await page.locator('[data-home-count], .control-home-role-values').count(), 0, 'the home has no session counts');
@@ -39,7 +40,7 @@ async function checkControlLauncher(page) {
     const secondary = await page.locator('.control-home-secondary-link').first().boundingBox();
     assert.ok(Math.abs(primary.height - secondary.height) <= 2, 'work and auxiliary panels share compact launcher sizing');
     assert.equal(primary.y, secondary.y, 'all panel launchers share one row');
-    assert.deepEqual(await page.locator('.control-home-description').allTextContents(), ['요청·수행자·결과를 한 화면에서 확인합니다.']);
+    assert.deepEqual(await page.locator('.control-home-description').allTextContents(), ['요청·보조자·결과를 한 화면에서 확인합니다.']);
     const centered = await page.locator('.control-home-content').boundingBox();
     assert.ok(centered.width >= width - 20 && centered.width <= width, 'settings use the editor width with small outer margins');
     assert.ok(Math.abs(centered.x + centered.width / 2 - width / 2) <= 1, 'project content is horizontally centered');
@@ -51,8 +52,8 @@ async function checkControlLauncher(page) {
       const r = (button.closest(".control-home-session") || button).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
     }));
     assert.ok(bounds.every(r => r.left >= 0 && r.right <= width), 'every launcher button fits the editor width');
-    const columns = width > 1040 ? 9 : width > 600 ? 5 : width > 440 ? 3 : 2;
-    assert.equal(bounds.length, 9, 'all nine menus share the responsive grid');
+    const columns = width > 1040 ? 9 : width > 600 ? 4 : width > 440 ? 3 : 2;
+    assert.equal(bounds.length, 8, 'all eight menus share the responsive grid');
     for (const [index, box] of bounds.entries()) {
       assert.ok(Math.abs((box.right - box.left) - (bounds[0].right - bounds[0].left)) <= 2, 'menu widths match at ' + width + ': ' + JSON.stringify(bounds));
       assert.ok(Math.abs(box.top - bounds[Math.floor(index / columns) * columns].top) <= 1, 'each row is aligned');
@@ -65,7 +66,7 @@ async function checkControlLauncher(page) {
     const beforeClick = await page.evaluate(() => window.sentMessages.length);
     await page.mouse.click(primary.x + primary.width / 2, primary.y + primary.height / 2);
     assert.deepEqual(await page.evaluate(before => window.sentMessages.slice(before).filter(message => message.type === 'control.view.open'), beforeClick), [{ type: 'control.view.open', view: 'flow' }], 'the work tile opens from its full clickable area');
-    for (const view of views) {
+    for (const view of views.filter(view => view !== 'chat')) {
       const button = page.locator('.control-home-link[data-control-open="' + view + '"]');
       const before = await page.evaluate(() => window.sentMessages.length);
       await button.focus(); await page.keyboard.press('Enter');
@@ -149,7 +150,7 @@ async function checkControlLauncher(page) {
       assert.equal(await page.locator('.control-tools-row').count(), tools.length);
       assert.equal(await page.locator('.control-tools-count').textContent(), '도구 ' + tools.length + '개');
       if (!process.env.AF_TOOL_CATALOG) {
-        assert.deepEqual(await page.locator('.control-tools-group > h2').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['팀 메시지', '지휘자 작업 흐름']);
+        assert.deepEqual(await page.locator('.control-tools-group > h2').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['팀 메시지', '담당자 작업 흐름']);
         assert.equal(await page.locator('.control-tools-roles').first().textContent(), '모든 역할');
         await page.locator('.control-tools-row summary').first().click();
         assert.equal(await page.locator('.control-tools-arguments li').count(), 2);

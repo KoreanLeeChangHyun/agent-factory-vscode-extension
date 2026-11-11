@@ -10,21 +10,47 @@ test('session labels persist per exact conductor without changing requests, outp
   const store = new MessageFlowStore([chat]);
   assert.equal(store.setSessionLabel('chat', 'main-a', '  화면  '), true);
   assert.equal(store.setSessionLabel('chat', 'main-a-c1', '런타임'), true);
-  assert.equal(store.sessionLabel('chat', 'main-a'), '화면');
-  assert.equal(store.sessionLabel('chat', 'main-a-c1'), '런타임');
+  assert.equal(store.sessionLabel('chat', 'main-a'), 'A01 · 화면');
+  assert.equal(store.sessionLabel('chat', 'main-a-c1'), 'A02 · 런타임');
   assert.equal(store.setSessionLabel('chat', 'other-main', '잘못된 대상'), false);
   assert.equal(store.setSessionLabel('other-chat', 'main-a', '잘못된 채팅'), false);
   assert.equal(store.setSessionLabel('chat', 'main-a', '여러\n줄'), false);
   const restored = new MessageFlowStore(JSON.parse(JSON.stringify(store.snapshot())));
   restored.rename('chat', 'Renamed');
-  assert.equal(restored.sessionLabel('chat', 'main-a-c1'), '런타임');
+  assert.equal(restored.sessionLabel('chat', 'main-a-c1'), 'A02 · 런타임');
   assert.deepEqual(restored.snapshot()[0].routes.map(({ restored, ...route }) => route), chat.routes);
   assert.deepEqual(restored.snapshot()[0].outputs, []);
   assert.equal(restored.setSessionLabel('chat', 'main-a', ''), true);
-  assert.equal(restored.sessionLabel('chat', 'main-a'), undefined);
-  assert.equal(new MessageFlowStore(restored.snapshot()).sessionLabel('chat', 'main-a-c1'), '런타임');
+  assert.equal(restored.sessionLabel('chat', 'main-a'), 'A01', 'The fixed number stays the session\'s label');
+  assert.equal(new MessageFlowStore(restored.snapshot()).sessionLabel('chat', 'main-a-c1'), 'A02 · 런타임');
   restored.rename('chat', 'Solo', 'soloist');
   assert.equal(restored.setSessionLabel('chat', 'main-a', '단독자 라벨'), false);
+});
+
+test('conductor sessions are numbered A01, A02, … and soloists S001, … in first-seen order, never reused', () => {
+  const at = minute => new Date(Date.UTC(2026, 10, 8, 0, minute)).toISOString();
+  const route = (messageId, agentId, minute) => ({ messageId, agentId, observedAt: at(minute), producer: 'host', revision: 1, status: 'completed' });
+  const store = new MessageFlowStore([
+    { chatId: 'late', title: '지휘자', sessionRole: 'conductor', routes: [route('l1', 'main-late', 5)], outputs: [] },
+    { chatId: 'early', title: '지휘자', sessionRole: 'conductor', routes: [route('e1', 'main-early', 1), route('e2', 'main-early-c1', 3)], outputs: [] },
+    { chatId: 'solo', title: '단독자', sessionRole: 'soloist', routes: [route('s1', 'main-solo', 2)], outputs: [] },
+    { chatId: 'work', title: '작업자', sessionRole: 'performer', routes: [route('w1', 'worker', 0)], outputs: [] },
+    { chatId: 'unknown', title: '새 채팅', routes: [route('u1', 'main-unknown', 0)], outputs: [] }
+  ]);
+  assert.deepEqual(['main-early', 'main-early-c1', 'main-late'].map(agentId => store.sessionNumber(agentId === 'main-late' ? 'late' : 'early', agentId)), ['A01', 'A02', 'A03']);
+  assert.equal(store.sessionNumber('solo', 'main-solo'), 'S001');
+  assert.equal(store.sessionNumber('work', 'worker'), undefined, 'Performer chats are not addressable sessions');
+  assert.equal(store.sessionNumber('unknown', 'main-unknown'), undefined, 'A chat without a known role waits for it');
+  store.rename('unknown', '새 채팅', 'soloist');
+  assert.equal(store.sessionNumber('unknown', 'main-unknown'), 'S002');
+  store.record('early', '지휘자', { route: route('e3', 'main-early-c2', 9) });
+  assert.equal(store.sessionNumber('early', 'main-early-c2'), 'A04');
+  // A restored store keeps every number and continues after the highest one, even when a chat is gone.
+  const restored = new MessageFlowStore(store.snapshot().filter(chat => chat.chatId !== 'late'));
+  assert.equal(restored.sessionNumber('early', 'main-early-c1'), 'A02');
+  restored.record('fresh', '지휘자', { route: route('f1', 'main-fresh', 10) });
+  restored.rename('fresh', '지휘자', 'conductor');
+  assert.equal(restored.sessionNumber('fresh', 'main-fresh'), 'A05');
 });
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
 

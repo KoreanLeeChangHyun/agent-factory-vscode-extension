@@ -287,6 +287,85 @@
   72%, 100% { opacity: 0; transform: scale(2.1); }
 }
 
+/* Decorative solo cycle: a signal travels the front orbit, the core takes it in and answers
+   with one focused ripple while the outer focus arcs turn slowly. Illustrative, not live activity. */
+.role-solo-signals {
+  --af-solo-duration: calc(5.2s * var(--af-motion-scale, 1));
+}
+
+.solo-signal-core,
+.solo-signal-ripple,
+.solo-signal-arcs {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.solo-signal-arcs {
+  stroke-width: 2.2;
+  stroke-opacity: .55;
+  stroke-dasharray: 9 41;
+  animation: af-solo-arcs calc(24s * var(--af-motion-scale, 1)) linear infinite;
+}
+
+.solo-signal-orbit {
+  opacity: 0;
+  stroke-width: 5;
+  stroke-dasharray: 7 120;
+  animation: af-solo-orbit var(--af-solo-duration) ease-in-out infinite both;
+}
+
+.solo-signal-trail {
+  opacity: 0;
+  stroke-opacity: .35;
+  stroke-width: 3.5;
+  stroke-dasharray: 26 120;
+  animation: af-solo-trail var(--af-solo-duration) ease-in-out infinite both;
+}
+
+.solo-signal-core {
+  opacity: 0;
+  stroke-width: 2.6;
+  fill: color-mix(in srgb, var(--af-hero-accent) 18%, transparent);
+  animation: af-solo-core var(--af-solo-duration) ease-out infinite both;
+}
+
+.solo-signal-ripple {
+  opacity: 0;
+  stroke-width: 2;
+  animation: af-solo-ripple var(--af-solo-duration) ease-out infinite both;
+}
+
+@keyframes af-solo-arcs {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes af-solo-orbit {
+  0%, 4% { opacity: 0; stroke-dashoffset: 7; }
+  7% { opacity: 1; stroke-dashoffset: 7; }
+  44% { opacity: 1; stroke-dashoffset: -100; }
+  48%, 100% { opacity: 0; stroke-dashoffset: -100; }
+}
+
+@keyframes af-solo-trail {
+  0%, 4% { opacity: 0; stroke-dashoffset: 26; }
+  7% { opacity: 1; stroke-dashoffset: 26; }
+  44% { opacity: 1; stroke-dashoffset: -80; }
+  48%, 100% { opacity: 0; stroke-dashoffset: -80; }
+}
+
+@keyframes af-solo-core {
+  0%, 40% { opacity: 0; transform: scale(.96); }
+  48% { opacity: .9; transform: scale(1.06); }
+  62%, 100% { opacity: 0; transform: scale(1); }
+}
+
+@keyframes af-solo-ripple {
+  0%, 46% { opacity: 0; transform: scale(1); }
+  52% { opacity: .7; transform: scale(1.08); }
+  78%, 100% { opacity: 0; transform: scale(1.7); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .empty-state .role-signals { display: none; }
 }

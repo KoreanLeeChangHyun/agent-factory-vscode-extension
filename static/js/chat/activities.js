@@ -6,56 +6,26 @@ globalThis.AgentFactoryChat.activities = function (host) {
     state, t, uiLocale, vscode, chatTerminal, taskModeNames, chatAgents
   } = host;
 
-  function renderDecisionActions(content, runId) {
-    const approval = state.pendingDecisionApproval;
-    const irreversible = approval ? approval.irreversible : [];
-    if (!state.pendingDecisionCanApprove && !irreversible.length) return;
-    if (approval && approval.request) {
-      const target = document.createElement("p");
-      target.className = "decision-target";
-      const label = document.createElement("span");
-      label.className = "decision-target-label";
-      label.textContent = t("ui.approval.target");
-      const request = document.createElement("q");
-      request.textContent = approval.request;
-      target.append(label, " ", request);
-      content.append(target);
+  // Approval is a typed reply; the one-click "Proceed as proposed" button was removed (Human decision 2026-11-08: it showed
+  // only the question sentence and duplicated typing a reply). Irreversible operations are still listed as a warning.
+  function renderDecisionActions(content) {
+    const irreversible = state.pendingDecisionApproval ? state.pendingDecisionApproval.irreversible : [];
+    if (!irreversible.length) return;
+    const notice = document.createElement("div");
+    notice.className = "decision-irreversible";
+    notice.setAttribute("role", "note");
+    const description = document.createElement("p");
+    description.textContent = t("ui.this.proposal.includes.irreversible.operations.reply.directly.naming.the.operations.to.approve");
+    const list = document.createElement("ul");
+    for (const operation of irreversible) {
+      const item = document.createElement("li");
+      const code = document.createElement("code");
+      code.textContent = operation;
+      item.append(code);
+      list.append(item);
     }
-    if (irreversible.length) {
-      // Irreversible operations need an explicit typed reply; the host also refuses one-click approval.
-      const notice = document.createElement("div");
-      notice.className = "decision-irreversible";
-      notice.setAttribute("role", "note");
-      const description = document.createElement("p");
-      description.textContent = t("ui.this.proposal.includes.irreversible.operations.reply.directly.naming.the.operations.to.approve");
-      const list = document.createElement("ul");
-      for (const operation of irreversible) {
-        const item = document.createElement("li");
-        const code = document.createElement("code");
-        code.textContent = operation;
-        item.append(code);
-        list.append(item);
-      }
-      notice.append(description, list);
-      content.append(notice);
-      return;
-    }
-    const actions = document.createElement("div");
-    actions.className = "decision-actions";
-    actions.setAttribute("role", "group");
-    actions.setAttribute("aria-label", t("ui.respond.to.the.proposal.above"));
-    const approve = document.createElement("button");
-    approve.type = "button";
-    approve.textContent = t("ui.proceed.as.proposed");
-    approve.disabled = state.running || state.decisionSubmitting || !state.runtimeAvailable;
-    approve.addEventListener("click", function () {
-      if (!state.pendingDecisionCanApprove || state.running || state.decisionSubmitting || state.pendingDecisionRunId !== runId) return;
-      state.decisionSubmitting = true;
-      approve.disabled = true;
-      vscode.postMessage({ type: "decision.approve", runId, language: uiLocale() });
-    });
-    actions.append(approve);
-    content.append(actions);
+    notice.append(description, list);
+    content.append(notice);
   }
 
   function renderCommandError(container, outcome) {
@@ -325,8 +295,95 @@ globalThis.AgentFactoryChat.activities = function (host) {
     detail.append(verdict); container.append(detail);
   }
 
+  // A helper (보조자) the owner started is one folded line in the owner's conversation, like the reasoning line: its name
+  // (A04-1 · 탐색), what it works on, its state, what it does now and how long. Opening the line shows its result, or its
+  // progress while it works, with its request and log as links; nothing folds again inside (Human 2026-11-10, proposal
+  // "보조자 호출 표시"). Its progress never streams into the conversation; only this line changes.
+  const HELPER_ICON = "M8 2.5a2.5 2.5 0 1 1 0 5a2.5 2.5 0 1 1 0-5z M3.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4";
+  function helperPhase(status) {
+    if (["failed", "runtime-error"].includes(status)) return "failed";
+    if (["completed", "cancelled", "skipped"].includes(status)) return "completed";
+    return "started";
+  }
+  function renderHelper(container, managed, view, identity) {
+    const info = view.details || {}, current = info.current, task = info.tasks?.[0];
+    const status = view.status, phase = helperPhase(status), attention = status === "needs-human-decision";
+    container.classList.add("act-list", "helper-list");
+    container.setAttribute("role", "list");
+    const element = (tag, text, className) => {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    };
+    const wrap = element("div", undefined, "act-row-wrap helper-row");
+    wrap.setAttribute("role", "listitem");
+    Object.assign(wrap.dataset, { kind: "helper", phase, rowKey: "helper:" + (managed.runId || managed.agentId), helperAgent: managed.agentId, status });
+    const button = element("button", undefined, "act-row");
+    button.type = "button";
+    button.setAttribute("aria-expanded", "false");
+    const running = phase === "started" && !attention;
+    const mark = element("span", attention ? "?" : phase === "failed" ? "!" : "", "act-mark");
+    mark.setAttribute("aria-hidden", "true");
+    if (running) mark.classList.add("is-running");
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(icon.namespaceURI, "path");
+    icon.setAttribute("class", "act-icon"); icon.setAttribute("viewBox", "0 0 16 16"); icon.setAttribute("aria-hidden", "true");
+    path.setAttribute("d", HELPER_ICON); path.setAttribute("fill", "none"); path.setAttribute("stroke", "currentColor"); path.setAttribute("stroke-width", "1.2");
+    icon.append(path);
+    const name = [identity.name, identity.kind].filter(Boolean).join(" · ");
+    const title = view.title || task?.title || "";
+    const target = element("span", undefined, "act-target");
+    target.append(element("span", managedExcerpt(title, 80), "act-target-tail"));
+    const label = status === "active" ? t("ui.in.progress") : status === "runtime-error" ? t("ui.runtime.error") : chatAgents.childAgentStatusLabel(status);
+    const meta = element("span", undefined, "act-meta");
+    meta.append(label);
+    const activity = running && (current?.activity || current?.progressKey) ? managedExcerpt(current.activity || t(current.progressKey), 60) : "";
+    if (activity) meta.append(" · " + t("helper.now", activity));
+    const start = Date.parse(current?.startedAt), finish = Date.parse(current?.finishedAt);
+    if (Number.isFinite(start) && (running || Number.isFinite(finish) && finish >= start)) {
+      const time = element("span", "", "task-flow-progress helper-elapsed");
+      time.dataset.durationStart = String(start);
+      if (!running) time.dataset.durationEnd = String(finish);
+      host.chatTaskFlow.updateTaskDuration(time);
+      meta.append(" · ", time);
+      if (running) host.chatTaskFlow.startTaskDurationTimer();
+    }
+    button.append(mark, icon, element("span", name, "act-verb"), target, meta);
+    button.setAttribute("aria-label", [name, title, label, activity].filter(Boolean).join(", "));
+    button.title = [name + (title ? " · " + title : ""), [label, activity].filter(Boolean).join(" · "), [current?.provider, current?.model].filter(Boolean).join(" · "), managed.agentId].filter(Boolean).join("\n");
+    wrap.append(button);
+    // A question or failure stays readable while the line is folded: it must not hide behind the fold.
+    const reason = info.reason || current?.card?.error;
+    const notice = attention ? info.question : phase === "failed" ? (!reason ? t("card.failureUnknown") : reason === "managed child did not complete" ? t("card.childIncomplete") : reason) : "";
+    if (notice) wrap.append(element("span", managedExcerpt(notice, 160), "act-error" + (attention ? " helper-question" : "")));
+    const detail = element("div", undefined, "act-detail helper-detail");
+    detail.hidden = true;
+    const result = current?.card?.result;
+    const body = element("div", undefined, "helper-result");
+    if (result?.summary) host.chatMarkdown.renderAssistantMarkdown(body, result.summary);
+    else if (attention && info.question) host.chatMarkdown.renderAssistantMarkdown(body, info.question);
+    else if (running) body.textContent = current?.activity || (current?.progressKey ? t(current.progressKey) : t("helper.working"));
+    else if (result) body.textContent = t("card.result." + result.availability);
+    else body.textContent = notice || label;
+    detail.append(body);
+    const links = element("div", undefined, "helper-links");
+    const link = (text, send) => { const item = element("button", text, "helper-link"); item.type = "button"; item.addEventListener("click", send); links.append(item); };
+    const work = task?.work;
+    if (info.workflowId && task?.id && work?.agentId && work.runId) {
+      link(t("helper.request"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "request", agentId: work.agentId, runId: work.runId }));
+    }
+    if (current?.agentId && current?.runId) link(t("logs.open"), () => vscode.postMessage({ type: "control.logs.open", agentId: current.agentId, runId: current.runId }));
+    if (links.childElementCount) detail.append(links);
+    wrap.append(detail);
+    button.addEventListener("click", () => {
+      const open = button.getAttribute("aria-expanded") !== "true";
+      detail.hidden = !open; button.setAttribute("aria-expanded", String(open));
+    });
+    container.append(wrap);
+  }
+
   return {
-    renderDecisionActions, renderManagedAgent,
+    renderDecisionActions, renderManagedAgent, renderHelper,
     renderCommandError
   };
 };

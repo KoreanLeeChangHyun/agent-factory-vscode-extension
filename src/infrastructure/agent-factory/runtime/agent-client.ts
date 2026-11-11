@@ -142,6 +142,8 @@ export interface AgentRuntimeClient {
   send(agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<RunAcceptance>;
   status(agentId: string, runId: string): Promise<RunStatus>;
   runExecution?(agentId: string, runId: string): Promise<{ readonly model?: string; readonly reasoningEffort?: string }>;
+  /** A run's last recorded context usage (state.json contextUsage); undefined when the run recorded none. */
+  runContext?(agentId: string, runId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens: number } | undefined>;
   /** Resolve a durable dispatch. Only an explicit not-found response proves absence. */
   dispatchAcceptance?(agentId: string, dispatchId: string): Promise<RunAcceptance | undefined>;
   messageAcceptances?(ids: readonly string[], mainAgentId?: string): Promise<Record<string, RunAcceptance>>;
@@ -179,6 +181,11 @@ export interface AgentRuntimeClient {
   sendWorkerCommand?(agentId: string, text: string, commandId: string, expected?: WorkerCommandTarget): Promise<WorkerCommandResult>;
   stopWorkerTask?(agentId: string, loopId: string, workflowId: string, taskId: string): Promise<Record<string, unknown>>;
   handoffWorker?(agentId: string, loopId: string, toModel: string, reason: string, reference: string, trigger?: "human" | "quota"): Promise<Record<string, unknown>>;
+  /**
+   * Move an idle Main conversation to a model on another provider (Human request 2026-11-09, message 9cc70399). The same
+   * agent continues; its next run starts a new provider session that first reads the recorded conversation.
+   */
+  migrateSession?(agentId: string, toModel: string, reasoningEffort: string | undefined, reference: string): Promise<{ readonly fromProvider: string; readonly toProvider: string; readonly turns: number; readonly transcriptPath: string }>;
   superviseProject?(): Promise<Record<string, unknown>>;
   projectTaskRecords?(workflowId: string, taskId: string): Promise<readonly { readonly name: string; readonly path: string }[]>;
   teamRoster?(): Promise<TeamRoster>;
@@ -193,6 +200,15 @@ export interface AgentRuntimeClient {
   teamRooms?(): Promise<readonly TeamRoomSummary[]>;
   /** One team room's members and entries, read for display (messages.py room). */
   teamRoom?(room: string): Promise<TeamRoomContent>;
+  /** Posts the user's own text to a room. */
+  teamPost?(room: string, text: string): Promise<void>;
+  /** Pending reservations owners of a conductor chat made of their own later starts. */
+  teamReservations?(room: string): Promise<readonly import("../../../modules/chat/owner-mentions").OwnerReservation[]>;
+  /** Records a reservation the chat started (fired), let go (skipped) or the user cancelled. */
+  teamReservationClose?(room: string, id: string, status: "fired" | "skipped" | "cancelled"): Promise<void>;
+  /** Records the owner numbers a conductor chat shows ("A01=<agent id>") in its owners' room. */
+  teamNumbers?(room: string, numbers: readonly string[]): Promise<void>;
+
   toolCatalog?(): Promise<readonly ToolCatalogEntry[]>;
 }
 
@@ -661,6 +677,16 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       ...(typeof execution?.model === "string" && execution.model ? { model: execution.model } : {}),
       ...(typeof execution?.reasoningEffort === "string" && execution.reasoningEffort ? { reasoningEffort: execution.reasoningEffort } : {})
     };
+  }
+
+  /** A run's last recorded context usage, read through the same signature cache as its state. */
+  public async runContext(agentId: string, runId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens: number } | undefined> {
+    const path = await this.managedPath(agentId, "runs", runId, "state.json");
+    const state = await this.cachedRunState(path);
+    if (!state || state.agentId !== agentId || state.runId !== runId) return undefined;
+    const recorded = readRecordOrUndefined(state.contextUsage);
+    const usedTokens = readTokenCount(recorded?.usedTokens), contextWindowTokens = readTokenCount(recorded?.contextWindowTokens);
+    return usedTokens !== undefined && contextWindowTokens !== undefined && contextWindowTokens > 0 ? { usedTokens, contextWindowTokens } : undefined;
   }
 
   /** Migration for queues saved by older Webviews, before durable dispatch keys existed.
@@ -1928,6 +1954,17 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
    * The Human moves the current Work task of one loop to a new session on another provider or model. The loop must
    * belong to this worker and not have ended; the plugin stops the current Work run first and records the handoff.
    */
+  public async migrateSession(agentId: string, toModel: string, reasoningEffort: string | undefined, reference: string): Promise<{ readonly fromProvider: string; readonly toProvider: string; readonly turns: number; readonly transcriptPath: string }> {
+    if (!MANAGED_ID.test(agentId)) throw new Error("Invalid session identity");
+    const document = await this.command(["migrate", "--project-root", this.projectRoot, "--agent", agentId, "--to-model", toModel,
+      ...(reasoningEffort ? ["--reasoning-effort", reasoningEffort] : []), "--authorization-reference", reference]);
+    this.capabilityCache.deleteWhere(key => (JSON.parse(key) as unknown[])[1] === agentId);
+    if (document.kind !== "provider-migration" || typeof document.toProvider !== "string" || typeof document.fromProvider !== "string") {
+      throw new Error("Invalid provider migration response");
+    }
+    return { fromProvider: document.fromProvider, toProvider: document.toProvider, turns: Number(document.turns) || 0, transcriptPath: String(document.transcriptPath ?? "") };
+  }
+
   public async handoffWorker(agentId: string, loopId: string, toModel: string, reason: string, reference: string, trigger: "human" | "quota" = "human"): Promise<Record<string, unknown>> {
     if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(loopId)) throw new Error("Invalid worker identity");
     const loop = (await this.workerLoops(agentId)).find(value => value.id === loopId);
@@ -1979,6 +2016,29 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       return value && typeof value.room === "string" && typeof value.entries === "number"
         ? [{ room: value.room, entries: value.entries, ...kind, ...text("lastAt"), ...text("lastFrom"), ...text("lastKind"), ...text("lastText") }] : [];
     });
+  }
+
+  public async teamReservations(room: string): Promise<readonly import("../../../modules/chat/owner-mentions").OwnerReservation[]> {
+    const value = await this.pluginCommand("messages.py", ["reservations", "--room", room]);
+    return (Array.isArray(value.reservations) ? value.reservations : []).flatMap(item => {
+      const entry = readRecordOrUndefined(item);
+      return entry && typeof entry.id === "string" && typeof entry.owner === "string" && typeof entry.dueAt === "string" && typeof entry.note === "string"
+        ? [{ id: entry.id, owner: entry.owner, dueAt: entry.dueAt, note: entry.note,
+          ...(entry.importance === "high" || entry.importance === "normal" || entry.importance === "low" ? { importance: entry.importance } : {}) }] : [];
+    });
+  }
+
+  public async teamReservationClose(room: string, id: string, status: "fired" | "skipped" | "cancelled"): Promise<void> {
+    await this.pluginCommand("messages.py", status === "cancelled" ? ["unreserve", "--room", room, "--id", id, "--actor", "human"]
+      : ["reservation-done", "--room", room, "--id", id, "--status", status, "--actor", "human"]);
+  }
+
+  public async teamNumbers(room: string, numbers: readonly string[]): Promise<void> {
+    await this.pluginCommand("messages.py", ["numbers", "--room", room, "--actor", "human", "--set", ...numbers]);
+  }
+
+  public async teamPost(room: string, text: string): Promise<void> {
+    await this.pluginCommand("messages.py", ["post", "--room", room, "--message", text, "--actor", "human"]);
   }
 
   public async teamRoom(room: string): Promise<TeamRoomContent> {

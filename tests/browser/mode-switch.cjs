@@ -72,12 +72,13 @@ async function checkModeSwitch(page) {
   // Each side is its own titled section with a one-line role note; no column header row (message 73112043).
   const groups = await page.locator('#model-menu .agent-role-section').evaluateAll(nodes => nodes.map(node =>
     [node.dataset.group, node.querySelector('.agent-role-group > span').textContent, node.querySelectorAll('.agent-model-row').length]));
-  assert.deepEqual(groups, [['conductor', '지휘자', 3], ['performer', '수행자', 7]]);
+  // One list without group headings (Human 2026-11-09, message c84f435c: "구분자를 없애자").
+  assert.deepEqual(groups, []);
   assert.equal(await page.locator('#model-menu .agent-settings-columns').count(), 0);
   const fastLabels = await page.locator('#model-menu .agent-fast-toggle > span').allTextContents();
   assert.ok(fastLabels.length > 0 && fastLabels.every(text => text === '빠른 모드'), 'every Fast switch names itself: ' + fastLabels);
   const order = await page.locator('#model-menu').evaluate(menu => [...menu.querySelectorAll('.agent-role-group, .agent-model-row')].map(node => node.dataset.group ? '#' + node.dataset.group : node.dataset.agentRole));
-  assert.deepEqual(order, ['#conductor', 'main', 'router', 'editor', '#performer', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification', 'resolver']);
+  assert.deepEqual(order, ['router', 'main', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification']);
   assert.equal(await page.locator('#model-menu [data-agent-role="direct"]').count(), 0, 'The Conductor menu excludes the Soloist');
   const rowValues = role => page.locator('#model-menu [data-agent-role="' + role + '"]').evaluate(row => [
     row.querySelector('[data-field="model"]')?.value, row.querySelector('[data-field="reasoningEffort"]')?.getAttribute('aria-valuetext'),

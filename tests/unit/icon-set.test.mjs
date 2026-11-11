@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { tabIconFiles } from "../../scripts/generate-icons.mjs";
+
+const root = new URL("../../", import.meta.url);
+const read = path => readFileSync(new URL(path, root), "utf8");
+const { paths, roles } = createRequire(import.meta.url)(new URL("static/js/icon-set.js", root).pathname);
+
+test("every role icon names an icon of the shared set", function () {
+  for (const [role, icon] of Object.entries(roles)) assert.ok(paths[icon], `${role} → ${icon}`);
+  const settings = read("static/js/chat/agent-settings.js");
+  assert.match(settings, /AgentFactoryIcons/);
+  assert.doesNotMatch(settings, /verification: "M/, "agent settings draws no role icon of its own");
+});
+
+test("different things never share an icon", function () {
+  const seen = new Map();
+  for (const [name, d] of Object.entries(paths)) {
+    assert.equal(seen.get(d), undefined, `${name} repeats ${seen.get(d)}`);
+    seen.set(d, name);
+  }
+});
+
+test("the editor tab icon files are generated from the shared set", function () {
+  for (const [file, content] of Object.entries(tabIconFiles())) {
+    assert.equal(read(`static/images/${file}`), content, `${file} is stale: run node scripts/generate-icons.mjs`);
+  }
+  const views = /CONTROL_CENTER_VIEWS = \[([^\]]+)\]/.exec(read("src/infrastructure/vscode/windows/control-center-window.ts"))[1]
+    .match(/"([a-z]+)"/g).map(view => view.slice(1, -1));
+  for (const view of views) {
+    const icon = view === "flow" ? "owners" : view;
+    for (const theme of ["light", "dark"]) assert.ok(existsSync(new URL(`static/images/control-${icon}-${theme}.svg`, root)), `${view} has a ${theme} tab icon`);
+  }
+  assert.match(read("src/infrastructure/vscode/windows/secret-manager.ts"), /control-secrets-dark\.svg/);
+});
+
+test("the settings home tiles and buttons draw the shared icons", function () {
+  const home = read("templates/control-home.html");
+  const expected = { dashboard: "dashboard", logs: "logs", docs: "docs", notes: "notes", tools: "tools", connections: "connections", secrets: "secrets" };
+  for (const [view, icon] of Object.entries(expected)) {
+    const button = new RegExp(`data-control-open="${view}"[^>]*><svg[^>]*viewBox="0 0 24 24"[^>]*>.*?<path d="([^"]+)"`).exec(home);
+    assert.equal(button?.[1], paths[icon], `${view} tile`);
+  }
+  for (const [section, icon] of Object.entries({ providers: "providers", general: "settings" })) {
+    const button = new RegExp(`data-home-settings="${section}"[^>]*><svg viewBox="0 0 24 24"[^>]*><path d="([^"]+)"`).exec(home);
+    assert.equal(button?.[1], paths[icon], `${section} button`);
+  }
+  assert.ok(home.includes(`<path d="${paths.owner}"/>`), "the owners card shows the owner icon");
+  assert.match(read("static/js/settings-home.js"), /AgentFactoryIcons\.paths/);
+  assert.match(read("templates/chat.html"), /\/icon-set\.js"><\/script>[\s\S]*\/chat\/agent-settings\.js/);
+});

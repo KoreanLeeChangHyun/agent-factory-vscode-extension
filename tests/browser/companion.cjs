@@ -338,6 +338,9 @@ exports.checkCompanionOverlay = async function (page) {
     await page.locator('#prompt').fill('Line of draft\n'.repeat(20));
     await matchesOrigin(origin);
     await page.locator('#send-button').click(); // fixture postMessage records only; no live work
+    // A waiting message shows in the conversation; the list above the composer opens for a send needing recovery.
+    const sentId = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send').at(-1).id);
+    await page.evaluate(id => window.postMessage({ type: 'chat.rejected', id, retryable: true }, '*'), sentId);
     await page.locator('#pending-queue-toggle').waitFor({ state: 'visible' });
     // A floating companion may cover the toggle; keyboard activation tests layout without moving its saved origin.
     await page.locator('#pending-queue-toggle').focus();

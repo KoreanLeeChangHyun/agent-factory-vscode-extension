@@ -107,6 +107,27 @@ test('a labeled session without current-conversation dialogue stays selectable a
   assert.doesNotMatch(missing.text, /Do not mention routing/);
 });
 
+test('a conductor chat distributes its direct messages to owner sessions that work on them directly', async () => {
+  // Human decision 2026-11-10 (messages 117a5866, eabc2758): the conductor only distributes; owner sessions work themselves.
+  const runtime = gatedRuntime({ existingAgents: ['main-chat', 'main-chat-c1'] }), calls = [];
+  runtime.listSessions = async () => [{ agentId: 'main-chat' }, { agentId: 'main-chat-c1' }];
+  runtime.history = async agentId => ({ messages: agentId === 'main-chat' ? [{ type: 'user', text: 'Earlier topic', runId: 'run-old' }] : [] });
+  const chat = harness(runtime, { maxSessions: 2, conductorChat: true, sessionLabel: id => id === 'main-chat-c1' ? 'A02 · 화면' : undefined,
+    sessionByNumber: number => ({ A02: 'main-chat-c1' })[number],
+    semanticInference: semantic(() => ({ agentId: 'main-chat-c1', continuation: false, unmatchedTarget: '' }), calls) });
+  await chat.send('Routed owner turn', { taskMode: 'direct' });
+  const routed = runOf(runtime, 'Routed owner turn');
+  assert.equal(routed.agentId, 'main-chat-c1');
+  assert.equal(routed.execution.taskMode, 'direct');
+  assert.match(routed.text, /Main conversation routing observation/);
+  assert.ok(calls.some(call => call.schema.properties.agentId), 'the conductor (router) chose the session');
+  assert.ok(chat.routes.some(route => route.messageId === 'Routed owner turn' && route.agentId === 'main-chat-c1'));
+  const before = calls.length;
+  await chat.send('2번에게 보내 주세요', { taskMode: 'direct' });
+  assert.equal(runOf(runtime, '2번에게 보내 주세요').agentId, 'main-chat-c1');
+  assert.equal(calls.length, before, 'a numbered address needs no router call');
+});
+
 for (const initiallyUnbound of [false, true]) {
   test(`performer messages stay on one session without routing or assignment (${initiallyUnbound ? 'new' : 'existing'} chat)`, async () => {
     const runtime = gatedRuntime({ existingAgents: initiallyUnbound ? [] : ['main-chat'] });
@@ -172,10 +193,10 @@ test('a second topic waits for initial identity acceptance without merging into 
   await first;
 });
 
-test('semantic routing pins related follow-ups to their busy owner and reuses the topic session when primary is idle', async () => {
+test('semantic routing pins a continuation to its busy owner and reuses the topic session when primary is idle', async () => {
   const runtime = gatedRuntime(), calls = [];
   const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(prompt => {
-    if (prompt.includes('"message":"A follow-up"')) return { agentId: 'main-chat', question: '', relatedOutputIds: ['output-run-1-main-chat'] };
+    if (prompt.includes('"message":"A follow-up"')) return { agentId: 'main-chat', question: '', continuation: true };
     if (prompt.includes('"message":"B follow-up"')) return { agentId: 'main-chat-c1', question: '' };
     return { agentId: null, question: '' };
   }, calls) });
@@ -194,8 +215,8 @@ test('semantic routing pins related follow-ups to their busy owner and reuses th
   assert.equal(runOf(runtime, 'B follow-up').agentId, 'main-chat-c1');
   assert.equal(runOf(runtime, 'B follow-up').op, 'send');
   assert.ok(calls.find(call => call.prompt.includes('"message":"B follow-up"')).prompt.includes('B independent topic'));
-  await until(() => chat.outputs.some(output => output.synthesis?.status === 'ready'), 'semantic synthesis delivered');
-  assert.ok(chat.outputs.find(output => output.synthesis?.status === 'ready').synthesis.text.includes('Combined evidence'));
+  // Only the Router runs a model: no Output (editor) synthesis since 2026-11-09.
+  assert.ok(calls.every(call => call.schema.properties.agentId), 'every model call is a routing call');
 });
 
 test('different topics create separate histories while concurrency stays bounded and waiting owners keep FIFO', async () => {
@@ -216,10 +237,10 @@ test('different topics create separate histories while concurrency stays bounded
   await a;
 });
 
-test('an explicit different Main session overrides the old performer topic and delivers only the routing acknowledgement', async () => {
+test('an explicit different Main session overrides the old topic, and the Router only distributes', async () => {
   const runtime = gatedRuntime();
   const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({
-    agentId: 'main-chat', question: '', newSession: true, routingOnly: true, relatedOutputIds: []
+    agentId: 'main-chat', question: '', newSession: true
   })) });
   const first = chat.send('SLOW previous performer test');
   await until(() => runOf(runtime, 'SLOW previous performer test'), 'old owner active');
@@ -231,12 +252,12 @@ test('an explicit different Main session overrides the old performer topic and d
   assert.equal(delivered.execution.taskMode, 'orchestrate');
   assert.equal(delivered.execution.executionMode, 'bypass');
   assert.match(delivered.text, /host has already routed this exact message to Main session "main-chat-c1"/);
-  assert.match(delivered.text, /No project work, worker lookup, status CLI call, skill workflow, or performer dispatch is requested/);
+  // The Router no longer judges a message to be a delivery test (Human 2026-11-09): the session handles it as written.
+  assert.doesNotMatch(delivered.text, /only tests or asks for message delivery/);
+  assert.match(delivered.text, /Handle the substantive user request under its captured task mode/);
   // The chat marks the assignment on the user's message, so the reply does not announce the session.
   assert.match(delivered.text, /Do not mention routing, the assigned session or session IDs in the reply unless the user explicitly asks/);
   assert.doesNotMatch(delivered.text, /session identity if needed/);
-  assert.ok(!delivered.text.includes('[Orchestrator mode]'), 'delivery-only requests do not receive a performer dispatch recipe');
-  assert.ok(!delivered.text.includes('SLOW previous performer test'), 'routing receipt does not inherit unrelated active work');
   assert.equal(runtime.runs.get(runOf(runtime, 'SLOW previous performer test').runId).status, 'running');
   assert.equal(runtime.log.filter(entry => entry.op === 'submit').length, 1);
   assert.equal(runtime.log.filter(entry => entry.op === 'cancel').length, 0);
@@ -603,7 +624,7 @@ test('maestro routes a burst before execution: related messages keep their owner
   const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(prompt => {
     const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1));
     return { agentId: input.message.startsWith('A correction') ? 'main-chat' : null, question: '',
-      reason: '요청의 담당 세션을 유지합니다.', relatedOutputIds: input.message.startsWith('A correction') ? ['output-run-1-main-chat'] : [] };
+      reason: '요청의 담당 세션을 유지합니다.', continuation: input.message.startsWith('A correction') };
   }, calls) });
   const settings = { businessMode: 'maestro', taskMode: 'orchestrate', fast: true };
   const a = chat.send('SLOW A task', settings);
@@ -620,77 +641,10 @@ test('maestro routes a burst before execution: related messages keep their owner
   assert.deepEqual(dispatched.map(entry => entry.execution.messageId), Array.from({ length: 16 }, (_, i) => `maestro-${i}`));
   assert.ok(dispatched.every(entry => entry.agentId === 'main-chat' && entry.execution.businessMode === 'maestro' && entry.execution.taskMode === 'orchestrate' && entry.execution.fast));
   assert.ok(dispatched.every(entry => !entry.text.includes('[Queued Human messages]')));
-  // One queue (Human decision 2026-10-18): each correction keeps its own block under its message; the editor takes
-  // the finished corrections one at a time with the original answer as context, and the original never moves.
+  // Each correction keeps its own answer; the original answer never moves (no Output synthesis since 2026-11-09).
   const latest = () => new Map(chat.outputs.map(output => [output.id, output]));
-  const corrections = () => [...latest().values()].filter(output => output.runs[0].request.startsWith('A correction'));
-  await until(() => corrections().length === 16 && corrections().every(output => output.synthesis?.status === 'ready'), 'every correction edited in turn');
-  assert.ok(corrections().every(output => output.runs.length === 1 && output.runs[0].agentId === 'main-chat'));
   assert.deepEqual(latest().get('output-' + runOf(runtime, 'SLOW A task').runId).runs.map(run => run.text), ['A original result']);
-  const edits = calls.filter(call => call.schema.properties.reply);
-  assert.equal(edits.length, 16);
-  assert.ok(edits.every(call => call.prompt.includes('A original result')), 'each edit reads the original answer as context');
   assert.ok(calls.filter(call => call.schema.properties.agentId).length >= 17);
-});
-
-test('explicit consolidation restores only selected historical results across sessions', async () => {
-  const runtime = gatedRuntime({ existingAgents: ['main-chat', 'main-chat-c1'] });
-  runtime.listSessions = async () => [{ agentId: 'main-chat' }, { agentId: 'main-chat-c1' }];
-  runtime.history = async agentId => ({ messages: [{ type: 'user', runId: `past-${agentId}`, text: agentId === 'main-chat' ? 'Storage investigation' : 'Latency investigation' }] });
-  const fetched = [];
-  const result = runtime.result;
-  runtime.result = async (agentId, runId) => {
-    if (!runId.startsWith('past-')) return result(agentId, runId);
-    fetched.push(runId);
-    return { status: agentId === 'main-chat' ? 'completed' : 'failed', text: `Recorded ${agentId}` };
-  };
-  const calls = [];
-  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(() => ({
-    agentId: 'main-chat', question: '', relatedOutputIds: ['output-past-main-chat', 'output-past-main-chat-c1']
-  }), calls) });
-  await chat.send('두 조사 결과를 함께 정리해주세요.', { businessMode: 'maestro' });
-  await until(() => chat.outputs.at(-1).synthesis?.status === 'ready', 'history synthesis');
-  assert.deepEqual(fetched, ['past-main-chat', 'past-main-chat-c1']);
-  // The earlier results are context for the new answer; they are already in the timeline and are not shown again.
-  assert.equal(chat.outputs.at(-1).runs.length, 1);
-  assert.ok(!chat.outputs.some(output => output.runs.some(run => run.runId.startsWith('past-'))));
-  const edit = calls.find(call => call.schema.properties.reply);
-  assert.match(edit.prompt, /Recorded main-chat".*Recorded main-chat-c1|Recorded main-chat-c1".*Recorded main-chat"/s);
-  assert.match(edit.prompt, /"status":"failed"/);
-  const receiving = runtime.log.find(entry => entry.text.startsWith('두 조사 결과'));
-  assert.match(receiving.text, /Related source data:.*Recorded main-chat/s, 'the conductor receives the prepared source answers, not just their IDs');
-  assert.match(receiving.text, /Recorded main-chat-c1/);
-});
-
-test('assignment releases the input queue even while its session prepares historical results or waits for capacity', async () => {
-  const runtime = gatedRuntime({ existingAgents: ['main-chat', 'main-chat-c1'] });
-  runtime.listSessions = async () => [{ agentId: 'main-chat' }, { agentId: 'main-chat-c1' }];
-  runtime.history = async agentId => ({ messages: [{ type: 'user', runId: 'past-' + agentId, text: 'Old result' }] });
-  const result = runtime.result;
-  let releaseHistory;
-  runtime.result = (agentId, runId) => runId.startsWith('past-')
-    ? new Promise(resolve => { releaseHistory = () => resolve({ status: 'completed', text: 'Historical evidence' }); })
-    : result(agentId, runId);
-  const calls = [];
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => {
-    if (prompt.includes('"message":"needs history"')) return { agentId: 'main-chat', question: '', relatedOutputIds: ['output-past-main-chat'] };
-    return { agentId: 'main-chat-c1', question: '', continuation: true };
-  }, calls) });
-  const blocked = chat.send('needs history');
-  await until(() => releaseHistory, 'assigned message begins its own history preparation');
-  assert.equal(chat.routes.filter(route => route.messageId === 'needs history').at(-1).status, 'completed');
-  assert.equal(chat.controller.routedSends.length, 0, 'the single input queue no longer owns an assigned message');
-  assert.equal(chat.controller.assignedSends.length, 1);
-  const running = chat.send('SLOW other session');
-  await until(() => runOf(runtime, 'SLOW other session'), 'another session starts while the history read remains blocked');
-  const next = chat.send('same busy owner');
-  await until(() => chat.routes.filter(route => route.messageId === 'same busy owner').at(-1)?.status === 'completed', 'router assigns the next message without waiting for execution');
-  assert.equal(chat.controller.routedSends.length, 0);
-  assert.equal(runOf(runtime, 'same busy owner'), undefined);
-  releaseHistory();
-  runtime.release(runOf(runtime, 'SLOW other session').runId);
-  await Promise.all([blocked, running, next]);
-  assert.equal(chat.controller.queueLength, 0);
 });
 
 test('an independent message on a busy topic goes to a free session while a continuation still waits for its owner', async () => {

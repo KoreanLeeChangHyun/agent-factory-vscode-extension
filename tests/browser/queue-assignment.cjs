@@ -2,8 +2,9 @@ const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-// Human decision 2026-10-20 (message 46dc3acf): the chat's "대기 N건" counts only messages not yet assigned to a
+// Human decision 2026-10-20 (message 46dc3acf): the chat shows as waiting only messages not yet assigned to a
 // conductor; a message already assigned and waiting to run is shown in that conductor's control center.
+// Human request 2026-11-09: those waiting messages appear in the conversation at once, not in a folded list.
 async function checkQueueAssignment(page) {
   const artifacts = artifactDirectory('queue-assignment-20261020', process.env.AF_RENDERING_ARTIFACT_DIR);
   const frame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -22,6 +23,7 @@ async function checkQueueAssignment(page) {
   const label = () => page.locator('#pending-queue-label').textContent();
   const toggle = page.locator('#pending-queue-toggle');
   const original = item => ({ id: item.id, text: item.text, attachments: item.attachments, execution: item.execution });
+  const waitingRows = () => page.locator('#timeline > article.message-pending').evaluateAll(rows => rows.map(row => row.textContent));
   const savedRequests = () => page.evaluate(() => window.saved.pendingRequests.map(({ id, text, attachments, execution }) => ({ id, text, attachments, execution })));
 
   // Restored chat: the router is still choosing for one message; the other is assigned to main-chat-c1, which is busy.
@@ -33,21 +35,21 @@ async function checkQueueAssignment(page) {
   await initialize();
   await post({ type: 'run.state', running: true });
   for (const item of [unassigned, assigned]) await post({ type: 'chat.pending', id: item.id });
-  assert.equal(await toggle.isVisible(), true);
-  assert.equal(await label(), '대기 1건', 'only the unassigned message is counted');
+  assert.equal(await toggle.isHidden(), true, 'nothing needs recovery, so the list above the composer stays hidden');
   await post({ type: 'queue.updated', count: 99 });
   assert.match(await page.locator('#status-bar [data-item-id="queue"]').textContent(), /1$/, 'the status bar counts only the input queue, not conductor mailboxes');
-  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
-  const rows = page.locator('#pending-message-queue .pending-queue-item');
-  assert.equal(await rows.count(), 1, 'the list shows the same unassigned message only');
-  assert.match(await rows.first().textContent(), /아직 분배되지 않은 요청 · screen\.png/);
-  assert.doesNotMatch(await page.locator('#pending-message-queue').textContent(), /배정되어 실행을 기다리는 요청/);
-  await page.locator('.composer-region').screenshot({ path: path.join(artifacts, 'chat-queue-unassigned-only.png') });
+  const rows = await waitingRows();
+  assert.equal(rows.length, 1, 'the conversation shows the unassigned message only');
+  assert.match(rows[0], /아직 분배되지 않은 요청/);
+  assert.match(rows[0], /대기/);
+  assert.doesNotMatch(rows.join(''), /배정되어 실행을 기다리는 요청/);
+  await page.locator('#timeline').screenshot({ path: path.join(artifacts, 'chat-queue-unassigned-only.png') });
   assert.deepEqual(await savedRequests(), [original(unassigned), original(assigned)], 'no request, attachment or captured setting is dropped');
 
   // The router assigns the waiting message: it leaves the chat count at that moment.
   await post({ type: 'chat.route', route: route(unassigned, 3, 'completed', 'main-chat') });
   assert.equal(await toggle.isHidden(), true, 'no unassigned message remains');
+  assert.deepEqual(await waitingRows(), [], 'the assigned message leaves the conversation waiting rows');
   assert.deepEqual(await savedRequests(), [original(unassigned), original(assigned)]);
 
   // Refresh: the same rule applies to the restored records.
@@ -83,8 +85,11 @@ async function checkQueueAssignment(page) {
   await post({ type: 'run.state', running: true });
   await post({ type: 'chat.pending', id: waiting.id });
   await post({ type: 'chat.rejected', id: failedSend.id, retryable: true });
-  await post({ type: 'chat.rejected', id: unconfirmed.id, retryable: false });
-  assert.equal(await label(), '대기 1건 · 보내지 못한 메시지 1건 · 확인 필요한 메시지 1건', 'the waiting count is the unassigned message only');
+  await post({ type: 'chat.rejected', id: unconfirmed.id, retryable: false, reason: 'not-found' });
+  assert.equal(await label(), '보내지 못한 메시지 1건 · 확인 필요한 메시지 1건', 'the list counts only sends needing recovery');
+  const mixedRows = await waitingRows();
+  assert.equal(mixedRows.length, 1);
+  assert.match(mixedRows[0], /분배 전 요청/, 'the unassigned message waits in the conversation');
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
   const sections = () => page.evaluate(() => {
     const children = [...document.getElementById('pending-message-queue').children];
@@ -93,7 +98,7 @@ async function checkQueueAssignment(page) {
     return { waiting: items(split < 0 ? children : children.slice(0, split)), recovery: split < 0 ? [] : items(children.slice(split + 1)),
       heading: split < 0 ? '' : children[split].textContent };
   });
-  assert.deepEqual(await sections(), { waiting: ['분배 전 요청 · screen.png'], recovery: ['배정 후 전송 실패 요청 · notes.md', '배정 후 접수 미확인 요청'],
+  assert.deepEqual(await sections(), { waiting: [], recovery: ['배정 후 전송 실패 요청 · notes.md', '배정 후 접수 미확인 요청'],
     heading: '보내지 못한 메시지 1건 · 확인 필요한 메시지 1건' });
   // The recovery notice and its action belong to the recovery section, after its heading.
   assert.equal(await page.evaluate(() => {
@@ -103,6 +108,14 @@ async function checkQueueAssignment(page) {
   }), true);
   assert.equal(await page.locator(`[data-queue-edit="${failedSend.id}"]`).count(), 1, 'a failed send can still be edited');
   assert.equal(await page.locator(`[data-queue-remove="${failedSend.id}"]`).count(), 1, 'a failed send can still be removed');
+  // Human request 2026-11-09: an unconfirmed send is never resent here, but it can be restored or cleared.
+  assert.equal(await page.locator(`[data-queue-edit="${unconfirmed.id}"]`).textContent(), '입력창으로 복원');
+  assert.equal(await page.locator(`[data-queue-remove="${unconfirmed.id}"]`).textContent(), '목록에서 제거');
+  assert.match(await page.locator('#pending-message-queue .pending-queue-detail').textContent(), /보냄 · 실행 기록에서 찾지 못함$/);
+  await page.locator(`[data-queue-remove="${unconfirmed.id}"]`).click();
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'queue.remove').at(-1)),
+    { type: 'queue.remove', id: unconfirmed.id, dismiss: true }, 'clearing asks the host to close the record, not to resend');
+  await post({ type: 'chat.removed', id: unconfirmed.id, removed: false });
   await page.locator('.composer-region').screenshot({ path: path.join(artifacts, 'chat-queue-assigned-recovery.png') });
   await page.locator('#pending-message-queue').evaluate(list => { list.scrollTop = list.scrollHeight; });
   await page.locator('#pending-message-queue').screenshot({ path: path.join(artifacts, 'chat-queue-assigned-recovery-list.png') });
@@ -111,11 +124,12 @@ async function checkQueueAssignment(page) {
   // Receipt check first: it is sent with the original request unchanged.
   await page.locator('[data-queue-check]').click();
   assert.deepEqual(await sentStatus(), { type: 'chat.status', ids: [unconfirmed.id], pendingRequests: [snapshotOf(unconfirmed)] });
-  assert.equal(await label(), '대기 1건 · 보내지 못한 메시지 1건');
+  assert.equal(await label(), '보내지 못한 메시지 1건');
   // Then the resend, again with the original request, attachments and captured settings.
   await page.locator('[data-queue-check]').click();
   assert.deepEqual(await sentStatus(), { type: 'chat.status', ids: [failedSend.id], pendingRequests: [snapshotOf(failedSend)], retry: true });
-  assert.equal(await label(), '대기 1건', 'resolved recovery items leave only the unassigned waiting message');
+  assert.equal(await toggle.isHidden(), true, 'resolved recovery items leave nothing to list');
+  assert.equal((await waitingRows()).length, 1, 'the unassigned message still waits in the conversation');
   await page.waitForFunction(count => window.saved.pendingRequests.length === count, 3);
   assert.deepEqual(await savedRequests(), [original(waiting), original(failedSend), original(unconfirmed)], 'recovery never drops or rewrites a request');
 

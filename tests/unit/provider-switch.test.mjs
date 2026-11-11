@@ -128,7 +128,7 @@ test("the switch notice follows the chat's whole role set, not the roles one sen
     availableModels: async () => ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"],
     post: async (_panel, message) => { notices.push(message.text); }
   });
-  const managed = { panel: {}, state: { model: "gpt-6.1-sol", reasoning: "high", agentModels: { workLight: { model: "claude-sonnet-5-5" }, editor: { model: "gpt-6-luna" } } } };
+  const managed = { panel: {}, state: { model: "gpt-6.1-sol", reasoning: "high", agentModels: { workLight: { model: "claude-sonnet-5-5" }, router: { model: "gpt-6-luna" } } } };
   const send = () => host.providerSwitch(managed, { model: "gpt-6.1-sol", reasoningEffort: "high", agentModels: managed.state.agentModels });
   const delivery = () => host.providerSwitch(managed, { model: "gpt-6.1-sol", reasoningEffort: "high" });
   assert.equal((await send()).agentModels.workLight.model, "gpt-6.1-sol");
@@ -138,7 +138,7 @@ test("the switch notice follows the chat's whole role set, not the roles one sen
   assert.equal((await delivery()).model, "claude-opus-5-5");
   await send();
   assert.equal(notices.length, 2, "the delivery that saw codex first announced every role once");
-  assert.match(notices[1], /^provider\.switched \| codex \| .*ui\.role\.editor gpt-6-luna → claude-haiku-5-5.*ui\.role\.main gpt-6\.1-sol → claude-opus-5-5/);
+  assert.match(notices[1], /^provider\.switched \| codex \| .*ui\.role\.router gpt-6-luna → claude-haiku-5-5.*ui\.role\.main gpt-6\.1-sol → claude-opus-5-5/);
   exhausted = new Set();
   await delivery();
   assert.deepEqual(notices.slice(2), ["provider.switch.restored"]);
@@ -194,4 +194,44 @@ test("a composer save keeps another provider's Conductor model in a provider-bou
   await host.assertAgentSettingsCompatible(managed, conductor, false);
   const save = source.slice(source.indexOf('      case "composer.settings": {'), source.indexOf('      case "goal.control":'));
   assert.match(save, /assertAgentSettingsCompatible\(managed, \{[\s\S]*?\}, false\)/, "the composer save skips the provider check");
+});
+
+// Human request 2026-11-10 (message 171d5b20): with a runtime that can move a conversation, a model on another provider
+// moves the same session there instead of continuing on another session.
+test("a model on another provider moves the same session there before its run", async () => {
+  const calls = [], moves = [];
+  const providers = { "main-existing": "claude" };
+  const controller = new ChatSessionController(runtime(calls), events, "main-existing", { pollIntervalMs: 0, maxSessions: 1,
+    sessionProvider: async agentId => providers[agentId],
+    migrateSession: async (agentId, model, reasoningEffort) => { moves.push([agentId, model, reasoningEffort]); providers[agentId] = "codex"; } });
+  await controller.send("첫 질문", [], { taskMode: "direct", model: "gpt-6-astra", reasoningEffort: "high" });
+  await controller.send("둘째 질문", [], { taskMode: "direct", model: "gpt-6-astra" });
+  assert.deepEqual(moves, [["main-existing", "gpt-6-astra", "high"]], "the session moves once");
+  assert.deepEqual(calls.map(call => [call.op, call.agentId, call.model]), [["send", "main-existing", "gpt-6-astra"], ["send", "main-existing", "gpt-6-astra"]],
+    "the same session continues; no other session is started");
+  assert.doesNotMatch(calls[0].text, /provider change|Recent conversation/, "the runtime gives the record; the host adds no summary");
+});
+
+test("an idle primary moves at once when the Human picks another provider, and a busy one does not", async () => {
+  const calls = [], moves = [];
+  const providers = { "main-existing": "claude" };
+  const controller = new ChatSessionController(runtime(calls), events, "main-existing", { pollIntervalMs: 0, maxSessions: 1,
+    sessionProvider: async agentId => providers[agentId],
+    migrateSession: async (agentId, model) => { moves.push([agentId, model]); providers[agentId] = "codex"; } });
+  assert.equal(controller.primaryIdle(), true);
+  assert.equal(await controller.migratePrimary("claude-sonnet-5-5"), false, "the same provider needs no move");
+  assert.equal(await controller.migratePrimary("gpt-6-luna", "low"), true);
+  assert.deepEqual(moves, [["main-existing", "gpt-6-luna"]]);
+  assert.equal(await controller.migratePrimary("gpt-6-astra"), false, "already on that provider");
+});
+
+test("the background reading turn of a moved session is not shown as the Human's message", async () => {
+  const { historyPresentation } = await importTypeScript("src/infrastructure/agent-factory/runtime/history-presentation.ts");
+  const { providerMigrationMessage } = await importTypeScript("src/modules/chat/provider-migration.ts");
+  const presented = historyPresentation(providerMigrationMessage("gpt-6-astra"), "direct", false);
+  assert.equal(presented.text, "");
+  assert.equal(presented.submission.backgroundContinuation, true);
+  const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
+  assert.deepEqual(parseClientMessage({ type: "session.migrate", model: " gpt-6-astra ", reasoningEffort: "high" }), { type: "session.migrate", model: "gpt-6-astra", reasoningEffort: "high" });
+  assert.equal(parseClientMessage({ type: "session.migrate", model: "" }), undefined);
 });

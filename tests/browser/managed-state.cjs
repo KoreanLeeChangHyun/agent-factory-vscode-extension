@@ -8,9 +8,12 @@ exports.checkManagedState = async function (page) {
     window.postMessage(message, '*');
   }), message);
   const card = id => page.locator(`[data-id="${id}"] .managed-agent-card`);
-  const loop = (id, status = 'active') => ({ loopId: 'loop-' + id, workAgentId: 'worker-' + id, taskMode: 'work', status,
-    workflow: { id: 'flow-' + id, title: '작업 ' + id + ' 상태 수정', index: 0, tasks: [
-      { id: 'task-' + id, title: '수정 ' + id, workRunId: 'run-' + id, workStatus: 'completed', verificationStatus: 'pending' }
+  // A helper the owner started with loop.py is one folded line, like the reasoning line (Human 2026-11-10, proposal
+  // "보조자 호출 표시"); exec.py runs keep their cards.
+  const helper = id => page.locator(`[data-id="${id}"] .helper-row`);
+  const loop = (id, status = 'active') => ({ loopId: 'loop-' + id, workAgentId: 'worker-' + id, taskMode: 'work', status, parentAgentId: 'main-test',
+    dispatchedAt: '2026-11-10T10:0' + id + ':00Z', workflow: { id: 'flow-' + id, title: '작업 ' + id + ' 상태 수정', index: 0, tasks: [
+      { id: 'task-' + id, title: '수정 ' + id, workRunId: 'run-' + id, workStatus: 'completed', verificationStatus: 'pending', workProfile: id === 2 ? 'explore' : 'workLight' }
     ] } });
   const agents = [1, 2, 3].map(id => ({ agentId: 'worker-' + id, role: 'work', runId: 'run-' + id, status: 'completed' }));
   await emit({ type: 'chat.init', agentId: 'main-test', role: 'main', runtimeAvailable: true });
@@ -19,54 +22,64 @@ exports.checkManagedState = async function (page) {
     await emit({ type: 'run.activity', id: 'loop-card-' + id, category: 'command', phase: 'completed',
       text: `python3 skills/agent/scripts/loop.py start --work-agent worker-${id} --task-mode work`,
       output: JSON.stringify(loop(id)) });
-    assert.equal(await card('loop-card-' + id).locator('strong').textContent(), loop(id).workflow.title);
-    assert.equal(await card('loop-card-' + id).getAttribute('data-status'), 'active', 'A completed performer does not complete its workflow');
+    assert.equal(await helper('loop-card-' + id).locator('.act-target-tail').textContent(), loop(id).workflow.title);
+    assert.equal(await helper('loop-card-' + id).getAttribute('data-status'), 'active', 'A completed performer does not complete its workflow');
+    assert.equal(await page.locator(`[data-id="loop-card-${id}"] .managed-agent-card`).count(), 0, 'A helper is a line, not a card');
   }
-  const first = card('loop-card-1');
-  await first.locator('.managed-agent-details > summary').click();
-  // Only workflows change: unchanged child metadata must not leave the cached card active.
+  const first = helper('loop-card-1');
+  // The host numbers each owner's helpers; without a session number the line says 보조자 1.
   const workflows = [loop(1, 'completed'), loop(2, 'failed'), loop(3, 'needs-human-decision')];
-  await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true });
+  workflows[1].terminalReason = { message: '검사 실패로 중단되었습니다.' };
+  workflows[2].pendingDecision = { question: '어느 파일을 고칠까요?' };
+  await first.locator(':scope > .act-row').click();
+  await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true, helperNumbers: { 'main-test': { 'worker-1': 1, 'worker-2': 2, 'worker-3': 3 } } });
   for (const [id, status] of [[1, 'completed'], [2, 'failed'], [3, 'needs-human-decision']]) {
-    assert.equal(await card('loop-card-' + id).getAttribute('data-status'), status);
+    assert.equal(await helper('loop-card-' + id).getAttribute('data-status'), status);
   }
-  assert.equal(await first.locator('.managed-agent-details').getAttribute('open'), '', 'Refresh preserves command disclosure when evidence appears');
-  assert.match(await first.locator('.managed-agent-status').textContent(), /Completed/);
-  await first.getByRole('button', { name: 'Open chat', exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'agent.open', agentId: 'worker-1' });
+  assert.equal(await first.locator('.act-verb').textContent(), 'Helper 1 · Fix');
+  assert.equal(await helper('loop-card-2').locator('.act-verb').textContent(), 'Helper 2 · Explore');
+  assert.equal(await first.locator(':scope > .act-row').getAttribute('aria-expanded'), 'true', 'Refresh keeps an opened helper line open');
+  assert.match(await first.locator('.act-meta').textContent(), /Completed/);
+  // A question or failure stays readable while the line is folded.
+  assert.match(await helper('loop-card-2').locator(':scope > .act-error').textContent(), /검사 실패로 중단되었습니다/);
+  assert.equal(await helper('loop-card-3').locator(':scope > .act-error.helper-question').textContent(), '어느 파일을 고칠까요?');
+  assert.equal(await helper('loop-card-3').locator(':scope > .act-row').getAttribute('aria-expanded'), 'false');
+  await first.getByRole('button', { name: 'View logs', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'control.logs.open', agentId: 'worker-1', runId: 'run-1' });
+  await first.getByRole('button', { name: 'Request', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'project.task.open', workflowId: 'flow-1', taskId: 'task-1', target: 'request', agentId: 'worker-1', runId: 'run-1' });
   // New work in a reused performer does not overwrite the old loop's title or state.
   await emit({ type: 'agents.list', agents: [{ ...agents[0], runId: 'new-run', status: 'running', taskBinding: { title: 'New assignment' } }],
     workflows: [...workflows, { ...loop(1), loopId: 'new-loop', workflow: { ...loop(1).workflow, title: 'New assignment' } }], workflowsComplete: true });
   assert.equal(await first.getAttribute('data-status'), 'completed');
-  assert.equal(await first.locator('strong').textContent(), loop(1).workflow.title);
+  assert.equal(await first.locator('.act-target-tail').textContent(), loop(1).workflow.title);
   // Titles are plain text, including hostile-looking saved text, and can update independently.
   const title = '<img src=x onerror=alert(1)> ' + '긴 작업명 '.repeat(16);
+  const excerpt = Array.from(title.trim()).slice(0, 80).join('').trimEnd() + '…';
   workflows[0] = { ...workflows[0], workflow: { ...workflows[0].workflow, title } };
   await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true });
-  assert.equal(await first.locator('.managed-agent-heading > strong').textContent(), Array.from(title.trim()).slice(0, 48).join('').trimEnd() + '…');
-  assert.equal(await first.locator('.managed-agent-heading > strong').getAttribute('title'), title);
-  assert.equal(await first.locator('strong img').count(), 0);
+  assert.equal(await first.locator('.act-target-tail').textContent(), excerpt);
+  assert.match(await first.locator(':scope > .act-row').getAttribute('title'), new RegExp('^Helper 1 · Fix · ' + title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.equal(await first.locator('img').count(), 0);
   for (const width of [360, 795]) {
     await page.setViewportSize({ width, height: 900 });
-    assert.equal(await first.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'Long title fits the card');
+    assert.equal(await first.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'A long title fits the helper line');
   }
   // Saved command output and current runtime snapshots still resolve after webview reload.
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true });
   assert.equal(await first.getAttribute('data-status'), 'completed');
-  assert.equal(await first.locator('.managed-agent-heading > strong').textContent(), Array.from(title.trim()).slice(0, 48).join('').trimEnd() + '…');
-  assert.equal(await first.locator('.managed-agent-heading > strong').getAttribute('title'), title);
+  assert.equal(await first.locator('.act-target-tail').textContent(), excerpt);
   // Subsequent status commands without a title retain the accepted title.
   await emit({ type: 'run.activity', id: 'loop-status-1', category: 'command', phase: 'completed',
     text: 'python3 skills/agent/scripts/loop.py status --work-agent worker-1 --loop-id loop-1',
     output: JSON.stringify({ workAgentId: 'worker-1', loopId: 'loop-1', status: 'completed' }) });
   assert.equal(await first.getAttribute('data-status'), 'completed');
-  assert.equal(await first.locator('.managed-agent-heading > strong').textContent(), Array.from(title.trim()).slice(0, 48).join('').trimEnd() + '…');
-  assert.equal(await first.locator('.managed-agent-heading > strong').getAttribute('title'), title);
+  assert.equal(await first.locator('.act-target-tail').textContent(), excerpt);
   await emit({ type: 'agents.list', agents: [], workflows: [], workflowsComplete: true });
   assert.equal(await first.getAttribute('data-status'), 'completed');
-  assert.equal(await first.locator('strong').textContent(), loop(1).workflow.title, 'The captured title survives a title-less status command');
+  assert.equal(await first.locator('.act-target-tail').textContent(), loop(1).workflow.title, 'The captured title survives a title-less status command');
   // Direct runs still use exact run state, preserve unknown acceptance and resist session reuse.
   const direct = card('direct-card');
   const command = 'python3 skills/agent/scripts/exec.py submit --agent direct-worker --role work';
@@ -88,184 +101,64 @@ exports.checkManagedState = async function (page) {
   assert.equal(await card('pending-card').getAttribute('data-status'), 'unknown');
   await emit({ type: 'run.activity', id: 'pending-card', category: 'command', phase: 'failed', text: command, output: 'Submission failed' });
   assert.equal(await card('pending-card').getAttribute('data-status'), 'failed');
-  const work = { agentId: 'worker-rich', runId: 'work-rich', role: 'work', status: 'completed', workProfile: 'work', provider: 'codex', model: 'recorded-model',
-    startedAt: '2026-10-15T10:00:00Z', finishedAt: '2026-10-15T10:02:00Z', updatedAt: '2026-10-15T10:02:01Z', activity: 'Finished the card regression checks.',
-    card: { result: { availability: 'recorded', summary: 'Cards now display exact task metadata.' }, receipt: { outcome: 'completed', checksRun: true, checks: '12 regression checks passed', changedPaths: ['static/js/chat/activities.js'] } } };
-  const verifier = { agentId: 'verifier-rich', runId: 'verify-rich', role: 'verification', status: 'completed', model: 'verifier-model',
-    card: { verification: { decision: 'pass', verifiedWorkRunId: 'work-rich', findings: [] } } };
-  const rich = { loopId: 'loop-rich', workAgentId: work.agentId, verificationAgentId: verifier.agentId, taskMode: 'work-verification', status: 'completed', phase: 'ended',
-    terminalReason: { message: 'All submitted tasks completed' }, workflow: { id: 'workflow-rich', title: '작업 카드 정보 보강', index: 1, tasks: [
-      { id: 'rich-task', title: '작업 카드 정보 보강', description: 'Show the recorded goal, performer, timing and results.\nPreserve evidence without guessing.', completionCriteria: 'Exact run evidence and no false verification pass.', allocation: { domain: '확장 UI' },
-        workRunId: work.runId, workStatus: 'completed', workRun: work, verificationRunId: verifier.runId, verificationStatus: 'completed', verificationRun: verifier }
+  // An owner may start several helpers in one shell command whose IDs the shell builds (observed 2026-11-10, A03): the
+  // loops' recorded parent run puts each helper on that command, which then shows the helpers instead of the raw command.
+  const batch = id => ({ loopId: 'loop-batch-' + id, workAgentId: 'batch-helper-' + id, taskMode: 'work', status: 'active', parentAgentId: 'main-test', parentRunId: 'run-20261110T192826541537Z-owner',
+    dispatchedAt: '2026-11-10T19:28:4' + (id === 'a' ? 1 : 2) + 'Z', workflow: { id: 'flow-batch-' + id, title: '읽기 ' + id, index: 0, tasks: [{ id: 'task', title: '읽기 ' + id, workProfile: 'explore' }] } });
+  await emit({ type: 'chat.started', id: 'helper-query', text: '보조자 둘을 불러 읽어 오세요', attachments: [], submission: { taskMode: 'direct' } });
+  await emit({ type: 'run.activity', id: 'run-20261110T192826541537Z-owner:item_7', category: 'command', phase: 'completed',
+    text: 'D=$(mktemp -d)\nfor x in a b; do\npython3 plugin/scripts/loop.py start --work-agent batch-helper-$x --request-file $D/$x.md &\ndone; wait; cat $D/a.out $D/b.out',
+    output: '{"workAgentId": "batch-helper-a"}\n{"workAgentId": "batch-helper-b"}' });
+  await emit({ type: 'agents.list', agents: [], workflows: [batch('b'), batch('a')], workflowsComplete: true, helperNumbers: { 'main-test': { 'batch-helper-a': 5, 'batch-helper-b': 6 } } });
+  const batchLines = page.locator('[data-id="run-20261110T192826541537Z-owner:item_7"] .helper-row');
+  assert.deepEqual(await batchLines.locator('.act-verb').allTextContents(), ['Helper 5 · Explore', 'Helper 6 · Explore']);
+  assert.deepEqual(await batchLines.locator('.act-target-tail').allTextContents(), ['읽기 a', '읽기 b']);
+  assert.equal(await page.locator('[data-id="run-20261110T192826541537Z-owner:item_7"] .act-row-wrap:not(.helper-row)').count(), 0, 'The raw command gives way to its helpers');
+  // A helper row of the work tab opens the owner's message here and unfolds that helper's line.
+  await emit({ type: 'requests.reveal', chatId: 'chat', messageId: 'helper-query', runIds: [], helper: 'batch-helper-b' });
+  const revealed = page.locator('[data-helper-agent="batch-helper-b"]');
+  assert.equal(await revealed.locator(':scope > .act-row').getAttribute('aria-expanded'), 'true');
+  assert.equal(await revealed.evaluate(row => row.classList.contains('request-revealed')), true);
+  assert.equal(await page.locator('[data-helper-agent="batch-helper-a"] > .act-row').getAttribute('aria-expanded'), 'false', 'Only the chosen helper unfolds');
+  // A helper line: running time ticks, the result opens below it, and a failure keeps its reason on the folded line.
+  const work = { agentId: 'worker-rich', runId: 'work-rich', role: 'work', status: 'running', workProfile: 'explore', provider: 'codex', model: 'recorded-model',
+    startedAt: new Date(Date.now() - 5000).toISOString(), activity: 'Reading the card tests.' };
+  const rich = { loopId: 'loop-rich', workAgentId: work.agentId, taskMode: 'work', status: 'active', phase: 'work-running', parentAgentId: 'main-test',
+    workflow: { id: 'workflow-rich', title: '보조자 줄 정보 보강', index: 0, tasks: [
+      { id: 'rich-task', title: '보조자 줄 정보 보강', description: 'Show the helper line.', workRunId: work.runId, workStatus: 'running', workRun: work, workProfile: 'explore' }
     ] } };
   await emit({ type: 'run.activity', id: 'rich-card', category: 'command', phase: 'completed', text: 'python3 skills/agent/scripts/loop.py start --work-agent worker-rich', output: JSON.stringify(rich) });
-  await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
-  const richCard = card('rich-card');
-  assert.match(await richCard.innerText(), /recorded-model/);
-  assert.doesNotMatch(await richCard.innerText(), /확장 UI|Finished the card regression checks|All submitted tasks completed/);
-  assert.equal(await richCard.locator('.managed-agent-evidence').getAttribute('open'), null);
-  assert.match(await richCard.innerText(), /Cards now display exact task metadata/);
-  assert.equal(await richCard.locator('.managed-agent-duration').textContent(), '2m');
-  await richCard.getByRole('button', { name: 'View logs', exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'control.logs.open', agentId: 'worker-rich', runId: 'work-rich' });
-  await richCard.locator('.managed-agent-evidence > summary').click();
-  assert.match(await richCard.innerText(), /확장 UI|Finished the card regression checks/);
-  assert.match(await richCard.innerText(), /Pass \(recorded\)/);
-  assert.match(await richCard.innerText(), /12 regression checks passed/);
-  // The task's domain label: the shared resolver names it from the project list and changing it moves the worker.
-  await emit({ type: 'project.domains', domains: { revision: 7, assignments: { 'worker-rich': { domainId: 'domain-aaaaaaaaaaaa' } }, domains: [
-    { id: 'domain-aaaaaaaaaaaa', name: 'Extension surfaces', aliases: ['확장 UI'] }, { id: 'domain-bbbbbbbbbbbb', name: '플러그인 런타임', aliases: [], proposed: true },
-    { id: 'domain-cccccccccccc', name: '옛 영역', aliases: [], archived: { actor: 'human' } }] } });
-  const chip = richCard.locator('select.domain-label-chip');
-  assert.equal(await chip.inputValue(), 'domain-aaaaaaaaaaaa');
-  assert.deepEqual(await chip.locator('option').allTextContents(), ['Extension surfaces', '플러그인 런타임 · Proposed', 'New domain…'], 'archived domains are not offered');
-  assert.match(await chip.getAttribute('title'), /확장 UI/, 'the recorded name stays visible on the label');
-  await chip.selectOption('domain-bbbbbbbbbbbb');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'domain.assign', agentId: 'worker-rich', domainId: 'domain-bbbbbbbbbbbb', revision: 7 });
-  await emit({ type: 'project.domains', domainId: 'domain-bbbbbbbbbbbb', domains: { revision: 7, assignments: { 'worker-rich': { domainId: 'domain-aaaaaaaaaaaa' } }, domains: [
-    { id: 'domain-aaaaaaaaaaaa', name: 'Extension surfaces', aliases: ['확장 UI'] }] } });
-  await richCard.locator('select.domain-label-chip').selectOption('new');
-  const newName = richCard.locator('.domain-label-input');
-  await newName.fill('릴리스'); await newName.press('Enter');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'domain.create', name: '릴리스', revision: 7 });
-  await emit({ type: 'project.domains', domainId: 'new', domains: { revision: 8, assignments: { 'worker-rich': { domainId: 'domain-aaaaaaaaaaaa' } }, domains: [
-    { id: 'domain-aaaaaaaaaaaa', name: 'Extension surfaces', aliases: ['확장 UI'] }, { id: 'domain-dddddddddddd', name: '릴리스', aliases: [] }] } });
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'domain.assign', agentId: 'worker-rich', domainId: 'domain-dddddddddddd', revision: 8 }, 'a domain created from the label is attached to the worker');
-  assert.match(await richCard.innerText(), /Exact run evidence and no false verification pass/);
-  // Message 6c7de5cf: the opened task shows its work request and work report as cards; the request opens from its card.
-  assert.deepEqual(await richCard.locator('.managed-agent-evidence .work-doc-card .work-doc-kind').allInnerTexts(), ['Work request', 'Work report']);
-  assert.equal(await richCard.getByRole('button', { name: 'Expert · Delivered request', exact: true }).count(), 0, 'the card replaces the separate link');
-  await richCard.locator('.work-doc-card[data-kind="request"] .work-doc-open').click();
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'project.task.open', workflowId: 'workflow-rich', taskId: 'rich-task', target: 'request', agentId: 'worker-rich', runId: 'work-rich' });
-  verifier.card.verification.verifiedWorkRunId = 'another-work-run';
-  await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
-  assert.doesNotMatch(await richCard.innerText(), /Pass \(recorded\)/);
-  assert.match(await richCard.innerText(), /No matching verification verdict/);
-  // A running exact run uses the existing duration ticker and stops after the recorded finish.
-  work.status = 'running'; work.startedAt = new Date(Date.now() - 5000).toISOString(); delete work.finishedAt; delete work.card;
-  rich.status = 'active'; rich.phase = 'work-running';
-  await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
-  const before = await richCard.locator('.managed-agent-duration').textContent();
-  await page.waitForFunction(previous => document.querySelector('[data-id="rich-card"] .managed-agent-duration')?.textContent !== previous, before);
+  await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true, helperNumbers: { 'main-test': { 'worker-rich': 4 } } });
+  const richLine = helper('rich-card');
+  assert.equal(await richLine.locator('.act-verb').textContent(), 'Helper 4 · Explore');
+  assert.match(await richLine.locator('.act-meta').textContent(), /now: Reading the card tests\./);
+  assert.equal(await richLine.locator('.act-mark.is-running').count(), 1);
+  const before = await richLine.locator('.helper-elapsed').textContent();
+  await page.waitForFunction(previous => document.querySelector('[data-id="rich-card"] .helper-elapsed')?.textContent !== previous, before);
   work.status = 'completed'; work.finishedAt = new Date().toISOString(); rich.status = 'completed'; rich.phase = 'ended';
+  work.card = { result: { availability: 'recorded', summary: '**결과:** 보조자 줄을 확인했습니다.' } };
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
-  assert.ok(await richCard.locator('.managed-agent-duration').getAttribute('data-duration-end'));
+  assert.ok(await richLine.locator('.helper-elapsed').getAttribute('data-duration-end'));
+  assert.equal(await richLine.locator('.act-mark.is-running').count(), 0);
+  assert.equal(await richLine.locator('.helper-detail').isHidden(), true, 'The result stays folded until opened');
+  await richLine.locator(':scope > .act-row').click();
+  assert.equal(await richLine.locator('.helper-result strong').textContent(), '결과:', 'The result is rendered Markdown');
+  assert.equal(await richLine.locator('.helper-detail details').count(), 0, 'Nothing folds again inside the opened line');
+  rich.status = 'runtime-error'; rich.terminalReason = { message: 'managed child did not complete' }; work.card = undefined;
+  await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
+  assert.equal(await richLine.getAttribute('data-phase'), 'failed');
+  assert.equal(await richLine.locator(':scope > .act-error').textContent(), 'The helper did not complete the task.');
   for (const width of [360, 795]) {
     await page.setViewportSize({ width, height: 900 });
-    assert.equal(await richCard.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'Information and evidence fit narrow cards');
+    assert.equal(await richLine.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'The helper line fits narrow chats');
   }
-  work.card = { result: { availability: 'recorded', summary: '작업명·상태·검증 근거를 실행별로 표시합니다.' }, receipt: { outcome: 'completed', checksRun: true, checks: '회귀 검사 12개 통과' } };
-  work.activity = '카드 회귀 검사를 완료했습니다.';
+  if (process.env.AF_MANAGED_INFO_SCREENSHOT) await richLine.screenshot({ path: process.env.AF_MANAGED_INFO_SCREENSHOT });
+  // The Korean screen names the helper's kind and keeps the same line.
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.goto(new URL('/?lang=ko', page.url()).href);
-  await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
-  if (await richCard.locator('.managed-agent-evidence').getAttribute('open') === null) await richCard.locator('.managed-agent-evidence > summary').click();
-  assert.match(await richCard.innerText(), /담당 수행자/);
-  assert.match(await richCard.innerText(), /검증 판정 미확인/);
-  assert.match(await richCard.innerText(), /회귀 검사 12개 통과/);
-  assert.doesNotMatch(await richCard.innerText(), /card\.(goal|verification|result)/);
-  // Reproduce the reported long title + Markdown brief + verbose activity card.
-  rich.workflow.title = '지휘자–수행자 구조가 사용자님과 합의된 내용대로 구현됐는지 실제 코드와 관련 테스트를 대조하여 시험하고, 충족·불충족·미확인을 근거로 보고하십시오.';
-  rich.workflow.tasks[0].description = '# Goal\n\n**지휘자–수행자 구조**를 확인합니다.\n\n[근거](https://example.com)와 `코드`를 보존합니다.';
-  work.card.result.summary = '**구현은 확인했습니다.** 다만 **전체 판정은 아직 확정할 수 없습니다.**';
-  work.activity = '자체 검사를 다시 실행하여 통과를 확인했습니다. '.repeat(12);
-  await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
-  await richCard.locator('.managed-agent-evidence > summary').click();
-  assert.equal(await richCard.locator('.managed-agent-evidence').getAttribute('open'), null);
-  assert.doesNotMatch(await richCard.innerText(), /# Goal|\*\*|All submitted tasks completed|종료·중단 사유|최근 활동|수행 목표/);
-  assert.match(await richCard.innerText(), /전체 판정은 아직 확정할 수 없습니다/);
-  assert.ok(Array.from(await richCard.locator('.managed-agent-heading > strong').textContent()).length <= 49);
-  for (const width of [360, 795]) {
-    await page.setViewportSize({ width, height: 900 });
-    assert.equal(await richCard.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
-    const height = await richCard.evaluate(node => node.getBoundingClientRect().height);
-    assert.ok(height < (width === 360 ? 390 : 310), `Collapsed card should stay compact: ${width}px / ${height}px`);
-  }
-  if (process.env.AF_MANAGED_INFO_SCREENSHOT) await richCard.screenshot({ path: process.env.AF_MANAGED_INFO_SCREENSHOT });
-  await richCard.locator('.managed-agent-evidence > summary').focus();
-  await page.keyboard.press('Enter');
-  assert.equal(await richCard.locator('.managed-agent-evidence').getAttribute('open'), '');
-  assert.equal(await richCard.locator('.managed-agent-evidence .work-doc-card[data-kind="request"] .work-doc-heading').first().textContent(), '수행 목표');
-  // The activity row keeps line breaks (pre-wrap); the card's rendered Markdown must not show them as blank lines.
-  assert.equal(await richCard.locator('.managed-agent-evidence .work-doc-body').first().evaluate(node => getComputedStyle(node).whiteSpace), 'normal');
-  assert.match(await richCard.locator('.managed-agent-evidence').innerText(), /지휘자–수행자 구조|자체 검사를 다시 실행/);
-  assert.doesNotMatch(await richCard.locator('.managed-agent-evidence').innerText(), /\*\*|# Goal|All submitted tasks completed/);
-  assert.equal(await richCard.locator('.managed-agent-heading > strong').getAttribute('title'), rich.workflow.title);
-  rich.status = 'failed'; rich.terminalReason.message = '검사 실패로 중단되었습니다.';
-  await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
-  assert.match(await richCard.locator(':scope > .managed-agent-facts').innerText(), /검사 실패로 중단되었습니다/);
-  // A successful acknowledgement must not read as task completion after a runtime failure.
-  rich.status = 'runtime-error'; rich.taskMode = 'work';
-  rich.terminalReason.message = 'managed child did not complete';
-  rich.workflow.title = '기존 유휴 수행자 세션에 이번 요청을 배정하여 수신 및 응답 반환으로 분배 테스트를 수행해 주세요.';
-  work.status = 'failed'; work.workProfile = 'workLight'; work.model = 'gpt-6-luna';
-  work.card.result.summary = '요청을 수신했고 확인 문구 DISTRIBUTE-test를 반환했습니다. Agent ID: call-test. Run ID: run-test. 프로젝트 변경은 없습니다 (changedPaths: []).';
-  work.card.receipt.changedPaths = [];
-  delete rich.workflow.tasks[0].verificationRunId;
-  delete rich.workflow.tasks[0].verificationRun;
-  await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
-  await richCard.locator('.managed-agent-evidence > summary').click();
-  assert.equal(await richCard.locator('.managed-agent-evidence').getAttribute('open'), null);
-  assert.match(await richCard.innerText(), /수행자가 작업을 완료하지 못했습니다/);
-  assert.match(await richCard.innerText(), /변경 파일 없음으로 보고됨/);
-  assert.match(await richCard.innerText(), /요청되지 않음/);
-  assert.doesNotMatch(await richCard.innerText(), /DISTRIBUTE-test|call-test|run-test|changedPaths|managed child|작업 요청 접수됨/);
-  assert.equal(await richCard.locator(':scope > .managed-agent-facts dt').first().textContent(), '실패 이유');
-  const inspect = richCard.locator('.managed-agent-actions button').first();
-  assert.equal(await inspect.textContent(), '오류 로그 확인');
-  assert.equal(await inspect.evaluate(node => {
-    const probe = document.createElement('span');
-    probe.style.backgroundColor = 'var(--af-primary-background)'; node.append(probe);
-    const matches = getComputedStyle(node).backgroundColor === getComputedStyle(probe).backgroundColor;
-    probe.remove(); return matches;
-  }), true, 'Failure action uses the shared primary button theme');
-  await inspect.focus(); await page.keyboard.press('Enter');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'control.logs.open', agentId: 'worker-rich', runId: 'work-rich' });
-  for (const width of [360, 725, 795]) {
-    await page.setViewportSize({ width, height: 900 });
-    assert.equal(await richCard.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
-    // Both boxes come from one layout: the timeline may scroll between two separate reads.
-    const boxes = await richCard.evaluate(node => [node.querySelector('.managed-agent-heading'), node.querySelector('.managed-agent-actions')].map(item => item.getBoundingClientRect().toJSON()));
-    assert.ok(boxes[1].y > boxes[0].y + boxes[0].height, 'Actions no longer compete with the title ' + width + ' ' + JSON.stringify(boxes));
-    assert.ok(await richCard.evaluate(node => node.getBoundingClientRect().height) < 410);
-    if (width === 725 && process.env.AF_MANAGED_FAILURE_SCREENSHOT) await richCard.screenshot({ path: process.env.AF_MANAGED_FAILURE_SCREENSHOT });
-  }
-  await richCard.locator('.managed-agent-evidence > summary').focus(); await page.keyboard.press('Enter');
-  assert.match(await richCard.innerText(), /DISTRIBUTE-test/);
-  assert.match(await richCard.innerText(), /managed child did not complete/);
-  assert.equal(await richCard.locator('.managed-agent-heading > strong').getAttribute('title'), rich.workflow.title);
-  await richCard.locator('.managed-agent-evidence > summary').click();
-  // Missing receipts do not imply no files changed; missing reasons stay explicitly unknown.
-  delete work.card.receipt.changedPaths;
-  delete rich.terminalReason;
-  await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
-  assert.match(await richCard.innerText(), /구체적인 이유는 기록되지 않았습니다/);
-  assert.doesNotMatch(await richCard.innerText(), /변경 파일 없음/);
-  work.card.receipt.changedPaths = ['file-one.js', 'file-two.js'];
-  await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
-  assert.match(await richCard.innerText(), /2개 파일 변경 보고됨/);
-  const facts = richCard.locator(':scope > .managed-agent-facts');
-  for (const [value, label] of [[true, '실행함'], [false, '실행하지 않음'], [undefined, '미기록']]) {
-    if (value === undefined) delete work.card.receipt.checksRun;
-    else work.card.receipt.checksRun = value;
-    await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
-    assert.equal(await facts.locator('.managed-agent-field').filter({ has: page.locator('dt', { hasText: /^수행자 자체 검사$/ }) }).locator('dd').innerText(), label);
-  }
-  rich.status = 'active'; rich.phase = 'work-running';
-  rich.completion = { work: 'completed', integration: 'preserved', cleanupPending: true };
-  work.status = 'running'; work.activity = '현재 변경 검사 중';
-  work.updatedAt = '2026-10-22T15:00:00Z';
-  await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
-  assert.match(await facts.innerText(), /현재 변경 검사 중/);
-  assert.match(await facts.innerText(), /통합 보류/);
-  assert.match(await facts.innerText(), /정리 대기/);
-  assert.match(await facts.innerText(), /2026/);
-  if (process.env.AF_CHAT_SUMMARY_SCREENSHOT) await richCard.screenshot({ path: process.env.AF_CHAT_SUMMARY_SCREENSHOT });
-  rich.completion = { work: 'completed', integration: 'merged', cleanupPending: false };
-  rich.status = 'completed'; work.status = 'completed';
-  await emit({ type: 'agents.list', agents: [work], workflows: [rich], workflowsComplete: true });
-  assert.match(await facts.innerText(), /통합 완료/);
-  assert.doesNotMatch(await facts.innerText(), /정리 대기|현재 변경 검사 중/);
+  await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true, helperNumbers: { 'main-test': { 'worker-rich': 4 } } });
+  assert.equal(await richLine.locator('.act-verb').textContent(), '보조자 4 · 탐색');
+  assert.equal(await richLine.locator(':scope > .act-error').textContent(), '보조자가 작업을 완료하지 못했습니다.');
   const filterAgents = [
     { agentId: 'filter-running', role: 'work', status: 'running' },
     { agentId: 'filter-decision', role: 'work', status: 'needs-human-decision' },
@@ -296,7 +189,7 @@ exports.checkManagedState = async function (page) {
   if (process.env.AF_CHAT_AGENTS_SCREENSHOT) await page.screenshot({ path: process.env.AF_CHAT_AGENTS_SCREENSHOT });
   await emit({ type: 'agents.list', agents: filterAgents.map(agent => ({ ...agent, status: 'completed' })), workflows: [], workflowsComplete: true });
   assert.equal(await page.locator('#agents-list .agent-item').count(), 0);
-  assert.match(await page.locator('#agents-list').innerText(), /수행자 없음/);
+  assert.match(await page.locator('#agents-list').innerText(), /보조자 없음/);
   await filters.getByRole('button', { name: '전체 4', exact: true }).click();
   assert.equal(await page.locator('#agents-list .agent-item').count(), 4);
   await page.locator('#agents-list .agent-item').first().click();

@@ -22,6 +22,8 @@ export interface OutboxEntry {
   receivedAt: string;
   scope?: { agentId?: string; conversationId?: string };
   phase: "queued" | "dispatching" | "accepted" | "failed" | "removed";
+  /** Set when the Human cleared a send whose acceptance could not be confirmed; its dispatch record is kept. */
+  dismissedAt?: string;
   dispatch?: Dispatch;
   started?: Started;
   acceptedAgentId?: string;
@@ -72,6 +74,21 @@ export class ChatOutbox {
     await this.update(entries => {
       if (entries[id] && ["queued", "failed"].includes(entries[id]!.phase)) entries[id]!.phase = "removed";
     });
+  }
+  /**
+   * Close the record of a send whose acceptance cannot be confirmed. Nothing is resent or cancelled: an entry that
+   * was already accepted stays accepted, and the dispatch identity is kept for later inspection.
+   */
+  async dismiss(id: string): Promise<boolean> {
+    let dismissed = false;
+    await this.update(entries => {
+      const entry = entries[id];
+      if (!entry) { dismissed = true; return; }
+      if (entry.started || entry.phase === "accepted") return;
+      entries[id] = { ...entry, phase: "removed", dismissedAt: new Date().toISOString() };
+      dismissed = true;
+    });
+    return dismissed;
   }
   async started(event: Started, acceptedAgentId?: string): Promise<void> {
     await this.update(entries => {

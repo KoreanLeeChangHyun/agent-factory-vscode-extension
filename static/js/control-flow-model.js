@@ -11,7 +11,7 @@ globalThis.AgentFactoryConductorFlowStatus = function (item) {
 /* Read-only graph projection. Only recorded identities establish ownership or request relationships. */
 globalThis.AgentFactoryConductorFlowModel = function (source) {
   "use strict";
-  const { chats = [], entries = [], team, rows = [], disconnected = false, tasksError = false, tracked = [], pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [] } = source;
+  const { chats = [], entries = [], helperNumbers = {}, ownerContext = {}, team, rows = [], disconnected = false, tasksError = false, tracked = [], pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [] } = source;
   const nodes = new Map(), edges = new Map(), runRequests = new Map(), messageRequests = new Map();
   const key = (...parts) => JSON.stringify(parts);
   function bindMessage(agentId, messageId, requestId) {
@@ -50,10 +50,16 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     edges.set(id, { id, from, to, label, status: status || nodes.get(to).status,
       requests: [...new Set([...(previous?.requests || []), ...requests])] });
   }
+  // A recorded context reading as { used, window } tokens; anything else is unknown (shown as "—").
+  function contextOf(value) {
+    const used = value?.usedTokens, window = value?.contextWindowTokens;
+    return Number.isFinite(used) && used >= 0 && Number.isFinite(window) && window > 0 ? { used, window } : undefined;
+  }
   // Each recorded session owns its own queries, including internal sessions of the same chat.
   function conductor(agentId, title, requests = [], prefix = "agent") {
     return add({ id: key(prefix, agentId), kind: "conductor", rank: 1, title: title || agentId, agentId: prefix === "agent" ? agentId : undefined,
-      identity: agentId, queueConductorId: prefix === "queue-conductor" ? agentId : undefined, status: "unknown", requests });
+      identity: agentId, queueConductorId: prefix === "queue-conductor" ? agentId : undefined, status: "unknown", requests,
+      context: prefix === "agent" ? contextOf(ownerContext[agentId]) : undefined });
   }
   function observed(status, restored) { return restored && !terminal(status) ? "unknown" : statusOf(status); }
   function conductorModel(owner, run) {
@@ -86,6 +92,8 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
           owner.sessionRole = chat.sessionRole;
           owner.chatId = chat.chatId;
           owner.sessionLabel = chat.sessionLabels?.[run.agentId];
+          owner.sessionNumber = chat.sessionNumbers?.[run.agentId];
+          owner.sessionClosed = Boolean(chat.closedSessions && Object.hasOwn(chat.closedSessions, run.agentId));
           owner.states.push(observed(run.status, output.restored && !run.settled));
           connect(followed, owner.id, "assigned", [followed], observed(run.status, output.restored && !run.settled));
           const original = nodes.get(followed);
@@ -131,6 +139,8 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       owner.sessionRole = chat.sessionRole;
       owner.chatId = chat.chatId;
       owner.sessionLabel = chat.sessionLabels?.[agentId];
+      owner.sessionNumber = chat.sessionNumbers?.[agentId];
+      owner.sessionClosed = Boolean(chat.closedSessions && Object.hasOwn(chat.closedSessions, agentId));
       // Assigned but not started: the request waits in this conductor (Human decision 2026-10-20).
       owner.states.push(run ? observed(run.status, output.restored && !run.settled) : requestStatus === "waiting" ? "waiting" : "unknown");
       // Header navigation must use this session's own run.
@@ -179,8 +189,12 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
         const linkedRequests = requestsOfRun(run), requests = linkedRequests.length ? linkedRequests : [taskId];
         const live = team?.status === "ok" ? team.workers?.find(worker => worker.agentId === run.agentId && worker.latestRun?.runId === run.runId)?.latestRun : undefined;
         const state = tasksError && !terminal(run.status) ? "unknown" : statusOf(live?.status || run.status);
+        // A helper is named after the owner session that called it (A04-1): its number among that owner's helpers.
+        const helperNumber = helperNumbers[entry.mainAgentId]?.[run.agentId];
         const worker = add({ id: key("run", run.agentId, run.runId), kind: run.role === "verification" ? "verification" : "performer", rank: 3,
           title: task.title, status: state, requests, agentId: run.agentId, runId: run.runId, identity: run.agentId,
+          ...(Number.isSafeInteger(helperNumber) ? { helperNumber } : {}), workProfile: run.role === "verification" ? "verification" : run.workProfile,
+          model: run.model, provider: run.provider, context: contextOf(run.context),
           workflowId: entry.id, taskId: task.id, progressKey: live?.progressKey, resultRecorded: run.result?.availability === "recorded" || Boolean(run.receipt) || live?.report === "present", resultText: run.result?.summary,
           startedAt: run.startedAt, finishedAt: run.finishedAt,
           detail: live?.liveActivity?.title || live?.liveActivity?.text || run.result?.summary,

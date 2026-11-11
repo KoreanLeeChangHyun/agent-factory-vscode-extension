@@ -28,10 +28,7 @@ async function checkOutputPresenter(page) {
   await emit(snapshot([choice, b]));
   await emit({ type: 'decision.pending', runId: 'a', canApprove: true, approval: { request: choice.text, irreversible: [] } });
   await emit({ type: 'run.state', running: false });
-  const button = output.locator('[data-run-id="a"] .decision-actions button');
-  assert.equal(await button.count(), 1, 'Decision controls stay bound to their source run');
-  await button.click();
-  assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'decision.approve').at(-1).runId), 'a');
+  assert.equal(await output.locator('.decision-actions button').count(), 0, 'Approval is a typed reply, not a button');
   await emit({ type: 'decision.pending', runId: null });
 
   const complete = snapshot([run('a', a.request, 'completed', b.text), b]);
@@ -64,8 +61,7 @@ async function checkOutputPresenter(page) {
   assert.equal(await synthesized.locator('details [data-run-id="s2"]').count(), 0, 'Pending questions are never hidden');
   assert.equal(await synthesized.locator('[data-run-id="s2"]').isVisible(), true);
   await emit({ type: 'decision.pending', runId: 's2', canApprove: true, approval: { request: synthesisRuns[1].text, irreversible: [] } });
-  await synthesized.locator('[data-run-id="s2"] .decision-actions button').click();
-  assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'decision.approve').at(-1).runId), 's2');
+  assert.equal(await synthesized.locator('.decision-actions').count(), 0);
   await emit({ type: 'decision.pending', runId: null });
 
   for (const width of [721, 360]) {
@@ -292,10 +288,10 @@ async function checkOutputPlacement(page) {
   await emit(route('m4', 'completed', primary, 2));
   await emit(started('m4'));
   const mark = page.locator('[data-id="m4"] .message-assignment');
-  assert.equal(await mark.innerText(), '배정 완료 · main-d8e4d06a');
+  assert.equal(await mark.innerText(), '→main-d8e4d06a');
   assert.equal(await mark.getAttribute('title'), primary, 'the full session ID stays available on hover');
   await emit(route('m4', 'completed', primary + '-c1', 3));
-  assert.equal(await mark.innerText(), '배정 완료 · main-d8e4d06a-c1', 'a later distribution to a free session updates the mark');
+  assert.equal(await mark.innerText(), '→main-d8e4d06a-c1', 'a later distribution to a free session updates the mark');
   await emit(route('m5', 'failed', undefined, 1));
   await emit(started('m5'));
   assert.equal(await page.locator('[data-id="m5"] .message-assignment').count(), 0, 'no mark without a completed assignment');
@@ -308,7 +304,7 @@ async function checkOutputPlacement(page) {
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   await page.locator('[data-id="m4"] .message-assignment').waitFor();
-  assert.equal(await page.locator('[data-id="m4"] .message-assignment').innerText(), '배정 완료 · main-d8e4d06a-c1', 'the mark survives reload');
+  assert.equal(await page.locator('[data-id="m4"] .message-assignment').innerText(), '→main-d8e4d06a-c1', 'the mark survives reload');
 }
 module.exports.checkOutputPlacement = checkOutputPlacement;
 
@@ -439,8 +435,7 @@ async function checkDirectSessionOutput(page) {
   const decision = page.locator('[data-id="question-output"]');
   assert.match(await decision.innerText(), /진행할까요/);
   assert.equal(await decision.locator('.output-request').count(), 0);
-  await decision.locator('.decision-actions button').click();
-  assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'decision.approve').at(-1).runId), question.runId);
+  assert.equal(await decision.locator('.decision-actions').count(), 0);
   await emit({ type: 'decision.pending', runId: null });
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();

@@ -17,8 +17,8 @@ async function checkMessageSubmission(page) {
   const sent = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
   assert.equal(sent.execution.businessMode, 'normal');
   assert.match(sent.text, /^Original contract request \S/);
-  await page.locator('#pending-queue-toggle').click();
-  assert.match(await page.locator('#pending-message-queue').innerText(), /Original contract request/);
+  // Before the Host starts it, the sent message already shows in the conversation as waiting.
+  assert.match(await page.locator(`#timeline > article.message-pending[data-pending-id="${sent.id}"]`).innerText(), /Original contract request/);
   const submission = { taskMode: 'direct', businessMode: 'contract', goal: false, guidance: '\n\nExact app-added guidance <script>unsafe()</script>' };
   await page.evaluate(({ sent, submission }) => window.postMessage({ type: 'chat.started', id: sent.id, text: sent.text, attachments: [], submission }, '*'), { sent, submission });
   const message = page.locator(`[data-id="${sent.id}"]`);

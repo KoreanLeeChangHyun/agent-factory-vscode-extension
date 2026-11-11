@@ -26,7 +26,6 @@ globalThis.AgentFactoryChat.pipelineStatus = function (host) {
     if (!state.runtimeAvailable) return t("ui.offline");
     const active = [];
     if (Object.values(state.messageRoutes || {}).some(isRouting)) active.push(t("pipeline.router.running"));
-    if (state.timeline.some(item => item.presentation?.editor?.status === "running")) active.push(t("pipeline.editor.running"));
     return active.join(" · ") || t("pipeline.idle");
   }
 
@@ -34,7 +33,7 @@ globalThis.AgentFactoryChat.pipelineStatus = function (host) {
     const element = document.getElementById(id);
     element.hidden = !activity;
     element.classList.toggle("is-progressing", Boolean(activity));
-    element.dataset.flow = activity ? role === "router" ? "dispatch" : "collect" : "settled";
+    element.dataset.flow = activity ? "dispatch" : "settled";
     element.dataset.feedback = "";
     const key = activity?.key;
     if (key && !starts.has(key)) starts.set(key, Date.parse(activity.at) || Date.now());
@@ -54,26 +53,23 @@ globalThis.AgentFactoryChat.pipelineStatus = function (host) {
     document.body.classList.toggle("pipeline-screen", active);
     clearInterval(timer); timer = undefined;
     if (!active) {
-      document.getElementById("output-progress").hidden = true;
       document.querySelector("#agent-progress .run-status-meta").hidden = false;
       return false;
     }
     const routes = Object.values(state.messageRoutes || {});
-    const outputs = state.timeline.filter(item => item.presentation).map(item => item.presentation);
     const routingRoutes = routes.filter(isRouting);
     for (const item of routingRoutes) {
       const key = routeKey(item);
       if (!starts.has(key)) starts.set(key, Date.parse(item.observedAt) || Date.now());
     }
+    // Only the Router runs a model between the message and its session; the Output (editor) role was removed on
+    // 2026-11-09 (Human, message c43ad6b4), so answers appear as their sessions wrote them.
     const route = routingRoutes[0];
-    const output = outputs.find(item => item.editor?.status === "running");
     const routing = route && { key: routeKey(route), at: route.observedAt };
-    const editing = output && { key: "editor:" + output.producer + ":" + output.id, at: output.editor.startedAt };
     renderPipelineRole("agent-progress", "router", routing);
-    renderPipelineRole("output-progress", "editor", editing);
-    const live = new Set([...routingRoutes.map(routeKey), editing?.key]);
+    const live = new Set(routingRoutes.map(routeKey));
     for (const key of starts.keys()) if (!live.has(key)) starts.delete(key);
-    if ((routing || editing) && !document.hidden) timer = setInterval(() => renderPipelineStatus(enabled), 1000);
+    if (routing && !document.hidden) timer = setInterval(() => renderPipelineStatus(enabled), 1000);
     return true;
   }
   document.addEventListener("visibilitychange", () => { if (enabled) renderPipelineStatus(true); });

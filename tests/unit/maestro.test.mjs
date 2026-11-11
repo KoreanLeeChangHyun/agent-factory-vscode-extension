@@ -367,7 +367,7 @@ test('restored tabs rebind their project; duplicates and races with manual openi
   const a=restored(2);await f.windows.revive('/projects/A',a);
   assert.equal(a.disposed,false);assert.equal(a.webview.html,'<html>Center</html>');assert.equal(a.webview.options.enableScripts,true);
   // The only open project needs no name in its tab title.
-  assert.equal(a.title,'Work');assert.equal(a.viewColumn,2,'Restored tab keeps the position VS Code restored');
+  assert.equal(a.title,'Owners');assert.equal(a.viewColumn,2,'Restored tab keeps the position VS Code restored');
   a.send({type:'client.ready'});await settle();
   assert.equal(JSON.stringify(a.messages.find(value=>value.type==='control.center.project')),JSON.stringify({type:'control.center.project',projectRoot:'/projects/A',view:'flow',tabOrder:[]}));
   assert.ok(a.messages.some(value=>value.type==='project.tasks'));

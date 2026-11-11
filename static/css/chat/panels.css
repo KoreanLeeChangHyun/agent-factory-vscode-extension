@@ -159,7 +159,6 @@
 #notes-attachments { display: grid; gap: 8px; flex: 0 1 auto; min-height: 0; max-height: 35%; overflow: auto; }
 .notes-attachment { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .notes-attachment img { display: block; max-width: 100%; max-height: 180px; object-fit: contain; object-position: left; }
-.notes-attachment-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .notes-attachment-name { min-width: 0; overflow-wrap: anywhere; }
 .notes-attachment-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
 #notes-status { margin: 0; font-size: 11px; overflow-wrap: anywhere; color: var(--af-muted); }
@@ -232,16 +231,10 @@
 #unit-create-dialog label { display: flex; flex-direction: column; gap: 7px; min-width: 0; margin-bottom: 16px; font-size: 12px; }
 #unit-create-dialog input, #unit-create-dialog textarea { box-sizing: border-box; width: 100%; min-width: 0; font: inherit; color: var(--vscode-input-foreground); background-color: var(--vscode-input-background, #1e1e1e); border: 1px solid var(--vscode-input-border, #454545); border-radius: 6px; padding: 8px 10px; }
 
-.unit-create-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-
 #unit-create-dialog #unit-create-error { color: var(--vscode-errorForeground, #f48771); }
 #unit-create-dialog footer { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--vscode-panel-border, #ffffff18); }
 #unit-create-dialog button { padding: 7px 16px; border-radius: 6px; cursor: pointer; border: 1px solid var(--af-button-border); background: var(--af-button-background); color: var(--af-button-foreground); }
 #unit-create-dialog #unit-create-submit { background: var(--af-primary-background); color: var(--af-primary-foreground); }
-
-@media (max-width: 420px) {
-  .unit-create-columns { grid-template-columns: 1fr; gap: 0; }
-}
 
 @supports (appearance: base-select) {
   #unit-create-dialog option { overflow-wrap: anywhere; white-space: normal; }

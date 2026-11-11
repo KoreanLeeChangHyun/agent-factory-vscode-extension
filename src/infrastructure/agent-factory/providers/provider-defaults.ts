@@ -24,7 +24,7 @@ export function factoryAgentPresets(): {id: string; name: string; settings: Agen
   const designers: Record<string, AgentModelSetting | undefined> = {codex: luna, claude: undefined, antigravity: model("gemini-4-argon", "high")};
   return [...sets.map(([id, name, models]) => ({id: `factory-${id}`, name,
     // Explorer and Scribe start from the Worker (workLight) model of each set. Supplied sets never choose a Resolver.
-    settings: mergeAgentSettings({...Object.fromEntries(AGENT_ROLES.filter(role => role !== "resolver" && role !== "router" && role !== "editor" && role !== "direct" && role !== "designer").map((role, index) => [role, {...(models[index] ?? models[2])}])),
+    settings: mergeAgentSettings({...Object.fromEntries(AGENT_ROLES.filter(role => role !== "resolver" && role !== "router" && role !== "direct" && role !== "designer").map((role, index) => [role, {...(models[index] ?? models[2])}])),
       ...(designers[id] ? {designer: {...designers[id]}} : {})})})),
   // Maestro's stored roles follow the host's providers (refreshMaestroSet); this is its value before the first observation.
   {id: MAESTRO_SET_ID, name: MAESTRO_SET_NAME, settings: mergeAgentSettings(maestroFallbackSettings())}];

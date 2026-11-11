@@ -448,49 +448,44 @@ async function checkSemanticSettings(page) {
   await emit({type: 'models.list', models: ['gpt-main', 'gpt-router', 'gpt-editor', 'claude-editor', 'gemini-unsupported']});
   await page.locator('#model-button').click();
   const row = role => page.locator('#model-menu > .agent-model-row[data-agent-role="'+role+'"]');
-  const roles = ['main','router','editor','resolver','work','workLight','explore','scribe','verification'];
+  // The Output (editor) row was removed with its role on 2026-11-09 (Human, message c43ad6b4).
+  // The Resolver row is hidden for now (Human, 2026-11-10: "해결사는 일단 필요없고").
+  const roles = ['main','router','work','workLight','explore','scribe','verification'];
   assert.deepEqual(await page.locator('#model-menu > .agent-model-row').evaluateAll(rows => rows.map(r => r.dataset.agentRole)), roles);
-  assert.match(await row('router').textContent(), /분배자/); assert.match(await row('editor').textContent(), /출력자/);
+  assert.match(await row('router').textContent(), /분배자/); assert.equal(await row('editor').count(), 0);
   await chooseModel(row('router'), 'gpt-router');
   await row('router').locator('input').fill('1');
   await row('router').locator('button[data-field="fast"]').click();
-  await chooseModel(row('editor'), 'gpt-editor');
-  await row('editor').locator('input').fill('3');
-  assert.equal(await row('editor').locator('button[data-field="fast"]').getAttribute('aria-pressed'), 'false');
   assert.equal(await row('main').locator('button[data-field="fast"]').getAttribute('aria-pressed'), 'true');
   let saved = await page.evaluate(() => window.saved);
   assert.deepEqual(saved.agentModels.router, {model:'gpt-router', reasoningEffort:'low', fast:true});
-  assert.deepEqual(saved.agentModels.editor, {model:'gpt-editor', reasoningEffort:'high', fast:false});
+  assert.equal(saved.agentModels.editor, undefined);
   // Restore independent values, including Fast=false, after a host reload.
   await emit({...init, agentModels:saved.agentModels, agentFastModes:saved.agentFastModes});
   assert.equal(await row('router').locator('button[data-field="fast"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(await row('editor').locator('button[data-field="fast"]').getAttribute('aria-pressed'), 'false');
-  await row('editor').locator('button[data-field="model"]').click();
-  assert.equal(await row('editor').locator('.model-picker-option[data-value="gemini-unsupported"]').count(), 0);
-  await row('editor').locator('.model-vendor-tab').filter({hasText:'Anthropic'}).click();
-  await row('editor').locator('.model-picker-option[data-value="claude-editor"]').click();
-  assert.equal(await row('editor').locator('button[data-field="fast"]').count(), 0);
+  await row('router').locator('button[data-field="model"]').click();
+  assert.equal(await row('router').locator('.model-picker-option[data-value="gemini-unsupported"]').count(), 0);
   await page.keyboard.press('Escape');
   await page.locator('#prompt').fill('의미별로 질문을 나누고 결과를 정리해 주세요');
   await page.locator('#prompt').press('Enter');
   const sent = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
   assert.equal(sent.execution.model, 'gpt-main');
   assert.deepEqual(sent.execution.agentModels.router, {model:'gpt-router', reasoningEffort:'low', fast:true});
-  assert.deepEqual(sent.execution.agentModels.editor, {model:'claude-editor', reasoningEffort:'high'});
+  assert.equal(sent.execution.agentModels.editor, undefined, 'the removed Output role is never sent');
   // A locked Main session must not disable tool-free role model/effort controls.
   saved = await page.evaluate(() => window.saved);
   await emit({...init, agentId:'main-locked', agentModels:saved.agentModels, agentFastModes:saved.agentFastModes,
     capabilities:{...init.capabilities, sessionProvider:'codex'}});
   await page.locator('#model-button').click();
   assert.equal(await row('router').locator('button[data-field="model"]').isDisabled(), false);
-  assert.equal(await row('editor').locator('input').isDisabled(), false);
+  assert.equal(await row('router').locator('input').isDisabled(), false);
   // Both the chat menu and stored-set editor use the new roles in the same order.
   const custom = {main:{model:'gpt-main',reasoningEffort:'medium'}, ...saved.agentModels, fastByRoleModel:saved.agentFastModes};
   await emit({type:'agent.defaults', settings:{global:{},project:{},projectAvailable:true,defaultSetId:'custom',
     presets:[{id:'custom',scope:'global',name:'Custom',settings:custom,isDefault:true}]}});
   for (const size of [{width:465,height:556},{width:721,height:402}]) {
     await page.setViewportSize(size);
-    for (const role of ['router','editor']) {
+    for (const role of ['router']) {
       await row(role).scrollIntoViewIfNeeded();
       const box = await row(role).boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= size.width && box.y >= 0 && box.y + box.height <= size.height, JSON.stringify({size,role,box}));
@@ -500,10 +495,10 @@ async function checkSemanticSettings(page) {
   await page.locator('#status-settings-button').evaluate(el => el.click());
   await page.locator('#settings-tab-agents').click();
   assert.deepEqual(await page.locator('#agent-default-fields > .agent-model-row').evaluateAll(rows => rows.map(r=>r.dataset.agentRole)), roles);
-  const editor = page.locator('#agent-default-fields [data-agent-role="editor"]');
-  await editor.locator('input').fill('2');
+  const router = page.locator('#agent-default-fields [data-agent-role="router"]');
+  await router.locator('input').fill('2');
   assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(m=>m.type==='agent.preset.field').at(-1)),
-    {type:'agent.preset.field',scope:'global',name:'Custom',role:'editor',field:'reasoningEffort',value:'medium'});
-  assert.equal(await page.evaluate(()=>window.saved.agentModels.editor.reasoningEffort),'high','Stored set editing leaves existing chat independent');
+    {type:'agent.preset.field',scope:'global',name:'Custom',role:'router',field:'reasoningEffort',value:'medium'});
+  assert.equal(await page.evaluate(()=>window.saved.agentModels.router.reasoningEffort),'low','Stored set editing leaves existing chat independent');
 }
 module.exports.checkSemanticSettings = checkSemanticSettings;

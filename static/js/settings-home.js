@@ -22,13 +22,9 @@ globalThis.AgentFactorySettingsHome = {
     // Configuration categories retain their controls and save handlers.
     const tabs = [...settings.querySelectorAll("[data-settings-tab]")];
     const tablist = settings.querySelector('[role="tablist"]');
-    const icons = {
-      general: 'M2 4h12M2 8h12M2 12h12M5 2v4M11 6v4M6 10v4',
-      agents: 'M5 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4M1.5 13c.3-2 1.5-3 3.5-3s3.2 1 3.5 3M10 3a2 2 0 0 1 0 4M10.5 10c2 0 3 1 3.5 3',
-      providers: 'm6 5-2-2-2 2 3 3m5 3 2 2 2-2-3-3M5 11l6-6',
-      status: 'M2 3h12v10H2zM4 10h2M8 10h4',
-      bot: 'M4 5h8v8H4zM8 2v3M2 8v3M14 8v3M6 8h.1M10 8h.1M6 11h4'
-    };
+    // The shared icon set (static/js/icon-set.js) for each settings tab.
+    const shared = globalThis.AgentFactoryIcons.paths;
+    const icons = { general: shared.settings, agents: shared.performers, providers: shared.providers, status: shared.status, bot: shared.bot };
     for (const tab of tabs) {
       if (!icons[tab.dataset.settingsTab]) continue;
       const key = tab.dataset.i18n, label = t(key);
@@ -36,7 +32,7 @@ globalThis.AgentFactorySettingsHome = {
       tab.dataset.i18nAriaLabel = key;
       tab.setAttribute("aria-label", label); tab.title = label;
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
+      svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
       const path = document.createElementNS(svg.namespaceURI, "path"); path.setAttribute("d", icons[tab.dataset.settingsTab]); svg.append(path);
       const caption = document.createElement("span"); caption.className = "settings-tab-caption"; caption.dataset.i18n = key; caption.textContent = label;
       tab.replaceChildren(svg, caption);

@@ -189,3 +189,24 @@ test("screen masking survives protocol and outbox restore without changing model
   assert.equal(observed.text, input.text);
   assert.equal(observed.execution.secureInput, undefined);
 });
+
+// Human request 2026-11-09: an unconfirmed send can be cleared without resending or cancelling it.
+test("dismissing an unconfirmed send closes its record but never an accepted one", async () => {
+  const disk = storage(), outbox = new ChatOutbox(disk, "queue");
+  await outbox.enqueue(request("a"), "workspace-write", true);
+  await outbox.enqueue(request("b"), "workspace-write", true);
+  let key;
+  const runtime = { async send(_agent, _text, options) { key = options.composerDispatchId; throw new Error("connection lost"); } };
+  await assert.rejects(outbox.wrap(runtime).send("main-lane", "exact", { messageId: "a" }), /connection lost/);
+  assert.equal(outbox.get("a").phase, "dispatching");
+  assert.equal(await outbox.dismiss("a"), true);
+  const dismissed = new ChatOutbox(disk, "queue").get("a");
+  assert.equal(dismissed.phase, "removed");
+  assert.equal(dismissed.dispatch.args[2].composerDispatchId, key, "the dispatch identity is kept for inspection");
+  assert.ok(dismissed.dismissedAt);
+  await assert.rejects(outbox.wrap(runtime).send("main-lane", "exact", { messageId: "a" }), /withdrawn/, "a dismissed send is never dispatched again");
+  await outbox.started({ type: "chat.started", id: "b", text: "message b", attachments: [], submission: { runId: "run-b" } }, "main-lane");
+  assert.equal(await outbox.dismiss("b"), false, "an accepted send keeps its record");
+  assert.equal(outbox.get("b").phase, "accepted");
+  assert.equal(await outbox.dismiss("missing"), true, "a send with no host record has nothing to close");
+});

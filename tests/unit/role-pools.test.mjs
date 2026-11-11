@@ -59,7 +59,7 @@ test("the Resolver is its own role-set row with no fallback and no supplied pres
   const settings = readFileSync(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
   // The set editor lists every role, Conductor-side first, then performers including the Resolver (Human request 2026-10-18).
   // The performer (direct) mode row sits beside the Conductor (Human request 2026-10-19).
-  assert.match(settings, /\["conductor", "\w+", \["main", "direct", "router", "editor"\]\]/);
+  assert.match(settings, /\["conductor", "\w+", \["router", "main", "direct"\]\]/);
   assert.match(settings, /for \(const role of ROLE_GROUPS\.flatMap/);
   const host = readFileSync(new URL("../../src/infrastructure/vscode/windows/control-center-window.ts", import.meta.url), "utf8");
   assert.match(host, /message\.action === "configure-resolver" \? "resolver"/);
@@ -202,6 +202,8 @@ test("Resolver defaults follow the set's provider and never override an explicit
   const host = readFileSync(new URL("../../src/infrastructure/vscode/chat/conductor-queue-bridge.ts", import.meta.url), "utf8");
   assert.match(host, /action: "configure-chat-resolver"/);
   const settings = readFileSync(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
-  // Roles are listed under Conductor and Performer headings (Human request 2026-10-18); the Resolver is a performer row.
-  assert.match(settings, /\["performer", "\w+", \["work", "workLight", "explore", "scribe", "designer", "verification", "resolver"\]\]/, "the chat menu lists the Resolver row");
+  // Roles are listed under Conductor and Performer headings (Human request 2026-10-18). The Resolver row is hidden for
+  // now (Human, 2026-11-10: "해결사는 일단 필요없고"); its saved setting and default stay.
+  // Helpers in working order (Human 2026-11-10, messages b85a1870, f8809aaa): explore, fix, build, docs, image, verify.
+  assert.match(settings, /\["performer", "\w+", \["explore", "workLight", "work", "scribe", "designer", "verification"\]\]/, "the chat menu hides the Resolver row");
 });

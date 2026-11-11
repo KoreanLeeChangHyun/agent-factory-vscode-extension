@@ -1915,6 +1915,14 @@ test("the Work isolation toggle is stored per project, defaults off and reaches 
   assert.equal(JSON.stringify(posted), JSON.stringify([["two", { type: "workIsolation.updated", value: true }]]));
   await manager.handleMessage(panels[1], { type: "workIsolation.set", value: false });
   assert.equal(manager.workIsolation(), false);
+  // An owner session's own value (its numbered tab) is kept apart and leaves the project's value as it was.
+  posted.length = 0;
+  await manager.handleMessage(panels[0], { type: "workIsolation.set", value: true, agentId: "main-chat-c2" });
+  assert.equal(manager.workIsolation(), false);
+  assert.equal(JSON.stringify(manager.sessionWorkIsolation()), JSON.stringify({ "main-chat-c2": true }));
+  assert.equal(JSON.stringify(posted), JSON.stringify([["two", { type: "workIsolation.updated", value: true, agentId: "main-chat-c2" }]]));
+  storage.set("agentFactory.mainChat.sessionWorkIsolation", { "main-chat-c2": false, broken: "on" });
+  assert.equal(JSON.stringify(manager.sessionWorkIsolation()), JSON.stringify({ "main-chat-c2": false }));
 });
 
 
@@ -1925,7 +1933,7 @@ test("chat confirmation replay covers every accepted batch member after completi
   const managed = { state: {}, panel: { webview: { async postMessage(message) { posted.push(message); return true; } } },
     startedMessages: started, pendingMessageIds: new Set(["third"]), controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: false } };
   await manager.handleMessage(managed, { type: "chat.status", ids: ["first", "second", "third", "unknown", "first"] });
-  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [...started, { type: "chat.pending", id: "third" }, { type: "chat.rejected", id: "unknown" }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [...started, { type: "chat.pending", id: "third" }, { type: "chat.rejected", id: "unknown", reason: "no-record" }]);
   posted.length = 0;
   await manager.handleMessage(managed, { type: "chat.send", id: "first", text: "first", attachments: [], execution: { fast: false, goal: false } });
   assert.deepEqual(posted, [started[0]], "a recovered accepted identity replays acknowledgement only");
@@ -2078,6 +2086,7 @@ async function pendingActionFixture(options) {
   const center = { webview: { async postMessage(message) { replies.push(structuredClone(message)); return true; } } };
   f.manager.panels.set(chatId, f.managed);
   f.manager.controlCenterWindows = () => ({
+    recordedRoute: (project, chat, id) => project === root ? store.snapshot().find(item => item.chatId === chat)?.routes.find(route => route.messageId === id) : undefined,
     pendingQuery: (project, chat, id) => project === root && Boolean(store.pending(chat, id)),
     dismissPendingQuery: async (project, chat, id) => project === root && store.dismissPending(chat, id)
   });
@@ -2282,6 +2291,25 @@ test("input an earlier host stored as failed without a reason is verified and di
   assert.equal(f.queries.length, 1);
 });
 
+test("input whose routing failed stays failed: reconnect never resends it, only an explicit retry does", async () => {
+  // Observed 2026-11-08: two inputs whose routing failed on 11-05 and 11-07 were left queued in the outbox and ran again
+  // when the chat reconnected, without the Human asking.
+  const f = await pendingActionFixture();
+  await f.outbox.enqueue(f.snapshot("routed-now"), "workspace-write", true, { agentId: f.managed.state.agentId });
+  await f.manager.recordRoutingFailure(f.managed, { messageId: "routed-now", status: "failed", explanation: "Bot turn failed" });
+  assert.equal(f.outbox.get("routed-now").phase, "failed", "a routing failure is recorded the moment it is traced");
+  assert.equal(f.outbox.get("routed-now").failure.message, "Bot turn failed");
+  // An input a reload or crash left queued after its routing failure was recorded.
+  await f.outbox.enqueue(f.snapshot("left-queued"), "workspace-write", true, { agentId: f.managed.state.agentId });
+  f.store.record(f.chatId, "Original chat", { route: { messageId: "left-queued", producer: "host", revision: 1, status: "failed", request: "left-queued", explanation: "Bot turn failed" } });
+  await f.manager.reconcileChatRequests(f.managed, ["routed-now", "left-queued"]);
+  assert.equal(f.sent.length, 0, "reconnect resends neither");
+  assert.equal(f.outbox.get("left-queued").phase, "failed");
+  assert.deepEqual(f.posted.filter(item => item.type === "chat.rejected").map(item => [item.id, item.retryable]), [["routed-now", true], ["left-queued", true]]);
+  await f.act("left-queued", "retry");
+  assert.deepEqual(f.sent.map(item => item.id), ["left-queued"], "the Human's explicit retry still sends it");
+});
+
 test("acceptance lookup failure preserves unverified input as unknown and dispatches nothing until the lookup succeeds", async () => {
   const f = recoveryFixture({ unavailable: true });
   await f.outbox.enqueue(f.snapshot("stale"), "workspace-write", true, { agentId: "main-fixture" });
@@ -2382,10 +2410,33 @@ test("a reopened chat restores the turns of every Main session of the chat, in r
   const merged = await manager.chatHistory(client, "main-one");
   assert.equal(merged.conversationId, "conversation-one", "the chat keeps its primary conversation");
   assert.deepEqual([...merged.messages].map(message => message.text), ["first", "answer first", "second", "answer second", "third", "answer third"]);
+  // Each restored message names the session it came from, so the chat's session tabs can show it (2026-11-08).
+  assert.deepEqual([...merged.messages].map(message => message.agentId), ["main-one", "main-one", "main-one-c1", "main-one-c1", "main-one", "main-one"]);
   assert.equal(merged.nextBefore, "run-20261018T010000000000Z-aaaa0001", "older turns of any session load on the next page");
   delete histories["main-one-c1"].nextBefore;
   assert.equal((await manager.chatHistory(client, "main-one")).nextBefore, undefined);
-  assert.equal(await manager.chatHistory({ history: client.history }, "main-one"), histories["main-one"], "a runtime without internal sessions is unchanged");
+  const single = await manager.chatHistory({ history: client.history }, "main-one");
+  assert.deepEqual(JSON.parse(JSON.stringify(single)), { ...histories["main-one"], messages: histories["main-one"].messages.map(message => ({ ...message, agentId: "main-one" })) },
+    "a runtime without internal sessions keeps its page and names the primary session");
+});
+
+test("a session tab loads that one session's history under the chat's conversation, and only a session of this chat", async () => {
+  // Human 2026-11-08 ("지휘자 세션 탭"): older messages of a session that was quiet for a while load in its own tab.
+  const lane = { conversationId: "lane-conversation", nextBefore: "run-20261018T005900000000Z-bbbb0000",
+    messages: [{ type: "user", id: "history-user-lane", runId: "run-20261018T010100000000Z-bbbb0002", text: "lane" }] };
+  const requested = [];
+  const client = { async chatSessionIds(primary) { return [primary, primary + "-c1"]; }, async history(agentId, page) { requested.push(JSON.parse(JSON.stringify([agentId, page]))); return lane; } };
+  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: false }));
+  const posted = [];
+  manager.post = async (panel, message) => { posted.push(JSON.parse(JSON.stringify(message))); };
+  const managed = { state: { agentId: "main-one", conversationId: "conversation-one" }, panel: {} };
+  await manager.restoreConversationHistory(managed, client, undefined, "main-one-c1");
+  assert.deepEqual(requested, [["main-one-c1", { limit: 50 }]], "only that session is read, from its newest page");
+  assert.deepEqual(posted, [{ type: "conversation.history", agentId: "main-one", session: "main-one-c1", history: { conversationId: "conversation-one",
+    messages: [{ ...lane.messages[0], agentId: "main-one-c1" }], nextBefore: lane.nextBefore } }]);
+  await manager.restoreConversationHistory(managed, client, "run-20261018T005900000000Z-bbbb0000", "main-other");
+  assert.equal(requested.length, 1, "a session outside this chat is never read");
+  assert.equal(posted.length, 1);
 });
 
 test("chats with messages still waiting resume in the background after a restart, once and only when not open", async () => {

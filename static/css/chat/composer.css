@@ -352,19 +352,6 @@
     padding-inline: 8px; }
 }
 
-/* Keep the queue trigger on the progress line; expanded contents stay in flow. */
-.composer-status-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 0 8px;
-  margin: 0; }
-
-/* Feedback and queue controls must not resize the task overview above them. */
-.composer-status-row > .run-status {
-  flex: 0 0 100%;
-  max-width: 100%; }
-
 .pending-queue-toggle {
   display: flex;
   flex: 0 0 auto;
@@ -427,7 +414,7 @@
 
 .submission-chevron {width: var(--af-icon-size-small);height: var(--af-icon-size-small); vertical-align: middle; }
 
-.submit-control, .toggle-control { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; padding: 0 6px; }
+.toggle-control { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; padding: 0 6px; }
 
 .toggle-thumb { fill: currentColor; stroke: none; }
 .toggle-control[aria-pressed="true"] .toggle-thumb { transform: translateX(10px); }
@@ -499,8 +486,6 @@
 #image-converter #image-converter-submit { min-width: 80px; margin-left: auto; background: var(--af-primary-background); color: var(--af-primary-foreground); border-color: transparent; }
 #image-converter #image-converter-submit:hover:not(:disabled) { background: var(--af-primary-hover); }
 
-.composer-status-row > .sudo-panel { flex: 0 0 100%; width: 100%; min-width: 0; margin-bottom: 8px; }
-
 .worktree-heading .icon-button { width: 26px; height: 26px; font-size: 19px; }
 .worktree-repository.setting-option { display: grid; width: 100%; box-sizing: border-box; gap: 5px; padding: 10px; text-align: left; white-space: normal; border-radius: 6px; }
 
@@ -508,23 +493,10 @@
 
 .question-menu .question-copy { display: inline-flex; align-items: center; justify-content: center; padding: 0; }
 
-/* Status and queued count share a baseline instead of reserving two mostly empty rows. */
-.composer-status-row { align-items: flex-end; gap: 4px 8px; }
-.composer-status-row > .run-status { flex: 1 1 180px; min-width: 0; }
-.composer-status-row > .input-feedback:not([hidden]) { flex: 1 0 100%; }
-
-/* Compact progress overlays the composer edge without resizing the conversation. */
-.composer-status-row { position: relative; }
-.composer-status-row:not(:has(> :not(.run-status):not([hidden]))):not(:has(.pending-queue-toggle:not([hidden]))) > .run-status:not(.is-expanded) { position: absolute; bottom: 4px; left: 0; width: 100%; margin-bottom: 0; }
-.composer-status-row > .run-status:not(.is-expanded) { margin-bottom: 4px; }
-
 /* One status line above the composer: progress at the start, queued count at the end, on the prompt text edges. */
 .composer-topline { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
 .composer-topline:has(> .agent-progress-dock > .agent-progress:not([hidden]), > .pending-queue-toggle:not([hidden]), > .input-feedback:not([hidden])) { padding-bottom: 4px; }
-.composer-status-column { flex: 1 1 0; min-width: 0; }
 .composer-topline:has(.run-status.is-expanded) { flex-wrap: wrap; }
-.composer-topline:has(.run-status.is-expanded) .composer-status-column { flex-basis: 100%; }
-
 
 .deploy-controls .setting-option { width: 100%; }
 
@@ -532,7 +504,6 @@
 .agent-progress-dock { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; padding-inline-start: 0; }
 .agent-progress-dock:has(> #agent-progress[hidden]) { display: none; }
 .pipeline-screen .agent-progress-dock { flex-wrap: wrap; gap: 4px 18px; }
-.pipeline-screen .agent-progress-dock:has(> #output-progress:not([hidden])) { display: flex; }
 .pipeline-screen .agent-progress { flex: 0 1 auto; --run-status-active-color: var(--vscode-textLink-foreground, var(--af-color-accent)); }
 /* Align the visible dot itself; the decorative ripple must not add a left inset. */
 .agent-progress .run-status-pulse { margin-inline-start: 0; }
@@ -548,73 +519,27 @@
 .agent-progress[data-feedback]:not([data-feedback=""]) .run-status-label {
   white-space: normal;
   overflow-wrap: anywhere; }
-.composer-status-column .run-status-toggle { margin-left: auto; }
-
-.composer-status-column .run-status { pointer-events: none; }
-.composer-status-column .run-status-toggle,
-.composer-status-column .run-details { pointer-events: auto; }
-
-/* Expanded task status occupies the entire row even while the queue control is visible. */
-.composer-status-row > .run-status.is-expanded { flex: 0 0 100%; width: 100%; max-width: 100%; }
 
 /* Keep the full-width panel above the existing rightmost bot and its baseline controls. */
 
-
-
-/* Preserve the initial header clearance; moved bots reserve no header space. */
-.chat-shell:has(~ .companion-layer .companion-dock:not([hidden])[data-moved="false"]) .run-status-toggle { margin-right: 80px; }
-
 /* The resting bot sits at the right end of the status line; the queued count keeps clear of it. */
 .chat-shell:has(~ .companion-layer .companion-dock:not([hidden])[data-moved="false"]) .composer-topline > .pending-queue-toggle { margin-inline-end: 80px; }
-.chat-shell:has(~ .companion-layer .companion-dock:not([hidden])[data-moved="false"]) .composer-topline:has(#agent-progress:not([hidden])) .run-status:not(.is-expanded) .run-status-toggle { max-width: calc(max(150px, 50% - 40px) - 8px); }
-
-.chat-shell:has(~ .companion-layer .companion-dock:not([hidden])[data-moved="false"]) .composer-status-row:has(> .run-status.is-expanded) { padding-bottom: 64px; }
-
-/* Workflow and its existing history actions share one right-aligned header. */
-.composer-status-column .run-status,
-.composer-status-column .run-status.is-expanded { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0; }
-.composer-status-column .run-status[hidden] { display: none; }
-.composer-status-column .run-status > .run-details { flex: 0 0 100%; }
-/* Main's working indicator, moved into the open header, stays at the left edge; the header actions keep the right. */
-.composer-status-column .run-status.is-expanded > .agent-progress { flex: 0 1 auto; margin-inline-end: auto; }
-.composer-status-column .run-status > .run-status-toggle { margin: 0; flex: 0 1 auto; max-width: calc(100% - 36px); }
-.composer-status-column .workflow-history { pointer-events: auto; }
 .workflow-history { position: relative; flex: 0 0 auto; display: flex; align-items: center; }
 .workflow-history::before, .workflow-history-items > details + details::before { content: ""; width: 1px; height: 12px; background: var(--af-muted); opacity: .3; margin-inline: 6px; flex-shrink: 0; }
 .workflow-history-items { display: flex; align-items: center; }
 .workflow-history-items > .task-history { display: flex; align-items: center; border: 0; margin: 0; padding: 0; }
-.history-action { display: flex; align-items: center; cursor: pointer; min-height: 24px; padding: 3px 4px; border: 0; border-radius: 0; background: transparent; color: var(--af-foreground); font: inherit; white-space: nowrap; list-style: none; }
-.history-action:hover { color: var(--af-color-accent); }
-.history-action:focus-visible {--af-focus-offset: -1px; }
-.workflow-history .history-overflow { display: none; }
-.workflow-history.is-compact .history-overflow { display: flex; }
 .workflow-history.is-compact .workflow-history-items { display: none; }
 .workflow-history.is-compact.is-open .workflow-history-items { display: flex; position: absolute; right: 0; top: 100%; z-index: 100; flex-direction: column; align-items: stretch; padding: 4px; background: var(--af-menu-background); border: 1px solid var(--af-menu-border); }
 .workflow-history.is-compact .workflow-history-items > details + details::before { display: none; }
 .workflow-history .task-history-list.is-flyout { pointer-events: auto; }
 .chat-shell:has(~ .companion-layer .companion-dock:not([hidden])[data-moved="false"]) .workflow-history { margin-right: 80px; }
-.chat-shell:has(~ .companion-layer .companion-dock:not([hidden])[data-moved="false"]) .run-status-toggle { margin-right: 0; }
-
-.composer-status-column .run-status > .run-status-toggle { max-width: calc(var(--workflow-header-width, 100%) - 36px); }
-.composer-status-column .run-status:has(.workflow-history:not(.is-compact)) > .run-status-toggle { max-width: calc(var(--workflow-header-width, 100%) - 174px); }
-.composer-topline:has(#agent-progress:not([hidden])) .composer-status-column .run-status:not(.is-expanded) > .run-status-toggle { max-width: calc(var(--workflow-header-width, 100%) - 36px); }
-.composer-topline:has(#agent-progress:not([hidden])) .composer-status-column .run-status:not(.is-expanded):has(.workflow-history:not(.is-compact)) > .run-status-toggle { max-width: calc(var(--workflow-header-width, 100%) - 174px); }
-
-/* Queue count follows the workflow/history header; its list stays below the status row. */
-.composer-status-column .run-status > .pending-queue-toggle { pointer-events: auto; margin: 0 0 0 8px; max-width: none; white-space: nowrap; }
 .chat-shell:has(~ .companion-layer .companion-dock:not([hidden])[data-moved="false"]) .run-status:has(> .pending-queue-toggle:not([hidden])) > .workflow-history { margin-right: 0; }
 .chat-shell:has(~ .companion-layer .companion-dock:not([hidden])[data-moved="false"]) .run-status > .pending-queue-toggle { margin-right: 80px; }
 
-.composer-status-column .run-status.is-expanded:has(> .pending-queue-toggle:not([hidden])) > .agent-progress { max-width: max(0px, calc(100% - var(--queue-header-width, 0px) - 116px)); }
-
 /* Share the available height when both scrollable lists are open on a small webview. */
 @media (max-height: 600px), (max-width: 480px) {
-  .composer-topline:has(#pending-message-queue:not([hidden])) .run-details { max-height: 18vh; }
   .composer-topline:has(.run-status.is-expanded) #pending-message-queue { max-height: min(180px, 20vh); }
 }
-
-/* A feedback row needs an in-flow status header after the composer tabs are removed. */
-.composer-topline:has(.agent-progress-dock > #agent-progress[data-feedback]:not([data-feedback=""]):not([hidden])) .composer-status-row > .run-status:not(.is-expanded) { position: static; }
 
 /* Restored from dea8805 (removed in 6fb18a8): the Astra starfield, unchanged in look and conditions. */
 /* The constellation fills the composer, behind its text and controls. */
@@ -701,6 +626,15 @@
 .prompt-shortcut-menu:not(.is-editing) { display: flex; flex-direction: column; height: min(50vh, 420px, var(--prompt-shortcut-available-height, 420px)); overflow-y: hidden; }
 .prompt-shortcut-menu:not(.is-editing) > * { flex: 0 0 auto; }
 .prompt-shortcut-menu:not(.is-editing) > .prompt-shortcut-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: start; }
+/* Mentions read as keywords (Human 2026-11-10, message 18de6733): the composer's text is drawn by a mirror under the
+   transparent textarea text, so "@A01" can take its own colour while the caret and selection stay native. */
+.prompt-mention-mirror { position: absolute; z-index: 1; box-sizing: border-box; overflow: hidden; margin: 0; border: 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; color: var(--af-input-foreground); pointer-events: none; }
+.prompt-mention-mirror[hidden] { display: none; }
+/* The caret follows currentColor, which the transparent text would hide: it keeps the input colour (observed 2026-11-10). */
+.prompt-surface #prompt.has-mentions { z-index: 2; color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--af-input-foreground); }
+.session-mention { color: var(--vscode-textLink-foreground, #4daafc); font-weight: 600; }
+.message-content .session-mention { border-radius: 3px; padding: 0 2px; background: color-mix(in srgb, var(--vscode-textLink-foreground, #4daafc) 14%, transparent); }
+.prompt-shortcut-menu.session-mention-menu { height: auto; max-height: min(50vh, 320px); }
 .prompt-shortcut-menu.is-editing { max-height: min(420px, var(--prompt-shortcut-available-height, 420px)); }
 .prompt-shortcut-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .prompt-shortcut-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
@@ -730,21 +664,6 @@
   .prompt-shortcut-editor label { gap: 2px; }
 }
 
-#secure-input-toggle.is-active { color: var(--vscode-textLink-foreground); }
-/* Zero-minimum tracks: the inputs' intrinsic width must never widen the composer. */
-/* A lightly tinted zone with a lock per row marks these as secure values, distinct from the message. */
-.secure-input-fields { display: grid; gap: 6px; margin: 0 0 6px; padding: 6px; border-radius: 6px; background: color-mix(in srgb, var(--vscode-textLink-foreground) 8%, transparent); }
-.secure-input-fields[hidden] { display: none; }
-.secure-input-row { display: grid; grid-template-columns: 14px minmax(0, 2fr) minmax(0, 3fr) 24px; gap: 6px; align-items: center; }
-.secure-input-lock { width: 14px; height: 14px; fill: none; stroke: var(--vscode-textLink-foreground); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.secure-input-remove { display: grid; width: 24px; height: 24px; padding: 0; place-items: center; border: 0; border-radius: 4px; color: var(--af-muted); background: transparent; cursor: pointer; }
-.secure-input-remove:hover { color: var(--af-foreground); background: var(--af-hover-background); }
-.secure-input-remove svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-.secure-input-key { font-family: var(--vscode-editor-font-family, monospace); }
-.secure-input-fields input { width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 6px; border: 1px solid var(--af-input-border); border-radius: 4px; color: var(--af-input-foreground); background: var(--af-input-background); font: inherit; }
-.secure-input-fields input::placeholder { color: var(--af-input-placeholder); opacity: 1; }
-.secure-input-fields input:focus { outline: 1px solid var(--af-focus-color); outline-offset: -1px; }
-
 #secure-key-attachments { flex-wrap: wrap; min-width: 0; overflow-x: visible; }
 .secure-key-attachment { flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; }
 .secure-key-attachment > button { flex: none; }
@@ -755,3 +674,4 @@
 .composer-evidence-entry > span { flex: 1; overflow-wrap: anywhere; }
 .composer-evidence-entry > button { flex: none; background: none; color: var(--af-muted); border: 0; font: inherit; cursor: pointer; }
 .composer-evidence-entry > button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+#pending-message-queue .pending-queue-detail { margin: 0 0 2px; font-size: 11px; }

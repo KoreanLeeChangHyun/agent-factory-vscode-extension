@@ -6,9 +6,9 @@ const { selectMaestroModels, maestroForProvider, MAESTRO_CANDIDATES, modelProvid
 const all = ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "gemini-4-argon", "gemini-3.8-flash"];
 const pick = settings => Object.fromEntries(Object.entries(settings).map(([role, value]) => [role, value.model ? `${value.model}${value.reasoningEffort ? ":" + value.reasoningEffort : ""}` : "-"]));
 
-test("every provider available: frontier Conductor/Expert, cheap Router/Editor/Explorer, value Worker/Scribe, cross-provider Verifier", () => {
+test("every provider available: frontier Conductor/Expert, cheap Router/Explorer, value Worker/Scribe, cross-provider Verifier", () => {
   assert.deepEqual(pick(selectMaestroModels(all)), {
-    resolver: "claude-fable-5-1:high", main: "gpt-6-astra:medium", router: "gpt-6-luna:low", editor: "gpt-6-luna:low", work: "claude-opus-5-5:high",
+    resolver: "claude-fable-5-1:high", main: "gpt-6-astra:medium", router: "gpt-6-luna:low", work: "claude-opus-5-5:high",
     workLight: "claude-sonnet-5-5:medium", explore: "gpt-6-luna:medium", scribe: "claude-sonnet-5-5:medium", designer: "gpt-6.1-sol:medium", verification: "gpt-6-astra:high"
   });
 });
@@ -29,31 +29,31 @@ test("the Resolver is the strongest model: Fable 5.1, else GPT-6 Astra, else the
 
 test("a single provider gets that provider's best model per role and a Verifier other than the Expert's model", () => {
   const codex = selectMaestroModels(["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"]);
-  assert.deepEqual(pick(codex), { resolver: "gpt-6-astra:high", main: "gpt-6-astra:medium", router: "gpt-6-luna:low", editor: "gpt-6-luna:low", work: "gpt-6-astra:high",
+  assert.deepEqual(pick(codex), { resolver: "gpt-6-astra:high", main: "gpt-6-astra:medium", router: "gpt-6-luna:low", work: "gpt-6-astra:high",
     workLight: "gpt-6.1-sol:medium", explore: "gpt-6-luna:medium", scribe: "gpt-6.1-sol:low", designer: "gpt-6.1-sol:medium", verification: "gpt-6.1-sol:high" });
   const claude = selectMaestroModels(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
   assert.deepEqual([claude.router.model, claude.work.model, claude.verification.model], ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"]);
   assert.equal(claude.router.reasoningEffort, undefined, "no effort is sent to a model without researched effort support");
   const gemini = selectMaestroModels(["gemini-4-argon", "gemini-3.8-flash"]);
   assert.deepEqual([gemini.main.model, gemini.workLight.model, gemini.router.model], ["gemini-4-argon", "gemini-3.8-flash", undefined],
-    "Router and Editor stay unset where the semantic transport has no provider");
+    "The Router stays unset where the semantic transport has no provider");
 });
 
 test("unknown models are ignored and roles without a candidate stay unset", () => {
-  assert.deepEqual(pick(selectMaestroModels(["some-other-model"])), { resolver: "-", main: "-", router: "-", editor: "-", work: "-", workLight: "-", explore: "-", scribe: "-", designer: "-", verification: "-" });
+  assert.deepEqual(pick(selectMaestroModels(["some-other-model"])), { resolver: "-", main: "-", router: "-", work: "-", workLight: "-", explore: "-", scribe: "-", designer: "-", verification: "-" });
 });
 
 test("the policy is internally consistent", () => {
   assert.ok(MAESTRO_CANDIDATES.router.every(candidate => ["codex", "claude"].includes(modelProvider(candidate.model))));
-  assert.ok(MAESTRO_CANDIDATES.editor.every(candidate => ["codex", "claude"].includes(modelProvider(candidate.model))));
+  assert.equal(MAESTRO_CANDIDATES.editor, undefined, "the Output role was removed on 2026-11-09");
   for (const [role, candidates] of Object.entries(MAESTRO_CANDIDATES)) {
     assert.equal(new Set(candidates.map(candidate => candidate.model)).size, candidates.length, `${role} lists a model once`);
-    // Only the per-message Router and Editor take Luna's Fast tier (Human decision 2026-10-17, message 1f2fcf58).
-    assert.ok(candidates.every(candidate => candidate.fast === (["router", "editor"].includes(role) && candidate.model === "gpt-6-luna")),
+    // Only the per-message Router takes Luna's Fast tier (Human decision 2026-10-17, message 1f2fcf58).
+    assert.ok(candidates.every(candidate => candidate.fast === (role === "router" && candidate.model === "gpt-6-luna")),
       `${role} enables a paid fast tier only where decided`);
   }
   const selected = selectMaestroModels(all);
-  assert.deepEqual([selected.router.fast, selected.editor.fast, selected.explore.fast], [true, true, false]);
+  assert.deepEqual([selected.router.fast, selected.explore.fast], [true, false]);
   assert.equal(selectMaestroModels(["claude-opus-5-5", "claude-haiku-5-5"]).router.fast, false, "Haiku has no Fast tier in the semantic transport");
 });
 
@@ -65,20 +65,20 @@ const catalogs = {
   antigravity: ["gemini-4-argon", "gemini-3.8-flash", ...["low", "medium", "high"].flatMap(effort => [`antigravity/claude-opus-5-5-${effort}`, `antigravity/claude-sonnet-5-5-${effort}`]), "antigravity/gpt-oss-120b-medium"],
   antigravityFlashOnly: ["gemini-3.8-flash"]
 };
-const roles = ["main", "router", "editor", "work", "workLight", "explore", "scribe", "verification", "resolver"];
+const roles = ["main", "router", "work", "workLight", "explore", "scribe", "verification", "resolver"];
 const row = names => { const s = selectMaestroModels(names.flatMap(name => catalogs[name])); return roles.map(role => s[role].model ?? "-"); };
 
 test("each provider combination fills every role it can run", () => {
   const expected = {
-    codex: ["gpt-6-astra", "gpt-6-luna", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-astra"],
-    claude: ["claude-opus-5-5", "claude-haiku-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-fable-5-1"],
-    claudeWithoutFable: ["claude-opus-5-5", "claude-haiku-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
-    antigravity: ["antigravity/claude-opus-5-5-medium", "-", "-", "antigravity/claude-opus-5-5-high", "antigravity/claude-sonnet-5-5-medium", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-4-argon", "antigravity/claude-opus-5-5-high"],
-    antigravityFlashOnly: ["gemini-3.8-flash", "-", "-", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash"],
-    "codex+claude": ["gpt-6-astra", "gpt-6-luna", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-luna", "claude-sonnet-5-5", "gpt-6-astra", "claude-fable-5-1"],
-    "codex+antigravity": ["gpt-6-astra", "gpt-6-luna", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.1-sol", "antigravity/claude-opus-5-5-high", "gpt-6-astra"],
-    "claude+antigravity": ["claude-opus-5-5", "claude-haiku-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "gemini-4-argon", "claude-fable-5-1"],
-    "codex+claude+antigravity": ["gpt-6-astra", "gpt-6-luna", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-luna", "claude-sonnet-5-5", "gpt-6-astra", "claude-fable-5-1"],
+    codex: ["gpt-6-astra", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-astra"],
+    claude: ["claude-opus-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-fable-5-1"],
+    claudeWithoutFable: ["claude-opus-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+    antigravity: ["antigravity/claude-opus-5-5-medium", "-", "antigravity/claude-opus-5-5-high", "antigravity/claude-sonnet-5-5-medium", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-4-argon", "antigravity/claude-opus-5-5-high"],
+    antigravityFlashOnly: ["gemini-3.8-flash", "-", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash"],
+    "codex+claude": ["gpt-6-astra", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-luna", "claude-sonnet-5-5", "gpt-6-astra", "claude-fable-5-1"],
+    "codex+antigravity": ["gpt-6-astra", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6.1-sol", "antigravity/claude-opus-5-5-high", "gpt-6-astra"],
+    "claude+antigravity": ["claude-opus-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5-5", "gemini-4-argon", "claude-fable-5-1"],
+    "codex+claude+antigravity": ["gpt-6-astra", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-luna", "claude-sonnet-5-5", "gpt-6-astra", "claude-fable-5-1"],
     none: roles.map(() => "-")
   };
   for (const [combination, models] of Object.entries(expected)) {

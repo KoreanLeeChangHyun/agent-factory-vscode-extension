@@ -73,12 +73,6 @@
   color: var(--af-menu-selection-foreground);
   background: var(--af-menu-selection); }
 
-.setting-check {width: var(--af-icon-size);height: var(--af-icon-size);
-  flex: 0 0 auto; }
-
-.setting-option[aria-checked="false"] .setting-check {
-  visibility: hidden; }
-
 .setting-button span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -18,7 +18,7 @@ test("the light Work profile is accepted and explained to Main only when configu
   assert.match(guidance, /workLight/);
   assert.match(guidance, /never pass a profile name such as light or heavy as a model/);
   assert.match(guidance, /--work-fast \(or --no-work-fast\)/);
-  assert.match(guidance, /Fast is the Codex service tier and is independent from reasoning effort/);
+  assert.match(guidance, /Fast is the Codex service tier, or Claude Code's fast mode on Opus 5\.5, Opus 5 and Opus 4\.8, and is independent from reasoning effort/);
   assert.doesNotMatch(delegatedModelGuidance({ work: models.work }), /Work profiles/);
 });
 
@@ -132,7 +132,9 @@ test("the dispatch asks the runtime before telling Main to pass --work-profile",
   assert.match(isolated.text, /Conflicts never wait for the Human[\s\S]*integration_preserved/);
   assert.match(isolated.text, /Do not retrofit any accepted loop or run/);
   assert.match((await dispatch(() => ({ submit: { taskWorkspaces: true }, send: {} }), { ...orchestrate, workIsolation: true })).text, /does not support it[\s\S]*report this limitation/);
-  assert.doesNotMatch((await dispatch(isolating, { taskMode: "direct", workIsolation: true })).text, /--workspace-file|Work isolation/);
+  const directIsolated = (await dispatch(isolating, { taskMode: "direct", workIsolation: true })).text;
+  assert.match(directIsolated, /Work isolation ON[\s\S]*loop\.py start --workspace-file/);
+  assert.doesNotMatch(directIsolated, /\[Orchestrator mode\]/);
   for (const capabilities of [() => ({ submit: { failureClass: "yes" }, send: {} }), () => { throw new Error("capabilities unavailable"); }, undefined]) {
     assert.doesNotMatch((await dispatch(capabilities, orchestrate)).text, /failureClass/);
   }
@@ -143,10 +145,12 @@ test("the dispatch asks the runtime before telling Main to pass --work-profile",
   assert.match(workflow.text, /--work-profile work or --work-profile workLight on the same loop\.py start/);
   assert.doesNotMatch(workflow.text, /\[Orchestrator mode\]/);
 
-  // Direct mode delegates nothing and does not probe.
-  const direct = await dispatch(supported, { taskMode: "direct", agentModels: models });
-  assert.doesNotMatch(direct.text, /--work-profile/);
-  assert.deepEqual(direct.probes, []);
+  // A direct session may start expert helpers (Human decision 2026-11-10): it probes and learns the profile flag,
+  // without any conductor-mode route guidance.
+  const direct = await dispatch(supported, { taskMode: "direct", agentModels: models, model: "main-model" });
+  assert.match(direct.text, /--work-profile work or --work-profile workLight on the same loop\.py start/);
+  assert.doesNotMatch(direct.text, /\[Orchestrator mode\]/);
+  assert.deepEqual(direct.probes, [["main-existing", "main-model"]]);
 });
 
 test("a runtime that owns the conductor guidance receives only the Human-selected settings", async () => {
@@ -410,6 +414,8 @@ test("the Work isolation toggle maps to the runtime flag and validates on the pr
   const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
   assert.deepEqual(parseClientMessage({ type: "workIsolation.set", value: true }), { type: "workIsolation.set", value: true });
   assert.equal(parseClientMessage({ type: "workIsolation.set", value: "on" }), undefined);
+  assert.deepEqual(parseClientMessage({ type: "workIsolation.set", value: false, agentId: "main-chat-c2" }), { type: "workIsolation.set", value: false, agentId: "main-chat-c2" });
+  assert.equal(parseClientMessage({ type: "workIsolation.set", value: true, agentId: "../main" }), undefined);
   const send = { type: "chat.send", id: "message-one", text: "hello", attachments: [], execution: { fast: false, goal: false } };
   assert.equal(parseClientMessage({ ...send, execution: { ...send.execution, workIsolation: true } }).execution.workIsolation, true);
   assert.equal("workIsolation" in parseClientMessage(send).execution, false);
@@ -437,7 +443,7 @@ test("Explorer and Scribe have their own model settings, falling back to the Wor
   const start = script.indexOf("  // Optional Work profiles start from another role's settings");
   const section = script.slice(start, script.indexOf("  function createAgentSettingControl(", start));
   const context = { state: { role: "main", agentModels: { work: { model: "gpt-expert", reasoningEffort: "high" }, workLight: { model: "gpt-worker", reasoningEffort: "low" }, scribe: { reasoningEffort: "medium" } } },
-    agentFastMode: () => false, modelRoute: () => "claude" };
+    agentFastMode: () => false, modelRoute: () => "claude", fastCapable: () => false };
   runInNewContext(section, context);
   const delegated = runInNewContext("effectiveDelegatedModels()", context);
   assert.deepEqual([delegated.explore.model, delegated.explore.reasoningEffort], ["gpt-worker", "low"]);
@@ -578,4 +584,27 @@ test("a single-fact web lookup stays with Main in both runtime variants; broader
     assert.doesNotMatch(guided, /three searches/);
     assert.doesNotMatch(guided, /however small/);
   }
+});
+
+test("Claude's Fast switch appears only on fast-mode Opus models of an account that turned usage credits on", async () => {
+  // Human decision 2026-11-10: Claude's fast mode is billed to usage credits only, so its switch is enabled only for
+  // an account that turned them on; Codex keeps its Fast tier.
+  const { readFile } = await import("node:fs/promises");
+  const vm = await import("node:vm");
+  const source = await readFile(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
+  const start = source.indexOf("  let fastProviders;");
+  const end = source.indexOf("  function modelVendor(", start);
+  const context = vm.createContext({});
+  vm.runInContext(source.slice(start, end), context);
+  const capable = (providers, model) => { vm.runInContext(`setFastProviders(${JSON.stringify(providers)})`, context);
+    return vm.runInContext(`fastCapable(${JSON.stringify(model)})`, context); };
+  assert.equal(capable(["codex"], "claude-opus-5-5"), false, "no usage credits: no Claude Fast switch");
+  assert.equal(capable(["codex", "claude"], "claude-opus-5-5"), true);
+  assert.equal(capable(["codex", "claude"], "claude-opus-4-8"), true);
+  assert.equal(capable(["codex", "claude"], "claude-sonnet-5-5"), false, "only Opus runs fast");
+  assert.equal(capable(["codex", "claude"], "claude-opus-4-7"), false);
+  assert.equal(capable(["codex"], "gpt-6-astra"), true);
+  assert.equal(capable(null, "gpt-6-astra"), true, "Codex keeps Fast before the host reports");
+  assert.equal(capable(null, "claude-opus-5-5"), false);
+  assert.equal(capable(["codex", "claude"], "antigravity/gemini-3.8-flash"), false);
 });

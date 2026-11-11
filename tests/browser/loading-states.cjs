@@ -227,10 +227,11 @@ async function statusFlow(browser, theme, width, results, { verify = true, tag =
   await post({ type: 'chat.pending', id: queuedId });
   await page.waitForTimeout(1100);
   states.behind = await line();
+  states.behindTranscript = await page.locator('#timeline > article.message-pending').evaluateAll(rows => rows.map(row => [row.dataset.pendingId, row.querySelector('.pending-request-feedback').textContent]));
   states.geometry = await page.evaluate(() => {
     const box = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { left: r.left, right: r.right, mid: (r.top + r.bottom) / 2 }; };
     const hub = document.querySelector('#agent-progress .run-single-ring').getBoundingClientRect();
-    return { composer: box('.composer'), glyph: box('#agent-progress .run-status-pulse'), hubLeft: hub.left, label: box('#run-status-label'), count: box('#pending-queue-label'), queueGlyph: box('#pending-queue-toggle .queue-flow') };
+    return { composer: box('.composer'), glyph: box('#agent-progress .run-status-pulse'), hubLeft: hub.left, label: box('#run-status-label') };
   });
   await frames('3-behind');
   await page.waitForTimeout(1000);
@@ -255,13 +256,10 @@ async function statusFlow(browser, theme, width, results, { verify = true, tag =
     const g = states.geometry;
     assert.ok(Math.abs(g.glyph.left - g.composer.left) <= 1 && Math.abs(g.hubLeft - g.composer.left) <= 1, 'the hub sits on the composer border like the old dot ' + context);
     assert.ok(Math.abs(g.glyph.mid - g.label.mid) <= 1.5, 'glyph and label share one line ' + context);
-    assert.ok(Math.abs(g.queueGlyph.mid - g.count.mid) <= 1.5 && g.queueGlyph.right <= g.count.left, 'queue glyph precedes the count on its line ' + context);
-    assert.equal(states.behind.queue, '대기 1건', 'the real queued count stays ' + context);
+    // Human request 2026-11-09: the waiting message shows in the conversation; the list above the composer is for recovery only.
+    assert.equal(states.behind.queue, '', 'no recovery list for a normally waiting message ' + context);
+    assert.deepEqual(states.behindTranscript, [[queuedId, '대기']], 'the waiting message is shown in the conversation ' + context);
     assert.equal(states.behind.flow, 'single', context);
-    assert.equal(states.behind.queueFlow, 'waiting', context);
-    assert.ok(states.behind.queueAnimations.includes('af-queue-wait'), 'the waiting messages animate as waiting, not dispatched ' + context);
-    const queue = page.locator('#pending-queue-toggle .queue-flow');
-    assert.ok(await queue.locator('i').evaluateAll(nodes => nodes.every(node => getComputedStyle(node).borderRadius === '50%')), 'queue dots stay round');
     assert.match(states.behind.elapsed, /^\d+초$/, context);
     assert.ok(parseInt(states.behindLater.elapsed, 10) > parseInt(states.behind.elapsed, 10), 'elapsed time keeps counting ' + context);
     assert.notEqual(states.ended.flow, 'single', 'an ended run stops orbiting ' + context);

@@ -60,6 +60,19 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   // but compare output from a full parse so later reference definitions can update it.
   const markdownParts = new WeakMap();
   const reportCards = new WeakMap();
+  // A re-rendered answer gets a new container; parts from its previous render (same answer key) are moved over
+  // instead of being rebuilt, so highlighting, image resolution and diagrams are not repeated on every update.
+  const reusableParts = new Map();
+  let activeReuse;
+  function reusablePart(source) {
+    const list = activeReuse?.pool.get(source);
+    while (list?.length) {
+      const node = list.shift();
+      // A node already placed in this render (for example by an earlier part of the same answer) stays where it is.
+      if (node.parentNode && !activeReuse.used.has(node)) return node;
+    }
+    return undefined;
+  }
   function renderAssistantMarkdown(container, text, environment) {
     if (!markdown) {
       container.textContent = text;
@@ -74,7 +87,14 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     const children = Array.from(fragment.content.childNodes).map(function (node, index) {
       const source = node.outerHTML ?? node.textContent;
       sources.push(source);
-      return previous[index] === source && existing[index] ? existing[index] : node;
+      const kept = (previous[index] === source && existing[index]) || (node.nodeType === Node.ELEMENT_NODE && reusablePart(source)) || node;
+      if (activeReuse) {
+        activeReuse.used.add(kept);
+        const list = activeReuse.next.get(source) || [];
+        list.push(kept);
+        activeReuse.next.set(source, list);
+      }
+      return kept;
     });
     container.replaceChildren(...children);
     markdownParts.set(container, sources);
@@ -319,6 +339,18 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   }
   /** An answer's body: execution identifiers become their list, the rest is Markdown. Shared by the chat and performer views. */
   function renderAssistantText(container, text, phase, options) {
+    const reuseKey = options?.reuseKey;
+    if (!reuseKey) return renderAssistantTextBody(container, text, phase, options);
+    const outer = activeReuse;
+    activeReuse = { pool: reusableParts.get(reuseKey) || new Map(), next: new Map(), used: new Set() };
+    try {
+      renderAssistantTextBody(container, text, phase, options);
+    } finally {
+      if (options.keepReusable) reusableParts.set(reuseKey, activeReuse.next); else reusableParts.delete(reuseKey);
+      activeReuse = outer;
+    }
+  }
+  function renderAssistantTextBody(container, text, phase, options) {
     const environment = {};
     const documents = globalThis.AgentFactoryWorkDocuments;
     const report = phase !== "commentary" && documents?.report(text, markdown, environment, t);

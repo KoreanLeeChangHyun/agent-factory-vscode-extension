@@ -21,7 +21,9 @@ async function checkPipelineStatus(page) {
     runs: [{ agentId: 'main-c1', runId: 'first', request: 'Earlier answer', messageIds: ['first'], final: true, status: 'completed', text: 'Result', conflicts: [] }],
     editor: { status, startedAt: new Date().toISOString() }, synthesis: { status: status === 'running' ? 'pending' : 'ready', text: 'Presented result',
       sourceKey: JSON.stringify([['main-c1', 'first', 'Earlier answer', 'completed', true, 'Result', []]]) } } });
-  const state = () => page.evaluate(() => Object.fromEntries(['agent-progress', 'output-progress'].map(id => {
+  // The Output (editor) indicator was removed with its role on 2026-11-09 (Human, message c43ad6b4); only the Router runs.
+  assert.equal(await page.locator('#output-progress').count(), 0, 'No Output indicator remains');
+  const state = () => page.evaluate(() => Object.fromEntries(['agent-progress'].map(id => {
     const element = document.getElementById(id);
     return [id, { hidden: element.hidden, flow: element.dataset.flow, label: element.querySelector('.run-status-label').textContent,
       animations: element.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').map(animation => animation.animationName) }];
@@ -32,31 +34,24 @@ async function checkPipelineStatus(page) {
   await post(route('running', 1));
   let current = await state();
   assert.equal(current['agent-progress'].flow, 'dispatch');
-  assert.equal(current['output-progress'].flow, 'settled');
-  assert.equal(current['output-progress'].hidden, true, 'Output is absent while only Router processes');
   await post(output('running'));
-  assert.equal(await page.locator('[data-id="output-first"]').count(), 0, 'raw results stay in records until Output delivers them');
+  // Since 2026-11-08 (source answers delivered as written) and the Output role's removal, an answer shows when it arrives.
+  assert.equal(await page.locator('[data-id="output-first"]').count(), 1, 'no Output step holds an answer back');
   current = await state();
-  assert.equal(current['output-progress'].flow, 'collect');
   assert.ok(current['agent-progress'].animations.some(name => name.startsWith('af-flow-dispatch')));
-  assert.ok(current['output-progress'].animations.some(name => name.startsWith('af-flow-collect')));
   for (const width of [795, 360, 320]) {
     await page.setViewportSize({ width, height: 760 });
     await page.locator('.composer-region').screenshot({ path: path.join(artifacts, `roles-${width}.png`), animations: 'allow' });
     const geometry = await page.evaluate(() => {
-      const a = document.getElementById('agent-progress').getBoundingClientRect(), b = document.getElementById('output-progress').getBoundingClientRect();
-      return { overlap: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
-        overflow: document.documentElement.scrollWidth > innerWidth };
+      return { overflow: document.documentElement.scrollWidth > innerWidth };
     });
-    assert.equal(geometry.overlap, false); assert.equal(geometry.overflow, false);
+    assert.equal(geometry.overflow, false);
   }
   await post(route('completed', 2));
   current = await state();
   assert.equal(await page.locator('[data-id="new-message"]').count(), 0);
   assert.equal(current['agent-progress'].flow, 'settled', 'completed assignment stops routing before provider acceptance or message rendering');
   assert.equal(current['agent-progress'].hidden, true);
-  assert.equal(current['output-progress'].hidden, false, 'Output remains visible independently');
-  assert.equal(current['output-progress'].flow, 'collect', 'Output continues independently');
   await page.locator('.composer-region').screenshot({ path: path.join(artifacts, 'assigned-awaiting-message.png'), animations: 'allow' });
   const mounted = await page.evaluate(async message => {
     window.dispatchEvent(new MessageEvent('message', { data: message }));
@@ -69,7 +64,6 @@ async function checkPipelineStatus(page) {
     'mounting the user message cannot restart completed routing');
   await page.waitForFunction(() => document.getElementById('agent-progress').hidden);
   assert.equal((await state())['agent-progress'].flow, 'settled');
-  assert.equal((await state())['output-progress'].flow, 'collect');
   await page.locator('.composer-region').screenshot({ path: path.join(artifacts, 'message-painted.png') });
   await page.locator('[data-id="new-message"].message-user').screenshot({ path: path.join(artifacts, 'accepted-user-message.png') });
   // One completed assignment cannot settle another request still being routed.
@@ -119,21 +113,17 @@ async function checkPipelineStatus(page) {
   });
   await page.waitForFunction(() => Boolean(document.querySelector('[data-id="hidden-message"].message-user')) && document.getElementById('agent-progress').hidden);
   await post({ type: 'run.state', running: false });
-  assert.equal((await state())['output-progress'].flow, 'collect', 'stopping a conductor does not stop Output');
   await post(output('completed'));
   assert.equal(await page.locator('[data-id="output-first"]').count(), 1, 'the delivered answer is shown under its own message');
   current = await state();
   assert.equal(current['agent-progress'].hidden, true);
-  assert.equal(current['output-progress'].hidden, true, 'delivery hides the whole Output indicator');
   await page.locator('.composer-region').screenshot({ path: path.join(artifacts, 'roles-completed.png') });
   assert.equal(current['agent-progress'].animations.some(name => name.startsWith('af-flow-')), false);
-  assert.equal(current['output-progress'].animations.some(name => name.startsWith('af-flow-')), false);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await post(route('running', 3));
   await post(output('running'));
   current = await state();
   assert.deepEqual(current['agent-progress'].animations, []);
-  assert.deepEqual(current['output-progress'].animations, []);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.evaluate(() => {
     const saved = window.saved;

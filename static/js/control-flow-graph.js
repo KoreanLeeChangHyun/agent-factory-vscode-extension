@@ -94,6 +94,8 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   const searchIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); searchIcon.setAttribute("viewBox", "0 0 16 16"); searchIcon.setAttribute("aria-hidden", "true");
   const searchPath = document.createElementNS("http://www.w3.org/2000/svg", "path"); searchPath.setAttribute("d", "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.5 10.5L14 14");
   searchIcon.append(searchPath); searchField.prepend(searchIcon); toolbar.append(searchField);
+  // The work tab keeps only the per-session query count (Human request 2026-11-08, message 065af401).
+  if (host.openDetail) for (const element of [status.field, period.field, searchField]) element.remove();
   // The way back sits in its own bar above the diagram, so a narrow, scrolling toolbar can never hide it.
   const pathbar = document.createElement("div"); pathbar.className = "flow-pathbar"; pathbar.hidden = true;
   const back = button(t("conductorFlow.back"), () => {
@@ -240,13 +242,8 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     return result;
   }
   let showHidden = false;
-  const reviewed = document.createElement("input"); reviewed.type = "checkbox";
-  if (host.openDetail) {
-    const label = document.createElement("label"); label.className = "work-reviewed";
-    label.append(reviewed, document.createTextNode(t("work.showReviewed"))); toolbar.append(label);
-    reviewed.addEventListener("change", () => paint());
-  }
-  function filters() { return { status: status.values, period: period.values, from: from.value, to: to.value, search: search.value, perSession, showHidden, grouping, attentionOnly: Boolean(host.openDetail) && !reviewed.checked }; }
+  // The work tab lists every query of each session, reviewed or not; only the count limits it.
+  function filters() { return host.openDetail ? { perSession, showHidden, grouping } : { status: status.values, period: period.values, from: from.value, to: to.value, search: search.value, perSession, showHidden, grouping }; }
   // The list state a path was entered from: back restores it instead of resetting it.
   function snapshot(focusId) {
     return { focusId, scroll: { left: viewport.scrollLeft, top: viewport.scrollTop },
@@ -276,14 +273,12 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     request = flow.id; selected = undefined; detailOpen = false; paint(); showDetail(); viewport.scrollLeft = viewport.scrollTop = 0;
     viewport.querySelector("[data-node-id]")?.focus({ preventScroll: true });
   }
-  const workList = host.openDetail && globalThis.AgentFactoryWorkList({ t, stateOf, requestActions, vscode, teamRooms: host.teamRooms,
-    pendingLimit: host.pendingLimit, persistPendingLimit: host.persistPendingLimit,
-    openDetail(item, tab) { selected = item.id; host.openDetail(item, tab); },
+  const workList = host.openDetail && globalThis.AgentFactoryWorkList({ t, stateOf, vscode, teamRooms: host.teamRooms,
     isFolded(id, empty) { return collapsed.has(id) || grouping === "domain" && empty && !expandedDomains.has(id); },
-    toggleGroup(id, folded) { if (folded) { collapsed.delete(id); expandedDomains.add(id); } else { collapsed.add(id); expandedDomains.delete(id); } host.persist?.([...collapsed]); paint(); },
-    showMore() { perSession += 10; questionLimit.value = String(perSession); paint(); }
+    toggleGroup(id, folded) { if (folded) { collapsed.delete(id); expandedDomains.add(id); } else { collapsed.add(id); expandedDomains.delete(id); } host.persist?.([...collapsed]); paint(); }
   });
-  if (workList) root.append(workList.pending, workList.footer);
+  // The work tab shows each conductor chat's owners' room; it repaints when a watched room changes.
+  if (workList) host.teamRooms?.subscribe?.(() => paint());
   function paint() {
     if (workList) {
       overviewWidth = viewport.clientWidth;
@@ -633,7 +628,6 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       request = item.id; selected = item.id; detailOpen = true; paint(); showDetail();
       viewport.scrollLeft = viewport.scrollTop = 0; detail.focus({ preventScroll: true }); return true;
     },
-    pendingResult(message) { workList?.pendingResult(message); },
     labelResult(message) { workList?.labelResult(message); },
     render(next, error) {
       model = next; sourceError = error || "";

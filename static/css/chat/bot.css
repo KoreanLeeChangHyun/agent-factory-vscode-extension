@@ -46,7 +46,6 @@
 .factory-bot[data-state="working"] .bot-arm { visibility: hidden; }
 .factory-bot[data-state="working"] .bot-body { display: none; }
 .bot-laptop-case, .bot-laptop-base { fill: var(--vscode-editorWidget-background, #252526); stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
-.bot-laptop-screen { fill: color-mix(in srgb, var(--af-color-accent) 24%, var(--vscode-editor-background, #1e1e1e)); }
 .bot-screen-code { fill: none; stroke: var(--af-foreground); stroke-width: .8; stroke-linecap: round; }
 .factory-bot[data-state="waiting"] { color: var(--vscode-editorWarning-foreground, #cca700); }
 .factory-bot[data-state="waiting"] .bot-body { transform: rotate(-7deg) translateY(-1px); }

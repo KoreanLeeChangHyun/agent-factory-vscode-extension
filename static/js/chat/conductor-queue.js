@@ -401,7 +401,11 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
     return table;
   }
 
-  if (showWorkers) setInterval(() => { if (enabled) renderBoard(); }, 1000); // keeps "updated n s ago" honest
+  // Keeps "updated n s ago" honest. A hidden page or a pointer over the board skips the tick: the rebuild would
+  // repeat unseen work or detach the button under the cursor; the next tick or data update renders it.
+  if (showWorkers) setInterval(() => {
+    if (enabled && !document.hidden && !document.getElementById("conductor-queue-board")?.matches(":hover")) renderBoard();
+  }, 1000);
 
   return { receive, renderEntry, renderBoard, setContext(item) { context = item; renderBoard(); }, get enabled() { return enabled; }, get cursor() { return cursor; }, get lagMs() { return lagMs; },
     workers: () => rows("worker:"), requests: () => rows("request:") };

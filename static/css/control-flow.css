@@ -36,7 +36,6 @@ body[data-control-view="flow"] #maestro-center { grid-template-rows: auto minmax
 .control-tools > .flow-toolbar.control-tab-tools .flow-question-limit input { width: 48px; }
 body[data-control-view="flow"] .maestro-header { flex-wrap: nowrap; gap: 4px; }
 body[data-control-view="flow"] #control-tools { display: flex; flex: 1 1 300px; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; }
-body[data-control-view="flow"] .maestro-header > .maestro-views { flex: 0 1 auto; min-width: 64px; align-self: center; }
 body[data-control-view="flow"] #maestro-refresh { flex: none; }
 @media (max-width: 480px) {
   body[data-control-view="flow"] .maestro-header { padding-inline: 6px; }
@@ -140,9 +139,7 @@ body.vscode-high-contrast .flow-node > rect, body.vscode-high-contrast-light .fl
 .work-detail { display: flex; flex-direction: column; width: 100%; min-width: 0; min-height: 0; overflow: hidden; box-sizing: border-box; background: var(--vscode-editor-background); border-block: 1px solid var(--vscode-focusBorder); }
 .work-detail-header { position: relative; display: flex; gap: 6px; align-items: center; padding: 2px 6px; background: var(--vscode-editorWidget-background); }
 .work-detail-header > button { flex: none; white-space: nowrap; }
-.maestro-header > .work-menu { order: 1; }
 body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
-.work-menu:not([open]) > .work-menu-body { display: none; }
 .work-control-status:empty { display: none; }
 .work-result-status { color: var(--vscode-descriptionForeground); white-space: normal; }
 .work-result-body { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -164,7 +161,6 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 .work-conversation iframe { width: 100%; height: 100%; flex: 1; border: 0; min-height: 0; }
 .work-result { max-height: min(520px, 62vh); overflow: auto; overflow-wrap: anywhere; padding: 6px 8px; margin: 0; }
 
-
 .work-controls { max-height: min(560px, 65vh); min-height: 0; overflow: auto; padding: 6px 8px; }
 .work-controls > #maestro-detail { display: flex; position: static; width: auto; min-width: 0; min-height: 0; overflow: visible; border: 0; padding: 0; }
 .work-controls > #maestro-detail > .maestro-worker-history-block { flex: none; max-height: 420px; overflow: auto; }
@@ -176,39 +172,20 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 .work-controls .performers-detail, .work-controls .role-pool-groups { overflow-wrap: anywhere; }
 .work-related { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .work-related:empty { display: none; }
-.work-menu { position: relative; flex: none; }
-.work-menu > summary { list-style: none; cursor: pointer; padding: 0 8px; font-size: 18px; }
-.work-menu > summary::-webkit-details-marker { display: none; }
-.work-menu-body { position: fixed; z-index: 8; top: 32px; left: 6px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; min-width: 160px; max-width: calc(100vw - 12px); padding: 10px; background: var(--vscode-menu-background, var(--vscode-editorWidget-background)); color: var(--vscode-menu-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border)); }
-.work-menu-body label { display: flex; align-items: center; gap: 6px; }
 
 /* Comparable management rows; the expansion occupies only its own content height. */
 /* Shared density: VS Code's 22px list rows; tree guides meet the parent's fold chevron. */
-.work-list, .work-pending { --work-row-height: 22px; --work-base: 6px; --work-indent: 16px; --work-fold-width: 16px; }
+.work-list { --work-row-height: 22px; --work-base: 6px; --work-indent: 16px; --work-fold-width: 16px; }
 .work-list { display: flex; flex-direction: column; width: 100%; min-width: 0; --work-columns: minmax(0, 2.2fr) minmax(0, 1.15fr) 104px minmax(0, 1.4fr) minmax(180px, auto); }
-.work-grid { display: grid; grid-template-columns: var(--work-columns); align-items: center; gap: 8px; }
-.work-columns { position: sticky; top: 0; z-index: 2; padding: 5px 8px; background: var(--vscode-editorWidget-background); border-bottom: 1px solid var(--vscode-panel-border); font-size: 11px; color: var(--vscode-descriptionForeground); }
 .work-row { min-height: 30px; box-sizing: border-box; padding: 3px 8px; border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent); font-size: 12px; line-height: 17px; cursor: pointer; }
 .work-row:hover { background: var(--vscode-list-hoverBackground); }
 .work-row.flow-node-selected { background: var(--vscode-list-inactiveSelectionBackground); }
 .work-row:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.work-cell { min-width: 0; overflow-wrap: anywhere; }
-.work-cell:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
-.work-task-title, .work-owner, .work-group-title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; border: 0; padding: 0; color: inherit; cursor: pointer; text-align: start; font: inherit; }
-.work-task-title { font-weight: 600; }
-.work-owner { color: var(--flow-performer); }
-.work-row-context { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .work-state { color: var(--flow-state-color); white-space: nowrap; font-size: 11px; }
-.work-activity { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-row-action { border: 0; padding: 2px 4px; border-radius: 2px; background: transparent; color: var(--vscode-textLink-foreground); cursor: pointer; font-size: 11px; line-height: 17px; white-space: nowrap; }
 .work-row-action:hover { background: var(--vscode-toolbar-hoverBackground); }
 .work-group { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 6px; background: color-mix(in srgb, var(--flow-conductor) 9%, var(--vscode-editor-background)); border-bottom: 1px solid var(--vscode-panel-border); font-size: 12px; }
-.work-group-kind { color: var(--flow-conductor); font-size: 11px; }
-.work-group-title { font-weight: 600; }
-.work-group-count { margin-inline-start: auto; flex: none; color: var(--vscode-descriptionForeground); font-size: 11px; }
 .work-fold { flex: none; width: 20px; border: 0; background: transparent; padding: 0; color: var(--vscode-descriptionForeground); cursor: pointer; }
-.work-attempt { padding-inline-start: 22px; background: color-mix(in srgb, var(--vscode-descriptionForeground) 4%, transparent); }
-.work-more { padding: 2px 8px; border-bottom: 1px solid var(--vscode-panel-border); }
 .work-inline-slot { min-width: 0; flex: none; }
 .work-inline-slot[hidden] { display: none; }
 .work-list [hidden] { display: none !important; }
@@ -224,46 +201,16 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 .work-session-name { flex: 0 1 auto; min-width: 30px; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; padding: 0; text-align: start; cursor: pointer; }
 .work-session-kind { color: var(--flow-conductor); font-size: 11px; flex: none; }
 .work-session[data-performer-link] .work-session-kind { color: var(--flow-performer); }
-.work-fold-space { width: 20px; flex: none; }
-.work-session-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-inline-start: auto; }
-.work-session-progress { display: flex; min-width: 0; gap: 12px; padding-inline-start: 26px; color: var(--vscode-descriptionForeground); }
-.work-session-progress > .work-task-title { font-weight: normal; flex: 0 1 50%; }
-.work-session-progress > .work-activity { flex: 1; min-width: 0; font-size: 11px; }
 .work-tree-empty { padding: 12px; color: var(--vscode-descriptionForeground); }
 .flow-viewport:has(> .work-list) { padding: 8px 12px; }
-/* Match the chat composer's frame and its 12px gap above the shared status bar. */
-.work-pending { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; max-height: 40%; margin: 10px 12px 12px; border: 1px solid var(--af-input-border); border-radius: 2px; background: var(--af-input-background); }
-.work-status-footer .status-item { cursor: default; }
 @media (max-width: 560px) {
   .flow-viewport:has(> .work-list) { padding-inline: 8px; }
-  .work-pending { margin-inline: 8px; }
 }
-.work-pending[hidden], .work-pending [hidden] { display: none !important; }
-.work-pending-header { display: flex; flex-wrap: wrap; align-items: center; flex: none; gap: 4px 8px; min-width: 0; padding: 3px 8px; }
-.work-pending-header h3 { margin: 0; font-size: 12px; font-weight: 600; }
-.work-pending-limit { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; font-size: 11px; white-space: nowrap; }
-.work-pending-limit input { box-sizing: border-box; width: 48px; height: var(--settings-control-height, 24px); min-height: 0; padding-block: 0; font-size: 12px; }
-.work-pending-list { min-height: 0; max-height: calc(var(--work-pending-limit, 5) * var(--work-row-height)); overflow: auto; overscroll-behavior: contain; }
-.work-pending-row { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; align-items: center; gap: 6px; box-sizing: border-box; height: var(--work-row-height); min-height: var(--work-row-height); padding: 0 8px; font-size: 12px; }
-.work-pending-actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-.work-pending-actions button { font-size: 11px; }
-.work-pending-list:has(.work-pending-error) { max-height: none; }
-.work-pending-row[data-error] { height: auto; grid-template-rows: var(--work-row-height) auto; row-gap: 0; }
-.work-pending-error { grid-column: 1 / -1; margin: 0; padding-bottom: 6px; color: var(--vscode-errorForeground, var(--af-text)); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 560px) {
-  .work-pending-row { grid-template-columns: 84px minmax(0, 1fr) auto; }
-}
-.work-pending-row:hover { background: var(--vscode-list-hoverBackground); }
-.work-pending-row .work-cell-menu { min-width: 0; }
-.work-pending-state { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; border: 0; padding: 0; background: transparent; cursor: pointer; text-align: start; }
-.work-pending-row .work-query-title { color: inherit; }
 .flow-toolbar .work-reviewed { flex: none; font-size: 11px; }
 .flow-toolbar .work-reviewed input { width: auto; }
 @media (max-width: 640px) {
   .work-session-head { flex-wrap: wrap; gap: 4px; }
   .work-session-name { max-width: calc(100% - 150px); flex: 1 1 auto; }
-  .work-session-actions { flex-basis: 100%; margin-inline-start: 26px; }
-  .work-session-progress { flex-direction: column; gap: 0; }
 }
 .work-layout.has-detail #control-flow > p { display: none; }
 .work-record { flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); }
@@ -276,7 +223,7 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 }
 @media (max-width: 800px) {
   .work-list { --work-columns: minmax(0, 2fr) minmax(0, 1fr) 88px minmax(140px, auto); }
-  .work-columns > :nth-child(4), .work-row > :nth-child(4) { display: none; }
+  .work-row > :nth-child(4) { display: none; }
 }
 @media (max-width: 640px) {
   body[data-control-view="flow"] .maestro-header { flex-wrap: wrap; }
@@ -291,14 +238,11 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
   .work-record summary::after { content: "ID"; font-size: 11px; }
   .work-detail-tabs button { flex: none; padding: 4px 6px; font-size: 11px; }
   .work-list { --work-columns: minmax(0, 1fr) 92px; }
-  .work-columns { display: none; }
   .work-row { row-gap: 1px; column-gap: 6px; padding: 4px 6px; }
   .work-row > :nth-child(1) { grid-column: 1; grid-row: 1; }
   .work-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
   .work-row > :nth-child(3) { grid-column: 2; grid-row: 1; text-align: end; }
   .work-row > :nth-child(5) { grid-column: 1 / -1; grid-row: 3; justify-content: start; }
-  .work-owner, .work-cell:nth-child(2) .work-row-context { display: inline; margin-inline-end: 4px; }
-  .work-group-kind { display: none; }
 }
 
 /* Every overview item stays one compact line (VS Code list row height), independent of source text length. */
@@ -306,22 +250,37 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 /* Tree indentation belongs to the leading cell; all field rows share the right-hand tracks. */
 .work-tree .work-session:has(> .work-fields-head) { padding-inline-start: var(--work-base); }
 .work-tree .work-session-head.work-fields-head { display: grid; grid-template-columns: calc(var(--work-level) * var(--work-indent) + var(--work-query-status-width)) var(--work-query-columns); align-items: center; column-gap: 8px; }
-.work-query-title, .work-tree .work-cell-link { display: block; width: 100%; min-width: 0; border: 0; background: transparent; color: var(--vscode-textLink-foreground); padding: 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; cursor: pointer; }
+.work-query-title { display: block; width: 100%; min-width: 0; border: 0; background: transparent; color: var(--vscode-textLink-foreground); padding: 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; cursor: pointer; }
 .work-query-title { color: var(--vscode-foreground); }
 .work-query-status { display: flex; align-items: center; padding-inline-start: calc(var(--work-level) * var(--work-indent)); }
-.work-query-review, .work-review-space { flex: none; width: var(--work-review-width); }
-.work-query-review { display: flex; align-items: center; justify-content: center; height: 20px; border: 0; padding: 0; background: transparent; color: var(--vscode-textLink-foreground); cursor: pointer; }
-.work-query-review svg { width: 14px; height: 14px; }
-.work-query-review:hover { background: var(--vscode-toolbar-hoverBackground); }
-.work-query-review:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.work-query-review:disabled { opacity: .5; cursor: default; }
 .work-query-text { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .work-query-text .work-query-title { flex: 1; }
-.work-query-meta, .work-group-states { flex: none; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; }
-.work-query-performers > .work-cell-empty { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A query's helpers are small marks inside the query's own line: state + A04-1 (Human 2026-11-10, messages f576eec5,
+   91e8fdd1, 7b91b2ab). The query title gives way first; the marks never wrap to a second line. */
+.work-helper-marks { display: flex; flex: 0 1 auto; gap: 4px; min-width: 0; overflow: hidden; }
+.work-helper-mark { display: inline-flex; flex: none; align-items: center; gap: 3px; height: 16px; padding: 0 5px; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 8px; background: transparent; color: var(--vscode-foreground); font: inherit; font-size: 11px; line-height: 14px; cursor: pointer; }
+.work-helper-mark:disabled { cursor: default; }
+.work-helper-mark:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
+.work-helper-mark-state { display: inline-flex; color: var(--flow-state-color); }
+.work-helper-mark { --flow-state-color: var(--vscode-descriptionForeground); }
+.work-helper-mark[data-state-tone="running"] { --flow-state-color: var(--flow-conductor); }
+.work-helper-mark[data-state-tone="completed"] { --flow-state-color: var(--flow-success); }
+.work-helper-mark[data-state-tone="waiting"], .work-helper-mark[data-state-tone="input"] { --flow-state-color: var(--flow-warning); }
+.work-helper-mark[data-state-tone="failed"] { --flow-state-color: var(--vscode-errorForeground, var(--vscode-editorWarning-foreground, var(--vscode-foreground))); }
+.work-helper-mark .work-state-svg { inline-size: 10px; block-size: 10px; }
+.work-helper-name { flex: none; color: var(--flow-performer, var(--vscode-descriptionForeground)); }
+/* Context usage, one design for owners and helpers (Human 2026-11-11, proposal "담당자 컨텍스트·보조자 표시 통일"): a short
+   bar and its percent in the muted text colour; only a nearly full window takes the warning or error colour. */
+.work-context { --work-context-color: var(--vscode-descriptionForeground); display: inline-flex; align-items: center; gap: 4px; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.work-context[data-level="high"] { --work-context-color: var(--flow-warning, var(--vscode-editorWarning-foreground)); color: var(--work-context-color); }
+.work-context[data-level="full"] { --work-context-color: var(--vscode-errorForeground, var(--vscode-editorWarning-foreground)); color: var(--work-context-color); }
+.work-context[data-unrecorded] { opacity: 0.6; }
+.work-context-bar { position: relative; display: inline-block; inline-size: 28px; block-size: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--vscode-descriptionForeground) 22%, transparent); }
+.work-context-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--work-context-color); opacity: 0.75; }
+.work-context-compact { gap: 0; padding-inline-start: 3px; border-inline-start: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); }
+.work-helper-count { color: var(--flow-conductor, var(--vscode-descriptionForeground)); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.work-query-meta { flex: none; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; }
 .work-tree .work-fold svg { display: block; width: 12px; height: 12px; margin: auto; }
-.work-group-summary { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: 11px; }
-.work-attempt-round { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; }
 /* A running query row carries a soft band that sweeps left to right across the whole row. */
 .work-tree .flow-node[data-kind="request"][data-state-tone="running"] {
   background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--flow-state-color) 16%, transparent) 50%, transparent);
@@ -329,52 +288,26 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
   .work-tree .flow-node[data-kind="request"][data-state-tone="running"] { background-image: none; }
 }
-.work-tree .work-cell-link:disabled { color: var(--vscode-descriptionForeground); cursor: default; }
 .work-run-model { color: var(--vscode-descriptionForeground); font-size: 11px; font-weight: normal; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-session-head > .work-run-model { flex: 0 1 auto; max-width: 180px; }
-.work-tree .work-cell-link.work-performer-link { display: flex; align-items: center; gap: 4px; }
-.work-performer-name.maestro-role { flex: none; max-width: none; padding: 0; border: 0; font-size: inherit; line-height: inherit; }
-.work-performer-separator { flex: none; color: var(--vscode-descriptionForeground); }
-.work-performer-link .work-run-model { flex: 0 1 auto; }
-.work-performer-count { flex: none; }
-.work-query-performers, .work-query-doc, .work-cell-menu { min-width: 0; }
-.work-query-doc, .work-query-doc > .work-cell-link, .work-query-doc > .work-cell-menu > .work-cell-link { text-align: center; }
 .work-tree .work-query-icon { flex: none; border: 0; background: transparent; padding: 0; width: 18px; text-align: center; cursor: pointer; }
 .work-tree span.work-query-icon { cursor: default; }
 .work-state-symbol { display: inline-block; min-inline-size: 1ch; text-align: center; }
 /* Running states draw a small ring (spun in motion.css) instead of the static glyph. */
 .flow-node[data-state-tone="running"] .work-state-symbol { box-sizing: border-box; inline-size: 9px; block-size: 9px; min-inline-size: 0; margin-inline: 1px; vertical-align: -1px; border: 1.5px solid color-mix(in srgb, var(--flow-state-color) 30%, transparent); border-block-start-color: var(--flow-state-color); border-radius: 50%; font-size: 0; }
-.work-tree .work-state-svg, .work-pending .work-state-svg { inline-size: 12px; block-size: 12px; border: 0; border-radius: 0; vertical-align: middle; }
+.work-tree .work-state-svg { inline-size: 12px; block-size: 12px; border: 0; border-radius: 0; vertical-align: middle; }
 .work-query-count { color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; }
-.work-cell-empty { color: var(--vscode-descriptionForeground); }
-.work-cell-menu > .work-session-actions { display: none !important; }
-.work-cell-menu[data-open] > .work-session-actions { display: flex !important; position: fixed; z-index: 12; flex-direction: column; align-items: stretch; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); min-width: 110px; overflow: auto; padding: 6px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-menu-background, var(--vscode-editorWidget-background)); }
-.work-cell-menu .work-session-actions .work-cell-link { padding: 3px 6px; }
 .work-tree .work-session { height: var(--work-row-height); min-height: var(--work-row-height); max-height: var(--work-row-height); margin: 0; padding-block: 0; }
 .work-tree .work-session-head { height: calc(var(--work-row-height) - 1px); flex-wrap: nowrap; gap: 6px; overflow: visible; }
-.work-tree .work-fold, .work-tree .work-fold-space { width: var(--work-fold-width); }
+.work-tree .work-fold { width: var(--work-fold-width); }
 .work-tree .work-session-name { flex: 0 1 auto; min-width: 24px; max-width: 180px; white-space: nowrap; }
 .work-session-label { flex: 0 1 auto; min-width: 28px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 3px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font: inherit; cursor: pointer; }
 .work-session-label[data-unlisted] { border-style: dashed; }
-.work-label-editor select { flex: 0 1 180px; min-width: 100px; }
 .work-session-label[data-empty] { color: var(--vscode-descriptionForeground); background: transparent; border-color: transparent; }
-.work-tree .work-session:has(> .work-label-editor) { height: auto; max-height: none; }
-.work-label-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0 6px; }
-.work-label-editor input { flex: 1 1 120px; min-width: 80px; max-width: 320px; box-sizing: border-box; }
-.work-label-editor button { flex: none; font: inherit; }
-.work-label-error { flex-basis: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--vscode-errorForeground); }
-.work-label-error:empty { display: none; }
 .work-tree .work-session[data-kind="request"] .work-session-name { flex: 1; max-width: none; font-weight: normal; }
 /* A domain without recorded work stays listed but recedes behind the domains that hold work. */
 .work-tree .work-session[data-kind="domain"][data-empty] .work-session-name { color: var(--vscode-descriptionForeground); font-weight: normal; }
-.work-tree .work-current-query { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); font: inherit; border: 0; background: transparent; padding: 0; text-align: start; }
-.work-tree button.work-current-query { cursor: pointer; }
-.work-tree .work-state, .work-tree .work-assignment { flex: none; white-space: nowrap; font-size: 11px; }
-.work-tree .work-queries-toggle { flex: none; }
-.work-tree .work-session-actions { flex: none; flex-wrap: nowrap; margin: 0; white-space: nowrap; gap: 2px; }
-.work-tree .work-row-menu { margin-inline-start: auto; flex: none; }
-.work-tree .work-row-menu > .work-row-more { display: none; }
-.work-tree .work-row-menu > .work-session-actions { display: flex; }
+.work-tree .work-state { flex: none; white-space: nowrap; font-size: 11px; }
 .work-tree .work-row-action { white-space: nowrap; }
 @media (max-width: 640px) {
   .work-tree { --work-review-width: 16px; --work-query-status-width: 46px; --work-query-columns: minmax(0, 1fr) 80px 42px 42px; --work-base: 4px; --work-indent: 12px; --work-fold-width: 14px; }
@@ -384,11 +317,6 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
   .work-tree .work-session-head { gap: 4px; }
   .work-tree .work-session-name { max-width: 90px; }
   .work-tree .work-session-kind { font-size: 10px; }
-  .work-tree .work-queries-toggle { padding-inline: 2px; font-size: 10px; }
-  .work-tree .work-row-menu > .work-row-more { display: block; width: 24px; text-align: center; cursor: pointer; border: 0; padding: 0; background: transparent; color: inherit; font-size: 18px; }
-  .work-tree .work-row-menu > .work-row-more::-webkit-details-marker { display: none; }
-  .work-tree .work-row-menu:not([data-open]) > .work-session-actions { display: none; }
-  .work-tree .work-row-menu[data-open] > .work-session-actions { display: flex; position: fixed; z-index: 9; flex-direction: column; align-items: stretch; min-width: 100px; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; padding: 4px; border: 1px solid var(--vscode-panel-border); background: var(--vscode-menu-background, var(--vscode-editorWidget-background)); }
 }
 @media (max-width: 1000px) {
   .work-query-meta { display: none; }
@@ -402,3 +330,33 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 .work-room-sender { color: var(--vscode-foreground); font-family: var(--vscode-editor-font-family); }
 .work-room-text { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-room-status { margin: 0; color: var(--vscode-descriptionForeground); }
+/* Work tab: only the Human's queries under each conductor session, in the work tree design (Human 2026-11-08,
+   messages 065af401, c235c0e3); rows are compressed to 18px. */
+.flow-viewport:has(> .work-queries) { padding: 4px 8px; }
+.work-tree.work-queries { --work-row-height: 18px; --work-query-columns: minmax(0, 1fr); --work-query-status-width: 18px; }
+/* Every part of a row shares the row's vertical centre: the state icon is centred as a box, not on the text baseline. */
+.work-tree.work-queries .work-query-icon { display: flex; align-items: center; justify-content: center; align-self: stretch; }
+.work-tree.work-queries .work-session-head > :is(.work-session-kind, .work-run-model, .work-context, .work-query-count, .work-helper-count) { line-height: 17px; }
+/* Session header columns share one width per column across sessions, measured by work-list.js; a minimum, so a text that
+   renders wider in another font is never cut. */
+.work-tree.work-queries :is([data-kind="conductor"], [data-kind="room"], [data-kind="closed"]) .work-session-head > .work-session-kind { flex: none; width: auto; min-width: var(--work-column-kind, 0); }
+.work-tree.work-queries :is([data-kind="conductor"], [data-kind="room"], [data-kind="closed"]) .work-session-head > .work-session-name { flex: none; max-width: none; width: auto; min-width: var(--work-column-name, 0); font-variant-numeric: tabular-nums; }
+.work-tree.work-queries :is([data-kind="conductor"], [data-kind="room"], [data-kind="closed"]) .work-session-head > .work-run-model { flex: none; width: auto; min-width: var(--work-column-model, 0); white-space: nowrap; }
+.work-tree.work-queries :is([data-kind="conductor"], [data-kind="closed"]) .work-session-head > .work-context { flex: none; min-width: var(--work-column-context, 0); }
+.work-tree.work-queries [data-kind="conductor"] .work-session-head > .work-helper-count { flex: none; min-width: var(--work-column-helpers, 0); }
+.work-tree.work-queries :is([data-kind="conductor"], [data-kind="room"], [data-kind="closed"]) .work-session-head > .work-query-count { flex: none; width: auto; min-width: var(--work-column-count, 0); font-variant-numeric: tabular-nums; }
+/* The session role: the Human's own description of the work the session owns, in the session label badge design. */
+.work-tree.work-queries .work-session-role { max-width: 40%; height: 16px; line-height: 14px; font-size: 11px; box-sizing: border-box; }
+/* An unset role shows its "+ 역할" control only while the header is pointed at or focused (proposal "담당자 컨텍스트·보조자 표시 통일"). */
+.work-tree.work-queries .work-session-role[data-empty] { opacity: 0; }
+.work-tree.work-queries .work-session:is(:hover, :focus-within) .work-session-role[data-empty] { opacity: 0.7; }
+.work-tree.work-queries .work-session-role:hover { opacity: 1; border-color: var(--vscode-focusBorder); }
+.work-tree.work-queries .work-role-editor { display: flex; flex: 0 1 260px; min-width: 120px; }
+.work-tree.work-queries .work-role-editor input { flex: 1; min-width: 0; height: 16px; box-sizing: border-box; padding: 0 4px; font: inherit; font-size: 11px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); border-radius: 2px; outline: none; }
+.work-tree.work-queries .work-role-editor input[aria-invalid="true"] { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); }
+/* Closed owner sessions (Human 2026-11-10, message 79079e3b): read-only rows with a quiet reopen control. */
+.work-closed-row .work-closed-name { cursor: default; color: var(--vscode-descriptionForeground); }
+.work-closed-reopen { flex: none; margin-left: 8px; padding: 0 6px; border: 1px solid var(--vscode-button-border, var(--vscode-panel-border)); border-radius: 3px; background: transparent; color: var(--vscode-textLink-foreground); font: inherit; font-size: 11px; line-height: 16px; cursor: pointer; }
+.work-closed-reopen:hover { background: var(--vscode-toolbar-hoverBackground); }
+.work-closed-reopen:disabled { opacity: .5; cursor: default; }
+.work-closed-group .work-session-kind { color: var(--vscode-descriptionForeground); }

@@ -28,6 +28,8 @@ const scenarios = [
   ['--secure-input-only', page => require('./secure-input.cjs').checkSecureInput(page), true],
   ['--unified-work-controls-only', page => require('./unified-work-controls.cjs').checkUnifiedWorkControls(page), true],
   ['--unified-work-only', page => require('./unified-work.cjs').checkUnifiedWork(page), true],
+  ['--work-queries-only', page => require('./work-queries.cjs').checkWorkQueries(page), true],
+  ['--session-tabs-only', page => require('./session-tabs.cjs').checkSessionTabs(page), true],
   ['--session-labels-only', page => require('./unified-work.cjs').checkUnifiedWork(page, { labelsOnly: true }), true],
   ['--session-models-only', page => require('./unified-work.cjs').checkSessionModels(page), true],
   ['--ui-ux-safety-only', page => require('./ui-ux-safety.cjs').checkUiUxSafety(page), false],
@@ -88,6 +90,7 @@ const scenarios = [
   ['--rendering-feedback-only', page => require('./rendering-feedback.cjs').checkRenderingFeedback(page), true],
   ['--ui-efficiency-only', page => require('./ui-efficiency.cjs').checkUiEfficiency(page), true],
   ['--auto-scroll-only', page => checkAutoScroll(page), true],
+  ['--scroll-follow-only', page => require('./scroll-follow.cjs').checkScrollFollow(page), true],
   ['--rendering-throughput-only', page => require('./rendering-throughput.cjs').checkRenderingThroughput(page), true],
   ['--rendering-performance-only', page => require('./rendering-performance.cjs').checkRenderingPerformance(page), true],
   ['--local-file-picker-only', page => require('./local-file-picker.cjs').checkLocalFilePicker(page), true],
@@ -128,7 +131,6 @@ const scenarios = [
   ['--real-performers-only', page => require('./real-performers.cjs').renderRealPerformers(page), true],
   ['--real-usage-only', page => require('./real-usage.cjs').renderRealUsage(page), true],
   ['--real-docs-only', page => require('./real-docs.cjs').renderRealDocs(page), true],
-  ['--real-agent-chat-only', page => require('./real-agent-chat.cjs').renderRealAgentChat(page), true],
   ['--real-work-tree-only', page => require('./real-work-tree.cjs').renderRealWorkTree(page), true],
   ['--experience-only', page => require('./experience.cjs').checkExperience(page), true],
   ['--docs-tree-state-only', page => require('./real-docs.cjs').checkDocumentTreeState(page), true],
@@ -524,9 +526,11 @@ async function main() {
       const answerBox = await answerMessage.locator('.answer-copy-host').boundingBox();
       const answerCopyBox = await answerButton.boundingBox();
       const answerText = await answerMessage.locator('p').first().boundingBox();
-      assert.ok(Math.abs(answerCopyBox.y - answerBox.y) < 1);
+      // The button shares the first text line at the answer's right edge (Human choice 2026-10-23).
+      assert.ok(answerCopyBox.y < answerText.y + answerText.height && answerCopyBox.y + answerCopyBox.height > answerText.y);
       assert.ok(Math.abs(answerBox.x + answerBox.width - 6 - answerCopyBox.x - answerCopyBox.width) < 1);
-      assert.ok(answerText.x + answerText.width <= answerCopyBox.x);
+      const answerPadding = await answerMessage.locator('p').first().evaluate(el => parseFloat(getComputedStyle(el).paddingRight));
+      assert.ok(answerText.x + answerText.width - answerPadding <= answerCopyBox.x, 'the first line keeps clear of the button');
       await answerMessage.screenshot({ path: path.join(artifact, 'answer-copy-795.png') });
       await answerButton.click();
       assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: answer });

@@ -66,6 +66,8 @@
     t, timeline, chatTerminal, chatSyntax, chatMarkdown, isRunning: () => state.running
   });
   const emptyState = document.getElementById("empty-state");
+  // The host renders the welcome art for the chat's role, so a new soloist never flashes the Conductor's art.
+  const initialChatRole = emptyState.dataset.role === "performer" ? "performer" : "conductor";
   const chatShell = document.querySelector(".chat-shell");
   // The role last told to the host for the tab icon; told only after host.initialize supplies the capabilities.
   let hostInitialized = false, reportedChatRole;
@@ -182,7 +184,6 @@
     return t(state.companionAvailable ? "bot.name.lumi" : "bot.name.factory");
   }
   const state = {
-    secureInput: false,
     secureMessageIds: saved?.secureMessageIds || [],
     guidanceExpanded: Array.isArray(saved?.guidanceExpanded) ? saved.guidanceExpanded.filter(id => typeof id === "string") : [],
     panelId: typeof saved?.panelId === "string" ? saved.panelId : undefined,
@@ -203,6 +204,8 @@
     orchestrateMode: saved?.orchestrateMode !== false,
     // Per project; the host restores it on initialize and stores every change.
     workIsolation: false,
+    // A conductor chat's owner sessions with their own Work isolation value, by agent ID; the host restores them too.
+    sessionWorkIsolation: {},
     docsAuditInterval: "off",
     uiLanguage: ["auto", "ko", "en"].includes(saved?.uiLanguage) ? saved.uiLanguage : "auto",
     settingsTabOrder: saved?.settingsTabOrder,
@@ -219,6 +222,12 @@
     startedMessageIds: Array.isArray(saved?.startedMessageIds) ? saved.startedMessageIds : [],
     pendingRequests: Array.isArray(saved?.pendingRequests) ? saved.pendingRequests.map(item => ({ ...item, hostAcknowledged: false, rejected: false, confirming: true })) : [],
     messageRoutes: saved?.messageRoutes || {},
+    // The conductor session tab in view: "" shows every session; a session's ID shows and sends to that session only.
+    sessionTab: typeof saved?.sessionTab === "string" ? saved.sessionTab : "",
+    // Where each session tab's own history continues (null: no older page); kept for this screen only.
+    sessionHistory: {},
+    // The message that starts a session from the "+" tab, until its route names the new session.
+    sessionTabStart: typeof saved?.sessionTabStart === "string" ? saved.sessionTabStart : undefined,
     recoveredRequest: saved?.recoveredRequest,
     conductorView: {
       filter: ["all", "tasks", "decisions"].includes(saved?.conductorView?.filter) ? saved.conductorView.filter : "all",
@@ -326,7 +335,7 @@
     modelButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
-    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction,
+    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction, singleSettings, conducting, conductorAllTab,
     get statusDragId() { return statusDragId; },
     set statusDragId(value) { statusDragId = value; },
     get statusRenderPending() { return statusRenderPending; },
@@ -401,11 +410,7 @@
     get chatImageConverter() { return chatImageConverter; }
   });
   const chatSecureInput = globalThis.AgentFactoryChat.secureInput({
-    t, vscode, prompt, inputFeedback, state, sealForHost: chatSudo.sealForHost,
-    referencesChanged: function () { updateComposerControls(); persist(); },
-    finish: function () { state.secureInput = false; renderSecureInput(); },
-    close: function () { state.secureInput = false; renderSecureInput(); prompt.focus({ preventScroll: true }); updateComposerControls(); },
-    changed: function () { updateComposerControls(); }
+    t, prompt, state, referencesChanged: function () { updateComposerControls(); persist(); }
   });
   const chatPromptShortcuts = globalThis.AgentFactoryChat.promptShortcuts({
     t, vscode, prompt, menu: document.getElementById("prompt-shortcut-menu"),
@@ -421,7 +426,12 @@
     flowKey: (...args) => chatOutputPresenter.flowKey(...args),
     state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution,
     hasComposerContent, renderSubmission, prompt, renderAll, resizePrompt, persist,
-    restoreEvidence: context => chatEvidence.restore(context)
+    restoreEvidence: context => chatEvidence.restore(context),
+    timeline, emptyState, createModeIcon,
+    renderUserText: (content, text) => chatSecureInput.renderUserText(content, text),
+    renderHistoryAttachments: (content, attachments) => chatAttachments.renderHistoryAttachments(content, attachments),
+    // Waiting messages follow the latest output, so they are shown only while the latest page is displayed.
+    atLatest: () => !timelineEndId
   });
   const chatActivities = globalThis.AgentFactoryChat.activities({
     state, t, uiLocale, vscode, chatTerminal, taskModeNames, chatAgents, chatTaskFlow, chatMarkdown
@@ -462,18 +472,36 @@
     historyCursor: () => state.historyNextBefore,
     loadHistory: before => vscode.postMessage({ type: "history.request", before }),
     // The original message (or the answer that asks a decision), moving the page window when it is not rendered.
-    reveal: (messageId, runIds, decision) => {
-      const projected = chatConductorUi.events?.(state.timeline) || state.timeline;
+    reveal: (messageId, runIds, decision, helper) => {
+      const everything = chatConductorUi.events?.(state.timeline) || state.timeline;
       const matches = item => decision
         ? item.type === "assistant" && runIds.some(id => item.runId === id || item.presentation?.runs?.some(run => run.runId === id))
         : item.type === "user" && (item.id === messageId || runIds.some(id => item.id === "history-user-" + id));
-      const index = decision ? projected.findLastIndex(matches) : projected.findIndex(matches);
+      const found = decision ? everything.findLast(matches) : everything.find(matches);
+      if (!found) return false;
+      // A conductor session tab that hides the message gives way to the tab that shows it (Human 2026-11-08).
+      chatSessionTabs.showEvent?.(found, everything);
+      const projected = chatSessionTabs.filter?.(everything) || everything;
+      const index = projected.indexOf(found);
       if (index < 0) return false;
       timelineEndId = index + 100 < projected.length ? projected[index + 100].id : undefined;
       followLatest = false;
       renderTimeline();
       const element = [...timeline.querySelectorAll(".message")].find(node => node.dataset.id === projected[index].id);
       if (!element) return false;
+      // From a helper row of the work tab: unfold that helper's line below the owner's message and show it.
+      const messages = [...timeline.querySelectorAll(".message")];
+      const helperRow = typeof helper === "string" && messages.slice(messages.indexOf(element))
+        .flatMap(node => [...node.querySelectorAll(".helper-row")]).find(row => row.dataset.helperAgent === helper);
+      if (helperRow) {
+        const toggle = helperRow.querySelector(":scope > .act-row");
+        if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+        helperRow.scrollIntoView({ block: "center" });
+        toggle?.focus({ preventScroll: true });
+        helperRow.classList.add("request-revealed");
+        setTimeout(() => helperRow.classList.remove("request-revealed"), 2400);
+        return true;
+      }
       element.scrollIntoView({ block: "center" });
       if (element.tabIndex < 0 || !element.hasAttribute("tabindex")) element.tabIndex = -1;
       if (!decision) element.focus({ preventScroll: true });
@@ -482,8 +510,30 @@
       return true;
     }
   });
+  const chatSessionTabs = globalThis.AgentFactoryChat.sessionTabs({ state, t, persist, scheduleTimelineRender, onChange: () => { updateModeControls(); syncOwnerRoom(); },
+    vscode, models: () => settingOptions.model, modelLabel: model => chatAgentSettings.modelOptionLabel(model) });
+  // "@A03" in the composer names the session a message goes to, on every tab of a conductor chat (Human 2026-11-10,
+  // messages 416c3716 and 11765da7: "@2" did nothing on a session tab).
+  const chatSessionMentions = globalThis.AgentFactoryChat.sessionMentions({ t, prompt, menu: document.getElementById("session-mention-menu"),
+    sessions: () => state.role === "main" ? chatSessionTabs.list?.() || [] : [],
+    isComposing: event => chatShortcuts.shortcutComposing(event),
+    onDraftChanged: function () { resizePrompt(); updateComposerControls(); persist(); } });
+  const chatSecureKeyPicker = globalThis.AgentFactoryChat.secureKeyPicker({ t, vscode, prompt,
+    menu: document.getElementById("secure-key-menu"), button: document.getElementById("secure-key-button"),
+    enabled: () => state.role === "main", attached: () => state.secureKeyReferences || [],
+    attach: name => chatSecureInput.addReference(name),
+    isComposing: event => chatShortcuts.shortcutComposing(event),
+    onDraftChanged: function () { state.draft = prompt.value; resizePrompt(); updateComposerControls(); persist(); } });
+  // The owners' room tab replaces the conversation with the room (Human decision 2026-11-10, message e5114790).
+  const chatOwnerRoom = globalThis.AgentFactoryChat.ownerRoom({ t, vscode, sessions: () => chatSessionTabs.list?.() || [] });
+  function syncOwnerRoom() {
+    const open = chatSessionTabs.room?.() === true;
+    document.querySelector(".timeline-region")?.classList.toggle("owner-room-open", open);
+    chatOwnerRoom?.show(open);
+  }
   const chatOutputPresenter = globalThis.AgentFactoryChat.outputPresenter({
-    state, t, vscode,
+    state, t, vscode, sessionName: agentId => chatSessionTabs.label?.(agentId), sessionDetail: agentId => chatSessionTabs.detail?.(agentId),
+    sessionChoices: agentId => chatSessionTabs.choices?.(agentId), resendTo: (messageId, agentId) => resendToSession(messageId, agentId),
     revealOutput: id => { timelineEndId = id; renderTimeline(); },
     renderAssistant: (content, event) => event.streaming ? renderPreviewMarkdown(content, event.text, event) : renderAssistantContent(content, event),
     renderSourceProposals: (content, runs) => chatTopicReferences.renderSourceProposals(content, runs)
@@ -512,7 +562,8 @@
     executionModeExplanation, renderStatusBar: chatStatusBar.renderStatusBar,
     get openSettingId() { return openSettingId; },
     get chatProviders() { return chatProviders; },
-    get conductorUI() { return chatConductorUi; }
+    get conductorUI() { return chatConductorUi; },
+    singleSettings: () => singleSettings()
   });
   const chatEvidence = globalThis.AgentFactoryChat.evidence({ state, container: document.getElementById("composer-evidence"), t, persist });
   globalThis.AgentFactoryI18n.apply(document, uiLocale());
@@ -762,7 +813,7 @@
 
   let compositionSendPending = false;
   prompt.addEventListener("keydown", function (event) {
-    if (chatShortcuts.shortcuts.send === "Enter" && !chatPromptShortcuts.open &&
+    if (chatShortcuts.shortcuts.send === "Enter" && !chatPromptShortcuts.open && !chatSessionMentions.open && !chatSecureKeyPicker.open &&
       chatShortcuts.shortcutFromEvent(event) === "Enter" &&
       (compositionSendPending || chatShortcuts.shortcutComposing(event))) {
       event.preventDefault();
@@ -807,23 +858,9 @@
     }
   });
 
-  // Each click adds one key and value row; removing the last row closes secure input.
+  // The lock opens the secure key window, where values are added (Human 2026-11-11, message d814f9ca).
   document.getElementById("secure-input-toggle").addEventListener("click", function () {
-    if (state.secureInput) chatSecureInput.addRow();
-    else {
-      state.secureInput = true;
-      renderSecureInput();
-      chatSecureInput.focus();
-    }
-    updateComposerControls();
-  });
-  // Rows are added and removed, so the fields container handles their input and Enter.
-  const secureInputFields = document.getElementById("secure-input-fields");
-  secureInputFields.addEventListener("input", function () { inputFeedback.hidden = true; updateComposerControls(); });
-  secureInputFields.addEventListener("keydown", function (event) {
-    if (event.target.tagName !== "INPUT" || event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-    event.preventDefault();
-    if (!event.repeat) submit();
+    vscode.postMessage({ type: "control.view.open", view: "secrets" });
   });
   sendButton.addEventListener("click", function () {
     if (state.running && !hasComposerContent()) {
@@ -848,7 +885,7 @@
   });
   // The switch edits the mode the next message runs with: the Conductor's or the performer (direct) settings.
   fastModeButton.addEventListener("click", function () {
-    const performing = enterAction() === "direct";
+    const performing = singleSettings();
     chatAgentSettings.setSessionFast(performing, chatAgentSettings.sessionAgentValue("fast", performing) !== true);
     updateModeControls();
     persist();
@@ -861,9 +898,12 @@
     persist();
   });
   workIsolationButton.addEventListener("click", function () {
-    state.workIsolation = !state.workIsolation;
+    // A numbered tab of a conductor chat switches only that owner session; elsewhere the project's value.
+    const session = isolationSession(), value = !workIsolationValue();
+    if (session) state.sessionWorkIsolation = { ...state.sessionWorkIsolation, [session]: value };
+    else state.workIsolation = value;
     updateModeControls();
-    vscode.postMessage({ type: "workIsolation.set", value: state.workIsolation });
+    vscode.postMessage({ type: "workIsolation.set", value, ...(session ? { agentId: session } : {}) });
   });
   prompt.addEventListener("input", function () { inputFeedback.hidden = true; });
   questionButton.addEventListener("click", function () {
@@ -933,13 +973,14 @@
       // A queued scroll event at the bottom must not undo the reader's selection pause.
       followLatest = false;
     } else if (top < timelineScrollTop && distance > 1) {
-      // Clamping and anchoring keep the bottom; moving away from it is a reader scrolling up.
+      // Only moving up away from the bottom is a reader leaving it (scrollbar drag, find); clamping keeps the bottom.
       followLatest = false;
-    } else if (timelineViewportHeight === viewportHeight) {
-      // Layout changes can emit scroll events before ResizeObserver runs.
-      // Preserve the previous follow intent until the new viewport is handled.
-      followLatest = distance <= 24;
+    } else if (distance <= 24 && timelineViewportHeight === viewportHeight) {
+      // Returning to the bottom resumes following. A layout change can emit this before ResizeObserver runs.
+      followLatest = true;
     }
+    // Content that grew below an unmoved position is not a reader leaving the bottom: the follow intent stays as it was.
+    // Deciding it from the distance alone paused following on the first streamed chunk (reproduced 2026-11-08).
     timelineScrollTop = top;
     updateAutoScrollControl();
     const hidden = distance <= 24;
@@ -955,7 +996,20 @@
     updateAutoScrollControl();
     updateJumpToBottom();
   }).observe(timeline);
-  new MutationObserver(updateJumpToBottom).observe(timeline, { childList: true, subtree: true, characterData: true });
+  // Entries also grow without a render (highlighting, images, opened rows); following keeps the bottom for them too.
+  const timelineContentObserver = new ResizeObserver(function () {
+    if (state.autoScroll && followLatest && !hasTranscriptSelection() && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop > 1) timeline.scrollTop = timeline.scrollHeight;
+    updateJumpToBottom();
+  });
+  for (const child of timeline.children) timelineContentObserver.observe(child);
+  new MutationObserver(function (records) {
+    for (const record of records) {
+      if (record.target !== timeline) continue;
+      for (const node of record.addedNodes) if (node.nodeType === 1) timelineContentObserver.observe(node);
+      for (const node of record.removedNodes) if (node.nodeType === 1) timelineContentObserver.unobserve(node);
+    }
+    updateJumpToBottom();
+  }).observe(timeline, { childList: true, subtree: true, characterData: true });
   updateJumpToBottom();
 
   autoScrollButton.addEventListener("click", function () {
@@ -1217,6 +1271,7 @@
         document.body.dataset.agentRole = state.role;
         state.projectName = message.projectName;
         state.workIsolation = message.workIsolation === true;
+        state.sessionWorkIsolation = message.sessionWorkIsolation && typeof message.sessionWorkIsolation === "object" ? { ...message.sessionWorkIsolation } : {};
         state.docsAuditSchedule = message.docsAuditSchedule || { interval: message.docsAuditInterval || "off" };
         state.docsAuditInterval = state.docsAuditSchedule.interval;
         state.runtimeAvailable = message.runtimeAvailable === true;
@@ -1323,7 +1378,8 @@
         if (openSettingId === "model") renderSettingMenu("model", modelMenu);
         break;
       case "workIsolation.updated":
-        state.workIsolation = message.value === true;
+        if (message.agentId) state.sessionWorkIsolation = { ...state.sessionWorkIsolation, [message.agentId]: message.value === true };
+        else state.workIsolation = message.value === true;
         updateModeControls();
         break;
       case "docsAudit.updated":
@@ -1366,6 +1422,7 @@
       case "models.list":
         if (Array.isArray(message.models)) {
           chatAgentSettings.setFallbackModels(message.fallbacks);
+          chatAgentSettings.setFastProviders(message.fastProviders);
           chatBot.botModelOptions = message.models.filter(model => /^(gpt-|codex-|claude-)[A-Za-z0-9._-]+$/.test(model));
           chatBot.renderBotModels();
           settingOptions.model = ["", ...new Set(message.models.map(normalizeModel).filter(Boolean))];
@@ -1427,9 +1484,8 @@
       case "sudo.closed":
         chatSudo.closeSudoPanel();
         break;
-      case "secret.challenge":
-      case "secret.stored":
-        chatSecureInput.receive(message);
+      case "secret.entries":
+        chatSecureKeyPicker.receive(message);
         break;
       case "settings.open": {
         if (!settingsHome) { vscode.postMessage({ type: "control.home.settings", section: message.section }); break; }
@@ -1557,7 +1613,9 @@
           const loading = state.historyFeedback?.pending === true && state.historyFeedback.agentId === message.agentId && state.historyFeedback.conversationId === message.history.conversationId;
           const previousLength = state.timeline.length;
           let repaired = 0;
-          state.historyNextBefore = message.history.nextBefore;
+          // A session tab's page continues that session's history; the chat-wide cursor stays where it was.
+          if (typeof message.session === "string") chatSessionTabs.historyReceived?.(message.session, message.history.nextBefore);
+          else state.historyNextBefore = message.history.nextBefore;
           const restored = message.history.messages.filter(function (item) {
             return item && ["user", "assistant", "interview"].includes(item.type) &&
               typeof item.id === "string" && typeof item.runId === "string" && typeof item.text === "string";
@@ -1622,6 +1680,10 @@
             const imageResults = new Map(restored.filter(item => item.type === "assistant" && item.images?.length).map(item => [item.runId, item.images]));
             state.timeline = state.timeline.map(function (item) {
               const replacement = byId.get(item.id);
+              // A cached history record learns the session it came from when the same record arrives again.
+              if (replacement?.agentId && !item.agentId && item.runId === replacement.runId && (item.type === "user" || item.type === "assistant" || item.type === "interview")) {
+                item = { ...item, agentId: replacement.agentId };
+              }
               if (item.presentation?.runs?.some(run => !run.images?.length && imageResults.has(run.runId))) {
                 repaired++;
                 return { ...item, presentation: { ...item.presentation, runs: item.presentation.runs.map(run =>
@@ -1689,6 +1751,8 @@
           state.workflows = [...snapshots.values()].slice(-100);
           if (message.workflowsComplete) state.taskFlows = (state.taskFlows || []).filter(flow => !flow.engine);
         }
+        // Each owner's helpers numbered by first dispatch, read from the same loops as the work tab (A04-1, A04-2).
+        if (message.helperNumbers && typeof message.helperNumbers === "object") state.helperNumbers = message.helperNumbers;
         state.childAgents = Array.isArray(message.agents) ? message.agents.filter(chatAgents.isChildAgent) : [];
         state.workUnits = chatAgents.summarizeChildAgents(state.childAgents);
         chatAgents.renderAgentsList();
@@ -1735,7 +1799,22 @@
         updateExecutionControl();
         chatStatusBar.renderStatusBar();
         break;
+      case "chat.sessions":
+        chatSessionTabs.receive(message.sessions);
+        syncOwnerRoom();
+        break;
+      case "owners.room.result":
+        chatOwnerRoom?.receive(message);
+        break;
+      case "chat.notices":
+        chatOwnerRoom?.receiveNotices?.(message.notices);
+        break;
+      case "chat.reservations":
+        chatOwnerRoom?.receiveReservations?.(message.reservations);
+        chatSessionTabs.receiveReservations?.(message.reservations);
+        break;
       case "chat.route":
+        chatSessionTabs.routeReceived?.(message.route);
         if (chatOutputPresenter.receiveRoute(message.route)) {
           chatPendingQueue.renderPendingQueue();
           renderRunStatus();
@@ -1955,6 +2034,9 @@
         const draft = prompt.value;
         let reason;
         if ((state.attachments || []).length) reason = "The composer has attachments; remove them before a bridge test";
+        // A bridge test never announces to every owner: an open owners' room tab once turned test messages into room
+        // posts (2026-11-10). The tester chooses [전체] or a session tab first.
+        else if (chatSessionTabs.room?.()) reason = "The owners' room tab is open; choose the [전체] or a session tab before a bridge test";
         else {
           prompt.value = message.text;
           if (submit() !== true) { reason = "The composer did not submit the message"; prompt.value = draft; }
@@ -2006,7 +2088,8 @@
         break;
       case "chat.rejected": {
         const pending = (state.pendingRequests || []).find(function (item) { return item.id === message.id; });
-        if (pending) { pending.rejected = true; pending.retryable = message.retryable === true; pending.confirming = false; pending.hostAcknowledged = false; }
+        if (pending) { pending.rejected = true; pending.retryable = message.retryable === true; pending.confirming = false; pending.hostAcknowledged = false;
+          pending.rejectReason = message.retryable === true ? undefined : message.reason; }
         if (pending) document.getElementById("pending-queue-toggle").setAttribute("aria-expanded", "true");
         chatPendingQueue.renderPendingQueue();
         renderRunStatus();
@@ -2112,7 +2195,57 @@
     }
   });
 
+  /**
+   * Sends a message again to the session the Human picks from its assignment mark (Human 2026-11-09, message d71424af):
+   * that session's tab opens and the original text is sent from it. A draft in the composer is never replaced.
+   */
+  function resendToSession(messageId, agentId) {
+    const original = state.timeline.find(item => item.type === "user" && item.id === messageId);
+    const text = original?.text || state.messageRoutes[messageId]?.request;
+    if (!text || original?.secureInput) { inputFeedback.textContent = t("sessionTabs.resendUnavailable"); inputFeedback.hidden = false; return false; }
+    if (prompt.value.trim() || state.attachments.length) { inputFeedback.textContent = t("sessionTabs.resendBusy"); inputFeedback.hidden = false; prompt.focus(); return false; }
+    chatSessionTabs.choose?.(agentId);
+    prompt.value = text;
+    submit();
+    return true;
+  }
+
   function submit(action = "direct", workflow = "normal", asGoal = false, choiceAnswer = null, docsAudit = false, intentAnswer = undefined) {
+    // The owners' room tab announces the message to every owner of this chat instead of starting a run (Human 2026-11-10,
+    // messages 3900075d and 59bae57b): the Human speaks in the room only through announcements.
+    if (choiceAnswer === null && !docsAudit && intentAnswer === undefined && state.role === "main" && chatSessionTabs.room?.() && chatOwnerRoom) {
+      const text = prompt.value.trim();
+      if (!text) { prompt.focus(); return; }
+      chatOwnerRoom.announce(text);
+      state.draft = ""; prompt.value = ""; resizePrompt(); persist();
+      return true;
+    }
+    // Mentions as in a chat app (Human 2026-11-10, message 18de6733): "@전체" announces to every session; several mentioned
+    // sessions each receive the message, posted in the owners' room so they answer together there. submit.fanout names
+    // the session of the copy being sent.
+    if (choiceAnswer === null && !docsAudit && intentAnswer === undefined && state.role === "main" && !submit.fanout && !asGoal) {
+      const draft = prompt.value.trim();
+      if (chatSessionMentions.everyone?.(draft) && chatOwnerRoom) {
+        const notice = chatSessionMentions.withoutEveryone?.(draft);
+        if (!notice) { inputFeedback.textContent = t("sessionMentions.everyoneEmpty"); inputFeedback.hidden = false; prompt.focus(); return; }
+        chatOwnerRoom.announce(notice);
+        appendNotice("info", t("sessionMentions.announced", notice));
+        state.draft = ""; prompt.value = ""; resizePrompt(); persist();
+        return true;
+      }
+      const group = chatSessionMentions.targets?.(draft) || [];
+      if (group.length > 1 && state.capabilities && state.runtimeAvailable && !state.attachments.some(attachment => attachment.pending)) {
+        vscode.postMessage({ type: "owners.room.post", text: draft });
+        const attachments = state.attachments.slice();
+        let sent = false;
+        for (const session of group) {
+          submit.fanout = { agentId: session.agentId, numbers: group.map(item => item.number) };
+          state.attachments = attachments.slice(); prompt.value = draft;
+          try { sent = submit(action, workflow, asGoal) === true || sent; } finally { submit.fanout = undefined; }
+        }
+        return sent;
+      }
+    }
     if (!intentAnswer && action === "direct" && workflow === "normal" && !asGoal && !docsAudit) {
       intentAnswer = chatInterview.pendingIntentAnswer();
     }
@@ -2121,11 +2254,6 @@
     if (conversationClearing || (chatWorkUnits.conversationWorktree?.worktree?.workUnit && chatWorkUnits.conversationWorktree.worktree.phase === "merged")) return;
     if (!Object.hasOwn(taskModeNames(), action)) action = "direct";
     if (action === "direct") action = enterAction();
-    // Secure input stores the value in the host first; the message then names its key only.
-    if (choiceAnswer === null && !docsAudit && state.secureInput && state.role === "main") {
-      if (!state.capabilities || !state.runtimeAvailable) return;
-      return chatSecureInput.register(function () { submit(action, workflow, asGoal, null, false, intentAnswer); });
-    }
     const userText = choiceAnswer ?? (state.secureKeyReferences?.length ? chatSecureInput.withReferences(prompt.value.trim()) : prompt.value.trim());
     if (!userText && state.attachments.length === 0) {
       inputFeedback.textContent = t("ui.enter.what.you.want.help.with.include.the.target.and.desired.result.for.example.fix.the.login.error.in.this.file");
@@ -2175,14 +2303,21 @@
         // provider instead of silently falling back to another model. A direct message in performer mode works with
         // the performer (direct) settings; delegating actions keep the Conductor's. The values are fixed here, so a
         // later settings change never reaches a queued or running request.
-        model: chatAgentSettings.sessionAgentValue("model", action === "direct") || undefined,
-        reasoningEffort: chatAgentSettings.sessionSupports("reasoning", action === "direct") ? chatAgentSettings.sessionAgentValue("reasoningEffort", action === "direct") || undefined : undefined,
-        fast: chatAgentSettings.sessionSupports("fast", action === "direct") && chatAgentSettings.sessionAgentValue("fast", action === "direct") === true,
+        model: chatAgentSettings.sessionAgentValue("model", singleSettings(action)) || undefined,
+        reasoningEffort: chatAgentSettings.sessionSupports("reasoning", singleSettings(action)) ? chatAgentSettings.sessionAgentValue("reasoningEffort", singleSettings(action)) || undefined : undefined,
+        fast: chatAgentSettings.sessionSupports("fast", singleSettings(action)) && chatAgentSettings.sessionAgentValue("fast", singleSettings(action)) === true,
         goal,
         ...(goal ? { goalObjective: text } : {}),
         // While a request runs, the message is independent (another session answers now) unless the Human chose to
-        // continue the running request. The choice applies to this one message.
-        ...(state.role === "main" && state.running && choiceAnswer === null && !intentAnswer ? { conversationTarget: action === "direct" ? "current" : "new" } : {}),
+        // continue the running request. The choice applies to this one message. A conductor chat always goes through
+        // its distributor queue: marking it "current" sent "5번에 …" sent during A04's turn to A04 (Human report 2026-11-09).
+        ...(state.role === "main" && state.running && choiceAnswer === null && !intentAnswer && state.conductorChat !== true ? { conversationTarget: action === "direct" ? "current" : "new" } : {}),
+        // A message mentioning exactly one session ("@A03") goes to it from any tab; otherwise a session tab sends to that
+        // session, the "+" tab starts a new session and the [전체] tab leaves the choice to the router.
+        ...(submit.fanout ? { sessionTarget: submit.fanout.agentId, mentionGroup: submit.fanout.numbers }
+          : state.role === "main" && choiceAnswer === null && !intentAnswer && (chatSessionMentions.target?.(text) || chatSessionTabs.target?.())
+            ? { sessionTarget: chatSessionMentions.target?.(text) || chatSessionTabs.target?.() } : {}),
+        ...(!submit.fanout && state.role === "main" && choiceAnswer === null && !intentAnswer && !chatSessionMentions.target?.(text) && chatSessionTabs.newSession?.() ? { newSession: true } : {}),
         // Selected proposals name the discussion target only; the host links their original text.
         ...(state.role === "main" && choiceAnswer === null && chatTopicReferences.selection?.()?.length ? { proposalReferences: chatTopicReferences.selection() } : {})
       }
@@ -2192,6 +2327,7 @@
       return submitted;
     });
     (state.pendingRequests ??= []).push({ ...message, submittedAt: new Date().toISOString(), attachments: submittedAttachments });
+    if (message.execution?.newSession) chatSessionTabs.sent?.(message.id);
     if (!state.running) state.chatFeedback = undefined;
     if (choiceAnswer === null) state.recoveredRequest = undefined;
     if (choiceAnswer === null) {
@@ -2223,17 +2359,48 @@
     }
   }
 
+  // The conductor chat's [전체] tab: the conductor receives the message and chooses its session, so the composer shows
+  // the conductor's model and none of one session's settings (Human 2026-11-12, proposal "전체 탭을 지휘자 기준으로").
+  function conductorAllTab() {
+    return state.role === "main" && state.conductorChat === true && !chatSessionTabs.target() && !chatSessionTabs.newSession() && !chatSessionTabs.room();
+  }
+
+  // The owner session whose own Work isolation value the composer shows: the open numbered tab of a conductor chat.
+  function isolationSession() {
+    return state.role === "main" && state.conductorChat === true ? chatSessionTabs.target() : undefined;
+  }
+
+  // A session without its own value, and every other chat, use the project's value.
+  function workIsolationValue() {
+    const session = isolationSession();
+    const own = session ? state.sessionWorkIsolation?.[session] : undefined;
+    return typeof own === "boolean" ? own : state.workIsolation === true;
+  }
+
   function workIsolationActive() {
-    return state.workIsolation && currentCapabilities().workIsolation === true;
+    return workIsolationValue() && currentCapabilities().workIsolation === true;
   }
 
   function orchestrateAvailable() {
     return state.role === "main" && currentCapabilities().taskModes?.includes("orchestrate") === true;
   }
 
-  // The route ordinary Enter/send uses; menu actions choose their own route.
+  // The route ordinary Enter/send uses; menu actions choose their own route. A conductor chat's owner sessions work
+  // directly: the conductor only distributes each message (Human decision 2026-11-10, messages 117a5866 and eabc2758).
   function enterAction() {
+    if (state.role === "main" && state.conductorChat === true) return "direct";
     return state.orchestrateMode && orchestrateAvailable() ? "orchestrate" : "direct";
+  }
+
+  // Whether a message on this route runs with the single (direct) settings. A conductor chat's owner sessions keep the
+  // owner (main) settings; only a single chat, or a Main chat in single mode, uses the single row.
+  function singleSettings(action = enterAction()) {
+    return action === "direct" && state.conductorChat !== true;
+  }
+
+  // A conductor chat, or a legacy Main chat in conductor mode: its surface shows the conductor's distribution.
+  function conducting() {
+    return state.role === "main" && (state.conductorChat === true || enterAction() === "orchestrate");
   }
 
   function cancelRun(retry = false) {
@@ -2398,7 +2565,9 @@
     const taskContent = chatTaskFlow.extractTaskFlows(assistantDisplayText(localizedText(event.text, event.localization)));
     // Proposal markers become fixed numbers with continue and copy controls after Markdown rendering.
     const proposals = chatTopicReferences.prepare(event, taskContent.text);
-    chatMarkdown.renderAssistantText(content, proposals.text, event.phase);
+    // A streaming answer is rebuilt on each update; reuse its unchanged parts. The final render consumes the pool.
+    const reuseKey = event.runId && event.phase !== "commentary" ? (event.outputParentId || event.id || "") + ":" + event.runId : undefined;
+    chatMarkdown.renderAssistantText(content, proposals.text, event.phase, reuseKey ? { reuseKey, keepReusable: Boolean(event.streaming) } : undefined);
     proposals.finish(content);
     for (const flow of taskContent.flows) content.append(chatTaskFlow.createTaskFlow(flow));
     chatInterview.renderInterviewChoices(content, event);
@@ -2420,9 +2589,18 @@
       rail.append(copy);
       content.insertBefore(rail, content.firstChild);
     }
+    // Beside a first line of text the button shares that line at the answer's top-right (Human choice 2026-10-23,
+    // reported again 2026-11-09 as a lone row); above a table, code block or report card it keeps its own row so they
+    // keep the full width.
+    content.querySelectorAll(".answer-copy-clear").forEach(element => element.classList.remove("answer-copy-clear"));
+    let firstBlock = content.querySelector(":scope > .answer-copy-rail")?.nextElementSibling;
+    while (firstBlock?.tagName === "DIV" && !firstBlock.className && firstBlock.firstElementChild) firstBlock = firstBlock.firstElementChild;
+    const inlineCopy = Boolean(firstBlock && /^(P|H[1-6]|UL|OL|BLOCKQUOTE)$/.test(firstBlock.tagName));
+    content.classList.toggle("answer-copy-inline", inlineCopy);
+    if (inlineCopy) firstBlock.classList.add("answer-copy-clear");
 
     if (!event.streaming && event.runId && event.runId === state.pendingDecisionRunId && event.phase !== "commentary") {
-      chatActivities.renderDecisionActions(content, event.runId);
+      chatActivities.renderDecisionActions(content);
     }
   }
 
@@ -2537,10 +2715,8 @@
   function renderSecureInput() {
     chatSecureInput.renderReferences();
     const toggle = document.getElementById("secure-input-toggle");
-    document.getElementById("secure-input-shackle").setAttribute("d", state.secureInput ? "M8 10V6a4 4 0 0 1 8 0v4" : "M8 10V6a4 4 0 0 1 8 0");
-    toggle.classList.toggle("is-active", state.secureInput);
     toggle.hidden = state.role !== "main";
-    document.getElementById("secure-input-fields").hidden = !state.secureInput || state.role !== "main";
+    document.getElementById("secure-key-button").hidden = state.role !== "main";
   }
   function renderAll() {
     renderSecureInput();
@@ -2567,6 +2743,43 @@
     const version = ++nextEventVersion;
     eventVersions.set(event, { snapshot: { ...event }, version });
     return version;
+  }
+
+  // A helper is named after the owner session that started it: A04-1 is A04's first helper (Human 2026-11-10, proposal
+  // "보조자 호출 표시"). The owner and number come from the loop's own record; the host numbers them for every screen.
+  function helperIdentity(managed, view) {
+    const loop = (state.workflows || []).find(flow => flow.loopId === managed.runId && flow.workAgentId === managed.agentId);
+    const owner = typeof loop?.parentAgentId === "string" ? loop.parentAgentId : undefined;
+    const number = owner ? state.helperNumbers?.[owner]?.[managed.agentId] : undefined;
+    const ownerNumber = owner ? chatSessionTabs.label?.(owner) : undefined;
+    const name = !Number.isSafeInteger(number) ? t("helper.unnumbered") : ownerNumber ? ownerNumber + "-" + number : t("helper.numbered", number);
+    const profile = loop?.workflow?.tasks?.[0]?.workProfile || view?.details?.current?.workProfile;
+    const kindKey = "helper.kind." + (profile || "work");
+    return { name, kind: t(kindKey) === kindKey ? "" : t(kindKey) };
+  }
+
+  // Helpers an owner run started, found from the loops' own records (parentRunId) rather than the command text: an owner
+  // may start several helpers in one shell command, with IDs built by the shell (observed 2026-11-10, A03 `for x in a b`).
+  // Each loop goes to the command of that run whose text or output names its helper, else to the run's last loop.py start.
+  function helperStarts(events, managedByEvent) {
+    const byEvent = new Map(), shown = new Set();
+    for (const group of new Set(managedByEvent.values())) if (group.managed.kind === "loop" && group.managed.runId) shown.add(group.managed.runId);
+    const runOf = event => /^run-[^:]+(?=:)/.exec(event.id || "")?.[0];
+    const commands = events.filter(event => event.type === "activity" && event.category === "command" && !managedByEvent.has(event.id) && runOf(event));
+    if (!commands.length) return byEvent;
+    const runs = new Set(commands.map(runOf));
+    const loops = (state.workflows || []).filter(flow => runs.has(flow.parentRunId) && typeof flow.workAgentId === "string" && typeof flow.loopId === "string" && !shown.has(flow.loopId))
+      .sort((a, b) => String(a.dispatchedAt || "").localeCompare(String(b.dispatchedAt || "")) || a.workAgentId.localeCompare(b.workAgentId));
+    for (const flow of loops) {
+      const own = commands.filter(event => runOf(event) === flow.parentRunId);
+      const names = event => [event.text, event.output].some(text => typeof text === "string" && text.includes(flow.workAgentId));
+      const event = own.find(names) || own.filter(event => /loop\.py[\s\S]*\bstart\b/.test(event.text || "") && !/--help\b/.test(event.text || "")).at(-1);
+      if (!event) continue;
+      if (!byEvent.has(event.id)) byEvent.set(event.id, []);
+      byEvent.get(event.id).push({ kind: "loop", agentId: flow.workAgentId, runId: flow.loopId, action: "start", observedStatus: flow.status,
+        ...(typeof flow.workflow?.title === "string" ? { title: flow.workflow.title } : {}) });
+    }
+    return byEvent;
   }
 
   function managedActivities(events = state.timeline) {
@@ -2654,7 +2867,9 @@
     cancelAnimationFrame(autoScrollFrame);
     const shouldFollowLatest = state.autoScroll && followLatest;
     const existingMessages = messageElements;
-    const projectedTimeline = (chatConductorUi.events?.(state.timeline) || state.timeline).filter(event => chatOutputPresenter.visible?.(event) !== false);
+    const projectedTimelineAll = (chatConductorUi.events?.(state.timeline) || state.timeline).filter(event => chatOutputPresenter.visible?.(event) !== false);
+    // A conductor session tab shows only that session's conversation (Human 2026-11-08, "지휘자 세션 탭").
+    const projectedTimeline = chatSessionTabs.filter?.(projectedTimelineAll) || projectedTimelineAll;
     const endIndex = timelineEndId ? projectedTimeline.findIndex(item => item.id === timelineEndId) + 1 : projectedTimeline.length;
     const end = endIndex > 0 ? endIndex : projectedTimeline.length;
     const start = Math.max(0, end - 200);
@@ -2678,7 +2893,9 @@
       older.type = "button";
       older.className = "history-older";
       older.addEventListener("click", function () {
-        if (state.historyNextBefore && !state.historyFeedback?.pending) {
+        // A session tab loads that session's own older pages; [전체] loads the chat's (Human 2026-11-08).
+        const sessionPage = chatSessionTabs.olderRequest?.();
+        if (sessionPage !== null && (sessionPage || state.historyNextBefore) && !state.historyFeedback?.pending) {
           state.historyFeedback = { pending: true, agentId: state.agentId, conversationId: state.conversationId };
           older.disabled = true;
           older.setAttribute("aria-busy", "true");
@@ -2686,7 +2903,7 @@
           historyStatus.textContent = t("feedback.history.waiting");
           historyStatus.hidden = false;
           state.historyBrowsing = true;
-          vscode.postMessage({ type: "history.request", before: state.historyNextBefore });
+          vscode.postMessage({ type: "history.request", before: sessionPage ? sessionPage.before : state.historyNextBefore, session: sessionPage?.session });
         }
       });
       timeline.prepend(older);
@@ -2695,7 +2912,8 @@
     older.disabled = state.historyFeedback?.pending === true;
     older.setAttribute("aria-busy", String(older.disabled));
     older.textContent = t(older.disabled ? "ui.conversation.loading" : "ui.history.older");
-    older.hidden = !state.historyNextBefore;
+    const sessionPage = chatSessionTabs.olderRequest?.();
+    older.hidden = sessionPage === undefined ? !state.historyNextBefore : sessionPage === null;
     historyStatus.hidden = !state.historyFeedback && !state.historyPageOperation && !state.historyPageError;
     const historyLabel = state.historyPageOperation ? t("feedback.history.rendering")
       : state.historyPageError ? t("feedback.history.renderfailed")
@@ -2775,6 +2993,7 @@
       if (button.disabled !== disabled) button.disabled = disabled;
     });
     const managedByEvent = managedActivities(visibleEvents);
+    const helpersByEvent = helperStarts(visibleEvents, managedByEvent);
     const assistantContext = JSON.stringify([state.role, state.childAgents.map(agent => [agent.agentId, agent.role])]);
     const commandContexts = new Map(state.childAgents.map(agent => [agent.agentId, JSON.stringify(agent)]));
     let previousSession;
@@ -2786,6 +3005,10 @@
       const managedGroup = managedByEvent.get(event.id);
       if (managedGroup && managedGroup.events[0] !== event) continue;
       const managedView = managedGroup && globalThis.agentFactoryExecutionReferences.managedView(managedGroup.managed, state.childAgents, state.workflows);
+      const startedHelpers = (helpersByEvent.get(event.id) || []).map(managed => {
+        const view = globalThis.agentFactoryExecutionReferences.managedView(managed, state.childAgents, state.workflows);
+        return { managed, view, identity: helperIdentity(managed, view) };
+      });
       retainedIds.add(event.id);
       const existing = existingMessages.get(event.id);
       const threadInfo = chatOutputPresenter.threadInfo?.(event);
@@ -2795,6 +3018,7 @@
         chatConductorUi.key?.(event),
         event.type === "user" || event.type === "assistant" ? chatTopicReferences.renderKey(event) : null,
         event.type === "user" ? chatOutputPresenter.flowKey(event.id, event.submission?.runId) : null,
+        event.type === "user" ? JSON.stringify([chatSessionTabs.detail?.(state.messageRoutes[event.id]?.agentId), chatSessionTabs.choices?.(state.messageRoutes[event.id]?.agentId)?.map(choice => choice.number)]) : null,
         event.type === "assistant" ? assistantContext : null,
         event.type === "assistant" || event.type === "interview" ? chatInterview.canAnswerInterview(event) : null,
         event.type === "assistant" && event.runId === state.pendingDecisionRunId && event.runId
@@ -2802,6 +3026,8 @@
         managedGroup ? state.role + ":" + (commandContexts.get(managedGroup.managed.agentId) || "") : null,
         managedGroup ? JSON.stringify([managedGroup.managed, managedGroup.events.map(eventVersion)]) : null,
         managedGroup ? JSON.stringify(managedView) : null,
+        managedGroup?.managed.kind === "loop" ? JSON.stringify(helperIdentity(managedGroup.managed, managedView)) : null,
+        startedHelpers.length ? JSON.stringify(startedHelpers) : null,
         event.type === "activity" && event.phase === "started" ? state.running : null];
       const previousKey = existing && messageRenderKeys.get(existing);
       if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
@@ -2833,7 +3059,7 @@
       const compaction = event.type === "activity" && event.category === "tool" &&
         ["Context compaction", "컨텍스트 압축", t("ui.context.compaction")].includes(event.title);
       // Managed agent runs keep their cards; every other action, Factory utilities included, is one tracking row.
-      const activityRow = event.type === "activity" && !compaction && !managedGroup;
+      const activityRow = event.type === "activity" && !compaction && !managedGroup && !startedHelpers.length;
       if (event.type === "assistant" || event.type === "interview") {
         message.classList.add(event.phase === "commentary" ? "message-commentary" : "message-final");
       }
@@ -2900,18 +3126,30 @@
       } else if (activityRow) {
         message.dataset.kind = event.kind || "";
         chatActivityRows.render(content, event);
+      } else if (event.type === "activity" && startedHelpers.length) {
+        // The command that started several helpers shows those helpers, one line each, in their dispatch order.
+        message.classList.replace("message-activity-" + (event.category || "tool"), "message-activity-row");
+        message.classList.add("message-helper");
+        for (const helper of startedHelpers) chatActivities.renderHelper(content, helper.managed, helper.view, helper.identity);
+      } else if (event.type === "activity" && managedGroup?.managed.kind === "loop") {
+        // A helper the owner started is one folded line, like the reasoning line (Human 2026-11-10, "보조자 호출 표시").
+        message.classList.replace("message-activity-" + (event.category || "tool"), "message-activity-row");
+        message.classList.add("message-helper");
+        chatActivities.renderHelper(content, managedGroup.managed, managedView, helperIdentity(managedGroup.managed, managedView));
       } else if (event.type === "activity" && managedGroup) {
         message.classList.add("message-activity-agent");
         chatActivities.renderManagedAgent(content, managedGroup.managed, managedGroup.events, managedView);
       } else if (event.type === "user") {
         chatSecureInput.renderUserText(content, displayUserText(event));
+        if (state.role === "main" && !secureMessage(event)) chatSessionMentions.highlight?.(content);
       } else {
         content.textContent = event.text;
       }
       if (event.type === "user") {
         renderSubmission(content, event.submission, event.id);
         if (!secureMessage(event)) chatTopicReferences.renderUserReferences(content, event);
-        if (event.submission?.taskMode !== "direct") {
+        // A conductor chat distributes its direct messages too, so they carry the assignment (Human decision 2026-11-10).
+        if (event.submission?.taskMode !== "direct" || state.conductorChat === true) {
           chatOutputPresenter.renderFlow(content, event.id, event.submission?.runId);
           if (!sessionContinuation) chatOutputPresenter.renderAssignment(content, event.id);
         }
@@ -2971,6 +3209,7 @@
       }
     }
     while (messageViewStates.size > 2000) messageViewStates.delete(messageViewStates.keys().next().value);
+    chatPendingQueue.renderPendingTranscript();
     chatNavigation.updateQuestionControl();
     timeline.setAttribute("aria-busy", String(state.running));
     chatConductorUi.finishTimeline?.();
@@ -3035,7 +3274,7 @@
 
   function renderRunStatus() {
     // The conversation surface belongs to Router and Output. Managed sessions have their own control-center views.
-    const orchestrating = state.role === "main" && enterAction() === "orchestrate";
+    const orchestrating = conducting();
     document.getElementById("agent-progress").dataset.glyph = orchestrating ? "conductor" : "single";
     if (chatPipelineStatus.render(orchestrating)) {
       document.querySelector(".composer").classList.remove("is-progressing");
@@ -3255,7 +3494,7 @@
     stopIcon.toggleAttribute("hidden", !state.running || queuesMessage);
     // What this input will be captured with, read from the same state the submission uses.
     if (state.role === "main" && !stopsRun) {
-      const performing = enterAction() === "direct";
+      const performing = singleSettings();
       const summary = [performing ? t("ui.capture.direct") : t("ui.role.main"), chatAgentSettings.sessionAgentValue("model", performing),
         chatAgentSettings.sessionAgentValue("reasoningEffort", performing),
         chatAgentSettings.sessionSupports("fast", performing) ? t(chatAgentSettings.sessionAgentValue("fast", performing) === true ? "ui.capture.fast.on" : "ui.capture.fast.off") : ""].filter(Boolean).join(" · ");
@@ -3266,7 +3505,6 @@
   }
 
   function hasComposerContent() {
-    if (state.secureInput && chatSecureInput.hasContent()) return true;
     return prompt.value.trim().length > 0 || state.attachments.length > 0 || Boolean(state.secureKeyReferences?.length) || Boolean(state.evidenceSelections?.length);
   }
 
@@ -3289,7 +3527,7 @@
   function updateModeControls() {
     if (openSettingId === "model" && chatAgentSettings.presetNode("agent-default-scope").value === "chat") chatAgentSettings.renderModelSettings(settingsHome ? document.getElementById("global-agent-settings") : modelMenu, false, settingsHome);
     updateExecutionControl();
-    const performing = enterAction() === "direct";
+    const performing = singleSettings();
     modelButton.parentElement.hidden = false;
     fastModeSetting.hidden = !chatAgentSettings.sessionSupports("fast", performing);
     fastModeButton.hidden = !chatAgentSettings.sessionSupports("fast", performing);
@@ -3303,13 +3541,18 @@
     for (const segment of orchestrateModeButton.querySelectorAll("[data-segment]")) segment.textContent = t(segment.dataset.segment === "performer" ? "ui.mode.direct" : "ui.mode.conductor");
     orchestrateModeButton.setAttribute("aria-label", orchestrateLabel);
     orchestrateModeButton.title = orchestrateLabel;
-    workIsolationButton.hidden = state.role !== "main";
+    // The [전체] and room tabs of a conductor chat run no one session, so they show no session's Work isolation.
+    const allTab = conductorAllTab();
+    workIsolationButton.hidden = state.role !== "main" || allTab || (state.conductorChat === true && chatSessionTabs.room());
     const viewOnly = state.role !== "main";
     prompt.readOnly = viewOnly;
-    prompt.placeholder = t(viewOnly ? "ui.performer.view.only" : "ui.ask.agent.factory");
+    // A conductor session tab names where the next message goes (Human 2026-11-09, messages fbb0f353, 4dc051d4).
+    const tabHint = viewOnly ? undefined : chatSessionTabs.hint?.();
+    prompt.placeholder = viewOnly ? t("ui.performer.view.only") : tabHint || t("ui.ask.agent.factory");
     workIsolationButton.disabled = currentCapabilities().workIsolation !== true;
-    const isolationLabel = workIsolationButton.disabled ? t("ui.work.isolation.unavailable") : state.workIsolation ? t("ui.work.isolation.on") : t("ui.work.isolation.off");
-    workIsolationButton.setAttribute("aria-pressed", String(state.workIsolation === true && !workIsolationButton.disabled));
+    const isolated = workIsolationValue();
+    const isolationLabel = workIsolationButton.disabled ? t("ui.work.isolation.unavailable") : isolated ? t("ui.work.isolation.on") : t("ui.work.isolation.off");
+    workIsolationButton.setAttribute("aria-pressed", String(isolated && !workIsolationButton.disabled));
     workIsolationButton.setAttribute("aria-label", isolationLabel);
     workIsolationButton.title = isolationLabel;
     // The chip and the Fast switch show the settings the next ordinary message runs with: the Conductor's or, in
@@ -3319,13 +3562,17 @@
     fastModeButton.setAttribute("aria-label", sessionFast ? t("ui.fast.mode.on") : t("ui.fast.mode.off"));
     fastModeButton.title = sessionFast ? t("ui.fast.mode.on") : t("ui.fast.mode.off");
     fastModeValue.textContent = sessionFast ? t("ui.on") : t("ui.off");
-    // The Astra starfield (restored from dea8805): shown only while the session model is an Astra model.
-    const sessionModel = chatAgentSettings.sessionAgentValue("model", performing);
+    // On the [전체] tab the chip shows the conductor's model, the one that receives the message there; elsewhere the
+    // settings the session runs the message with.
+    const sessionModel = allTab ? chatAgentSettings.effectiveAgentValue("router", "model") : chatAgentSettings.sessionAgentValue("model", performing);
+    const sessionReasoning = allTab ? chatAgentSettings.effectiveAgentValue("router", "reasoningEffort") : chatAgentSettings.sessionAgentValue("reasoningEffort", performing);
+    // The Astra starfield (restored from dea8805): shown only while the chip's model is an Astra model.
     promptSurface.classList.toggle("is-astra", /(?:^|[-/])astra(?:$|-)/i.test(sessionModel));
     const selectedRun = state.role !== "main" ? state.capturedRun || {} : undefined;
-    const modelText = selectedRun ? (selectedRun.model || t("flow.model.unavailable")) : (sessionModel ? chatAgentSettings.modelOptionLabel(sessionModel) : t("ui.default")) + " · " + reasoningDisplayLabel(chatAgentSettings.sessionAgentValue("reasoningEffort", performing));
+    const modelText = selectedRun ? (selectedRun.model || t("flow.model.unavailable")) : (sessionModel ? chatAgentSettings.modelOptionLabel(sessionModel) : t("ui.default")) + " · " + reasoningDisplayLabel(sessionReasoning);
     if (modelLabel.textContent !== modelText) modelLabel.textContent = modelText;
-    modelButton.title = selectedRun ? t("ui.captured.run.model") + " · " + (selectedRun.runId || "—") + " · " + (selectedRun.model || t("flow.model.unavailable")) : t("ui.models.and.reasoning");
+    modelButton.title = selectedRun ? t("ui.captured.run.model") + " · " + (selectedRun.runId || "—") + " · " + (selectedRun.model || t("flow.model.unavailable"))
+      : allTab ? t("ui.role.router") + " · " + t("ui.models.and.reasoning") : t("ui.models.and.reasoning");
     modelButton.setAttribute("aria-label", modelButton.title);
     updateComposerControls();
     chatStatusBar.renderStatusBar();
@@ -3336,10 +3583,11 @@
 
   // The welcome art, its text and the tab icon name the chat's role: the Conductor leads an ensemble, a performer
   // (a performer chat or a Main chat in performer mode) plays solo (Human request 2026-10-19, message b0887a51).
-  // Until host.initialize supplies the capabilities, a Main chat shows its saved mode.
+  // Until host.initialize supplies the capabilities, a Main chat shows the role the host rendered.
   function chatRole() {
     if (state.role !== "main") return "performer";
-    return (hostInitialized ? enterAction() === "orchestrate" : state.orchestrateMode) ? "conductor" : "performer";
+    if (!hostInitialized) return initialChatRole;
+    return conducting() ? "conductor" : "performer";
   }
 
   function renderChatRole() {
@@ -3536,8 +3784,12 @@
   }
 
   function resizePrompt() {
+    // Measuring at "auto" briefly enlarges the transcript, which clamps its position upward; restore it so the
+    // transcript does not read that clamp as the reader scrolling away from the latest message.
+    const top = timeline.scrollTop;
     prompt.style.height = "auto";
     prompt.style.height = Math.min(prompt.scrollHeight, 280) + "px";
+    if (timeline.scrollTop !== top) timeline.scrollTop = top;
   }
 
   function persist(immediate = true, delay = 50) {
@@ -3610,6 +3862,8 @@
       secureMessageIds: state.secureMessageIds,
       pendingRequests: state.pendingRequests,
       messageRoutes: persistenceMetadata(state.messageRoutes),
+      sessionTab: state.sessionTab,
+      sessionTabStart: state.sessionTabStart,
       recoveredRequest: state.recoveredRequest,
       conductorView: state.conductorView,
       notesScope: saved?.notesScope,
@@ -3808,7 +4062,7 @@
       /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/.test(model) && typeof enabled === "boolean"));
   }
   function normalizeAgentFastModes(value, legacy) {
-    const roles = ["main", "router", "editor", "resolver", "work", "workLight", "verification", "explore", "scribe", "designer"];
+    const roles = ["main", "router", "resolver", "work", "workLight", "verification", "explore", "scribe", "designer"];
     const legacyModes = normalizeModelFastModes(legacy);
     const result = {};
     for (const role of roles) {
