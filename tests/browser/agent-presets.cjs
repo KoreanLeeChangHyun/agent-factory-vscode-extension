@@ -45,7 +45,7 @@ async function presetSurfaces(chat) {
       await chat.bringToFront();
       return chat;
     },
-    async close() { if (home) await home.close(); }
+    async close() { if (home) await home.close(); home = undefined; }
   };
 }
 async function checkAgentPresets(page) {
@@ -192,12 +192,12 @@ async function checkAgentPresets(page) {
   await page.locator('#model-button').click();
   assert.equal(await page.locator('#agent-preset-select option[value="Codex"]').evaluate(option=>option.disabled),true,'Existing provider-bound session protection remains');
   assert.equal(await page.locator('#agent-preset-select option[value=""]').evaluate(option=>option.disabled),false,'Chat mode remains accessible');
-  // A bound chat still takes a set on its own provider (Human report 2026-10-17).
-  assert.equal(await page.locator('#agent-preset-select option[value="Claude"]').evaluate(option=>option.disabled),false,'A set on the bound provider remains selectable');
-  await page.locator('#agent-preset-select').selectOption('Claude');
-  assert.deepEqual((await messages('agent.preset')).at(-1),{type:'agent.preset',action:'copy',scope:'global',name:'Claude'});
-  await emit({type:'agent.preset.result',scope:'global',name:'Claude',settings:globalSet});
-  assert.equal(await page.locator('#agent-preset-select').inputValue(),'Claude');
+  // Chat rows are edited directly; the shared set picker belongs only to the settings home.
+  assert.equal(await page.locator('#agent-preset-picker').isVisible(), false);
+  const presetMessagesBefore = (await messages('agent.preset')).length;
+  await chooseModel(page.locator('#model-menu [data-agent-role="main"]'), 'claude-opus-5-5');
+  assert.equal((await messages('composer.settings')).at(-1).model, 'claude-opus-5-5');
+  assert.equal((await messages('agent.preset')).length, presetMessagesBefore);
   await page.keyboard.press('Escape');
   await initialize('unconfigured',undefined,{model:undefined,reasoning:undefined,agentModels:{}});
   await emit({type:'agent.defaults',settings:{global:{},project:{},projectAvailable:true,presets:[{scope:'global',name:'Default',isDefault:true,settings:{}}]}});
@@ -219,11 +219,10 @@ async function checkAgentPresets(page) {
   assert.equal(await page.locator('#agent-default-fields [data-agent-role="work"] [data-field="model"]').textContent(),'claude-opus-5-5');
   assert.equal(await page.locator('#agent-default-fields [data-agent-role="workLight"] [data-field="model"]').textContent(),'claude-sonnet-5-5');
   page = await surfaces.back();await page.locator('#model-button').click();
-  await page.locator('#agent-preset-select').selectOption('Maestro');
-  await emit({type:'agent.preset.result',scope:'global',name:'Maestro',settings:supplied[3].settings});
+  assert.equal(await page.locator('#agent-preset-picker').isVisible(), false);
   await page.screenshot({path:path.join(artifactDir,'maestro-chat.png')});
-  assert.equal(await page.locator('#model-menu [data-agent-role="main"] [data-field="reasoningEffort"]').getAttribute('aria-valuetext'),'보통');
-  assert.equal(await page.locator('#model-menu [data-field="model"]').first().isDisabled(),true);
+  assert.equal(await surfaces.chat.evaluate(()=>window.saved.model), supplied[0].settings.main.model, 'Browsing Maestro in settings preserves the chat snapshot');
+  assert.equal(await page.locator('#model-menu [data-agent-role="main"] [data-field="model"]').isDisabled(),false);
   await page.keyboard.press('Escape');
   // Maestro stays selectable in a Codex-bound chat; the host adapts its Conductor model to Codex.
   await initialize('bound-maestro','gpt-6-astra');
@@ -234,11 +233,9 @@ async function checkAgentPresets(page) {
   assert.equal(await page.locator('#agent-preset-select option[value="Maestro"]').evaluate(option=>option.disabled),false,'Maestro adapts to the bound provider');
   assert.equal(await page.locator('#agent-preset-select option[value="Codex"]').evaluate(option=>option.disabled),false);
   assert.equal(await page.locator('#agent-preset-select option[value="Claude"]').evaluate(option=>option.disabled),true,'A set on another provider stays unavailable');
-  await page.locator('#agent-preset-select').selectOption('Maestro');
-  assert.deepEqual((await messages('agent.preset')).at(-1),{type:'agent.preset',action:'copy',scope:'global',name:'Maestro'});
-  await emit({type:'agent.preset.result',scope:'global',name:'Maestro',settings:{...supplied[3].settings,main:{model:'gpt-6.1-sol',reasoningEffort:'high',fast:false}}});
-  assert.equal(await page.locator('#agent-preset-select').inputValue(),'Maestro');
-  assert.equal(await surfaces.chat.evaluate(()=>window.saved.model),'gpt-6.1-sol','The adapted Conductor model is applied');
+  assert.equal(await page.locator('#agent-preset-picker').isVisible(), false);
+  await chooseModel(page.locator('#model-menu [data-agent-role="main"]'), 'gpt-6.1-sol');
+  assert.equal(await surfaces.chat.evaluate(()=>window.saved.model),'gpt-6.1-sol','A bound chat can edit a model on its provider');
   await page.keyboard.press('Escape');
   await page.evaluate(()=>sessionStorage.removeItem('submission-restoration-fixture'));
   assert.deepEqual(surfaces.errors, [], 'Settings home has no page errors');
@@ -275,6 +272,7 @@ async function checkAgentSettingsConsistency(page) {
   for (const size of [{width:795,height:900},{width:566,height:650},{width:465,height:556},{width:320,height:556},{width:721,height:402}]) {
     await page.setViewportSize(size);
     await page.locator('#model-button').click();
+    const sharedRoles = (await read('#model-menu')).rows.map(row => row.role);
     await page.locator('#model-menu').evaluate(el=>{el.style.width='';el.style.maxWidth='';el.style.right='';});
     await page.keyboard.press('Escape');
     page = await surfaces.open();
@@ -285,7 +283,7 @@ async function checkAgentSettingsConsistency(page) {
     await settleSettings(page);
     const global = await read('#global-agent-settings');
     // Global settings now page role rows; measure each on its actual visible page.
-    const roles = global.rows.slice(0, 4).map(row => row.role);
+    const roles = global.rows.filter(row => sharedRoles.includes(row.role)).slice(0, 4).map(row => row.role);
     global.rows = [];
     for (const role of roles) {
       await revealSetting(page, page.locator('#global-agent-settings [data-agent-role="' + role + '"] .model-picker-button'));
@@ -306,7 +304,8 @@ async function checkAgentSettingsConsistency(page) {
     assert.equal(global.overflow,false,'Global settings must not overflow horizontally');
     assert.equal(chat.overflow,false,'Chat settings must not overflow horizontally');
     for (let i=0;i<4;i++) {
-      const g=global.rows[i], c=chat.rows[i];
+      const g=global.rows[i], c=chat.rows.find(row => row.role === g.role);
+      assert.ok(c, "The chat exposes the shared role " + g.role);
       assert.equal(g.role,c.role);
       assert.equal(g.aria,c.aria,'Both scopes expose role groups');
       assert.equal(g.value,c.value,'Reasoning labels preserve the saved values');
@@ -336,3 +335,5 @@ async function checkAgentSettingsConsistency(page) {
   console.log('Paged global/chat controls, Korean labels, role accessibility and picker keyboard own checks passed');
 }
 module.exports.checkAgentSettingsConsistency = checkAgentSettingsConsistency;
+
+module.exports.presetSurfaces = presetSurfaces;

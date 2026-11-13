@@ -8,8 +8,8 @@ globalThis.AgentFactoryChat.topicReferences = function (host) {
   const OPEN = "";
   const CLOSE = "";
   const PLACEHOLDER = /([PT])(\d+)/g;
-  const TOPIC_LINE = /^\s{0,3}(?:[-*+]\s+)?\[\[topic:\s*([^\]\n]*?)\s*\]\]\s*$/i;
-  const PROPOSAL = /\[\[proposal:\s*([^\]\n]*?)\s*\]\]/gi;
+  const TOPIC_LINE = /^\s{0,3}(?:[-*+]\s+)?\[\[topic:([^\]\n]*)\]\]\s*$/i;
+  const PROPOSAL = /\[\[proposal:([^\]\n]*)\]\]/gi;
   const continueIcon = "M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 6 6v5";
   const copyIcon = "M9 9h12v12H9z M6 15H3V3h12v3";
   const openIcon = "M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6";
@@ -83,7 +83,7 @@ globalThis.AgentFactoryChat.topicReferences = function (host) {
       if (fenced[index]) return line;
       const topic = line.match(TOPIC_LINE);
       if (topic) {
-        const reference = topic[1].match(/^#(\d+)\b\s*(.*)$/);
+        const reference = topic[1].trim().match(/^#(\d+)\b\s*(?!\s)(.*)$/);
         topics.push({ title: (reference ? reference[2] : topic[1]).trim() || (reference ? "#" + reference[1] : ""),
           ...(reference ? { ref: Number(reference[1]) } : {}) });
         return OPEN + "T" + (topics.length - 1) + CLOSE;
@@ -283,11 +283,11 @@ globalThis.AgentFactoryChat.topicReferences = function (host) {
     return true;
   }
 
-  /** Changes when numbers or the composer selection change; part of a message's render key. */
+  /** Changes when registered numbers change; selecting references preserves the answer DOM. */
   function renderKey(event) {
     const text = event.presentation ? event.presentation.runs?.map(run => run.text).join("\n") : event.text;
-    if (event.type === "user") return typedIds(event.text).length || referencesOf(event).length ? revision + ":" + state.proposalReferences.join(",") : null;
-    return hasMarkers(text) ? revision + ":" + state.proposalReferences.join(",") : null;
+    if (event.type === "user") return typedIds(event.text).length || referencesOf(event).length ? revision : null;
+    return hasMarkers(text) ? revision : null;
   }
 
   function typedIds(text) {
@@ -306,14 +306,28 @@ globalThis.AgentFactoryChat.topicReferences = function (host) {
     return Array.isArray(value) ? value.filter(id => typeof id === "string") : [];
   }
 
+  // Selection changes only button state. Keep the answer DOM and its keyboard focus intact.
+  function refreshSelectionControls() {
+    if (typeof document === "undefined") return;
+    const selected = new Set(state.proposalReferences);
+    for (const badge of document.querySelectorAll(".proposal-ref[data-proposal-id], .proposal-ref[data-proposal-source]")) {
+      const id = badge.dataset.proposalId || badge.dataset.proposalSource;
+      const button = badge.querySelector(".proposal-ref-continue");
+      if (!button) continue;
+      const label = t(selected.has(id) ? "proposals.remove" : "proposals.continue", "#" + id);
+      button.setAttribute("aria-pressed", String(selected.has(id)));
+      button.setAttribute("aria-label", label);
+      button.title = label;
+    }
+  }
+
   function toggle(id) {
     if (!byId.has(id)) return;
     state.proposalReferences = state.proposalReferences.includes(id)
       ? state.proposalReferences.filter(value => value !== id) : [...state.proposalReferences, id];
-    revision++;
     renderComposer();
+    refreshSelectionControls();
     host.persist?.();
-    host.scheduleTimelineRender?.();
     const prompt = host.prompt;
     if (prompt && state.proposalReferences.includes(id)) {
       // Keep the draft and caret; the reference only becomes the discussion target.
@@ -442,8 +456,8 @@ globalThis.AgentFactoryChat.topicReferences = function (host) {
   function takeSelection() {
     const selected = state.proposalReferences.filter(id => byId.has(id));
     state.proposalReferences = [];
-    revision++;
     renderComposer();
+    refreshSelectionControls();
     return selected;
   }
 

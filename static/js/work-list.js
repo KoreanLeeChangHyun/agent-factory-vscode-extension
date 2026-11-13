@@ -52,17 +52,18 @@ globalThis.AgentFactoryWorkList = function (host) {
     if (!item.model) label.dataset.unrecorded = "true";
     return label;
   }
-  // Context usage is drawn the same way for an owner and its helpers: a short bar and its percent, muted until it
-  // nears the window (Human 2026-11-11, message 17cd5370: proposal "담당자 컨텍스트·보조자 표시 통일"). Unrecorded: "—".
+  // Context is drawn the same way for an owner and its helpers (Human 2026-11-11, proposal "담당자 컨텍스트·보조자 표시
+  // 통일"), and the same way as the chat status bar's context meter (chat.js renderRemainingMeter): the share of the window
+  // still left, green, yellow below 30% left and red below 10% left (Human 2026-11-11, message 98d8b478). Unrecorded: "—".
   const tokens = value => value >= 1e6 ? (Math.round(value / 1e5) / 10) + "M" : value >= 1e3 ? Math.round(value / 1e3) + "K" : String(value);
   function contextMeter(context, compact) {
     const meter = node("span", "", "work-context" + (compact ? " work-context-compact" : ""));
     if (!context) { meter.append(node("span", "—", "work-context-value")); meter.dataset.unrecorded = "true"; meter.title = t("work.context.unknown"); return meter; }
-    const percent = Math.min(100, Math.round(context.used / context.window * 100));
-    meter.dataset.level = percent >= 90 ? "full" : percent >= 75 ? "high" : "normal";
-    if (!compact) { const bar = node("span", "", "work-context-bar"), fill = node("span", "", "work-context-fill"); fill.style.width = percent + "%"; bar.append(fill); meter.append(bar); }
-    meter.append(node("span", percent + "%", "work-context-value"));
-    meter.title = t("work.context.details", tokens(context.used), tokens(context.window), percent);
+    const left = Math.max(0, Math.min(100, Math.round((context.window - context.used) / context.window * 100)));
+    meter.dataset.level = left < 10 ? "critical" : left < 30 ? "warning" : "healthy";
+    if (!compact) { const bar = node("span", "", "work-context-bar"), fill = node("span", "", "work-context-fill"); fill.style.width = left + "%"; bar.append(fill); meter.append(bar); }
+    meter.append(node("span", left + "%", "work-context-value"));
+    meter.title = t("work.context.details", left, tokens(context.used), tokens(context.window));
     meter.setAttribute("role", "img"); meter.setAttribute("aria-label", meter.title);
     return meter;
   }
@@ -73,7 +74,8 @@ globalThis.AgentFactoryWorkList = function (host) {
   // Helpers are named after the owner session that called them: A04-1, A04-2 (Human 2026-11-10, proposal "보조자 호출 표시").
   const helperName = (owner, helper) => !Number.isSafeInteger(helper.helperNumber) ? t("helper.unnumbered")
     : owner.sessionNumber ? owner.sessionNumber + "-" + helper.helperNumber : t("helper.numbered", helper.helperNumber);
-  const helperKind = helper => { const key = "helper.kind." + (helper.kind === "verification" ? "verification" : helper.workProfile || "work"); return t(key) === key ? "" : t(key); };
+  const helperRole = helper => helper.kind === "verification" ? "verification" : helper.workProfile || "work";
+  const helperKind = helper => { const key = "helper.kind." + helperRole(helper); return t(key) === key ? "" : t(key); };
   const time = value => new Date(typeof value === "number" ? value * 1000 : value || 0).getTime() || 0;
   // How long the helper has worked: until now while it runs, until it finished afterwards.
   function helperDuration(helper, running) {
@@ -84,6 +86,16 @@ globalThis.AgentFactoryWorkList = function (host) {
     return seconds < 60 ? t("duration.seconds", Math.floor(seconds)) : seconds < 3600 ? t("flow.duration.minutes", Math.floor(seconds / 60))
       : t("flow.duration.hours", Math.round(seconds / 360) / 10);
   }
+  function helperEntry(owner, helper) {
+    const state = stateOf(helper), running = state.tone === "running";
+    // A helper's model is named only when it differs from its owner's.
+    const model = helper.model && helper.model !== owner.model ? helper.modelLabel || helper.model : "";
+    return { helper, state, role: helperRole(helper), name: helperName(owner, helper), kind: helperKind(helper), model, took: helperDuration(helper, running) };
+  }
+  // The number, task, model, time and context of each helper at work, for the helper count's tooltip.
+  const helperDetails = entry => [[entry.name, entry.kind].filter(Boolean).join(" · ") + (entry.helper.title ? " · " + entry.helper.title : ""),
+    entry.state.label + (entry.helper.detail ? " · " + entry.helper.detail : ""), [entry.model, entry.took].filter(Boolean).join(" · "),
+    entry.helper.context ? contextMeter(entry.helper.context).title : "", entry.helper.agentId].filter(Boolean).join("\n");
   // A session's role is the Human's own description of the work it owns, edited in place on its header and saved by the
   // host as that session's label (Human 2026-11-08, proposal "지휘자 역할 부여").
   const roleEdits = new Map(), roleKey = item => JSON.stringify([item.chatId, item.agentId]);
@@ -119,6 +131,7 @@ globalThis.AgentFactoryWorkList = function (host) {
   function render(view, options) {
     latest = { view, options };
     const perSession = Number.isSafeInteger(options.perSession) && options.perSession > 0 ? options.perSession : 5;
+    const sessionCount = Number.isSafeInteger(options.sessionCount) && options.sessionCount > 0 ? options.sessionCount : 5;
     const active = document.activeElement, focused = root.contains(active) ? active.closest("[data-tree-key]") : undefined;
     const focusedEditor = [...roleEdits].find(([, edit]) => edit.input === active)?.[0];
     if (focused) focusedKey = focused.dataset.treeKey;
@@ -133,22 +146,31 @@ globalThis.AgentFactoryWorkList = function (host) {
       ordered.push(el); return el;
     }
     // Only conductor sessions that hold at least one of the Human's own messages; internal reports are never queries.
-    const branches = globalThis.AgentFactoryWorkTree(view).filter(branch => branch.item.kind === "conductor" && branch.queries?.length);
+    const branches = globalThis.AgentFactoryWorkTree(view).filter(branch => branch.item.kind === "conductor" && (branch.queries?.length || branch.item.registeredSession));
     // Sessions are listed by their fixed number (A01, A02, …), which the Human uses to address them (2026-11-08, message 1082973c).
     const numbered = value => /^A(\d+)$/.exec(value || "")?.[1];
     branches.sort((a, b) => (numbered(a.item.sessionNumber) ? Number(numbered(a.item.sessionNumber)) : Infinity) - (numbered(b.item.sessionNumber) ? Number(numbered(b.item.sessionNumber)) : Infinity) || 0);
     // A closed owner session leaves the sessions and waits in the closed group to be reopened (Human 2026-11-10, message 79079e3b).
-    for (const { item, queries } of branches.filter(branch => !branch.item.sessionClosed)) {
+    const visible = branches.filter(branch => !branch.item.sessionClosed && (!options.visibleSessionIds || options.visibleSessionIds.includes(branch.item.agentId))).slice(0, sessionCount);
+    const hidden = branches.filter(branch => !branch.item.sessionClosed && !visible.includes(branch));
+    for (const { item, queries } of visible) {
       const key = JSON.stringify(["session", item.id]), foldId = JSON.stringify(["session-tree-v3", item.id]), folded = isFolded(foldId, false);
       const toggle = () => toggleGroup(foldId, folded);
       // The session's number replaces the runtime session suffix as its name.
       // The header carries no state of its own: every query row shows its state (Human 2026-11-08, message ac5165da).
       const shown = queries.slice(-perSession), name = item.sessionNumber || conductorName(item);
       const edit = roleEdits.get(roleKey(item));
-      // Helpers still at work (running or waiting) across this owner's queries; ended helpers, failed ones included, are
-      // shown only on their own query line.
-      const activeHelpers = queries.flatMap(query => (query.workers || []).filter(helper => helper.agentId && ["running", "waiting", "input"].includes(stateOf(helper).tone)));
-      const session = place(key, "", 1, [name, folded, item.model, item.modelLabel, item.provider, item.reasoningEffort, item.context?.used, item.context?.window, activeHelpers.length, shown.length, queries.length, item.chatTitle, item.sessionId, item.sessionLabel, Boolean(edit)], el => {
+      // A helper belongs to its owner session: the header counts each helper still at work (running or waiting) once, with
+      // the query it works for now; ended helpers, failed ones included, are read in the chat.
+      const working = new Map();
+      for (const query of queries) for (const helper of query.workers || []) {
+        if (!helper.agentId || !["running", "waiting", "input"].includes(stateOf(helper).tone)) continue;
+        const known = working.get(helper.agentId);
+        if (!known || time(helper.startedAt) >= time(known.entry.helper.startedAt)) working.set(helper.agentId, { entry: helperEntry(item, helper), query });
+      }
+      const activeHelpers = [...working.values()].sort((a, b) => (a.entry.helper.helperNumber ?? Infinity) - (b.entry.helper.helperNumber ?? Infinity));
+      const activeSignature = activeHelpers.map(({ entry, query }) => [entry.helper.agentId, entry.name, entry.role, entry.state.tone, entry.state.label, entry.helper.title, entry.model, entry.took, entry.helper.detail, entry.helper.context?.used, entry.helper.context?.window, query.messageId]);
+      const session = place(key, "", 1, [name, folded, item.model, item.modelLabel, item.provider, item.reasoningEffort, item.context?.used, item.context?.window, activeSignature, shown.length, queries.length, item.chatTitle, item.sessionId, item.sessionLabel, Boolean(edit)], el => {
         el.className = "flow-node work-row work-session work-group"; el.dataset.kind = "conductor";
         const head = node("div", "", "work-session-head"); head.append(foldButton(folded, toggle, name));
         if (t("conductorFlow.conductorName") !== name) head.append(node("span", t("conductorFlow.conductorName"), "work-session-kind"));
@@ -157,7 +179,21 @@ globalThis.AgentFactoryWorkList = function (host) {
         // Only the session's total query count (Human 2026-11-08, message 521cb8e0).
         const count = node("span", t("work.queries", queries.length), "work-query-count"); count.title = t("work.queryAssignments", name);
         head.append(title, modelLabel(item), contextMeter(item.context), count);
-        const helpers = node("span", activeHelpers.length ? t("work.helpers.active", activeHelpers.length) : "", "work-helper-count");
+        // Only how many helpers work now and their states (Human 2026-11-12, proposal "작업 탭은 현재 수·상태, 결과는 채팅
+        // 박스"): "보조자 2 · 진행 중 1 · 입력 필요 1". Results are read in the chat, where the count opens the first helper's
+        // box. The column keeps one width across sessions and stays empty while no helper works.
+        const helpers = node(activeHelpers.length ? "button" : "span", "", "work-helper-count");
+        if (activeHelpers.length) {
+          const states = new Map();
+          for (const { entry } of activeHelpers) states.set(entry.state.label, (states.get(entry.state.label) || 0) + 1);
+          helpers.textContent = [t("work.helpers.active", activeHelpers.length), ...[...states].map(([label, count]) => label + " " + count)].join(" · ");
+          helpers.type = "button"; helpers.tabIndex = -1;
+          helpers.toggleAttribute("data-attention", activeHelpers.some(({ entry }) => entry.state.tone === "input"));
+          helpers.title = activeHelpers.map(({ entry }) => helperDetails(entry)).join("\n\n");
+          const [{ entry: first, query: firstQuery }] = activeHelpers;
+          if (firstQuery.chatId && firstQuery.messageId) helpers.addEventListener("click", event => { event.stopPropagation(); reveal(firstQuery, first.helper.agentId); });
+          else helpers.disabled = true;
+        }
         head.append(helpers);
         if (edit) head.append(edit.element);
         else if (item.chatId && item.agentId) {
@@ -174,19 +210,9 @@ globalThis.AgentFactoryWorkList = function (host) {
       if (folded) continue;
       shown.forEach((query, index) => {
         const queryState = stateOf(query), date = new Date(query.queryAt || ""), known = Number.isFinite(date.getTime()), linked = Boolean(query.chatId && query.messageId);
-        // The helpers this query's owner called sit inside the query's own line as small marks, so a query stays one line
-        // however many helpers it calls and the owner's whole state reads at a glance (Human 2026-11-10, messages f576eec5,
-        // 91e8fdd1, 7b91b2ab: helper rows under a query made the list too tall).
-        const helpers = (query.workers || []).filter(helper => helper.agentId)
-          .sort((a, b) => (a.helperNumber ?? Infinity) - (b.helperNumber ?? Infinity) || time(a.startedAt) - time(b.startedAt))
-          .map(helper => {
-            const helperState = stateOf(helper), running = helperState.tone === "running", kind = helperKind(helper);
-            // A helper's model is named only when it differs from its owner's.
-            const model = helper.model && helper.model !== item.model ? helper.modelLabel || helper.model : "";
-            return { helper, state: helperState, name: helperName(item, helper), kind, model, took: helperDuration(helper, running) };
-          });
-        const helperSignature = helpers.map(entry => [entry.helper.agentId, entry.name, entry.kind, entry.helper.title, entry.state.tone, entry.state.label, entry.model, entry.took, entry.helper.detail, entry.helper.context?.used, entry.helper.context?.window]);
-        const row = place(JSON.stringify([key, query.id]), key, 2, [query.title, queryState.tone, queryState.label, query.queryAt, query.model, query.reasoningEffort, query.activity || query.detail, linked, helperSignature], el => {
+        // A query line names no helper: the owner's header counts the helpers at work, and their results are read in the
+        // chat (Human 2026-11-12, proposal "작업 탭은 현재 수·상태, 결과는 채팅 박스").
+        const row = place(JSON.stringify([key, query.id]), key, 2, [query.title, queryState.tone, queryState.label, query.queryAt, query.model, query.reasoningEffort, query.activity || query.detail, linked], el => {
           el.className = "flow-node work-row work-session work-result-request"; el.dataset.kind = "request";
           const head = node("div", "", "work-session-head work-fields-head work-query-head"), status = node("div", "", "work-query-status");
           const icon = node("span", "", "work-state work-query-icon"); icon.append(...stateMark(queryState)); icon.title = queryState.label;
@@ -200,23 +226,6 @@ globalThis.AgentFactoryWorkList = function (host) {
           meta.title = [queryState.label, query.activity || query.detail, known ? date.toLocaleString() : ""].filter(Boolean).join("\n");
           if (known) meta.append(" · " + date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }));
           const text = node("div", "", "work-query-text"); text.append(title);
-          if (helpers.length) {
-            const marks = node("span", "", "work-helper-marks"); marks.setAttribute("role", "list"); marks.setAttribute("aria-label", t("work.performers", helpers.length));
-            for (const entry of helpers) {
-              const mark = node("button", "", "work-helper-mark"); mark.type = "button"; mark.tabIndex = -1; mark.setAttribute("role", "listitem");
-              mark.dataset.stateTone = entry.state.tone; mark.dataset.helper = entry.helper.agentId;
-              const symbol = node("span", "", "work-helper-mark-state"); symbol.append(...stateMark(entry.state));
-              mark.append(symbol, node("span", entry.name, "work-helper-name"));
-              mark.append(contextMeter(entry.helper.context, true));
-              const label = [entry.name, entry.kind].filter(Boolean).join(" · ");
-              mark.title = [label + (entry.helper.title ? " · " + entry.helper.title : ""), entry.state.label + (entry.helper.detail ? " · " + entry.helper.detail : ""),
-                [entry.model, entry.took].filter(Boolean).join(" · "), entry.helper.agentId].filter(Boolean).join("\n");
-              mark.setAttribute("aria-label", [label, entry.helper.title, entry.state.label].filter(Boolean).join(", "));
-              if (linked) mark.addEventListener("click", () => reveal(query, entry.helper.agentId)); else mark.disabled = true;
-              marks.append(mark);
-            }
-            text.append(marks);
-          }
           text.append(meta);
           head.append(status, text); el.append(head);
         });
@@ -228,22 +237,23 @@ globalThis.AgentFactoryWorkList = function (host) {
     }
     // The owners' chat is read in the chat's own 채팅 tab, not in the work tab (Human 2026-11-09, message 90fc159b).
     const closed = branches.filter(branch => branch.item.sessionClosed);
-    if (closed.length) {
+    for (const [groupKind, members, titleKey] of [["more", hidden, "sessionTabs.more"], ["closed", closed, "work.closedSessions"]]) {
+      if (!members.length) continue;
       // Folded until opened: the group is kept in the collapse set only while it is open.
-      const key = JSON.stringify(["closed-sessions"]), openId = JSON.stringify(["closed-sessions-open-v1"]), expanded = isFolded(openId, false);
+      const key = JSON.stringify([groupKind + "-sessions"]), openId = JSON.stringify([groupKind + "-sessions-open-v1"]), expanded = isFolded(openId, false);
       const toggle = () => toggleGroup(openId, expanded);
-      const group = place(key, "", 1, [expanded, closed.length], el => {
-        el.className = "flow-node work-row work-session work-group work-closed-group"; el.dataset.kind = "closed";
-        const head = node("div", "", "work-session-head"); head.append(foldButton(!expanded, toggle, t("work.closedSessions")));
-        head.append(node("span", t("work.closedSessions"), "work-session-kind"), node("span", "", "work-session-name"), node("span", "", "work-run-model"), node("span", "", "work-context"),
-          node("span", t("work.closedSessions.count", closed.length), "work-query-count"));
+      const group = place(key, "", 1, [expanded, members.length], el => {
+        el.className = "flow-node work-row work-session work-group work-closed-group"; el.dataset.kind = groupKind;
+        const head = node("div", "", "work-session-head"); head.append(foldButton(!expanded, toggle, t(titleKey)));
+        head.append(node("span", t(titleKey), "work-session-kind"), node("span", "", "work-session-name"), node("span", "", "work-run-model"), node("span", "", "work-context"),
+          node("span", t("work.closedSessions.count", members.length), "work-query-count"));
         el.append(head);
       });
       group.setAttribute("aria-expanded", String(expanded)); group._select = toggle; group._toggle = toggle;
-      if (expanded) closed.forEach(({ item, queries }, index) => {
+      if (expanded) members.forEach(({ item, queries }, index) => {
         const name = item.sessionNumber || conductorName(item);
         const row = place(JSON.stringify([key, item.id]), key, 2, [name, item.sessionLabel, queries.length], el => {
-          el.className = "flow-node work-row work-session work-closed-row"; el.dataset.kind = "closed-session";
+          el.className = "flow-node work-row work-session work-closed-row"; el.dataset.kind = groupKind + "-session";
           const head = node("div", "", "work-session-head work-fields-head work-query-head");
           const status = node("div", "", "work-query-status"); status.append(node("span", "", "work-room-dot"));
           const text = node("div", "", "work-query-text");
@@ -252,13 +262,16 @@ globalThis.AgentFactoryWorkList = function (host) {
           const reopen = node("button", t("work.closedSessions.reopen"), "work-closed-reopen"); reopen.type = "button"; reopen.tabIndex = -1;
           reopen.setAttribute("aria-label", t("work.closedSessions.reopenLabel", name));
           reopen.addEventListener("click", event => { event.stopPropagation(); reopen.disabled = true; vscode.postMessage({ type: "work.session.reopen", chatId: item.chatId, agentId: item.agentId }); });
-          text.append(title, node("span", t("work.queries", queries.length), "work-query-meta"), reopen);
+          const view = node("button", t("work.session.view"), "work-closed-reopen"); view.type = "button";
+          view.addEventListener("click", event => { event.stopPropagation(); host.openDetail?.(item); });
+          text.append(title, node("span", t("work.queries", queries.length), "work-query-meta"), view);
+          if (groupKind === "closed") text.append(reopen);
           head.append(status, text); el.append(head);
         });
         row.removeAttribute("aria-expanded");
-        row.setAttribute("aria-posinset", String(index + 1)); row.setAttribute("aria-setsize", String(closed.length));
-        row.toggleAttribute("data-last-sibling", index === closed.length - 1);
-        row._select = undefined; row._toggle = undefined;
+        row.setAttribute("aria-posinset", String(index + 1)); row.setAttribute("aria-setsize", String(members.length));
+        row.toggleAttribute("data-last-sibling", index === members.length - 1);
+        row._select = () => host.openDetail?.(item); row._toggle = undefined;
       });
     }
     for (const [key, el] of rows) if (!used.has(key)) { el.remove(); rows.delete(key); }

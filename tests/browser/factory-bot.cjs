@@ -321,7 +321,7 @@ async function checkFactoryBot(page) {
   for (const width of [360, 795]) {
     await page.setViewportSize({ width, height: 700 });
     for (const expanded of [false, true]) {
-      await page.locator('#run-details').evaluate((el, expanded) => { el.hidden = !expanded; }, expanded);
+      await page.locator('#pending-message-queue').evaluate((el, expanded) => { el.hidden = !expanded; }, expanded);
       const box = await bot.boundingBox();
       const composer = await page.locator('.composer').boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= width);
@@ -330,7 +330,7 @@ async function checkFactoryBot(page) {
       assert.ok(Math.abs(box.x - Math.max(0, Math.min(width - box.width, origin.x))) < 1 && Math.abs(box.y - Math.max(0, Math.min(700 - box.height, origin.y))) < 1,
         'Bot stays at its stored perch with or without expanded details');
       void composer;
-      const details = expanded ? await page.locator('#run-details').boundingBox() : undefined;
+      const details = expanded ? await page.locator('#pending-message-queue').boundingBox() : undefined;
       if (details && box.y < details.y + details.height && box.y + box.height > details.y && box.x < details.x + details.width && box.x + box.width > details.x) {
         const inFront = await bot.evaluate((el, details) => {
           const box = el.getBoundingClientRect();
@@ -338,10 +338,10 @@ async function checkFactoryBot(page) {
           const y = (Math.max(box.top, details.y) + Math.min(box.bottom, details.y + details.height)) / 2;
           return el.contains(document.elementFromPoint(x, y));
         }, details);
-        assert.ok(inFront, 'Bot is painted in front of the overlapping workflow panel');
+        assert.ok(inFront, 'Bot is painted in front of the overlapping recovery panel');
       }
     }
-    await page.locator('#run-details').evaluate(el => { el.hidden = true; });
+    await page.locator('#pending-message-queue').evaluate(el => { el.hidden = true; });
   }
   await page.clock.install();
   assert.equal(await bot.evaluate(el => el.tagName), 'BUTTON');

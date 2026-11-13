@@ -41,7 +41,7 @@ async function checkRenderingFeedback(page) {
   await page.locator('#send-button').evaluate(button => { button.click(); button.click(); });
   assert.equal(await count('chat.send'), 1, 'Duplicate empty submit cannot enqueue again');
   await emit({ type: 'chat.pending', id: request.id });
-  assert.equal(await label.textContent(), '대기열에 접수됨');
+  assert.equal(await label.textContent(), '대기 중');
   await emit({ ...request, type: 'chat.started' });
   await emit({ type: 'run.state', running: true });
   await paint();
@@ -88,8 +88,10 @@ async function checkRenderingFeedback(page) {
   const rejected = await last('chat.send');
   await emit({ type: 'chat.rejected', id: rejected.id });
   assert.equal(await page.locator('#pending-queue-toggle').getAttribute('aria-expanded'), 'true');
-  assert.match(await page.locator('.pending-request-feedback').textContent(), /전송 미확인/);
-  await page.locator('[data-queue-recover]').click();
+  assert.match(await page.locator('.pending-request-feedback').textContent(), /확인 필요/);
+  await page.locator('[data-queue-edit]').click();
+  assert.equal((await last('queue.remove')).id, rejected.id);
+  await emit({ type: 'chat.removed', id: rejected.id, removed: true, restore: true });
   assert.equal(await label.textContent(), '입력란에 복원됨 · 다시 전송 가능');
   assert.equal(await page.locator('#prompt').inputValue(), rejected.text);
   await page.locator('#send-button').click();
@@ -157,7 +159,13 @@ async function checkRenderingFeedback(page) {
   await page.evaluate(() => window.feedbackFrames.shift()(performance.now()));
   await nativePaint();
   assert.equal(await historyStatus.textContent(), '이력 화면 갱신 중');
-  await page.evaluate(() => { window.feedbackFrames.shift()(performance.now()); window.requestAnimationFrame = window.feedbackNativeRaf; });
+  await page.evaluate(() => {
+    for (let frame = 0; frame < 20 && document.querySelector('.history-pages button:disabled'); frame++) {
+      const callbacks = window.feedbackFrames.splice(0);
+      for (const callback of callbacks) callback(performance.now());
+    }
+    window.requestAnimationFrame = window.feedbackNativeRaf;
+  });
   assert.equal(await page.locator('#timeline .message:last-child').getAttribute('data-id'), 'feedback-message-200');
   assert.equal(await historyStatus.textContent(), '메시지 2–201 / 전체 401개');
   assert.equal(await page.locator('.history-pages button').first().evaluate(node => node === document.activeElement), true, 'Keyboard focus follows rebuilt pagination');

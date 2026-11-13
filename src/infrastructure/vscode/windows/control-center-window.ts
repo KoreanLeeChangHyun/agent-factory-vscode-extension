@@ -1,3 +1,7 @@
+import type * as ConductorQueueClientTypes from "../../agent-factory/projects/conductor-queue-client";
+import type * as WorkChatTypes from "../../../protocol/work-chat";
+import type * as MessageFlowTypes from "../../../modules/chat/message-flow";
+import type * as NoteStoreTypes from "../settings/note-store";
 import type { LogCatalog, LogPage, LogQuery } from "../../agent-factory/runtime/run-logs";
 import * as vscode from "vscode";
 import { hostDialogs } from "./host-dialog";
@@ -31,6 +35,7 @@ import { SECRET_MANAGER_COMMAND } from "./secret-manager";
 import type { DocsAuditRecord } from "../../../common/types/docs-audit";
 import type { ArchifyPreview } from "../../agent-factory/projects/archify-client";
 import type { ChatOutput, MessageRoute } from "../../../modules/chat/output-presenter";
+import { saveConvertedImage } from "../attachments/converted-image-store";
 
 export interface ControlSettingsAccess {
   initialize(root: string, panel: vscode.WebviewPanel): Promise<void>;
@@ -68,26 +73,33 @@ export function restoredControlCenterRoot(state: unknown, folders: readonly stri
   const saved = state && typeof state === "object" ? (state as Record<string, unknown>).projectRoot : undefined;
   if (saved === undefined) return folders.length === 1 ? folders[0] : undefined;
   if (typeof saved !== "string" || saved.length > 4096 || !isAbsolute(saved)) return undefined;
-  const root = normalize(saved).replace(/(?<=.)[\\/]+$/, "");
+  const root = normalizedRoot(saved);
   return folders.some(folder => {
     const path = relative(normalize(folder), root);
     return path === "" || (!path.startsWith("..") && !isAbsolute(path));
   }) ? root : undefined;
 }
 /** Each control-center screen opens as its own editor tab per project. */
-export const CONTROL_CENTER_VIEWS = ["home", "performers", "dashboard", "flow", "logs", "docs", "notes", "tools", "connections"] as const;
+export const CONTROL_CENTER_VIEWS = ["home", "performers", "dashboard", "flow", "logs", "docs", "notes", "connections"] as const;
 export type ControlCenterView = typeof CONTROL_CENTER_VIEWS[number];
-const VIEW_TITLES: Readonly<Record<ControlCenterView, string>> = { home: "control.home", performers: "work.title", dashboard: "dashboard.tab", flow: "work.title", logs: "logs.tab", docs: "docs.tab", notes: "notes.title", tools: "tools.title", connections: "connections.title" };
+const VIEW_TITLES: Readonly<Record<ControlCenterView, string>> = { home: "control.home", performers: "work.title", dashboard: "dashboard.tab", flow: "work.title", logs: "logs.tab", docs: "docs.tab", notes: "notes.title", connections: "connections.title" };
 const workView = (view: ControlCenterView): ControlCenterView => view === "performers" ? "flow" : view;
 /** The screen a restored tab showed; tabs saved before separate editors map from their visible section. */
 export function restoredControlCenterView(state: unknown): ControlCenterView {
   const saved = state && typeof state === "object" ? state as Record<string, unknown> : {};
   if (saved.notesVisible === true) return "notes";
   if (saved.controlView === "usage") return "dashboard";
+  // The tool catalog moved into the settings home.
+  if (saved.controlView === "tools") return "home";
   if (CONTROL_CENTER_VIEWS.includes(saved.controlView as ControlCenterView)) return workView(saved.controlView as ControlCenterView);
   return saved.flowsVisible === true ? "flow" : saved.usageVisible === true ? "dashboard" : saved.logsVisible === true ? "logs" : "flow";
 }
-const normalizedRoot = (root: string) => normalize(root).replace(/(?<=.)[\\/]+$/, "");
+function normalizedRoot(root: string): string {
+  const value = normalize(root);
+  let end = value.length;
+  while (end > 1 && (value[end - 1] === "/" || value[end - 1] === "\\") && !/[\n\r\u2028\u2029]/.test(value[end - 2]!)) end--;
+  return value.slice(0, end);
+}
 const centerKey = (root: string, view: ControlCenterView) => normalizedRoot(root) + "\0" + workView(view);
 const debugTargetId = (root: string, view: ControlCenterView) => `control-center:${view}:${root}`;
 type Selection = { readonly workflowId: string; readonly taskId: string };
@@ -109,6 +121,7 @@ export interface WorkerControl {
 export const HIDDEN_WORKERS_KEY = "agentFactory.controlCenter.hiddenWorkers";
 export const WORKER_ORDER_KEY = "agentFactory.controlCenter.workerOrder";
 export const TAB_ORDER_KEY = "agentFactory.controlCenter.tabOrder";
+const FLOW_SESSION_LIMIT_KEY = "agentFactory.controlCenter.flowSessionLimit";
 export const FLOW_COLLAPSED_KEY = "agentFactory.controlCenter.flowCollapsed";
 export const DOCS_TREE_KEY = "agentFactory.controlCenter.docsTree";
 export const EDITOR_POSITIONS_KEY = "agentFactory.controlCenter.editorPositions";
@@ -120,7 +133,7 @@ export interface TeamRecords {
   logRuns?(root: string, includeAnalysis?: boolean): Promise<LogCatalog>;
   runLogs?(root: string, query: LogQuery): Promise<LogPage>;
   roster(root: string): Promise<TeamRoster>;
-  /** The plugin tools agents may call, for the tools screen. */
+  /** The plugin tools agents may call, for the settings home tool catalog. */
   toolCatalog?(root: string): Promise<readonly ToolCatalogEntry[]>;
   history(root: string, agentId: string): Promise<TeamHistory>;
   /** The exact run file path, or undefined when the run never wrote it. */
@@ -161,6 +174,8 @@ const FLOW_RECHECK_MS = 15_000;
 const REPORT_FRESH_MS = 10 * 60_000;
 interface Center {
   workSelection?: { agentId: string; runId?: string };
+  /** Files the settings image tool saved, by request, for "Show in Explorer". */
+  imageToolPaths?: Map<string, string>;
   readonly panel: vscode.WebviewPanel;
   readonly view: ControlCenterView;
   readonly root: string;
@@ -195,7 +210,7 @@ export interface ConductorBoardAccess {
   enabled(): boolean;
   board(root: string): Promise<Record<string, unknown>>;
   role(root: string): string;
-  subscribe(listener: (root: string, line: import("../../agent-factory/projects/conductor-queue-client").ConductorQueueLine) => void): () => void;
+  subscribe(listener: (root: string, line: ConductorQueueClientTypes.ConductorQueueLine) => void): () => void;
   control(root: string, chatId: string, control: Record<string, unknown>): Promise<void>;
   /** Reveal the open chat whose conductor queue identity is chatId; false when that chat is not open. */
   openChat?(root: string, chatId: string): Promise<boolean>;
@@ -210,7 +225,7 @@ export class ControlCenterWindows implements vscode.Disposable {
   private labelWrite: Promise<void> = Promise.resolve();
   private readonly flowSettling = new Set<string>();
   private requestBridge?: RequestBridge;
-  private workChat?: (root: string, panel: vscode.WebviewPanel, request: import("../../../protocol/work-chat").WorkChatRequest) => Promise<void>;
+  private workChat?: (root: string, panel: vscode.WebviewPanel, request: WorkChatTypes.WorkChatRequest) => Promise<void>;
   public setWorkChatBridge(bridge: NonNullable<ControlCenterWindows["workChat"]>): void { this.workChat = bridge; }
   private readonly requestEntries = new Map<string, { readonly entries: readonly ProjectTaskEntry[]; readonly readAt: number }>();
   private readonly requestTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -249,7 +264,7 @@ export class ControlCenterWindows implements vscode.Disposable {
       const center = this.centers.get(centerKey(root, "flow"));
       if (!center?.ready || center.closed) return;
       if (center.flowSelection) { void this.deliverFlows(root, center); return; }
-      void Promise.resolve(center.panel.webview.postMessage({ type: "control.flow.snapshot", chats: this.flowStore(root).snapshot() })).catch(() => false);
+      void Promise.resolve(center.panel.webview.postMessage({ type: "control.flow.snapshot", sessionDisplay: this.sessionDisplay(root), chats: this.flowStore(root).snapshot() })).catch(() => false);
     }, 100));
   }
 
@@ -274,7 +289,7 @@ export class ControlCenterWindows implements vscode.Disposable {
   }
 
   /** A conductor chat's standing announcements to its owners (Human 2026-11-10, messages 3900075d and 59bae57b). */
-  public notices(root: string, chatId: string): readonly import("../../../modules/chat/message-flow").ChatNotice[] {
+  public notices(root: string, chatId: string): readonly MessageFlowTypes.ChatNotice[] {
     return this.flowStore(root).notices(chatId);
   }
 
@@ -310,7 +325,7 @@ export class ControlCenterWindows implements vscode.Disposable {
     try { await this.saveFlows(true); } catch (error) { store.setSessionClosed(chatId, agentId, !closed); throw error; }
     const center = this.centers.get(centerKey(root, "flow"));
     if (center?.ready && !center.closed) await this.deliverFlows(root, center);
-    this.sessionsChanged?.(root, chatId);
+    for (const chat of this.flowStore(root).snapshot()) this.sessionsChanged?.(root, chat.chatId);
     return true;
   }
 
@@ -325,13 +340,34 @@ export class ControlCenterWindows implements vscode.Disposable {
       .sort((a, b) => order(a.number) - order(b.number));
   }
 
+  public sessionDisplay(root: string): { count: number; agentIds: string[] } {
+    const saved = this.orderStore?.get<Record<string, number>>(FLOW_SESSION_LIMIT_KEY)?.[root];
+    const count = Number.isSafeInteger(saved) && saved! > 0 ? saved! : 5;
+    const sessions = this.flowStore(root).snapshot().flatMap(chat => this.sessionIdentities(root, chat.chatId))
+      .filter(session => !session.closed).sort((a, b) => Number(a.number?.slice(1) || Infinity) - Number(b.number?.slice(1) || Infinity));
+    return { count, agentIds: [...new Set(sessions.map(session => session.agentId))].slice(0, count) };
+  }
+
+  private async saveSessionLimit(root: string, count: number): Promise<void> {
+    const write = this.orderWrite.then(async () => {
+      if (!this.orderStore) throw new Error("Session display storage is unavailable");
+      const all = this.orderStore.get<Record<string, number>>(FLOW_SESSION_LIMIT_KEY);
+      await this.orderStore.update(FLOW_SESSION_LIMIT_KEY, { ...all, [root]: count });
+    });
+    this.orderWrite = write.catch(() => undefined);
+    await write;
+    const center = this.centers.get(centerKey(root, "flow"));
+    if (center?.ready && !center.closed) await this.deliverFlows(root, center);
+    for (const chat of this.flowStore(root).snapshot()) this.sessionsChanged?.(root, chat.chatId);
+  }
+
   /** Told after a session's role is saved, so that chat's session tabs show it. */
   public sessionsChanged?: (root: string, chatId: string) => void;
 
   /** Session labels live in this window's flow store, so routing reads them directly; nothing to refresh. */
   public async refreshConductorLabels(_root: string): Promise<void> { /* labels are host-only */ }
 
-  private async editSessionLabel(root: string, center: Center, message: import("../../../protocol/work-chat").SessionLabelRequest): Promise<void> {
+  private async editSessionLabel(root: string, center: Center, message: WorkChatTypes.SessionLabelRequest): Promise<void> {
     const result = { ...message, type: "work.session.label.result" as const };
     try {
       if (!this.orderStore) throw new Error(localize("work.sessionLabel.unavailable"));
@@ -576,7 +612,7 @@ export class ControlCenterWindows implements vscode.Disposable {
   }
 
   private async deliverFlows(root: string, center: Center): Promise<void> {
-    await center.panel.webview.postMessage({ type: "control.flow.snapshot", chats: this.flowStore(root).snapshot() });
+    await center.panel.webview.postMessage({ type: "control.flow.snapshot", sessionDisplay: this.sessionDisplay(root), chats: this.flowStore(root).snapshot() });
     // A newly opened screen always receives the tracked requests, even when they did not change.
     this.requestsPosted.delete(root);
     this.publishRequests(root);
@@ -720,7 +756,7 @@ export class ControlCenterWindows implements vscode.Disposable {
         return;
       }
       if (message.type === "notes.attachment.import") {
-        let attachment: import("../settings/note-store").NoteAttachment;
+        let attachment: NoteStoreTypes.NoteAttachment;
         if ("uri" in message) {
           // A copied file's URI names a file on the UI machine; a remote Host would read another machine.
           if (message.clipboard && vscode.env.remoteName) throw new Error(localize("notes.attachment.clipboard.remote"));
@@ -1056,6 +1092,7 @@ export class ControlCenterWindows implements vscode.Disposable {
         void this.workChat?.(root, panel, message).catch(error => this.notice(center, error)); return;
       }
       if (message.type === "debug.report") { this.debugTap?.report(debugTargetId(root, view), message); return; }
+      if (message.type === "client.log") { log.child("webview")[message.level](message.event, { view, detail: message.detail }); return; }
       // Home shares the existing configuration handlers, through a strict configuration-only boundary.
       if (view === "home" && message.type !== "client.ready" && this.settings) {
         void this.settings.handle(root, panel, message).catch(error => this.notice(center, error));
@@ -1072,7 +1109,7 @@ export class ControlCenterWindows implements vscode.Disposable {
           // The tab keeps its project in webview state so a restored tab reopens the same project.
           await this.orderWrite;
           await panel.webview.postMessage({ type: "control.center.project", projectRoot: root, view, tabOrder: this.displayOrder(root, TAB_ORDER_KEY),
-            ...(this.orderStore ? { flowCollapsed: this.displayOrder(root, FLOW_COLLAPSED_KEY) } : {}) });
+            ...(this.orderStore ? { flowSessionCount: this.orderStore.get<Record<string, number>>(FLOW_SESSION_LIMIT_KEY)?.[root], flowCollapsed: this.displayOrder(root, FLOW_COLLAPSED_KEY) } : {}) });
           if (center.workSelection) await panel.webview.postMessage({ type: "work.selection", ...center.workSelection });
           if (view === "home") {
             await this.settings?.initialize(root, panel).catch(error => this.notice(center, error));
@@ -1119,6 +1156,16 @@ export class ControlCenterWindows implements vscode.Disposable {
       else if (message.type === "experience.request") void this.experience(root, center, message);
       else if (message.type === "docs.sync.request") void this.syncDocuments(root, center, message);
       else if (message.type === "docs.list.request" || message.type === "docs.read.request" || message.type === "docs.diagram.request") void this.document(root, center, message);
+      else if (message.type === "image.tool.save" && view === "home") void (async () => {
+        const reply = await saveConvertedImage(root, message.name, message.mediaType, message.data, message.size)
+          .then(path => { (center.imageToolPaths ??= new Map()).set(message.id, path); return { path }; })
+          .catch(error => ({ error: error instanceof Error ? error.message : String(error) }));
+        if (!center.closed) await center.panel.webview.postMessage({ type: "image.tool.saved", id: message.id, ...reply });
+      })().catch(error => this.notice(center, error));
+      else if (message.type === "image.tool.reveal" && view === "home") {
+        const path = center.imageToolPaths?.get(message.id);
+        if (path) void Promise.resolve(vscode.commands.executeCommand("revealInExplorer", vscode.Uri.file(path))).catch(error => this.notice(center, error));
+      }
       else if (message.type === "tools.request") void (async () => {
         const reply = await Promise.resolve().then(async () => {
           if (!this.team?.toolCatalog) throw new Error(localize("tools.unavailable"));
@@ -1148,6 +1195,7 @@ export class ControlCenterWindows implements vscode.Disposable {
       else if (message.type === "worker.visibility") void this.saveWorkerVisibility(root, center, message.agentId, message.hidden);
       else if (message.type === "worker.order") void this.saveDisplayOrder(root, center, message.order, "worker");
       else if (message.type === "control.tabs.order") void this.saveDisplayOrder(root, center, message.order, "tab");
+      else if (message.type === "control.flow.sessionLimit" && view === "flow") void this.saveSessionLimit(root, message.count).catch(error => this.notice(center, error));
       else if (message.type === "control.flow.collapsed" && view === "flow") void this.saveFlowCollapsed(root, message.ids).catch(error => this.notice(center, error));
       else if (message.type === "docs.tree.state" && view === "docs") void this.saveDocumentTree(root, message).catch(error => this.notice(center, error));
       else if (message.type === "conductor.resync") void this.conductorSync(root, center);
@@ -1227,7 +1275,7 @@ export class ControlCenterWindows implements vscode.Disposable {
     }
   }
 
-  private forwardConductor(root: string, line: import("../../agent-factory/projects/conductor-queue-client").ConductorQueueLine): void {
+  private forwardConductor(root: string, line: ConductorQueueClientTypes.ConductorQueueLine): void {
     for (const view of ["flow"] as const) {
       const center = this.centers.get(centerKey(root, view));
       if (!center || center.closed || !center.conductorReady) continue;

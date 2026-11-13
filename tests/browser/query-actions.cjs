@@ -19,7 +19,7 @@ async function checkQueryActions(page) {
   const { ControlCenterWindows } = await load('src/infrastructure/vscode/windows/control-center-window.ts');
   const { ChatPanelManager } = await load('src/infrastructure/vscode/chat/chat-panel-manager.ts');
   const data = new Map(), store = { get: key => data.get(key), async update(key, value) { data.set(key, value); } };
-  const controller = new ControlCenterWindows({}, async () => [], async () => {}, undefined, undefined, undefined, store);
+  const controller = new ControlCenterWindows({}, async () => [], async () => {}, undefined, store);
   const manager = Object.create(ChatPanelManager.prototype);
   Object.assign(manager, { context: { workspaceState: store }, panels: new Map(), deletedPanels: new Set(), deletedAgentIds: new Set(), deletingPanels: new Set() });
   const emit = (target, data) => target.evaluate(data => {
@@ -64,18 +64,11 @@ async function checkQueryActions(page) {
     controller.recordFlow(root, 'chat-actions', '지휘자', { output: { id: 'answer', producer: 'host', revision: 1, runs: [{ agentId: 'main-actions', runId: 'run-0', messageIds: ['q0'], request: '질의 확인 테스트 0', status: 'completed', final: true, text: '답변' }] } }, 'conductor');
     await controller.deliverFlows(root, center);
     const row = page.locator('.work-list [data-kind="request"]'), confirm = row.getByRole('button', { name: '확인 완료', exact: true });
-    await confirm.waitFor();
-    assert.equal(await confirm.locator('svg').count(), 1, 'Confirmation is an actual SVG icon');
-    assert.equal(await confirm.textContent(), '', 'No menu label remains in the compact row');
-    const checkBox = await confirm.boundingBox(), stateBox = await row.locator('.work-query-icon').boundingBox();
-    assert.ok(checkBox.x + checkBox.width <= stateBox.x, 'Confirmation is immediately left of status');
-    assert.equal(await row.locator('.work-query-status .work-cell-menu').count(), 0);
-    await page.locator('.work-list').screenshot({ path: path.join(evidence, 'confirm-before.png') });
+    assert.equal(await confirm.count(), 0, 'Completed requests no longer expose a manual review button');
+    await row.locator('.work-query-title').waitFor();
     await page.setViewportSize({ width: 360, height: 650 });
-    const narrowConfirm = await confirm.boundingBox(), narrowState = await row.locator('.work-query-icon').boundingBox();
-    assert.ok(narrowConfirm.width >= 16 && narrowConfirm.x + narrowConfirm.width <= narrowState.x);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await page.locator('.work-list').screenshot({ path: path.join(evidence, 'confirm-narrow.png') });
+    await page.locator('.work-list').screenshot({ path: path.join(evidence, 'request-narrow.png') });
     await page.setViewportSize({ width: 920, height: 650 });
     await row.locator('.work-query-title').click();
     await chat.locator('[data-id="q0"].request-revealed').waitFor();
@@ -94,12 +87,12 @@ async function checkQueryActions(page) {
     // Await the same bridge operation instead of fabricating a successful UI acknowledgement.
     await page.waitForTimeout(50);
     assert.equal(notices.length, 2, 'A deleted conversation produces one short native toast');
-    await confirm.focus(); await page.keyboard.press('Enter');
-    await row.waitFor({ state: 'detached' });
+    // Retained host API still accepts an acknowledgement from older clients.
+    assert.equal(controller.acknowledgeRequest(root, 'chat-actions', 'q0'), true);
     await controller.saveFlows();
     assert.equal(controller.trackedRequests(root)[0].stage, 'completed');
     assert.ok(data.get('agentFactory.controlCenter.messageFlows')[root][0].acknowledged.q0);
-    assert.equal(messages.filter(message => message.type === 'requests.acknowledge').length, 1);
+    assert.equal(messages.filter(message => message.type === 'requests.acknowledge').length, 0, 'The current UI never sends the retired action');
     await page.locator('.work-list').screenshot({ path: path.join(evidence, 'confirmed.png') });
     fs.writeFileSync(path.join(evidence, 'outcomes.json'), JSON.stringify({ environment: 'Browser with production host controllers; VS Code adapters mocked', messages, notices, persisted: data.get('agentFactory.controlCenter.messageFlows') }, null, 2));
   } finally { controller.centers.clear(); controller.dispose(); await chat.close(); }

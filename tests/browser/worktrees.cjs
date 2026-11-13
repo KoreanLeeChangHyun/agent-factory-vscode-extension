@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 
 exports.checkWorktrees = async function (page) {
-  await page.evaluate(() => window.postMessage({ type: 'host.initialize', panelId: 'trees', role: 'main', runtimeAvailable: true, running: false, statusItems: ['agents', 'project', 'branch'] }, '*'));
+  await page.evaluate(() => window.postMessage({ type: 'host.initialize', panelId: 'trees', role: 'main', conductorChat: true, runtimeAvailable: true, running: false, statusItems: ['agents', 'project', 'branch'] }, '*'));
   const value = { agentId: 'main-one', workspaceRoot: '/workspace', workingDirectory: '/isolated/one',
     branch: 'feature-one', dirty: false, available: true, conflicts: [],
     worktree: { id: 'one', path: '/isolated/one', branch: 'feature-one', targetBranch: 'main', phase: 'active' } };

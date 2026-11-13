@@ -1,10 +1,19 @@
 import type { RequestView } from "../../../protocol/messages";
 import { historyPresentation } from "./history-presentation";
 
-const trimBlankLines = (text: string) => text.replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, "");
+function trimBlankLines(text: string): string {
+  const value = text.replace(/^(?:[ \t]*\r?\n)+/, "");
+  let end = value.length;
+  while (end > 0) {
+    const newline = value.lastIndexOf("\n", end - 1);
+    if (newline < 0 || !/^[ \t]*$/.test(value.slice(newline + 1, end))) break;
+    end = newline > 0 && value[newline - 1] === "\r" ? newline - 1 : newline;
+  }
+  return value.slice(0, end);
+}
 
 function nextFence(line: string, fence: string | undefined): string | undefined {
-  const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  const marker = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)$/.exec(line);
   if (!marker) return fence;
   if (!fence) return marker[1]![0] === "`" && marker[2]!.includes("`") ? undefined : marker[1];
   return marker[1]![0] === fence[0] && marker[1]!.length >= fence.length && !marker[2]!.trim() ? undefined : fence;
@@ -42,13 +51,26 @@ function separateGuidance(text: string, references: Set<string>): string {
     const inside = fence;
     fence = nextFence(line, fence);
     if (inside || fence || /^(?: {4}|\t)/.test(line)) return line;
-    const match = /^( {0,3})\[Chat proposal references; chat data, not Human text\]\s+(\{.*\})\s+(The JSON line above[\s\S]*?)\s*\[End chat proposal references\]\s*$/.exec(line);
-    if (!match) return line;
+    const header = /^ {0,3}\[Chat proposal references; chat data, not Human text\]\s+/.exec(line);
+    const end = "[End chat proposal references]";
+    const trimmed = line.trimEnd();
+    if (!header || !trimmed.endsWith(end)) return line;
+    const body = trimmed.slice(header[0].length, -end.length);
+    if (!body.startsWith("{")) return line;
+    // Find the last JSON/instruction boundary, as the old greedy JSON capture did,
+    // without retrying a suffix match at every whitespace character.
+    let boundary: RegExpExecArray | null = null;
+    const boundaries = /}\s+(?=The JSON line above)/g;
+    for (let next = boundaries.exec(body); next; next = boundaries.exec(body)) boundary = next;
+    if (!boundary) return line;
+    const json = body.slice(0, boundary.index + 1);
+    if (/[\r\u2028\u2029]/.test(json)) return line;
+    const instruction = body.slice(boundary.index + boundary[0].length).trimEnd();
     try {
-      const data = JSON.parse(match[2]!);
+      const data = JSON.parse(json);
       if (data.kind !== "chat-proposal-references" ||
           ![data.selected, data.typed, data.proposals, data.referencedTopics].every(Array.isArray)) return line;
-      return `[Chat proposal references; chat data, not Human text]\n${match[2]}\n${match[3]}\n[End chat proposal references]`;
+      return `[Chat proposal references; chat data, not Human text]\n${json}\n${instruction}\n[End chat proposal references]`;
     } catch { return line; }
   }).join("\n");
   const presented = historyPresentation(text, "direct", false);
@@ -151,8 +173,11 @@ function sectionFields(text: string, aliases: Record<string, string>): { fields:
   let activeLevel = 0;
   for (const line of text.split("\n")) {
     fence = nextFence(line, fence);
-    const heading = !fence && /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    const heading = !fence && /^ {0,3}(#{1,6})\s+((?!\s).+|(?![\r\n\u2028\u2029])\s)$/.exec(line);
     if (heading) {
+      let end = heading[2]!.length;
+      while (end > 1 && /[\s#]/.test(heading[2]![end - 1]!)) end--;
+      heading[2] = heading[2]!.slice(0, end);
       const known = aliases[heading[2]!.replace(/^\d+(?:\.\d+)*\.\s*/, "").toLowerCase()];
       if (known) {
         active = known; activeLevel = heading[1]!.length;

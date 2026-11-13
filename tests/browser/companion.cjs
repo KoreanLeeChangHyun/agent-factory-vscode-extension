@@ -81,7 +81,7 @@ exports.checkCompanion = async function (page, { careOnly = false } = {}) {
   await send(snapshot);
 
   const stableViewport = page.viewportSize();
-  const geometry = () => page.evaluate(() => ['#timeline', '.composer', '.composer-status-column'].map(selector => {
+  const geometry = () => page.evaluate(() => ['#timeline', '.composer', '#status-bar'].map(selector => {
     const r = document.querySelector(selector).getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   }));
@@ -145,7 +145,7 @@ exports.checkCompanion = async function (page, { careOnly = false } = {}) {
   await page.mouse.move(50, 500, { steps: 5 });
   await page.mouse.up();
   await page.setViewportSize({ width: 568, height: 548 });
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page);
   await page.locator('#settings-tab-bot').click();
   await page.evaluate(() => window.postMessage({ type: 'models.list', models: Array.from({ length: 16 }, (_, i) => 'gpt-test-' + i) }, '*'));
   await page.waitForFunction(() => document.querySelector('#bot-model').options.length === 17);
@@ -265,9 +265,9 @@ exports.checkCompanion = async function (page, { careOnly = false } = {}) {
     assert.equal(await page.locator('#companion-size').count(), 0);
     const boxes = await page.evaluate(() => {
       const box = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { x:r.x, y:r.y, right:r.right, bottom:r.bottom }; };
-      return { bot:box('#factory-bot'), dock:box('#companion-dock'), composer:box('.composer'), status:box('#run-status-toggle'), progress:box('#agent-progress'), timeline:box('.timeline-region') };
+      return { bot:box('#factory-bot'), dock:box('#companion-dock'), composer:box('.composer'), progress:box('#agent-progress'), timeline:box('.timeline-region') };
     });
-    assert.ok(boxes.progress.right <= boxes.status.x, 'Workflow stays right of loading');
+    assert.ok(boxes.progress.bottom <= boxes.composer.y, 'Progress stays above the composer');
     const origin = await page.evaluate(() => window.saved.botPosition);
     assert.equal(boxes.bot.x, Math.max(0, Math.min(width - (boxes.bot.right - boxes.bot.x), origin.x)));
     assert.equal(boxes.bot.y, Math.max(0, Math.min(900 - (boxes.bot.bottom - boxes.bot.y), origin.y)));
@@ -342,9 +342,6 @@ exports.checkCompanionOverlay = async function (page) {
     const sentId = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send').at(-1).id);
     await page.evaluate(id => window.postMessage({ type: 'chat.rejected', id, retryable: true }, '*'), sentId);
     await page.locator('#pending-queue-toggle').waitFor({ state: 'visible' });
-    // A floating companion may cover the toggle; keyboard activation tests layout without moving its saved origin.
-    await page.locator('#pending-queue-toggle').focus();
-    await page.keyboard.press('Enter');
     await page.locator('#pending-message-queue').waitFor({ state: 'visible' });
     await matchesOrigin(origin);
     await page.locator('#pending-queue-toggle').focus();

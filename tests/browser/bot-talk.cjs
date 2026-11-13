@@ -159,7 +159,7 @@ async function checkBotTalk(page) {
     assert.equal(await prompt.inputValue(), '', 'Failed game start never inserts its generated instructions into the draft');
     await page.locator('#bot-speech-close').click();
   }
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page, 'keyboard');
   await page.locator('#settings-tab-keyboard').click();
   assert.equal(await page.locator('#bot-talk-shortcut-row').isVisible(), true);
   for (const [action, keys] of [['botMenu', 'Alt+Shift+B'], ['botPet', 'Alt+Shift+J']]) {
@@ -180,7 +180,7 @@ async function checkBotTalk(page) {
   await page.keyboard.press('Alt+Shift+J');
   assert.ok(await interactions() > gestureBefore || await bot.getAttribute('data-gesture') === 'shy', 'Pet shortcut runs the bot action');
   assert.equal(await prompt.evaluate(el => document.activeElement === el), true, 'Action shortcuts keep composer focus');
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page, 'keyboard');
   await page.locator('#settings-tab-keyboard').click();
   await emit({ type: 'host.initialize', botsEnabled: false, botsAvailable: false, runtimeAvailable: true });
   assert.equal(await page.locator('#bot-talk-shortcut-row').isVisible(), false, 'Release build hides unavailable bot shortcut');
@@ -189,12 +189,12 @@ async function checkBotTalk(page) {
 module.exports = { checkBotTalk };
 
 async function checkBotPrompt(page) {
+  await page.goto(new URL('/center?view=home&lang=ko', page.url()).href);
   const emit = async data => {
     await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
     await page.evaluate(() => new Promise(requestAnimationFrame));
   };
   await emit({ type: 'host.initialize', botsEnabled: true, botPrompt: '기존 프롬프트', runtimeAvailable: true, capabilities: { submit: {}, send: {} } });
-  await page.locator('#status-settings-button').click();
   await page.locator('#settings-tab-bot').click();
   const editor = page.locator('#bot-prompt'), save = page.locator('#bot-prompt-save');
   assert.equal(await editor.inputValue(), '기존 프롬프트');

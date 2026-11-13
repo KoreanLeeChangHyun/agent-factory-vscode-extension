@@ -41,7 +41,7 @@ async function checkWorkQueries(page) {
   assert.equal(await page.locator('.work-pending, .work-status-footer, .work-label-editor, .work-reviewed, .work-menu, [data-kind="performer"], [data-kind="performer-group"], .work-row-more, .work-query-performers, .work-query-doc').count(), 0, 'Removed work tab features stay removed');
   const toolbar = page.locator('.flow-toolbar');
   assert.equal(await toolbar.locator('.flow-filter-field, .flow-search').count(), 0, 'Only the per-session count remains in the toolbar');
-  assert.equal(await toolbar.locator('.flow-question-limit input').inputValue(), '5');
+  assert.equal(await toolbar.locator('[data-flow-focus="session-question-limit"]').inputValue(), '5');
   const design = await page.evaluate(() => {
     const session = [...document.querySelectorAll('[data-kind="conductor"]')][1], query = document.querySelector('[data-kind="request"]');
     const last = [...document.querySelectorAll('[data-kind="request"]')].find(row => row.hasAttribute('data-last-sibling'));
@@ -86,18 +86,20 @@ async function checkWorkQueries(page) {
   // A query's helpers are small marks inside that query's own line, never rows below it (Human 2026-11-10, messages
   // f576eec5, 91e8fdd1, 7b91b2ab): the list's height depends on the queries only.
   assert.equal(await tree.locator('[data-kind="helper"]').count(), 0, 'No helper row');
+  // The work tab shows only how many helpers work now and their states; results are read in the chat (Human 2026-11-12,
+  // proposal "작업 탭은 현재 수·상태, 결과는 채팅 박스"). A query line names no helper.
   const helperQuery = tree.locator('[data-kind="request"]', { hasText: '화면 질의 7' });
-  const helperMark = helperQuery.locator('.work-helper-mark');
-  assert.equal(await helperMark.count(), 1);
-  assert.equal(await helperMark.locator('.work-helper-name').textContent(), 'A02-1');
-  assert.equal(await helperMark.getAttribute('data-state-tone'), 'running');
-  const markTitle = await helperMark.getAttribute('title');
-  for (const part of ['A02-1 · 탐색 · 수행자 작업', 'sonnet-5.5 · 3분', 'worker-a']) assert.ok(markTitle.includes(part), 'The mark tooltip keeps ' + part + ': ' + markTitle);
-  assert.equal(await helperQuery.getAttribute('aria-expanded'), null);
-  assert.equal(Math.round((await helperQuery.boundingBox()).height), Math.round((await tree.locator('[data-kind="request"]', { hasText: '화면 질의 6' }).boundingBox()).height), 'A query with helpers keeps one line');
-  await helperMark.click();
+  assert.equal(await tree.locator('[data-kind="request"] .work-helper-mark, [data-kind="request"] .work-helper-count').count(), 0, 'No helper on a query line');
+  assert.equal(Math.round((await helperQuery.boundingBox()).height), Math.round((await tree.locator('[data-kind="request"]', { hasText: '화면 질의 6' }).boundingBox()).height), 'A query whose owner called a helper keeps one line');
+  const ownerHelpers = tree.locator('[data-kind="conductor"]', { hasText: 'A02' }).locator('.work-session-head > .work-helper-count');
+  assert.equal(await ownerHelpers.textContent(), '보조자 1 · 진행 중 1');
+  const countTitle = await ownerHelpers.getAttribute('title');
+  for (const part of ['A02-1 · 탐색 · 수행자 작업', 'sonnet-5.5 · 3분', 'worker-a']) assert.ok(countTitle.includes(part), 'The count tooltip keeps ' + part + ': ' + countTitle);
+  assert.equal(await tree.locator('[data-kind="conductor"]', { hasText: 'A01' }).locator('.work-session-head > .work-helper-count').textContent(), '', 'A session without working helpers shows no count');
+  await ownerHelpers.click();
   const helperReveal = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'requests.reveal').at(-1));
-  assert.deepEqual([helperReveal.chatId, helperReveal.messageId, helperReveal.helper], ['chat-ui', 'chat-ui-m6', 'worker-a'], 'A helper mark opens its owner\'s message and that helper');
+  assert.deepEqual([helperReveal.chatId, helperReveal.messageId, helperReveal.helper], ['chat-ui', 'chat-ui-m6', 'worker-a'], 'The count opens its first helper\'s box in the owner\'s message');
+  assert.equal(await tree.locator('[data-kind="conductor"]', { hasText: 'A02' }).getAttribute('aria-expanded'), 'true', 'Opening the helper does not fold the session');
   const out = artifactDirectory('work-queries');
   // A session role is typed in place on its header and saved as that session's label (proposal "지휘자 역할 부여").
   const firstSession = tree.locator('[data-kind="conductor"]').first();
@@ -133,7 +135,7 @@ async function checkWorkQueries(page) {
   for (const gap of await branchGap()) assert.ok(gap >= 0 && gap <= 6, 'A narrow work tab keeps the icon at its branch: ' + gap);
   await page.screenshot({ path: path.join(out, 'work-queries-narrow.png') });
   await page.setViewportSize({ width: 900, height: 700 });
-  await toolbar.locator('.flow-question-limit input').fill('2');
+  await toolbar.locator('[data-flow-focus="session-question-limit"]').fill('2');
   assert.deepEqual((await sessions())[1].queries, ['화면 질의 6', '화면 질의 7'], 'The per-session count limits the shown queries');
   assert.equal((await sessions())[1].count, '질의 7', 'The header keeps the total query count');
   const session = tree.locator('[data-kind="conductor"]').first();
@@ -169,7 +171,7 @@ async function checkWorkQueries(page) {
   await closedRow.waitFor();
   assert.match(await closedRow.locator('.work-closed-name').textContent(), /^A01/);
   await page.screenshot({ path: path.join(out, 'work-queries-closed.png') });
-  await closedRow.locator('.work-closed-reopen').click();
+  await closedRow.getByRole('button', { name: 'A01 다시 열기', exact: true }).click();
   const reopened = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'work.session.reopen'));
   assert.deepEqual(reopened.map(message => [message.chatId, message.agentId]), [['chat-docs', 'main-docs']]);
 }

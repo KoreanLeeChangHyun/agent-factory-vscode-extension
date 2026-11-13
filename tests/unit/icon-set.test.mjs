@@ -38,7 +38,7 @@ test("the editor tab icon files are generated from the shared set", function () 
 
 test("the settings home tiles and buttons draw the shared icons", function () {
   const home = read("templates/control-home.html");
-  const expected = { dashboard: "dashboard", logs: "logs", docs: "docs", notes: "notes", tools: "tools", connections: "connections", secrets: "secrets" };
+  const expected = { dashboard: "dashboard", logs: "logs", docs: "docs", notes: "notes", connections: "connections", secrets: "secrets" };
   for (const [view, icon] of Object.entries(expected)) {
     const button = new RegExp(`data-control-open="${view}"[^>]*><svg[^>]*viewBox="0 0 24 24"[^>]*>.*?<path d="([^"]+)"`).exec(home);
     assert.equal(button?.[1], paths[icon], `${view} tile`);
@@ -49,5 +49,6 @@ test("the settings home tiles and buttons draw the shared icons", function () {
   }
   assert.ok(home.includes(`<path d="${paths.owner}"/>`), "the owners card shows the owner icon");
   assert.match(read("static/js/settings-home.js"), /AgentFactoryIcons\.paths/);
+  assert.match(read("static/js/settings-home.js"), /tools: shared\.tools/, "the settings tools tab keeps the tools icon");
   assert.match(read("templates/chat.html"), /\/icon-set\.js"><\/script>[\s\S]*\/chat\/agent-settings\.js/);
 });

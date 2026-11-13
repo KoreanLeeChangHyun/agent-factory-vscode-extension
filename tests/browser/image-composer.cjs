@@ -6,7 +6,7 @@ async function checkImageComposer(page) {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
   const capabilities = { submit: { model: true, reasoning: true, fast: true, goal: true }, send: { model: true, reasoning: true, fast: true, goal: true } };
-  await emit({ type: 'host.initialize', panelId: 'attachments', role: 'main', runtimeAvailable: true, running: false, statusItems: ['agents'] });
+  await emit({ type: 'host.initialize', panelId: 'attachments', role: 'main', conductorChat: true, runtimeAvailable: true, running: false, statusItems: ['agents'] });
   await emit({ type: 'agents.list', agents: [] });
   await emit({ type: 'capabilities.updated', capabilities });
   await page.evaluate(() => {
@@ -165,11 +165,18 @@ async function checkImageComposer(page) {
     assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'attachments.addUris').at(-1).uris), expected);
     assert.equal(await page.locator('#prompt').inputValue(), 'before typing after');
   }
+  // Complete each accepted URI drop with the request identity used by the real host.
+  for (const request of await page.evaluate(() => window.sentMessages.filter(message => message.type === 'attachments.addUris'))) {
+    await emit({ type: 'attachments.add', requestId: request.requestId, attachments: request.uris.map((uri, index) => ({
+      id: explorerUris.includes(uri) ? 'explorer-' + explorerUris.indexOf(uri) : request.requestId + '-' + index,
+      name: decodeURIComponent(uri.split('/').at(-1)), kind: uri === explorerUris[0] ? 'folder' : 'file', uri
+    })) });
+  }
   const explorerAttachments = explorerUris.map((uri, index) => ({ id: 'explorer-' + index,
     name: index ? 'hello world.txt' : 'docs', kind: index ? 'file' : 'folder', uri }));
   await emit({ type: 'attachments.add', attachments: explorerAttachments });
   for (const attachment of explorerAttachments) {
-    assert.equal(await page.locator('.attachment-chip-name', { hasText: attachment.name }).count(), 1);
+    assert.equal((await page.locator('.attachment-chip-name').allTextContents()).filter(name => name === attachment.name).length, 1);
   }
   // Text drags remain text; a native file drop still uploads its bytes.
   assert.equal(await page.evaluate(() => {
@@ -192,7 +199,7 @@ async function checkImageComposer(page) {
   assert.equal(await page.locator('#prompt').evaluate(element => document.activeElement === element), true);
   assert.equal(await page.locator('.attachment-chip-name', { hasText: 'rejected.png' }).count(), 0);
   assert.ok(await page.getByText('Unable to save the image attachment: test rejection', { exact: true }).count());
-  await emit({ type: 'runtime.updated', runtimeAvailable: true, capabilities });
+  await emit({ type: 'host.initialize', panelId: 'attachments', role: 'main', conductorChat: false, runtimeAvailable: true, running: false, capabilities });
   await page.locator('#send-button').click();
   const sent = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send').at(-1));
   assert.equal(sent.text, 'before typing after');

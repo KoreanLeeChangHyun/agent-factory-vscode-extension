@@ -117,13 +117,29 @@ globalThis.AgentFactoryChat.maestroPurpose = function (title) {
   // A consonant-stem instruction becomes its noun form: "바로잡으십시오" → "바로잡기".
   head = head.replace(/(\S)으십시오$/, "$1기");
   // Headline form: "기반을 구현" → "기반 구현".
-  head = head.replace(/(\S{2,})[을를](\s\S+)$/, "$1$2").replace(/[을를]$/, "").trim();
+  head = head.replace(/(?<!\S)(\S{2,})[을를](\s\S+)$/, "$1$2").replace(/[을를]$/, "").trim();
   return head || text;
 };
 // One-line result from a recorded result summary: its first sentence without markup or the opening address.
 // Facts are only shortened, never rewritten; an empty input stays empty so the caller can say nothing was recorded.
 globalThis.AgentFactoryChat.maestroResultLine = function (summary) {
-  const text = String(summary || "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim()
+  // Scan each bracket run once. Retrying the link regexp at every unmatched '[' is quadratic.
+  const raw = String(summary || ""), parts = [];
+  let cursor = 0, kept = 0;
+  while (cursor < raw.length) {
+    const open = raw.indexOf("[", cursor);
+    if (open < 0) break;
+    const close = raw.indexOf("]", open + 1);
+    if (close < 0) break;
+    cursor = close + 1;
+    if (close === open + 1 || raw[cursor] !== "(") continue;
+    const end = raw.indexOf(")", cursor + 1);
+    if (end < 0) break;
+    parts.push(raw.slice(kept, open), raw.slice(open + 1, close));
+    kept = cursor = end + 1;
+  }
+  parts.push(raw.slice(kept));
+  const text = parts.join("").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim()
     .replace(/^(사용자님|Dear user)[,，]\s*/, "").replace(/^사용자님(의)? (요청|변경 요청|지시)(에 따라|대로)[,，]?\s+(?=\S)/, "");
   if (!text) return "";
   const sentences = text.split(/(?<=[.!?。])\s+/).filter(Boolean);

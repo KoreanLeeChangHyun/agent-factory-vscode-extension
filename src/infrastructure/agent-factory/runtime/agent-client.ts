@@ -1,3 +1,6 @@
+import type * as OwnerMentionsTypes from "../../../modules/chat/owner-mentions";
+import type * as MessagesTypes from "../../../protocol/messages";
+import type * as NodeFsTypes from "node:fs";
 import { readProjectSessions } from "./project-sessions";
 import { parseExperienceInput, type ExperienceAction, type ExperienceInput } from "../../../common/types/document-context";
 import type { HomeRun } from "../../../protocol/control-home";
@@ -136,6 +139,9 @@ export interface AgentRuntimeClient {
   worktreeRepositories?(): Promise<readonly WorktreeRepository[]>;
   worktree?(agentId: string, action: "status" | "create" | "merge", options?: WorktreeOptions): Promise<ConversationWorktree>;
   conversations?(agentId: string): Promise<readonly SavedConversation[]>;
+  /** Fork a conversation at one finished run into a new Main agent; returns the new agent ID. */
+  forkConversation?(sourceAgentId: string, runId: string): Promise<string>;
+  rewindConversation?(agentId: string, runId: string, editId: string): Promise<{ conversationId: string; startedAt: string; undoneRuns: readonly string[] }>;
   history?(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }): Promise<ConversationHistory>;
   capabilities(agentId?: string, model?: string): Promise<{ readonly submit: ExecutionCapabilities; readonly send: ExecutionCapabilities; readonly executionMode?: "read-only" | "workspace-write" | "danger-full-access" | "bypass" }>;
   submit(agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<RunAcceptance>;
@@ -203,7 +209,7 @@ export interface AgentRuntimeClient {
   /** Posts the user's own text to a room. */
   teamPost?(room: string, text: string): Promise<void>;
   /** Pending reservations owners of a conductor chat made of their own later starts. */
-  teamReservations?(room: string): Promise<readonly import("../../../modules/chat/owner-mentions").OwnerReservation[]>;
+  teamReservations?(room: string): Promise<readonly OwnerMentionsTypes.OwnerReservation[]>;
   /** Records a reservation the chat started (fired), let go (skipped) or the user cancelled. */
   teamReservationClose?(room: string, id: string, status: "fired" | "skipped" | "cancelled"): Promise<void>;
   /** Records the owner numbers a conductor chat shows ("A01=<agent id>") in its owners' room. */
@@ -808,6 +814,11 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   }
 
   public async pendingDecision(agentId: string): Promise<{ readonly runId: string } | undefined> {
+    let conversationId: unknown;
+    try {
+      const sessionPath = await this.managedPath(agentId, "session.json");
+      conversationId = readRecord(JSON.parse((await readManagedBytes(sessionPath, 256 * 1024)).toString("utf8")), "decision session").conversationId;
+    } catch (error) { if (!isMissingFile(error)) throw error; }
     const path = await this.managedPath(agentId, "runs");
     let entries;
     try { entries = await this.managedDirectoryEntries(path); }
@@ -820,6 +831,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       try { state = await this.cachedRunState(statePath); }
       catch (error) { if (isMissingFile(error)) continue; throw error; }
       if (state?.agentId !== agentId || state.runId !== entry.name || typeof state.status !== "string") continue;
+      if (state.conversationId !== conversationId) continue;
       const key = typeof state.acceptedAt === "string" ? state.acceptedAt : entry.name;
       if (!latest || key > latest.key) latest = { key, runId: entry.name, status: state.status };
     }
@@ -854,7 +866,76 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return [...groups.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   }
 
-  public async history(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }): Promise<ConversationHistory> {
+  /**
+   * Fork an agent's conversation at one of its finished runs into a new Main agent (contract WC-cli-feature-parity F04).
+   * The plugin's fork.py copies the source settings and binds the fork point; the new agent's first run forks the
+   * provider session (Claude --fork-session, Codex thread/fork) or, without that, receives the earlier conversation.
+   */
+  public async rewindConversation(agentId: string, runId: string, editId: string): Promise<{ conversationId: string; startedAt: string; undoneRuns: readonly string[] }> {
+    if (![agentId, runId, editId].every(value => MANAGED_ID.test(value))) throw new Error("Invalid edit point");
+    const location = await this.location();
+    const output = await runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), "rewind.py"), "conversation",
+      "--project-root", this.projectRoot, "--runtime-home", location.home, "--project-id", location.projectId,
+      "--agent", agentId, "--to-run", runId, "--edit-id", editId, "--apply"], COMMAND_TIMEOUT_MS, MAX_PROCESS_OUTPUT_BYTES,
+      pluginRuntimeEnvironment(this.developmentRoot));
+    let record: Record<string, unknown> | undefined;
+    try { record = readRecordOrUndefined(JSON.parse(output.stdout)); } catch { record = undefined; }
+    if (output.exitCode !== 0 || record?.kind !== "rewind-conversation-result" || record.agentId !== agentId || record.runId !== runId
+      || record.applied !== true || typeof record.conversationId !== "string" || !MANAGED_ID.test(record.conversationId)
+      || typeof record.startedAt !== "string" || !Array.isArray(record.undoneRuns)
+      || !record.undoneRuns.every(value => typeof value === "string" && MANAGED_ID.test(value))) {
+      const error = readRecordOrUndefined(record?.error);
+      throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid conversation edit response");
+    }
+    this.invalidateCapabilities(agentId);
+    this.contextUsageSnapshots.clear(); this.eventSnapshots.clear(); this.eventPositions.clear(); this.childProjections.clear();
+    return { conversationId: record.conversationId, startedAt: record.startedAt, undoneRuns: record.undoneRuns as string[] };
+  }
+
+  public async forkConversation(sourceAgentId: string, runId: string): Promise<string> {
+    if (!MANAGED_ID.test(sourceAgentId) || !MANAGED_ID.test(runId)) throw new Error("Invalid fork point");
+    const location = await this.location();
+    // A live answer names only its run; in a chat with several sessions the run belongs to one of them.
+    for (const candidate of await this.chatSessionIds(sourceAgentId)) {
+      try {
+        await lstat(await this.managedPath(candidate, "runs", runId, "state.json"));
+        sourceAgentId = candidate;
+        break;
+      } catch (error) { if (!isMissingFile(error)) throw error; }
+    }
+    const agentId = `main-${randomUUID()}`;
+    const output = await runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), "fork.py"), "create",
+      "--project-root", this.projectRoot, "--runtime-home", location.home, "--project-id", location.projectId,
+      "--from-agent", sourceAgentId, "--from-run", runId, "--agent", agentId], COMMAND_TIMEOUT_MS, MAX_PROCESS_OUTPUT_BYTES,
+      pluginRuntimeEnvironment(this.developmentRoot));
+    let record: Record<string, unknown> | undefined;
+    try { record = readRecordOrUndefined(JSON.parse(output.stdout)); } catch { record = undefined; }
+    if (output.exitCode !== 0 || record?.kind !== "fork-result" || record.agentId !== agentId) {
+      const nested = readRecordOrUndefined(record?.error);
+      throw new Error(typeof nested?.message === "string" ? nested.message : output.stderr.trim() || "The conversation could not be forked");
+    }
+    return agentId;
+  }
+
+  /** The source conversation of a fork up to its fork run, each message naming the agent that holds it. */
+  private async forkedHistory(fork: Record<string, unknown>, depth: number): Promise<ConversationHistory["messages"]> {
+    const source = fork.agentId, runId = fork.runId;
+    if (typeof source !== "string" || !MANAGED_ID.test(source) || typeof runId !== "string" || !MANAGED_ID.test(runId) || depth > 4) return [];
+    try {
+      const state = readRecord(JSON.parse((await readManagedBytes(await this.managedPath(source, "runs", runId, "state.json"), 256 * 1024)).toString("utf8")), "fork run");
+      const runs = await this.managedDirectoryEntries(await this.managedPath(source, "runs"));
+      const before = runs.filter(entry => entry.isDirectory() && MANAGED_ID.test(entry.name) && entry.name > runId)
+        .map(entry => entry.name).sort()[0];
+      const conversationId = typeof state.conversationId === "string" ? state.conversationId : null;
+      const page = await this.history(source, { limit: 100, conversationId, ...(before ? { before } : {}) }, depth + 1);
+      return page.messages.map(message => ({ ...message, agentId: message.agentId ?? source }));
+    } catch (error) {
+      log.warn("history.fork-source-unavailable", { agentId: source, runId, error: describeError(error) });
+      return [];
+    }
+  }
+
+  public async history(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }, depth = 0): Promise<ConversationHistory> {
     if (options && (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100 ||
         (options.before !== undefined && !MANAGED_ID.test(options.before)))) throw new Error("Invalid history page");
     if (options?.conversationId != null && !MANAGED_ID.test(options.conversationId)) throw new Error("Invalid conversation ID");
@@ -927,6 +1008,9 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     if (((await readSession()).conversationId ?? undefined) !== currentConversationId) {
       throw new Error("The conversation changed while history was loading. Reopen the conversation.");
     }
+    // A forked conversation starts with its source conversation up to the fork point, once its own runs are all shown.
+    const fork = readRecordOrUndefined(session.forkFrom);
+    if (fork && !nextBefore && conversationId === currentConversationId) messages.unshift(...await this.forkedHistory(fork, depth));
     return { conversationId, messages, ...(nextBefore ? { nextBefore } : {}) };
   }
 
@@ -1528,7 +1612,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   private async readProjectTasks(): Promise<readonly ProjectTaskEntry[]> {
     const location = await this.location();
     const latest = new Map<string, ProjectTaskEntry>();
-    const origins = new Map<string, Promise<import("../../../protocol/messages").ProjectTaskRun["humanRequest"]>>();
+    const origins = new Map<string, Promise<MessagesTypes.ProjectTaskRun["humanRequest"]>>();
     const humanRequest = (run: Record<string, unknown>) => {
       const agentId = textOf(run.parentAgentId), runId = textOf(run.parentRunId);
       if (!agentId || !runId || !MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) return undefined;
@@ -1565,7 +1649,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         const entry = state && projectTaskEntry(state, agent.name, loop.name);
         if (entry) for (const task of entry.tasks) {
           const original = (readRecordOrUndefined(state?.workflow)?.tasks as Record<string, unknown>[]).find(value => value.id === task.id);
-          const runs: import("../../../protocol/messages").ProjectTaskRun[] = [];
+          const runs: MessagesTypes.ProjectTaskRun[] = [];
           const messageSources = new Map<string, Set<string>>();
           for (const value of [...(Array.isArray(state?.steering) ? state.steering : []), ...(Array.isArray(state?.userRevisions) ? state.userRevisions : [])]) {
             const change = readRecordOrUndefined(value);
@@ -1601,7 +1685,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
             const receipt = await this.cachedRunState(await this.managedPath(agentId, "runs", runId, "receipt.json"), Infinity).catch(error => { if (isMissingFile(error)) return undefined; throw error; });
             const projected = projectTaskRun(run, receipt, role === "verification" && typeof run.verifiedWorkRunId === "string" ? run.verifiedWorkRunId : undefined);
             // Use the existing managed result reader; a missing/error result is distinct from an empty result.
-            let result: import("../../../protocol/messages").ProjectTaskRun["result"];
+            let result: MessagesTypes.ProjectTaskRun["result"];
             if (typeof run.resultPath === "string") {
               try {
                 const text = await this.readManagedResult(run.resultPath, agentId, runId);
@@ -2018,7 +2102,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     });
   }
 
-  public async teamReservations(room: string): Promise<readonly import("../../../modules/chat/owner-mentions").OwnerReservation[]> {
+  public async teamReservations(room: string): Promise<readonly OwnerMentionsTypes.OwnerReservation[]> {
     const value = await this.pluginCommand("messages.py", ["reservations", "--room", room]);
     return (Array.isArray(value.reservations) ? value.reservations : []).flatMap(item => {
       const entry = readRecordOrUndefined(item);
@@ -2271,7 +2355,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       const referencesPath = hasReferences ? await this.managedPath(mainAgentId, "runs", runName, "children") : undefined;
       const publish = this.observedChildRuns.observe(runDirectory, runEntries,
         referencesPath ? [runDirectory, referencesPath] : [runDirectory]);
-      let references: import("node:fs").Dirent[] = [];
+      let references: NodeFsTypes.Dirent[] = [];
       try { if (referencesPath) references = await this.managedDirectoryEntries(referencesPath); }
       catch (error) { if (!isMissingFile(error)) throw error; }
       for (const entry of references) {
@@ -2513,7 +2597,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
 
   /** Read-only evidence. A missing/malformed document never prevents status display. */
   private async runCardEvidence(state: Record<string, unknown>, agentId: string, runId: string): Promise<ChildAgentSession["card"]> {
-    const card: { result?: import("../../../protocol/messages").ProjectTaskRun["result"]; receipt?: import("../../../protocol/messages").ProjectTaskRun["receipt"]; verification?: import("../../../protocol/messages").ProjectTaskRun["verification"]; error?: string } = {};
+    const card: { result?: MessagesTypes.ProjectTaskRun["result"]; receipt?: MessagesTypes.ProjectTaskRun["receipt"]; verification?: MessagesTypes.ProjectTaskRun["verification"]; error?: string } = {};
     // Do not attach a different run's receipt or result to this card.
     if (state.agentId !== agentId || state.runId !== runId) return undefined;
     try {

@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
 async function checkLocalFilePicker(page) {
   await page.locator('#prompt').fill('Preserve this draft');
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'host.initialize', role: 'main', conductorChat: true, runtimeAvailable: true, statusItems: ['agents'] } })));
+  await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'agents.list', agents: [] } })));
+  await page.locator('#status-bar [data-item-id=agents]').click();
   const chooserEvent = page.waitForEvent('filechooser');
   await page.locator('#attach-button').click();
   const chooser = await chooserEvent;

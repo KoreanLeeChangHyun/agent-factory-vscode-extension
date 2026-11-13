@@ -35,6 +35,8 @@ async function checkDecisionApproval(page) {
   await emit({ type: 'decision.pending', runId: 'question-run', canApprove: false });
   const question = page.locator('.message-assistant').last();
   assert.equal(await question.locator('.decision-target, .decision-actions, .decision-irreversible').count(), 0, 'Clarifications keep the direct-reply path only');
+  // A pending answer shows no "waiting for your response" progress line (Human 2026-11-13, "이런 상태는 없애자").
+  assert.equal(await page.locator('#agent-progress').isHidden(), true, 'No progress line while the user is asked');
   await emit({ type: 'decision.pending', runId: null });
 }
 

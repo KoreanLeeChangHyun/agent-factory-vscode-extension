@@ -133,3 +133,23 @@ test("the decision view offers exactly continue and stop and both sides add the 
     assert.match(localization, new RegExp(`"flow\\.decision\\.${key.replace(".", "\\.")}": \\{"en":"[^"]+", "ko":"[^"]+"\\}`), key);
   }
 });
+
+test("task-flow fence replacement preserves text and handles repeated unterminated openings", () => {
+  const context = {};
+  runInNewContext(between("  function replaceTaskFlowBlocks(", "  function liveTaskStatus("), context);
+  const original = /^```task-flow\s*\n([\s\S]*?)^```\s*$/gm;
+  let seed = 417;
+  const chunks = ["```task-flow\n", "```\n", "\n", " \t\r\n", "{\"id\":1}\n", "prose\n", "```task-flow\n\n", "```  \n\n", "```task-flow", "```", "\r\n"];
+  for (let index = 0; index < 2000; index++) {
+    let input = "";
+    for (let i = 0; i < 12; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      input += chunks[seed % chunks.length];
+    }
+    context.input = input;
+    assert.equal(runInNewContext('replaceTaskFlowBlocks(input, (block, json) => "<" + json + ">")', context),
+      input.replace(original, (block, json) => "<" + json + ">"));
+  }
+  context.input = "```task-flow\ninvalid\n".repeat(20000);
+  assert.equal(runInNewContext('replaceTaskFlowBlocks(input, () => "unexpected")', context, { timeout: 1000 }), context.input);
+});

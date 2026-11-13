@@ -745,6 +745,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     const frame = document.querySelector(".composer").getBoundingClientRect();
     const margin = 12, gap = 8;
     modelMenu.style.width = frame.width + "px";
+    modelMenu.style.maxWidth = frame.width + "px";
     modelMenu.style.left = frame.left + "px";
     modelMenu.style.bottom = (window.innerHeight - anchor.top + gap) + "px";
     modelMenu.style.maxHeight = Math.max(0, anchor.top - gap - margin) + "px";

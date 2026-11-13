@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, rm, writeFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile, readdir, truncate, stat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { importTypeScript } from "../support/import-typescript.mjs";
@@ -78,6 +78,23 @@ test("a minimum level filters the file and channel alike", async t => {
   const lines = (await readFile(log.currentFile(), "utf8")).trim().split("\n");
   assert.equal(lines.length, 1);
   assert.equal(JSON.parse(lines[0]).event, "kept");
+});
+
+test("daily logs continue persisting events beyond the former file-size cutoff", async t => {
+  const { createDiagnosticsLog } = await importTypeScript("src/infrastructure/filesystem/diagnostics-file.ts");
+  const directory = await mkdtemp(join(tmpdir(), "af-diagnostics-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const log = createDiagnosticsLog({ directory, now: () => new Date("2026-11-13T01:00:00Z") });
+  const path = log.currentFile(), offset = 32 * 1024 * 1024 + 1;
+  await writeFile(path, ""); await truncate(path, offset);
+  log.diagnostics.warn("ui.performance.slow", { detail: JSON.stringify({ screen: "chat", entries: [{ ms: 300 }] }) });
+  await log.flush();
+  assert.ok((await stat(path)).size > offset, "The slow frame must reach disk even on a busy day");
+  const file = await open(path, "r");
+  try {
+    const buffer = Buffer.alloc(1024), { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
+    assert.equal(JSON.parse(buffer.subarray(0, bytesRead).toString()).event, "ui.performance.slow");
+  } finally { await file.close(); }
 });
 
 test("the webview log message is validated, bounded and reaches the host diagnostics under the webview scope", async () => {

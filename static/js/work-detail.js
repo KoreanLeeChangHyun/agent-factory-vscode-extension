@@ -34,7 +34,7 @@ globalThis.AgentFactoryWorkDetail = function (host) {
   const foldOnly = item => item?.kind === "conductor" && !item.queueConductorId;
   container.addEventListener("work.list.rendered", event => {
     const item = event.detail?.items?.find(item => item.id === selectedId);
-    if (foldOnly(item)) { close(); return; }
+    if (foldOnly(item) && !selected) { close(); return; }
     if (item && !selected) select(item, false);
     else if (item && selected) { selected = item; title.textContent = item.title || item.identity || ""; relatedActions(); syncTabs(); }
     placeDetail();
@@ -240,7 +240,7 @@ globalThis.AgentFactoryWorkDetail = function (host) {
           const document = element.contentDocument;
           document.open(); document.write(html); document.close();
         }, { once: true });
-        documentUrl.pathname = documentUrl.pathname.replace(/[^/]+$/, "fake.html");
+        if (documentUrl.pathname && !documentUrl.pathname.endsWith("/")) documentUrl.pathname = documentUrl.pathname.slice(0, documentUrl.pathname.lastIndexOf("/") + 1) + "fake.html";
         element.src = documentUrl.href;
       } else element.srcdoc = html;
       frame = { element, writable: data.writable === true }; frames.set(data.chatId, frame); conversation.append(element);
@@ -264,7 +264,7 @@ globalThis.AgentFactoryWorkDetail = function (host) {
     model = next;
     if (justConfirmed && allConfirmed && !live && !document.querySelector(".work-reviewed input")?.checked) { close(); return; }
     const item = model.nodes.find(node => node.id === selectedId);
-    if (foldOnly(item)) { close(); return; }
+    if (foldOnly(item) && !selected) { close(); return; }
     if (!selected && item) select(item, false);
     else if (item) { const changed = selected.domainId !== item.domainId; selected = item; title.textContent = item.title || item.identity; relatedActions(); syncTabs(); if (changed) host.onSelection?.(item); }
     placeDetail();

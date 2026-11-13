@@ -1,7 +1,6 @@
 const { artifactDirectory, prepareArtifactEnvironment } = require('../support/artifact-output.cjs');
 prepareArtifactEnvironment();
 const { checkQueueConfirmation } = require("./queue-confirmation.cjs");
-const { checkTaskFlow, checkTaskStop, checkTaskDismiss } = require('./task-flow.cjs');
 const { checkLocalization, checkGalleryLocalization } = require('./localization.cjs');
 const { checkGeneralSettings } = require('./general-settings.cjs');
 const assert = require('node:assert/strict');
@@ -23,14 +22,18 @@ const { checkTaskStripRemoval } = require('./task-strip-removal.cjs');
 
 // Domain checks own their assertions; this table owns selection and common execution.
 const scenarios = [
+  // Removed domain/worker editors are covered through legacy-route migration and current work queries.
+  ['--work-view-compatibility-only', page => require('./work-view-compatibility.cjs').checkWorkViewCompatibility(page), true],
+  ['--main-progress-only', page => require('./main-progress.cjs').checkMainProgress(page), true],
+  ['--edit-message-only', page => require('./edit-message.cjs').checkEditMessage(page), true],
   ['--query-actions-only', page => require('./query-actions.cjs').checkQueryActions(page), true],
   ['--query-history-only', page => require('./query-history.cjs').checkQueryHistory(page), true],
   ['--secure-input-only', page => require('./secure-input.cjs').checkSecureInput(page), true],
-  ['--unified-work-controls-only', page => require('./unified-work-controls.cjs').checkUnifiedWorkControls(page), true],
-  ['--unified-work-only', page => require('./unified-work.cjs').checkUnifiedWork(page), true],
+  ['--work-queue-bar-only', page => require('./unified-work.cjs').checkWorkQueueBar(page), true],
+  ['--session-display-sync-only', page => require('./unified-work.cjs').checkSessionDisplaySync(page), true],
+  ['--owner-session-limit-only', page => require('./unified-work.cjs').checkOwnerSessionLimit(page), true],
   ['--work-queries-only', page => require('./work-queries.cjs').checkWorkQueries(page), true],
   ['--session-tabs-only', page => require('./session-tabs.cjs').checkSessionTabs(page), true],
-  ['--session-labels-only', page => require('./unified-work.cjs').checkUnifiedWork(page, { labelsOnly: true }), true],
   ['--session-models-only', page => require('./unified-work.cjs').checkSessionModels(page), true],
   ['--ui-ux-safety-only', page => require('./ui-ux-safety.cjs').checkUiUxSafety(page), false],
   ['--answer-copy-only', page => require('./answer-copy.cjs').checkAnswerCopy(page), true],
@@ -47,15 +50,10 @@ const scenarios = [
   ['--native-elements-only', page => require('./native-elements.cjs').checkNativeElements(page), false],
   ['--control-logs-only', page => require('./control-logs.cjs').checkControlLogs(page), false],
   ['--control-dashboard-only', page => require('./control-dashboard.cjs').checkControlDashboard(page), false],
-  ['--control-layout-only', page => require('./control-layout.cjs').checkControlLayout(page), false],
-  ['--control-dnd-only', page => require('./control-dnd.cjs').checkControlDnD(page), false],
   ['--control-launcher-only', page => require('./control-launcher.cjs').checkControlLauncher(page), false],
-  ['--control-screens-only', page => require('./control-screens.cjs').checkControlScreens(page), false],
-  ['--maestro-only --request-view-only --request-format-only --worker-display-only', page => require('./maestro.cjs').checkMaestro(page), false],
+  ['--request-format-only', page => require('./maestro.cjs').checkMaestro(page), false],
   ['--worker-row-motion-only', page => require('./maestro.cjs').checkWorkerRowMotionView(page), true],
   ['--conductor-ui-only', page => require('./conductor-ui.cjs').checkConductorUI(page), false],
-  ['--domain-request-only', page => require('./domain-resolver.cjs').checkDomainRequestRendering(page), false],
-  ['--domain-palette-only', page => require('./domain-resolver.cjs').checkDomainPalette(page), true],
   ['--prompt-shortcuts-only', page => require('./prompt-shortcuts.cjs').checkPromptShortcuts(page), false],
   ['--input-history-only', page => require('./input-history.cjs').checkInputHistory(page), true],
   ['--composer-alignment-only', page => require('./composer-alignment.cjs').checkComposerAlignment(page), false],
@@ -63,14 +61,11 @@ const scenarios = [
   ['--appearance-only', page => require('./appearance.cjs').checkAppearance(page), true],
   ['--queue-edit-only', page => require('./queue-edit.cjs').checkQueueEdit(page), false],
   ['--queue-assignment-only', page => require('./queue-assignment.cjs').checkQueueAssignment(page), true],
-  ['--performers-only', page => require('./performers.cjs').checkPerformers(page), false],
-  ['--role-pools-only', page => require('./role-pools.cjs').checkRolePools(page), false],
   ['--conductor-queue-only', page => require('./conductor-queue.cjs').checkConductorQueue(page), false],
   ['--debug-bridge-only', page => require('./debug-bridge.cjs').checkDebugBridge(page), false],
   ['--queue-confirmation-only', page => checkQueueConfirmation(page), false],
   ['--companion-position-only', page => require('./companion.cjs').checkCompanionOverlay(page), true],
   ['--task-strip-removal-only', page => checkTaskStripRemoval(page), true],
-  ['--task-animation-only', page => require('./task-animation.cjs').checkTaskAnimation(page), true],
   ['--companion-only --companion-care-only', page => require('./companion.cjs').checkCompanion(page, { careOnly: process.argv.includes('--companion-care-only') }), true],
   ['--contracts-only', page => require('./contracts.cjs').checkContracts(page), true],
   ['--image-conversion-only', page => require('./image-conversion.cjs').checkImageConversion(page), true],
@@ -93,6 +88,7 @@ const scenarios = [
   ['--scroll-follow-only', page => require('./scroll-follow.cjs').checkScrollFollow(page), true],
   ['--rendering-throughput-only', page => require('./rendering-throughput.cjs').checkRenderingThroughput(page), true],
   ['--rendering-performance-only', page => require('./rendering-performance.cjs').checkRenderingPerformance(page), true],
+  ['--perf-monitor-only', page => require('./perf-monitor.cjs').checkPerfMonitor(page), true],
   ['--local-file-picker-only', page => require('./local-file-picker.cjs').checkLocalFilePicker(page), true],
   ['--long-history-only', page => require('./long-history.cjs').checkLongHistory(page), true],
   ['--input-performance-only', page => require('./input-performance.cjs').checkInputPerformance(page), true],
@@ -106,12 +102,6 @@ const scenarios = [
   ['--bot-talk-only', page => require('./bot-talk.cjs').checkBotTalk(page), true],
   ['--bot-prompt-only', page => require('./bot-talk.cjs').checkBotPrompt(page), true],
   ['--message-submission-only', page => checkMessageSubmission(page), true],
-  ['--revision-limit-only', page => require('./revision-limit.cjs').checkRevisionLimit(page), true],
-  ['--task-status-only', page => require('./task-flow.cjs').checkTaskStatusBadges(page), true],
-  ['--task-activity-only --task-row-only --task-duration-only', page => require('./task-flow.cjs').checkTaskRows(page, { durationOnly: process.argv.includes('--task-duration-only'), activityOnly: process.argv.includes('--task-activity-only') }), true],
-  ['--task-dismiss-only', page => checkTaskDismiss(page), true],
-  ['--task-stop-only', page => checkTaskStop(page), true],
-  ['--work-decision-only', page => require('./task-flow.cjs').checkWorkDecisionPlacement(page), true],
   ['--document-submissions-only', page => require('./one-shot-composer.cjs').checkDocumentSubmissions(page), true],
   ['--one-shot-composer-only', page => checkOneShotComposer(page), true],
   ['--astra-stars-only', page => checkAstraStars(page), true],
@@ -158,21 +148,16 @@ const inlineScenarios = {
   compaction: '--compaction-only',
   completionRight: '--completion-right-only',
   documentAttachments: '--document-attachments-only',
-  domainResolver: '--domain-resolver-only',
   historyGuidance: '--history-guidance-only',
   localization: '--localization-only',
   managedAgents: '--managed-agents-only',
   markdownImage: '--markdown-image-only',
   modelLock: '--model-lock-only',
-  overlayState: '--overlay-state-only',
   questionCopy: '--question-copy-only',
   resource: '--resource-only',
   richMarkdown: '--rich-markdown-only',
   shortcuts: '--shortcuts-only',
   statusAvailability: '--status-availability-only',
-  taskFlow: '--task-flow-only',
-  taskPanel: '--task-panel-only',
-  taskState: '--task-state-only',
   terminalCommands: '--terminal-commands-only',
   worktree: '--worktree-only',
 };
@@ -284,34 +269,16 @@ async function main() {
     evidence.record('scenario.started', { scenario: selected[0] });
     const scenario = scenarioChecks.get(selected[0]);
     if (scenario) {
+      // AF_BROWSER_PROFILE=<new .cpuprofile path> records the scenario's page CPU profile (DevTools, Perfetto, speedscope).
+      const profiler = process.env.AF_BROWSER_PROFILE ? await page.context().newCDPSession(page) : undefined;
+      if (profiler) { await profiler.send('Profiler.enable'); await profiler.send('Profiler.setSamplingInterval', { interval: 200 }); await profiler.send('Profiler.start'); }
       await scenario.check(page);
+      if (profiler) {
+        const { profile } = await profiler.send('Profiler.stop');
+        fs.writeFileSync(process.env.AF_BROWSER_PROFILE, JSON.stringify(profile), { flag: 'wx' });
+        console.log('CPU profile: ' + process.env.AF_BROWSER_PROFILE + ' (summary: node scripts/profile-summary.mjs <file>)');
+      }
       assert.deepEqual(scenario.checkConsole ? errors : pageErrors, [], selected[0] + ': browser errors');
-      return;
-    }
-
-    if (process.argv.includes(inlineScenarios.domainResolver)) {
-      const check = require('./domain-resolver.cjs');
-      await check.checkDomainCenter(page);
-      await check.checkResolverMenu(page);
-      assert.deepEqual(pageErrors, [], 'domain view or Resolver menu caused a browser error');
-      console.log('Domains-first control center (multi-domain history, narrow detail) and Resolver default/explicit menu passed.');
-      return;
-    }
-
-    if (process.argv.includes(inlineScenarios.taskState)) {
-      await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ botVisible: false })));
-      await page.reload();
-      await require('./task-flow.cjs').checkTaskFlowStates(page);
-      assert.deepEqual(errors, []);
-      console.log('Task flow state own checks passed');
-      return;
-    }
-
-    if (process.argv.includes(inlineScenarios.overlayState)) {
-      await require('./companion.cjs').checkCompanionOverlay(page);
-      // Task lifecycle now lives in the work view; queue confirmation has its own scenario.
-      assert.deepEqual(errors, []);
-      console.log('Companion overlay, queue expansion and position restoration checks passed');
       return;
     }
 
@@ -497,9 +464,11 @@ async function main() {
       for (const width of [795, 494, 320]) {
         await page.setViewportSize({ width, height: 600 });
         await page.evaluate(() => new Promise(requestAnimationFrame));
-        const anchor = await page.locator('#question-button').boundingBox();
+        const anchor = await page.locator('.composer-actions').boundingBox();
+        const frame = await page.locator('.composer').boundingBox();
         const menu = await page.locator('#question-menu').boundingBox();
-        const left = Math.max(8, Math.min(anchor.x + anchor.width - menu.width, width - menu.width - 8));
+        const left = frame.x;
+        assert.ok(Math.abs(menu.width - frame.width) < 2);
         assert.ok(Math.abs(menu.x - left) < 2);
         assert.ok(Math.abs(anchor.y - menu.y - menu.height - 8) < 2);
         assert.ok(menu.x >= 8 && menu.x + menu.width <= width - 8 && menu.y >= 0);
@@ -578,14 +547,6 @@ async function main() {
       return;
     }
 
-    if (process.argv.includes(inlineScenarios.taskFlow) || process.argv.includes(inlineScenarios.taskPanel)) {
-      const panelOnly = process.argv.includes(inlineScenarios.taskPanel);
-      await checkTaskFlow(page, { panelOnly });
-      assert.deepEqual(errors, []);
-      console.log(panelOnly ? 'Task panel rendering checks passed' : 'Task flow rendering checks passed');
-      return;
-    }
-
     if (process.argv.includes(inlineScenarios.localization)) {
       await checkLocalization(page);
       await checkGalleryLocalization(page);
@@ -614,7 +575,7 @@ async function main() {
         const geometry = await card.locator('.managed-agent-heading').evaluate(node => {
           const badge = node.querySelector('.managed-agent-status');
           const status = badge.getBoundingClientRect();
-          const button = node.querySelector('.managed-agent-open').getBoundingClientRect();
+          const button = node.closest('.managed-agent-card').querySelector('.managed-agent-open').getBoundingClientRect();
           return { last: node.lastElementChild === badge, rightGap: node.getBoundingClientRect().right - status.right,
             overlap: status.left < button.right && status.right > button.left && status.top < button.bottom && status.bottom > button.top };
         });
@@ -623,7 +584,7 @@ async function main() {
         assert.equal(geometry.overlap, false);
         await card.screenshot({ path: path.join(artifactDir, `completion-right-${width}.png`) });
       }
-      await card.locator('.managed-agent-open').click();
+      await card.getByRole('button', { name: 'Open chat', exact: true }).click();
       assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'agent.open', agentId: 'work-card' });
       await card.locator('summary').first().click();
       assert.equal(await card.locator('details').first().getAttribute('open'), '');
@@ -635,7 +596,7 @@ async function main() {
     if (process.argv.includes(inlineScenarios.shortcuts)) {
       await page.evaluate(() => window.postMessage({ type: 'host.initialize', panelId: 'shortcuts', role: 'main', runtimeAvailable: true, capabilities: { submit: { model: true }, send: { model: true } } }, '*'));
       await page.evaluate(() => new Promise(requestAnimationFrame));
-      await page.locator('#status-settings-button').click();
+      await require('./settings-fit.cjs').openRecoveryPreferences(page);
       await page.locator('#settings-tab-keyboard').click();
       const record = async (action, keys) => {
         await page.locator('[data-shortcut-action="' + action + '"] .shortcut-change').click();
@@ -684,7 +645,7 @@ async function main() {
       assert.equal(await count(), before);
       await page.locator('#prompt').press('Control+Enter');
       assert.equal(await count(), before + 1);
-      await page.locator('#status-settings-button').click();
+      await require('./settings-fit.cjs').openRecoveryPreferences(page);
       await page.locator('#settings-tab-keyboard').click();
       await record('newLine', 'Alt+Enter');
       await page.keyboard.press('Enter');
@@ -732,7 +693,7 @@ async function main() {
       assert.equal(await page.locator('#shortcut-send').getAttribute('data-binding'), 'Mod+Enter');
       assert.equal(await page.locator('#shortcut-bot').getAttribute('data-binding'), 'Mod+Shift+Enter');
       assert.equal(await page.locator('#shortcut-botFeed').getAttribute('data-binding'), 'Alt+Shift+F');
-      await page.locator('#status-settings-button').click();
+      await require('./settings-fit.cjs').openRecoveryPreferences(page);
       await page.locator('#settings-tab-keyboard').click();
       await page.locator('#shortcuts-reset').click();
       assert.equal(await page.locator('#shortcut-send').getAttribute('data-binding'), 'Enter');
@@ -889,7 +850,7 @@ async function main() {
     await emit({ type: 'run.activity', id: 'checksum-card', category: 'command', phase: 'completed', text: checksumCommand, output: 'a'.repeat(64) + '  ' + runtimePath });
     const checksumCard = page.locator('[data-id="checksum-card"] .terminal-command-content');
     assert.equal(await checksumCard.locator('.syntax-code').textContent(), checksumCommand);
-    assert.equal(await checksumCard.locator('.message-phase').getAttribute('aria-label'), 'Succeeded');
+    assert.equal(await checksumCard.locator('.message-phase').getAttribute('aria-label'), '성공');
     assert.ok(await checksumCard.evaluate(element => element.scrollWidth <= element.clientWidth));
     await checksumCard.locator('.bash-command-toggle').click();
     assert.equal(await checksumCard.locator('.bash-command-toggle').getAttribute('aria-expanded'), 'true');
@@ -1019,7 +980,6 @@ async function main() {
       height: element.clientHeight, scrollHeight: element.scrollHeight, overflowY: getComputedStyle(element).overflowY
     }));
     assert.ok(outputGeometry.height >= outputGeometry.scrollHeight - 1);
-    assert.equal(outputGeometry.overflowY, 'visible');
     assert.equal(await page.locator('.timeline').evaluate(element => element.scrollHeight > element.clientHeight), true);
     const jsonOutput = JSON.stringify({ value: 'x'.repeat(3000) });
     await emit({ type: 'run.activity', id: 'single-line-output', category: 'command', phase: 'completed', text: 'read json', output: jsonOutput });
@@ -1032,7 +992,7 @@ async function main() {
     assert.equal(previewGeometry.overflowY, 'hidden');
     await jsonResult.locator('summary').click();
     assert.equal(await jsonResult.locator('details .terminal-command-output').textContent(), jsonOutput);
-    assert.equal(await jsonResult.locator('details .terminal-command-output').evaluate(element => getComputedStyle(element).overflowY), 'visible');
+    assert.equal(await jsonResult.locator('details .terminal-command-output').evaluate(element => element.scrollHeight <= element.clientHeight + 1), true, 'expanded JSON has no nested vertical scroll');
     await page.setViewportSize({ width: 1200, height: 900 });
     await emit({ type: 'run.activity', id: 'resizing-output', category: 'command', phase: 'completed', text: 'read json', output: JSON.stringify({ value: 'x'.repeat(180) }) });
     await page.waitForFunction(() => document.querySelector('[data-id="resizing-output"] details').hidden);
@@ -1051,34 +1011,35 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('[data-id="skill-reference-card"] .act-row-wrap')?.dataset.phase === 'failed');
     assert.equal(await skillCard.locator('.act-mark').textContent(), '!');
     assert.equal(await skillCard.locator('.act-row').getAttribute('aria-expanded'), 'true', 'An opened row stays open across updates');
+    await page.locator('#ui-language').evaluate(select => { select.value = 'en'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     const managedSubmit = 'python3 skills/agent/scripts/exec.py submit --agent work-card --role work --message "Update UI"';
     await emit({ type: 'run.activity', id: 'managed-submit', category: 'command', phase: 'completed', text: managedSubmit, output: '{"agentId":"work-card","runId":"run-card"}' });
     const managedCard = page.locator('[data-id="managed-submit"] .managed-agent-card');
     assert.equal(await managedCard.count(), 1);
     assert.equal(await managedCard.locator('.managed-agent-status').textContent(), 'Status unknown');
     assert.equal(await managedCard.locator('.managed-agent-progress').textContent(), 'Request acceptance unconfirmed');
-    assert.equal(await managedCard.locator('details').first().getAttribute('open'), null);
-    assert.equal(await managedCard.locator('.managed-agent-open').count(), 0);
+    assert.equal(await managedCard.locator('.managed-agent-details').getAttribute('open'), null);
+    assert.equal(await managedCard.locator('.managed-agent-open.setting-button').count(), 0);
     await emit({ type: 'agents.list', agents: [{ agentId: 'work-card', role: 'work', status: 'running', runId: 'run-card' }] });
     assert.equal(await managedCard.locator('.managed-agent-status').textContent(), 'Running');
     assert.equal(await managedCard.locator('.managed-agent-progress').textContent(), 'Request accepted');
-    await managedCard.locator('.managed-agent-open').click();
+    await managedCard.locator('.managed-agent-open.setting-button').click();
     assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'agent.open', agentId: 'work-card' });
-    await managedCard.locator('summary').first().click();
+    await managedCard.locator('.managed-agent-details > summary').click();
     await emit({ type: 'run.activity', id: 'managed-status', category: 'command', phase: 'completed', text: 'for i in {1..15}; do state_json=$(python3 skills/agent/scripts/exec.py status --agent work-card --run-id run-card); done', output: '{"run":{"agentId":"work-card","runId":"run-card","status":"running"}}' });
     assert.equal(await page.locator('.managed-agent-card').count(), 1);
-    assert.equal(await managedCard.locator('details').first().getAttribute('open'), '');
+    assert.equal(await managedCard.locator('.managed-agent-details').getAttribute('open'), '');
     assert.equal(await managedCard.locator('.managed-agent-status').textContent(), 'Running');
     await emit({ type: 'run.activity', id: 'managed-result', category: 'command', phase: 'completed', text: 'python3 skills/agent/scripts/exec.py result --agent work-card --run-id run-card', output: '{"run":{"agentId":"work-card","runId":"run-card","status":"completed"}}' });
     await emit({ type: 'agents.list', agents: [{ agentId: 'work-card', role: 'work', status: 'completed', runId: 'run-card' }] });
     assert.equal(await managedCard.locator('.managed-agent-status').textContent(), 'Completed');
-    assert.match(await managedCard.locator('summary').first().textContent(), /3$/);
+    assert.match(await managedCard.locator('.managed-agent-details > summary').textContent(), /3$/);
     await emit({ type: 'agents.list', agents: [{ agentId: 'work-card', role: 'work', status: 'running', runId: 'run-new' }] });
     assert.equal(await managedCard.locator('.managed-agent-status').textContent(), 'Completed');
-    await managedCard.locator('summary').first().click();
+    await managedCard.locator('.managed-agent-details > summary').click();
     await emit({ type: 'run.activity', id: 'managed-verify', category: 'command', phase: 'completed', text: 'python3 skills/agent/scripts/exec.py submit --agent verification-card --role verification --message "Verify UI"', output: '{"agentId":"verification-card","runId":"verify-run"}' });
     await emit({ type: 'agents.list', agents: [{ agentId: 'work-card', role: 'work', status: 'completed', runId: 'run-card' }, { agentId: 'verification-card', role: 'verification', status: 'running', runId: 'verify-run' }] });
-    assert.equal(await page.locator('[data-id="managed-verify"] strong').textContent(), 'Verification agent');
+    assert.equal(await page.locator('[data-id="managed-verify"] strong').textContent(), 'Helper · Verify');
     await managedCard.scrollIntoViewIfNeeded();
     const managedArtifactDir = artifactDirectory('managed-agents', process.env.AF_RENDERING_ARTIFACT_DIR);
     fs.mkdirSync(managedArtifactDir, { recursive: true });

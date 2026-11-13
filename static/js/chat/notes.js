@@ -240,7 +240,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     else if (action === "preview") vscode.postMessage({ ...reference, type: "notes.attachment.preview", attachmentId: attachment.id });
     else if (action === "open") vscode.postMessage({ ...reference, type: "notes.attachment.open", attachmentId: attachment.id });
     else if (action === "download") vscode.postMessage({ ...reference, type: "notes.attachment.download", attachmentId: attachment.id });
-    refreshNoteControls(false);
+    refreshNoteControls();
   }
   attachButton.addEventListener("click", () => requestAttachment("add"));
 
@@ -631,7 +631,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     folderOperation = { kind: "create", requestId: crypto.randomUUID(), scope: selectedNotesScope };
     notesSearch.value = "";
     renderNoteFolders();
-    refreshNoteControls(false);
+    refreshNoteControls();
     notesStatus.textContent = "";
     vscode.postMessage({ type: "notes.folder.create", requestId: folderOperation.requestId, scope: selectedNotesScope, parent: selectedNoteFolder, name: t("notes.folder.default") });
   });
@@ -646,7 +646,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     if (!folderEdit || folderOperation) return;
     const folder = folderEdit.folder;
     folderEdit = null;
-    renderNoteFolders(); refreshNoteControls(false);
+    renderNoteFolders(); refreshNoteControls();
     notesStatus.textContent = "";
     focusFolder(folder);
   }
@@ -661,7 +661,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     }
     if (name === folderEdit.folder.split("/").at(-1)) { cancelFolderEdit(); return; }
     folderOperation = { kind: "rename", requestId: crypto.randomUUID(), scope: selectedNotesScope, folder: folderEdit.folder };
-    refreshNoteControls(false);
+    refreshNoteControls();
     notesStatus.textContent = "";
     vscode.postMessage({ type: "notes.folder.rename", requestId: folderOperation.requestId, scope: selectedNotesScope, folder: folderEdit.folder, name });
   }
@@ -669,7 +669,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     const note = noteRecords.find(n => n.id === id);
     if (!note || noteMoving || noteDirty || noteSending || attachmentBusy() || folderOperation || folderEdit || (note.folder || "") === folder) return;
     noteMoving = {id, scope: selectedNotesScope};
-    refreshNoteControls(false);
+    refreshNoteControls();
     notesStatus.textContent = "";
     vscode.postMessage({type: "notes.save", scope: selectedNotesScope, note: {...note, folder}});
   }
@@ -723,7 +723,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
   }
   function moveFolder(folder, parent) {
     folderOperation = { kind: "move", requestId: crypto.randomUUID(), scope: selectedNotesScope, folder };
-    refreshNoteControls(false);
+    refreshNoteControls();
     notesStatus.textContent = "";
     vscode.postMessage({ type: "notes.folder.move", scope: selectedNotesScope, requestId: folderOperation.requestId, folder, parent });
   }
@@ -910,7 +910,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
         return;
       }
       if (noteDraft?.id !== message.id || noteDraft?.scope !== message.scope) {
-        if (request.action === "add") refreshNoteControls(false);
+        if (request.action === "add") refreshNoteControls();
         return;
       }
       if (request.action === "preview") {
@@ -926,7 +926,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
         }
         return;
       }
-      refreshNoteControls(!message.error);
+      refreshNoteControls();
       if (message.error) {
         if (request.element instanceof HTMLElement && request.element.isConnected) request.element.textContent = message.error;
         notesStatus.textContent = t("notes.failed", message.error);
@@ -966,7 +966,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
           // The replaced editor's blur during this re-render must not resubmit the rejected name.
           renderingFailedFolder = true;
           try { renderNoteFolders(); } finally { renderingFailedFolder = false; }
-          refreshNoteControls(false);
+          refreshNoteControls();
           notesStatus.textContent = t("notes.failed", message.error || "Folder update did not return a folder");
           focusFolderEditor();
           return;
@@ -986,7 +986,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
         for (let i = 1; i < parts.length; i++) expandedNoteFolders[message.scope].add(parts.slice(0, i).join("/"));
         selectedNoteFolder = message.folder;
         folderEdit = operation.kind === "create" ? { folder: message.folder, name: parts.at(-1) } : null;
-        renderNoteFolders(false); refreshNoteControls(false); notesStatus.textContent = "";
+        renderNoteFolders(false); refreshNoteControls(); notesStatus.textContent = "";
         if (folderEdit) focusFolderEditor(true); else focusFolder(message.folder);
         return;
       }
@@ -998,7 +998,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
       notesStatus.textContent = message.error ? t("notes.failed", message.error) : "";
       // A failed reload keeps the rows already shown usable; a failed first load leaves only the error.
       if (message.error) {
-        if (kept) { notesLoaded = true; refreshNoteControls(false); } else list.replaceChildren();
+        if (kept) { notesLoaded = true; refreshNoteControls(); } else list.replaceChildren();
         return;
       }
       noteRecords = message.notes; noteFolders = message.folders || [];
@@ -1006,7 +1006,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
       // renderNoteFolders replaces the rows itself, keeping folder expansion and the list scroll.
       renderNoteFolders();
       list.dataset.scope = message.scope;
-      refreshNoteControls(false);
+      refreshNoteControls();
       if (pendingStoredNote) openStoredNote(pendingStoredNote.scope, pendingStoredNote.id);
       return;
     }
@@ -1015,7 +1015,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
       noteMoving = null;
       if (!message.error) noteRecords = noteRecords.map(note => note.id === message.id ? message.note : note);
       if (!message.error && noteDraft?.id === message.id) noteDraft = { ...message.note, scope: message.scope };
-      renderNoteFolders(); refreshNoteControls(false);
+      renderNoteFolders(); refreshNoteControls();
       notesStatus.textContent = message.error ? t("notes.failed", message.error) : "";
       return;
     }

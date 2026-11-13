@@ -58,6 +58,14 @@ async function checkAnswerCopy(page) {
     assert.ok(geometry.hostWidth > 0);
     await firstButton.click();
     assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: first });
+    // A finished answer can continue in a new chat; its fork action sits just left of copy and names the run (F04).
+    const forkButton = page.locator('[data-run-id="copy-first"] .answer-fork');
+    const forkBox = await forkButton.boundingBox(), copyBox = await firstButton.boundingBox();
+    assert.ok(forkBox && copyBox && forkBox.x + forkBox.width <= copyBox.x + 1 && Math.abs(forkBox.y - copyBox.y) <= 1,
+      `Fork sits on the copy row, left of it: ${JSON.stringify({ forkBox, copyBox })}`);
+    if (width === 795) await page.locator('[data-run-id="copy-first"]').screenshot({ path: path.join(directory, 'answer-fork-action.png') });
+    await forkButton.click();
+    assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'chat.fork', runId: 'copy-first' });
     const secondGeometry = await measure(secondButton);
     assert.ok(secondGeometry.buttonTop < secondGeometry.answerTop + secondGeometry.lineHeight, 'Each answer has its own first-line action');
     // A table keeps its full width: its button stays on a row above it.
@@ -76,6 +84,7 @@ async function checkAnswerCopy(page) {
   await emit({ type: 'chat.delta', runId: 'copy-stream', stream: 'final', id: 'copy-stream', text: '\n\n마지막으로 추가된 문장입니다.' });
   await page.waitForFunction(() => [...document.querySelectorAll('.message-assistant')].some(element => element.textContent.includes('마지막으로 추가된 문장입니다.')));
   assert.equal(await streamed.locator('.answer-copy').count(), 1);
+  assert.equal(await streamed.locator('.answer-fork').count(), 0, 'A streaming answer cannot be forked yet');
   await page.locator('.message-assistant').filter({ hasText: 'STREAM-COPY:' }).scrollIntoViewIfNeeded();
   await streamed.locator('.answer-copy').click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: partial + '\n\n마지막으로 추가된 문장입니다.' });

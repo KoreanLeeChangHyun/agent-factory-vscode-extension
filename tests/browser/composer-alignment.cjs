@@ -79,7 +79,7 @@ async function checkComposerAlignment(page) {
     assert.ok(Math.abs(m.send.cy - lastRow) <= tol, width + 'px: send centre ' + m.send.cy + ' vs last toolbar row ' + lastRow);
     // Shared left edge: prompt text and model label text start on one line. With a message queued, the status dot
     // starts on the composer's outer border instead (the queue header spans the border).
-    assert.ok(Math.abs(m.statusDot.left - m.composer.left) <= tol + 1, width + 'px: status dot ' + m.statusDot.left + ' vs composer border ' + m.composer.left);
+    assert.equal(m.statusDot, null, 'The retired run-status strip does not take composer space');
     assert.ok(Math.abs(m.modelText.left - m.promptTextLeft) <= tol + 0.5, width + 'px: model text ' + m.modelText.left + ' vs prompt ' + m.promptTextLeft);
     // Visible gaps: between neighbouring chips on one row, and inside each chip between its parts.
     const chips = m.ink.filter(Boolean);
@@ -98,9 +98,7 @@ async function checkComposerAlignment(page) {
     const bottomInset = m.composer.bottom - m.send.bottom;
     // Eight pixels of bottom padding plus the border, independent of the horizontal text inset.
     assert.ok(Math.abs(bottomInset - 9) <= 1, width + 'px: bottom inset ' + bottomInset + ' vs compact inset 9');
-    // Right edge: the queue chevron's ink ends on the composer's outer border.
-    const queueInk = m.queue.right - (parseFloat(m.queuePadEnd) || 0) - 14 * 3.25 / 16;
-    assert.ok(Math.abs(m.composer.right - queueInk) <= 1.5, width + 'px: queue chevron ' + queueInk + ' vs composer border ' + m.composer.right);
+    assert.equal(m.queue, null, 'The retired queue header does not occupy a composer row');
     assert.ok(m.overflow <= 0, width + 'px: composer overflows by ' + m.overflow);
   }
   await checkComposerTheme(page, artifact);

@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 // Task panel: the revision-limit decision view and the dispatch order of brief cards.
 async function checkRevisionLimit(page) {
   const language = async value => {
-    if (!await page.locator('#status-settings').isVisible()) await page.locator('#status-settings-button').click();
+    if (!await page.locator('#status-settings').isVisible()) await require('./settings-fit.cjs').openRecoveryPreferences(page);
     await page.locator('#settings-tab-general').click();
     await page.locator('#ui-language').selectOption(value);
-    await page.locator('#status-settings-button').click();
+    await require('./settings-fit.cjs').openRecoveryPreferences(page);
   };
   const post = (agents, workflows) => page.evaluate(({ agents, workflows }) => window.postMessage({ type: 'agents.list', agents, workflows }, '*'), { agents, workflows });
   const last = () => page.evaluate(() => window.sentMessages.at(-1));

@@ -8,8 +8,8 @@ exports.checkManagedState = async function (page) {
     window.postMessage(message, '*');
   }), message);
   const card = id => page.locator(`[data-id="${id}"] .managed-agent-card`);
-  // A helper the owner started with loop.py is one folded line, like the reasoning line (Human 2026-11-10, proposal
-  // "보조자 호출 표시"); exec.py runs keep their cards.
+  // A helper the owner started with loop.py is one open box with its report (Human 2026-11-12, proposal "작업 탭은 현재
+  // 수·상태, 결과는 채팅 박스"; it replaced the folded line of 2026-11-10); exec.py runs keep their cards.
   const helper = id => page.locator(`[data-id="${id}"] .helper-row`);
   const loop = (id, status = 'active') => ({ loopId: 'loop-' + id, workAgentId: 'worker-' + id, taskMode: 'work', status, parentAgentId: 'main-test',
     dispatchedAt: '2026-11-10T10:0' + id + ':00Z', workflow: { id: 'flow-' + id, title: '작업 ' + id + ' 상태 수정', index: 0, tasks: [
@@ -24,30 +24,33 @@ exports.checkManagedState = async function (page) {
       output: JSON.stringify(loop(id)) });
     assert.equal(await helper('loop-card-' + id).locator('.act-target-tail').textContent(), loop(id).workflow.title);
     assert.equal(await helper('loop-card-' + id).getAttribute('data-status'), 'active', 'A completed performer does not complete its workflow');
-    assert.equal(await page.locator(`[data-id="loop-card-${id}"] .managed-agent-card`).count(), 0, 'A helper is a line, not a card');
+    assert.equal(await page.locator(`[data-id="loop-card-${id}"] .managed-agent-card`).count(), 0, 'A helper is its own box, not the managed card');
+    assert.equal(await helper('loop-card-' + id).evaluate(row => row.classList.contains('helper-box')), true);
   }
   const first = helper('loop-card-1');
   // The host numbers each owner's helpers; without a session number the line says 보조자 1.
   const workflows = [loop(1, 'completed'), loop(2, 'failed'), loop(3, 'needs-human-decision')];
   workflows[1].terminalReason = { message: '검사 실패로 중단되었습니다.' };
   workflows[2].pendingDecision = { question: '어느 파일을 고칠까요?' };
-  await first.locator(':scope > .act-row').click();
   await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true, helperNumbers: { 'main-test': { 'worker-1': 1, 'worker-2': 2, 'worker-3': 3 } } });
   for (const [id, status] of [[1, 'completed'], [2, 'failed'], [3, 'needs-human-decision']]) {
     assert.equal(await helper('loop-card-' + id).getAttribute('data-status'), status);
   }
   assert.equal(await first.locator('.act-verb').textContent(), 'Helper 1 · Fix');
   assert.equal(await helper('loop-card-2').locator('.act-verb').textContent(), 'Helper 2 · Explore');
-  assert.equal(await first.locator(':scope > .act-row').getAttribute('aria-expanded'), 'true', 'Refresh keeps an opened helper line open');
+  assert.equal(await first.locator(':scope > .act-row').getAttribute('aria-expanded'), null, 'The box does not fold');
+  assert.equal(await first.locator('.helper-detail').isVisible(), true, 'The report shows without opening anything');
   assert.match(await first.locator('.act-meta').textContent(), /Completed/);
-  // A question or failure stays readable while the line is folded.
-  assert.match(await helper('loop-card-2').locator(':scope > .act-error').textContent(), /검사 실패로 중단되었습니다/);
-  assert.equal(await helper('loop-card-3').locator(':scope > .act-error.helper-question').textContent(), '어느 파일을 고칠까요?');
-  assert.equal(await helper('loop-card-3').locator(':scope > .act-row').getAttribute('aria-expanded'), 'false');
+  // A question or failure is the box's report.
+  assert.match(await helper('loop-card-2').locator('.helper-result.helper-failure').textContent(), /검사 실패로 중단되었습니다/);
+  assert.equal((await helper('loop-card-3').locator('.helper-result.helper-question').textContent()).trim(), '어느 파일을 고칠까요?');
   await first.getByRole('button', { name: 'View logs', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'control.logs.open', agentId: 'worker-1', runId: 'run-1' });
   await first.getByRole('button', { name: 'Request', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'project.task.open', workflowId: 'flow-1', taskId: 'task-1', target: 'request', agentId: 'worker-1', runId: 'run-1' });
+  // An ended helper links its report file too.
+  await first.getByRole('button', { name: 'Full report', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'project.task.open', workflowId: 'flow-1', taskId: 'task-1', target: 'result', agentId: 'worker-1', runId: 'run-1' });
   // New work in a reused performer does not overwrite the old loop's title or state.
   await emit({ type: 'agents.list', agents: [{ ...agents[0], runId: 'new-run', status: 'running', taskBinding: { title: 'New assignment' } }],
     workflows: [...workflows, { ...loop(1), loopId: 'new-loop', workflow: { ...loop(1).workflow, title: 'New assignment' } }], workflowsComplete: true });
@@ -114,13 +117,12 @@ exports.checkManagedState = async function (page) {
   assert.deepEqual(await batchLines.locator('.act-verb').allTextContents(), ['Helper 5 · Explore', 'Helper 6 · Explore']);
   assert.deepEqual(await batchLines.locator('.act-target-tail').allTextContents(), ['읽기 a', '읽기 b']);
   assert.equal(await page.locator('[data-id="run-20261110T192826541537Z-owner:item_7"] .act-row-wrap:not(.helper-row)').count(), 0, 'The raw command gives way to its helpers');
-  // A helper row of the work tab opens the owner's message here and unfolds that helper's line.
+  // The work tab's helper count opens the owner's message here and shows that helper's box.
   await emit({ type: 'requests.reveal', chatId: 'chat', messageId: 'helper-query', runIds: [], helper: 'batch-helper-b' });
   const revealed = page.locator('[data-helper-agent="batch-helper-b"]');
-  assert.equal(await revealed.locator(':scope > .act-row').getAttribute('aria-expanded'), 'true');
-  assert.equal(await revealed.evaluate(row => row.classList.contains('request-revealed')), true);
-  assert.equal(await page.locator('[data-helper-agent="batch-helper-a"] > .act-row').getAttribute('aria-expanded'), 'false', 'Only the chosen helper unfolds');
-  // A helper line: running time ticks, the result opens below it, and a failure keeps its reason on the folded line.
+  assert.equal(await revealed.evaluate(row => row.classList.contains('request-revealed') && document.activeElement === row), true);
+  assert.equal(await page.locator('[data-helper-agent="batch-helper-a"]').evaluate(row => row.classList.contains('request-revealed')), false, 'Only the chosen helper is shown');
+  // A helper box: running time ticks, the result is its report, and a failure's reason replaces it.
   const work = { agentId: 'worker-rich', runId: 'work-rich', role: 'work', status: 'running', workProfile: 'explore', provider: 'codex', model: 'recorded-model',
     startedAt: new Date(Date.now() - 5000).toISOString(), activity: 'Reading the card tests.' };
   const rich = { loopId: 'loop-rich', workAgentId: work.agentId, taskMode: 'work', status: 'active', phase: 'work-running', parentAgentId: 'main-test',
@@ -140,14 +142,12 @@ exports.checkManagedState = async function (page) {
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
   assert.ok(await richLine.locator('.helper-elapsed').getAttribute('data-duration-end'));
   assert.equal(await richLine.locator('.act-mark.is-running').count(), 0);
-  assert.equal(await richLine.locator('.helper-detail').isHidden(), true, 'The result stays folded until opened');
-  await richLine.locator(':scope > .act-row').click();
-  assert.equal(await richLine.locator('.helper-result strong').textContent(), '결과:', 'The result is rendered Markdown');
-  assert.equal(await richLine.locator('.helper-detail details').count(), 0, 'Nothing folds again inside the opened line');
+  assert.equal(await richLine.locator('.helper-result strong').textContent(), '결과:', 'The report is the rendered result, shown without opening anything');
+  assert.equal(await richLine.locator('.helper-detail details').count(), 0, 'Nothing folds inside the box');
   rich.status = 'runtime-error'; rich.terminalReason = { message: 'managed child did not complete' }; work.card = undefined;
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
   assert.equal(await richLine.getAttribute('data-phase'), 'failed');
-  assert.equal(await richLine.locator(':scope > .act-error').textContent(), 'The helper did not complete the task.');
+  assert.equal(await richLine.locator('.helper-result.helper-failure').textContent(), 'The helper did not complete the task.');
   for (const width of [360, 795]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await richLine.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'The helper line fits narrow chats');
@@ -158,7 +158,7 @@ exports.checkManagedState = async function (page) {
   await page.goto(new URL('/?lang=ko', page.url()).href);
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true, helperNumbers: { 'main-test': { 'worker-rich': 4 } } });
   assert.equal(await richLine.locator('.act-verb').textContent(), '보조자 4 · 탐색');
-  assert.equal(await richLine.locator(':scope > .act-error').textContent(), '보조자가 작업을 완료하지 못했습니다.');
+  assert.equal(await richLine.locator('.helper-result.helper-failure').textContent(), '보조자가 작업을 완료하지 못했습니다.');
   const filterAgents = [
     { agentId: 'filter-running', role: 'work', status: 'running' },
     { agentId: 'filter-decision', role: 'work', status: 'needs-human-decision' },

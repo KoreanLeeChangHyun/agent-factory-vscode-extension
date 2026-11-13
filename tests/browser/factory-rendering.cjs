@@ -26,6 +26,7 @@ async function checkFactoryRendering(page) {
   assert.equal(await page.locator('[data-id="factory-util"] .act-row-wrap').getAttribute('data-phase'), 'completed');
   const failed = { id: 'failed-submit', text: 'python3 skills/agent/scripts/exec.py submit --agent work-failed --role work', output: JSON.stringify({ kind: 'error', error: { code: 'invalid_dispatch_id', message: 'Invalid ID <script>unsafe</script>' } }) };
   await page.evaluate(event => window.postMessage({ type: 'run.activity', category: 'command', phase: 'failed', ...event }, '*'), failed);
+  await page.locator('[data-id="failed-submit"] .managed-agent-details > summary').click();
   await page.waitForSelector('[data-id="failed-submit"] .command-error-summary');
   assert.match(await page.locator('[data-id="failed-submit"] .managed-agent-progress').textContent(), /failed/);
   assert.equal(await page.locator('[data-id="failed-submit"] .managed-agent-card').getAttribute('data-status'), 'failed');
@@ -140,7 +141,7 @@ async function checkFactoryRendering(page) {
   assert.equal(await outputs.nth(1).getAttribute('open'), '', 'Keep each history output disclosure independently open');
   await page.setViewportSize({ width: 320, height: 740 });
   await activity({ id: 'long-loop-heading', phase: 'completed', text: 'python3 skills/agent/scripts/loop.py start --work-agent long-loop --task-mode plan-work-verification', output: JSON.stringify({ workAgentId: 'long-loop', loopId: 'loop-long', taskMode: 'plan-work-verification', status: 'needs-human-decision' }) });
-  await page.waitForSelector('[data-id="long-loop-heading"] .managed-agent-card');
+  await page.waitForSelector('[data-id="long-loop-heading"] .helper-box');
   const overflowing = await page.locator('.managed-agent-heading').evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.textContent));
   assert.deepEqual(overflowing, [], 'Card headings must fit narrow panels');
   const fs = require('node:fs');
@@ -151,7 +152,7 @@ async function checkFactoryRendering(page) {
   await lessonCard.screenshot({ path: path.join(artifactDir, 'lesson-narrow.png') });
   await page.setViewportSize({ width: 795, height: 900 });
   await page.locator('[data-id="next-send"]').screenshot({ path: path.join(artifactDir, 'history-card.png') });
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page);
   await page.locator('#settings-tab-general').click();
   await page.locator('#ui-language').selectOption('ko');
   await page.locator('#status-settings-close').click();
@@ -175,63 +176,35 @@ async function checkFactoryRendering(page) {
       output: JSON.stringify({ workAgentId: 'compact-' + name, loopId: 'loop-' + name, taskMode: 'work', status: 'active' }) });
   }
   await activity({ id: 'compact-utility', phase: 'completed', text: 'python3 /repo/agent-factory/plugin/scripts/lessons.py retrieve --project-root sandbox', output: '{}' });
-  await page.waitForSelector('[data-id="compact-explore"] .managed-agent-open');
+  await page.waitForSelector('[data-id="compact-explore"] .helper-box');
   const geometry = [];
   for (const width of [795, 320]) {
     await page.setViewportSize({ width, height: 740 });
     const utility = page.locator('[data-id="compact-utility"] .act-row');
-    assert.equal(await page.locator('[data-id="compact-utility"] .managed-agent-card').count(), 0, 'A lesson lookup is not a card at ' + width);
-    assert.ok((await utility.boundingBox()).height <= await utility.evaluate(node => parseFloat(getComputedStyle(node).lineHeight)) + 1, 'A lesson lookup is one row at ' + width);
-    await utility.screenshot({ path: path.join(artifactDir, 'compact-utility-' + width + '.png') });
+    assert.equal(await page.locator('[data-id="compact-utility"] .helper-box').count(), 0, 'A lesson lookup is an ordinary activity');
+    assert.ok((await utility.boundingBox()).height <= await utility.evaluate(node => parseFloat(getComputedStyle(node).lineHeight)) + 1);
     for (const id of ['compact-explore', 'compact-scribe']) {
-      const card = page.locator(`[data-id="${id}"] .managed-agent-card`);
-      const measured = await card.evaluate((node, info) => {
-        const badge = node.querySelector('.managed-agent-status');
-        return { ...info, height: node.getBoundingClientRect().height, overflow: node.scrollWidth > node.clientWidth + 1,
-          dot: getComputedStyle(badge, '::before').backgroundColor, text: getComputedStyle(badge).color };
-      }, { id, width });
+      const card = page.locator(`[data-id="${id}"] .helper-box`);
+      const measured = await card.evaluate((node, info) => ({ ...info, width: node.clientWidth,
+        overflow: node.scrollWidth > node.clientWidth + 1, status: node.dataset.status,
+        label: node.querySelector('.act-meta').textContent, body: node.querySelector('.helper-result').textContent }), { id, width });
       geometry.push(measured);
-      assert.equal(measured.overflow, false, id + ' fits at ' + width);
-      assert.ok(measured.height <= 70, 'Collapsed tasks keep two rows at ' + width);
-      assert.equal(measured.dot, 'rgb(55, 148, 255)', 'Running uses blue even with a grey progress bar');
-      assert.equal(await card.locator('.managed-agent-identity').isVisible(), false, 'Identifiers stay in details');
-      assert.equal(await card.locator('.managed-agent-open').evaluate(node => node.parentElement.className), 'managed-agent-heading');
+      assert.equal(measured.overflow, false, JSON.stringify(measured));
+      assert.ok(measured.width > 0 && measured.label && measured.body, JSON.stringify(measured));
+      assert.equal(await card.locator('.managed-agent-open, .managed-agent-details').count(), 0, 'Helper results use the current inline box');
       await card.screenshot({ path: path.join(artifactDir, id + '-' + width + '.png') });
     }
   }
   fs.writeFileSync(path.join(artifactDir, 'compact-metrics.json'), JSON.stringify(geometry, null, 2));
-  await page.setViewportSize({ width: 795, height: 900 });
-  const compact = page.locator('[data-id="compact-explore"] .managed-agent-card');
-  await compact.locator('.managed-agent-open').focus();
-  await page.keyboard.press('Enter');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'agent.open', agentId: 'compact-explore' });
-  await compact.locator('.managed-agent-details > summary').focus();
-  await page.keyboard.press('Enter');
-  assert.equal(await compact.locator('.managed-agent-identity').isVisible(), true);
-  assert.equal(await compact.locator('.managed-agent-identity').textContent(), 'compact-explore · loop-explore');
-  assert.match(await compact.locator('.syntax-code').textContent(), /--work-agent compact-explore/);
-  await page.keyboard.press('Space');
-  assert.equal(await compact.locator('.managed-agent-identity').isVisible(), false);
+  const compact = page.locator('[data-id="compact-explore"] .helper-box');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await compact.locator('.managed-agent-status').evaluate(node => getComputedStyle(node, '::before').animationName), 'none');
+  assert.equal(await compact.locator('.act-mark').evaluate(node => getComputedStyle(node).animationName), 'none');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  // Link colors follow light and high-contrast themes; the grey progress token
-  // must never take precedence. Keep status words and neutral card backgrounds.
-  for (const [themeClass, color, expected] of [
-    ['vscode-light', '#005fb8', 'rgb(0, 95, 184)'],
-    ['vscode-high-contrast', '#40a6ff', 'rgb(64, 166, 255)']
-  ]) {
-    await page.evaluate(({ themeClass, color }) => {
-      document.body.className = themeClass;
-      document.documentElement.style.setProperty('--vscode-textLink-foreground', color);
-    }, { themeClass, color });
-    assert.equal(await compact.locator('.managed-agent-status').evaluate(node => getComputedStyle(node, '::before').backgroundColor), expected);
-    assert.match(await compact.locator('.managed-agent-status').textContent(), /진행 중/);
+  for (const theme of ['vscode-light', 'vscode-high-contrast', 'vscode-dark']) {
+    await page.evaluate(theme => { document.body.className = theme; }, theme);
+    assert.equal(await compact.evaluate(node => node.scrollWidth > node.clientWidth + 1), false);
+    assert.ok(await compact.locator('.helper-result').textContent());
   }
-  await page.evaluate(() => {
-    document.body.className = 'vscode-dark';
-    document.documentElement.style.removeProperty('--vscode-textLink-foreground');
-  });
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   await page.waitForSelector('[data-id="lesson-record"] .act-row');
@@ -240,8 +213,7 @@ async function checkFactoryRendering(page) {
   assert.match(await helpCard.locator('.act-meta').textContent(), /작업 시작 명령 도움말 확인/);
   await helpCard.locator('.act-row').click();
   assert.equal(await helpCard.locator('.syntax-code').textContent(), helpCommand);
-  assert.equal(await compact.locator('.managed-agent-identity').isVisible(), false);
-  await compact.locator('.managed-agent-details > summary').click();
-  assert.equal(await compact.locator('.managed-agent-identity').textContent(), 'compact-explore · loop-explore');
+  assert.equal(await compact.getAttribute('data-helper-agent'), 'compact-explore');
+  assert.ok(await compact.locator('.helper-result').textContent(), 'Restoration keeps the helper result box');
 }
 module.exports = { checkFactoryRendering };

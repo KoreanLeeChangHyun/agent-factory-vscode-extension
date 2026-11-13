@@ -58,7 +58,7 @@ async function checkConductorQueue(page) {
       if (center) {
         // Control center glue, mirroring ControlCenterWindows: board snapshot, state rows, controls with their chat.
         const centerMessages = await center.evaluate(() => window.sentMessages).catch(() => []);
-        for (const message of centerMessages.slice(centerHandled)) {
+        for (const message of (centerMessages || []).slice(centerHandled)) {
           centerHandled++;
           if (message.type === 'client.ready' || message.type === 'conductor.resync') await centerSync();
           else if (message.type === 'conductor.control') {
@@ -84,7 +84,7 @@ async function checkConductorQueue(page) {
       await new Promise(resolve => setTimeout(resolve, 15));
     }
   }
-  const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work'] };
+  const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'orchestrate', 'work'] };
   const initialize = () => post({ type: 'host.initialize', panelId: 'browser', role: 'main', runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, executionMode: 'workspace-write', capabilities: { submit: capability, send: capability } });
   const artifact = artifactDirectory('parallel-intents-20261012', process.env.CONDUCTOR_QUEUE_ARTIFACT_DIR);
   fs.mkdirSync(artifact, { recursive: true });
@@ -121,6 +121,20 @@ async function checkConductorQueue(page) {
       window.saved = null; window.sentMessages = [];
       window.acquireVsCodeApi = () => ({ getState: () => window.saved, setState: value => { window.saved = value; }, postMessage: message => window.sentMessages.push(message) });
     });
+    // Retained queue component + real runtime integration. The current work editor no longer exposes
+    // the old global worker board, so mount that component explicitly instead of pretending this is host E2E.
+    await center.route('**/static/js/control-center.js', route => route.fulfill({ contentType: 'text/javascript', body: '' }));
+    await center.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+      const container = document.getElementById('conductor-queue-workers');
+      document.body.replaceChildren(container);
+      const vscode = window.acquireVsCodeApi();
+      const component = window.AgentFactoryChat.conductorQueue({ state: { timeline: [], pendingRequests: [] },
+        t: (key, ...args) => window.AgentFactoryI18n.format(key, 'en', ...args), vscode,
+        renderAll() {}, persist() {}, boardContainer: container, showWorkers: true,
+        renderAssistant(node, event) { node.textContent = event.text || ''; } });
+      window.addEventListener('message', event => component.receive(event.data));
+      vscode.postMessage({ type: 'client.ready' });
+    }));
     await center.goto(new URL('/center', page.url()).href);
     await center.waitForSelector('#conductor-queue-workers:not([hidden]) .conductor-queue-workers-list li');
     await center.waitForFunction(() => [...document.querySelectorAll('.conductor-queue-workers-list li[data-status="running"]')]

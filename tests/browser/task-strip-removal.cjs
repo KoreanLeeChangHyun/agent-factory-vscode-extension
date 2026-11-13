@@ -16,6 +16,15 @@ async function checkTaskStripRemoval(page) {
   assert.equal(await page.locator(removed).count(), 0, 'Main chat keeps the strip absent while work is running');
   assert.equal(await page.locator('.composer-topline').evaluate(element => element.getBoundingClientRect().height), 0,
     'The running workflow does not recreate a composer gap');
+  await post({ type: 'agents.list', agents: [], workflows: [{ loopId: 'paused-loop', workAgentId: 'worker-task-strip-removal', status: 'needs-human-decision',
+    pause: { code: 'revision_limit_reached', revisionCount: 3, maxRevisions: 3, pendingFindingIds: ['finding-a'] },
+    workflow: { id: 'paused-flow', title: 'Revision limit', tasks: [] } }] });
+  await post({ type: 'decision.pending', runId: 'paused-run' });
+  assert.equal(await page.locator(removed).count(), 0, 'A revision pause does not recreate the retired task panel');
+  assert.equal(await page.locator('#prompt').isEnabled(), true, 'The decision can be answered in the conversation');
+  assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'workflow.decision').length), 0,
+    'Receiving a revision pause never resumes or stops the workflow automatically');
+
 }
 
 module.exports = { checkTaskStripRemoval };

@@ -72,7 +72,10 @@ async function checkTopicReferences(page) {
   await page.locator('#prompt').fill('작성 중인 초안');
   await emit({ type: 'attachments.add', attachments: [{ id: 'file-one', kind: 'file', name: 'notes.md', uri: 'file:///fixture/notes.md' }] });
   const continueButton = id => page.locator(`.message .proposal-ref[data-proposal-id="${id}"] .proposal-ref-continue`);
+  const keyboardTarget = await continueButton('2-1').elementHandle();
   await continueButton('1-2').click();
+  await frame();
+  assert.equal(await keyboardTarget.evaluate(node => node.isConnected), true, 'Selecting a reference preserves other answer controls and their focus');
   await continueButton('2-1').focus();
   await page.keyboard.press('Enter');
   await continueButton('1-1').click();
@@ -157,19 +160,18 @@ async function checkTopicReferences(page) {
   await serveClaims();
   const summary = page.locator('[data-id="output-summary"]');
   assert.equal(await summary.locator('.output-synthesis .proposal-ref, .output-synthesis .topic-ref-label').count(), 0, 'summary sentences get no numbers');
-  assert.doesNotMatch(await summary.locator('.output-synthesis').innerText(), /\[\[proposal|#…/);
-  assert.equal(registry.proposals.some(item => item.title === '요약이 만든 항목'), false, 'the summary never claims a number');
-  assert.deepEqual(await summary.locator('.proposal-source-list .proposal-ref-number').allTextContents(), ['#1-4', '#3-1']);
-  assert.equal(await summary.locator('details.output-sources').evaluate(element => element.open), false);
-  await summary.locator('.proposal-source-list .proposal-ref[data-proposal-source="3-1"] .proposal-ref-continue').click();
+  assert.equal(await summary.locator('.output-synthesis').count(), 0, 'Legacy synthesis does not replace the source answers');
+  assert.doesNotMatch(await summary.innerText(), /요약이 만든 항목/);
+  assert.equal(registry.proposals.some(item => item.title === '요약이 만든 항목'), false, 'the discarded summary never claims a number');
+  assert.deepEqual(await summary.locator('.proposal-ref-number').allTextContents(), ['#1-4', '#3-1']);
+  assert.equal(await summary.locator('details.output-sources').count(), 0, 'Original answers are visible without a source disclosure');
+  const source = summary.locator('.proposal-ref[data-proposal-id="3-1"]');
+  await source.locator('.proposal-ref-continue').click();
   assert.deepEqual(await page.locator('.proposal-reference-list .proposal-reference-number').allTextContents(), ['#3-1']);
-  await summary.locator('.proposal-source-list .proposal-ref[data-proposal-source="3-1"] .proposal-ref-copy').click();
+  await source.locator('.proposal-ref-copy').click();
   assert.match((await sent('message.copy')).at(-1).text, /^#3-1 최근 검색어\n/);
-  await summary.screenshot({ path: path.join(artifacts, 'summary-sources.png') });
-  await summary.locator('.proposal-source-list .proposal-ref[data-proposal-source="1-4"] .proposal-ref-open').click();
-  assert.equal(await summary.locator('details.output-sources').evaluate(element => element.open), true, 'the jump opens the collapsed original');
-  assert.match(await page.locator('.proposal-ref-target').textContent(), /허용 형식을 미리 검사합니다/);
-  await summary.locator('.proposal-source-list .proposal-ref[data-proposal-source="3-1"] .proposal-ref-continue').click();
+  await summary.screenshot({ path: path.join(artifacts, 'visible-sources.png') });
+  await source.locator('.proposal-ref-continue').click();
 
   // A reference whose answer is not loaded yet fetches older history through the existing request and then jumps.
   await page.reload();

@@ -237,7 +237,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   // bde65cac), so a selected item is never listed twice.
   function renderStatusCatalog() {
     if (host.statusDragId) { host.statusRenderPending = true; return; }
-    if (statusSettings.hidden) return;
+    if (statusSettings.hidden || statusCatalogList.closest("[hidden]")) return;
     const focusKey = statusCatalogList.contains(document.activeElement) ? document.activeElement.dataset.focusKey : undefined;
     statusCatalogList.replaceChildren();
     // The catalog is fixed: every item stays listed so settings do not shift with model or run state.
@@ -397,7 +397,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   }
 
   function refreshStatusPreview() {
-    if (statusSettings.hidden) return;
+    if (statusSettings.hidden || statusCatalogList.closest("[hidden]")) return;
     if (statusCatalogList.dataset.available !== availabilityKey()) renderStatusCatalog();
     for (const preview of statusCatalogList.querySelectorAll("[data-preview-id]")) {
       if (statusItemAvailable(preview.dataset.previewId)) preview.textContent = statusLabel(preview.dataset.previewId);
@@ -422,6 +422,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   const mainChatOnly = ["task", "goal", "goalTokens", "goalTime", "goalBudget", "queue"];
   // The status bar this chat shows.
   function statusScope() {
+    if (host.conductorUI?.enabled) return "conductor";
     // A conductor chat keeps the conductor bar although its owner sessions work directly (Human decision 2026-11-10).
     const conductor = typeof conducting === "function" ? conducting() : enterAction() === "orchestrate";
     return state.role !== "main" || !conductor ? "performer" : "conductor";

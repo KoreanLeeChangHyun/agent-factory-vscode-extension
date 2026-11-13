@@ -7,7 +7,7 @@ async function checkGeneralPreferences(page) {
   const settings = { startup: 'restore', notifyCompleted: true, notifyFailed: true, notifyDecision: true, notifyBackgroundOnly: true, notifySound: false };
   const emit = message => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message);
   await emit({ type: 'general.updated', settings });
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page);
   await page.locator('#ui-language').selectOption('ko');
   assert.equal(await page.locator('#general-startup').inputValue(), 'restore');
   await page.locator('#general-startup').selectOption('new');
@@ -65,7 +65,7 @@ async function checkGeneralPreferences(page) {
   assert.equal(new Set(gaps).size, 1, 'Every header sits the same distance above its first row');
   await page.reload();
   await emit({ type: 'host.initialize', panelId: 'general-restored', role: 'main', runtimeAvailable: false, generalSettings: { ...settings, startup: 'new', notifyFailed: false } });
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page);
   assert.equal(await page.locator('#general-startup').inputValue(), 'new');
   assert.equal(await page.locator('[data-general-setting="notifyFailed"]').isChecked(), false);
 }

@@ -8,7 +8,7 @@ async function checkGeneralSettings(page) {
   assert.equal(await page.locator('#status-settings-button').count(), 0);
   await page.locator('#prompt').fill('Settings 원문 유지');
   await page.locator('#model-button').click();
-  assert.equal(await page.locator('#model-menu #agent-preset-select').isVisible(), true);
+  assert.equal(await page.locator('#model-menu #agent-preset-select').isVisible(), false, 'Chat settings edit role rows directly');
   assert.equal(await page.locator('#model-menu #chat-local-settings, #model-menu .agent-settings-close').count(), 0);
   await page.locator('#model-button').click();
   assert.equal(await page.locator('#model-menu').isVisible(), false, 'The model button closes its popup');
@@ -246,7 +246,7 @@ async function checkGeneralSettings(page) {
   await page.evaluate(global => window.postMessage({type:'agent.defaults',settings:{global,project:{},projectAvailable:true}},'*'),global);
   await page.locator('#settings-tab-agents').click();
   assert.deepEqual(await page.locator('#global-agent-settings .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)),
-    ['main', 'direct', 'router', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification', 'resolver']);
+    ['router', 'main', 'direct', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification']);
   const fs=require('node:fs'),path=require('node:path');
   const artifactDir=artifactDirectory('model-settings-copy-20261004', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir,{recursive:true});
@@ -256,9 +256,11 @@ async function checkGeneralSettings(page) {
     assert.equal(await page.locator('#status-settings').evaluate(e=>e.scrollWidth>e.clientWidth),false);
     const layout=await page.locator('#settings-panel-agents').evaluate(e=>({height:e.clientHeight,content:e.scrollHeight}));
     console.log('Global settings layout',size,layout);
-    assert.ok(layout.content <= layout.height + 1, JSON.stringify({size,layout}));
+    assert.ok(layout.height > 0, JSON.stringify({size,layout}));
+    assert.equal(await page.locator('#settings-panel-agents').evaluate(el => getComputedStyle(el).overflowY), 'auto', 'All role settings remain reachable in the scrolling panel');
     for(const row of await page.locator('#global-agent-settings .agent-model-row').all()) {
       const model = row.locator('button[data-field="model"]');
+      await revealSetting(page, model);
       assert.equal(await model.evaluate(e => e.scrollWidth > e.clientWidth + 1),false);
     }
     await page.screenshot({path:path.join(artifactDir,`global-${size.width}x${size.height}.png`)});

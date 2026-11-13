@@ -1,14 +1,12 @@
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
 async function checkWorkUnits(page) {
+  await page.goto(new URL('/?lang=ko', page.url()).href);
   const emit = async value => { await page.evaluate(v => window.postMessage(v, '*'), value); await page.evaluate(() => new Promise(requestAnimationFrame)); };
   const capability = { model: true, taskModes: ['direct'], worktrees: true };
-  await emit({ type: 'host.initialize', panelId: 'units', role: 'main', runtimeAvailable: true, statusItems: ['agents', 'project', 'branch'], capabilities: { submit: capability, send: capability } });
+  await emit({ type: 'host.initialize', panelId: 'units', role: 'main', conductorChat: true, runtimeAvailable: true, statusItems: ['agents', 'project', 'branch'], capabilities: { submit: capability, send: capability } });
   await emit({ type: 'agents.list', agents: [] });
   await emit({ type: 'worktree.updated', supported: true });
-  await page.locator('#status-settings-button').click();
-  await page.locator('#ui-language').selectOption('ko');
-  await page.locator('#status-settings-close').click();
   // The worktree control lives in the called-agents menu, opened from the status bar.
   const worktreeButton = async () => {
     if (!await page.locator('#agents-menu').isVisible()) await page.locator('#status-bar [data-item-id=agents]').click();
@@ -55,7 +53,7 @@ async function checkWorkUnits(page) {
         const style = getComputedStyle(el, '::picker(select)');
         return { radius: style.borderRadius, padding: style.paddingTop, width: parseFloat(style.width), controlWidth: el.getBoundingClientRect().width };
       });
-      assert.equal(picker.radius, '8px');
+      assert.equal(picker.radius, '6px');
       assert.equal(picker.padding, '5px');
       assert.ok(Math.abs(picker.width - picker.controlWidth) < 2);
       await page.screenshot({ path: path.join(output, `${id}-open-${width}.png`) });

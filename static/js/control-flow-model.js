@@ -71,6 +71,10 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
   }
 
   for (const chat of chats) {
+    if (chat.sessionRole === "conductor") for (const agentId of new Set([...Object.keys(chat.sessionNumbers || {}), ...Object.keys(chat.sessionLabels || {})])) {
+      Object.assign(conductor(agentId, chat.title), { registeredSession: true, chatId: chat.chatId, sessionRole: chat.sessionRole,
+        sessionNumber: chat.sessionNumbers?.[agentId], sessionLabel: chat.sessionLabels?.[agentId], sessionClosed: Boolean(chat.closedSessions && Object.hasOwn(chat.closedSessions, agentId)) });
+    }
     const routes = new Map((chat.routes || []).map(route => [route.messageId, route]));
     // A decision answer or "continue current request" message belongs to the request it follows (recorded evidence).
     const requestOfRun = new Map();
@@ -331,7 +335,7 @@ globalThis.AgentFactoryWorkQueryGroups = function (queries) {
   for (const query of queries) {
     // Preserve case, numbers, paths and quoted/code content. Only prose spacing and terminal punctuation vary.
     const title = String(query.title || "").trim();
-    const normalized = /[`"'<>]/u.test(title) ? title : title.replace(/\s+/gu, " ").replace(/[.!?。！？]+$/u, "");
+    const normalized = /[`"'<>]/u.test(title) ? title : title.replace(/\s+/gu, " ").replace(/(?<![.!?。！？])[.!?。！？]+$/u, "");
     const key = JSON.stringify([query.assignedSessionId, query.chatId, normalized || query.id]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(query);
@@ -439,6 +443,7 @@ globalThis.AgentFactoryWorkTree = function (view) {
   }
   function sessions(flows) {
     const owners = new Map(), unassigned = [];
+    for (const group of view.groups) if (group.owner?.registeredSession) owners.set(group.owner.id, { owner: group.owner, flows: new Map() });
     for (const flow of flows.filter(flow => !["report", "domain"].includes(flow.root.kind) && !["soloist", "performer"].includes(flow.root.sessionRole) && !flow.owners.some(owner => ["soloist", "performer"].includes(owner.sessionRole)))) {
       const conductors = flow.owners.filter(owner => owner.kind === "conductor");
       if (!conductors.length) {
@@ -493,7 +498,7 @@ globalThis.AgentFactoryWorkTree = function (view) {
     // named only by a runtime loop record (project.tasks mainAgentId) became a "지휘자 · 모델 - · 대기" header.
     // A session whose recorded task is still active stays visible so live work is never hidden.
     const activeTask = owner => (owner.children || []).some(status => ["running", "waiting-worker", "needs-human-decision", "waiting"].includes(status));
-    const visibleBranches = branches.filter(branch => branch.queries.length || activeTask(branch.item));
+    const visibleBranches = branches.filter(branch => branch.queries.length || branch.item.registeredSession || activeTask(branch.item));
     const names = visibleBranches.map(branch => branch.item.chatTitle || branch.item.title);
     for (const branch of visibleBranches) {
       const name = branch.item.chatTitle || branch.item.title;

@@ -283,7 +283,7 @@ function hasRecordedStatusArray(body: string): boolean {
 function outsideCodeFence(text: string, index: number): boolean {
   let fence: string | undefined;
   for (const line of text.slice(0, index).split("\n")) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const marker = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)$/.exec(line);
     if (!marker) continue;
     if (!fence) {
       if (marker[1]![0] === "`" && marker[2]!.includes("`")) continue;

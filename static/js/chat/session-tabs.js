@@ -11,7 +11,7 @@ globalThis.AgentFactoryChat.sessionTabs = function (host) {
   const valid = item => item && typeof item.agentId === "string" && item.agentId && (item.number === undefined || typeof item.number === "string") && (item.role === undefined || typeof item.role === "string")
     && (item.model === undefined || typeof item.model === "string") && (item.closed === undefined || item.closed === true);
   // A closed owner session leaves the tabs (Human 2026-11-10, message 79079e3b); its records still name it by number.
-  const open = () => sessions.filter(session => !session.closed);
+  const open = () => sessions.filter(session => !session.closed && session.visible !== false);
   // Every numbered session but the chat's own primary one can be closed.
   const closable = agentId => Boolean(agentId) && agentId !== state.agentId && open().some(session => session.agentId === agentId);
   function close(agentId) { if (closable(agentId)) host.vscode?.postMessage({ type: "session.close", agentId }); }
@@ -23,7 +23,7 @@ globalThis.AgentFactoryChat.sessionTabs = function (host) {
   // they claimed and the changes they announced. A message sent from it is posted to every owner.
   const ROOM = "+room";
   function selected() {
-    return state.sessionTab === NEW || (state.sessionTab === ROOM && sessions.length) || open().some(session => session.agentId === state.sessionTab) ? state.sessionTab : "";
+    return state.sessionTab === NEW || (state.sessionTab === ROOM && sessions.length) || sessions.some(session => !session.closed && session.agentId === state.sessionTab) ? state.sessionTab : "";
   }
   let reservations = [];
   function receiveReservations(list) {
@@ -46,7 +46,7 @@ globalThis.AgentFactoryChat.sessionTabs = function (host) {
       [NEW, current === NEW ? "+ " + t("sessionTabs.new") : "+", t("sessionTabs.new")],
       // The owners' room sits at the far right, apart from the sessions (Human 2026-11-10, message 513ea76f).
       [ROOM, t("sessionTabs.room"), t("sessionTabs.roomTitle")]];
-    const signature = JSON.stringify([entries, current, state.agentId, sessions.filter(session => session.mentioned).map(session => session.agentId), reservations]);
+    const signature = JSON.stringify([entries, current, state.agentId, sessions.filter(session => session.mentioned).map(session => session.agentId), reservations, sessions.map(session => [session.agentId, session.closed, session.visible])]);
     if (nav._signature === signature) return;
     nav._signature = signature;
     nav.replaceChildren(...entries.map(([agentId, label, title]) => {
@@ -78,6 +78,29 @@ globalThis.AgentFactoryChat.sessionTabs = function (host) {
       item.append(tab, closer);
       return item;
     }));
+    const hidden = sessions.filter(session => !session.closed && session.visible === false);
+    const closed = sessions.filter(session => session.closed);
+    function picker(items, key, archived) {
+      if (!items.length) return;
+      const select = document.createElement("select"); select.className = "session-tab-picker";
+      select.dataset.sessionPicker = archived ? "closed" : "more";
+      select.setAttribute("aria-label", t(key));
+      const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = t(key) + " (" + items.length + ")"; select.append(placeholder);
+      for (const session of items) {
+        const option = document.createElement("option"); option.value = session.agentId; option.textContent = name(session); select.append(option);
+        if (!archived && current === session.agentId) select.value = session.agentId;
+        if (archived) { const reopen = document.createElement("option"); reopen.value = "+reopen:" + session.agentId; reopen.textContent = name(session) + " · " + t("work.closedSessions.reopen"); select.append(reopen); }
+      }
+      select.addEventListener("change", () => {
+        const value = select.value; if (!value) return;
+        if (value.startsWith("+reopen:")) host.vscode?.postMessage({ type: "session.reopen", agentId: value.slice(8) });
+        else if (archived) host.vscode?.postMessage({ type: "agent.open", agentId: value });
+        else choose(value);
+        if (archived) select.value = "";
+      });
+      nav.append(select);
+    }
+    picker(hidden, "sessionTabs.more", false); picker(closed, "work.closedSessions", true);
     if (focused !== undefined) nav.querySelector(`[data-session-tab="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
   // No model box in the tab bar: an owner's model is the 담당자 row of the composer's model menu (Human 2026-11-09,

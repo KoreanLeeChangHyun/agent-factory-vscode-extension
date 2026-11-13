@@ -96,6 +96,8 @@ export interface ExecutionOptions {
   readonly conversationTarget?: "current" | "new";
   /** The exact Main session of this chat chosen in its session tab; the message goes there without routing (Human 2026-11-08, "지휘자 세션 탭"). */
   readonly sessionTarget?: string;
+  /** The session target is the session conducting the open interview. */
+  readonly interviewTarget?: true;
   /**
    * The owner numbers ("A01", "A02") one message mentioned together (Human 2026-11-10, message 18de6733): the same
    * message goes to each of them and they share their answers in the owners' room.

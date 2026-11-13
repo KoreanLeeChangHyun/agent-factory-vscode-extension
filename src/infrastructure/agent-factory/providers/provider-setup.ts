@@ -133,7 +133,7 @@ export async function readFactoryDependencies(probe: VersionProbe = probeVersion
     const [executable, args] = dependencyCommand(dependency.id, platform, python, paths);
     const resolvedPath = dependency.kind === "software" ? await resolveExecutable(executable, platform).catch(() => undefined) : undefined;
     const output = await probe(resolvedPath || executable, args).catch(() => undefined);
-    const version = output ? /\d+(?:\.\d+)+/.exec(output)?.[0] : undefined;
+    const version = output ? /(?<!\d)\d+(?:\.\d+)+/.exec(output)?.[0] : undefined;
     const configuredPath = configured[dependency.id === "pyyaml" ? "python" : dependency.id];
     const detectedPath = version ? resolvedPath : undefined;
     return { ...dependency, ...(version ? { version } : {}), ...(configuredPath ? { configuredPath } : {}), ...(detectedPath ? { detectedPath } : {}) };

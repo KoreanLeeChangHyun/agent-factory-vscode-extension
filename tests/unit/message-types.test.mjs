@@ -41,6 +41,8 @@ const validatedButNotHandled = [
   {type:"work.session.reopen", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Closed owner sessions are reopened from the work tab, whose window keeps them in its flow store."},
   {type:"docs.sync.request", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Document context synchronization is served by the project control center window."},
   {type:"experience.request", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Run evidence and lesson searches are served by the project control center window."},
+  {type:"image.tool.save", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The settings image tool saves its new file through the settings home window."},
+  {type:"image.tool.reveal", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"Only the settings home window knows the files its image tool saved."},
   {type:"secret.delete", source:secretManagerPath, reason:"Only the separate secure key management page deletes a key; chats never do."},
   {type:"secret.prepare", source:secretManagerPath, reason:"Values are added in the secure key management page; the chat's lock button opens it."},
   {type:"secret.store", source:secretManagerPath, reason:"Values are stored from the secure key management page; chats attach key names only."},
@@ -72,6 +74,7 @@ const intentionallyUnhandled = [
   {type:"logs.runs", source:"static/js/control-logs.js", reason:"The log catalogue is only rendered in the project control center."},
   {type:"logs.page", source:"static/js/control-logs.js", reason:"Log pages are only rendered in the project control center."},
   {type:"tools.catalog", source:"static/js/control-tools.js", reason:"The tool catalog is only rendered in the project control center."},
+  {type:"image.tool.saved", source:"static/js/image-tool.js", reason:"Only the settings image tool settles its save result."},
   {type:"docs.list", source:"static/js/control-docs.js", reason:"The Document list is only rendered in the project control center."},
   {type:"docs.tree.state", source:"static/js/control-docs.js", reason:"Document explorer preferences belong to the control center."},
   {type:"docs.read", source:"static/js/control-docs.js", reason:"Documents are only rendered in the project control center."},
@@ -265,8 +268,8 @@ test("every chat request type is sent, validated, handled and declared under the
   const sendingScripts = scripts.filter(path => /\bpostMessage\b/.test(parse(path).text));
   // A new script that posts messages must be assigned to a channel before its types can be checked.
   // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
-  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js"].flatMap(sentTypes));
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-tools.js", "static/js/image-tool.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
+  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-tools.js", "static/js/image-tool.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");
 

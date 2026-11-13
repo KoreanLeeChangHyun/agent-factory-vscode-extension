@@ -114,8 +114,8 @@ async function checkRelatedConversationGrouping(page) {
     assert.equal(await page.locator('[data-id="' + id + '"]').evaluate(element => element.classList.contains('message-thread-reply')), true);
   }
   assert.equal(await page.locator('[data-id="filler-204"]').getAttribute('data-thread-root'), null, 'Unrelated messages stay outside the group');
-  assert.match(await page.locator('[data-id="output-root"]').innerText(), /Original root answer verbatim\./);
-  assert.match(await page.locator('[data-id="output-child"]').innerText(), /Original follow-up answer verbatim\./);
+  assert.match(await page.locator('[data-id="output-root"]').textContent(), /Original root answer verbatim\./);
+  assert.match(await page.locator('[data-id="output-child"]').textContent(), /Original follow-up answer verbatim\./);
   await page.waitForFunction(() => window.saved.messageRoutes?.['child-question']?.displayGroupOutputIds?.[0] === 'output-root'
     && window.saved.timeline.some(item => item.id === 'output-child'));
   const saved = await page.evaluate(() => ({ routes: window.saved.messageRoutes,
@@ -146,6 +146,7 @@ async function checkMessageFlow(page) {
   assert.equal(await page.locator('[data-id="flow-message"]').count(), 1);
   assert.equal(await page.locator('.message-flow').count(), 0, 'chat shows no flow stages or navigation');
   assert.equal(await page.getByRole('button', { name: '컨트롤 센터에서 보기' }).count(), 0);
+  await require('./standalone-flow.cjs').installStandaloneFlow(page);
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   // The host opens the message-flow editor for a flow selection; this page plays that editor.
   await emit({ type: 'control.center.project', view: 'flow' });
@@ -204,20 +205,14 @@ async function checkMessageFlow(page) {
   await emit({ type: 'control.flow.snapshot', chats: liveChats });
   for (const width of [1280, 465, 360]) {
     await page.setViewportSize({ width, height: 556 });
-    const current = board.locator('.flow-node-current-activity');
-    assert.equal(await current.count(), 1, 'current activity stays visible alongside tracking metadata');
-    assert.match(await current.textContent(), /timeline.css/);
-    const fits = await current.evaluate(text => {
-      const bounds = text.getBoundingClientRect(), row = text.closest('g').querySelector('rect').getBoundingClientRect();
-      const others = [...text.closest('g').querySelectorAll(':scope > text')].filter(node => node !== text).map(node => node.getBoundingClientRect());
-      return bounds.left >= row.left && bounds.right <= row.right + 1 && bounds.bottom <= row.bottom && others.every(other => other.bottom <= bounds.top + 1);
-    });
-    assert.equal(fits, true, 'activity fits without overlapping at ' + width);
+    const current = board.locator('.flow-node[data-kind="request"]').filter({ has: page.locator('title', { hasText: 'timeline.css' }) });
+    assert.equal(await current.count(), 1, 'current activity remains available in the accessible card description');
+    assert.match(await current.getAttribute('aria-label'), /timeline.css/);
     await page.screenshot({ path: path.join(evidence, 'current-activity-' + width + '.png') });
   }
   assert.equal(await board.locator('script').count(), 0);
   await emit({ type: 'control.flow.snapshot', chats: [{ ...liveChats[0], outputs: [{ ...output, revision: 3, runs: [{ ...run, status: 'completed', final: true, text: '완료' }] }] }] });
-  assert.equal(await board.locator('.flow-node-current-activity').count(), 0, 'ended work has no current activity row');
+  assert.equal(await board.locator('.flow-node title').filter({ hasText: 'timeline.css' }).count(), 0, 'ended work has no current activity');
 }
 module.exports.checkMessageFlow = checkMessageFlow;
 

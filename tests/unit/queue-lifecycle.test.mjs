@@ -227,14 +227,16 @@ test('a background report that ends in a question does not lock the Human\'s que
   assert.equal(controller.queueLength, 0);
 });
 
-test('reconnect restores the latest pending decision before conversation reset', async () => {
+test('conversation reset clears a restored pending decision', async () => {
   const decisions = [];
   const controller = new ChatSessionController(runtime({
-    async pendingDecision() { return { runId: 'question' }; }
+    async pendingDecision() { return { runId: 'question' }; },
+    async resetConversation() { return { conversationId: 'conversation-new', startedAt: 'now' }; }
   }), { ...events(), onDecision: (...args) => decisions.push(args) }, 'main-existing', { pollIntervalMs: 0 });
   await controller.reconnect();
   assert.deepEqual(decisions, [['question', false]]);
-  assert.ok(controller.conversationResetBlockedReason);
+  await controller.resetConversation();
+  assert.deepEqual(decisions.at(-1), [null]);
   assert.equal(controller.approveDecision('question', {}), false);
 });
 
@@ -246,7 +248,7 @@ test("the primary session's open question holds only its own reports, not anothe
   await controller.reconnect();
   assert.ok(controller.reportBlockedReason(), 'a report to the asking session waits for the answer');
   assert.equal(controller.reportBlockedReason('main-existing-c7'), undefined, 'another session reports meanwhile');
-  assert.ok(controller.conversationResetBlockedReason, 'a conversation reset still waits for the answer');
+  assert.equal(controller.conversationResetBlockedReason, undefined);
 });
 
 test('polling loss preserves the current run and cannot dispatch queued input before reconnect completes', async () => {
@@ -517,7 +519,7 @@ test('completed run refuses cancellation without losing its final answer or the 
   assert.deepEqual(output, ['already-complete result', 'queued-next result']);
 });
 
-test('conversation reset requires an idle controller and preserves the Agent binding', async () => {
+test('conversation reset accepts a running controller and preserves the Agent binding', async () => {
   const resets = [];
   const controller = new ChatSessionController(runtime({
     async resetConversation(agentId) {
@@ -535,17 +537,16 @@ test('conversation reset requires an idle controller and preserves the Agent bin
   const busy = new ChatSessionController(runtime({
     async send(agentId) { return { agentId, runId: 'active-run' }; },
     async status() { await terminal.promise; return { status: 'completed' }; },
-    async resetConversation() { throw new Error('must not reach runtime'); }
+    async resetConversation() { return { conversationId: 'conversation-reset', startedAt: 'now' }; }
   }), events(), 'main-existing', { pollIntervalMs: 0 });
   const active = busy.send('active', [], {});
   await tick();
-  assert.match(busy.conversationResetBlockedReason, /current run/i);
-  await assert.rejects(() => busy.resetConversation(), /current run/i);
+  assert.equal((await busy.resetConversation()).conversationId, 'conversation-reset');
   terminal.resolve();
   await active;
 });
 
-test('conversation reset serializes sends and cannot overtake an accepting send', async () => {
+test('conversation reset serializes later sends and accepts an in-flight submission', async () => {
   const reset = deferred(), calls = [];
   const controller = new ChatSessionController(runtime({
     async resetConversation() { calls.push('reset'); return reset.promise; },
@@ -562,11 +563,10 @@ test('conversation reset serializes sends and cannot overtake an accepting send'
   const acceptance = deferred();
   const accepting = new ChatSessionController(runtime({
     async send(agentId) { return acceptance.promise.then(() => ({ agentId, runId: 'accepted' })); },
-    async resetConversation() { throw new Error('must not reach runtime'); }
+    async resetConversation() { return { conversationId: 'conversation-reset', startedAt: 'now' }; }
   }), events(), 'main-existing', { pollIntervalMs: 0 });
   const sending = accepting.send('accepting', [], {});
-  assert.match(accepting.conversationResetBlockedReason, /current run/i);
-  await assert.rejects(() => accepting.resetConversation(), /current run/i);
+  assert.equal((await accepting.resetConversation()).conversationId, 'conversation-reset');
   acceptance.resolve();
   await sending;
 });
@@ -1170,46 +1170,23 @@ for (const decisionKind of [undefined, 'clarification']) {
   });
 }
 
-test('reset refreshes uncertain Goal once, awaits recovery and keeps concurrent sends behind reset', async () => {
-  const terminal = deferred();
-  const calls = [];
-  let resets = 0;
+test('overlapping resets share one operation and transport failures are not retried', async () => {
+  const pending = deferred();
+  let calls = 0;
   const controller = new ChatSessionController(runtime({
-    async resetConversation() {
-      calls.push('reset');
-      if (++resets === 1) throw new Error('goal_state_uncertain: Refresh or resolve the uncertain Goal state before clearing the conversation');
-      return { conversationId: 'conversation-new', startedAt: 'now' };
-    },
-    async goal(agent, action) { calls.push(action); return { accepted: { agentId: agent, runId: 'refresh-run' } }; },
-    async status(_agent, run) { if (run === 'refresh-run') await terminal.promise; return { status: 'completed' }; },
-    async send(agentId, text) { calls.push('send'); return { agentId, runId: text }; }
-  }), events(), 'main-existing', { pollIntervalMs: 0 });
-  const reset = controller.resetConversation();
-  await tick();
-  await assert.rejects(controller.resetConversation());
-  const send = controller.send('next', [], {});
-  await tick();
-  assert.deepEqual(calls, ['reset', 'refresh']);
-  terminal.resolve();
-  assert.equal((await reset).conversationId, 'conversation-new');
-  await send;
-  assert.deepEqual(calls, ['reset', 'refresh', 'reset', 'send']);
+    async resetConversation() { calls++; return pending.promise; }
+  }), events(), 'main-existing');
+  const first = controller.resetConversation();
+  const second = controller.resetConversation();
+  pending.resolve({ conversationId: 'conversation-new', startedAt: 'now' });
+  assert.deepEqual(await first, await second);
+  assert.equal(calls, 1);
+  const broken = new ChatSessionController(runtime({
+    async resetConversation() { calls++; throw new Error('transport disconnected'); }
+  }), events(), 'main-existing');
+  await assert.rejects(broken.resetConversation(), /transport disconnected/);
+  assert.equal(calls, 2);
 });
-
-test('reset preserves runtime refusal after refresh and does not retry unrelated failures', async () => {
-  for (const failure of ['session_busy', 'transport disconnected', 'goal_state_uncertain']) {
-    let resets = 0, refreshes = 0;
-    const controller = new ChatSessionController(runtime({
-      async resetConversation() { resets++; throw new Error(resets === 1 ? failure : 'goal_active'); },
-      async goal() { refreshes++; return { goal: { status: 'active' } }; }
-    }), events(), 'main-existing');
-    await assert.rejects(controller.resetConversation(), new RegExp(failure === 'goal_state_uncertain' ? 'goal_active' : failure));
-    assert.equal(refreshes, failure === 'goal_state_uncertain' ? 1 : 0);
-    assert.equal(resets, failure === 'goal_state_uncertain' ? 2 : 1);
-    assert.equal(controller.conversationResetBlockedReason, undefined);
-  }
-});
-
 
 test('confirmation protocol validates request identities and retains legacy ready messages', async () => {
   const { importTypeScript } = await import('../support/import-typescript.mjs');

@@ -78,7 +78,7 @@ async function checkModeSwitch(page) {
   const fastLabels = await page.locator('#model-menu .agent-fast-toggle > span').allTextContents();
   assert.ok(fastLabels.length > 0 && fastLabels.every(text => text === '빠른 모드'), 'every Fast switch names itself: ' + fastLabels);
   const order = await page.locator('#model-menu').evaluate(menu => [...menu.querySelectorAll('.agent-role-group, .agent-model-row')].map(node => node.dataset.group ? '#' + node.dataset.group : node.dataset.agentRole));
-  assert.deepEqual(order, ['router', 'main', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification']);
+  assert.deepEqual(order, ['router', 'main', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification']);
   assert.equal(await page.locator('#model-menu [data-agent-role="direct"]').count(), 0, 'The Conductor menu excludes the Soloist');
   const rowValues = role => page.locator('#model-menu [data-agent-role="' + role + '"]').evaluate(row => [
     row.querySelector('[data-field="model"]')?.value, row.querySelector('[data-field="reasoningEffort"]')?.getAttribute('aria-valuetext'),
@@ -94,13 +94,11 @@ async function checkModeSwitch(page) {
   }));
   assert.ok(rowsLayout.some(row => row.text === '매우 높음'), JSON.stringify(rowsLayout));
   // Performer rows also hold the add-candidate button, so heights are compared within each section.
-  for (const group of ['conductor', 'performer']) {
-    assert.equal(new Set(rowsLayout.filter(row => row.group === group).map(row => row.height)).size, 1, group + ' rows have one height: ' + JSON.stringify(rowsLayout));
-  }
+  assert.equal(new Set(rowsLayout.map(row => row.height)).size, 1, 'Role rows have one height: ' + JSON.stringify(rowsLayout));
   assert.ok(rowsLayout.every(row => !row.clipped), 'no effort label is cut: ' + JSON.stringify(rowsLayout));
   // The Designer makes images, so its picker offers OpenAI and Google models only (Human request 2026-10-21, message
   // c1c85ffb): the Anthropic tab is disabled and no claude-* model is listed.
-  assert.equal(await page.locator('#model-menu [data-agent-role="designer"] .agent-model-name').textContent(), '도안자');
+  assert.equal(await page.locator('#model-menu [data-agent-role="designer"] .agent-model-name').textContent(), '보조자 · 이미지');
   const designerModel = page.locator('#model-menu [data-agent-role="designer"] [data-field="model"]');
   await designerModel.click();
   const designerPicker = page.locator('#model-menu [data-agent-role="designer"] .model-picker-popup');
@@ -239,13 +237,13 @@ async function checkProjectChatKinds(page) {
   for (const conductorChat of [false, true, false]) {
     await initialize({ conductorChat });
     assert.equal(await button.isVisible(), false, 'Role changes use the project toggle');
-    const expectedMode = conductorChat ? 'conductor' : 'performer';
+    const expectedMode = 'performer'; // Owner sessions execute directly; the conductor distributes messages.
     assert.equal(await button.getAttribute('data-mode'), expectedMode);
     await button.evaluate(element => element.click());
     assert.equal(await button.getAttribute('data-mode'), expectedMode, 'A hidden legacy control cannot change chat identity');
     await page.locator('#prompt').fill(conductorChat ? '지휘자 채팅 확인' : '단독자 채팅 확인');
     await page.locator('#prompt').press('Enter');
-    assert.equal((await messages('chat.send')).at(-1).execution.taskMode, conductorChat ? 'orchestrate' : 'direct');
+    assert.equal((await messages('chat.send')).at(-1).execution.taskMode, 'direct');
     for (const [width, height] of [[795, 900], [465, 556], [721, 402], [320, 640]]) {
       await page.setViewportSize({ width, height });
       await page.locator('#model-button').click();
@@ -256,10 +254,11 @@ async function checkProjectChatKinds(page) {
           triggerVisible: Boolean(document.elementFromPoint(trigger.x + trigger.width / 2, trigger.y + trigger.height / 2)?.closest('#model-button')) };
       });
       assert.ok(layout.bottom <= layout.triggerTop - 7 && layout.top >= 11, 'The popup opens above the trigger: ' + JSON.stringify(layout));
-      assert.ok(layout.left >= 11 && layout.right <= width - 11 && layout.triggerVisible, 'The trigger stays reachable: ' + JSON.stringify(layout));
+      const composer = await page.locator('.composer').boundingBox();
+      assert.ok(Math.abs(layout.left - composer.x) <= 1 && Math.abs(layout.right - composer.x - composer.width) <= 1 && layout.triggerVisible, 'The popup follows composer edges and leaves its trigger reachable: ' + JSON.stringify(layout));
       assert.deepEqual(await menu.locator('.agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), conductorChat
-        ? ['main', 'router', 'editor', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification', 'resolver'] : ['direct']);
-      assert.equal(await menu.locator('[data-agent-role="' + (conductorChat ? 'main' : 'direct') + '"] .agent-model-name').textContent(), conductorChat ? '지휘자' : '단독자');
+        ? ['router', 'main', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification'] : ['direct']);
+      assert.equal(await menu.locator('[data-agent-role="' + (conductorChat ? 'main' : 'direct') + '"] .agent-model-name').textContent(), conductorChat ? '담당자' : '단독자');
       await page.screenshot({ path: path.join(artifactDir, (conductorChat ? 'conductor' : 'soloist') + '-' + width + '.png') });
       await page.locator('#model-button').click();
       assert.equal(await menu.isVisible(), false, 'The same button closes the popup');
@@ -270,13 +269,13 @@ async function checkProjectChatKinds(page) {
   for (const conductorChat of [true, false]) {
     await initialize({ conductorChat });
     assert.deepEqual(await page.locator('#model-menu .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), conductorChat
-      ? ['main', 'router', 'editor', 'work', 'workLight', 'explore', 'scribe', 'designer', 'verification', 'resolver'] : ['direct'],
+      ? ['router', 'main', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification'] : ['direct'],
     'An open menu follows the restored chat identity');
   }
   await page.setViewportSize({ width: 465, height: 556 });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const moved = await page.locator('#model-menu').boundingBox(), trigger = await page.locator('#model-button').boundingBox();
-  assert.ok(Math.abs(moved.y + moved.height - trigger.y + 8) < 1, 'An open popup stays anchored after resizing');
+  const moved = await page.locator('#model-menu').boundingBox(), trigger = await page.locator('.composer-actions').boundingBox();
+  assert.ok(Math.abs(moved.y + moved.height - trigger.y + 8) < 1, 'An open popup stays anchored after resizing: ' + JSON.stringify({ moved, trigger }));
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#model-menu').isVisible(), false);
   assert.equal(await page.locator('#model-button').evaluate(element => element === document.activeElement), true, 'Escape restores focus to the trigger');

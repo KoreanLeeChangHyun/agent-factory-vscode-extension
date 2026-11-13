@@ -1,3 +1,4 @@
+import { stripMarkdownLinks } from "../../../common/plain-text";
 import type { LogKind, LogTokens } from "../../../protocol/messages";
 
 /** What one stored record means as a step: category, one-line summary, measured duration/tokens and whether it is a low-level record. */
@@ -24,12 +25,12 @@ export function prose(value: unknown, size = 200): string | undefined {
   const first = lines.find(line => line && !/^(```|~~~|\|?\s*:?-{3,}|<\/?[a-z-]+>|\[[^\]]*\]$)/i.test(line) && !/^\|.*\|$/.test(line)) ?? lines.find(Boolean) ?? "";
   // A reply that is only a table reads as its header cells.
   const row = /^\|.*\|$/.test(first) ? first.split("|").map(cell => cell.trim()).filter(Boolean).join(" · ") : first;
-  const plain = row
+  const plain = stripMarkdownLinks(row
     .replace(/^#{1,6}\s+/, "").replace(/^>\s?/, "").replace(/^(?:[-*+]|\d+[.)])\s+/, "")
     .replace(/^(?:title|작업\s*제목|제목)\s*[:：]\s*/i, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    , true)
     .replace(/(\*\*|__)(.+?)\1/g, "$2").replace(/(^|[^*\w])\*(?!\s)([^*]+?)\*(?!\w)/g, "$1$2").replace(/`([^`]+)`/g, "$1")
-    .replace(/\s+\|\s.*$/, "");
+    .replace(/(?<!\s)\s+\|\s.*$/, "");
   return oneLine(plain, size);
 }
 function tokens(value: unknown): LogTokens | undefined {

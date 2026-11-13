@@ -33,6 +33,30 @@ test('Maestro persists only the chat choice, and protocol rejects unbound naviga
   assert.deepEqual(parseClientMessage({type:'handoff.models.request'}),{type:'handoff.models.request'});
 });
 
+test('result summaries preserve link formatting, including malformed and nested bracket runs', async () => {
+  const context = {};
+  runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js', import.meta.url), 'utf8'), context);
+  const result = context.AgentFactoryChat.maestroResultLine;
+  const old = summary => {
+    const text = String(summary || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
+      .replace(/^(사용자님|Dear user)[,，]\s*/, '').replace(/^사용자님(의)? (요청|변경 요청|지시)(에 따라|대로)[,，]?\s+(?=\S)/, '');
+    if (!text) return '';
+    const sentences = text.split(/(?<=[.!?。])\s+/).filter(Boolean);
+    return sentences[0].length < 8 && sentences[1] ? sentences[0] + ' ' + sentences[1] : sentences[0];
+  };
+  const cases = ['[label](url)', '[outer[inner](url)', '[](url)[kept](url)', '[broken] text [valid](u)', '[unterminated', '[a](no close [b](url)', '![이미지](a) **완료**. 다음 문장', '사용자님, 네. [작업](file) 완료했습니다.'];
+  let seed = 17;
+  const alphabet = '[]()abc!*_` \n';
+  for (let i = 0; i < 3000; i++) {
+    let value = '';
+    for (let j = 0; j < 64; j++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; value += alphabet[seed % alphabet.length]; }
+    cases.push(value);
+  }
+  for (const value of cases) assert.equal(result(value), old(value), JSON.stringify(value));
+  const large = '['.repeat(200000) + '끝';
+  assert.equal(result(large), large, 'Malformed long text is preserved in full');
+});
+
 test('control center distinguishes actual completion receipts, decisions, blocked inputs and legacy unknowns', async () => {
   const context={};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
   const status=context.AgentFactoryChat.maestroStatus;

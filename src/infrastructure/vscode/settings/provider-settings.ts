@@ -182,7 +182,7 @@ function probeCliVersion(executable: string): Promise<string | undefined> {
   return new Promise(resolve => {
     execFile(executable, ["--version"], { timeout: VERSION_PROBE_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
       if (error) { resolve(undefined); return; }
-      resolve(/\d+\.\d+(?:\.\d+)?[\w.-]*/.exec(stdout)?.[0] ?? (stdout.trim().slice(0, 40) || undefined));
+      resolve(/(?<!\d)\d+\.\d+(?:\.\d+)?[\w.-]*/.exec(stdout)?.[0] ?? (stdout.trim().slice(0, 40) || undefined));
     });
   });
 }

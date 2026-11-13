@@ -127,7 +127,7 @@ test('clear immediately shows progress, retains large history and ignores repeat
   clear.onclick();
   clear.onclick();
   assert.equal(posted.length, 1);
-  assert.equal(clear.disabled, true);
+  assert.equal(clear.disabled, false);
   assert.equal(attributes['aria-busy'], 'true');
   assert.equal(clear.title, 'ui.clearing.conversation');
   assert.equal(state.timeline, timeline);
@@ -135,4 +135,20 @@ test('clear immediately shows progress, retains large history and ignores repeat
   assert.equal(clear.disabled, false);
   assert.equal(attributes['aria-busy'], 'false');
   assert.equal(state.timeline, timeline);
+});
+
+test('reset remains available with running, queued, pending-decision and unbound sessions', () => {
+  const helper = script.slice(script.indexOf('  function setConversationClearing('), script.indexOf('  function resetConversationState()'));
+  for (const state of [{ role: 'main', agentId: 'main', running: true, queueCount: 3, pendingDecisionRunId: 'question' }, { role: 'work' }, {}]) {
+    const posted = [];
+    const clear = { setAttribute() {} };
+    runInNewContext(`let conversationClearing = false; ${helper}\nupdateConversationClearControl();`, {
+      state, document: { getElementById: () => clear }, t: key => key,
+      vscode: { postMessage: message => posted.push(message) }, updateSendButton() {}
+    });
+    assert.equal(clear.disabled, false);
+    assert.equal(clear.hidden, false);
+    clear.onclick();
+    assert.equal(posted[0].type, 'conversation.clear');
+  }
 });

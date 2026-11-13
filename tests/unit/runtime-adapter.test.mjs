@@ -467,7 +467,7 @@ test("composer shows only supported controls across draft and bound sessions", a
   };
   runInNewContext(functions + iconFunction + clearControl + '\nupdateModeControls();', context);
   assert.deepEqual(context.roleReports, ['conductor']);
-  assert.equal(clearButton.disabled, true);
+  assert.equal(clearButton.disabled, false);
   assert.equal(statusRenders, 1);
   assert.equal(context.modelButton.parentElement.hidden, false);
   assert.equal(context.fastModeButton.hidden, true);
@@ -521,7 +521,7 @@ test("composer shows only supported controls across draft and bound sessions", a
   runInNewContext('updateModeControls();', context);
   assert.equal(context.orchestrateModeButton.hidden, true);
   assert.equal(context.workIsolationButton.hidden, true);
-  assert.equal(clearButton.hidden, true);
+  assert.equal(clearButton.hidden, false);
 });
 
 test("chat panel restoration preserves composer settings and context usage", async function () {
@@ -1644,6 +1644,8 @@ test("pending decision discovery uses the latest accepted run", async t => {
   assert.equal(await client.pendingDecision("main-test"), undefined);
   await writeFile(join(runDirectory, "run-2", "state.json"), JSON.stringify({ agentId: "main-test", runId: "run-2", status: "needs-human-decision", acceptedAt: "2026-09-30T11:00:00Z" }));
   assert.deepEqual(await client.pendingDecision("main-test"), { runId: "run-2" });
+  await writeFile(join(agentsRoot(root), "main-test", "session.json"), JSON.stringify({ conversationId: "conversation-reset" }));
+  assert.equal(await client.pendingDecision("main-test"), undefined, "reset does not restore an archived decision");
 });
 
 test("reconnect with no active run hands racing input to the pending batch exactly once", async () => {

@@ -4,7 +4,7 @@ globalThis.AgentFactoryControlFlow = function (host) {
   const { container, vscode, t, show } = host;
   const chats = new Map();
   const projection = new Map();
-  const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode, saved: host.saved, perSession: host.perSession, persistPerSession: host.persistPerSession, persist: host.persist, openDetail: host.openDetail, teamRooms: host.teamRooms });
+  const graph = globalThis.AgentFactoryConductorFlowGraph({ t, vscode, saved: host.saved, sessionCount: host.sessionCount, persistSessionCount: host.persistSessionCount, perSession: host.perSession, persistPerSession: host.persistPerSession, persist: host.persist, openDetail: host.openDetail, teamRooms: host.teamRooms });
   let entries = [], helperNumbers = {}, ownerContext = {}, team, teamError, tasksError, pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [], queueEnabled = false, disconnected = false, snapshotPending = false, buffered = [], cursor = 0;
   let selection, visible = false, tracked = [];
   const node = (tag, text, className) => {
@@ -68,6 +68,7 @@ globalThis.AgentFactoryControlFlow = function (host) {
       show(); render(); return true;
     }
     if (message.type !== "control.flow.snapshot" || !Array.isArray(message.chats)) return false;
+    if (message.sessionDisplay) { graph.setSessionDisplay(message.sessionDisplay); host.onSessionDisplay?.(message.sessionDisplay); }
     const current = new Set(message.chats.map(chat => chat.chatId));
     for (const id of chats.keys()) if (!current.has(id)) chats.delete(id);
     for (const incoming of message.chats) {
@@ -102,15 +103,33 @@ globalThis.AgentFactoryControlFlow = function (host) {
     }
   }
   const empty = node("p", t("messageFlow.empty"));
+  const queueBar = node("div", undefined, "status-bar work-queue-bar");
+  queueBar.setAttribute("aria-label", t("ui.queued.messages"));
+  queueBar.setAttribute("role", "status");
+  function renderQueue(model) {
+    const waiting = model.nodes.filter(item => item.kind === "request" && item.status === "waiting" && !item.runId);
+    const count = node("span", t("queue.count", waiting.length), "work-queue-count");
+    const items = waiting.map(item => {
+      const entry = node(item.chatId && item.messageId ? "button" : "span", item.title, "work-queue-question");
+      entry.title = item.title;
+      if (entry.tagName === "BUTTON") {
+        entry.type = "button";
+        entry.addEventListener("click", () => vscode.postMessage({ type: "requests.reveal", chatId: item.chatId, messageId: item.messageId }));
+      }
+      return entry;
+    });
+    queueBar.replaceChildren(count, ...items);
+  }
   function render() {
     if (!visible) return;
     const error = tasksError || teamError || (team?.status === "error" ? team.error : "") || (disconnected ? t("conductorFlow.disconnected") : "");
     const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, helperNumbers, ownerContext, team, pools, performers, modelAliases, hiddenWorkers, workerOrder,
       rows: queueEnabled ? [...projection.values()] : [], disconnected, tasksError: Boolean(tasksError || teamError || team?.status === "error"), tracked });
     host.onModel?.(model);
+    renderQueue(model);
     const surface = graph.render(model, error);
     // Keep the graph mounted: data updates and detail toggles must not reset its viewport or focus.
-    if (surface.parentElement !== container) container.replaceChildren(surface, empty);
+    if (surface.parentElement !== container) container.replaceChildren(surface, empty, queueBar);
     // The work list owns its empty state; keep its status footer at the bottom.
     empty.hidden = Boolean(host.openDetail || model.nodes.length || error);
     if (selection && graph.select(selection)) selection = undefined;

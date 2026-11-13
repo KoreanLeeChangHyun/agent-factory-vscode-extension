@@ -101,7 +101,7 @@ async function checkRoleArtwork(page) {
   const button = page.locator('#orchestrate-mode-button');
   if (await button.getAttribute('data-mode') !== 'conductor') await button.click();
   await page.waitForFunction(() => [...document.querySelectorAll('#empty-state .role-art')].every(node => node.complete));
-  assert.deepEqual(await shown(), { role: 'conductor', art: ['role-conductor.svg'], loaded: true, artLabel: ['중앙 분배자가 지휘자 세션들을 거쳐 수행자 노드 여덟 개로 연결되는 모습'],
+  assert.deepEqual(await shown(), { role: 'conductor', art: ['role-conductor.svg'], loaded: true, artLabel: ['중앙 지휘자가 담당자 세션들을 거쳐 보조자 노드 여덟 개로 연결되는 모습'],
     tagline: ['에이전트를 지휘하여 목표를 달성하세요'], flow: [], mode: ['Maestro Mode'], eyebrow: [], prop: 0, shell: '지휘자 채팅' });
   assert.equal((await roles()).at(-1), 'conductor', 'The host is told the Conductor role for the tab icon');
   // The galaxy is a separate layer centred on the stage that turns continuously; the role icon and text never turn
@@ -196,7 +196,7 @@ async function checkRoleArtwork(page) {
   assert.ok((await signalPhase(.98)).quiet, 'Every command effect settles between complete round trips');
   await page.evaluate(() => { for (const animation of document.querySelector('.role-signals').getAnimations({ subtree: true })) animation.play(); });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await page.locator('.role-signals').isVisible(), false, 'Reduced motion hides the decorative command cycle');
+  assert.equal(await page.locator('.role-signals[data-role-only="conductor"]').isVisible(), false, 'Reduced motion hides the decorative command cycle');
   assert.equal(await page.evaluate(() => document.querySelector('.role-signals').getAnimations({ subtree: true }).length), 0, 'Reduced motion runs no command animation');
   assert.equal((await sample()).name, 'none', 'Reduced motion stops the galaxy');
   await captureStage('conductor');
@@ -216,7 +216,7 @@ async function checkRoleArtwork(page) {
 
   await button.click();
   assert.equal(await button.getAttribute('data-mode'), 'performer');
-  assert.equal(await page.locator('.role-signals').isVisible(), false, 'Single mode has no outgoing command signals');
+  assert.equal(await page.locator('.role-signals[data-role-only="conductor"]').isVisible(), false, 'Single mode has no outgoing command signals');
   assert.deepEqual(await shown(), { role: 'performer', art: ['role-soloist.svg'], loaded: true, artLabel: ['은은하게 빛나는 궤도 중심의 원 하나'],
     tagline: ['한 에이전트가 이 대화에만 집중합니다.'], flow: ['요청 → 단독자 → 결과'], mode: [], eyebrow: [], prop: 0, shell: '단독자 채팅' });
   assert.deepEqual((await roles()).slice(-2), ['conductor', 'performer'], 'Switching modes tells the host once per change');
@@ -242,7 +242,7 @@ async function checkRoleArtwork(page) {
   await page.goto(new URL('/?lang=en', page.url()).href);
   await initialize({ panelId: 'role-artwork-work', role: 'work', agentId: 'work-one', locale: 'en' });
   const performer = await shown();
-  assert.deepEqual([performer.role, performer.art, performer.artLabel, performer.flow], ['performer', ['role-soloist.svg'], ['A single circle framed by softly glowing orbits'], ['Request → Performer → Result']]);
+  assert.deepEqual([performer.role, performer.art, performer.artLabel, performer.flow], ['performer', ['role-soloist.svg'], ['A single circle framed by softly glowing orbits'], ['Request → Helper → Result']]);
   assert.equal((await roles()).at(-1), 'performer');
 
   // The tab icons at the real 16 px tab size, beside a title, on dark and light tab strips.

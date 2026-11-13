@@ -282,11 +282,10 @@ test("a delayed deletion failure cannot appear in a different selected conversat
   assert.deepEqual(target.panel.notices, []);
 });
 
-test("closing a panel during reset preflight prevents the runtime reset", async () => {
+test("closing a panel during controller setup prevents the runtime reset", async () => {
   const gate = deferred(), f = fixture(), target = managed();
   let resets = 0;
-  f.manager.ensureController = async () => {};
-  target.runtimeClient = { listChildSessions() { return gate.promise; } };
+  f.manager.ensureController = () => gate.promise;
   target.controller.resetConversation = async () => { resets++; return { conversationId: "new-conversation" }; };
   const pending = f.manager.clearConversation(target);
   await tick();

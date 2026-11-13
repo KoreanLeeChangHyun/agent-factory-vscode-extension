@@ -57,10 +57,10 @@ globalThis.AgentFactoryWorkDocuments = (function () {
     const tokens = markdown.parse(text, environment);
     // A conductor may introduce the report before its standalone Title paragraph.
     const titleIndex = tokens.findIndex((token, index) => token.type === "paragraph_open" && token.level === 0 && token.map
-      && /^Title:[ \t]*[^\r\n]+$/.test(tokens[index + 1]?.content || ""));
+      && /^Title:[^\r\n]+$/.test(tokens[index + 1]?.content || ""));
     if (titleIndex < 0) return undefined;
     const offset = text.split("\n").slice(0, tokens[titleIndex].map[0]).reduce((offset, line) => offset + line.length + 1, 0);
-    const title = /^\s*Title:[ \t]*([^\r\n]+)\r?\n(?:[ \t]*\r?\n)+/.exec(text.slice(offset));
+    const title = /^\s*Title:([^\r\n]+)\r?\n(?:[ \t]*\r?\n)+/.exec(text.slice(offset));
     if (!title || tokens[titleIndex + 1]?.content !== title[0].trim()) return undefined;
     const reportTokens = tokens.slice(titleIndex);
     const headings = reportTokens.flatMap((token, index) => token.type === "heading_open" && token.level === 0

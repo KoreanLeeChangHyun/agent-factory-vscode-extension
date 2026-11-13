@@ -40,12 +40,13 @@ async function checkConductorSessions(page) {
     { id: 'wf-same', mainAgentId: sessionA2, status: 'active', tasks: [task('random', '무작위 배정 확인', r.same1, 'completed', [['worker-random', 'random-1', 'completed', 28]])] }
   ];
   await page.setViewportSize({ width: 1280, height: 820 });
+  await require('./standalone-flow.cjs').installStandaloneFlow(page);
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   await emit({ type: 'control.center.project', view: 'flow' });
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ type: 'project.tasks', entries, team: { status: 'ok', workers: [] } });
-  const tools = page.locator('#control-tools'), graph = page.locator('#control-flow .flow-graph');
-  await tools.getByRole('combobox', { name: '상태', exact: true }).selectOption('all');
+  const graph = page.locator('#control-flow .flow-graph');
+  await require('./control-toolbar.cjs').setFlowFilter(page, 'status', 'all');
   for (const width of [1280, 808, 360]) {
     await page.setViewportSize({ width, height: 820 });
     await page.waitForTimeout(50);
@@ -57,17 +58,15 @@ async function checkConductorSessions(page) {
   if (baseline) return;
 
   const rows = () => graph.evaluate(svg => [...svg.querySelectorAll('[data-node-id]')].map(node => ({ kind: node.dataset.kind, id: node.dataset.nodeId,
-    status: node.dataset.status, top: Math.round(node.getBoundingClientRect().top), text: [...node.querySelectorAll(':scope > text')].map(text => text.textContent).join(' | ') }))
+    status: node.dataset.status, top: Math.round(node.getBoundingClientRect().top), text: node.getAttribute('aria-label') || node.textContent }))
     .sort((a, b) => a.top - b.top));
   let list = await rows();
   const sessions = list.filter(row => row.kind === 'conductor');
   // Three sessions, all from chats named "Main Agent", are told apart by their session identity, with their question counts.
   assert.equal(sessions.length, 3, JSON.stringify(sessions));
-  assert.deepEqual(sessions.map(row => row.text.match(/세션 (\S+)/)?.[1]).sort(), ['main-aaaaaaaa', 'main-aaaaaaaa-c2', 'main-bbbbbbbb']);
-  const header = id => sessions.find(row => row.text.includes('세션 ' + id + ' ') || row.text.includes('세션 ' + id + ' |') || row.text.endsWith('세션 ' + id));
-  assert.match(header('main-aaaaaaaa').text, /질문 2 · 위임 2/);
-  assert.match(header('main-aaaaaaaa-c2').text, /질문 3 · 위임 1/);
-  assert.match(header('main-bbbbbbbb').text, /질문 1 · 위임 0/);
+  assert.deepEqual(sessions.map(row => JSON.parse(row.id)[1]).sort(), [sessionA, sessionA2, sessionB].sort());
+  const header = id => sessions.find(row => JSON.parse(row.id)[1] === ({'main-aaaaaaaa':sessionA,'main-aaaaaaaa-c2':sessionA2,'main-bbbbbbbb':sessionB}[id]));
+  assert.deepEqual((await graph.locator('[data-kind="conductor"] .flow-session-id').allTextContents()).sort(), [sessionA, sessionA2, sessionB].sort(), 'Full recorded session IDs remain available');
   // Questions stay under their own session; the same title twice is two questions.
   const question = messageId => list.find(row => row.kind === 'request' && row.id.includes('"' + messageId + '"'));
   const under = (messageId, session) => { const q = question(messageId), s = header(session); const next = sessions.filter(row => row.top > s.top).map(row => row.top)[0] ?? Infinity; return q.top > s.top && q.top < next; };
@@ -76,39 +75,39 @@ async function checkConductorSessions(page) {
   }
   assert.equal(list.filter(row => row.kind === 'request' && row.text.includes('지휘자 랜덤 배정 테스트')).length, 2, 'Same title, two questions');
   // How each question was distributed, from recorded runs only.
-  assert.match(question('q-pdf').text, /위임 2건 · 수행자 2/);
+  assert.match(question('q-pdf').text, /위임 2건 · 보조자 2/);
   assert.match(question('q-theme').text, /직접 답변 · 위임 기록 없음/);
-  assert.match(question('q-same-1').text, /위임 1건 · 수행자 1/);
-  assert.match(question('q-same-2').text, /지휘자 처리 중 · 위임 기록 없음/);
+  assert.match(question('q-same-1').text, /위임 1건 · 보조자 1/);
+  assert.match(question('q-same-2').text, /담당자 처리 중 · 위임 기록 없음/);
   assert.match(question('q-waiting').text, /세션 배정 · 실행 전/);
   assert.match(question('q-unrouted').text, /미분배/);
   assert.match(question('q-other').text, /분배 근거 없음/);
   // Each task row under its question names the performers that ran it, retries included, with their states.
-  const assignments = list.filter(row => row.kind === 'assignment');
-  const pdf = question('q-pdf'), nextQuestion = list.filter(row => row.kind !== 'assignment' && row.top > pdf.top)[0].top;
-  const pdfRows = assignments.filter(row => row.top > pdf.top && row.top < nextQuestion).map(row => row.text);
-  assert.equal(pdfRows.length, 2, JSON.stringify(pdfRows));
-  assert.match(pdfRows.join('\n'), /PDF 변환 모듈 구현.*worker-export ! 실패.*worker-export ◌ 처리 중/s);
-  assert.match(pdfRows.join('\n'), /내보내기 버튼 추가.*worker-ui ✓ 완료/s);
+  const assignments = list.filter(row => row.kind === 'performer');
+  const pdf = question('q-pdf'), nextQuestion = list.filter(row => ['request','conductor','router'].includes(row.kind) && row.top > pdf.top)[0].top;
+  const pdfRows = assignments.filter(row => row.top >= pdf.top && row.top < nextQuestion).map(row => row.text);
+  assert.equal(pdfRows.length, 3, JSON.stringify({pdfRows,list}));
+  assert.match(pdfRows.join('\n'), /PDF 변환 모듈 구현.*worker-export.*실패.*worker-export.*진행 중/s);
+  assert.match(pdfRows.join('\n'), /내보내기 버튼 추가.*worker-ui.*완료/s);
   assert.equal(assignments.filter(row => row.text.includes('무작위 배정 확인')).length, 1);
-  assert.equal(assignments.length, 3, 'No assignment is shown without a recorded task');
+  assert.equal(assignments.length, 4, 'No assignment is shown without a recorded task');
   // Details stay reachable: a task row opens its question's path with the performer runs.
-  await graph.locator('[data-kind="assignment"]').first().focus();
+  await graph.locator('[data-kind="request"]').first().focus();
   await page.keyboard.press('Enter');
   assert.equal(await graph.getAttribute('data-view'), 'path');
   assert.ok(await graph.locator('[data-kind="performer"]').count() >= 2);
   await page.locator('.flow-pathbar button').first().click();
   assert.equal(await graph.getAttribute('data-view'), 'overview');
   // Search and status filters still apply to whole questions, sessions included.
-  await tools.getByRole('searchbox', { name: '검색', exact: true }).fill('PDF');
+  await page.locator('.flow-toolbar input[type=search]').fill('PDF');
   list = await rows();
   assert.deepEqual([list.filter(row => row.kind === 'conductor').length, list.filter(row => row.kind === 'request').length], [1, 1]);
-  await tools.getByRole('searchbox', { name: '검색', exact: true }).fill('');
+  await page.locator('.flow-toolbar input[type=search]').fill('');
   // Fold and unfold a session (Human request e0a7e72f): only that session's questions and task rows hide; its header,
   // identity, state and counts stay, other sessions are unaffected, and the choice survives updates and filters.
-  const toggleOf = session => graph.locator('[data-kind="session-toggle"]').filter({ has: page.locator('title', { hasText: '세션 ' + session + '의' }) });
+  const toggleOf = session => graph.locator('[data-kind="session-toggle"]').filter({ has: page.locator('title', { hasText: ({'main-aaaaaaaa':sessionA,'main-aaaaaaaa-c2':sessionA2,'main-bbbbbbbb':sessionB}[session] || session) + '의' }) });
   const visible = async () => { const now = await rows(); return { sessions: now.filter(row => row.kind === 'conductor').map(row => row.text),
-    questions: now.filter(row => row.kind === 'request').map(row => row.id), assignments: now.filter(row => row.kind === 'assignment').length }; };
+    questions: now.filter(row => row.kind === 'request').map(row => row.id), assignments: now.filter(row => row.kind === 'performer').length }; };
   const unfolded = await visible();
   assert.equal(await graph.locator('[data-kind="session-toggle"]').count(), 4, 'every session header (and the no-session group) has a fold control');
   assert.equal(await toggleOf('main-aaaaaaaa').getAttribute('aria-expanded'), 'true', 'sessions start unfolded');
@@ -130,14 +129,14 @@ async function checkConductorSessions(page) {
   // A data update, a search round trip and a status filter round trip keep the chosen fold.
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ type: 'project.tasks', entries, team: { status: 'ok', workers: [] } });
-  await tools.getByRole('searchbox', { name: '검색', exact: true }).fill('PDF');
+  await page.locator('.flow-toolbar input[type=search]').fill('PDF');
   assert.equal(await toggleOf('main-aaaaaaaa').getAttribute('aria-expanded'), 'false', 'still folded while filtered');
-  await tools.getByRole('searchbox', { name: '검색', exact: true }).fill('');
-  await tools.getByRole('combobox', { name: '상태', exact: true }).selectOption('active');
-  await tools.getByRole('combobox', { name: '상태', exact: true }).selectOption('all');
+  await page.locator('.flow-toolbar input[type=search]').fill('');
+  await require('./control-toolbar.cjs').setFlowFilter(page, 'status', 'running');
+  await require('./control-toolbar.cjs').setFlowFilter(page, 'status', 'all');
   assert.deepEqual(await visible(), folded, 'the same fold after updates and filter round trips');
   // Question details and distributions in an unfolded session still work.
-  await graph.locator('[data-kind="assignment"]').first().focus();
+  await graph.locator('[data-kind="request"]').first().focus();
   await page.keyboard.press('Enter');
   assert.equal(await graph.getAttribute('data-view'), 'path');
   await page.locator('.flow-pathbar button').first().click();

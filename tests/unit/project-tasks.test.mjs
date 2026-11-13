@@ -147,6 +147,9 @@ test('legacy and new briefs separate system context while preserving user refere
   assert.equal(foldedFields.goal, '> 요청문');
   assert.match(foldedFields.references, /#1-1: 참고 제안[\s\S]*사용자가 선택한 참고 내용/);
   assert.equal(requestFields('## Goal\n```text\n' + folded + '\n```').goal, '```text\n' + folded + '\n```');
+  const longMalformed = folded.replace('[End chat proposal references]', ' '.repeat(200_000) + '[incomplete]');
+  runInNewContext('assert.equal(requestFields(input).goal, text)',
+    { assert, requestFields, input: "## Goal\n" + longMalformed, text: longMalformed }, { timeout: 1000 });
   const brokenFolded = folded.replace('"kind":"chat-proposal-references"', '"kind":"example"');
   assert.equal(requestFields('## Goal\n' + brokenFolded).goal, brokenFolded);
   const supplied = requestFields(legacy.replace('`selected: []`, `typed: []`, `proposals: []`',
@@ -618,4 +621,12 @@ test("report lookup reads only runs that started after the runs they may continu
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   client.listSessions = async () => [{ agentId: "main-a" }, { agentId: "main-a-c5" }, { agentId: "main-other" }];
   assert.deepEqual(await client.reportRuns([parent], "main-a"), { [parent]: { agentId: "main-a-c5", runId: "run-20261028T182627271076Z-53a4c301" } });
+});
+
+
+test('request whitespace trimming preserves interior blank lines under a long unfinished suffix', async () => {
+  const { requestFields } = await importTypeScript('src/infrastructure/agent-factory/runtime/request-presentation.ts');
+  const text = '본문' + '\n '.repeat(10000) + '!';
+  assert.equal(requestFields(text).goal, text);
+  assert.equal(requestFields('\n \n본문\n \n').goal, '본문');
 });

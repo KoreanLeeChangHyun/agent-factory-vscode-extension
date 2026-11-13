@@ -28,10 +28,7 @@ async function checkQueueEdit(page) {
   await screenshot('focus-model-picker-after');
   await page.keyboard.press('Escape');
   assert.equal(await modelControl.evaluate(node => node === document.activeElement), true, 'Picker Escape returns to its own trigger');
-  await page.locator('.agent-candidate-add[data-agent-role="work"]').click();
-  const candidate = page.locator('.agent-model-candidate[data-agent-role="work"] button[data-field="model"]').last();
-  await post({ type: 'models.list', models: ['gpt-6-astra', 'gpt-6'] });
-  assert.equal(await candidate.evaluate(node => node === document.activeElement), true, 'Catalogue refresh retains the candidate row instead of jumping to its primary model');
+  assert.equal(await page.locator('.agent-candidate-add').count(), 0, 'The current per-role menu has one selected model per role');
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#model-button').evaluate(node => node === document.activeElement), true, 'Escape returns to the menu trigger');
   await page.locator('#prompt').focus();

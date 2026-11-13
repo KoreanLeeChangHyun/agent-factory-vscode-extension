@@ -1,3 +1,7 @@
+import type * as GeneralSettingsTypes from "../common/types/general-settings";
+import type * as AgentRuntimeTypes from "../common/types/agent-runtime";
+import type * as NoteStoreTypes from "../infrastructure/vscode/settings/note-store";
+import type * as MessagesTypes from "./messages";
 import { validGeneralSetting } from "../common/types/general-settings";
 import { parseDocumentContext, parseExperienceInput, type ExperienceAction } from "../common/types/document-context";
 import { parseTestEnvironmentRequest } from "./test-environment";
@@ -54,6 +58,7 @@ const clientMessageTypes = new Set([
   "execution.select",
   "reference.copy",
   "message.copy",
+  "chat.fork",
   "topicReferences.claim", "topicReferences.request",
   "requests.request", "requests.acknowledge", "requests.reveal", "requests.reveal.result",
   "link.open",
@@ -129,6 +134,7 @@ const clientMessageTypes = new Set([
   "control.home.settings",
   "control.tabs.order",
   "control.flow.collapsed",
+  "control.flow.sessionLimit",
   "docs.tree.state",
   "experience.request",
   "docs.sync.request",
@@ -144,6 +150,7 @@ const clientMessageTypes = new Set([
   "work.session.label",
   "work.session.reopen",
   "session.close",
+  "session.reopen",
   "logs.runs.request",
   "usage.request",
   "usage.account.request",
@@ -166,6 +173,8 @@ const clientMessageTypes = new Set([
   "attachment.convert",
   "attachment.converted",
   "attachment.conversionFailed",
+  "image.tool.save",
+  "image.tool.reveal",
   "attachment.open",
   "attachment.remove",
   "composer.settings",
@@ -288,6 +297,9 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "message.copy":
       if (typeof value.text !== "string" || !value.text.length) return undefined;
       return { type: value.type, text: value.text };
+    case "chat.fork":
+      if (!isRuntimeId(value.runId) || (value.agentId !== undefined && !isRuntimeId(value.agentId))) return undefined;
+      return { type: value.type, runId: value.runId, ...(value.agentId !== undefined ? { agentId: value.agentId } : {}) };
     case "topicReferences.request":
       return isRuntimeId(value.chatId) ? { type: value.type, chatId: value.chatId } : undefined;
     case "requests.request":
@@ -300,10 +312,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (!isRuntimeId(value.chatId) || !claims) return undefined;
       return { type: value.type, chatId: value.chatId as string, claims };
     }
-    case "contract.open":
-    case "reference.copy":
-      if (!isRuntimeId(value.id)) return undefined;
-      return { type: value.type, id: value.id };
     case "decision.approve":
       if (!isRuntimeId(value.runId)) return undefined;
       if (value.language !== undefined && value.language !== "ko" && value.language !== "en") return undefined;
@@ -314,7 +322,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "chat.role":
       return value.role === "conductor" || value.role === "performer" ? { type: "chat.role", role: value.role } : undefined;
     case "general.set":
-      return validGeneralSetting(value.key, value.value) ? { type: "general.set", key: value.key, value: value.value as import("../common/types/general-settings").GeneralSettings[keyof import("../common/types/general-settings").GeneralSettings] } : undefined;
+      return validGeneralSetting(value.key, value.value) ? { type: "general.set", key: value.key, value: value.value as GeneralSettingsTypes.GeneralSettings[keyof GeneralSettingsTypes.GeneralSettings] } : undefined;
     case "docsAudit.set": {
       const schedule = parseDocsAuditSchedule(value);
       return schedule ? { type: "docsAudit.set", ...schedule } : undefined;
@@ -324,10 +332,10 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return { type: "docsAudit.started", ...(typeof value.messageId === "string" ? { messageId: value.messageId } : {}) };
     case "goal.control":
       if (typeof value.action !== "string" || !["get", "refresh", "pause", "cancel", "disable", "reopen"].includes(value.action)) return undefined;
-      return { type: "goal.control", action: value.action as import("../common/types/agent-runtime").GoalAction };
+      return { type: "goal.control", action: value.action as AgentRuntimeTypes.GoalAction };
     case "execution.select":
       if (typeof value.mode !== "string" || !["cli-default", "workspace-write", "danger-full-access", "bypass"].includes(value.mode)) return undefined;
-      return { type: value.type, mode: value.mode as import("../common/types/agent-runtime").ExecutionMode };
+      return { type: value.type, mode: value.mode as AgentRuntimeTypes.ExecutionMode };
     case "attachments.createText":
       if (typeof value.text !== "string" || value.text.length < 8_000) return undefined;
       return { type: value.type, text: value.text };
@@ -341,6 +349,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       return { type: value.type, id: value.id, name: value.name, size: value.size as number, data: value.data };
     }
     case "attachment.converted":
+    case "image.tool.save":
     case "attachments.createImage": {
       if (!isRuntimeId(value.id)
           || typeof value.name !== "string" || !value.name || value.name.length > 255
@@ -348,7 +357,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
           || typeof value.size !== "number" || !Number.isSafeInteger(value.size) || value.size < 1
           || typeof value.data !== "string"
           || !/^[A-Za-z0-9+/]+={0,2}$/.test(value.data)) return undefined;
-      if (value.type === "attachment.converted" && value.mediaType === "image/gif") return undefined;
+      if (value.type !== "attachments.createImage" && value.mediaType === "image/gif") return undefined;
       const content = Buffer.from(value.data, "base64");
       if (content.byteLength !== value.size || content.toString("base64") !== value.data) return undefined;
       return { type: value.type, id: value.id, name: value.name, mediaType: value.mediaType, size: value.size, data: value.data };
@@ -369,7 +378,10 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
           || !isRuntimeId(value.requestId)
           || typeof value.mediaType !== "string" || !["image/png", "image/jpeg", "image/webp"].includes(value.mediaType)) return undefined;
       return { type: value.type, id: value.id, name: value.name, requestId: value.requestId, mediaType: value.mediaType };
+    case "contract.open":
+    case "reference.copy":
     case "attachment.revealConverted":
+    case "image.tool.reveal":
     case "attachment.conversionFailed":
     case "attachment.open":
     case "attachment.remove":
@@ -437,7 +449,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         || new Set(note.attachments.map(item => item.id)).size !== note.attachments.length)) return undefined;
       return { type: value.type, scope: value.scope, ...(value.requestId === undefined ? {} : { requestId: value.requestId as string }), note: { folder: (note.folder as string) || "", id: note.id, title: note.title, body: note.body, revision: Number(note.revision),
         ...(note.shared === undefined ? {} : { shared: note.shared }),
-        ...(note.attachments === undefined ? {} : { attachments: (note.attachments as import("../infrastructure/vscode/settings/note-store").NoteAttachment[]).map(({ id, name, size, mediaType }) => ({ id, name, size, mediaType })) }) } };
+        ...(note.attachments === undefined ? {} : { attachments: (note.attachments as NoteStoreTypes.NoteAttachment[]).map(({ id, name, size, mediaType }) => ({ id, name, size, mediaType })) }) } };
     }
     case "promptShortcuts.list":
       return { type: value.type };
@@ -613,6 +625,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         ? { type: value.type, chatId: value.chatId, messageId: value.messageId, action: value.action } : undefined;
     case "work.session.reopen":
       return isRuntimeId(value.chatId) && isRuntimeId(value.agentId) ? { type: value.type, chatId: value.chatId, agentId: value.agentId } : undefined;
+    case "session.reopen":
     case "session.close":
       return isRuntimeId(value.agentId) ? { type: value.type, agentId: value.agentId } : undefined;
     case "work.session.label":
@@ -631,7 +644,9 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "control.home.settings":
       return parseControlHomeMessage(value);
     case "control.view.open":
-      return ["home", "performers", "dashboard", "flow", "logs", "docs", "notes", "tools", "connections", "secrets"].includes(value.view as string) ? { type: value.type, view: value.view as "home" | "performers" | "dashboard" | "flow" | "logs" | "docs" | "notes" | "tools" | "connections" | "secrets" } : undefined;
+      return ["home", "performers", "dashboard", "flow", "logs", "docs", "notes", "connections", "secrets"].includes(value.view as string) ? { type: value.type, view: value.view as "home" | "performers" | "dashboard" | "flow" | "logs" | "docs" | "notes" | "connections" | "secrets" } : undefined;
+    case "control.flow.sessionLimit":
+      return Number.isSafeInteger(value.count) && Number(value.count) > 0 ? { type: value.type, count: value.count as number } : undefined;
     case "control.flow.collapsed":
       return Array.isArray(value.ids) && value.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 4096 && !id.includes("\0")) && new Set(value.ids).size === value.ids.length
         ? { type: value.type, ids: [...value.ids] } : undefined;
@@ -696,7 +711,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "logs.read.request": {
       if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || !value.query || typeof value.query !== "object" || Array.isArray(value.query)) return undefined;
       const raw = value.query as Record<string, unknown>;
-      const query: import("./messages").RunLogQuery = {};
+      const query: MessagesTypes.RunLogQuery = {};
       const scope = logUsageScope(raw);
       if (!scope) return undefined;
       Object.assign(query, scope);
@@ -860,7 +875,11 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         (value.execution.agentPermissions !== undefined && !parseAgentPermissions(value.execution.agentPermissions)) ||
         (value.execution.conversationTarget !== undefined && value.execution.conversationTarget !== "current" && value.execution.conversationTarget !== "new") ||
         (value.execution.sessionTarget !== undefined && (typeof value.execution.sessionTarget !== "string" || !/^[A-Za-z0-9._-]{1,200}$/.test(value.execution.sessionTarget))) ||
+        (value.execution.editRunId !== undefined && (!isRuntimeId(value.execution.editRunId) || !isRuntimeId(value.execution.sessionTarget)
+          || value.execution.goal !== false || value.execution.newSession !== undefined || value.execution.intentAnswer !== undefined
+          || value.execution.docsAudit !== undefined || target !== undefined)) ||
         (value.execution.newSession !== undefined && (value.execution.newSession !== true || value.execution.sessionTarget !== undefined)) ||
+        (value.execution.interviewTarget !== undefined && (value.execution.interviewTarget !== true || value.execution.sessionTarget === undefined)) ||
         (value.execution.mentionGroup !== undefined && (!Array.isArray(value.execution.mentionGroup) || value.execution.mentionGroup.length < 2
           || value.execution.mentionGroup.length > 100 || value.execution.sessionTarget === undefined
           || value.execution.mentionGroup.some(number => typeof number !== "string" || !/^A\d{2,3}$/.test(number)))) ||
@@ -905,7 +924,9 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
           ...(value.execution.agentModels !== undefined ? { agentModels: parseAgentModels(value.execution.agentModels) } : {}),
           ...(value.execution.agentPermissions !== undefined ? { agentPermissions: parseAgentPermissions(value.execution.agentPermissions) } : {}),
           ...(value.execution.conversationTarget === "current" || value.execution.conversationTarget === "new" ? { conversationTarget: value.execution.conversationTarget as "current" | "new" } : {}),
+          ...(typeof value.execution.editRunId === "string" ? { editRunId: value.execution.editRunId } : {}),
           ...(typeof value.execution.sessionTarget === "string" ? { sessionTarget: value.execution.sessionTarget } : {}),
+          ...(value.execution.interviewTarget === true ? { interviewTarget: true as const } : {}),
           ...(Array.isArray(value.execution.mentionGroup) ? { mentionGroup: [...new Set(value.execution.mentionGroup as string[])] } : {}),
           ...(value.execution.newSession === true ? { newSession: true as const } : {}),
           ...(typeof value.execution.workIsolation === "boolean" ? { workIsolation: value.execution.workIsolation } : {}),

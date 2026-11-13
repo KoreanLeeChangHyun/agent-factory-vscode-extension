@@ -101,7 +101,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
   function sessionFor(event) {
     const route = state.messageRoutes[event.id];
     // A conductor chat distributes direct messages too (Human decision 2026-11-10); a single chat's have no route.
-    if (event.submission?.taskMode === "direct" && !route?.agentId) return undefined;
+    if (event.submission?.taskMode === "direct" && state.conductorChat !== true) return undefined;
     if (route?.agentId && ["completed", "skipped"].includes(route.status)) return route.agentId;
     return flowFor(event.id, event.submission?.runId)?.run?.agentId;
   }

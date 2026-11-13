@@ -8,7 +8,7 @@ globalThis.AgentFactorySettingsHome = {
       "general.set", "docsAudit.set", "workIsolation.set", "models.request", "testing.request", "status.reorder",
       "providers.request", "providers.detect", "providers.configure", "providers.pick", "providers.updateMode.select", "providers.update", "providers.cli.install",
       "providers.auth.request", "providers.login", "providers.versions.request", "providers.setup", "providers.dependencies.detect", "providers.dependencies.configure", "providers.dependencies.pick", "providers.testTools.detect", "providers.testTools.setup", "providers.managed.install",
-      "bots.configure", "bot.character.save", "bot.model.save", "bot.prompt.save"].includes(message.type);
+      "bots.configure", "bot.character.save", "bot.model.save", "bot.prompt.save", "tools.request", "image.tool.save", "image.tool.reveal"].includes(message.type);
   },
   mount(host) {
     const { vscode, state, selectTab, saved, persist, t } = host;
@@ -19,12 +19,16 @@ globalThis.AgentFactorySettingsHome = {
     settings.hidden = false;
     const home = globalThis.AgentFactoryControlHome({ container: root, vscode, t, projectRoot: saved?.projectRoot });
     home.setVisible(true);
+    // The plugin's agent-facing tool catalog, read only; it loads the first time its tab opens.
+    const toolCatalog = globalThis.AgentFactoryControlTools({ container: document.getElementById("tool-catalog-settings"), vscode, t });
+    const showTools = name => toolCatalog.setVisible(name === "tools");
+    const imageTool = globalThis.AgentFactoryImageTool({ container: document.getElementById("image-tool"), vscode, t });
     // Configuration categories retain their controls and save handlers.
     const tabs = [...settings.querySelectorAll("[data-settings-tab]")];
     const tablist = settings.querySelector('[role="tablist"]');
     // The shared icon set (static/js/icon-set.js) for each settings tab.
     const shared = globalThis.AgentFactoryIcons.paths;
-    const icons = { general: shared.settings, agents: shared.performers, providers: shared.providers, status: shared.status, bot: shared.bot };
+    const icons = { general: shared.settings, agents: shared.performers, providers: shared.providers, tools: shared.tools, status: shared.status, bot: shared.bot };
     for (const tab of tabs) {
       if (!icons[tab.dataset.settingsTab]) continue;
       const key = tab.dataset.i18n, label = t(key);
@@ -46,10 +50,11 @@ globalThis.AgentFactorySettingsHome = {
       const tab = tabs.find(item => item.dataset.settingsTab === name && available(item)) || tabs.find(item => item.dataset.settingsTab === "general");
       selectTab(tab, focus); state.homeSettingsSection = tab.dataset.settingsTab; persist();
       if (tab.dataset.settingsTab === "agents") vscode.postMessage({ type: "models.request" });
+      showTools(tab.dataset.settingsTab);
     };
     let restoreSection = saved?.homeSettingsSection;
     choose(restoreSection || "general");
-    for (const tab of tabs) tab.addEventListener("click", () => { restoreSection = undefined; state.homeSettingsSection = tab.dataset.settingsTab; persist(); if (tab.dataset.settingsTab === "agents") vscode.postMessage({ type: "models.request" }); });
+    for (const tab of tabs) tab.addEventListener("click", () => { restoreSection = undefined; state.homeSettingsSection = tab.dataset.settingsTab; persist(); if (tab.dataset.settingsTab === "agents") vscode.postMessage({ type: "models.request" }); showTools(tab.dataset.settingsTab); });
     settings.querySelector('[role="tablist"]').addEventListener("keydown", event => {
       if (event.altKey || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
       const visible = [...tablist.querySelectorAll("[data-settings-tab]")].filter(available), index = visible.indexOf(document.activeElement);
@@ -65,6 +70,8 @@ globalThis.AgentFactorySettingsHome = {
     window.addEventListener("message", ({ data }) => {
       if (data.type === "control.center.project") { state.projectRoot = data.projectRoot; persist(); }
       home.receive(data);
+      toolCatalog.receive(data);
+      imageTool.receive(data);
       if (data.type === "host.initialize" && restoreSection) { choose(restoreSection); restoreSection = undefined; }
       if (data.type === "host.notice" && ["error", "warning"].includes(data.level)) { feedback.textContent = data.text; feedback.hidden = false; }
       if (["general.updated", "agent.preset.result", "agent.preset.field.result", "bot.prompt.saved", "bot.model.saved"].includes(data.type) && !data.error && !data.failed) feedback.hidden = true;

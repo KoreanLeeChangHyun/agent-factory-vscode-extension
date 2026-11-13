@@ -8,8 +8,8 @@ body.settings-home { --maestro-separator: var(--af-border); height: 100dvh; over
 .settings-home .control-home-header > div:first-child { display: flex; align-items: baseline; gap: 8px; }
 .settings-home .control-home-project { font-size: 15px; line-height: 20px; }
 .settings-home .control-home-eyebrow { font-size: 11px; line-height: 14px; margin-bottom: 0 !important; }
-/* Nine launchers: one row when wide, otherwise equal-width rows. */
-.settings-home .control-home-shortcuts { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; }
+/* Seven launchers: one row when wide, otherwise equal-width rows. */
+.settings-home .control-home-shortcuts { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .settings-home .control-home-primary,
 .settings-home .control-home-group,
 .settings-home .control-home-secondary { display: contents; }

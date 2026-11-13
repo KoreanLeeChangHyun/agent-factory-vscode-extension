@@ -26,6 +26,7 @@ exports.checkNativeElements = async function (page) {
     for (const mode of ['dark', 'light']) {
       await page.evaluate(mode => {
         document.body.className = 'vscode-' + mode;
+        document.documentElement.dataset.afTheme = 'auto';
         const values = { '--vscode-dropdown-background': mode === 'dark' ? '#243546' : '#e4edf6', '--vscode-dropdown-foreground': mode === 'dark' ? '#edf3fa' : '#152535',
           '--vscode-input-background': mode === 'dark' ? '#313131' : '#ffffff', '--vscode-input-foreground': mode === 'dark' ? '#dddddd' : '#222222',
           '--vscode-focusBorder': '#00aabb', '--vscode-input-border': '#789abc', '--vscode-dropdown-border': '#789abc' };

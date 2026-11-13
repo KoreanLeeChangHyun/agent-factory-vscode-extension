@@ -80,7 +80,7 @@ async function checkSettingsFit(page) {
       assert.ok(size.height - (box.y + box.height) <= 16, 'the common frame uses the editor height below the launchers: ' + JSON.stringify({ size, box }));
       assert.ok(box.y + box.height <= size.height + 1, 'settings fit inside the editor');
       assert.equal(await page.locator('.settings-tabs').getAttribute('aria-orientation'), 'horizontal');
-      assert.equal(await page.locator('.settings-tabs button:visible svg[aria-hidden="true"]').count(), 5);
+      assert.equal(await page.locator('.settings-tabs button:visible svg[aria-hidden="true"]').count(), 6);
       assert.ok((await page.locator('.settings-tabs').boundingBox()).height < 42, 'icon categories keep a compact row');
       assert.equal(await page.locator('.status-settings-heading').isVisible(), false, 'the toolbar shows icon tabs without a separate category title');
       const frameBounds = await page.locator('#status-settings').boundingBox(), tabBounds = await page.locator('.settings-tabs').boundingBox();
@@ -92,8 +92,10 @@ async function checkSettingsFit(page) {
       assert.deepEqual(clippedTabs, [], 'every category fits without clipping');
       if (size.width > 1000) assert.equal(await page.locator('.settings-tab-caption').first().evaluate(node => getComputedStyle(node).position), 'static', 'wide editors show the category names beside SVG icons');
       const shortcuts = await page.locator('.control-home-shortcuts').boundingBox();
-      const shortcutRows = size.width > 840 ? 1 : size.width > 440 ? 2 : 3;
-      assert.ok(shortcuts.height <= shortcutRows * 34 + (shortcutRows - 1) * 6, 'panel launchers retain their compact responsive rows');
+      const shortcutCount = await page.locator('.control-home-shortcuts button:visible').count();
+      const columns = size.width > 1040 ? 7 : size.width > 600 ? 4 : size.width > 440 ? 3 : 2;
+      const shortcutRows = Math.ceil(shortcutCount / columns);
+      assert.ok(shortcuts.height <= shortcutRows * 34 + (shortcutRows - 1) * 6, 'panel launchers retain their compact responsive rows: ' + JSON.stringify({size, shortcuts, shortcutRows, shortcutCount, columns}));
       if (tab === 'bot') {
         const editor = page.locator('#bot-prompt');
         await revealSetting(page, editor);
@@ -111,7 +113,7 @@ async function checkSettingsFit(page) {
         assert.equal(await editor.inputValue(), prompt);
       }
       if (tab === 'agents') {
-        assert.equal(await page.locator('#global-agent-settings [data-field="model"]').first().textContent(), 'gpt-6-astra');
+        assert.equal(await page.locator('#global-agent-settings [data-agent-role="main"] [data-field="model"]').textContent(), 'gpt-6-astra');
         assert.equal(await page.locator('#global-agent-settings .agent-preset-caption').textContent(), '세트 복제');
         assert.deepEqual(await page.locator('.agent-settings-columns span').allTextContents(), ['에이전트', '모델', '대체 모델', '추론', '빠른 모드']);
         assert.equal(await page.locator('.agent-fallback-model[data-agent-role="main"] .agent-fallback-value').textContent(), 'claude-opus-5-5');
@@ -195,3 +197,15 @@ async function checkSettingsFit(page) {
   fs.writeFileSync(path.join(artifactDir, 'measurements.json'), JSON.stringify(measurements, null, 2));
 }
 module.exports = { checkSettingsFit, settleSettings, revealSetting, scrollPages, scrollToPage, horizontalOverflow };
+
+// The chat no longer has a settings gear. Provider recovery still exposes its local preferences;
+// these browser checks exercise that public host-message route without clicking hidden controls.
+async function openRecoveryPreferences(page, section = 'general') {
+  for (const detected of [true, false]) {
+    await page.evaluate(detected => window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'providers.status', busy: false, errors: {}, providers: [{ id: 'codex', detected }]
+    } })), detected);
+  }
+  await page.locator('#settings-tab-' + section).click();
+}
+module.exports.openRecoveryPreferences = openRecoveryPreferences;

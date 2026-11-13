@@ -6,8 +6,9 @@
   const language = globalThis.AgentFactoryI18n.locale("auto", document.documentElement.dataset.hostLanguage);
   const t = (key, ...args) => globalThis.AgentFactoryI18n.format(key, language, ...args);
   let notes, workDetail;
+  globalThis.AgentFactoryPerfMonitor?.(message => vscode.postMessage(message), () => "control:" + controlView);
   // Each editor tab shows one screen. Tabs saved before separate editors keep the section they showed.
-  const VIEWS = ["home", "performers", "dashboard", "flow", "logs", "docs", "notes", "tools", "connections"];
+  const VIEWS = ["home", "performers", "dashboard", "flow", "logs", "docs", "notes", "connections"];
   const initialView = document.body.dataset.controlView;
   let controlView = saved.controlView === "usage" ? "dashboard" : VIEWS.includes(saved.controlView) ? saved.controlView : VIEWS.includes(initialView) ? initialView
     : saved.flowsVisible === true ? "flow" : saved.usageVisible === true ? "dashboard" : saved.logsVisible === true ? "logs" : "home";
@@ -18,11 +19,12 @@
   let logQuery = saved.logQuery;
   let flowCollapsed = Array.isArray(saved.flowCollapsed) ? saved.flowCollapsed : [];
   let flowPerSession = Number.isSafeInteger(saved.flowPerSession) && saved.flowPerSession > 0 ? saved.flowPerSession : 5;
-  const persist = () => { vscode.setState({ controlView, work: workDetail?.state() || saved.work, flowCollapsed, flowPerSession, dashboard: dashboardState, notesVisible, notesScope: notes?.selectedNotesScope ?? saved.notesScope, notesExplorerHidden: notes?.explorerHidden ?? saved.notesExplorerHidden, notesExplorerWidth: notes?.explorerWidth ?? saved.notesExplorerWidth, noteDraft: notes ? ((notes.noteDirty || notes.noteSending) ? notes.noteDraft : null) : saved.noteDraft, logsVisible, logQuery, docs: docsState, centerViewVersion: 3, centerSelection: state.centerSelection, centerFilter: state.centerFilter, centerView: state.centerView, centerCollapsed: state.centerCollapsed, centerDetailOpen: state.centerDetailOpen, centerCommandLog: state.centerCommandLog, projectRoot: state.projectRoot, workerOrder: state.workerOrder, domainOrder: state.domainOrder, centerListWidth: state.centerListWidth, domainDetailWidth: state.domainDetailWidth, centerScope: state.centerScope }); };
+  let flowSessionCount = Number.isSafeInteger(saved.flowSessionCount) && saved.flowSessionCount > 0 ? saved.flowSessionCount : 5;
+  const persist = () => { vscode.setState({ controlView, work: workDetail?.state() || saved.work, flowCollapsed, flowPerSession, flowSessionCount, dashboard: dashboardState, notesVisible, notesScope: notes?.selectedNotesScope ?? saved.notesScope, notesExplorerHidden: notes?.explorerHidden ?? saved.notesExplorerHidden, notesExplorerWidth: notes?.explorerWidth ?? saved.notesExplorerWidth, noteDraft: notes ? ((notes.noteDirty || notes.noteSending) ? notes.noteDraft : null) : saved.noteDraft, logsVisible, logQuery, docs: docsState, centerViewVersion: 3, centerSelection: state.centerSelection, centerFilter: state.centerFilter, centerView: state.centerView, centerCollapsed: state.centerCollapsed, centerDetailOpen: state.centerDetailOpen, centerCommandLog: state.centerCommandLog, projectRoot: state.projectRoot, workerOrder: state.workerOrder, domainOrder: state.domainOrder, centerListWidth: state.centerListWidth, domainDetailWidth: state.domainDetailWidth, centerScope: state.centerScope }); };
   document.documentElement.lang = language;
   globalThis.AgentFactoryI18n.apply(document, language);
   notes = globalThis.AgentFactoryChat.notes({ saved, persist, vscode, t });
-  const _hostDialog = globalThis.AgentFactoryChat.hostDialog({ vscode });
+  globalThis.AgentFactoryChat.hostDialog({ vscode });
   function hideNotes() {
     if (notesVisible) notes.setNotesOpen(false);
     notesVisible = false;
@@ -65,7 +67,6 @@
   const dashboardSection = document.getElementById("control-dashboard");
   const dashboard = globalThis.AgentFactoryControlDashboard({ container: dashboardSection, vscode, t, language, saved: dashboardState,
     persist(value) { dashboardState = value; persist(); }, openLogs: showLogs });
-  const toolsScreen = globalThis.AgentFactoryControlTools({ container: document.getElementById("control-tools-panel"), vscode, t });
   const docsSection = document.getElementById("control-docs");
   const docs = globalThis.AgentFactoryControlDocs({ container: docsSection, vscode, t, language, saved: docsState,
     persist(value) { docsState = value; persist(); } });
@@ -85,7 +86,7 @@
     hideNotes();
     controlView = view; flowsVisible = view === "flow"; logsVisible = view === "logs"; dashboardVisible = view === "dashboard"; docsVisible = view === "docs";
     notesVisible = view === "notes";
-    logs.setVisible(logsVisible); dashboard.setVisible(dashboardVisible); showView(); docs.setVisible(docsVisible); toolsScreen.setVisible(view === "tools");
+    logs.setVisible(logsVisible); dashboard.setVisible(dashboardVisible); showView(); docs.setVisible(docsVisible);
     if (notesVisible) notes.setNotesOpen(true);
     persist();
   }
@@ -101,7 +102,7 @@
   const flowSection = document.getElementById("control-flow");
   function showFlows() { if (controlView === "flow") { hideNotes(); showView(); persist(); } }
   const teamRooms = globalThis.AgentFactoryTeamRooms({ vscode: documentVscode, t });
-  const flows = globalThis.AgentFactoryControlFlow({ container: flowSection, vscode: documentVscode, t, show: showFlows, teamRooms, saved: flowCollapsed, perSession: flowPerSession, persistPerSession(value) { flowPerSession = value; persist(); }, openDetail(item, tab) { workDetail?.select(item, true, tab); }, onModel(model) { workDetail?.update(model); },
+  const flows = globalThis.AgentFactoryControlFlow({ container: flowSection, vscode: documentVscode, t, show: showFlows, teamRooms, saved: flowCollapsed, sessionCount: flowSessionCount, persistSessionCount(value) { flowSessionCount = value; persist(); vscode.postMessage({ type: "control.flow.sessionLimit", count: value }); }, onSessionDisplay(value) { flowSessionCount = value.count; persist(); }, perSession: flowPerSession, persistPerSession(value) { flowPerSession = value; persist(); }, openDetail(item, tab) { workDetail?.select(item, true, tab); }, onModel(model) { workDetail?.update(model); },
     persist(value) { flowCollapsed = value; persist(); vscode.postMessage({ type: "control.flow.collapsed", ids: value }); } });
   workDetail = globalThis.AgentFactoryWorkDetail({ container: flowSection, vscode, t, language, saved: saved.work, persist,
     onSelection(item) { center.showControls(item); performers?.setContext(item); rolePools?.setContext(item); conductorQueue.setContext(item); },
@@ -123,13 +124,13 @@
     dashboardSection.hidden = !dashboardVisible;
     logSection.hidden = !logsVisible;
     docsSection.hidden = !docsVisible;
-    for (const view of ["tools", "connections"]) document.getElementById("control-" + view + "-panel").hidden = controlView !== view;
+    document.getElementById("control-connections-panel").hidden = controlView !== "connections";
     workspace.style.display = "none";
     if (logTools) logTools.hidden = !logsVisible;
     if (dashboardTools) dashboardTools.hidden = !dashboardVisible;
     if (docsTools) docsTools.hidden = !docsVisible;
     if (flowTools) flowTools.hidden = !flowsVisible;
-    refreshButton.hidden = logsVisible || dashboardVisible || docsVisible || controlView === "tools" || controlView === "connections";
+    refreshButton.hidden = logsVisible || dashboardVisible || docsVisible || controlView === "connections";
     for (const selector of ["#maestro-scope-switch", ".maestro-header > .maestro-search", ".maestro-filter-menu"]) {
       const node = document.querySelector(selector); if (node) node.style.display = "none";
     }
@@ -172,7 +173,6 @@
     if (message.type === "notes.list.result" || message.type === "notes.save.result" || message.type === "notes.insert.result" || message.type === "notes.attachment.result") { notes.receiveNotes(message); return; }
     dashboard.receive(message);
     logs.receive(message);
-    if (toolsScreen.receive(message)) return;
     if (message.type === "experience.result" || message.type === "docs.sync.result" || message.type === "control.docs.open" || message.type === "docs.list" || message.type === "docs.read" || message.type === "docs.diagram" || message.type === "docs.changed" || message.type === "docs.tree.state") { docs.receive(message); return; }
     if (message.type === "control.logs.selection") { showLogs(message.selection); return; }
     rolePools?.receive(message);
@@ -190,6 +190,7 @@
     } else if (message.type === "team.history") {
       center.teamHistoryResult(message);
     } else if (message.type === "control.center.project") {
+      if (message.view === "flow" && !Number.isSafeInteger(message.flowSessionCount)) vscode.postMessage({ type: "control.flow.sessionLimit", count: flowSessionCount });
       if (Array.isArray(message.flowCollapsed)) { flowCollapsed = message.flowCollapsed; persist(); }
       // VS Code returns this saved state to the host when it restores the tab after reload or restart.
       if (typeof message.projectRoot === "string" && message.projectRoot !== state.projectRoot) { state.projectRoot = message.projectRoot; persist(); }
@@ -218,7 +219,6 @@
   showView();
   if (logsVisible) logs.setVisible(true);
   if (docsVisible) docs.setVisible(true);
-  if (controlView === "tools") toolsScreen.setVisible(true);
   if (dashboardVisible) dashboard.setVisible(true);
   if (notesVisible) notes.setNotesOpen(true);
   vscode.postMessage({ type: "client.ready" });

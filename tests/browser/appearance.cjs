@@ -16,7 +16,7 @@ async function checkAppearance(page) {
     document.documentElement.style.setProperty('--vscode-input-background', '#fafafa');
     document.body.className = 'vscode-light';
   });
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page);
   await page.locator('#ui-language').selectOption('ko');
   const select = page.locator('#general-color-theme');
   assert.equal(await page.locator('label[for="general-color-theme"] span').textContent(), '색상 테마');
@@ -70,7 +70,7 @@ async function checkAppearance(page) {
     document.body.className = 'vscode-dark';
   });
   assert.equal((await read()).input, '#181818', 'Live host surface changes are preserved');
-  await page.locator('#status-settings-button').click();
+  await page.keyboard.press('Escape');
   await page.locator('#prompt').focus();
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.composer')).borderTopColor === 'rgb(50, 150, 246)'
     && getComputedStyle(document.getElementById('send-button')).backgroundColor === 'rgb(36, 133, 231)');
@@ -92,7 +92,7 @@ async function checkAppearance(page) {
       await page.locator('.composer-region').screenshot({ path: path.join(process.env.AF_APPEARANCE_ARTIFACT_DIR, `agent-factory-blue-composer-${width}.png`) });
     }
   }
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page);
   await select.selectOption('radix-gray-blue');
   await page.evaluate(() => document.documentElement.style.setProperty('--vscode-button-background', '#335577'));
   assert.equal((await read()).primary, '#0090ff', 'Preset survives a host theme change');
@@ -108,7 +108,7 @@ async function checkAppearance(page) {
   assert.equal(await page.locator('#general-settings-status').isVisible(), false);
   await page.reload();
   await update('carbon-gray-100');
-  if (!await select.isVisible()) await page.locator('#status-settings-button').click();
+  if (!await select.isVisible()) await require('./settings-fit.cjs').openRecoveryPreferences(page);
   assert.equal(await select.inputValue(), 'carbon-gray-100', 'Restored host preference applies after reload');
   assert.equal((await read()).primary, '#0f62fe');
   await page.evaluate(() => { document.documentElement.style.setProperty('--vscode-button-background', '#ffff00'); document.body.className = 'vscode-high-contrast'; });
@@ -129,10 +129,10 @@ async function checkAppearance(page) {
 async function checkControlCenterAppearance(page) {
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   assert.equal(await page.locator('html').getAttribute('data-af-theme'), 'agent-factory-blue');
-  await page.locator('#domain-center').waitFor();
+  await page.locator('#control-flow').waitFor();
   assert.equal(await page.locator('.maestro-views').count(), 0);
   const neutral = () => page.evaluate(() => {
-    const selectors = ['.maestro-center', '.maestro-header', '.maestro-search input'];
+    const selectors = ['.maestro-center', '.maestro-header', '#control-flow .flow-viewport'];
     return selectors.map(selector => {
       const n = document.querySelector(selector), style = getComputedStyle(n);
       return [style.backgroundColor, style.color, n.getBoundingClientRect().height];
@@ -160,7 +160,7 @@ async function checkControlCenterAppearance(page) {
       }
     }
   }
-  const search = page.locator('#domain-search');
+  const search = page.locator('#control-flow .flow-viewport');
   await search.focus();
   assert.equal(await search.evaluate(n => document.activeElement === n), true);
   await page.evaluate(() => {

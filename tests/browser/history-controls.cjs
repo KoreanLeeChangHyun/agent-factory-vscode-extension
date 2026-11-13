@@ -25,6 +25,9 @@ async function checkHistoryControls(page) {
         ['foreground', 'editor-foreground', 'terminal-foreground'].forEach(name => root.style.setProperty('--vscode-' + name, colors[0]));
         ['editor-background', 'terminal-background'].forEach(name => root.style.setProperty('--vscode-' + name, colors[1]));
         root.style.setProperty('--vscode-editorWidget-background', colors[2]);
+        root.style.setProperty('--vscode-button-secondaryBackground', colors[2]);
+        root.style.setProperty('--vscode-button-secondaryForeground', colors[0]);
+        root.style.setProperty('--vscode-button-secondaryHoverBackground', colors[4]);
         root.style.setProperty('--vscode-panel-border', colors[3]);
         root.style.setProperty('--vscode-toolbar-hoverBackground', colors[4]);
         root.style.setProperty('--vscode-focusBorder', colors[5]);
@@ -38,6 +41,7 @@ async function checkHistoryControls(page) {
       assert.equal(await next.textContent(), '다음 메시지');
       assert.equal(await older.textContent(), '이전 대화 불러오기');
       assert.equal(await next.isDisabled(), true);
+      await page.evaluate(() => document.activeElement?.blur());
       await page.mouse.move(width - 2, 738);
       const measured = await page.evaluate(() => {
         const buttons = [...document.querySelectorAll('.history-pages button, .history-older')];
@@ -56,13 +60,14 @@ async function checkHistoryControls(page) {
           assert.equal(button.color, rgb(colors[0]));
           if (i !== 1) assert.ok(contrast(button.color, button.background) >= 4.5);
         }
-        assert.equal(measured[1].opacity, '0.5');
+        assert.equal(measured[1].opacity, '1', 'Disabled text keeps contrast; availability is expressed by its disabled state');
         await page.keyboard.press('Tab');
         await previous.focus();
         assert.equal(await previous.evaluate(button => getComputedStyle(button).outlineWidth), '2px');
         await previous.hover();
         assert.equal(await previous.evaluate(button => getComputedStyle(button).backgroundColor), rgb(colors[4]));
       }
+      await page.evaluate(() => document.activeElement?.blur());
       await page.mouse.move(width - 2, 738);
       await page.evaluate(() => document.activeElement.blur());
       const artifactDir = process.env.AF_HISTORY_CONTROLS_ARTIFACT_DIR;
@@ -84,7 +89,7 @@ async function checkHistoryControls(page) {
       await settle();
       assert.equal(await page.locator('#timeline .message').last().getAttribute('data-id'), 'history-ui-400');
       await older.click();
-      assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'history.request').at(-1)), { type: 'history.request', before: 'earlier-boundary' });
+      assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'history.request').at(-1)), { type: 'history.request', before: 'earlier-boundary', session: undefined });
       await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'conversation.history', agentId: 'history-ui-agent', history: { conversationId: 'history-ui-conversation', messages: [{ type: 'assistant', phase: 'final', id: 'history-ui-earlier', runId: 'history-run-earlier', text: 'Earlier provider content preserved' }] } } })));
       await page.waitForSelector('[data-id="history-ui-earlier"]');
       assert.equal(await older.isVisible(), false, 'Only an exhausted provider cursor hides the load control');

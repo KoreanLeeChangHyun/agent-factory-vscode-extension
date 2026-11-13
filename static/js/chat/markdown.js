@@ -7,7 +7,7 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   } = host;
 
   const markdown = typeof globalThis.markdownit === "function"
-    ? globalThis.markdownit({ html: false, linkify: true, typographer: false }).use(markdownMath).use(markdownSafeMarkup)
+    ? globalThis.markdownit({ html: false, linkify: true, typographer: false }).use(markdownMath).use(markdownSafeMarkup).use(markdownCjkEmphasis)
     : undefined;
   // Heavy renderers load beside markdown-it only when a message needs them.
   const vendorBase = document.querySelector('script[src*="markdown-it.min.js"]')?.src;
@@ -83,11 +83,15 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     fragment.innerHTML = markdown.render(text, environment);
     const previous = markdownParts.get(container) || [];
     const existing = Array.from(container.childNodes);
-    const sources = [];
+    const parts = [];
     const children = Array.from(fragment.content.childNodes).map(function (node, index) {
       const source = node.outerHTML ?? node.textContent;
-      sources.push(source);
-      const kept = (previous[index] === source && existing[index]) || (node.nodeType === Node.ELEMENT_NODE && reusablePart(source)) || node;
+      // Decorations (copy controls, execution references) can change DOM indices between renders.
+      // Reuse the actual parsed node, never whichever child now occupies its former position.
+      const old = previous[index];
+      const kept = (old?.source === source && old.node.parentNode === container && old.node) ||
+        (node.nodeType === Node.ELEMENT_NODE && reusablePart(source)) || node;
+      parts.push({ source, node: kept });
       if (activeReuse) {
         activeReuse.used.add(kept);
         const list = activeReuse.next.get(source) || [];
@@ -96,8 +100,15 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       }
       return kept;
     });
-    container.replaceChildren(...children);
-    markdownParts.set(container, sources);
+    // Same result as replaceChildren(...children), but the unchanged leading parts stay attached:
+    // a streaming answer grows at its end, so each update detaches and inserts only the changed tail.
+    let same = 0;
+    while (same < children.length && same < existing.length && existing[same] === children[same]) same++;
+    if (same !== children.length || same !== existing.length) {
+      for (let index = existing.length - 1; index >= same; index--) existing[index].remove();
+      container.append(...children.slice(same));
+    }
+    markdownParts.set(container, parts);
     finishAssistantMarkdown(container);
   }
   function appendAssistantMarkdown(container, text, environment) {
@@ -172,6 +183,30 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   }
   // Model HTML stays escaped except attribute-free inline formatting tags, and table alignment
   // becomes a class because the webview CSP drops inline style attributes.
+  // CommonMark only closes `**` after punctuation when a space or punctuation follows, so Korean particles break
+  // `**모바일 앱(1번)**을` and the asterisks stay visible. Next to Korean, Chinese or Japanese text an asterisk run
+  // may also close (or open) on that side.
+  function markdownCjkEmphasis(md) {
+    const prototype = md.inline.State.prototype;
+    if (prototype.scanDelims.cjkEmphasis) return;
+    const original = prototype.scanDelims;
+    const cjk = code => (code >= 0x1100 && code <= 0x11FF) || (code >= 0x2E80 && code <= 0x9FFF) ||
+      (code >= 0xA960 && code <= 0xA97F) || (code >= 0xAC00 && code <= 0xD7FF) || (code >= 0xF900 && code <= 0xFAFF) ||
+      (code >= 0xFF00 && code <= 0xFFEF);
+    const blank = code => Number.isNaN(code) || md.utils.isWhiteSpace(code);
+    const scanDelims = function (start, canSplitWord) {
+      const result = original.call(this, start, canSplitWord);
+      if (this.src.charCodeAt(start) !== 0x2A) return result;
+      const before = start > 0 ? this.src.charCodeAt(start - 1) : NaN;
+      const after = start + result.length < this.posMax ? this.src.charCodeAt(start + result.length) : NaN;
+      if (!result.can_close && !blank(before) && cjk(after)) result.can_close = true;
+      if (!result.can_open && !blank(after) && cjk(before)) result.can_open = true;
+      return result;
+    };
+    scanDelims.cjkEmphasis = true;
+    prototype.scanDelims = scanDelims;
+  }
+
   function markdownSafeMarkup(md) {
     const safeTags = new Set(["u", "mark", "sub", "sup", "kbd", "ins", "del", "s", "small", "br"]);
     md.inline.ruler.after("escape", "safe_inline_tag", function (state, silent) {

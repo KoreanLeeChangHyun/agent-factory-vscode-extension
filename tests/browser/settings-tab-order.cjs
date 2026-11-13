@@ -11,7 +11,7 @@ async function checkSettingsTabOrder(page) {
   const tab = id => page.locator('#settings-tab-' + id);
   const order = () => page.locator('.settings-tabs [data-settings-tab]').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => node.dataset.settingsTab));
   const selected = () => page.locator('.settings-tabs [aria-selected="true"]').getAttribute('data-settings-tab');
-  assert.deepEqual(await order(), ['general', 'agents', 'providers', 'status', 'bot']);
+  assert.deepEqual(await order(), ['general', 'agents', 'providers', 'tools', 'status', 'bot']);
   assert.equal(await page.locator('.settings-tabs').getAttribute('aria-orientation'), 'horizontal');
   await tab('status').dragTo(tab('general'), { targetPosition: { x: 1, y: 16 } });
   assert.deepEqual((await order()).slice(0, 3), ['status', 'general', 'agents']);

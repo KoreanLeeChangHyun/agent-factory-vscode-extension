@@ -13,9 +13,9 @@ globalThis.AgentFactoryChat.sessionMentions = function (host) {
   const TRIGGER = /(^|\s)@([^\s@]*)$/u;
   const MENTION = /(?:^|\s)@([Aa]?\d{1,3})(?![0-9A-Za-z])/gu;
   const EVERYONE_WORD = "전체";
-  const EVERYONE = /(?:^|\s)@(?:전체|all|everyone)(?![0-9A-Za-z])/iu;
+  const EVERYONE = /(?:^|\s)@(?:전체|all|everyone)(?![0-9a-z])/iu;
   // Mention tokens shown in colour: "@A01", "@1" and "@전체".
-  const TOKEN = /(^|\s)(@(?:[Aa]?\d{1,3}|전체|all|everyone))(?![0-9A-Za-z])/giu;
+  const TOKEN = /(^|\s)(@(?:a?\d{1,3}|전체|all|everyone))(?![0-9a-z])/giu;
   const ALL = { agentId: "", number: EVERYONE_WORD, everyone: true };
 
   const normal = value => "A" + String(Number(String(value).replace(/^[Aa]/, ""))).padStart(2, "0");

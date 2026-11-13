@@ -10,7 +10,7 @@ async function checkStatusCustomizationLayout(page) {
   const originalItems = await page.evaluate(() => window.saved.statusItems ??
     Array.from(document.querySelectorAll('#status-bar [data-item-id]'), element => element.dataset.itemId));
   const settings = page.locator('#status-settings');
-  const button = page.locator('#status-settings-button');
+  const button = page.locator('#model-button');
   const layout = () => page.evaluate(() => {
     const rect = selector => {
       const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
@@ -49,7 +49,7 @@ async function checkStatusCustomizationLayout(page) {
       await setItems(['status', 'agents', 'project', 'branch', 'context', 'queue']);
       assert.equal(await settings.isHidden(), true);
       const before = await layout();
-      await button.click();
+      await require('./settings-fit.cjs').openRecoveryPreferences(page, 'status');
       await page.locator("#settings-tab-status").click();
       await settings.locator('#settings-panel-status').evaluate(element => { element.scrollTop = 0; });
       const box = await settings.boundingBox();
@@ -75,20 +75,20 @@ async function checkStatusCustomizationLayout(page) {
         const rect = element.getBoundingClientRect();
         return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === element;
       }), true);
-      const source = settings.locator('[data-item-id="agents"]');
-      const target = settings.locator('[data-item-id="status"]');
+      const source = settings.locator('[data-scope="conductor"][data-item-id="agents"]');
+      const target = settings.locator('[data-scope="conductor"][data-item-id="status"]');
       await source.dragTo(target, { targetPosition: { x: 12, y: 4 } });
       await page.waitForFunction(() => window.saved.statusItems[0] === 'agents');
       assert.deepEqual(await page.evaluate(() => window.saved.statusItems.slice(0, 2)), ['agents', 'status']);
-      const down = settings.locator('[data-item-id="agents"] button').last();
+      const down = settings.locator('[data-scope="conductor"][data-item-id="agents"] button').last();
       assert.equal(await down.locator('svg[aria-hidden="true"]').count(), 1);
       assert.equal((await down.textContent()).trim(), '');
       await down.focus();
       await page.keyboard.press('Enter');
       assert.deepEqual(await page.evaluate(() => window.saved.statusItems.slice(0, 2)), ['status', 'agents']);
-      assert.equal(await settings.locator('[data-item-id="agents"] button').last().evaluate(element => document.activeElement === element), true);
-      assert.ok(await settings.locator('[data-item-id="agents"]').evaluate(element => element.getBoundingClientRect().height < 60), 'Selected rows must stay compact');
-      await settings.locator('[data-item-id="goalBudget"] input').scrollIntoViewIfNeeded();
+      assert.equal(await settings.locator('[data-scope="conductor"][data-item-id="agents"] button').last().evaluate(element => document.activeElement === element), true);
+      assert.ok(await settings.locator('[data-scope="conductor"][data-item-id="agents"]').evaluate(element => element.getBoundingClientRect().height < 60), 'Selected rows must stay compact');
+      await settings.locator('[data-scope="conductor"][data-item-id="goalBudget"] input').scrollIntoViewIfNeeded();
       assert.equal(await settings.locator('.status-settings-heading').evaluate(element => {
         const rect = element.getBoundingClientRect();
         return element.contains(document.elementFromPoint(rect.x + 2, rect.y + rect.height / 2));
@@ -97,7 +97,7 @@ async function checkStatusCustomizationLayout(page) {
         const rect = element.getBoundingClientRect();
         return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       }), true, 'Settings tabs must stay clickable while the content scrolls');
-      await settings.locator('[data-item-id="goalBudget"] input').check();
+      await settings.locator('[data-scope="conductor"][data-item-id="goalBudget"] input').check();
       assert.ok(await page.evaluate(() => window.saved.statusItems.includes('goalBudget')));
       assert.equal(await settings.locator('#settings-tab-usage, #account-usage').count(), 0, 'usage is available in the separate dashboard');
       await page.keyboard.press('Escape');
@@ -117,21 +117,21 @@ module.exports = { checkStatusCustomizationLayout };
 async function checkStatusAvailability(page) {
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   const items = ['status', 'goalTokens', 'goalBudget', 'goalTime', 'contextUsed', 'weekly'];
-  await emit({ type: 'host.initialize', runtimeAvailable: true, statusItems: items, capabilities: { submit: {}, send: {} } });
+  await emit({ type: 'host.initialize', role: 'main', conductorChat: true, runtimeAvailable: true, statusItems: items, capabilities: { submit: {}, send: {} } });
   await emit({ type: 'goal.updated', goal: null });
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page, 'status');
   await page.locator('#settings-tab-status').click();
   const bar = page.locator('#status-bar');
   // Unavailable metrics leave the status bar; the settings list keeps them, marked unavailable.
   for (const id of items.slice(1)) {
     assert.equal(await bar.locator(`[data-item-id="${id}"]`).count(), 0);
-    assert.equal(await page.locator(`#status-settings [data-item-id="${id}"]`).getAttribute('data-available'), 'false');
+    assert.equal(await page.locator(`#status-settings [data-scope="conductor"][data-item-id="${id}"]`).getAttribute('data-available'), 'false');
   }
   assert.equal(await page.getByText('Some metrics are unavailable', { exact: true }).count(), 0);
   await emit({ type: 'goal.updated', goal: { status: 'active', tokensUsed: 0, timeUsedSeconds: 0, tokenBudget: 500 } });
   for (const id of ['goalTokens', 'goalBudget', 'goalTime']) {
     assert.equal(await bar.locator(`[data-item-id="${id}"]`).count(), 1, 'Zero is a provided value');
-    assert.equal(await page.locator(`#status-settings [data-item-id="${id}"]`).getAttribute('data-available'), 'true');
+    assert.equal(await page.locator(`#status-settings [data-scope="conductor"][data-item-id="${id}"]`).getAttribute('data-available'), 'true');
   }
   await emit({ type: 'goal.updated', goal: null });
   assert.equal(await bar.locator('[data-item-id="goalBudget"]').count(), 0);
@@ -148,7 +148,7 @@ async function checkStatusAccountWindows(page) {
   const artifactDir = artifactDirectory('status-account-windows', process.env.AF_STATUS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
-  await emit({ type: 'host.initialize', runtimeAvailable: true, model: 'gpt-6.1-sol', locale: 'ko', projectName: 'factory', branch: 'main',
+  await emit({ type: 'host.initialize', role: 'main', conductorChat: false, performerStatusItems: ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue'], runtimeAvailable: true, model: 'gpt-6.1-sol', locale: 'ko', projectName: 'factory', branch: 'main',
     contextUsedTokens: 10000, contextWindowTokens: 200000, capabilities: { submit: {}, send: {} } });
   const bar = page.locator('#status-bar');
   assert.deepEqual(await page.evaluate(() => window.saved.statusItems), ['status', 'project', 'branch', 'fiveHourRemaining', 'weeklyRemaining', 'queue']);
@@ -200,7 +200,7 @@ async function checkStatusRoleSettings(page) {
   assert.deepEqual(await shown('conductor'), conductorItems);
   assert.deepEqual(await shown('performer'), performerItems);
   assert.deepEqual(await numbers('performer'), ['1', '2', '3', '4', '5', '6', '7']);
-  assert.deepEqual(await settings.locator('.status-scope-column .status-catalog-heading').allTextContents(), ['지휘자 상태바 · 6', '수행자 상태바 · 7']);
+  assert.deepEqual(await settings.locator('.status-scope-column .status-catalog-heading').allTextContents(), ['지휘자 상태바 · 6', '단독자·보조자 상태바 · 7']);
   const [left, right] = await Promise.all(['conductor', 'performer'].map(scope => column(scope).boundingBox()));
   assert.ok(left.x + left.width <= right.x && Math.abs(left.y - right.y) <= 1, 'conductor on the left, performer on the right');
   assert.equal(await settings.locator('.status-preview').filter({ hasText: '다른 역할 상태바' }).count(), 0);
@@ -221,7 +221,7 @@ async function checkStatusRoleSettings(page) {
   assert.equal(await settings.locator('.status-available-column').first().evaluate(node => getComputedStyle(node).borderTopStyle), 'solid');
   assert.ok(await column('conductor').locator('.status-catalog-row').first().evaluate(node => node.getBoundingClientRect().height >= 30));
   const sideActions = scope => settings.locator(`.status-side-actions[data-scope="${scope}"] button`);
-  assert.deepEqual(await sideActions('conductor').allTextContents(), ['기본값으로', '모두 해제', '수행자 상태바에 복사']);
+  assert.deepEqual(await sideActions('conductor').allTextContents(), ['기본값으로', '모두 해제', '단독자·보조자 상태바에 복사']);
   assert.deepEqual(await sideActions('performer').allTextContents(), ['기본값으로', '모두 해제', '지휘자 상태바에 복사']);
   assert.equal(await sideActions('conductor').first().isDisabled(), true, 'a list at its defaults has nothing to restore');
 

@@ -24,11 +24,11 @@ const COMMANDS: readonly { readonly pattern: RegExp; readonly accept?: (match: s
   { pattern: /\bgit\s+checkout\b[^\n`;|&]*?\s(?:--|\.)(?=[\s`;|&]|$)[^\n`]*/g },
   { pattern: /\bgit\s+restore\b[^\n`]*/g, accept: match => !/\s--staged\b/.test(match) || /\s(?:--worktree|-W)\b/.test(match) },
   { pattern: /\bgit\s+reset\b[^\n`]*?\s--hard\b[^\n`]*/g },
-  { pattern: /\bgit\s+clean\b[^\n`]*/g, accept: match => /\s(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?=[\s`]|$)/.test(match) },
+  { pattern: /\bgit\s+clean\b[^\n`]*/g, accept: match => /\s(?:-(?=[a-zA-Z]*f)[a-zA-Z]+|--force)(?=[\s`]|$)/.test(match) },
   { pattern: /\bgit\s+push\b[^\n`]*?(?:\s--force(?:-with-lease)?\b|\s-[a-zA-Z]*f(?=[\s`]|$)|\s\+\S)[^\n`]*/g },
   { pattern: /\bgit\s+stash\s+(?:drop|clear)\b[^\n`]*/g },
   { pattern: /\bgit\s+branch\b[^\n`]*?\s(?:-D|--delete\s+--force|--force\s+--delete)\b[^\n`]*/g },
-  { pattern: /\brm\s+[^\n`]*/g, accept: match => /\s(?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)(?=[\s`]|$)/.test(match) }
+  { pattern: /\brm\s+[^\n`]*/g, accept: match => /\s(?:-(?=[a-zA-Z]*[rRf])[a-zA-Z]+|--recursive|--force)(?=[\s`]|$)/.test(match) }
 ];
 
 // Prose that discards uncommitted work without naming a command.

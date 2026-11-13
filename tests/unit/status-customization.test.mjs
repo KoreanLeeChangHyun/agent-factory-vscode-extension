@@ -29,6 +29,13 @@ function harness() {
       replaceChildren() { this.children = []; },
       addEventListener(name, fn) { this.handlers[name] = fn; },
       contains(target) { return target === this || this.children.some(child => child.contains(target)); },
+      closest(selector) {
+        assert.equal(selector, "[hidden]");
+        for (let node = this; node; node = node.parent) {
+          if (node.hidden || Object.hasOwn(node.attrs, "hidden")) return node;
+        }
+        return null;
+      },
       querySelectorAll(selector) {
         const all = this.children.flatMap(child => [child, ...child.querySelectorAll(selector)]);
         if (selector === '[data-preview-id]') return all.filter(child => child.dataset.previewId);

@@ -67,7 +67,7 @@
       if (!cd) break;
       rest = rest.slice(cd[0].length);
     }
-    const end = rest.search(/\s(?:&&|\|\||\||;)\s|\s(?:&&|\|\||\|)$/);
+    const end = rest.search(/(?:\s(?:&&|\|\||\||;)\s)|(?:\s(?:&&|\|\||\|)$)/);
     const segment = end >= 0 ? rest.slice(0, end) : rest;
     const words = shellWords(segment);
     while (words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]) || ["env", "sudo", "command", "time", "nice"].includes(words[0]))) words.shift();
@@ -319,7 +319,7 @@
   }
 
   function pathSegments(path) {
-    return String(path).replace(/\/+$/, "").split("/").filter(Boolean);
+    return String(path).split("/").filter(Boolean);
   }
 
   /**
@@ -758,7 +758,20 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     if (row && row.matches(":focus-visible")) showTooltip(row);
   });
   timeline.addEventListener("focusout", hideTooltip);
-  timeline.addEventListener("scroll", hideTooltip, { passive: true });
+  timeline.addEventListener("scroll", function () {
+    const focused = document.activeElement?.closest?.(".act-row:focus-visible");
+    const row = focused || timeline.querySelector(".act-row:hover");
+    if (row && timeline.contains(row)) {
+      const bounds = timeline.getBoundingClientRect(), rect = row.getBoundingClientRect();
+      if (rect.bottom > bounds.top && rect.top < bounds.bottom) {
+        // Programmatic scrolling can finish after pointerover. Keep its pending delay,
+        // and reposition an already visible tooltip without cancelling the hover.
+        if (focused || (tooltip && !tooltip.hidden)) showTooltip(row);
+        return;
+      }
+    }
+    hideTooltip();
+  }, { passive: true });
   // Arrow keys move between action rows; Escape closes the tooltip.
   timeline.addEventListener("keydown", function (event) {
     const row = event.target.closest?.(".act-row");

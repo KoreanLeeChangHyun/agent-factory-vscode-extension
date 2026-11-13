@@ -93,12 +93,13 @@ async function checkRequestTracking(page) {
   await emit({ type: 'requests.state', requests: requests() });
   assert.equal((await noList()).list, 0, 'The area does not reappear after reentering');
   // What the chat's list used to show, now read from the same records the graph draws.
-  const chatRows = { 'dark-theme': { stage: '◔ 대기 · 정체', meta: '다음: 지휘자 · 세션 실행 대기' }, 'interview-topic': { stage: '◔ 대기', meta: '다음: 사용자 · 인터뷰' },
-    'plan-ideas': { stage: '◌ 진행 중', meta: '다음: 지휘자 · 지휘자가 기획 내용 정리 중' }, deploy: { stage: '◔ 대기', meta: '다음: 사용자 · 지휘자가 답변을 기다림' },
-    'pdf-export': { stage: '◔ 대기', meta: '다음: 수행자 · 수행자 작업 중' }, sidebar: { stage: '◌ 진행 중', meta: '다음: 지휘자 · 지휘자 처리 중' }, lint: { stage: '! 실패', meta: '다음: 사용자 · 실행 실패' } };
+  const chatRows = { 'dark-theme': { stage: '실행 대기', meta: '다음: 담당자 · 세션 실행 대기' }, 'interview-topic': { stage: '입력 필요', meta: '다음: 사용자 · 인터뷰' },
+    'plan-ideas': { stage: '진행 중', meta: '다음: 담당자 · 담당자가 기획 내용 정리 중' }, deploy: { stage: '입력 필요', meta: '다음: 사용자 · 담당자가 답변을 기다림' },
+    'pdf-export': { stage: '수행 중', meta: '다음: 보조자 · 보조자 작업 중' }, sidebar: { stage: '진행 중', meta: '다음: 담당자 · 담당자 처리 중' }, lint: { stage: '실패', meta: '다음: 사용자 · 실행 실패' } };
   await page.setViewportSize({ width: 1280, height: 820 });
 
   // --- Conductor screen: the same records drawn inside the conductor graph itself (no second list) ---
+  await require('./standalone-flow.cjs').installStandaloneFlow(page, 100);
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   await emit({ type: 'control.center.project', view: 'flow' });
   assert.ok((await sent('requests.request')).length >= 1, 'Opening the conductor screen asks for the tracked requests');
@@ -110,12 +111,12 @@ async function checkRequestTracking(page) {
   await emit({ type: 'requests.state', requests: [...requests(), unlinked] });
   const board = page.locator('#control-flow'), graph = board.locator('.flow-graph'), bar = board.locator('.flow-request-bar');
   assert.equal(await board.locator('.request-tracker, .request-tracker-item').count(), 0, 'The conductor screen has no separate request list above its graph');
-  const cards = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"]')]
+  const cards = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"][data-node-id]')]
     .map(node => [JSON.parse(node.dataset.nodeId)[2], { status: node.dataset.status, state: node.querySelector('.flow-node-state')?.textContent,
       label: node.getAttribute('aria-label'), top: node.getBoundingClientRect().top }])));
   const graphDensity = () => page.evaluate(() => {
     const box = document.querySelector('#control-flow .flow-viewport').getBoundingClientRect();
-    const items = [...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"]')].map(node => node.getBoundingClientRect());
+    const items = [...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"][data-node-id]')].map(node => node.getBoundingClientRect());
     return { requests: items.length, visible: items.filter(r => r.top >= box.top - 1 && r.bottom <= box.bottom + 1).length,
       rowHeight: Math.round(items.reduce((a, r) => a + r.height, 0) / items.length * 10) / 10, viewportHeight: Math.round(box.height) };
   });
@@ -139,15 +140,15 @@ async function checkRequestTracking(page) {
   assert.deepEqual(Object.keys(drawn).sort(), ['dark-theme', 'deploy', 'interview-topic', 'lint', 'pdf-export', 'plan-ideas', 'queued-elsewhere', 'review', 'sidebar'],
     'Every request is in the graph exactly once, including confirmed history; corrections remain linked');
   assert.equal(drawn['queued-elsewhere'].status, 'waiting', 'A tracked request without any run or route on this screen is still drawn');
-  assert.match(drawn['queued-elsewhere'].label, /대기 · 다음: 지휘자 · 세션 실행 대기/);
+  assert.match(drawn['queued-elsewhere'].label, /실행 대기 · 다음: 담당자 · 세션 실행 대기/);
   assert.equal(await board.locator('.flow-request-summary').count(), 0, 'The statistics-only line is gone; the cards carry every state');
   assert.ok(await headerHeight() <= 40, 'The header is one compact toolbar row: ' + await headerHeight());
   // Same stage words, next actor and reason as the chat, on the card itself.
   for (const [messageId, row] of Object.entries(chatRows)) {
-    assert.equal(drawn[messageId].state, row.stage, messageId + ' has the same state in the chat and the conductor graph');
+    assert.ok(drawn[messageId].label.includes(row.stage), messageId + ' retains the tracked phase: ' + drawn[messageId].label);
     assert.ok(drawn[messageId].label.includes(row.meta.split(' · ').slice(0, 2).join(' · ')), messageId + ' shows the same next actor and reason: ' + drawn[messageId].label);
   }
-  assert.match(drawn['pdf-export'].label, /다음: 수행자 · 수행자 작업 중 · 작업 1 · 수행 기록 1/);
+  assert.match(drawn['pdf-export'].label, /다음: 보조자 · 보조자 작업 중 · 작업 1 · 수행 기록 1/);
   // Pre-start requests first, then the Human's decisions, then failures, under their conductor.
   const ordered = Object.entries(drawn).filter(([id]) => id !== 'queued-elsewhere').sort((a, b) => a[1].top - b[1].top).map(([id]) => id);
   assert.deepEqual(ordered.slice(0, 3).sort(), ['dark-theme', 'interview-topic', 'plan-ideas']);
@@ -167,7 +168,7 @@ async function checkRequestTracking(page) {
   const openPath = async id => { await card(id).click(); assert.equal(await graph.getAttribute('data-view'), 'path'); };
   const barButtons = () => bar.locator('button').allInnerTexts();
   await openPath('deploy');
-  assert.match(await bar.locator('.flow-request-info').innerText(), /^\◔ 대기 다음: 사용자 · 지휘자가 답변을 기다림 · 배포 스크립트를 검토했습니다/);
+  assert.match(await bar.locator('.flow-request-info').innerText(), /^\? 입력 필요 다음: 사용자 · 담당자가 답변을 기다림 · 배포 스크립트를 검토했습니다/);
   assert.deepEqual(await barButtons(), ['답변하기', '대화로 이동']);
   assert.equal(await board.locator('.flow-node-detail').isVisible(), false, 'Opening a path leaves the diagram visible');
   await page.screenshot({ path: path.join(evidence, 'flow-request-path-decision-1280.png') });
@@ -192,16 +193,17 @@ async function checkRequestTracking(page) {
   assert.match(await bar.innerText(), /최신 정정: 아 사이드바는 오른쪽에 붙여 줘/);
   await graph.locator('[data-kind="request"]').first().click();
   const detail = await board.locator('.flow-node-detail').innerText();
-  assert.match(detail, /다음 행동\s+다음: 지휘자/);
+  assert.match(detail, /다음 행동\s+다음: 담당자/);
   assert.match(detail, /최신 정정\s+아 사이드바는 오른쪽에 붙여 줘/);
   assert.ok((await board.locator('.flow-detail-actions button').allInnerTexts()).includes('대화로 이동'));
   await page.screenshot({ path: path.join(evidence, 'flow-request-detail.png') });
   await page.keyboard.press('Escape'); await page.locator('.flow-pathbar button').first().click();
   // Narrow: two-line cards; state, title and the path controls stay inside the screen.
   await page.setViewportSize({ width: 465, height: 556 });
-  const narrowCards = await page.evaluate(() => [...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"]')].map(node => {
-    const r = node.getBoundingClientRect(), state = node.querySelector('.flow-node-state').getBoundingClientRect(), title = node.querySelector('.flow-node-title').getBoundingClientRect();
-    return { height: r.height, inside: r.right <= 465 + 1, state: state.width > 0 && state.right <= r.right + 1, title: title.width > 0 && title.right <= r.right + 1 };
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const narrowCards = await page.evaluate(() => [...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"][data-node-id]')].map(node => {
+    const r = node.getBoundingClientRect(), state = node.querySelector('.flow-node-state')?.getBoundingClientRect(), title = node.querySelector('.flow-node-title').getBoundingClientRect();
+    return { height: r.height, inside: r.right <= 465 + 1, state: state ? state.width > 0 && state.right <= r.right + 1 : Boolean(node.getAttribute('aria-label')), title: title.width > 0 && title.right <= r.right + 1 };
   }));
   assert.ok(narrowCards.every(item => item.inside && item.state && item.title && item.height <= 44), JSON.stringify(narrowCards));
   console.log('request-density flow-465', JSON.stringify(await graphDensity()));
@@ -217,21 +219,21 @@ async function checkRequestTracking(page) {
   await page.setViewportSize({ width: 1280, height: 820 });
 
   // Internal dependency: the performer finishes, the conductor's report is pending, then the engine report continues it.
-  const stageOf = async messageId => (await page.evaluate(id => [...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"]')]
+  const stageOf = async messageId => (await page.evaluate(id => [...document.querySelectorAll('#control-flow .flow-graph [data-kind="request"][data-node-id]')]
     .find(node => JSON.parse(node.dataset.nodeId)[2] === id)?.getAttribute('aria-label'), messageId)) || 'closed';
   entries = [task('completed', 5)];
   await emit({ type: 'requests.state', requests: requests() });
-  assert.match(await stageOf('pdf-export'), /다음: 지휘자 · 수행 완료 · 지휘자 보고 대기/);
+  assert.match(await stageOf('pdf-export'), /다음: 담당자 · 수행 완료 · 담당자 보고 대기/);
   const reportRoute = route('report-1', 4, '[Engine workflow result — not a new Human request]\n' + JSON.stringify({ parentAgentId: 'main-a', parentRunId: ids.a }));
   store.record(chatId, '메인 대화', { route: reportRoute });
   const reportRun = runId(4, 'report');
   record(run(reportRun, ['report-1'], 'running'));
   await emit({ type: 'requests.state', requests: requests() });
-  assert.match(await stageOf('pdf-export'), /지휘자가 결과 정리 중/);
+  assert.match(await stageOf('pdf-export'), /담당자가 결과 정리 중/);
   await page.screenshot({ path: path.join(evidence, 'flow-continuation-running.png') });
   record(run(reportRun, ['report-1'], 'completed', { text: 'PDF 내보내기 구현이 완료되었습니다.' }));
   await emit({ type: 'requests.state', requests: requests() });
-  assert.match(await stageOf('pdf-export'), /대기 · 다음: 사용자 · 결과 보고됨 · 반영 여부 확인 필요/, 'A result to check stays in the current graph');
+  assert.match(await stageOf('pdf-export'), /답변 전달 · 다음: 사용자 · 결과 보고됨 · 반영 여부 확인 필요/, 'A result to check stays in the current graph');
   await openPath('pdf-export');
   await bar.getByRole('button', { name: '확인 완료' }).click();
   assert.deepEqual((await sent('requests.acknowledge')).at(-1), { type: 'requests.acknowledge', chatId, messageId: 'pdf-export' });
@@ -245,30 +247,20 @@ async function checkRequestTracking(page) {
   await emit({ type: 'requests.state', requests: requests() });
   const restarted = Object.fromEntries(Object.entries(await cards()).map(([id, item]) => [id, item.label]));
   assert.deepEqual(Object.keys(restarted).sort(), ['dark-theme', 'deploy', 'interview-topic', 'lint', 'pdf-export', 'plan-ideas', 'review', 'sidebar']);
-  assert.match(restarted['interview-topic'], /대기 · 다음: 사용자/, 'An interview waiting on the Human survives the restart');
-  assert.match(restarted['dark-theme'], /대기 · 다음: 사용자 · 실행 기록 없음 · 다시 보내야 시작됩니다/);
+  assert.match(restarted['interview-topic'], /입력 필요 · 다음: 사용자/, 'An interview waiting on the Human survives the restart');
+  assert.match(restarted['dark-theme'], /실행 대기 · 다음: 사용자 · 실행 기록 없음 · 다시 보내야 시작됩니다/);
   assert.match(restarted.sidebar, /상태 미확인 · 다음: 확인 불가/, 'A running observation from before the restart is not claimed as running');
-  assert.match(restarted.deploy, /대기/);
+  assert.match(restarted.deploy, /입력 필요/);
   assert.equal(await board.locator('.request-tracker').count(), 0);
   await page.screenshot({ path: path.join(evidence, 'flow-after-restart.png') });
   // The host settles the cached run from its runtime record; it is not re-run.
   store.settle('main-a', ids.c, 'completed');
   await emit({ type: 'requests.state', requests: requests() });
   // Its correction was sent behind that run, so the request is not done: the correction has not started yet.
-  assert.match(await stageOf('sidebar'), /다음: 지휘자 · 정정 전송됨 · 실행 시작 전/);
+  assert.match(await stageOf('sidebar'), /다음: 담당자 · 정정 전송됨 · 실행 시작 전/);
   record(run(runId(0, 'fix'), ['sidebar-fix'], 'running'));
   await emit({ type: 'requests.state', requests: requests() });
-  assert.match(await stageOf('sidebar'), /지휘자 처리 중/, 'The correction runs as part of the same request');
-  // The performer screen at the same size, for comparing densities (performer rows are the reference).
-  const Module = require('node:module'), source = path.join(__dirname, 'domain-resolver.cjs');
-  const loaded = new Module(source, module); loaded.filename = source; loaded.paths = Module._nodeModulePaths(__dirname);
-  loaded._compile(fs.readFileSync(source, 'utf8') + '\nmodule.exports.__fixture = fixture;', source);
-  await page.goto(new URL('/center?lang=ko', page.url()).href);
-  await emit(loaded.exports.__fixture());
-  const performerRow = await page.evaluate(() => { const rows = [...document.querySelectorAll('.domain-task-preview')].map(row => row.getBoundingClientRect().height).filter(Boolean);
-    return { rows: rows.length, rowHeight: Math.round(rows.reduce((a, b) => a + b, 0) / rows.length * 10) / 10 }; });
-  console.log('request-density performers-1280', JSON.stringify(performerRow));
-  await page.screenshot({ path: path.join(evidence, 'performers-1280.png') });
+  assert.match(await stageOf('sidebar'), /담당자 처리 중/, 'The correction runs as part of the same request');
   // Tracking never sends, starts, approves or cancels anything.
   const executions = await page.evaluate(() => window.sentMessages.filter(message => /^(chat\.send|decision\.|run\.|conductor\.control|worker\.command|task\.)/.test(message.type)).map(message => message.type));
   assert.deepEqual(executions, []);

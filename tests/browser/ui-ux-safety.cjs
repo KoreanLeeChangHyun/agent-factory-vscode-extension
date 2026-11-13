@@ -153,7 +153,9 @@ async function checkUiUxSafety(page) {
   assert.ok(reconcile?.requestId);
   await page.clock.fastForward(31000);
   assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.list' && m.requestId).at(-1).requestId), reconcile.requestId, 'late reconciliation replies remain usable across reminders');
+  await page.locator('#notes-more').click();
   assert.equal(await page.locator('#notes-save-copy').isVisible(), true);
+  await page.keyboard.press('Escape');
   assert.ok((await page.locator('#notes-status').textContent()).length > 0);
   assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.save').length), 1, 'unknown writes are not blindly retried');
   await emit({ type: 'notes.list.result', scope: 'workspace', requestId: reconcile.requestId, notes: [{ ...initial.note, revision: 1, updatedAt: new Date().toISOString() }], folders: [] });
@@ -170,6 +172,7 @@ async function checkUiUxSafety(page) {
   const conflictRead = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.list' && m.requestId).at(-1));
   await emit({ type: 'notes.list.result', scope: 'workspace', requestId: conflictRead.requestId, notes: [{ ...conflicting.note, body: '다른 창의 저장', revision: 3 }], folders: [] });
   assert.equal(await page.locator('#notes-body').inputValue(), '다른 창 충돌에서 보존할 본문');
+  await page.locator('#notes-more').click();
   await page.locator('#notes-save-copy').click();
   const copy = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.save').at(-1));
   assert.notEqual(copy.note.id, conflicting.note.id); assert.equal(copy.note.body, conflicting.note.body); assert.equal(copy.note.revision, 0);

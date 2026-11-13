@@ -26,14 +26,14 @@
   function fields(yaml) {
     const found = [];
     for (const line of yaml.split(/\r?\n/)) {
-      const top = /^([A-Za-z0-9_.-]+):[ \t]*(.*)$/.exec(line);
+      const top = /^([A-Za-z0-9_.-]+):(.*)$/.exec(line);
       if (top) found.push({ key: top[1], value: top[2].trim(), block: [] });
       else if (found.length && (line.trim() || found.at(-1).block.length)) found.at(-1).block.push(line);
     }
     return found.map(({ key, value, block }) => {
       const indent = Math.min(...block.filter(line => line.trim()).map(line => /^[ \t]*/.exec(line)[0].length));
       const lines = block.map(line => line.slice(Number.isFinite(indent) ? indent : 0)).join("\n").trimEnd();
-      if (/^[>|][+-]?$/.test(value)) return { key, value: value.startsWith(">") ? lines.replace(/\s*\n\s*/g, " ") : lines };
+      if (/^[>|][+-]?$/.test(value)) return { key, value: value.startsWith(">") ? lines.replace(/\s+/g, space => space.includes("\n") ? " " : space) : lines };
       const scalar = value.replace(/^(["'])(.*)\1$/, "$2");
       return { key, value: lines ? (scalar ? scalar + "\n" : "") + lines : scalar, block: Boolean(lines) };
     });

@@ -11,7 +11,7 @@ function setup(timeline) {
   const context = vm.createContext(withChatFeatures({ state, timelineIndexes: new WeakMap(), taskFlowParseCache: new WeakMap(), nextTimelineIndex: 0,
     extractTaskFlows: () => ({ flows: [] }) }));
   vm.runInContext(indexSource + body, context);
-  return { state, answer: context.canAnswerInterview };
+  return { state, answer: context.canAnswerInterview, decision: context.interviewDecision };
 }
 
 test('only the latest unanswered conversation turn permits a choice', () => {
@@ -70,4 +70,17 @@ test('presented choices retain their source run and cannot answer a conflicting 
   parent.presentation.runs[1].conflicts = [];
   parent.presentation.runs[1].final = false;
   assert.equal(answer(b), false);
+});
+
+
+test('unlinked later work instructions are not interview decisions', () => {
+  const question = { type: 'interview', id: 'q', question: { current: 2, total: 5,
+    text: '메모 형식은?', options: [{ value: '1', label: '텍스트' }, { value: '2', label: '서식' }],
+    intent: { agentId: 'owner-a', questionId: 'q', requestId: 'request-a' } } };
+  const { state, decision } = setup([question, { type: 'user', id: 'other', text: '시나리오 worker-create 작업자에게 맡겨 주세요.' }]);
+  assert.equal(decision(question), undefined);
+  state.messageRoutes = { other: { agentId: 'owner-b' } };
+  assert.equal(decision(question), undefined);
+  question.choiceAnswer = '작성한 자유 답변';
+  assert.equal(decision(question), '작성한 자유 답변');
 });

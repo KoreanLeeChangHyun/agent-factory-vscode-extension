@@ -145,7 +145,7 @@ globalThis.AgentFactoryChat.secureKeyPicker = function (host) {
   prompt.addEventListener("click", function () { if (mode !== "button") detect(); });
   prompt.addEventListener("blur", function () {
     // The key button's list stays open while the prompt takes focus; a pointer outside or Escape closes it.
-    setTimeout(function () { if (mode !== "button" && !menu.contains(document.activeElement) && document.activeElement !== button) close(); }, 0);
+    setTimeout(function () { if (mode !== "button" && document.activeElement !== prompt && !menu.contains(document.activeElement) && document.activeElement !== button) close(); }, 0);
   });
   return { close, receive, get open() { return open; } };
 };

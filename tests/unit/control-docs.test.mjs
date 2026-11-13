@@ -172,3 +172,16 @@ test("document messages carry a source-relative path only", () => {
   }
   assert.equal(parseClientMessage({ type: "docs.diagram.request", source: "project", path: "a.sequence.json" }), undefined, "requests need an ID");
 });
+
+
+test('document title extraction preserves closing markers and long mixed heading content', async t => {
+  const project = await mkdtemp(join(tmpdir(), 'af-docs-heading-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const content = '제목' + ' #'.repeat(10000) + '!';
+  await tree(project, { 'docs/long.md': '# ' + content, 'docs/closed.md': '# 제목 # #  ', 'docs/marks.md': '# ###' });
+  const library = new DocumentLibrary(async () => undefined, () => []);
+  const entries = (await library.list(project)).flatMap(group => group.entries);
+  assert.equal(entries.find(entry => entry.path === 'docs/long.md').title, content);
+  assert.equal(entries.find(entry => entry.path === 'docs/closed.md').title, '제목');
+  assert.equal(entries.find(entry => entry.path === 'docs/marks.md').title, '#');
+});

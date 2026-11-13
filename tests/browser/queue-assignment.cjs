@@ -134,6 +134,7 @@ async function checkQueueAssignment(page) {
   assert.deepEqual(await savedRequests(), [original(waiting), original(failedSend), original(unconfirmed)], 'recovery never drops or rewrites a request');
 
   // Control center, conductor tab: the assigned message waits under its own conductor; the router's message does not.
+  await require('./standalone-flow.cjs').installStandaloneFlow(page);
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   const emit = async data => { await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data); await frame(); };
   await emit({ type: 'control.center.project', view: 'flow' });
@@ -164,7 +165,7 @@ async function checkQueueAssignment(page) {
   const conductorNode = agentId => graph.locator(`[data-node-id='${JSON.stringify(['agent', agentId])}']`);
   assert.equal(await conductorNode('main-chat-c1').count(), 1, 'the assigned conductor is drawn');
   assert.equal(await conductorNode('main-chat-c1').getAttribute('data-status'), 'waiting', 'its only request is waiting, not an unknown state');
-  assert.equal(await node(assigned.id).getAttribute('data-status'), 'not-started', 'the ledger shows it has not started yet');
+  assert.equal(await node(assigned.id).getAttribute('data-status'), 'waiting', 'the ledger shows it has not started yet');
   // Overview lists each conductor's requests right after it; the router keeps the one it has not assigned.
   const order = await graph.evaluate(svg => [...svg.querySelectorAll('[data-node-id]')].map(node => node.dataset.nodeId));
   const after = owner => order[order.indexOf(owner) + 1];

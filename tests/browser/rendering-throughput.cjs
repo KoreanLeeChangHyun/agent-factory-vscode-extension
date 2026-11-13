@@ -58,7 +58,7 @@ async function checkRenderingThroughput(page) {
     window.pendingHighlights = [];
     const original = window.agentFactorySyntaxHighlighter;
     window.agentFactorySyntaxHighlighter = { ...original, highlight(code, ...args) {
-      if (code.startsWith('echo delayed-')) return new Promise(resolve => window.pendingHighlights.push(resolve));
+      if (code.startsWith('echo delayed-')) return new Promise(resolve => window.pendingHighlights.push({ code, resolve }));
       return original.highlight(code, ...args);
     } };
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'run.activity', id: 'delayed', category: 'command', phase: 'started', text: 'echo delayed-old' } }));
@@ -71,25 +71,30 @@ async function checkRenderingThroughput(page) {
   });
   await settle();
   await page.evaluate(async () => {
-    window.pendingHighlights[0]([[{ content: 'OBSOLETE', color: '#abcdef' }]]);
-    window.pendingHighlights[1]([[{ content: 'LATEST', color: '#abcdef' }]]);
+    for (const { code, resolve } of window.pendingHighlights) resolve([[{ content: code.endsWith('old') ? 'OBSOLETE' : 'LATEST', color: '#abcdef' }]]);
     await Promise.resolve();
   });
   report.staleHighlightWritten = await page.evaluate(() => window.oldCode.textContent === 'OBSOLETE');
   assert.equal(await page.locator('[data-id="delayed"] .syntax-code').textContent(), 'LATEST');
 
-  // A closed settings panel should stop receiving preview DOM writes.
-  await page.locator('#status-settings-button').click();
-  await page.locator('#status-settings-close').click();
-  await page.evaluate(() => {
+  // Settings now run in their own editor. Exercise that editor without replacing the retained chat.
+  const settingsPage = await page.context().browser().newPage();
+  await settingsPage.addInitScript(() => { window.saved = {}; window.sentMessages = []; window.acquireVsCodeApi = () => ({ getState: () => window.saved, setState: value => { window.saved = value; }, postMessage: message => window.sentMessages.push(message) }); });
+  await settingsPage.goto(new URL('/center?view=home', page.url()).href);
+  await settingsPage.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'host.initialize', panelId: 'status-performance', role: 'work', runtimeAvailable: true, statusItems: ['contextUsed'], performerStatusItems: ['contextUsed'] } })));
+  await settingsPage.locator('#settings-tab-status').click();
+  await settingsPage.locator('#settings-tab-general').click();
+  await settingsPage.evaluate(() => {
     window.previewWrites = 0;
     new MutationObserver(records => { window.previewWrites += records.length; }).observe(document.getElementById('status-catalog'), { childList: true, subtree: true });
     for (let i = 0; i < 20; i++) window.dispatchEvent(new MessageEvent('message', { data: { type: 'context.usage', usedTokens: 100 + i, contextWindowTokens: 1000 } }));
   });
-  report.closedPreviewWrites = await page.evaluate(() => window.previewWrites);
-  await page.locator('#status-settings-button').click();
-  assert.match(await page.locator('[data-preview-id="contextUsed"]').textContent(), /119/, 'Reopening settings displays the latest usage');
-  await page.locator('#status-settings-close').click();
+  report.closedPreviewWrites = await settingsPage.evaluate(() => window.previewWrites);
+  await settingsPage.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'settings.open', section: 'status' } })));
+  const previews = await settingsPage.locator('[data-preview-id="contextUsed"]').allTextContents();
+  assert.equal(previews.length, 2, 'Both status scopes retain their preview');
+  for (const text of previews) assert.match(text, /119/, 'Reopening settings displays the latest usage');
+  await settingsPage.close();
   await page.waitForTimeout(200);
   await page.clock.install();
   await page.evaluate(() => { window.measurePersistence = true; window.persistenceCalls = 0; });

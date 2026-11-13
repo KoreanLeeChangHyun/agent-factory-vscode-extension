@@ -1,3 +1,8 @@
+import type * as AgentClientTypes from "../../agent-factory/runtime/agent-client";
+import type * as SudoBrokerTypes from "./sudo-broker";
+import type * as OwnerMentionsTypes from "../../../modules/chat/owner-mentions";
+import type * as WorkChatTypes from "../../../protocol/work-chat";
+import type * as MessagesTypes from "../../../protocol/messages";
 import { isControlSettingsMessage } from "../../../protocol/control-settings";
 import { normalizeGeneralSettings, shouldNotify, type GeneralSettings, type NotificationKind } from "../../../common/types/general-settings";
 import { modelAliasReader } from "../../agent-factory/providers/model-aliases";
@@ -139,7 +144,8 @@ function workflowDeliveryEvent(value: string): string {
 
 /** A history page whose messages name the Main session they came from. */
 function withSession(history: ConversationHistory, agentId: string): ConversationHistory {
-  return { ...history, messages: history.messages.map(message => ({ ...message, agentId })) };
+  // Messages inherited from a forked conversation keep the agent that holds them.
+  return { ...history, messages: history.messages.map(message => ({ ...message, agentId: message.agentId ?? agentId })) };
 }
 
 export class ChatPanelManager implements vscode.Disposable {
@@ -192,7 +198,7 @@ export class ChatPanelManager implements vscode.Disposable {
   private sidebarAgentWrite: Promise<void> = Promise.resolve();
   private branchNoticeWrite: Promise<void> = Promise.resolve();
   private readonly agentRefreshes = new WeakMap<AgentRuntimeClient, Map<string, Promise<{
-    readonly agents: readonly import("../../agent-factory/runtime/agent-client").ChildAgentSession[];
+    readonly agents: readonly AgentClientTypes.ChildAgentSession[];
     readonly workflows: readonly Record<string, unknown>[] | undefined;
   }>>>();
   private readonly taskDeletesPending = new Set<string>();
@@ -210,7 +216,7 @@ export class ChatPanelManager implements vscode.Disposable {
       [...this.panels.values()].find(candidate => (candidate.state.role ?? "main") === "main" && candidate.controller?.running && candidate.controller.runId === runId && candidate.state.agentId === agentId);
     const cwd = managed?.worktree?.workingDirectory ?? managed?.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     return managed && cwd ? { id: managed.state.panelId, cwd,
-      post: (message: import("./sudo-broker").SudoChallenge | { type: "sudo.closed" }) => {
+      post: (message: SudoBrokerTypes.SudoChallenge | { type: "sudo.closed" }) => {
         if (!managed.panel.visible) managed.panel.reveal(undefined, true);
         return this.post(managed.panel, message);
       } } : undefined;
@@ -877,7 +883,8 @@ export class ChatPanelManager implements vscode.Disposable {
     const identities = this.controlCenterWindows().sessionIdentities(managed.state.projectRoot, managed.state.panelId);
     // An owner named while a limit held it back is marked on its tab until it runs again.
     const waiting = managed.ownerWaker?.pending();
-    const sessions = identities.map(session => waiting?.has(session.agentId) ? { ...session, mentioned: true } : session);
+    const display = this.controlCenterWindows().sessionDisplay(managed.state.projectRoot);
+    const sessions = identities.map(session => ({ ...session, visible: display.agentIds.includes(session.agentId), ...(waiting?.has(session.agentId) ? { mentioned: true } : {}) }));
     void this.recordOwnerNumbers(managed, identities);
     const signature = JSON.stringify(sessions);
     if (!force && managed.sessionsSignature === signature) return;
@@ -926,7 +933,7 @@ export class ChatPanelManager implements vscode.Disposable {
    * Starts each owner whose reservation is due, once, when that owner is idle; lets go of one more than a day overdue
    * (the chat was closed); and shows the pending ones in the chat.
    */
-  private async checkReservations(managed: ManagedPanel): Promise<readonly import("../../../modules/chat/owner-mentions").OwnerReservation[] | undefined> {
+  private async checkReservations(managed: ManagedPanel): Promise<readonly OwnerMentionsTypes.OwnerReservation[] | undefined> {
     const room = this.ownersRoom(managed), controller = managed.controller, root = managed.state.projectRoot;
     if (managed.disposed || !room || !root) return undefined;
     const connection = await this.connectPanelRuntime(managed);
@@ -1279,7 +1286,7 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   /** Shares the ordinary chat owner and send pipeline with an inline view; never creates an editor tab. */
-  private async workChatMessage(root: string, panel: vscode.WebviewPanel, request: import("../../../protocol/work-chat").WorkChatRequest): Promise<void> {
+  private async workChatMessage(root: string, panel: vscode.WebviewPanel, request: WorkChatTypes.WorkChatRequest): Promise<void> {
     if (request.type === "work.pending.action") { await this.workPendingAction(root, panel, request); return; }
     let peers = this.workChatPeers.get(panel);
     if (!peers) {
@@ -1310,7 +1317,7 @@ export class ChatPanelManager implements vscode.Disposable {
 
   /** Explicit recovery of one failed routing attempt, using the source chat's durable outbox. */
   private async workPendingAction(root: string, panel: vscode.WebviewPanel,
-    request: Extract<import("../../../protocol/work-chat").WorkChatRequest, { type: "work.pending.action" }>): Promise<void> {
+    request: Extract<WorkChatTypes.WorkChatRequest, { type: "work.pending.action" }>): Promise<void> {
     const result = { ...request, type: "work.pending.result" as const };
     try {
       const centers = this.controlCenterWindows();
@@ -1383,7 +1390,7 @@ export class ChatPanelManager implements vscode.Disposable {
     return bound ? this.connectPanelRuntime(bound) : this.connectRuntime(projectRoot);
   }
 
-  private async openProjectTask(projectRoot: string, message: Extract<import("../../../protocol/messages").ClientMessage, { type: "project.task.open" }>): Promise<void> {
+  private async openProjectTask(projectRoot: string, message: Extract<MessagesTypes.ClientMessage, { type: "project.task.open" }>): Promise<void> {
     const connection = await this.controlCenterRuntime(projectRoot);
     if (!connection.available) throw new Error(connection.diagnostic);
     const entry = (await connection.client.listProjectTasks?.())?.find(value => value.id === message.workflowId);
@@ -2378,6 +2385,9 @@ export class ChatPanelManager implements vscode.Disposable {
       case "message.copy":
         await vscode.env.clipboard.writeText(message.text);
         return;
+      case "chat.fork":
+        await this.forkChat(managed, message.runId, message.agentId);
+        return;
       case "requests.request":
       case "requests.acknowledge":
       case "requests.reveal":
@@ -2439,7 +2449,7 @@ export class ChatPanelManager implements vscode.Disposable {
           await this.post(managed.panel, { type: "chat.rejected", id: message.id });
           return;
         }
-        if (!message.execution.docsAudit && !message.execution.intentAnswer && !message.execution.documentContext && this.conductor.conductorQueueEnabled() && conductorQueueIngress(message.execution)) {
+        if (!message.execution.editRunId && !message.execution.docsAudit && !message.execution.intentAnswer && !message.execution.documentContext && this.conductor.conductorQueueEnabled() && conductorQueueIngress(message.execution)) {
           // Conductor-mode messages enter the conductor queue: durable acceptance first, routing and answers follow on the feed.
           // Direct, workflow and Goal messages keep the existing Main session below.
           try { await this.conductor.sendConductorMessage(managed, message); }
@@ -2903,6 +2913,7 @@ export class ChatPanelManager implements vscode.Disposable {
       case "worker.order":
       case "control.tabs.order":
       case "control.flow.collapsed":
+      case "control.flow.sessionLimit":
       case "docs.tree.state":
       case "supervision.request":
       case "handoff.models.request":
@@ -3012,6 +3023,12 @@ export class ChatPanelManager implements vscode.Disposable {
         if (!room || !connection?.available || !connection.client.teamPost) throw new Error(localize("ownerRoom.unavailable"));
         await connection.client.teamPost(room, message.text);
         await this.postOwnersRoom(managed);
+        return;
+      }
+      case "session.reopen": {
+        const root = managed.state.projectRoot;
+        if (!root || this.flowSessionRole(managed.state) !== "conductor") return;
+        await this.controlCenterWindows().setSessionClosed(root, managed.state.panelId, message.agentId, false);
         return;
       }
       case "session.close": {
@@ -3145,14 +3162,14 @@ export class ChatPanelManager implements vscode.Disposable {
     }
   }
 
-  private defaultExecutionMode(): import("../../agent-factory/runtime/agent-client").ExecutionMode {
+  private defaultExecutionMode(): AgentClientTypes.ExecutionMode {
     const value = vscode.workspace.getConfiguration?.("agentFactory.mainChat").get<string>("executionMode", "danger-full-access");
     return value === "cli-default" || value === "workspace-write" || value === "bypass" ? value : "danger-full-access";
   }
 
   private async selectExecutionMode(
     managed: ManagedPanel,
-    mode: import("../../agent-factory/runtime/agent-client").ExecutionMode
+    mode: AgentClientTypes.ExecutionMode
   ): Promise<void> {
     if (managed.controller?.running || (managed.state.role ?? "main") !== "main") return;
     managed.executionMode = mode;
@@ -3233,7 +3250,7 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   private sharedAgentRefresh(client: AgentRuntimeClient, agentId: string): Promise<{
-    readonly agents: readonly import("../../agent-factory/runtime/agent-client").ChildAgentSession[];
+    readonly agents: readonly AgentClientTypes.ChildAgentSession[];
     readonly workflows: readonly Record<string, unknown>[] | undefined;
   }> {
     let byAgent = this.agentRefreshes.get(client);
@@ -3447,7 +3464,7 @@ ${WORKFLOW_REPORT_GUIDANCE}${flow.pendingDecision ? "\n" + WORKFLOW_DECISION_GUI
     }
   }
 
-  private async continueBackgroundWork(managed: ManagedPanel, agents: readonly import("../../agent-factory/runtime/agent-client").ChildAgentSession[], owner: object = this): Promise<void> {
+  private async continueBackgroundWork(managed: ManagedPanel, agents: readonly AgentClientTypes.ChildAgentSession[], owner: object = this): Promise<void> {
     owner = this.deliveries.projectDeliveryOwner(managed.state, owner);
     const agentId = managed.state.agentId;
     const conversationId = managed.state.conversationId;
@@ -3459,7 +3476,7 @@ ${WORKFLOW_REPORT_GUIDANCE}${flow.pendingDecision ? "\n" + WORKFLOW_DECISION_GUI
       dispatchId: string; message: string; runId?: string; error?: string };
     const saved = this.context.workspaceState?.get<Record<string, string | Delivery>>(key);
     const states = { ...saved };
-    const differentStatus = (stored: Delivery, child: import("../../agent-factory/runtime/agent-client").ChildAgentSession): boolean => {
+    const differentStatus = (stored: Delivery, child: AgentClientTypes.ChildAgentSession): boolean => {
       try {
         const captured: unknown = JSON.parse(stored.identity);
         return Array.isArray(captured) && captured.length === 4 &&
@@ -3598,6 +3615,23 @@ ${CHILD_REPORT_GUIDANCE}`;
   }
 
   /** Opens a performer's chat from the control center; its conductor is read from the run record. */
+  /** Open a new chat that continues this conversation from the end of one finished run (contract WC-cli-feature-parity F04). */
+  private async forkChat(managed: ManagedPanel, runId: string, agentId?: string): Promise<void> {
+    const source = agentId ?? managed.state.agentId;
+    const projectRoot = managed.state.projectRoot;
+    try {
+      if (!source || !projectRoot) throw new Error(localize("chat.fork.unavailable"));
+      const connection = await this.connectPanelRuntime(managed);
+      if (!connection.available) throw new Error(connection.diagnostic);
+      if (!connection.client.forkConversation) throw new Error(localize("chat.fork.unavailable"));
+      const forked = await connection.client.forkConversation(source, runId);
+      await this.openSidebarAgent({ ...createDraftChatState(this.newChatPreferences("main")), agentId: forked, role: "main", projectRoot,
+        title: localize("chat.fork.title", managed.state.title || localize("messageFlow.tab")) });
+    } catch (error) {
+      void vscode.window.showErrorMessage(localize("chat.fork.failed", error instanceof Error ? error.message : String(error)));
+    }
+  }
+
   private async openPerformerChat(projectRoot: string, agentId: string, runId: string): Promise<void> {
     // A performer link opens that session's own conversation tab; embedded control-center frames are not tabs.
     const existing = [...this.panels.values()].find(candidate => !candidate.disposed && !this.embeddedChats.has(candidate.state.panelId)
@@ -4291,7 +4325,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       const repositories = await connection.client.worktreeRepositories?.();
       if (!repositories) throw new Error(localize("worktree.unsupported"));
       await this.post(managed.panel, { type: "worktree.updated", value: managed.worktree, busy: true });
-      let options: import("../../agent-factory/runtime/agent-client").WorktreeOptions;
+      let options: AgentClientTypes.WorktreeOptions;
       if (action === "create") {
         const repo = repositories.find(r => r.path === draft?.repository);
         if (!repo || !draft) throw new Error(localize("unit.pick.repository"));
@@ -4354,16 +4388,12 @@ ${CHILD_REPORT_GUIDANCE}`;
     }
   }
 
+  private readonly conversationClears = new WeakMap<ManagedPanel, Promise<void>>();
+
   private async transitionConversation(managed: ManagedPanel): Promise<void> {
-    if (managed.sessionTransition) {
-      await this.post(managed.panel, { type: "host.notice", level: "warning", text: localize("ui.another.session.is.loading") });
-      try {
-        await managed.sessionTransition;
-      } finally {
-        await this.post(managed.panel, { type: "conversation.clearing", busy: false });
-      }
-      return;
-    }
+    const clearing = this.conversationClears.get(managed);
+    if (clearing) return clearing;
+    if (managed.sessionTransition) await managed.sessionTransition;
     const transition = Promise.resolve().then(async () => {
       try {
         await this.post(managed.panel, { type: "conversation.clearing", busy: true });
@@ -4377,19 +4407,17 @@ ${CHILD_REPORT_GUIDANCE}`;
         await this.post(managed.panel, { type: "conversation.clearing", busy: false });
       }
     });
+    this.conversationClears.set(managed, transition);
     managed.sessionTransition = transition;
     try {
       await transition;
     } finally {
+      this.conversationClears.delete(managed);
       if (managed.sessionTransition === transition) managed.sessionTransition = undefined;
     }
   }
 
   private async clearConversation(managed: ManagedPanel): Promise<void> {
-    if ((managed.state.role ?? "main") !== "main") {
-      await this.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.only.main.agent.conversations.can.be.cleared") });
-      return;
-    }
     await this.ensureController(managed);
     if (!managed.controller) return;
     const controller = managed.controller, ownerState = managed.state;
@@ -4397,52 +4425,6 @@ ${CHILD_REPORT_GUIDANCE}`;
     const current = () => !managed.disposed && managed.controller === controller && managed.state.agentId === ownerState.agentId &&
       managed.state.conversationId === conversationId && this.sameProject(managed.state, ownerState);
     if (!current()) return;
-    if (managed.pendingMessageIds?.size) {
-      await this.post(managed.panel, { type: "host.notice", level: "warning", text: localize("ui.wait.for.pending.messages.to.be.accepted.or.rejected.before.clearing.the.conversation") });
-      return;
-    }
-    const blocked = managed.controller.conversationResetBlockedReason;
-    if (blocked) {
-      await this.post(managed.panel, { type: "host.notice", level: "warning", text: blocked });
-      return;
-    }
-    if (managed.state.agentId) {
-      const connection = await this.connectPanelRuntime(managed);
-      if (!current()) return;
-      if (!connection.available) {
-        await this.post(managed.panel, { type: "host.notice", level: "error", text: connection.diagnostic });
-        return;
-      }
-      let activeChildren: readonly import("../../agent-factory/runtime/agent-client").ChildAgentSession[];
-      try {
-        activeChildren = (await this.chatChildSessions(connection.client, managed.state.agentId))
-          .filter(child => ["accepted", "queued", "starting", "running", "verifying", "cancelling"].includes(child.status));
-      } catch (error) {
-        if (!current()) return;
-        await this.post(managed.panel, {
-          type: "host.notice", level: "error",
-          text: localize("ui.unable.to.confirm.child.agent.state.0", error instanceof Error ? describeLocalizedMessage(error.message) ?? error.message : String(error))
-        });
-        return;
-      }
-      if (!current()) return;
-      if (activeChildren.length) {
-        await this.post(managed.panel, {
-          type: "host.notice", level: "warning",
-          text: localize("ui.wait.for.the.active.work.or.verification.agent.to.finish.before.clearing.the.conversation")
-        });
-        return;
-      }
-    }
-    if (managed.pendingMessageIds?.size || managed.controller.conversationResetBlockedReason) {
-      await this.post(managed.panel, {
-        type: "host.notice", level: "warning",
-        text: managed.pendingMessageIds?.size
-          ? localize("ui.a.message.is.now.pending.wait.for.it.to.be.accepted.or.rejected.before.clearing.the.conversation")
-          : managed.controller.conversationResetBlockedReason ?? localize("ui.the.conversation.is.busy")
-      });
-      return;
-    }
     try {
       if (!current()) return;
       const reset = await controller.resetConversation();
@@ -4479,7 +4461,7 @@ ${CHILD_REPORT_GUIDANCE}`;
     }
   }
 
-  private async restoreConversationHistory(managed: ManagedPanel, client: import("../../agent-factory/runtime/agent-client").AgentRuntimeClient, before?: string, session?: string): Promise<void> {
+  private async restoreConversationHistory(managed: ManagedPanel, client: AgentClientTypes.AgentRuntimeClient, before?: string, session?: string): Promise<void> {
     const agentId = managed.state.agentId;
     if (!agentId || !client.history) return;
     try {
@@ -4679,7 +4661,7 @@ ${CHILD_REPORT_GUIDANCE}`;
     managed: ManagedPanel,
     text: string,
     attachments: readonly AttachmentReference[],
-    execution: Extract<import("../../../protocol/messages").ClientMessage, { type: "chat.send" }>["execution"],
+    execution: Extract<MessagesTypes.ClientMessage, { type: "chat.send" }>["execution"],
     id: string,
     executionMode = managed.executionMode ?? this.defaultExecutionMode(),
     executionModeExplicit = managed.executionModeExplicit
@@ -4708,6 +4690,20 @@ ${CHILD_REPORT_GUIDANCE}`;
       const info = await vscode.workspace.fs.stat(uri);
       return { ...attachment, uri: uri.toString(), mediaType, size: info.size, previewUri: undefined };
     }));
+    if (execution.editRunId) {
+      const owner = managed.state.agentId, target = execution.sessionTarget;
+      const connection = await this.connectPanelRuntime(managed);
+      if (!owner || !target || !connection.available || (managed.state.role ?? "main") !== "main"
+        || !(await connection.client.chatSessionIds?.(owner) ?? [owner]).includes(target)) throw new Error(localize("chat.edit.unavailable"));
+      const result = await managed.controller.rewindConversation(target, execution.editRunId, id);
+      if (target === owner) {
+        managed.state = { ...managed.state, conversationId: result.conversationId };
+        await this.rememberAgent(managed.state);
+      }
+      managed.semanticSessions?.dispose(); managed.semanticSessions = undefined;
+      await this.post(managed.panel, { type: "conversation.edited", agentId: target,
+        conversationId: result.conversationId, undoneRuns: result.undoneRuns });
+    }
     if (this.context.workspaceState && managed.state.agentId && (managed.state.role ?? "main") === "main") {
       const key = this.deliveryStorageKey("agentFactory.background.", managed.state);
       if (!this.context.workspaceState?.get(key)) {
@@ -4751,6 +4747,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       goalObjective,
       ...(execution.conversationTarget ? { conversationTarget: execution.conversationTarget } : {}),
       ...((managed.state.role ?? "main") === "main" && execution.sessionTarget ? { sessionTarget: execution.sessionTarget } : {}),
+      ...((managed.state.role ?? "main") === "main" && execution.sessionTarget && execution.interviewTarget === true ? { interviewTarget: true as const } : {}),
       ...((managed.state.role ?? "main") === "main" && execution.sessionTarget && execution.mentionGroup?.length ? { mentionGroup: execution.mentionGroup } : {}),
       ...((managed.state.role ?? "main") === "main" && execution.newSession === true ? { newSession: true as const } : {}),
       ...(execution.proposalReferences?.length ? { proposalReferences: execution.proposalReferences } : {}),
@@ -4916,7 +4913,7 @@ ${CHILD_REPORT_GUIDANCE}`;
     const text = (message.type === "host.notice" || message.type === "run.progress")
       ? describeLocalizedMessage(message.text) : message.type === "chat.assistant" ? message.localization?.text : undefined;
     const error = message.type === "goal.updated" && message.error ? describeLocalizedMessage(message.error) : undefined;
-    const localized: import("../../../protocol/messages").LocalizedHostMessage = text || error
+    const localized: MessagesTypes.LocalizedHostMessage = text || error
       ? { ...message, localization: { ...(text ? { text } : {}), ...(error ? { error } : {}) } }
       : message;
     try {

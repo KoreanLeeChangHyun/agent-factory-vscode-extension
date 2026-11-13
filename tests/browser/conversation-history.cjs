@@ -124,7 +124,7 @@ async function checkConversationHistory(page) {
   assert.match(beforeReload.progress, /Get result.*processed/i);
   assert.match(beforeReload.records, /1$/);
   assert.match(beforeReload.identity, /work-history.*work-run-history/);
-  await card.locator('.managed-agent-open').click();
+  await card.getByRole('button', { name: 'Open chat', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(item => item.type === 'agent.open').at(-1)),
     { type: 'agent.open', agentId: child.agentId });
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
@@ -138,7 +138,7 @@ async function checkConversationHistory(page) {
   await emit({ type: 'conversation.history', agentId: 'main-test', history });
   await card.waitFor();
   assert.deepEqual(await snapshot(), beforeReload, 'Completed card survives persisted state and history restoration');
-  await card.locator('.managed-agent-open').click();
+  await card.getByRole('button', { name: 'Open chat', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(item => item.type === 'agent.open').at(-1)),
     { type: 'agent.open', agentId: child.agentId });
   await page.waitForFunction(loopId => window.saved.workflows?.some(item => item.loopId === loopId), workflow.loopId);

@@ -1,0 +1,24 @@
+/* Settings image tool: source on one line, size and format controls below, then the save row. */
+.image-tool { display: grid; gap: 8px; padding: 8px 16px 14px; border: 1px dashed transparent; border-radius: var(--af-control-radius); container-type: inline-size; }
+.image-tool[data-drop="true"] { border-color: var(--vscode-focusBorder, var(--af-border)); background: var(--af-hover-background); }
+.image-tool-heading, .settings-tools-heading { margin: 0; font-size: 12px; font-weight: 600; line-height: 20px; }
+.settings-tools-heading { padding: 10px 16px 0; border-top: 1px solid var(--af-border); }
+.image-tool-source { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.image-tool-preview { flex: 0 0 auto; width: 56px; height: 56px; object-fit: contain; border: 1px solid var(--af-border); border-radius: var(--af-control-radius); background: var(--vscode-editor-background); }
+.image-tool-file { flex: 1 1 auto; min-width: 0; }
+.image-tool-file p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
+.image-tool-facts { color: var(--af-muted); }
+.image-tool-pick { flex: 0 0 auto; }
+.image-tool-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; }
+.image-tool-field { display: grid; gap: 2px; font-size: 12px; color: var(--af-muted); }
+.image-tool-number, .image-tool-format { height: 26px; box-sizing: border-box; padding: 2px 6px; font: inherit; font-size: 12px; color: var(--af-foreground); background: var(--vscode-input-background, transparent); border: 1px solid var(--vscode-input-border, var(--af-border)); border-radius: var(--af-control-radius); }
+.image-tool-number { width: 96px; }
+.image-tool-format { min-width: 96px; }
+.image-tool-keep { display: flex; align-items: center; gap: 6px; height: 26px; font-size: 12px; }
+.image-tool-note, .image-tool-location { margin: 0; color: var(--af-muted); font-size: 12px; line-height: 1.5; }
+.image-tool-location { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.image-tool-location code { font-family: var(--vscode-editor-font-family, monospace); color: var(--af-foreground); }
+.image-tool-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.image-tool-status { margin: 0; font-size: 12px; color: var(--af-muted); }
+.image-tool-status[data-error="true"] { color: var(--vscode-errorForeground, var(--af-foreground)); }
+.image-tool-editor[data-empty="true"] { opacity: .6; }

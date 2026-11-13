@@ -285,7 +285,7 @@ test('a closed owner session takes no message, keeps its number and can be reope
     sessionByNumber: number => ({ A01: 'main-chat', A02: 'main-chat-c1', A03: 'main-chat-c2' })[number],
     sessionClosed: agentId => closed.has(agentId),
     sessionLabel: agentId => ({ 'main-chat-c1': 'A02', 'main-chat-c2': 'A03' })[agentId],
-    semanticInference: async (prompt, schema) => {
+    semanticInference: async (prompt) => {
       const sessions = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)).sessions.map(session => session.agentId);
       assert.ok(!sessions.includes('main-chat-c1'), 'The router never sees a closed session: ' + sessions.join(','));
       return { agentId: 'main-chat-c2', reason: 'open', newSession: false, continuation: true, unmatchedTarget: '' };
@@ -315,4 +315,32 @@ test('closing and reopening a session are plain requests for one session', () =>
   assert.equal(parseClientMessage({ type: 'session.close', agentId: '../main' }), undefined);
   assert.deepEqual(parseClientMessage({ type: 'work.session.reopen', chatId: 'chat-1', agentId: 'main-chat-c1' }), { type: 'work.session.reopen', chatId: 'chat-1', agentId: 'main-chat-c1' });
   assert.equal(parseClientMessage({ type: 'work.session.reopen', chatId: 'chat-1' }), undefined);
+});
+
+test('a reply during an open interview is pinned to the interviewing session', async () => {
+  // Human 2026-11-11: while an interview is open, the router must not choose another session for the reply.
+  const observed = [];
+  const events = new Proxy({ onRoute: route => observed.push({ route }) }, { get: (target, name) => target[name] ?? (() => {}) });
+  const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
+  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3,
+    semanticInference: async () => { throw Error('An interview reply must not be routed by inference'); } });
+  controller.restoreTopics = async () => {};
+  controller.sendAndDrainQueue = async () => { observed.push({ owner: 'main-chat' }); };
+  controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, routing: item.routing });
+  controller.lanes.push({ agentId: 'main-chat-c2', created: true, busy: false, cancelRequested: false, followUps: [] });
+  void controller.send('모바일로 할게요', [], { taskMode: 'direct', sessionTarget: 'main-chat-c2', interviewTarget: true, messageId: 'interview-reply' });
+  for (let wait = 0; wait < 100 && !observed.some(item => item.owner); wait++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(observed.find(item => item.owner)?.owner, 'main-chat-c2', JSON.stringify(observed));
+});
+
+test('the interview mark is accepted only with the session it names', () => {
+  const send = execution => parseClientMessage({ type: 'chat.send', id: 'one', text: '1', attachments: [], execution: { fast: false, goal: false, ...execution } });
+  assert.equal(send({ sessionTarget: 'main-chat-c2', interviewTarget: true }).execution.interviewTarget, true);
+  assert.equal(send({ interviewTarget: true }), undefined);
+  assert.equal(send({ sessionTarget: 'main-chat-c2', interviewTarget: false }), undefined);
+});
+
+test('shared session display count only accepts positive safe integers', () => {
+  assert.deepEqual(parseClientMessage({ type: 'control.flow.sessionLimit', count: 6 }), { type: 'control.flow.sessionLimit', count: 6 });
+  for (const count of [0, -1, 1.5, '6', null, Number.MAX_SAFE_INTEGER + 1]) assert.equal(parseClientMessage({ type: 'control.flow.sessionLimit', count }), undefined);
 });

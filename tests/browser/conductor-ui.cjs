@@ -26,8 +26,8 @@ async function checkConductorUI(page) {
   const snapshot = { cursor: chat.length, state, chat };
   const post = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   async function sync() {
-    const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work'] };
-    await post({ type: 'host.initialize', panelId: 'conductor-ui-browser', role: 'main', statusItems: ['status', 'agents', 'project', 'branch', 'queue'], runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, model: 'fixture-conductor', agentModels: { work: { model: 'fixture-performer' } }, capabilities: { submit: capability, send: capability } });
+    const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'orchestrate', 'work'] };
+    await post({ type: 'host.initialize', panelId: 'conductor-ui-browser', role: 'main', statusItems: ['status', 'agents', 'project', 'branch', 'queue', 'context'], runtimeAvailable: true, botsEnabled: false, botsAvailable: false, companionAvailable: false, model: 'fixture-conductor', agentModels: { work: { model: 'fixture-performer' } }, capabilities: { submit: capability, send: capability } });
     await post({ type: 'conductor.state', enabled: true, role: 'leader' });
     await post({ type: 'conductor.snapshot', snapshot });
   }

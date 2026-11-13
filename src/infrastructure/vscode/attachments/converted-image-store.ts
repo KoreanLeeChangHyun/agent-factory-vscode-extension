@@ -19,7 +19,7 @@ export async function saveConvertedImage(root: string, name: string, mediaType: 
     const info = await lstat(directory);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Output directory must not be a symbolic link");
   }
-  const stem = name.replace(/\.[^.]*$/, "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/[. ]+$/g, "").slice(0, 100) || "image";
+  const stem = name.replace(/\.[^.]*$/, "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/(?<![. ])[. ]+$/g, "").slice(0, 100) || "image";
   for (let index = 0; ; index++) {
     const path = join(directory, `${stem}${index ? ` (${index})` : ""}${extension}`);
     try { await writeNewImageAttachment(path, content); return path; } catch (error) {

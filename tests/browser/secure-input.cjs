@@ -190,6 +190,9 @@ async function checkSecureInput(page) {
   await prompt.pressSequentially('Deploy with $git');
   assert.equal(await keyMenu.isVisible(), true);
   assert.deepEqual(await optionNames(), ['GITHUB_TOKEN']);
+  await prompt.evaluate(node => { node.blur(); node.focus(); });
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+  assert.equal(await keyMenu.isVisible(), true, 'A deferred blur does not close a picker after the prompt regains focus');
   await page.locator('.composer-region').screenshot({ path: path.join(directory, 'secure-key-dollar-menu.png') });
   await prompt.press('Enter');
   assert.deepEqual(await referenceNames(), ['NPM_TOKEN', 'GITHUB_TOKEN']);

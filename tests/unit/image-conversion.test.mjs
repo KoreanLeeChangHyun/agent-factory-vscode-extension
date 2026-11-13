@@ -49,6 +49,17 @@ test('conversion protocol rejects unsafe identifiers, output types and corrupt d
   assert.equal(parseClientMessage({ ...result, size: png.length + 1 }), undefined);
 });
 
+test('settings image tool protocol accepts a re-encoded image and its reveal, never GIF or corrupt data', async () => {
+  const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
+  const save = { type: 'image.tool.save', id: 'image-tool-1', name: '사진-100x50.png', mediaType: 'image/png', size: png.length, data: png.toString('base64') };
+  assert.deepEqual(parseClientMessage(save), save);
+  assert.equal(parseClientMessage({ ...save, mediaType: 'image/gif' }), undefined);
+  assert.equal(parseClientMessage({ ...save, size: png.length + 1 }), undefined);
+  assert.equal(parseClientMessage({ ...save, id: '../escape' }), undefined);
+  assert.deepEqual(parseClientMessage({ type: 'image.tool.reveal', id: 'image-tool-1' }), { type: 'image.tool.reveal', id: 'image-tool-1' });
+  assert.equal(parseClientMessage({ type: 'image.tool.reveal', id: '../escape' }), undefined);
+});
+
 test('host binds output to a confirmed request, preserves source, and reveals the saved file', async () => {
   const { build } = await import('esbuild');
   const { createRequire } = await import('node:module');

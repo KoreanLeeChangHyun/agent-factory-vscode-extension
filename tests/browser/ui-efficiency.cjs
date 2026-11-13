@@ -50,7 +50,7 @@ async function checkUiEfficiency(page) {
   for (let i = 0; i < 10; i++) {
     await emit({ type: 'run.activity', id: 'efficiency-command', category: 'command', phase: 'completed', text: 'echo structured-result', output: JSON.stringify({ operation: { schemaVersion: 1, provider: 'agent-factory', script: 'exec.py', action: 'status' }, marker: 'efficiency-measurement', value: i }) });
     await settle();
-    assert.equal(await page.locator('[data-id="efficiency-command"] .managed-agent-card').count(), 1);
+    assert.equal(await page.locator('[data-id="efficiency-command"] .act-row').count(), 1);
   }
   report.structuredRuntimeCalls = await page.evaluate(() => window.efficiencyRuntimeCalls);
   // Keep the interaction fixture below the existing page boundary so appends

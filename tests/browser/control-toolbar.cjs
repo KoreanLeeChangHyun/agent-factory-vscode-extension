@@ -65,92 +65,32 @@ async function checkControlToolbar(page) {
     { header: value.header?.height, tabsTop: value.tabs?.top, refreshTop: value.refresh?.top, toolbarTop: value.toolbar?.top, contentTop: value.contentTop, clipped: value.clipped, overflow: value.overflow }]))));
   console.log('control-toolbar-808', JSON.stringify(results['flow-808'].controls.map(c => [c.name, c.left, c.right, c.top])), JSON.stringify(results['flow-808'].tabs), JSON.stringify(results['performers-808'].controls.map(c => [c.name, c.left, c.right])));
   if (baseline) return;
-  assert.deepEqual(await page.locator('[data-flow-filter="conductorFlow.filter.status"] button').evaluateAll(buttons => buttons.map(button => button.dataset.value)),
-    ['all', 'running', 'waiting', 'failed', 'completed', 'cancelled', 'unknown'], 'Only basic execution states remain');
+  assert.equal(await page.locator('[data-flow-filter], [data-flow-filter-field]').count(), 0, 'Retired status and period filters do not return to the work toolbar');
   for (const width of [1280, 823, 808, 465, 360, 320]) {
     const flow = results['flow-' + width];
-    // The conductor tools are in the header's tool area, not in a row of their own under it.
-    // (A narrow panel lays the tools out as part of the header row itself, so each control is checked.)
-    assert.equal(flow.controls.length, 5, 'status, period, session limit, search and refresh remain on the header at ' + width);
-    assert.ok(flow.header.height <= 28, 'the complete header is one row at ' + width + ': ' + JSON.stringify(flow));
-    assert.ok(flow.controls.every(control => control.top >= flow.header.top && control.bottom <= flow.header.bottom + 1),
-      'every conductor control is in the header at ' + width + ': ' + JSON.stringify(flow));
-    assert.ok(flow.contentTop >= flow.header.bottom, 'the diagram starts below the header');
-    assert.equal(flow.clipped, 0, 'no conductor control is cut off at ' + width);
-    assert.equal(flow.overflow, false, 'no horizontal page scroll at ' + width);
-    assert.ok(flow.statusLabel && flow.periodLabel && Math.abs(flow.statusLabel.top - flow.periodLabel.top) <= 1, 'status and period share one row at ' + width);
-    const search = flow.controls.find(control => control.name === '검색');
-    assert.ok(Math.abs(flow.refresh.top - search.top) <= 1, 'refresh stays beside the search row at ' + width);
-
+    assert.equal(flow.controls.length, 3, 'Question limit, owner limit and refresh remain on the header');
+    assert.ok(flow.header.height <= 28, JSON.stringify(flow));
+    assert.ok(flow.controls.every(control => control.top >= flow.header.top && control.bottom <= flow.header.bottom + 1));
+    assert.ok(flow.contentTop >= flow.header.bottom);
+    assert.equal(flow.clipped, 0);
+    assert.equal(flow.overflow, false);
   }
-  assert.equal(await page.locator('.maestro-views').count(), 0, 'The screen header has no feature tabs');
-  // Status, period and search keep working after the zoom controls are removed.
-  await page.setViewportSize({ width: 808, height: 600 });
-  const graph = page.locator('#control-flow .flow-graph');
-  const status = page.locator('[data-flow-filter="conductorFlow.filter.status"]');
-  const statusToggle = page.locator('[data-flow-filter-field="status"] > .flow-filter-toggle');
-  const periodToggle = page.locator('[data-flow-filter-field="period"] > .flow-filter-toggle');
-  await setFlowFilter(page, 'status', 'all');
-  await page.setViewportSize({ width: 360, height: 402 });
-  const running = status.locator('[data-value="running"]'), waiting = status.locator('[data-value="waiting"]');
-  await statusToggle.focus(); await page.keyboard.press('ArrowDown');
-  assert.equal(await statusToggle.getAttribute('aria-expanded'), 'true');
-  await running.focus(); await page.keyboard.press('Space');
-  await waiting.focus(); await page.keyboard.press('Enter');
-  assert.equal(await running.getAttribute('aria-pressed'), 'true');
-  assert.equal(await waiting.getAttribute('aria-pressed'), 'true', 'multiple buttons stay selected');
-  assert.equal(await status.locator('[data-value="all"]').getAttribute('aria-pressed'), 'false');
-  assert.equal(await statusToggle.getAttribute('aria-expanded'), 'true', 'multiple choices keep the popup open');
-  for (const button of await status.getByRole('button').all()) {
-    const bounds = await button.boundingBox();
-    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 360 && bounds.y >= 0 && bounds.y + bounds.height <= 402, 'each button fits a narrow viewport');
-  }
-  await page.screenshot({ path: path.join(evidence, 'multiselect-status-360.png') });
-  await page.keyboard.press('Escape');
-  assert.equal(await statusToggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await statusToggle.evaluate(node => document.activeElement === node), true, 'Escape restores trigger focus');
-  await page.setViewportSize({ width: 808, height: 600 });
-  await setFlowFilter(page, 'status', 'all');
-  assert.equal(await graph.locator('[data-kind="request"]').count(), 2);
-  await page.getByRole('searchbox', { name: '검색', exact: true }).fill('다크');
-  assert.equal(await graph.locator('[data-kind="request"]').count(), 1);
-  await page.getByRole('searchbox', { name: '검색', exact: true }).fill('');
-  await setFlowFilter(page, 'period', ['today', 'custom']);
-  await periodToggle.click();
-  assert.equal(await page.getByLabel('시작일', { exact: true }).isVisible(), true);
-  assert.equal(await page.locator('[data-flow-filter="conductorFlow.filter.period"]').locator('[aria-pressed="true"]').count(), 2);
-  await page.setViewportSize({ width: 320, height: 600 });
-  for (const input of await page.locator('.flow-dates input').all()) {
-    const bounds = await input.boundingBox();
-    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320, 'custom dates fit a narrow viewport');
-  }
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
-  await page.screenshot({ path: path.join(evidence, 'custom-period-320.png') });
-  await page.setViewportSize({ width: 808, height: 600 });
-  await setFlowFilter(page, 'period', 'all');
-  await setFlowFilter(page, 'status', ['running', 'completed']);
-  assert.equal(await graph.locator('[data-kind="request"]').count(), 2, 'multiple statuses include completed requests');
-  assert.equal(await status.locator('[aria-pressed="true"]').count(), 2);
-  await statusToggle.click();
-  await status.locator('[data-value="completed"]').click();
-  assert.equal(await graph.locator('[data-kind="request"]').count(), 0);
-  await status.locator('[data-value="running"]').click();
-  assert.equal(await status.locator('[data-value="all"]').getAttribute('aria-pressed'), 'true', 'deselecting the last value restores all');
-  await setFlowFilter(page, 'status', 'all');
-  for (const name of ['확대', '축소', '기본 크기']) {
-    assert.equal(await page.locator('#control-tools').getByRole('button', { name, exact: true }).count(), 0, name + ' removed');
-  }
-  // Keyboard order follows the row: conductor tools, then refresh, then the tabs.
-  await statusToggle.focus();
-  const order = [];
-  for (let i = 0; i < 20; i++) { await page.keyboard.press('Tab'); order.push(await page.evaluate(() => document.activeElement?.id || document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent.trim())); }
-  assert.ok(order.includes('검색'), 'filter buttons remain in keyboard order before search');
-  assert.ok(order.indexOf('maestro-refresh') > order.indexOf('검색'), 'refresh follows the conductor tools: ' + JSON.stringify(order));
+  const questions = page.locator('[data-flow-focus="session-question-limit"]');
+  const owners = page.locator('[data-flow-focus="owner-session-limit"]');
+  await questions.fill('7');
+  await owners.fill('3');
+  await questions.focus(); await page.keyboard.press('Tab');
+  assert.equal(await owners.evaluate(node => document.activeElement === node), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('#maestro-refresh').evaluate(node => document.activeElement === node), true);
+  await owners.fill('0'); await owners.blur();
+  assert.equal(await owners.inputValue(), '3', 'Invalid values preserve the last accepted owner count');
   const sent = await page.evaluate(() => window.sentMessages.length);
   await page.locator('#maestro-refresh').click();
-  assert.ok(await page.evaluate(n => window.sentMessages.slice(n).some(message => message.type === 'project.tasks.request'), sent), 'refresh still asks the host');
+  assert.ok(await page.evaluate(n => window.sentMessages.slice(n).some(message => message.type === 'project.tasks.request'), sent));
   await emit({ type: 'control.center.project', view: 'performers' });
-  assert.equal(await page.locator('body').getAttribute('data-control-view'), 'performers', 'the host can bind the performer editor');
+  assert.equal(await page.locator('body').getAttribute('data-control-view'), 'flow', 'Legacy performer links open the unified work editor');
+
 }
 
 module.exports = { checkControlToolbar, setFlowFilter };

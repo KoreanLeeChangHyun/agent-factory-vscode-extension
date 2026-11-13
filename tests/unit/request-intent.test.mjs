@@ -86,22 +86,35 @@ test('a bound answer keeps its source owner and captured execution mode without 
 test('structured option click sends stable answer and binding; ordinary reply can use the same question', () => {
   const sent = [];
   function node(tag) {
-    return { tag, children: [], dataset: {}, classList: { add() {} },
+    return { tag, children: [], dataset: {}, classList: { add() {}, toggle() {} },
+      before(...siblings) { this.siblings = siblings; },
       append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
       setAttribute() {}, addEventListener(name, action) { this[name] = action; } };
   }
   const event = { id: 'question-one', type: 'interview', question };
   const state = { timeline: [event], runtimeAvailable: true, running: false, pendingRequests: [] };
   const context = vm.createContext({ document: { createElement: node } });
   vm.runInContext(readFileSync(new URL('../../static/js/chat/interview.js', import.meta.url), 'utf8'), context);
-  const api = context.AgentFactoryChat.interview({ state,
+  const dock = node('section');
+  const api = context.AgentFactoryChat.interview({ state, dock,
     indexedTimeline: () => ({ positions: new Map([[event.id, 0]]) }),
     submit: (...args) => { sent.push(args); return true; }, renderAll() {}, persist() {} });
-  const content = node('div');
-  api.renderStructuredInterview(content, event);
+  api.renderInterviewDock();
   const buttons = [];
-  const visit = value => { if (value?.tag === 'button') buttons.push(value); for (const child of value?.children ?? []) visit(child); };
-  visit(content);
+  const visit = value => { if (value?.tag === 'button' && value.dataset.answerValue) buttons.push(value); for (const child of value?.children ?? []) visit(child); };
+  visit(dock);
+  assert.equal(dock.hidden, false);
+  // Human 2026-11-11: another session's tab does not show the interview.
+  let tabShows = false;
+  const hiddenDock = node('section');
+  const other = context.AgentFactoryChat.interview({ state, dock: hiddenDock, tabShows: () => tabShows,
+    indexedTimeline: () => ({ positions: new Map([[event.id, 0]]) }), submit: () => true, renderAll() {}, persist() {} });
+  other.renderInterviewDock();
+  assert.equal(hiddenDock.hidden, true);
+  tabShows = true;
+  other.renderInterviewDock();
+  assert.equal(hiddenDock.hidden, false);
   assert.equal(buttons.length, 2);
   assert.deepEqual(api.pendingIntentAnswer(), intent);
   buttons[1].click();

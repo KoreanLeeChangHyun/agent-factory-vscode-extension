@@ -18,8 +18,10 @@ async function checkTestEnvironment(page) {
   await emit(initialize);
   await removed();
   await page.locator('#settings-tab-providers').click();
+  const nextTab = await page.locator('#settings-tab-providers').evaluate(tab => tab.nextElementSibling.id);
   await page.locator('#settings-tab-providers').press('ArrowRight');
-  assert.equal(await page.locator('#settings-tab-status').getAttribute('aria-selected'), 'true', 'keyboard navigation skips the removed category');
+  assert.notEqual(nextTab, 'settings-tab-testing');
+  assert.equal(await page.locator('#' + nextTab).getAttribute('aria-selected'), 'true', 'keyboard navigation skips the removed category');
   await emit({ type: 'settings.open', section: 'testing' });
   assert.equal(await page.locator('#settings-panel-general').isVisible(), true, 'old links fall back to an available settings category');
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({

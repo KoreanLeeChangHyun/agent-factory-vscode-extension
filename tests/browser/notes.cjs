@@ -351,8 +351,8 @@ async function checkAttachmentInputs(page, artifactDir, before) {
   assert.deepEqual(await page.locator('.notes-attachment-meta').allTextContents(), ['68 B', '1 KB']);
   assert.deepEqual((await note()).attachments.map(item => item.name), ['회의 이미지.png', '<project> plan.pdf']);
   assert.equal(await body.inputValue(), before);
-  const order = await page.evaluate(() => ['#notes-body', '#notes-attachments', '.notes-actions'].map(selector => document.querySelector(selector).getBoundingClientRect().top));
-  assert.ok(order[0] < order[1] && order[1] < order[2], 'The list sits below the body and above the buttons: ' + order);
+  const order = await page.evaluate(() => ['.notes-editor-tools', '#notes-body', '#notes-attachments'].map(selector => document.querySelector(selector).getBoundingClientRect().top));
+  assert.ok(order[0] < order[1] && order[1] < order[2], 'The toolbar precedes the body and its attachments: ' + order);
 
   // Typing continues while a dropped file is still being copied.
   await page.evaluate(() => { window.holdImport = true; });
@@ -509,12 +509,12 @@ async function checkExplorerAndAttachments(page, artifactDir) {
     await page.waitForTimeout(50);
     const layout = await page.locator('#notes-panel').evaluate(panel => {
       const content = document.querySelector('#notes-content'), body = document.querySelector('#notes-body');
-      const actions = document.querySelector('.notes-actions').getBoundingClientRect(), bounds = panel.getBoundingClientRect();
-      const editor = document.querySelector('#notes-editor').getBoundingClientRect(), list = document.querySelector('#notes-attachments');
-      const buttons = [...document.querySelectorAll('.notes-actions button:not([hidden])')].map(button => button.getBoundingClientRect());
+      const actions = document.querySelector('.notes-editor-tools').getBoundingClientRect(), bounds = panel.getBoundingClientRect();
+      const list = document.querySelector('#notes-attachments');
+      const buttons = [...document.querySelectorAll('.notes-editor-tools button:not([hidden])')].map(button => button.getBoundingClientRect());
       const tile = list.querySelector('.notes-attachment')?.getBoundingClientRect(), visible = list.getBoundingClientRect();
       return { overflow: content.scrollWidth - content.clientWidth, body: body.getBoundingClientRect().height, actionsFit: actions.bottom <= bounds.bottom + 1,
-        buttonsVisible: buttons.every(button => button.top >= editor.top - 1 && button.bottom <= editor.bottom + 1),
+        buttonsVisible: buttons.every(button => button.top >= bounds.top - 1 && button.bottom <= bounds.bottom + 1),
         tileVisible: !tile || (tile.bottom <= visible.bottom + 1 && tile.top >= visible.top - 1), attachmentsScroll: list.scrollHeight > list.clientHeight, listHeight: list.clientHeight, tileHeight: tile?.height };
     });
     assert.ok(layout.overflow <= 1 && layout.body >= 60 && layout.actionsFit && layout.buttonsVisible && layout.tileVisible && layout.attachmentsScroll,
@@ -669,14 +669,14 @@ async function checkNotes(page) {
     domains: { revision: 1, domains: Array.from({ length: 24 }, (_, index) => ({ id: 'notes-background-' + index, name: 'Background domain ' + index })), assignments: {} },
     team: { status: 'ok', workers: [], domains: [], unplaced: [] }
   } })));
-  await page.locator('.domain-list').evaluate(node => { node.scrollTop = 120; });
+  await page.locator('#control-flow .flow-viewport').evaluate(node => { node.scrollTop = 120; });
   const domainState = () => page.evaluate(() => ({
-    box: document.querySelector('#domain-center').getBoundingClientRect().toJSON(),
-    scroll: document.querySelector('.domain-list').scrollTop
+    box: document.querySelector('#control-flow').getBoundingClientRect().toJSON(),
+    scroll: document.querySelector('#control-flow .flow-viewport').scrollTop
   }));
   const beforeNotes = await domainState();
   await openControlView(page, 'notes');
-  assert.equal(await page.locator('#domain-center').isVisible(), false);
+  assert.equal(await page.locator('#control-flow').isVisible(), false);
   assert.equal(await page.locator('#notes-panel').evaluate(el => getComputedStyle(el).position), 'static');
   assert.equal(await page.locator('#notes-close').count(), 0, 'The editor tab owns closing.');
   await openControlView(page, 'performers');
@@ -844,6 +844,8 @@ async function checkNotes(page) {
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'usage.report', requestId: window.sentMessages.filter(m => m.type === 'usage.request').at(-1).requestId, runs: [], issues: [] } })));
   assert.equal(await page.locator('#notes-panel').isVisible(), false);
   assert.equal(await page.locator('#control-dashboard').isVisible(), true);
+  await page.locator('[data-dashboard-tab="tokens"]').click();
+  await page.locator('[data-token-scope="project"]').click();
   await page.locator('[data-dashboard-field="period"]').selectOption('week');
   await openControlView(page, 'notes');
   assert.equal(await page.locator('#control-dashboard').isVisible(), false, 'Notes have their own screen.');
@@ -871,6 +873,7 @@ async function checkNotes(page) {
   await page.locator('#maestro-center').screenshot({ path: path.join(artifactDir, 'notes-editor-ko.png') });
   await page.setViewportSize({ width: 360, height: 720 });
   await checkHeaderLayout();
+  if (await page.locator('#notes-explorer-toggle').getAttribute('aria-expanded') !== 'true') await page.locator('#notes-explorer-toggle').click();
   await page.locator('#notes-folder-add').click();
   const create = await page.evaluate(() => window.sentMessages.findLast(m => m.type === 'notes.folder.create'));
   assert.equal(create.name, '새 폴더');
@@ -895,6 +898,8 @@ async function checkNotes(page) {
   assert.equal(await page.evaluate(() => window.sentMessages.some(message => message.type === 'notes.draft.accepted' && message.id === 'second-draft')), false);
   await openControlView(page, 'dashboard');
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'usage.report', requestId: window.sentMessages.filter(m => m.type === 'usage.request').at(-1).requestId, runs: [], issues: [] } })));
+  await page.locator('[data-dashboard-tab="tokens"]').click();
+  await page.locator('[data-token-scope="project"]').click();
   await page.locator('[data-dashboard-field="period"]').selectOption('week');
   await openControlView(page, 'notes');
   assert.equal(await page.locator('#notes-body').inputValue(), 'Keep latest unsaved edits', 'Closing and reopening preserves an unsaved draft.');

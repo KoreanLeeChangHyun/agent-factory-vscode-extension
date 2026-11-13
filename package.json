@@ -736,18 +736,27 @@
     "test:serial": "node scripts/test.mjs --serial",
     "package": "npm run check && node -e \"require('node:fs').statSync('../docs/artifact/release')\" && node --require ./scripts/node-file-polyfill.cjs ./node_modules/@vscode/vsce/vsce package --allow-missing-repository --out ../docs/artifact/release",
     "vscode:prepublish": "node scripts/build.mjs --release",
-    "test:all": "node scripts/test.mjs --all"
+    "test:all": "node scripts/test.mjs --all",
+    "analyze:lint": "eslint -c eslint.quality.config.mjs src static/js",
+    "analyze:cycles": "madge --circular --extensions ts --ts-config tsconfig.json src",
+    "analyze:duplicates": "jscpd --silent --min-lines 15 --ignore \"**/vendor/**,**/*.json\" src static/js",
+    "analyze:unused": "knip --no-progress"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@shikijs/langs": "^4.4.3",
+    "@shikijs/themes": "^4.4.3",
     "@types/node": "^22.10.5",
-    "@types/plist": "^3.0.5",
     "@types/vscode": "^1.96.0",
     "@vscode/vsce": "2.32.0",
     "esbuild": "^0.24.2",
     "eslint": "^10.12.0",
+    "eslint-plugin-sonarjs": "^4.2.2",
     "globals": "^17.13.0",
+    "jscpd": "^5.4.3",
     "katex": "^0.16.47",
+    "knip": "^6.45.1",
+    "madge": "^8.0.0",
     "mermaid": "^11.17.2",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.71.0"
@@ -761,5 +770,24 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/KoreanLeeChangHyun/agent-factory-vscode-extension.git"
+  },
+  "knip": {
+    "entry": [
+      "src/extension.ts",
+      "src/webview/syntax-highlighter.ts",
+      "scripts/build.mjs"
+    ],
+    "project": [
+      "src/**/*.ts"
+    ],
+    "ignoreDependencies": ["markdown-it", "katex", "mermaid"]
+  },
+  "madge": {
+    "detectiveOptions": {
+      "ts": {
+        "skipTypeImports": true,
+        "skipAsyncImports": false
+      }
+    }
   }
 }

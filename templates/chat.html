@@ -26,6 +26,8 @@
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/topic-references.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/loading.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-home.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-tools.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/image-tool.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/settings-home.css" />
     <title>Conductor</title>
   </head>
@@ -162,6 +164,7 @@
 
         </div>
         <div id="composer-evidence" class="composer-evidence" aria-label="Selected evidence" data-i18n-aria-label="experience.selected" hidden></div>
+        <section id="interview-dock" class="interview-dock" aria-label="Interview question" hidden></section>
         <div class="composer">
           <div id="prompt-shortcut-menu" class="prompt-shortcut-menu" hidden></div>
           <div id="session-mention-menu" class="prompt-shortcut-menu session-mention-menu" hidden></div>
@@ -268,6 +271,9 @@
               </button>
             </div>
             <div class="composer-actions-end setting-control">
+              <button id="interview-button" class="icon-button circular-action" type="button" title="Interview" aria-label="Interview" aria-controls="interview-dock" aria-expanded="false" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4h14v13H9l-4 4V4Z M9 8h6 M9 12h4"></path></svg>
+              </button>
               <button id="conversation-clear-button" class="icon-button circular-action" type="button" title="Clear conversation" aria-label="Clear conversation" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12a8 8 0 1 1 8 8M4 6v6h6"></path></svg>
               </button>
@@ -344,6 +350,7 @@
           <button id="settings-tab-general" type="button" role="tab" aria-selected="true" aria-controls="settings-panel-general" data-settings-tab="general" data-i18n="ui.general">General</button>
           <button id="settings-tab-agents" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-agents" data-settings-tab="agents" data-i18n="ui.global.agent.settings.tab">Agents</button>
           <button id="settings-tab-providers" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-providers" data-settings-tab="providers" data-i18n="ui.providers.tab">Providers</button>
+          <button id="settings-tab-tools" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-tools" data-settings-tab="tools" data-i18n="tools.title">Tools</button>
           <button id="settings-tab-testing" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-testing" data-settings-tab="testing" data-i18n="ui.testing.tab">Testing</button>
           <button id="settings-tab-status" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-status" data-settings-tab="status" data-i18n="ui.status.bar">Status bar</button>
           <button id="settings-tab-bot" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-bot" data-settings-tab="bot" tabindex="-1" data-i18n="ui.bot">Bot</button>
@@ -372,6 +379,11 @@
         </div>
         <div id="settings-panel-providers" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-providers" hidden>
           <div id="provider-settings"></div>
+        </div>
+        <div id="settings-panel-tools" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-tools" hidden>
+          <section id="image-tool" class="image-tool" aria-labelledby="image-tool-title"></section>
+          <h2 class="settings-tools-heading" data-i18n="tools.agentCatalog">Agent tools</h2>
+          <section id="tool-catalog-settings" class="control-tools" aria-label="Agent tools" data-i18n-aria-label="tools.agentCatalog"></section>
         </div>
         <div id="settings-panel-testing" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-testing" hidden>
           <div id="test-environment-settings"></div>
@@ -580,7 +592,10 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/request-tracker.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/work-units.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/debug-capture.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/perf-monitor.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-home.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-tools.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/image-tool.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/settings-home.js"></script>
     <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
   </body>

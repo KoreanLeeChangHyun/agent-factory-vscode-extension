@@ -82,7 +82,12 @@ export function frontMatter(text: string): { name?: string; title?: string; desc
 /** A standalone file's title: its front-matter name or title, else its first heading, else its file name. */
 function titleOf(text: string, fallback: string): string {
   const head = frontMatter(text);
-  return head.name || head.title || /^#{1,6}[ \t]+(.+?)[ \t#]*$/m.exec(head.body)?.[1]?.trim() || fallback;
+  if (head.name || head.title) return head.name || head.title!;
+  const heading = /^#{1,6}[ \t]+(.+)$/m.exec(head.body)?.[1];
+  if (!heading) return fallback;
+  let end = heading.length;
+  while (end > 1 && " \t#".includes(heading[end - 1]!)) end--;
+  return heading.slice(0, end).trim() || fallback;
 }
 
 /**

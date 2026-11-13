@@ -1,3 +1,6 @@
+import type * as GeneratedImageTypes from "../../../common/types/generated-image";
+import type * as BusinessModeTypes from "../../../common/types/business-mode";
+import type * as MessagesTypes from "../../../protocol/messages";
 /** Run, session and workflow records exchanged with the Agent Factory runtime. */
 import type { AccountLimits, NativeGoal, TaskMode } from "../../../common/types/agent-runtime";
 import type { ActivityDetails as ProtocolActivityDetails, ActivityKind } from "../../../protocol/messages";
@@ -44,7 +47,7 @@ export interface RunStatus {
 }
 
 export interface RunResult extends RunStatus {
-  readonly images?: readonly import("../../../common/types/generated-image").GeneratedImage[];
+  readonly images?: readonly GeneratedImageTypes.GeneratedImage[];
   readonly decisionKind?: "approval" | "clarification";
   readonly text: string;
 }
@@ -76,9 +79,9 @@ export interface HandoffStatus {
 }
 
 export type RunUpdate =
-  | { readonly kind: "generatedImage"; readonly image: import("../../../common/types/generated-image").GeneratedImage }
+  | { readonly kind: "generatedImage"; readonly image: GeneratedImageTypes.GeneratedImage }
   | { readonly kind: "contextObservation"; readonly observation: ContextObservation }
-  | { readonly kind: "interviewQuestion"; readonly question: import("../../../common/types/business-mode").InterviewQuestion }
+  | { readonly kind: "interviewQuestion"; readonly question: BusinessModeTypes.InterviewQuestion }
   | { readonly kind: "commentary"; readonly text: string }
   /** Live preview of text still being generated; the complete commentary or final result supersedes it. */
   | { readonly kind: "delta"; readonly stream: "commentary" | "final"; readonly id: string; readonly text: string }
@@ -122,11 +125,11 @@ export interface ConversationHistory {
     readonly id: string;
     readonly runId: string;
     readonly text: string;
-    readonly question?: import("../../../common/types/business-mode").InterviewQuestion;
+    readonly question?: BusinessModeTypes.InterviewQuestion;
     readonly phase?: "final";
-    readonly submission?: import("../../../protocol/messages").MessageSubmission;
+    readonly submission?: MessagesTypes.MessageSubmission;
     readonly capturedRequest?: string;
-    readonly images?: readonly import("../../../common/types/generated-image").GeneratedImage[];
+    readonly images?: readonly GeneratedImageTypes.GeneratedImage[];
     /** The chat's Main session that holds this message, set by the host when it merges the chat's sessions. */
     readonly agentId?: string;
   }[];
@@ -134,7 +137,7 @@ export interface ConversationHistory {
 
 export interface ChildAgentSession {
   /** Exact run evidence, separate from workflow completion. */
-  readonly card?: Pick<import("../../../protocol/messages").ProjectTaskRun, "result" | "receipt" | "verification"> & { readonly error?: string };
+  readonly card?: Pick<MessagesTypes.ProjectTaskRun, "result" | "receipt" | "verification"> & { readonly error?: string };
   readonly provider?: string;
   readonly runUpdatedAt?: string;
   readonly taskBinding?: Record<string, unknown>;

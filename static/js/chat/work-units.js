@@ -285,7 +285,7 @@ globalThis.AgentFactoryChat.workUnits = function (host) {
       const button = document.createElement("button"); button.type = "button"; button.className = "setting-option";
       button.setAttribute("role", "menuitem"); button.classList.add("worktree-repository");
       button.title = repo.path;
-      const name = document.createElement("strong"); name.textContent = repo.path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || repo.path;
+      const name = document.createElement("strong"); name.textContent = repo.path.split(/[\\/]/).filter(Boolean).at(-1) || repo.path;
       const path = document.createElement("span"); path.className = "worktree-repository-path"; path.textContent = repo.path;
       const action = document.createElement("span"); action.className = "worktree-repository-action"; action.textContent = "+ " + t("worktree.create");
       button.append(name, path, action);

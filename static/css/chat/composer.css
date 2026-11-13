@@ -675,3 +675,123 @@
 .composer-evidence-entry > button { flex: none; background: none; color: var(--af-muted); border: 0; font: inherit; cursor: pointer; }
 .composer-evidence-entry > button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 #pending-message-queue .pending-queue-detail { margin: 0 0 2px; font-size: 11px; }
+
+/* The latest interview stays above the composer until it ends; it folds to one line and its arrows show earlier
+   questions. Answered questions remain one line in the timeline. */
+.interview-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0 10px 10px;
+  border: var(--af-composer-border);
+  border-radius: var(--af-composer-radius);
+  background: var(--af-composer-background); }
+.interview-dock[hidden] { display: none; }
+.interview-dock.is-folded { padding-bottom: 6px; gap: 6px; }
+.interview-dock-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 -10px;
+  padding: 4px 6px 4px 6px;
+  border-bottom: 1px solid var(--af-border); }
+.interview-dock-fold {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--af-foreground);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer; }
+.interview-dock-fold:hover { background: var(--af-hover-background); }
+.interview-dock-fold::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px;
+  border-right: 1.5px solid var(--af-muted);
+  border-bottom: 1.5px solid var(--af-muted);
+  transform: rotate(45deg) translateY(-2px); }
+.interview-dock.is-folded .interview-dock-fold::before { transform: rotate(-45deg); }
+.interview-dock-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--af-muted); font-size: 12px; font-weight: 600; }
+.interview-dock-progress {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--af-muted);
+  background: var(--af-hover-background);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums; }
+.interview-dock-question { margin: 0; min-width: 0; color: var(--af-foreground); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.interview-dock.is-folded .interview-dock-question { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; color: var(--af-muted); }
+.interview-dock-navigation { display: flex; flex: none; gap: 2px; }
+/* The arrows match the header's other text buttons: no theme button border, the same muted colour and hover. */
+.interview-dock-step {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  color: var(--af-muted);
+  background: transparent;
+  font: inherit;
+  cursor: pointer; }
+.interview-dock-step:hover:not(:disabled) { color: var(--af-foreground); background: var(--af-hover-background); }
+.interview-dock-step:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
+.interview-dock-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.interview-dock-table th,
+.interview-dock-table td { padding: 4px 8px; border: 1px solid var(--af-border); text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+.interview-dock-table th { color: var(--af-muted); font-weight: 600; white-space: nowrap; }
+.interview-dock-table th:first-child,
+.interview-dock-table td.interview-dock-choice { width: 1%; text-align: center; white-space: nowrap; }
+.interview-dock-table tr.is-chosen td { background: var(--af-selected-background); color: var(--af-selected-foreground); }
+.interview-dock-label { width: 28%; color: var(--af-foreground); font-weight: 600; }
+.interview-dock-label-content { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; }
+.interview-dock-option-name { min-width: 0; word-break: keep-all; }
+.interview-dock-recommended {
+  display: inline-block;
+  flex: none;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 999px;
+  color: var(--af-muted);
+  background: var(--af-hover-background);
+  font-size: 10px;
+  font-weight: 400; }
+.interview-dock-decision { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--af-muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.interview-dock-actions { display: flex; flex: none; gap: 2px; }
+.interview-dock-action {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--af-muted);
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer; }
+.interview-dock-action:hover:not(:disabled) { color: var(--af-foreground); background: var(--af-hover-background); }
+.interview-dock-action:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
+
+/* Interview visibility is independent of cancellation; the picker remains available when closed. */
+.interview-picker { max-width: 100%; margin: 4px 0; }
+.interview-dock-header .interview-picker { flex: 0 1 180px; min-width: 80px; width: auto; margin: 0; font-size: 12px; white-space: nowrap; }
+.interview-picker[hidden] { display: none; }
+.interview-dock-close { flex: none; border: 0; background: transparent; color: var(--af-muted); cursor: pointer; padding: 2px 6px; }
+.interview-dock-close:hover { color: var(--af-foreground); background: var(--af-hover-background); }
+
+@media (max-width: 520px) {
+  .interview-dock-header { flex-wrap: wrap; }
+  .interview-dock-fold { flex: 1 1 110px; }
+  .interview-dock-header .interview-picker { flex-basis: 140px; }
+}
+
+
+#interview-button[hidden] { display: none; }

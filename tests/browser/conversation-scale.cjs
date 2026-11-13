@@ -102,12 +102,13 @@ async function checkConversationScale(page) {
       // Question navigation still lands on a message that was off-screen
       // (never rendered at its real size).
       const target = api.messageElements.get(api.state.timeline.find(event => event.type === 'user' && api.messageElements.has(event.id)).id);
+      timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
       target.scrollIntoView({ block: 'center' });
       await frame();
       await frame();
       const box = target.getBoundingClientRect(), view = timeline.getBoundingClientRect();
       const navigated = box.bottom > view.top && box.top < view.bottom;
-      return { pinnedAfterAppend, navigated,
+      return { pinnedAfterAppend, navigated, navigation: { connected: target.isConnected, box: box.toJSON(), view: view.toJSON(), target: target.outerHTML.slice(0,300), scroll: timeline.scrollTop },
         appendTurnMs: median(append), persistMs: median(persistMs), draftPersistMs: median(draftMs),
         persistedCharacters: median(persistBytes), startedMessageCharacters: median(startedCharacters),
         timelineEvents: api.state.timeline.length, renderedMessages: api.messageElements.size,
@@ -146,7 +147,7 @@ async function checkConversationScale(page) {
     assert.equal(result.timelineEvents, result.events + 21);
     assert.equal(result.pinnedAfterRestore, true, 'Restoration follows to the latest message at ' + result.events);
     assert.equal(result.pinnedAfterAppend, true, 'A new message keeps following at ' + result.events);
-    assert.equal(result.navigated, true, 'Navigating to the first rendered question reaches it at ' + result.events);
+    assert.equal(result.navigated, true, 'Navigating to the first rendered question reaches it at ' + result.events + ': ' + JSON.stringify(result.navigation));
   }
   return report;
 }

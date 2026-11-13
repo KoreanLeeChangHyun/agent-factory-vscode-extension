@@ -238,3 +238,17 @@ test('many answers finishing at once in several views never share or skip a numb
     assert.equal(final.proposals.find(other => other.key === item.key).number, item.number);
   }
 });
+
+
+test('proposal marker parsing preserves padded references and tolerates long unfinished markers', async () => {
+  const { module } = await viewModule();
+  const parsed = module.parse('[[topic:   #4 기존 주제   ]]\n- [[proposal:   제안 이름   ]] 본문');
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.topics)), [{ title: '기존 주제', ref: 4 }]);
+  assert.equal(parsed.proposals[0].title, '제안 이름');
+  for (const marker of ['[[topic:', '[[proposal:']) {
+    const text = marker + ' '.repeat(20000) + '!';
+    const result = module.parse(text);
+    assert.equal(result.text, text);
+    assert.equal(result.proposals.length, 0);
+  }
+});

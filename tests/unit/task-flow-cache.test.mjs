@@ -57,7 +57,7 @@ function dismissView(state) {
     persist() { context.saves++; },
     document: { getElementById() { return { dataset: {} }; }, createElement() { return { append() {}, setAttribute() {}, addEventListener(_name, handler) { this.click = handler; } }; },
       createElementNS() { return { append() {}, setAttribute() {} }; } } };
-  runInNewContext(dismissal, context);
+  runInNewContext(source.slice(source.indexOf('  function replaceTaskFlowBlocks('), source.indexOf('  function liveTaskStatus(')) + dismissal, context);
   return context;
 }
 

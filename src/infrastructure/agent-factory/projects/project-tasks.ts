@@ -1,3 +1,5 @@
+import type * as MessagesTypes from "../../../protocol/messages";
+import { stripMarkdownLinks } from "../../../common/plain-text";
 /** Read-only projections of loop state into project task records. */
 import { MANAGED_ID, readRecordOrUndefined, textOf } from "../runtime/runtime-records";
 import type { ProjectTaskEntry } from "../../../protocol/messages";
@@ -46,7 +48,7 @@ export function projectTaskEntry(state: Record<string, unknown>, workAgentId?: s
 }
 
 /** Handoff facts for display; the authorization reference, evidence and bundle stay in the loop record. */
-export function projectTaskHandoffs(values: readonly unknown[]): import("../../../protocol/messages").ProjectTaskHandoff[] {
+export function projectTaskHandoffs(values: readonly unknown[]): MessagesTypes.ProjectTaskHandoff[] {
   return values.flatMap(value => {
     const record = readRecordOrUndefined(value);
     if (!record || typeof record.id !== "string" || typeof record.fromAgentId !== "string" || typeof record.toAgentId !== "string") return [];
@@ -93,11 +95,11 @@ export function projectTaskAllocation(value: unknown): Record<string, unknown> |
 }
 
 /** Commands the worker received for one task, from managed loop records only: the accepted request, then additions. */
-export function projectTaskCommands(state: Record<string, unknown>, task: { id: string; description?: string }, runs: readonly import("../../../protocol/messages").ProjectTaskRun[]): import("../../../protocol/messages").ProjectTaskCommand[] {
+export function projectTaskCommands(state: Record<string, unknown>, task: { id: string; description?: string }, runs: readonly MessagesTypes.ProjectTaskRun[]): MessagesTypes.ProjectTaskCommand[] {
   const ended = state.status === "completed" || state.status === "cancelled" || state.status === "failed" || state.status === "runtime-error";
   const firstWork = runs.find(run => run.role === "work");
   const sender = state.requestedBy === "human" ? "human" as const : typeof state.parentStatePath === "string" ? "main" as const : undefined;
-  const commands: import("../../../protocol/messages").ProjectTaskCommand[] = [];
+  const commands: MessagesTypes.ProjectTaskCommand[] = [];
   if (typeof task.description === "string") {
     commands.push({ kind: "request", text: task.description, ...(sender ? { sender } : {}),
       ...(typeof state.createdAt === "string" ? { at: state.createdAt } : {}),
@@ -140,10 +142,10 @@ export function resultHighlight(text: string): string | undefined {
   const paragraphs = text.split(/\r?\n\s*\r?\n/).map(block => block.split(/\r?\n/).map(line => line.trim())
     .filter(line => line && !/^(#{1,6}\s|```|~~~|\||-{3,}$|>)/.test(line)).map(line => line.replace(/^(?:[-*+]|\d+[.)])\s+/, "")))
     .filter(lines => lines.length).slice(0, 2);
-  const sentences = paragraphs.flat().flatMap(line => line.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").split(/(?<=[.!?。])\s+/))
+  const sentences = paragraphs.flat().flatMap(line => stripMarkdownLinks(line).split(/(?<=[.!?。])\s+/))
     .map(value => value.trim()).filter(value => value.length >= 6 && value.length <= 200).slice(0, 8);
   const boilerplate = /lesson|교훈|audit|감사|Verification|검증은 요청|Goal 사용량|tokens|변경 경로는 없|changedPaths|작업트리 변경은 보존|사용자님 결정은 없|run-local|occurrence/i;
-  const outcome = /(출력|stdout|stderr|결과는|결과가|종료 코드|exit code|통과|실패|성공|오류|남은|미해결|미확인|확인하지 못|\d+\s*(회|건|개|개의|%|초|분|행|명|줄|파일|tests?|passed|failed))/i;
+  const outcome = /(출력|stdout|stderr|결과는|결과가|종료 코드|exit code|통과|실패|성공|오류|남은|미해결|미확인|확인하지 못|(?<!\d)\d+\s*(회|건|개|개의|%|초|분|행|명|줄|파일|tests?|passed|failed))/i;
   const scored = sentences.map((sentence, index) => {
     if (boilerplate.test(sentence)) return { sentence, index, score: -1 };
     const value = /`[^`]{1,24}`|\d/.test(sentence) ? 2 : 0;
@@ -165,7 +167,7 @@ export function resultSummaryLine(text: string): string | undefined {
   return line?.replace(/^(?:[-*+]|\d+[.)])\s+/, "").trim() || undefined;
 }
 
-export function projectTaskRun(run: Record<string, unknown>, receipt?: Record<string, unknown>, expectedWorkRunId?: string): import("../../../protocol/messages").ProjectTaskRun {
+export function projectTaskRun(run: Record<string, unknown>, receipt?: Record<string, unknown>, expectedWorkRunId?: string): MessagesTypes.ProjectTaskRun {
   const options = readRecordOrUndefined(run.executionOptions);
   const fields = Object.fromEntries(["parentRunId", "sessionId", "acceptedAt", "startedAt", "finishedAt", "updatedAt", "workProfile"].flatMap(key => typeof run[key] === "string" && run[key] ? [[key, run[key]]] : []));
   const binding = readRecordOrUndefined(run.taskBinding);

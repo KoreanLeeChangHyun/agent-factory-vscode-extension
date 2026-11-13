@@ -3,7 +3,7 @@
  * rotated by day and pruned after RETAIN_DAYS. A log channel (the VS Code output channel in production)
  * mirrors every kept event for people. No VS Code import: unit tests exercise it directly.
  */
-import { appendFile, mkdir, readdir, stat, unlink } from "node:fs/promises";
+import { appendFile, mkdir, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createDiagnostics, type DiagnosticEvent, type Diagnostics } from "../../common/diagnostics";
 
@@ -14,7 +14,6 @@ export interface DiagnosticsChannel {
 
 export const DIAGNOSTICS_DIRECTORY = "diagnostics";
 const RETAIN_DAYS = 7;
-const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const FILE_PREFIX = "agent-factory-";
 
 export interface DiagnosticsLog {
@@ -46,8 +45,6 @@ export function createDiagnosticsLog(options: DiagnosticsLogOptions): Diagnostic
   const minimum = LEVEL_ORDER[options.minimumLevel ?? "debug"];
   let writes: Promise<void> = Promise.resolve();
   let prunedFor = "";
-  let fileSize = 0;
-  let sizedFile = "";
   const fileFor = (date: Date) => join(options.directory, `${FILE_PREFIX}${date.toISOString().slice(0, 10)}.jsonl`);
   const prune = async (today: string) => {
     if (prunedFor === today) return;
@@ -73,14 +70,7 @@ export function createDiagnosticsLog(options: DiagnosticsLogOptions): Diagnostic
     const path = fileFor(date);
     writes = writes.then(async () => {
       await mkdir(options.directory, { recursive: true });
-      if (sizedFile !== path) {
-        sizedFile = path;
-        fileSize = await stat(path).then(info => info.size, () => 0);
-      }
-      // A runaway day stops growing instead of filling the disk; the channel keeps showing new events.
-      if (fileSize > MAX_FILE_BYTES) return;
       await appendFile(path, line + "\n", { mode: 0o600 });
-      fileSize += line.length + 1;
       await prune(date.toISOString().slice(0, 10));
     }).catch(() => undefined);
   };

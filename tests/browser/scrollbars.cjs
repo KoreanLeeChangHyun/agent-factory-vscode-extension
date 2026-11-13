@@ -16,8 +16,7 @@ async function checkScrollbars(page) {
   };
   for (const size of [{ width: 795, height: 600 }, { width: 320, height: 420 }]) {
     await page.setViewportSize(size);
-    await page.locator('#status-settings-button').click();
-    await page.locator('#settings-tab-keyboard').click();
+    await require('./settings-fit.cjs').openRecoveryPreferences(page, 'keyboard');
     const panel = page.locator('#settings-panel-keyboard');
     await hiddenScrollbar(panel);
     assert.ok(await panel.evaluate(node => node.scrollHeight > node.clientHeight));
@@ -69,8 +68,9 @@ async function checkScrollbars(page) {
   await page.waitForFunction(() => document.querySelector('#timeline').scrollTop > 0);
   await page.screenshot({ path: path.join(artifactDir, 'timeline-and-output.png') });
 
-  // Include hidden menus and future scroll containers: only the transcript opts out.
+  // Include hidden menus and future scroll containers: the transcript and horizontal session navigation opt out.
   const visibleBars = await page.locator('body *').evaluateAll(nodes => nodes.filter(node => node.id !== 'timeline' && /auto|scroll/.test(getComputedStyle(node).overflowX + getComputedStyle(node).overflowY) && getComputedStyle(node).scrollbarWidth !== 'none').map(node => node.id || node.className));
-  assert.deepEqual(visibleBars, []);
+  assert.deepEqual(visibleBars, ['session-tabs']);
+  assert.equal(await page.locator('#session-tabs').evaluate(node => getComputedStyle(node).scrollbarWidth), 'thin');
 }
 module.exports = { checkScrollbars };

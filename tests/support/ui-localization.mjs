@@ -12,6 +12,7 @@ export function runUiInNewContext(source, context = {}, options) {
     localizedText: (text, descriptor) => i18n.resolve(descriptor, 'en', text),
     reasoningDisplayLabel: value => value || 'Default',
     goalErrorLocalization: undefined,
+    revealSubmittedMessage: () => { if (context.timeline) context.timeline.scrollTop = context.timeline.scrollHeight; },
     AgentFactoryI18n: i18n,
     formatElapsed: value => Math.floor(value / 1000) + 's'
   };

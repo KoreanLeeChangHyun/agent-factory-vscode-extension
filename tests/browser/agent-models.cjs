@@ -21,20 +21,20 @@ async function checkFastSetting(page) {
   }, projectAvailable: true } });
   assert.equal(await page.locator('#fast-mode-button').isVisible(), false, 'Fast has no duplicate composer control');
   await page.locator('#model-button').click();
-  await page.locator('#agent-default-scope').selectOption('chat');
+  assert.equal(await page.locator('#agent-default-scope').inputValue(), 'chat', 'The chat editor has a fixed scope');
   const fast = page.locator('#model-menu button[data-role="main"][data-field="fast"]');
   assert.equal(await page.locator('#model-menu > #agent-fast-setting').count(), 0);
   // No column headings (message 73112043): each Fast switch names itself.
   assert.equal(await page.locator('#model-menu .agent-settings-columns').count(), 0);
   assert.equal(await page.locator('#model-menu .agent-fast-toggle > span').first().textContent(), '빠른 모드');
   assert.equal(await fast.getAttribute('aria-pressed'), 'true');
-  assert.equal(await fast.getAttribute('aria-label'), '지휘자 빠른 모드 켜짐');
+  assert.equal(await fast.getAttribute('aria-label'), '담당자 빠른 모드 켜짐');
   assert.equal(await fast.locator('span').textContent(), '빠른 모드', 'the switch names itself; its state is in aria-pressed and the label');
   const scopeBefore = await page.locator('#agent-default-scope').inputValue();
   const defaultsBefore = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'agent.defaults.save' || message.type === 'agent.preset.field').length);
   await fast.click();
   assert.equal(await fast.getAttribute('aria-pressed'), 'false');
-  assert.equal(await fast.getAttribute('aria-label'), '지휘자 빠른 모드 꺼짐');
+  assert.equal(await fast.getAttribute('aria-label'), '담당자 빠른 모드 꺼짐');
   assert.equal(await fast.locator('span').textContent(), '빠른 모드');
   assert.equal(await page.locator('#agent-default-scope').inputValue(), scopeBefore, 'Fast is independent of the selected defaults scope');
   assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'agent.defaults.save' || message.type === 'agent.preset.field').length), defaultsBefore);
@@ -55,7 +55,7 @@ async function checkFastSetting(page) {
       return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, horizontalOverflow: element.scrollWidth > element.clientWidth + 1 };
     });
     assert.ok(layout.left >= 0 && layout.right <= size.width && layout.top >= 0 && layout.bottom <= size.height, JSON.stringify({ size, layout }));
-    assert.ok(Math.abs(layout.width - (size.width <= 560 ? size.width - 24 : 560)) < 1, JSON.stringify({ size, layout }));
+    assert.ok(Math.abs(layout.width - (await page.locator('.composer').boundingBox()).width) < 1, 'The model menu follows the composer width: ' + JSON.stringify({ size, layout }));
     assert.equal(layout.horizontalOverflow, false, JSON.stringify({ size, layout }));
     assert.equal(await reopenedFast.isVisible(), true);
     const stateLabel = await reopenedFast.locator('span').evaluate(element => ({
@@ -88,7 +88,8 @@ async function checkFastSetting(page) {
 }
 
 async function checkAgentModels(page) {
-  const emit = async value => { await page.evaluate(value => window.postMessage(value, '*'), value); await page.evaluate(() => new Promise(requestAnimationFrame)); };
+  const surfaces = await require('./agent-presets.cjs').presetSurfaces(page);
+  const emit = value => surfaces.emit(page, value);
   const capability = { model: true, reasoning: true, fast: true, taskModes: ['direct', 'work', 'work-verification'] };
   await emit({ type: 'host.initialize', panelId: 'roles', role: 'main', title: 'Main', model: 'main-model', reasoning: 'medium', fastMode: false, agentModels: { work: { model: 'work-model', reasoningEffort: 'medium', fast: false }, verification: { model: 'verify-model', reasoningEffort: 'high', fast: true } }, agentPermissions: { main: 'bypass', work: 'bypass', verification: 'danger-full-access' }, runtimeAvailable: true, capabilities: { submit: capability, send: capability } });
   await emit({ type: 'models.list', models: ['main-model', 'work-model', 'verify-model'] });
@@ -97,21 +98,21 @@ async function checkAgentModels(page) {
   await page.locator('#model-button').click();
   assert.equal(await page.locator('#agent-default-scope').inputValue(), 'chat');
   assert.equal(await page.locator('#agent-fast-setting').isVisible(), false);
-  await page.locator('#agent-default-scope').selectOption('chat');
+  assert.equal(await page.locator('#agent-default-scope').inputValue(), 'chat', 'The chat editor has a fixed scope');
   const mainFast = page.locator('#model-menu button[data-role="main"][data-field="fast"]');
   assert.equal(await mainFast.getAttribute('aria-pressed'), 'false');
   await mainFast.click();
   assert.equal(await mainFast.getAttribute('aria-pressed'), 'true');
-  assert.equal(await mainFast.locator('span').textContent(), 'On');
+  assert.equal(await mainFast.locator('span').textContent(), 'Fast');
   assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'composer.settings').at(-1).fastMode), true);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#fast-mode-button').isVisible(), false, 'Fast no longer has a duplicate composer control');
   await page.locator('#model-button').click();
   assert.equal(await page.locator('#model-menu button[data-role="main"][data-field="fast"]').getAttribute('aria-pressed'), 'true', 'Closing settings preserves the session Fast state');
-  assert.deepEqual(await page.locator('#model-menu > .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), ['main', 'work', 'workLight', 'verification']);
+  assert.deepEqual(await page.locator('#model-menu > .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), ['router', 'main', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification']);
   assert.equal(await page.evaluate(() => window.saved.agentModels.work.model), 'work-model');
   assert.equal(await page.evaluate(() => window.saved.agentModels.work.reasoningEffort), 'medium');
-  assert.equal(await page.locator('#model-menu button[data-field="fast"]').count(), 4);
+  assert.equal(await page.locator('#model-menu button[data-field="fast"]').count(), 7);
   await page.locator('#model-menu button[data-role="work"][data-field="fast"]').click();
   assert.equal(await page.evaluate(() => window.saved.agentModels.work.fast), true);
   assert.equal(await page.locator('#model-menu button[data-role="verification"][data-field="fast"]').getAttribute('aria-pressed'), 'true');
@@ -150,7 +151,8 @@ async function checkAgentModels(page) {
   assert.equal(sent.execution.model, 'main-model');
   assert.equal(sent.execution.reasoningEffort, 'low');
   assert.equal(sent.execution.fast, true);
-  assert.deepEqual(sent.execution.agentModels, saved.agentModels);
+  for (const [role, settings] of Object.entries(saved.agentModels)) assert.deepEqual(sent.execution.agentModels[role], settings, role + ' keeps its explicit settings');
+  for (const role of ['explore', 'scribe']) assert.equal(sent.execution.agentModels[role].model, 'work-model', role + ' inherits the work model');
   await page.locator('#model-button').click();
   assert.equal(await page.locator('#model-menu .model-picker-option[data-value=""]').count(), 0);
   assert.equal(await page.locator('#model-menu .agent-setting-reset').count(), 0);
@@ -189,7 +191,7 @@ async function checkAgentModels(page) {
     }
     await reasoning.fill('3');
     assert.equal(await page.evaluate(() => window.saved.reasoning), 'high');
-    const slider = page.locator('.agent-reasoning-slider').first();
+    const slider = page.locator('#model-menu [data-agent-role="main"] .agent-reasoning-slider');
     assert.equal(await slider.locator('.agent-reasoning-ticks span').count(), 6);
     assert.equal(await slider.locator('progress').evaluate(element => element.value), 3);
     await reasoning.focus();
@@ -203,7 +205,7 @@ async function checkAgentModels(page) {
     assert.equal(await page.evaluate(() => window.saved.reasoning), 'max');
     assert.equal(await slider.locator('progress').evaluate(element => element.value), 5);
     assert.equal(await reasoning.evaluate(element => element.closest('.agent-reasoning-control').classList.contains('is-ultra')), true);
-    assert.equal(await page.locator('.agent-reasoning-value').first().textContent(), 'ULTRA');
+    assert.equal(await page.locator('#model-menu [data-agent-role="main"] .agent-reasoning-value').textContent(), 'ULTRA');
     await page.locator('#model-menu').screenshot({ path: path.join(artifactDir, 'ultra-' + width + '.png') });
     await reasoning.fill('2');
     assert.equal(await reasoning.evaluate(element => element.closest('.agent-reasoning-control').classList.contains('is-ultra')), false);
@@ -211,68 +213,46 @@ async function checkAgentModels(page) {
   }
   assert.equal(await page.locator('[data-permission-role]').count(), 0);
   assert.equal(await page.locator('#model-menu [data-setting="permissions"]').count(), 0);
-  // Project editing cannot change the current chat; global editing belongs to full settings.
-  await emit({ type: 'agent.defaults', settings: { global: {}, project: {
+  // Shared defaults are edited in the settings home, never through the hidden chat scope selector.
+  const shared = {
     main: { model: 'gpt-6-astra', reasoningEffort: 'medium', fast: false },
     work: { model: 'gpt-6-astra', reasoningEffort: 'medium', fast: true },
     workLight: { model: 'gpt-6-astra', reasoningEffort: 'low', fast: false },
     verification: { model: 'gpt-6-astra', reasoningEffort: 'high', fast: true },
-    fastByRoleModel: { main: {'gpt-6-astra': false}, work: {'gpt-6-astra': true}, workLight: {'gpt-6-astra': false}, verification: {'gpt-6-astra': true} }
-  }, projectAvailable: true } });
+    fastByRoleModel: { main: {'gpt-6-astra': false}, work: {'gpt-6-astra': true}, verification: {'gpt-6-astra': true} }
+  };
+  await emit({ type: 'agent.defaults', settings: { global: {}, project: {}, projectAvailable: true, defaultSetId: 'custom',
+    presets: [{ id: 'custom', scope: 'global', name: 'Custom', isDefault: true, settings: shared }] } });
   assert.equal(await page.locator('#agent-default-scope').inputValue(), 'chat');
-  assert.equal(await page.locator('#model-menu #agent-default-fields').count(), 0);
-  await page.locator('#agent-default-scope').selectOption('project');
-  assert.equal(await page.locator('#agent-default-scope').evaluate(el => el === document.activeElement), true);
-  assert.equal(await page.locator('#model-menu #agent-default-fields button[data-field=model]').count(), 4);
-  await chooseModel(page.locator('#agent-default-fields .agent-model-row').first(), 'gpt-6-astra');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.defaults.save').at(-1)), { type: 'agent.defaults.save', scope: 'project', role: 'main', field: 'model', value: 'gpt-6-astra' });
-  assert.equal(await page.locator('#agent-default-fields input[type=range]').count(), 4);
-  await page.locator('#agent-default-fields input[data-role=work]').fill('4');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.defaults.save').at(-1)), { type: 'agent.defaults.save', scope: 'project', role: 'work', field: 'reasoningEffort', value: 'xhigh' });
-  const projectFast = page.locator('#agent-default-fields button[data-role=work][data-field=fast]');
-  assert.equal(await projectFast.getAttribute('aria-pressed'), 'true', 'Work restores its own Fast value for the shared model');
-  await projectFast.click();
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.defaults.fast').at(-1)), { type: 'agent.defaults.fast', scope: 'project', role: 'work', model: 'gpt-6-astra', value: false });
-  assert.equal(await page.locator('#agent-default-fields button[data-role=verification][data-field=fast]').getAttribute('aria-pressed'), 'true', 'Verification remains independent on the same model');
-  const chatSettingsBeforeParents = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'composer.settings').at(-1));
-  await page.locator('#status-settings-button').evaluate(element => element.click());
-  await page.locator('#settings-tab-agents').click();
-  assert.equal(await page.locator('#agent-default-scope').inputValue(), 'global');
-  await page.locator('#agent-default-fields input[data-role=verification]').fill('5');
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.defaults.save').at(-1)), { type: 'agent.defaults.save', scope: 'global', role: 'verification', field: 'reasoningEffort', value: 'max' });
-  // A defaults update keeps the chosen scope instead of snapping back to chat rows.
-  await emit({ type: 'agent.defaults', settings: { global: { verification: { reasoningEffort: 'max' } }, project: {}, projectAvailable: true } });
-  assert.equal(await page.locator('#global-agent-settings #agent-default-fields .agent-model-row').count(), 4);
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'composer.settings').at(-1)), chatSettingsBeforeParents);
-  await page.locator('#status-settings-close').click();
-  await page.locator('#model-button').click();
-  await page.locator('#agent-default-scope').selectOption('project');
+  assert.equal(await page.locator('#agent-default-scope').isVisible(), false);
+  const chatSettingsBeforeParents = await page.evaluate(() => window.saved.agentModels);
+  const home = await surfaces.open();
+  const messages = type => home.evaluate(type => window.sentMessages.filter(m => m.type === type), type);
+  await chooseModel(home.locator('#agent-default-fields [data-agent-role="main"]'), 'gpt-6-astra');
+  assert.deepEqual((await messages('agent.preset.field')).at(-1), { type: 'agent.preset.field', scope: 'global', name: 'Custom', role: 'main', field: 'model', value: 'gpt-6-astra' });
+  await home.locator('#agent-default-fields input[data-role=work]').fill('4');
+  assert.deepEqual((await messages('agent.preset.field')).at(-1), { type: 'agent.preset.field', scope: 'global', name: 'Custom', role: 'work', field: 'reasoningEffort', value: 'xhigh' });
+  const sharedFast = home.locator('#agent-default-fields button[data-role=work][data-field=fast]');
+  assert.equal(await sharedFast.getAttribute('aria-pressed'), 'true');
+  await sharedFast.click();
+  assert.deepEqual((await messages('agent.preset.fast')).at(-1), { type: 'agent.preset.fast', scope: 'global', name: 'Custom', role: 'work', model: 'gpt-6-astra', value: false });
+  assert.equal(await home.locator('#agent-default-fields button[data-role=verification][data-field=fast]').getAttribute('aria-pressed'), 'true');
+  await home.locator('#agent-default-fields input[data-role=verification]').fill('5');
+  assert.deepEqual((await messages('agent.preset.field')).at(-1), { type: 'agent.preset.field', scope: 'global', name: 'Custom', role: 'verification', field: 'reasoningEffort', value: 'max' });
+  assert.deepEqual(await page.evaluate(() => window.saved.agentModels), chatSettingsBeforeParents);
   for (const width of [795, 566, 320]) {
-    await page.setViewportSize({ width, height: 740 });
-    const picker = await page.locator('#model-menu #agent-preset-picker').boundingBox();
-    assert.ok(picker.x >= 0 && picker.x + picker.width <= width, JSON.stringify([width, picker]));
-    assert.equal(await page.locator('#model-menu #chat-local-settings, #model-menu .agent-settings-close').count(), 0);
-    assert.equal(await page.locator('#model-menu').getByText('우선순위', { exact: false }).count(), 0);
-    for (const row of await page.locator('#agent-default-fields .agent-model-row').all()) {
-      const model = await row.locator('button[data-field=model]').boundingBox();
-      const effort = await row.locator('input[type=range]').boundingBox();
-      assert.ok(model.x + model.width <= effort.x + 1, JSON.stringify([width, model, effort]));
-      assert.ok(Math.abs(model.y + model.height / 2 - effort.y - effort.height / 2) < 1, JSON.stringify([width, model, effort]));
+    await home.setViewportSize({ width, height: 740 });
+    for (const row of await home.locator('#agent-default-fields .agent-model-row').all()) {
+      await row.scrollIntoViewIfNeeded();
+      const box = await row.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 740);
     }
-    assert.equal(await page.locator('#model-menu').evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
-    const control = page.locator('#agent-default-fields button[data-field=model]').first();
-    assert.equal(await control.evaluate(el => getComputedStyle(el).height), '34px');
-    assert.notEqual(await control.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
-    await page.locator('#model-menu').evaluate(el => { el.scrollTop = 0; });
-    await page.locator('#model-menu').screenshot({ path: path.join(artifactDir, 'defaults-' + width + '.png') });
+    assert.equal(await home.locator('#settings-panel-agents').evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
+    await home.screenshot({ path: path.join(artifactDir, 'defaults-' + width + '.png') });
   }
-  await page.locator('#agent-default-scope').selectOption('chat');
-  assert.equal(await page.locator('#model-menu button[data-role="main"][data-field="model"]').count(), 1);
-  await page.keyboard.press('Escape');
-  await page.locator('#status-settings-button').evaluate(element => element.click());
-  await page.locator('#settings-tab-general').click();
+  await surfaces.close();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page);
   await page.locator('#ui-language').selectOption('ko');
-  await page.locator('#settings-tab-general').click();
   const common = page.locator('[data-setting="permissions"]');
   await common.selectOption('bypass');
   assert.equal(await page.locator('#agent-permissions-description').isVisible(), false);
@@ -284,12 +264,12 @@ async function checkAgentModels(page) {
   await page.locator('#prompt').press('Enter');
   assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1).execution.agentPermissions), { main: 'workspace-write', work: 'workspace-write', verification: 'workspace-write' });
   assert.equal(await page.evaluate(() => window.saved.agentPermissions), undefined);
-  await page.locator('#status-settings-button').evaluate(element => element.click());
+  await require('./settings-fit.cjs').openRecoveryPreferences(page);
   await emit({ type: 'run.state', running: true });
   assert.equal(await page.locator('#general-permissions select[data-setting="permissions"]').isDisabled(), true);
   await page.locator('#status-settings-close').click();
   assert.equal(await page.locator('#status-settings').isVisible(), false);
-  assert.equal(await page.locator('#status-settings-button').evaluate(element => element === document.activeElement), true);
+  assert.equal(await page.locator('#model-button').evaluate(element => element === document.activeElement), true);
   await emit({ type: 'run.state', running: false });
   await checkModelVendorTabs(page, emit);
 }
@@ -298,7 +278,7 @@ async function checkModelVendorTabs(page, emit) {
   const freshCapability = { model: true, reasoning: true, taskModes: ['direct'] };
   await emit({ type: 'host.initialize', panelId: 'roles', role: 'main', title: 'Main', model: 'gpt-5.6-sol', reasoning: 'medium', agentFastModes: {main:{'gpt-5.6-sol':true,'gpt-6-astra':false},work:{'gpt-5.6-sol':false},workLight:{'gpt-5.6-sol':false},verification:{'gpt-5.6-sol':true}}, agentSettingsScope: 'chat', agentSettingsSet: 'Default', resetConversation: true, runtimeAvailable: true, capabilities: { submit: freshCapability, send: freshCapability } });
   await page.locator('#model-button').click();
-  await page.locator('#agent-default-scope').selectOption('chat');
+  assert.equal(await page.locator('#agent-default-scope').inputValue(), 'chat', 'The chat editor has a fixed scope');
   await emit({ type: 'models.list', models: ['gpt-5.6-sol', 'gpt-6-astra', 'claude-opus-5-5', 'antigravity/claude-sonnet-4-6', 'gemini-3.8-flash', 'antigravity/gpt-oss-120b-medium'] });
   const row = page.locator('#model-menu .agent-model-row[data-agent-role="main"]');
   const model = row.locator('button[data-field="model"]');
@@ -349,25 +329,25 @@ async function checkModelVendorTabs(page, emit) {
     'antigravity/claude-sonnet-4-6': false, 'gemini-3.8-flash': false });
   await page.keyboard.press('Escape');
   await emit({ type: 'host.initialize', panelId: 'role-fast-support', role: 'main', title: 'Main', model: 'claude-opus-5-5', reasoning: 'medium',
-    agentModels: {work: {model: 'gpt-5.6-sol', reasoningEffort: 'medium', fast: true}, workLight: {model: 'claude-opus-5-5', reasoningEffort: 'low'}, verification: {model: 'gpt-6-astra', reasoningEffort: 'high', fast: false}},
+    agentModels: {main: {model: 'claude-opus-5-5', reasoningEffort: 'medium'}, work: {model: 'gpt-5.6-sol', reasoningEffort: 'medium', fast: true}, workLight: {model: 'claude-opus-5-5', reasoningEffort: 'low'}, verification: {model: 'gpt-6-astra', reasoningEffort: 'high', fast: false}},
     agentFastModes: {main:{'gpt-5.6-sol':true,'gpt-6-astra':false},work:{'gpt-5.6-sol':false},workLight:{'gpt-5.6-sol':false},verification:{'gpt-5.6-sol':true}}, resetConversation: true, runtimeAvailable: true,
     capabilities: { submit: {...freshCapability, fast: false}, send: {...freshCapability, fast: false} } });
   if (!await page.locator('#model-menu').isVisible()) await page.locator('#model-button').click();
-  assert.equal(await page.locator('.agent-model-row[data-agent-role=main] button[data-field=fast]').count(), 0, 'Claude Main omits Fast');
-  assert.equal(await page.locator('.agent-model-row[data-agent-role=work] button[data-field=fast]').count(), 1, 'Codex Work keeps its own Fast control');
-  assert.equal(await page.locator('.agent-model-row[data-agent-role=workLight] button[data-field=fast]').count(), 0, 'Claude light Work omits Fast');
-  assert.equal(await page.locator('.agent-model-row[data-agent-role=verification] button[data-field=fast]').count(), 1, 'Codex Verification keeps its own Fast control');
+  assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role=main] button[data-field=fast]').count(), 0, 'Claude Fast is unavailable until the host reports account support');
+  assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role=work] button[data-field=fast]').count(), 1, 'Codex Work keeps its own Fast control');
+  assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role=workLight] button[data-field=fast]').count(), 0, 'Claude light Work needs the same account support');
+  assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role=verification] button[data-field=fast]').count(), 1, 'Codex Verification keeps its own Fast control');
   await page.setViewportSize({width:795,height:900});
   const measuredHeights = async () => page.locator('#model-menu .agent-model-row').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height));
   const mixedHeights = await measuredHeights();
   assert.equal(new Set(mixedHeights.map(value => value.toFixed(2))).size, 1, 'Rows with and without Fast have the same measured height');
-  const workFast = page.locator('.agent-model-row[data-agent-role=work] button[data-field=fast]');
+  const workFast = page.locator('#model-menu .agent-model-row[data-agent-role=work] button[data-field=fast]');
   await workFast.click();
   const toggledHeights = await measuredHeights();
   assert.deepEqual(toggledHeights.map(value => value.toFixed(2)), mixedHeights.map(value => value.toFixed(2)), 'Fast On/Off does not change row height');
   await page.keyboard.press('Escape');
   await emit({ type: 'host.initialize', panelId: 'fast-models', role: 'main', title: 'Main', model: 'gpt-5.6-sol', reasoning: 'medium',
-    agentModels: {work: {model: 'gpt-5.6-sol', reasoningEffort: 'medium', fast: false}, workLight: {model: 'gpt-5.6-sol', reasoningEffort: 'low', fast: false}, verification: {model: 'gpt-5.6-sol', reasoningEffort: 'high', fast: false}},
+    agentModels: {main: {model: 'claude-opus-5-5', reasoningEffort: 'medium'}, work: {model: 'gpt-5.6-sol', reasoningEffort: 'medium', fast: false}, workLight: {model: 'gpt-5.6-sol', reasoningEffort: 'low', fast: false}, verification: {model: 'gpt-5.6-sol', reasoningEffort: 'high', fast: false}},
     agentFastModes: {main:{'gpt-5.6-sol':true,'gpt-6-astra':false},work:{'gpt-5.6-sol':false,'gpt-6-astra':true},workLight:{'gpt-5.6-sol':false},verification:{'gpt-5.6-sol':true}}, resetConversation: true, runtimeAvailable: true, capabilities: { submit: {...freshCapability, fast: true}, send: {...freshCapability, fast: true} } });
   if (!await page.locator('#model-menu').isVisible()) await page.locator('#model-button').click();
   const fast = row.locator('button[data-field=fast]');
@@ -404,14 +384,15 @@ async function checkModelVendorTabs(page, emit) {
 }
 
 async function checkReasoningSlider(page) {
-  const emit = async value => { await page.evaluate(value => window.postMessage(value, '*'), value); await page.evaluate(() => new Promise(requestAnimationFrame)); };
+  const surfaces = await require('./agent-presets.cjs').presetSurfaces(page);
+  const emit = value => surfaces.emit(page, value);
   const capability = { model: true, reasoning: true, taskModes: ['direct', 'work', 'work-verification'] };
   await emit({ type: 'host.initialize', panelId: 'reasoning-slider', role: 'main', title: 'Main', runtimeAvailable: true, capabilities: { submit: capability, send: capability } });
   await emit({ type: 'models.list', models: ['main-model', 'work-model', 'verify-model'] });
   await emit({ type: 'agent.defaults', settings: { global: {}, project: {}, projectAvailable: true } });
   await page.locator('#model-button').click();
   assert.equal(await page.locator('#agent-default-scope').inputValue(), 'chat');
-  await page.locator('#agent-default-scope').selectOption('chat');
+  assert.equal(await page.locator('#agent-default-scope').inputValue(), 'chat', 'The chat editor has a fixed scope');
 
   const chatReasoning = page.locator('#model-menu input[data-role=main][data-field=reasoningEffort]');
   await chatReasoning.fill('2');
@@ -423,17 +404,22 @@ async function checkReasoningSlider(page) {
   assert.equal(await page.evaluate(() => window.saved.reasoning), 'max');
   assert.equal(await page.locator('#model-menu').isVisible(), true, 'Dragging the reasoning slider must keep its settings panel open');
 
-  await page.locator('#agent-default-scope').selectOption('project');
-  const projectReasoning = page.locator('#agent-default-fields input[data-role=main][data-field=reasoningEffort]');
-  const savesBeforeInput = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.defaults.save').length);
+  await emit({ type: 'agent.defaults', settings: { global: {}, project: {}, projectAvailable: true, defaultSetId: 'custom',
+    presets: [{ id: 'custom', scope: 'global', name: 'Custom', isDefault: true, settings: { main: { model: 'main-model', reasoningEffort: 'medium' } } }] } });
+  const home = await surfaces.open();
+  const projectReasoning = home.locator('#agent-default-fields input[data-role=main][data-field=reasoningEffort]');
+  const saves = () => home.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.preset.field'));
+  const savesBeforeInput = (await saves()).length;
   await projectReasoning.evaluate(element => {
     element.value = '4';
     element.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  assert.equal(await projectReasoning.getAttribute('aria-valuetext'), 'xhigh');
-  assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.defaults.save').length), savesBeforeInput, 'Dragging must not save and re-render the slider mid-gesture');
+  assert.equal(await projectReasoning.getAttribute('aria-valuetext'), '매우 높음');
+  assert.equal((await saves()).length, savesBeforeInput, 'Dragging must not save and re-render the slider mid-gesture');
   await projectReasoning.evaluate(element => element.dispatchEvent(new Event('change', { bubbles: true })));
-  assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.defaults.save').at(-1)), { type: 'agent.defaults.save', scope: 'project', role: 'main', field: 'reasoningEffort', value: 'xhigh' });
+  assert.deepEqual((await saves()).at(-1), { type: 'agent.preset.field', scope: 'global', name: 'Custom', role: 'main', field: 'reasoningEffort', value: 'xhigh' });
+  assert.equal(await page.evaluate(() => window.saved.reasoning), 'max', 'Editing the set preserves the existing chat');
+  await surfaces.close();
 }
 
 module.exports = { checkFastSetting, checkAgentModels, checkReasoningSlider };
@@ -441,7 +427,8 @@ module.exports = { checkFastSetting, checkAgentModels, checkReasoningSlider };
 
 async function checkSemanticSettings(page) {
   await page.goto(new URL('/?lang=ko', page.url()).href);
-  const emit = async data => { await page.evaluate(data => window.postMessage(data, '*'), data); await page.evaluate(() => new Promise(requestAnimationFrame)); };
+  const surfaces = await require('./agent-presets.cjs').presetSurfaces(page);
+  const emit = data => surfaces.emit(page, data);
   const init = { type: 'host.initialize', panelId: 'semantic-settings', role: 'main', model: 'gpt-main', reasoning: 'medium', fastMode: true,
     runtimeAvailable: true, capabilities: { submit: {model: true, reasoning: true, fast: true}, send: {model: false, reasoning: false, fast: false} } };
   await emit(init);
@@ -450,9 +437,9 @@ async function checkSemanticSettings(page) {
   const row = role => page.locator('#model-menu > .agent-model-row[data-agent-role="'+role+'"]');
   // The Output (editor) row was removed with its role on 2026-11-09 (Human, message c43ad6b4).
   // The Resolver row is hidden for now (Human, 2026-11-10: "해결사는 일단 필요없고").
-  const roles = ['main','router','work','workLight','explore','scribe','verification'];
+  const roles = ['router','main','explore','workLight','work','scribe','designer','verification'];
   assert.deepEqual(await page.locator('#model-menu > .agent-model-row').evaluateAll(rows => rows.map(r => r.dataset.agentRole)), roles);
-  assert.match(await row('router').textContent(), /분배자/); assert.equal(await row('editor').count(), 0);
+  assert.match(await row('router').textContent(), /지휘자/); assert.equal(await row('editor').count(), 0);
   await chooseModel(row('router'), 'gpt-router');
   await row('router').locator('input').fill('1');
   await row('router').locator('button[data-field="fast"]').click();
@@ -476,7 +463,7 @@ async function checkSemanticSettings(page) {
   saved = await page.evaluate(() => window.saved);
   await emit({...init, agentId:'main-locked', agentModels:saved.agentModels, agentFastModes:saved.agentFastModes,
     capabilities:{...init.capabilities, sessionProvider:'codex'}});
-  await page.locator('#model-button').click();
+  if (!await page.locator('#model-menu').isVisible()) await page.locator('#model-button').click();
   assert.equal(await row('router').locator('button[data-field="model"]').isDisabled(), false);
   assert.equal(await row('router').locator('input').isDisabled(), false);
   // Both the chat menu and stored-set editor use the new roles in the same order.
@@ -492,13 +479,13 @@ async function checkSemanticSettings(page) {
     }
   }
   await page.keyboard.press('Escape');
-  await page.locator('#status-settings-button').evaluate(el => el.click());
-  await page.locator('#settings-tab-agents').click();
-  assert.deepEqual(await page.locator('#agent-default-fields > .agent-model-row').evaluateAll(rows => rows.map(r=>r.dataset.agentRole)), roles);
-  const router = page.locator('#agent-default-fields [data-agent-role="router"]');
+  const home = await surfaces.open();
+  assert.deepEqual(await home.locator('#agent-default-fields > .agent-model-row').evaluateAll(rows => rows.map(r=>r.dataset.agentRole)), ['router','main','direct','explore','workLight','work','scribe','designer','verification']);
+  const router = home.locator('#agent-default-fields [data-agent-role="router"]');
   await router.locator('input').fill('2');
-  assert.deepEqual(await page.evaluate(()=>window.sentMessages.filter(m=>m.type==='agent.preset.field').at(-1)),
+  assert.deepEqual(await home.evaluate(()=>window.sentMessages.filter(m=>m.type==='agent.preset.field').at(-1)),
     {type:'agent.preset.field',scope:'global',name:'Custom',role:'router',field:'reasoningEffort',value:'medium'});
   assert.equal(await page.evaluate(()=>window.saved.agentModels.router.reasoningEffort),'low','Stored set editing leaves existing chat independent');
+  await surfaces.close();
 }
 module.exports.checkSemanticSettings = checkSemanticSettings;

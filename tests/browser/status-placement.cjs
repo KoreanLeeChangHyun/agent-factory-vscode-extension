@@ -32,7 +32,7 @@ async function checkStatusPlacement(page) {
       if (process.env.STATUS_PLACEMENT_SCREENSHOTS) await page.locator('.composer-region').screenshot({ path: path.join(artifacts, `status-placement-after-${width}-${running ? 'running' : 'ended'}.png`) });
       const context = JSON.stringify({ width, running, geometry });
       assert.equal(geometry.overflow, false);
-      assert.ok(Math.abs(geometry.dot.x - geometry.promptText) <= 1, 'Status dot starts on the prompt text edge ' + context);
+      assert.ok(Math.abs(geometry.dot.x - geometry.composer.x) <= 1, 'Status dot starts on the composer border ' + context);
       assert.ok(Math.abs(geometry.model.x - geometry.promptText) <= 1.5, 'Model control text shares that edge ' + context);
       assert.ok(geometry.progress.bottom <= geometry.composer.y + 1, 'Status must stay above the composer border');
       assert.ok(geometry.composer.y - geometry.progress.bottom <= 6, 'Status must sit close to the composer');

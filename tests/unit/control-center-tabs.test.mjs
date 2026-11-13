@@ -631,3 +631,26 @@ test("explicit sandbox reset replaces its stale work tab beside the chat without
   assert.ok(!f.closed.some(tab => tab.panel === unrelated));
   assert.equal(f.tabs().filter(tab => tab.panel === f.created[0]).length, 1);
 });
+
+test("session display count persists per project and broadcasts one ordered identity set", async t => {
+  const sessions = Array.from({ length: 17 }, (_, i) => ['owner-' + (i + 1), 'A' + String(i + 1).padStart(2, '0')]);
+  const data = new Map([["agentFactory.controlCenter.messageFlows", { [root]: [{ chatId: "sync", title: "Sync", sessionRole: "conductor", sessionNumbers: Object.fromEntries(sessions), routes: [], outputs: [], closedSessions: { 'owner-2': 'closed' } }] }]]);
+  const store = { get: key => data.get(key), async update(key, value) { data.set(key, value); } };
+  const f = fixture({ store }); t.after(() => f.windows.dispose());
+  await f.windows.open(root, undefined, "flow");
+  f.created[0].send({ type: "client.ready" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const changed = [];
+  f.windows.sessionsChanged = (project, chat) => changed.push([project, chat]);
+  f.created[0].send({ type: "control.flow.sessionLimit", count: 6 });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const expected = ['owner-1', 'owner-3', 'owner-4', 'owner-5', 'owner-6', 'owner-7'];
+  assert.deepEqual(JSON.parse(JSON.stringify(f.windows.sessionDisplay(root))), { count: 6, agentIds: expected });
+  assert.equal(data.get("agentFactory.controlCenter.flowSessionLimit")[root], 6);
+  assert.ok(changed.some(([project, chat]) => project === root && chat === 'sync'));
+  const message = f.created[0].messages.findLast(m => m.type === 'control.flow.snapshot');
+  assert.deepEqual(JSON.parse(JSON.stringify(message.sessionDisplay.agentIds)), expected);
+  const restored = fixture({ store }); t.after(() => restored.windows.dispose());
+  assert.equal(restored.windows.sessionDisplay(root).count, 6);
+  assert.equal(restored.windows.sessionDisplay('/projects/B').count, 5);
+});

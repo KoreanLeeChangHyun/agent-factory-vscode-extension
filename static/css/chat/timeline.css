@@ -23,6 +23,8 @@
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+  /* Scroll position is owned by the reader/follow controller, including streamed updates. */
+  overflow-anchor: none;
   padding: 14px 12px 18px;
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: var(--vscode-editor-font-size, 13px);
@@ -433,15 +435,21 @@ button.act-row { cursor: pointer; }
 .act-detail .act-paths { color: var(--af-cli-muted); font-family: var(--vscode-editor-font-family, monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .act-detail .act-raw { margin: 0; color: var(--af-cli-foreground); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .act-summary { color: var(--af-cli-muted); white-space: normal; }
-/* A helper (보조자) the owner started: one folded line like the reasoning line; its question or failure stays visible. */
+/* A helper (보조자) the owner started: one open box with its report (Human 2026-11-12, proposal "작업 탭은 현재 수·상태,
+   결과는 채팅 박스"). The box stays grey like the managed card; only the state mark and text carry the state colour. */
+.helper-box { margin: 4px 0; padding: 4px 8px 6px 0; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); border-radius: 6px; min-width: 0; }
+.helper-list > .helper-box + .helper-box { margin-top: 6px; }
+.helper-head .act-target { flex: 0 1 auto; }
+.helper-head .act-meta { margin-left: auto; padding-left: 1ch; flex-shrink: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.helper-role-icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .helper-row .act-target-tail { font-family: var(--vscode-font-family); }
 .helper-row[data-status="needs-human-decision"] .act-mark { visibility: visible; color: var(--af-cli-link); font-weight: 700; }
 .helper-row[data-status="needs-human-decision"] .act-icon { visibility: hidden; }
-.helper-row .act-error.helper-question { color: var(--af-cli-foreground); }
-.helper-detail { display: grid; gap: 0.25em; }
+.helper-box > .helper-detail { display: grid; gap: 0.25em; margin: 2px 0 0 var(--af-transcript-inset); }
 .helper-result { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .helper-result > :first-child { margin-top: 0; }
 .helper-result > :last-child { margin-bottom: 0; }
+.helper-result.helper-failure { color: color-mix(in srgb, var(--af-cli-failure) 70%, var(--af-cli-foreground)); }
 .helper-links { display: flex; flex-wrap: wrap; gap: 0.25em 1.5ch; }
 .helper-link { border: 0; padding: 0; background: none; color: var(--af-cli-link); font: inherit; font-size: 0.92em; cursor: pointer; }
 .helper-link:hover { text-decoration: underline; }
@@ -994,13 +1002,14 @@ button.act-row { cursor: pointer; }
 /* The answer's copy button sits 6px inside the right edge, on the same line as the question card's copy button above
    it (Human request 2026-11-09). */
 .answer-copy-rail { display: flex; justify-content: flex-end; width: 100%; min-height: 26px; margin: 0 0 4px; padding-right: 6px; box-sizing: border-box; }
-.answer-copy.setting-button { display: grid; place-items: center; place-content: center; gap: 0; width: 26px; height: 26px; min-width: 0; padding: 0; margin: 0; color: var(--af-muted); }
-.answer-copy svg { display: block; width: 15px; height: 15px; }
-.answer-copy:hover { color: var(--af-foreground); background: var(--af-hover-background); }
+.answer-copy.setting-button, .answer-fork.setting-button { display: grid; place-items: center; place-content: center; gap: 0; width: 26px; height: 26px; min-width: 0; padding: 0; margin: 0; color: var(--af-muted); }
+.answer-copy svg, .answer-fork svg { display: block; width: 15px; height: 15px; }
+.answer-copy:hover, .answer-fork:hover { color: var(--af-foreground); background: var(--af-hover-background); }
 /* Beside a first line of text the copy button shares that line; the line keeps clear of it. */
 .answer-copy-host.answer-copy-inline { position: relative; }
 .answer-copy-inline > .answer-copy-rail { position: absolute; top: -3px; right: 6px; z-index: 1; width: auto; min-height: 0; margin: 0; padding: 0; }
 .answer-copy-clear { padding-right: 38px; }
+.answer-fork-host .answer-copy-clear { padding-right: 64px; }
 /* Provider image artifacts are independent of assistant Markdown/report cards. */
 .generated-image { margin: 8px 0; }
 .generated-image img { display: block; max-width: 100%; height: auto; }
@@ -1050,3 +1059,15 @@ button.act-row { cursor: pointer; }
 .session-tab-close { position: absolute; top: 1px; right: -6px; width: 12px; height: 12px; z-index: 1; padding: 0; border: 0; border-radius: 3px; background: var(--vscode-editor-background, var(--vscode-sideBar-background)); color: var(--vscode-descriptionForeground); font: inherit; font-size: 11px; line-height: 12px; cursor: pointer; visibility: hidden; }
 .session-tab-item:hover .session-tab-close, .session-tab-item:focus-within .session-tab-close { visibility: visible; }
 .session-tab-close:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
+.interview-record p { margin: 0; }
+.interview-record-question { font-weight: 600; }
+.interview-record-decision { color: var(--af-muted); }
+
+/* Editing keeps the original turn visible until the runtime accepts the rewind. */
+.message-edit { position: absolute; top: 4px; right: 36px; }
+.message-editor { position: relative; z-index: 1; width: 100%; margin-top: 8px; }
+.message-editor textarea { box-sizing: border-box; width: 100%; min-height: 96px; resize: vertical;
+  color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); font: inherit; }
+.message-editor-actions { display: flex; gap: 8px; margin-top: 4px; }
+
+.session-tab-picker { flex: none; max-width: 190px; margin: 2px; color: var(--vscode-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); font: inherit; }

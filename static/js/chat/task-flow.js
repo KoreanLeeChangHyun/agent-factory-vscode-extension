@@ -23,7 +23,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
   const REVISION_LIMIT_EXTENSION = 3;
   function extractTaskFlows(text) {
     const flows = [];
-    const rest = text.replace(/^```task-flow\s*\n([\s\S]*?)^```\s*$/gm, function (block, json) {
+    const rest = replaceTaskFlowBlocks(text, function (block, json) {
       try {
         const flow = JSON.parse(json);
         const validText = value => typeof value === "string" && value.trim();
@@ -151,6 +151,24 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     return { taskId: current?.id, revisionCount: count(pause.revisionCount), maxRevisions: count(pause.maxRevisions),
       findings: ids.map(id => ({ id, path: text(summaries.get(id)?.path), problem: text(summaries.get(id)?.problem) })) };
   }
+  // Index closing fences once: unmatched opening fences must not rescan the rest of a long transcript.
+  function replaceTaskFlowBlocks(text, replace) {
+    const closing = [...text.matchAll(/^```\s*$/gm)];
+    const opening = /^```task-flow\s*\n/gm;
+    const parts = [];
+    let cursor = 0, closingIndex = 0, match;
+    while ((match = opening.exec(text))) {
+      while (closingIndex < closing.length && closing[closingIndex].index < opening.lastIndex) closingIndex++;
+      if (closingIndex === closing.length) break;
+      const end = closing[closingIndex++];
+      const stop = end.index + end[0].length;
+      parts.push(text.slice(cursor, match.index), replace(text.slice(match.index, stop), text.slice(opening.lastIndex, end.index)));
+      cursor = opening.lastIndex = stop;
+    }
+    parts.push(text.slice(cursor));
+    return parts.join("");
+  }
+
   function liveTaskStatus(task) {
     let status = task.status;
     const agent = task.agentId && task.runId && state.childAgents.find(agent => agent.agentId === task.agentId && agent.runId === task.runId);
@@ -394,7 +412,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
         // Only the structured task card is changed; Main prose is preserved.
         state.timeline = (state.timeline || []).map(entry => {
           if (typeof entry.text !== "string") return entry;
-          const text = entry.text.replace(/^```task-flow\s*\n([\s\S]*?)^```\s*$/gm, (block, json) => {
+          const text = replaceTaskFlowBlocks(entry.text, (block, json) => {
             try {
               const flow = JSON.parse(json);
               if (flow.id !== message.workflowId || !Array.isArray(flow.tasks)) return block;
@@ -652,7 +670,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
       section.classList.add("task-flow-single-container");
       section.append(createSingleTaskFlowCard(flow, logicalTasks.values().next().value, live));
       if (decision) section.append(createRevisionLimitDecision(flow, flow.tasks[0].title));
-      if (live && flow.completion) section.append(createIntegrationOutcome(flow));
+      if (flow.completion) section.append(createIntegrationOutcome(flow));
       return section;
     }
     const title = document.createElement("strong");

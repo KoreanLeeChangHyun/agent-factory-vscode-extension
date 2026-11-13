@@ -116,7 +116,7 @@ function scalar(value: string): string {
 }
 
 function keyValue(text: string): [string, string] | undefined {
-  const match = /^("[^"]+"|'[^']+'|[^:\s][^:]*?)\s*:(?:\s+(.*))?$/.exec(text);
+  const match = /^("[^"]+"\s*|'[^']+'\s*|[^:\s][^:]*):(?:\s+(?!\s)(.*))?$/.exec(text);
   return match ? [scalar(match[1] ?? ""), match[2] ?? ""] : undefined;
 }
 

@@ -411,7 +411,7 @@ test("every chat feature module is loaded before chat.js and installed once", as
     assert.ok(tagIndex > 0 && tagIndex < chatIndex, name + " must load before chat.js");
     const feature = name.slice(0, -3).replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
     assert.equal(chatScript.split(`globalThis.AgentFactoryChat.${feature} = function (host)`).length, 2, name + " defines its feature");
-    assert.equal(chatScript.split(`= globalThis.AgentFactoryChat.${feature}({`).length, 2, name + " is installed once");
+    assert.equal(chatScript.split(`globalThis.AgentFactoryChat.${feature}({`).length, 2, name + " is installed once");
   }
   assert.match(templateRenderer, /"\{\{chatModuleBaseUri\}\}": webview\.asWebviewUri\(vscode\.Uri\.joinPath\(this\.extensionUri, "static", "js"\)\)/);
 });

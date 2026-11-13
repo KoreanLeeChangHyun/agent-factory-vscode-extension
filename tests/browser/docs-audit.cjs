@@ -1,8 +1,7 @@
 const assert = require('node:assert/strict');
 
 exports.checkDocsAudit = async function (page) {
-  await page.locator('#status-settings-button').click();
-  await page.locator('#ui-language').selectOption('ko');
+  await page.goto(new URL('/center?view=home&lang=ko', page.url()).href);
   await page.locator('[data-setting="docs-audit"]').selectOption('weekly');
   const auditSetting = () => page.evaluate(() => window.sentMessages.filter(m => m.type === 'docsAudit.set').at(-1));
   assert.deepEqual(await auditSetting(), { type: 'docsAudit.set', interval: 'weekly', time: '09:00', weekday: 1 });
@@ -32,7 +31,7 @@ exports.checkDocsAudit = async function (page) {
   await page.locator('[data-setting="docs-audit"]').selectOption('off');
   assert.equal(await page.locator('.docs-audit-controls').isHidden(), true);
 
-  await page.locator('#status-settings-close').click();
+  await page.goto(new URL('/?lang=ko', page.url()).href);
   const post = message => page.evaluate(value => window.postMessage(value, '*'), message);
   const sends = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send'));
   const capabilities = { submit: { taskModes: ['direct', 'orchestrate'] }, send: { taskModes: ['direct', 'orchestrate'] } };
@@ -55,8 +54,8 @@ exports.checkDocsAudit = async function (page) {
   assert.equal(await page.locator('#prompt').inputValue(), '사용자 초안');
   await post({ type: 'run.state', running: true });
   await post({ type: 'docsAudit.due' });
-  await page.locator('#status-settings-button').click();
-  await page.locator('[data-setting="docs-audit"]').selectOption('off');
+  // The host broadcasts the global settings editor's saved change to this chat.
+  await post({ type: 'docsAudit.updated', interval: 'off' });
   await post({ type: 'run.state', running: false });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal((await sends()).length, 1, 'Turning checks off withdraws a pending automatic request');

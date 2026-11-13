@@ -215,10 +215,12 @@ async function checkStreamingParity(page) {
   assert.equal(await body().locator('pre > code').evaluate(code => code === window.parityStableCode), true, 'Unchanged code keeps its DOM while later link definitions update earlier prose');
   assert.equal(await body().locator('pre > code').textContent(), '```\n\nstill code\n');
   assert.equal(await body().locator('.execution-reference').count(), 2);
-  assert.equal(await body().locator('.interview-choice').count(), 2);
-  assert.equal(await body().locator('.interview-choice:enabled').count(), 0, 'An unfinished answer cannot submit a choice');
+  assert.equal(await page.locator('#interview-dock .interview-choice').count(), 0, 'Only an authoritative completed question enters the dock');
+  assert.equal(await page.locator('#interview-dock .interview-choice:enabled').count(), 0, 'An unfinished answer cannot submit a choice');
   const snapshot = () => body().evaluate(element => {
     const clone = element.cloneNode(true);
+    // Fork is deliberately offered only on the authoritative completed answer.
+    clone.querySelectorAll('.answer-fork').forEach(button => button.remove());
     // Streaming choices are disabled until the authoritative answer completes.
     clone.querySelectorAll('button').forEach(button => button.removeAttribute('disabled'));
     return clone.innerHTML;
@@ -231,6 +233,7 @@ async function checkStreamingParity(page) {
   assert.equal(await page.locator('#timeline .message-assistant').filter({ hasText: 'documentation' }).count(), 1);
   await resolveImage();
   assert.equal(await snapshot(), live, 'Completion keeps the same Markdown and controls');
+  assert.equal(await page.locator('#interview-dock .interview-choice').count(), 2, 'The completed question exposes both choices in the dock');
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   await body().locator('a[href="https://example.test/docs"]').waitFor();
@@ -249,8 +252,8 @@ async function checkStreamingParity(page) {
   assert.equal(await snapshot(), live, 'Runtime history uses the same content renderer');
   await emit({ type: 'run.status', running: false });
   await emit({ type: 'chat.assistant', runId: 'parity-choices', phase: 'final', text: '**Question [1/1]:** Choose\n\n| Option | Decision |\n|---|---|\n| 1 | A |\n| 2 | B |' });
-  await body().locator('.interview-choice:enabled').first().waitFor();
-  await body().locator('.interview-choice').nth(1).click();
+  await page.locator('#interview-dock .interview-choice:enabled').first().waitFor();
+  await page.locator('#interview-dock .interview-choice').nth(1).click();
   assert.equal(await page.evaluate(() => window.sentMessages.filter(item => item.type === 'chat.send').at(-1)?.text), '2');
 }
 

@@ -1,3 +1,4 @@
+import { stripMarkdownLinks } from "../../../common/plain-text";
 import { runMeasurement } from "./run-measurements";
 import { readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,7 +23,7 @@ async function directories(path: string): Promise<string[]> {
   catch (error) { if (isMissingFile(error)) return []; throw error; }
 }
 const previews = new Map<string, { stamp: string; title?: string; summary?: string; issue?: string }>();
-const excerpt = (value: string | undefined) => value?.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[*`]/g, "").replace(/\s+/g, " ").trim().slice(0, 240) || undefined;
+const excerpt = (value: string | undefined) => stripMarkdownLinks(value ?? "").replace(/[*`]/g, "").replace(/\s+/g, " ").trim().slice(0, 240) || undefined;
 /** Cache only source excerpts, invalidated by file identity/metadata; never cache full requests or reports. */
 async function runPreview(path: string, kind: "request" | "result", main: boolean) {
   await checkManagedComponents(path);
@@ -37,7 +38,7 @@ async function runPreview(path: string, kind: "request" | "result", main: boolea
     const presented = main ? historyPresentation(raw, "direct", false) : undefined;
     if (!presented?.submission.backgroundContinuation) {
       const source = presented?.text ?? raw;
-      value.title = excerpt(/^\s*Title:\s*(.+)$/mi.exec(source)?.[1] ?? resultSummaryLine(source));
+      value.title = excerpt(/^[^\S\r\n]*Title:\s*(.+)$/mi.exec(source)?.[1] ?? resultSummaryLine(source));
     }
   } else {
     value = { stamp, summary: excerpt(resultHighlight(raw) ?? resultSummaryLine(raw)),

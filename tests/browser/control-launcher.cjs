@@ -9,8 +9,8 @@ async function checkControlLauncher(page) {
   fs.mkdirSync(artifact, { recursive: true });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const views = ['flow', 'dashboard', 'logs', 'docs', 'notes', 'tools', 'connections', 'secrets'];
-  const feature = { flow: '#control-flow', dashboard: '#control-dashboard', logs: '#control-logs', docs: '#control-docs', notes: '#notes-panel', tools: '#control-tools-panel', connections: '#control-connections-panel' };
+  const views = ['flow', 'dashboard', 'logs', 'docs', 'notes', 'connections', 'secrets'];
+  const feature = { flow: '#control-flow', dashboard: '#control-dashboard', logs: '#control-logs', docs: '#control-docs', notes: '#notes-panel', connections: '#control-connections-panel' };
   for (const [width, height] of [[879, 1049], [841, 700], [840, 700], [1280, 860], [721, 402], [465, 556], [320, 402]]) {
     await page.setViewportSize({ width, height });
     await page.goto(new URL('/center?lang=ko&view=home', page.url()).href);
@@ -30,8 +30,8 @@ async function checkControlLauncher(page) {
     assert.deepEqual(await page.locator('.control-home-group h2').allTextContents(), ['도구 및 자료']);
     assert.deepEqual(await page.locator('.control-home-session h2 span').allTextContents(), ['담당자']);
     // The 채팅 item is gone from the home (Human 2026-11-10, message 14644f45: "채팅 항목은 필요 없으니 제거").
-    assert.deepEqual(await page.locator('.control-home-secondary-link span').allTextContents(), ['대시보드', '로그', '문서', '노트', '도구', '연결', '보안 키 관리']);
-    assert.equal(await page.locator('.control-home-secondary-link .control-home-icon[aria-hidden="true"]').count(), 7);
+    assert.deepEqual(await page.locator('.control-home-secondary-link span').allTextContents(), ['대시보드', '로그', '문서', '노트', '연결', '보안 키 관리']);
+    assert.equal(await page.locator('.control-home-secondary-link .control-home-icon[aria-hidden="true"]').count(), 6);
     assert.equal(await page.locator('.control-home-icon').evaluateAll(icons => icons.every(icon => icon.getAttribute('aria-hidden') === 'true')), true);
     for (const id of ['control-home-summary', 'control-home-status', 'control-home-refresh']) assert.equal(await page.locator('#' + id).count(), 0, 'the home has no session summary line');
     assert.equal(await page.locator('[data-home-count], .control-home-role-values').count(), 0, 'the home has no session counts');
@@ -52,8 +52,8 @@ async function checkControlLauncher(page) {
       const r = (button.closest(".control-home-session") || button).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
     }));
     assert.ok(bounds.every(r => r.left >= 0 && r.right <= width), 'every launcher button fits the editor width');
-    const columns = width > 1040 ? 9 : width > 600 ? 4 : width > 440 ? 3 : 2;
-    assert.equal(bounds.length, 8, 'all eight menus share the responsive grid');
+    const columns = width > 1040 ? 7 : width > 600 ? 4 : width > 440 ? 3 : 2;
+    assert.equal(bounds.length, 7, 'all seven menus share the responsive grid');
     for (const [index, box] of bounds.entries()) {
       assert.ok(Math.abs((box.right - box.left) - (bounds[0].right - bounds[0].left)) <= 2, 'menu widths match at ' + width + ': ' + JSON.stringify(bounds));
       assert.ok(Math.abs(box.top - bounds[Math.floor(index / columns) * columns].top) <= 1, 'each row is aligned');
@@ -136,31 +136,6 @@ async function checkControlLauncher(page) {
     assert.equal(await page.locator('#control-launcher').isVisible(), false);
     assert.equal(await page.locator(feature[view]).isVisible(), true, view + ' owns its editor surface');
     assert.equal(await page.locator('.maestro-views').count(), 0);
-    if (view === 'tools') {
-      const request = await page.evaluate(() => window.sentMessages.find(message => message.type === 'tools.request'));
-      assert.ok(request && Number.isSafeInteger(request.requestId), 'the tools screen asks the host for the catalog once it is shown');
-      // AF_TOOL_CATALOG points at a plugin's tool_catalog.json to render the real catalog instead of the fixture.
-      const source = process.env.AF_TOOL_CATALOG ? JSON.parse(fs.readFileSync(process.env.AF_TOOL_CATALOG, 'utf8')).tools : [
-        { name: 'messages_send', script: 'messages.py', command: 'send', description: 'Send a message to another agent', roles: ['main', 'work', 'explore', 'verification'], effect: 'records',
-          inputSchema: { properties: { to: { type: 'string', description: 'Recipient agent id' }, message: { type: 'string' } }, required: ['to'] } },
-        { name: 'commit', script: 'commit.py', description: 'Commit the bound paths', roles: ['main'], effect: 'project', inputSchema: { properties: {} } }];
-      const tools = source.map(tool => ({ name: tool.name, script: tool.script.replace(/\.py$/, ''), ...(tool.command ? { command: tool.command } : {}), description: tool.description, roles: tool.roles, effect: tool.effect,
-        arguments: Object.entries(tool.inputSchema.properties || {}).map(([name, value]) => ({ name, kind: value.type || '', required: (tool.inputSchema.required || []).includes(name), ...(value.description ? { description: value.description } : {}) })) }));
-      await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), { type: 'tools.catalog', requestId: request.requestId, tools });
-      assert.equal(await page.locator('.control-tools-row').count(), tools.length);
-      assert.equal(await page.locator('.control-tools-count').textContent(), '도구 ' + tools.length + '개');
-      if (!process.env.AF_TOOL_CATALOG) {
-        assert.deepEqual(await page.locator('.control-tools-group > h2').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['팀 메시지', '담당자 작업 흐름']);
-        assert.equal(await page.locator('.control-tools-roles').first().textContent(), '모든 역할');
-        await page.locator('.control-tools-row summary').first().click();
-        assert.equal(await page.locator('.control-tools-arguments li').count(), 2);
-        assert.equal(await page.locator('.control-tools-required').count(), 1);
-        await page.screenshot({ path: path.join(artifact, 'screen-tools-detail.png') });
-        await page.locator('.control-tools-search').fill('commit');
-        assert.equal(await page.locator('.control-tools-row').count(), 1);
-        await page.locator('.control-tools-search').fill('');
-      }
-    }
     if (view === 'docs') {
       await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'control.docs.open', source: 'project', path: 'docs/design.md' } })));
       assert.ok(await page.evaluate(() => window.sentMessages.some(message => message.type === 'docs.read.request' && message.path === 'docs/design.md')));
@@ -216,6 +191,69 @@ async function checkControlLauncher(page) {
   const reasoning = page.locator('#global-agent-settings .agent-model-row[data-agent-role="main"] input[data-field="reasoningEffort"]');
   await reasoning.focus(); await reasoning.press('ArrowRight');
   assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'agent.preset.field').at(-1)), { type: 'agent.preset.field', scope: 'global', name: 'Editable', role: 'main', field: 'reasoningEffort', value: 'high' });
+  // The plugin tool catalog moved from its own editor into this settings tab.
+  assert.equal(await page.evaluate(() => window.sentMessages.some(message => message.type === 'tools.request')), false, 'the catalog loads only when its tab opens');
+  await page.locator('#settings-tab-tools').click();
+  assert.equal(await page.locator('#settings-panel-tools').isVisible(), true);
+  {
+    // The image tool resizes and re-encodes in the webview and asks the host to save a new file.
+    const tool = page.locator('#image-tool');
+    assert.equal(await tool.locator('.image-tool-save').isDisabled(), true, 'nothing to save before an image is chosen');
+    const png = await page.evaluate(async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 200;
+      const context = canvas.getContext('2d'); context.fillStyle = '#3366cc'; context.fillRect(0, 0, 400, 200);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    });
+    await tool.locator('input[type="file"]').setInputFiles({ name: '화면 캡처.png', mimeType: 'image/png', buffer: Buffer.from(png) });
+    await tool.locator('.image-tool-facts').filter({ hasText: '400 × 200 px · PNG' }).waitFor();
+    assert.equal(await tool.locator('.image-tool-save').isDisabled(), true, 'same size and format is not a change');
+    await tool.locator('.image-tool-number').first().fill('100');
+    assert.equal(await tool.locator('.image-tool-number').nth(1).inputValue(), '50', 'height follows the kept aspect ratio');
+    await tool.locator('.image-tool-format').selectOption('image/jpeg');
+    await page.screenshot({ path: path.join(artifact, 'settings-image-tool.png') });
+    await tool.locator('.image-tool-save').click();
+    await page.waitForFunction(() => window.sentMessages.some(message => message.type === 'image.tool.save'));
+    const save = await page.evaluate(() => window.sentMessages.find(message => message.type === 'image.tool.save'));
+    assert.equal(save.name, '화면 캡처-100x50.jpg'); assert.equal(save.mediaType, 'image/jpeg');
+    const written = Buffer.from(save.data, 'base64');
+    assert.equal(written.length, save.size); assert.deepEqual([...written.subarray(0, 3)], [0xff, 0xd8, 0xff], 'the payload is a JPEG');
+    const decoded = await page.evaluate(async data => { const image = new Image(); image.src = 'data:image/jpeg;base64,' + data; await image.decode(); return [image.naturalWidth, image.naturalHeight]; }, save.data);
+    assert.deepEqual(decoded, [100, 50], 'the saved image has the chosen size');
+    assert.equal(await tool.locator('.image-tool-save').isDisabled(), true, 'saving is busy until the host answers');
+    await post({ type: 'image.tool.saved', id: save.id, path: '/projects/p/docs/output/화면 캡처-100x50.jpg' });
+    assert.equal(await tool.locator('.image-tool-status').textContent(), '화면 캡처-100x50.jpg 파일로 저장했습니다.');
+    await tool.locator('.image-tool-reveal').click();
+    assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'image.tool.reveal').at(-1)), { type: 'image.tool.reveal', id: save.id });
+    await page.screenshot({ path: path.join(artifact, 'settings-image-tool-saved.png') });
+  }
+  {
+    const request = await page.evaluate(() => window.sentMessages.find(message => message.type === 'tools.request'));
+    assert.ok(request && Number.isSafeInteger(request.requestId), 'the tools tab asks the host for the catalog once it is shown');
+    // AF_TOOL_CATALOG points at a plugin's tool_catalog.json to render the real catalog instead of the fixture.
+    const source = process.env.AF_TOOL_CATALOG ? JSON.parse(fs.readFileSync(process.env.AF_TOOL_CATALOG, 'utf8')).tools : [
+      { name: 'messages_send', script: 'messages.py', command: 'send', description: 'Send a message to another agent', roles: ['main', 'work', 'explore', 'verification'], effect: 'records',
+        inputSchema: { properties: { to: { type: 'string', description: 'Recipient agent id' }, message: { type: 'string' } }, required: ['to'] } },
+      { name: 'commit', script: 'commit.py', description: 'Commit the bound paths', roles: ['main'], effect: 'project', inputSchema: { properties: {} } }];
+    const tools = source.map(tool => ({ name: tool.name, script: tool.script.replace(/\.py$/, ''), ...(tool.command ? { command: tool.command } : {}), description: tool.description, roles: tool.roles, effect: tool.effect,
+      arguments: Object.entries(tool.inputSchema.properties || {}).map(([name, value]) => ({ name, kind: value.type || '', required: (tool.inputSchema.required || []).includes(name), ...(value.description ? { description: value.description } : {}) })) }));
+    await post({ type: 'tools.catalog', requestId: request.requestId, tools });
+    const panel = page.locator('#settings-panel-tools');
+    assert.equal(await panel.locator('.control-tools-row').count(), tools.length);
+    assert.equal(await panel.locator('.control-tools-count').textContent(), '도구 ' + tools.length + '개');
+    await page.screenshot({ path: path.join(artifact, 'settings-tools.png') });
+    if (!process.env.AF_TOOL_CATALOG) {
+      assert.deepEqual(await panel.locator('.control-tools-group > h2').evaluateAll(nodes => nodes.map(node => node.firstChild.textContent)), ['팀 메시지', '담당자 작업 흐름']);
+      assert.equal(await panel.locator('.control-tools-roles').first().textContent(), '모든 역할');
+      await panel.locator('.control-tools-row summary').first().click();
+      assert.equal(await panel.locator('.control-tools-arguments li').count(), 2);
+      assert.equal(await panel.locator('.control-tools-required').count(), 1);
+      await page.screenshot({ path: path.join(artifact, 'settings-tools-detail.png') });
+      await panel.locator('.control-tools-search').fill('commit');
+      assert.equal(await panel.locator('.control-tools-row').count(), 1);
+      await panel.locator('.control-tools-search').fill('');
+    }
+  }
   for (const category of ['providers', 'status', 'bot']) {
     await page.locator('#settings-tab-' + category).click();
     assert.equal(await page.locator('#settings-panel-' + category).isVisible(), true, category + ' remains available');

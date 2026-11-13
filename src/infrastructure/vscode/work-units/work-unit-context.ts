@@ -13,5 +13,5 @@ export function workUnitContextText(source: string): string {
 }
 
 export function workUnitBranch(name: string): string {
-  return name.trim().normalize("NFC").replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "") || "work";
+  return name.trim().normalize("NFC").replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|(?<!-)-+$/g, "") || "work";
 }

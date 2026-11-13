@@ -92,7 +92,7 @@ export function shellCommandWords(command: string, depth = 0): readonly (readonl
   if (!quote) finishCommand();
   return commands.flatMap((arguments_) => {
     if (/^(?:do|then|else)$/.test(arguments_[0] ?? "")) arguments_ = arguments_.slice(1);
-    if (/(?:^|\/)(?:ba|z|da)?sh$/.test(arguments_[0] ?? "") && /^-[a-z]*c[a-z]*$/.test(arguments_[1] ?? "")) {
+    if (/(?:^|\/)(?:ba|z|da)?sh$/.test(arguments_[0] ?? "") && /^-[a-z]+$/.test(arguments_[1] ?? "") && arguments_[1]!.includes("c")) {
       return shellCommandWords(arguments_[2] ?? "", depth + 1);
     }
     return [arguments_];

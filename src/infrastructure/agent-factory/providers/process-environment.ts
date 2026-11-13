@@ -157,6 +157,20 @@ async function findInDirectory(directory: string, command: string, platform: Nod
   return undefined;
 }
 
+function* shimScriptPaths(shim: string): Generator<string> {
+  for (const token of shim.matchAll(/[^"'\s]+/g)) {
+    // A match cannot cross a quote/space or end after the last script extension.
+    // Trim impossible suffixes before matching: long separator runs and repeated
+    // variable names without an extension otherwise cause quadratic retries.
+    let end = 0;
+    for (const extension of token[0].matchAll(/\.(?:js|cjs|mjs|exe)/gi)) end = extension.index + extension[0].length;
+    if (!end) continue;
+    for (const match of token[0].slice(0, end).matchAll(/(?:%~?dp0%?|\$basedir|\$PSScriptRoot)[\\/]+([^"'\s]+?\.(?:js|cjs|mjs|exe))/gi)) {
+      yield match[1]!;
+    }
+  }
+}
+
 /**
  * Node cannot spawn .cmd/.bat/.ps1 shims without a shell, so npm, pnpm, yarn and nvm-windows shims
  * are mapped to the native executable their package ships.
@@ -170,8 +184,8 @@ async function windowsNative(path: string, command: string): Promise<CodexCliSel
   try {
     const shim = await readFile(path, "utf8");
     // npm/pnpm/yarn shims reference the package relative to their own directory.
-    for (const match of shim.matchAll(/(?:%~?dp0%?|\$basedir|\$PSScriptRoot)[\\/]+([^"'\s]+?\.(?:js|cjs|mjs|exe))/gi)) {
-      const target = resolve(dirname(path), match[1]!.replace(/[\\/]+/g, sep));
+    for (const script of shimScriptPaths(shim)) {
+      const target = resolve(dirname(path), script.replace(/[\\/]+/g, sep));
       if (/\.exe$/i.test(target) && await isExecutableFile(target)) return { executable: target, source: "path", binDirectory: dirname(target) };
       const marker = ["node_modules", ...packageName].join(sep);
       const index = target.toLocaleLowerCase().lastIndexOf(marker.toLocaleLowerCase());
@@ -325,7 +339,7 @@ async function terminalPathOf(platform: NodeJS.Platform, environment: NodeJS.Pro
     const entries: string[] = [];
     for (const key of ["HKCU\\Environment", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"]) {
       const output = await run("reg", ["query", key, "/v", "Path"], environment, 3000).catch(() => "");
-      const match = /^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/im.exec(output);
+      const match = /^[^\S\r\n]*Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/im.exec(output);
       if (match) entries.push(...match[1]!.split(";").map(entry => expandWindows(entry.trim(), environment)).filter(Boolean));
     }
     return entries;

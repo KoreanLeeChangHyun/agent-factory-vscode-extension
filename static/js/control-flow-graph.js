@@ -75,7 +75,11 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   let perSession = Number.isSafeInteger(host.perSession) && host.perSession > 0 ? host.perSession : 5;
   questionLimit.value = String(perSession); questionLimit.dataset.flowFocus = "session-question-limit";
   const limitField = field("conductorFlow.filter.perSession", questionLimit); limitField.className = "flow-question-limit";
-  toolbar.append(limitField);
+  const sessionLimit = document.createElement("input"); sessionLimit.type = "number"; sessionLimit.min = "1"; sessionLimit.step = "1";
+  let sessionCount = Number.isSafeInteger(host.sessionCount) && host.sessionCount > 0 ? host.sessionCount : 5;
+  sessionLimit.value = String(sessionCount); sessionLimit.dataset.flowFocus = "owner-session-limit";
+  const sessionField = field("conductorFlow.filter.sessionCount", sessionLimit); sessionField.className = "flow-question-limit";
+  toolbar.append(limitField, sessionField);
   const dates = document.createElement("span"); dates.className = "flow-dates"; dates.hidden = true;
   const from = document.createElement("input"), to = document.createElement("input"); from.type = to.type = "date";
   dates.append(field("conductorFlow.filter.from", from), field("conductorFlow.filter.to", to)); period.menu.append(dates);
@@ -241,9 +245,10 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     }
     return result;
   }
+  let visibleSessionIds;
   let showHidden = false;
   // The work tab lists every query of each session, reviewed or not; only the count limits it.
-  function filters() { return host.openDetail ? { perSession, showHidden, grouping } : { status: status.values, period: period.values, from: from.value, to: to.value, search: search.value, perSession, showHidden, grouping }; }
+  function filters() { return host.openDetail ? { perSession, sessionCount, showHidden, grouping } : { status: status.values, period: period.values, from: from.value, to: to.value, search: search.value, perSession, sessionCount, showHidden, grouping }; }
   // The list state a path was entered from: back restores it instead of resetting it.
   function snapshot(focusId) {
     return { focusId, scroll: { left: viewport.scrollLeft, top: viewport.scrollTop },
@@ -256,6 +261,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       status.setValues(saved.filters.status); period.setValues(saved.filters.period);
       ({ from: from.value, to: to.value, search: search.value } = saved.filters);
       perSession = saved.filters.perSession; questionLimit.value = String(perSession);
+      sessionCount = saved.filters.sessionCount; sessionLimit.value = String(sessionCount);
       dates.hidden = !period.values.includes("custom");
     }
     return saved;
@@ -273,7 +279,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     request = flow.id; selected = undefined; detailOpen = false; paint(); showDetail(); viewport.scrollLeft = viewport.scrollTop = 0;
     viewport.querySelector("[data-node-id]")?.focus({ preventScroll: true });
   }
-  const workList = host.openDetail && globalThis.AgentFactoryWorkList({ t, stateOf, vscode, teamRooms: host.teamRooms,
+  const workList = host.openDetail && globalThis.AgentFactoryWorkList({ t, stateOf, vscode, openDetail: host.openDetail, teamRooms: host.teamRooms,
     isFolded(id, empty) { return collapsed.has(id) || grouping === "domain" && empty && !expandedDomains.has(id); },
     toggleGroup(id, folded) { if (folded) { collapsed.delete(id); expandedDomains.add(id); } else { collapsed.add(id); expandedDomains.delete(id); } host.persist?.([...collapsed]); paint(); }
   });
@@ -284,7 +290,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       overviewWidth = viewport.clientWidth;
       const view = globalThis.AgentFactoryConductorFlowView(model, filters());
       if (workList.element.parentElement !== viewport) viewport.replaceChildren(workList.element);
-      workList.render(view, { grouping, perSession, selected });
+      workList.render(view, { grouping, perSession, sessionCount, visibleSessionIds, selected });
       observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("conductorFlow.invalidPeriod") : "");
       return;
     }
@@ -324,7 +330,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       const available = graphWidth - questionX - margin;
       const performerWidth = Math.min(380, available * 0.47), requestWidth = available - performerWidth - 24;
       if (overviewWide) overviewColumns = { request: questionX + 10, performer: questionX + requestWidth + 34, state: graphWidth - margin - 10 };
-      for (const group of view.groups) {
+      for (const group of view.groups.slice(0, sessionCount)) {
         const tasksOf = item => item.nodes.filter(node => node.kind === "task");
         const questions = group.flows.filter(item => item.root.kind === "request").length;
         const delegated = new Set(group.flows.flatMap(item => tasksOf(item).map(node => node.id))).size;
@@ -608,8 +614,17 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     if (!questionLimit.validity.valid || !Number.isSafeInteger(questionLimit.valueAsNumber) || questionLimit.valueAsNumber < 1) return;
     perSession = questionLimit.valueAsNumber; host.persistPerSession?.(perSession); filterChanged();
   });
+  sessionLimit.addEventListener("input", () => {
+    if (!sessionLimit.validity.valid || !Number.isSafeInteger(sessionLimit.valueAsNumber) || sessionLimit.valueAsNumber < 1) return;
+    sessionCount = sessionLimit.valueAsNumber; host.persistSessionCount?.(sessionCount); filterChanged();
+  });
+  sessionLimit.addEventListener("blur", () => { sessionLimit.value = String(sessionCount); });
   questionLimit.addEventListener("blur", () => { questionLimit.value = String(perSession); });
   return {
+    setSessionDisplay(value) {
+      if (!Number.isSafeInteger(value.count) || value.count < 1 || !Array.isArray(value.agentIds)) return;
+      sessionCount = value.count; sessionLimit.value = String(sessionCount); visibleSessionIds = value.agentIds;
+    },
     setShowHidden(value) { showHidden = Boolean(value); paint(); },
     /** The filters; the control center shows them in its header tool area. */
     toolbar,

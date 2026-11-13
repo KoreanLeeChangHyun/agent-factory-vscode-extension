@@ -8,14 +8,14 @@ async function checkLocalization(page) {
     }, value);
   };
   const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work', 'plan', 'verification', 'plan-work', 'work-verification', 'plan-work-verification'] };
-  const initialize = { type: 'host.initialize', panelId: 'localized', title: 'Default', projectName: 'Work', role: 'main', runtimeAvailable: true, capabilities: { submit: capability, send: capability }, executionMode: 'danger-full-access', statusItems: ['status', 'project', 'runtime', 'model', 'reasoning', 'fast', 'queue', 'context', 'weekly', 'execution'] };
+  const initialize = { type: 'host.initialize', panelId: 'localized', title: 'Default', model: 'model-Default', projectName: 'Work', role: 'main', conductorChat: true, agentModels: { main: { model: 'model-Default' } }, runtimeAvailable: true, capabilities: { submit: capability, send: capability }, executionMode: 'danger-full-access', statusItems: ['status', 'project', 'runtime', 'model', 'reasoning', 'fast', 'queue', 'context', 'weekly', 'execution'] };
   await emit(initialize);
-  await emit({ type: 'models.list', models: ['Default', 'gpt-6-astra', 'main-model'] });
+  await emit({ type: 'models.list', models: ['model-Default', 'gpt-6-astra', 'main-model'] });
   await emit({ type: 'context.usage', usedTokens: 250, contextWindowTokens: 1000, weeklyUsedPercent: 25 });
-  await page.locator('#status-settings-button').click();
+  await require('./settings-fit.cjs').openRecoveryPreferences(page);
   const language = page.locator('#ui-language');
   const select = async value => {
-    if (!await page.locator('#status-settings').isVisible()) await page.locator('#status-settings-button').click();
+    if (!await page.locator('#status-settings').isVisible()) await require('./settings-fit.cjs').openRecoveryPreferences(page);
     await page.locator('#settings-tab-general').click();
     await language.selectOption(value);
   };
@@ -23,7 +23,7 @@ async function checkLocalization(page) {
   assert.equal(await page.locator('#status-settings #conversation-clear-button').count(), 0);
   assert.equal(await page.locator('.composer-actions #conversation-clear-button').getAttribute('aria-label'), '대화 초기화');
   assert.match(await page.locator('#status-bar').innerText(), /런타임 온라인/);
-  assert.match(await page.locator('#status-bar').innerText(), /모델 기본값/);
+  assert.match(await page.locator('#status-bar').innerText(), /모델 model-Default/);
   assert.match(await page.locator('#status-bar').innerText(), /추론 기본값/);
   assert.match(await page.locator('#status-bar').innerText(), /컨텍스트 잔여/);
   assert.equal(await page.locator('#status-bar [data-item-id="project"]').textContent(), '홈');
@@ -49,12 +49,12 @@ async function checkLocalization(page) {
   assert.equal(await page.locator('[data-id="localized-test"] .act-verb').textContent(), '테스트 실패');
   await page.locator('#model-button').click();
   const model = page.locator('#model-menu button[data-role="main"][data-field="model"]');
-  assert.equal(await model.textContent(), 'Default', 'A model ID is not translated as the default placeholder');
+  assert.equal(await model.textContent(), 'model-Default', 'A model ID is not translated as the default placeholder');
   await model.click();
-  assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role="main"] .model-picker-option[data-value="Default"]').textContent(), 'Default');
+  assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role="main"] .model-picker-option[data-value="model-Default"]').textContent(), 'model-Default');
   await page.locator('#model-menu .agent-model-row[data-agent-role="main"] .model-picker-option[data-value="gpt-6-astra"]').click();
   assert.equal(await model.textContent(), 'gpt-6-astra');
-  assert.match(await page.locator('#model-menu input[data-role="main"]').getAttribute('aria-label'), /지휘자 추론/);
+  assert.match(await page.locator('#model-menu input[data-role="main"]').getAttribute('aria-label'), /담당자 추론/);
   await page.keyboard.press('Escape');
   await page.locator('#prompt').fill('Default Settings 원문 {0}');
   await emit({ type: 'chat.assistant', text: 'Settings Runtime online Default', phase: 'final', runId: 'source-run' });
@@ -69,7 +69,8 @@ async function checkLocalization(page) {
   assert.equal(await page.locator('#attachment-list button').last().getAttribute('aria-label'), 'Default.txt · 첨부 제거');
   await emit({ type: 'run.progress', text: 'Starting Main Agent', localization: { text: { key: 'ui.starting.main.agent', values: [] } } });
   await emit({ type: 'host.notice', level: 'info', text: 'Started a new conversation. Historical run records were retained.', localization: { text: { key: 'ui.started.a.new.conversation.historical.run.records.were.retained', values: [] } } });
-  assert.match(await page.locator('.message-notice').last().innerText(), /새 대화를 시작/);
+  const localizedNoticeId = await page.locator('.message-notice').last().getAttribute('data-id');
+  assert.match(await page.locator('[data-id="' + localizedNoticeId + '"]').innerText(), /새 대화를 시작/);
   const original = await page.locator('.message-assistant').last().innerText();
   // The command wrapper also contains a localized execution-status prefix.
   await page.locator('[data-id="short"] .act-row').click();
@@ -84,7 +85,7 @@ async function checkLocalization(page) {
   assert.equal(await page.locator('[data-id="short"] .terminal-command-output').first().textContent(), output);
   assert.equal(await page.locator('[data-id="localized-read"] .act-meta').textContent(), 'lines 120–240 · 4.2s');
   assert.equal(await page.locator('[data-id="short"] .act-row').getAttribute('aria-expanded'), 'true', 'An opened row stays open across language changes');
-  assert.match(await page.locator('.message-notice').last().innerText(), /Started a new conversation/);
+  assert.match(await page.locator('[data-id="' + localizedNoticeId + '"]').innerText(), /Started a new conversation/);
   assert.match(await page.locator('#status-bar').innerText(), /gpt-6-astra/);
   await page.evaluate(() => { document.documentElement.dataset.hostLanguage = 'ko-KR'; });
   await select('auto');
@@ -93,7 +94,8 @@ async function checkLocalization(page) {
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   await page.waitForFunction(() => document.documentElement.lang === 'ko');
-  assert.match(await page.locator('.message-notice').last().innerText(), /새 대화를 시작/);
+
+  assert.match(await page.locator('[data-id="' + localizedNoticeId + '"]').innerText(), /새 대화를 시작/);
   assert.equal(await page.locator('#prompt').inputValue(), 'Default Settings 원문 {0}');
   await select('en');
   await page.evaluate(() => { document.documentElement.dataset.hostLanguage = 'fr'; });

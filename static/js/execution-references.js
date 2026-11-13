@@ -78,7 +78,7 @@
         words = words.slice(1);
         while (words.length && (words[0] === "--" || words[0] === "-i" || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]))) words = words.slice(1);
       }
-      if (/^(?:.*\/)?(?:bash|sh|zsh)$/.test(words[0] || "") && /^-[a-z]*c[a-z]*$/.test(words[1] || "")) {
+      if (/^(?:.*\/)?(?:bash|sh|zsh)$/.test(words[0] || "") && /^-[a-z]+$/.test(words[1] || "") && words[1].includes("c")) {
         commands.push(...shellCommands(words[2], depth + 1));
       } else if (words.length) commands.push(words);
     }

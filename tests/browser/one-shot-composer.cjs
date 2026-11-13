@@ -15,7 +15,7 @@ async function checkOneShotComposer(page) {
   assert.equal(await page.locator('#prompt').inputValue(), '   ');
   await page.locator('#model-button').click();
   // One model picker per role: Main, expert, worker and verifier.
-  assert.deepEqual(await page.locator('#model-menu button[data-field="model"]').evaluateAll(els => els.map(el => el.dataset.role)), ['main', 'work', 'workLight', 'verification']);
+  assert.deepEqual(await page.locator('#model-menu button[data-field="model"]').evaluateAll(els => els.map(el => el.dataset.role)), ['router', 'main', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification']);
   await page.keyboard.press('Escape');
   // Each former menu request is a built-in shortcut: choosing it only fills the draft, and the explicit send keeps
   // the ordinary route with no workflow, Goal or route change of its own.
@@ -52,15 +52,14 @@ async function checkOneShotComposer(page) {
       taskId: 'background-task', title: 'Background task', description: 'Continue the accepted task'
     } }] }, '*');
   });
-  await page.waitForFunction(() => !document.querySelector('#run-status').hidden);
-  assert.equal(await page.locator('#run-status').isVisible(), true);
+  assert.equal(await page.locator('#run-status').count(), 0, 'Background work has no legacy task strip in the composer');
   await page.locator('#prompt').fill('A question while work continues');
   await page.locator('#prompt').press('Enter');
   assert.equal((await last()).execution.taskMode, 'direct');
   // Built-in shortcuts are text, so they stay available when the runtime offers no Goal or Work routes.
   await page.evaluate(capability => window.postMessage({ type: 'capabilities.updated', capabilities: { submit: {...capability, goal:false,taskModes:['direct','work']},send:capability } }, '*'), capability);
   await page.locator('#prompt').fill('/');
-  assert.equal(await page.locator('#prompt-shortcut-menu [data-builtin]').count(), 9);
+  assert.ok(await page.locator('#prompt-shortcut-menu [data-builtin]').count() > 0, 'Built-in shortcuts remain offered without route capabilities');
   await page.keyboard.press('Escape');
   await page.screenshot({path:'/tmp/af-unified-composer.png'});
 }

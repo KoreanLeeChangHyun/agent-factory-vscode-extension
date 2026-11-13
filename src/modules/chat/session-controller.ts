@@ -459,7 +459,7 @@ export class ChatSessionController {
           this.traceRoute(item.execution, pinned || addressed || item.execution.newSession ? { status: "running" } : candidates.length ? { status: "running", model: semanticExecution(item.execution, "router").model }
             : { status: "skipped", reason: "no-candidates" });
           let fallback: "router-stalled" | "router-unavailable" | undefined;
-          const selected = pinned ? { agentId: pinned, continuation: true, reason: localize("routing.sessionTab") } satisfies SessionSelection
+          const selected = pinned ? { agentId: pinned, continuation: true, reason: localize(item.execution.interviewTarget ? "routing.interview" : "routing.sessionTab") } satisfies SessionSelection
             : addressed ? { agentId: addressed, continuation: true, reason: localize("routing.addressed", addressedNumber!) } satisfies SessionSelection
             // The "+" session tab hires a new session of this chat for this message; the router does not choose.
             : item.execution.newSession ? { agentId: null, newSession: true, continuation: false, reason: localize("routing.newSessionTab") } satisfies SessionSelection
@@ -828,10 +828,6 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     }
   }
 
-  public get conversationResetBlockedReason(): string | undefined {
-    return this.blockedReason(Boolean(this.pendingDecisionRunId || this.laneDecision));
-  }
-
   /**
    * Why a background report to this chat session must wait. An open Human decision holds only the session that asked
    * it: the primary's question held every other session's reports (observed 2026-11-07, provider-switch scenario).
@@ -851,11 +847,27 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     return undefined;
   }
 
-  public async resetConversation(): Promise<{ readonly conversationId: string; readonly startedAt: string }> {
-    const blocked = this.conversationResetBlockedReason;
+  public async rewindConversation(agentId: string, runId: string, editId: string): Promise<{ conversationId: string; startedAt: string; undoneRuns: readonly string[] }> {
+    const blocked = this.blockedReason(false);
     if (blocked) throw new Error(blocked);
-    if (!this.agentId) throw new Error(localize("ui.send.a.message.before.clearing.this.conversation"));
-    const reset = this.resetConversationWithGoalRefresh(this.agentId);
+    if (!this.runtime.rewindConversation) throw new Error(localize("chat.edit.unavailable"));
+    const operation = this.runtime.rewindConversation(agentId, runId, editId);
+    this.conversationResetInFlight = operation;
+    try {
+      const result = await operation;
+      this.clearDecision(); this.laneDecision = undefined;
+      this.output.clear(); this.routes.clear(); this.recentTurns.splice(0);
+      this.topics.clear(); this.historicalOutputs.clear(); this.topicsLoaded = false;
+      return result;
+    } finally {
+      if (this.conversationResetInFlight === operation) this.conversationResetInFlight = undefined;
+    }
+  }
+
+  public async resetConversation(): Promise<{ readonly conversationId: string; readonly startedAt: string }> {
+    if (this.conversationResetInFlight) return this.conversationResetInFlight;
+    const reset = this.agentId ? this.runtime.resetConversation(this.agentId)
+      : Promise.resolve({ conversationId: `conversation-${randomUUID()}`, startedAt: new Date().toISOString() });
     this.conversationResetInFlight = reset;
     try {
       const result = await reset;
@@ -863,45 +875,14 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         for (const lane of this.lanes.filter(value => value.created)) await this.runtime.resetConversation(lane.agentId);
         this.topics.clear(); this.historicalOutputs.clear(); this.topicsLoaded = true;
       }
+      this.clearDecision();
+      this.laneDecision = undefined;
       this.output.clear();
       this.routes.clear();
       this.recentTurns.splice(0);
       return result;
     } finally {
       if (this.conversationResetInFlight === reset) this.conversationResetInFlight = undefined;
-    }
-  }
-
-  private async resetConversationWithGoalRefresh(agentId: string): Promise<{ readonly conversationId: string; readonly startedAt: string }> {
-    try {
-      return await this.runtime.resetConversation(agentId);
-    } catch (error) {
-      // Refresh only this recoverable refusal. Never repeat an ambiguously accepted reset.
-      if (!/goal_state_uncertain|Refresh or resolve the uncertain Goal state before clearing the conversation/.test(errorMessage(error))) throw error;
-      const observation = await this.runtime.goal(agentId, "refresh");
-      if (observation.error) throw new Error(observation.error);
-      if (observation.accepted) {
-        this.currentRunId = observation.accepted.runId;
-        this.currentRunAgentId = observation.accepted.agentId;
-        this.busy = true;
-        this.emitRunning(true);
-        try {
-          await this.pollUntilTerminal(observation.accepted.agentId, observation.accepted.runId);
-          if (!this.disposed) {
-            this.currentRunId = undefined;
-            this.currentRunAgentId = undefined;
-          }
-        } finally {
-          this.busy = false;
-          this.emitRunning(false);
-        }
-      } else if (!("goal" in observation)) {
-        // A live owner only queued the refresh; its state is not yet confirmed.
-        throw error;
-      }
-      if (this.disposed || this.cancelRequested || this.pendingDecisionRunId || this.currentRunId) throw error;
-      // Runtime rechecks active Goals, runs, children and decisions under its lock.
-      return await this.runtime.resetConversation(agentId);
     }
   }
 

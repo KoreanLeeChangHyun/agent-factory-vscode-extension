@@ -24,7 +24,7 @@ export function providerCliInstallMethod(
 }
 
 function installedVersion(output: string): string | undefined {
-  return /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/.exec(output)?.[0];
+  return /(?<!\d)\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/.exec(output)?.[0];
 }
 
 async function npmPackageRoot(): Promise<string | undefined> {
