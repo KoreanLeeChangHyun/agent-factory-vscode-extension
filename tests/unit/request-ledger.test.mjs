@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
+import { build as bundle } from 'esbuild';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
 const { trackRequests, runStartedAt, NOT_STARTED_STALL_MS } = await importTypeScript('src/modules/chat/request-ledger.ts');
 const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
 
@@ -191,4 +194,71 @@ test('a recovery attempt during the report turn does not reopen a stopped task',
   const healed = [{ id: 'wf', mainAgentId: 'main-a', status: 'runtime-error', updatedAt: at(11), tasks: [task('impl', r2, 'failed', 3)] }];
   const tracked = byMessage(trackRequests({ flows, entries: healed })).build;
   assert.deepEqual([tracked.stage, tracked.reason], ['result-check', 'result-reported']);
+});
+
+// Observed 2026-11-15 (A04, "분배자 제대로 하는지 로그로 기록해고 사후 분석 할 수 있게 해줘"): the work run finished at
+// 09:11:17.936, the engine started the report at 09:11:25.900, and the worker's exit bookkeeping (pending lessons,
+// heartbeat) rewrote the run state at 09:11:37.971. The rewrite dated the task's end after the report start, so the
+// reported request stayed "보고 대기" for good. The runtime records below are copied from that case.
+const A04 = {
+  conductor: 'main-0775bfe4-fca2-43cd-8c7c-ac8725c06554-c3', request: 'run-20261115T085915942578Z-2770c787',
+  report: 'run-20261115T091125900797Z-ccca6306', work: 'run-20261115T090013052024Z-c8b9cfa7', worker: 'work-a04-routing-log-20261115'
+};
+const a04Text = '분배자 제대로 하는지 로그로 기록해고 사후 분석 할 수 있게 해줘';
+const a04Marker = '[Engine workflow result — not a new Human request]\n' + JSON.stringify({ completion: { work: 'completed' }, parentAgentId: A04.conductor, parentRunId: A04.request });
+const a04Run = (id, request, messageIds, status = 'completed') => ({ agentId: A04.conductor, runId: id, request, messageIds, status, text: '', final: true, conflicts: [] });
+const a04Entries = (updatedAt = '2026-11-15T09:11:37.971206Z') => [{ id: 'brief-fe87236b58d0', mainAgentId: A04.conductor, status: 'completed', updatedAt: '2026-11-15T09:11:19.647550Z',
+  tasks: [{ id: 'task-fe87236b58d0', title: 'routing log', workStatus: 'completed', verificationStatus: 'pending', runs: [{ role: 'work', agentId: A04.worker, runId: A04.work,
+    parentRunId: A04.request, status: 'completed', acceptedAt: '2026-11-15T09:00:13.055731Z', startedAt: '2026-11-15T09:00:15.032153Z',
+    finishedAt: '2026-11-15T09:11:17.936370Z', updatedAt }] }] }];
+const a04Store = withReport => {
+  const store = new MessageFlowStore();
+  store.record('chat-a04', '지휘자', { route: { messageId: 'msg-a04', producer: 'chat', revision: 1, observedAt: '2026-11-15T08:59:15.000Z', status: 'completed', agentId: A04.conductor, request: a04Text } });
+  store.record('chat-a04', '지휘자', { output: output(a04Run(A04.request, a04Text, ['msg-a04'])) });
+  // The chat records an engine report without a message reference.
+  if (withReport) store.record('chat-a04', '지휘자', { output: output(a04Run(A04.report, a04Marker, [])) });
+  return store;
+};
+
+test('a report that started before the finished work run state was rewritten still reports the request', () => {
+  const tracked = trackRequests({ flows: a04Store(true).snapshot(), entries: a04Entries() });
+  assert.equal(tracked.length, 1, 'The engine report is not a Human request');
+  assert.deepEqual([tracked[0].stage, tracked[0].reason, tracked[0].next], ['result-check', 'result-reported', 'user']);
+  assert.deepEqual(tracked[0].runs.map(run => [run.runId, run.kind]), [[A04.request, 'conductor'], [A04.report, 'report'], [A04.work, 'work']]);
+});
+
+test('a missing report keeps the request waiting, and the runtime report found by its parent run settles it', () => {
+  // No report anywhere: the finished work waits for the conductor's report, however late its state was rewritten.
+  for (const updatedAt of ['2026-11-15T09:11:17.936370Z', '2026-11-15T09:11:37.971206Z']) {
+    const waiting = trackRequests({ flows: a04Store(false).snapshot(), entries: a04Entries(updatedAt) })[0];
+    assert.deepEqual([waiting.stage, waiting.reason, waiting.next], ['waiting-internal', 'awaiting-report', 'conductor']);
+  }
+  // A report that started before the work finished does not report it.
+  const early = 'run-20261115T091000000000Z-earlyrep';
+  const before = a04Store(false);
+  before.record('chat-a04', '지휘자', { output: output(a04Run(early, a04Marker, [])) });
+  assert.equal(trackRequests({ flows: before.snapshot(), entries: a04Entries() })[0].reason, 'awaiting-report');
+  // The flow record lost the report: the runtime lookup by parent run links the completed report and settles the request.
+  const store = a04Store(false);
+  assert.equal(store.linkReport('chat-a04', { agentId: A04.conductor, runId: A04.report, status: 'completed' }, { agentId: A04.conductor, runId: A04.request }), true);
+  const settled = trackRequests({ flows: new MessageFlowStore(store.snapshot()).snapshot(), entries: a04Entries() })[0];
+  assert.deepEqual([settled.stage, settled.reason], ['result-check', 'result-reported']);
+});
+
+test('the conductor screen settles a request whose flow record lost the report, from the runtime report of its run', async () => {
+  const compiled = await bundle({ entryPoints: ['src/infrastructure/vscode/windows/control-center-window.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
+  const module = { exports: {} }, require = createRequire(import.meta.url);
+  vm.runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? {} : require(name), console, process, Buffer, setTimeout, clearTimeout });
+  const host = new module.exports.ControlCenterWindows({ localResourceRoots: [], render: async () => '' }, async () => [], async () => {});
+  host.flows.set('/project', new MessageFlowStore(a04Store(false).snapshot()));
+  host.requestEntries.set('/project', { readAt: Date.now(), entries: a04Entries() });
+  assert.equal(host.trackedRequests('/project')[0].reason, 'awaiting-report');
+  const asked = [];
+  host.team = { async runStatus() { return 'completed'; },
+    async reportRuns(_root, conductor, parents) { asked.push([conductor, ...parents]); return { [A04.request]: { agentId: A04.conductor, runId: A04.report } }; } };
+  await host.settleFlows('/project', { ready: true, closed: false, panel: { webview: { postMessage: () => Promise.resolve(true) } } }, true);
+  assert.deepEqual(asked, [['main-0775bfe4-fca2-43cd-8c7c-ac8725c06554', A04.request]], 'The conductor is asked by the run that delegated the work');
+  const tracked = host.trackedRequests('/project')[0];
+  assert.deepEqual([tracked.stage, tracked.reason], ['result-check', 'result-reported']);
+  host.dispose?.();
 });

@@ -93,8 +93,15 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       if (restoreFocus) document.querySelector('[data-queue-remove="' + message.id + '"]')?.focus({ preventScroll: true });
       return;
     }
+    const request = (state.pendingRequests || []).find(function (item) { return item.id === message.id; });
     if (message.restore && !hasComposerContent()) restoreToComposer(message.id);
     else state.pendingRequests = (state.pendingRequests || []).filter(function (item) { return item.id !== message.id; });
+    // A query the Human cancelled from the owner window stays in the conversation, marked cancelled, so the chat still
+    // shows what was sent and that it never ran (Human 2026-11-17).
+    if (message.cancelled === true && request && !message.restore && !state.timeline.some(function (item) { return item.type === "user" && item.id === request.id; })) {
+      state.timeline.push({ type: "user", id: request.id, text: request.text, secureInput: request.secureInput === true, submittedAt: request.submittedAt,
+        submission: host.submissionFromExecution?.(request.execution), attachments: request.attachments, cancelled: true });
+    }
     state.chatFeedback = message.restore ? "restored" : "removed";
     renderAll();
     persist();
@@ -115,9 +122,8 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     confirmationTimer = setTimeout(checkPendingConfirmations, 2000);
   }
 
-  // Only messages not yet assigned to a conductor wait in this chat; an assigned one waits in that conductor's control
-  // center (Human decision 2026-10-20). An assigned send that failed or is unconfirmed is not waiting either: it is
-  // listed apart, under its recovery count, so its resend and receipt check stay available.
+  // Assignment ends distribution and leaves the input queue count. Keep the message in its owner's transcript
+  // until chat.started replaces it; failed or unconfirmed sends keep their separate recovery controls.
   function isAssigned(item) {
     const route = state.messageRoutes?.[item.id];
     return Boolean(route?.agentId) && ["completed", "skipped"].includes(route.status);
@@ -131,7 +137,8 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
   function renderPendingTranscript() {
     const timeline = host.timeline;
     if (!timeline) return;
-    const items = host.atLatest?.() === false ? [] : (state.pendingRequests || []).filter(item => !item.rejected && !isAssigned(item));
+    const pending = (state.pendingRequests || []).filter(item => !item.rejected);
+    const items = host.atLatest?.() === false ? [] : host.filterPending ? host.filterPending(pending) : pending;
     const ids = new Set(items.map(item => item.id));
     for (const [id, row] of transcriptRows) {
       if (!ids.has(id)) { row.element.remove(); transcriptRows.delete(id); }
@@ -141,17 +148,24 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     if (host.emptyState) host.emptyState.hidden = items.length > 0 || state.timeline.length > 0 || anchor !== host.emptyState;
     if (!anchor) return;
     for (const item of items) {
-      const status = item.hostAcknowledged ? "queue.waitingShort" : item.confirming ? "queue.checkingShort" : "queue.sendingShort";
-      const withdrawable = item.hostAcknowledged === true;
-      const key = JSON.stringify([uiLocale(), item.secureInput, item.text, item.attachments.map(attachment => attachment.name), status, withdrawable]);
+      const route = state.messageRoutes?.[item.id];
+      const assigned = isAssigned(item);
+      const stopped = ["failed", "cancelled", "unknown"].includes(route?.status);
+      const status = assigned ? "queue.waitingShort" : stopped ? "messageFlow.state." + route.status
+        : route?.status === "running" && !route.restored ? "pipeline.router.running"
+        : item.hostAcknowledged ? "queue.waitingShort" : item.confirming ? "queue.checkingShort" : "queue.sendingShort";
+      const busy = !assigned && !stopped && !route?.restored;
+      const withdrawable = item.hostAcknowledged === true && !assigned;
+      const key = JSON.stringify([uiLocale(), item.secureInput, item.text, item.attachments.map(attachment => attachment.name), status, withdrawable,
+        busy, assigned && route.agentId, assigned && host.sessionLabel?.(route.agentId)]);
       let row = transcriptRows.get(item.id);
       if (row?.key !== key) {
-        const element = pendingTranscriptElement(item, status, withdrawable);
+        const element = pendingTranscriptElement(item, status, withdrawable, busy, assigned);
         if (row) {
           const focused = row.element.contains(document.activeElement) ? document.activeElement : undefined;
           row.element.replaceWith(element);
           if (focused) element.querySelector(focused.dataset.queueEdit ? "[data-queue-edit]" : "[data-queue-remove]")?.focus({ preventScroll: true });
-        }
+        } else element.dataset.afEnter = ""; // a newly waiting request fades in once (motion.css)
         row = { key, element };
         transcriptRows.set(item.id, row);
       } else {
@@ -164,10 +178,11 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     }
   }
 
-  function pendingTranscriptElement(item, status, withdrawable) {
+  function pendingTranscriptElement(item, status, withdrawable, busy, assigned) {
     const message = document.createElement("article");
     message.className = "message message-user message-pending";
     message.dataset.pendingId = item.id;
+    message.dataset.assigned = String(Boolean(assigned));
     const marker = document.createElement("span");
     marker.className = "transcript-marker";
     marker.setAttribute("aria-hidden", "true");
@@ -179,12 +194,14 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     else content.textContent = item.text;
     host.renderSubmission?.(content, host.submissionFromExecution?.(item.execution));
     if (item.attachments.length) host.renderHistoryAttachments?.(content, item.attachments);
+    if (assigned) host.renderAssignment?.(content, item.id, false);
     const footer = document.createElement("div");
     footer.className = "pending-transcript-status";
     const label = document.createElement("span");
     label.className = "pending-request-feedback";
     label.setAttribute("role", "status");
     label.textContent = t(status);
+    label.dataset.busy = String(Boolean(busy));
     footer.append(label);
     if (withdrawable) {
       // Still waiting in the host queue: it can be withdrawn, or withdrawn back into the composer to edit.

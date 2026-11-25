@@ -4,13 +4,14 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; frame-src 'self'; connect-src {{cspSource}}; img-src {{cspSource}} data: blob:; font-src {{cspSource}}; style-src {{cspSource}}; script-src 'nonce-{{nonce}}' 'wasm-unsafe-eval';"
+      content="default-src 'none'; frame-src 'self'; connect-src {{cspSource}}; img-src {{cspSource}} data: blob:; font-src {{cspSource}}; style-src {{cspSource}} 'nonce-{{nonce}}'; script-src 'nonce-{{nonce}}' 'wasm-unsafe-eval';"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="{{styleUri}}" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/role-pools.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/domain-center.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/work-documents.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/helper-report.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-logs.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-dashboard.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-docs.css" />
@@ -93,8 +94,7 @@
         </section>
       <section id="control-dashboard" class="control-dashboard" aria-label="Dashboard" data-i18n-aria-label="dashboard.tab" hidden></section>
       <section id="control-flow" class="control-flow" aria-label="Work" data-i18n-aria-label="work.title" hidden></section>
-      <section id="control-logs" class="control-logs" aria-label="Logs" data-i18n-aria-label="logs.tab" hidden></section>
-      <section id="control-docs" class="control-docs" aria-label="Documents" data-i18n-aria-label="docs.tab" hidden></section>
+      <section id="control-docs" class="control-docs" aria-label="Memory" data-i18n-aria-label="docs.tab" hidden></section>
       <section id="control-connections-panel" class="control-placeholder" aria-label="Connections" data-i18n-aria-label="connections.title" hidden><p data-i18n="connections.empty">Sign in to external services here so the conductor and performers can use them.</p><ul class="control-placeholder-list"><li><span>Google Workspace</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Microsoft 365</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Slack</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Jira</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Notion</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li></ul></section>
       <section id="conductor-queue-workers" class="conductor-queue-board conductor-queue-workers" aria-label="Conductor queue" data-i18n-aria-label="conductorQueue.board" hidden></section>
       <section id="performers" class="role-pools performers" aria-label="Domain performers" hidden></section>
@@ -108,6 +108,7 @@
     <script nonce="{{nonce}}" src="{{markdownScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{executionReferencesScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{localizationScriptUri}}"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/focus-modality.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/loading-state.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-documents.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activity-rows.js"></script>
@@ -128,6 +129,9 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/output-presenter.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-flow-model.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/team-room.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/icon-set.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/helper-report.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/model-order.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-list.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-flow-graph.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-flow.js"></script>

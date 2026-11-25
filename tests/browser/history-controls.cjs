@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { settleTransitions } = require('../support/settle-transitions.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -43,6 +44,7 @@ async function checkHistoryControls(page) {
       assert.equal(await next.isDisabled(), true);
       await page.evaluate(() => document.activeElement?.blur());
       await page.mouse.move(width - 2, 738);
+      await settleTransitions(page);
       const measured = await page.evaluate(() => {
         const buttons = [...document.querySelectorAll('.history-pages button, .history-older')];
         return buttons.map(button => {
@@ -65,6 +67,7 @@ async function checkHistoryControls(page) {
         await previous.focus();
         assert.equal(await previous.evaluate(button => getComputedStyle(button).outlineWidth), '2px');
         await previous.hover();
+        await settleTransitions(page);
         assert.equal(await previous.evaluate(button => getComputedStyle(button).backgroundColor), rgb(colors[4]));
       }
       await page.evaluate(() => document.activeElement?.blur());

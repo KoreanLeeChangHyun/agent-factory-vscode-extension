@@ -18,10 +18,16 @@ export interface ConversationFlow {
    */
   readonly sessionNumbers?: Readonly<Record<string, string>>;
   /**
-   * Standing announcements the Human gave every owner session of this conductor chat (Human 2026-11-10, messages
-   * 3900075d and 59bae57b). Each is the Human's own words, sent with every message to an owner until removed.
+   * Conductor owner numbers a chat held before it was demoted to an ordinary soloist chat (Human 2026-11-25, message
+   * 75d2077c: "단독자는 여러개여도됨 근데 지휘자는 1개여야함"). Kept as a record and never reused; they number no owner.
    */
-  readonly notices?: readonly ChatNotice[];
+  readonly formerConductorNumbers?: Readonly<Record<string, string>>;
+  /**
+   * Standing announcements an earlier version kept for every owner of a conductor chat. The Human replaced them with the
+   * one-time "@전체" mention (2026-11-16: "공지는 필요 없고 전체 멘션이 필요한거라"); saved ones stay in the record
+   * unread and are never sent to an owner.
+   */
+  readonly notices?: readonly unknown[];
   /**
    * Owner sessions the Human closed, with the close time (Human 2026-11-10, message 79079e3b): they receive no new
    * message and leave the tabs; their records stay and their numbers are never reused.
@@ -34,11 +40,6 @@ export interface ConversationFlow {
   /** Explicitly removed unsent queries; stale chat observations must not restore them. */
   readonly dismissed?: Readonly<Record<string, true>>;
 }
-
-/** One standing announcement to a conductor chat's owners. */
-export interface ChatNotice { readonly id: string; readonly text: string; readonly createdAt: string }
-export const NOTICE_LIMIT = 20;
-export const NOTICE_TEXT_LIMIT = 2_000;
 
 /**
  * A route as this store keeps it. `runtimeCheck: "absent"` records that the runtime was read and holds no run for this
@@ -81,12 +82,29 @@ export class MessageFlowStore {
       if (!chat || typeof chat.chatId !== "string" || !Array.isArray(chat.routes) || !Array.isArray(chat.outputs)) continue;
       this.chats.set(chat.chatId, { ...chat, routes: chat.routes.map(route => ({ ...route, restored: true })),
         outputs: chat.outputs.map(output => ({ ...output, restored: true })) });
-      for (const value of Object.values(chat.sessionNumbers ?? {})) {
+      for (const value of [...Object.values(chat.sessionNumbers ?? {}), ...Object.values(chat.formerConductorNumbers ?? {})]) {
         const match = /^([AS])(\d+)$/.exec(String(value)), prefix = match?.[1] as "A" | "S" | undefined;
         if (match && prefix) this.highest[prefix] = Math.max(this.highest[prefix], Number(match[2]));
       }
     }
     this.numberSessions([...this.chats.keys()]);
+  }
+
+  /**
+   * Makes a conductor chat an ordinary soloist chat: its owner numbers (A…) move to `formerConductorNumbers`, and its
+   * sessions receive soloist numbers (S…) as any soloist chat's would. Routes, outputs and labels stay. False when the
+   * chat is not a conductor chat; soloist chats are never changed by this rule.
+   */
+  public demoteConductor(chatId: string, title: string): boolean {
+    const chat = this.chats.get(chatId);
+    if (!chat || chat.sessionRole !== "conductor") return false;
+    const numbers = Object.entries(chat.sessionNumbers ?? {});
+    const former = Object.fromEntries(numbers.filter(([, value]) => /^A\d+$/.test(String(value))));
+    const sessionNumbers = Object.fromEntries(numbers.filter(([, value]) => !/^A\d+$/.test(String(value))));
+    this.chats.set(chatId, { ...chat, title, sessionRole: "soloist", sessionNumbers,
+      formerConductorNumbers: { ...chat.formerConductorNumbers, ...former } });
+    this.numberSessions([chatId]);
+    return true;
   }
 
   /** Give every conductor or soloist session of these chats its next number, earliest first; numbers are never reused. */
@@ -111,6 +129,35 @@ export class MessageFlowStore {
       const value = format.prefix + String(++this.highest[format.prefix]).padStart(format.width, "0");
       this.chats.set(item.chatId, { ...chat, sessionNumbers: { ...chat.sessionNumbers, [item.agentId]: value } });
     }
+  }
+
+  /**
+   * Numbers a conductor chat's new owner session the moment the Human adds it with "+" (Human 2026-11-13, message
+   * b2566df0), before it has any message. Returns its number; an already numbered session keeps its own.
+   */
+  public addSession(chatId: string, agentId: string): string | undefined {
+    const chat = this.chats.get(chatId);
+    if (!chat || chat.sessionRole !== "conductor" || !/-c\d+$/.test(agentId)) return undefined;
+    const known = this.sessionNumber(chatId, agentId);
+    if (known) return known;
+    const format = SESSION_NUMBERS.conductor, value = format.prefix + String(++this.highest[format.prefix]).padStart(format.width, "0");
+    this.chats.set(chatId, { ...chat, sessionNumbers: { ...chat.sessionNumbers, [agentId]: value } });
+    return value;
+  }
+
+  /** Takes back a number just given by addSession when it could not be saved. */
+  public removeSession(chatId: string, agentId: string): void {
+    const chat = this.chats.get(chatId);
+    if (!chat?.sessionNumbers?.[agentId] || this.sessionStarted(chatId, agentId)) return;
+    const sessionNumbers = { ...chat.sessionNumbers };
+    delete sessionNumbers[agentId];
+    this.chats.set(chatId, { ...chat, sessionNumbers });
+  }
+
+  /** Whether any message was routed to this session or any run of it was seen. */
+  public sessionStarted(chatId: string, agentId: string): boolean {
+    const chat = this.chats.get(chatId);
+    return Boolean(chat && (chat.routes.some(route => route.agentId === agentId) || chat.outputs.some(output => output.runs.some(run => run.agentId === agentId))));
   }
 
   public sessionNumber(chatId: string, agentId: string): string | undefined {
@@ -177,29 +224,6 @@ export class MessageFlowStore {
     const sessionLabels = { ...chat.sessionLabels };
     if (label.trim()) sessionLabels[agentId] = label.trim(); else delete sessionLabels[agentId];
     this.chats.set(chatId, { ...chat, sessionLabels });
-    return true;
-  }
-
-  /** The conductor chat's standing announcements, oldest first. */
-  public notices(chatId: string): readonly ChatNotice[] {
-    const notices = this.chats.get(chatId)?.notices;
-    return Array.isArray(notices) ? notices.filter(item => item && typeof item.id === "string" && typeof item.text === "string" && typeof item.createdAt === "string") : [];
-  }
-
-  /** Adds an announcement to an observed conductor chat; a soloist or performer chat has no owners to tell. */
-  public addNotice(chatId: string, notice: ChatNotice): boolean {
-    const chat = this.chats.get(chatId), text = notice.text.trim();
-    if (!chat || chat.sessionRole === "soloist" || chat.sessionRole === "performer" || !text || text.length > NOTICE_TEXT_LIMIT
-      || this.notices(chatId).length >= NOTICE_LIMIT || this.notices(chatId).some(item => item.id === notice.id)) return false;
-    this.chats.set(chatId, { ...chat, notices: [...this.notices(chatId), { id: notice.id, text, createdAt: notice.createdAt }] });
-    return true;
-  }
-
-  /** Removes one announcement; an unknown ID changes nothing. */
-  public removeNotice(chatId: string, id: string): boolean {
-    const chat = this.chats.get(chatId), notices = this.notices(chatId);
-    if (!chat || !notices.some(item => item.id === id)) return false;
-    this.chats.set(chatId, { ...chat, notices: notices.filter(item => item.id !== id) });
     return true;
   }
 

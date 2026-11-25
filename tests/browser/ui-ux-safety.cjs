@@ -162,21 +162,27 @@ async function checkUiUxSafety(page) {
   const followup = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.save').at(-1));
   assert.equal(followup.note.body, '확인 누락 중 편집한 본문'); assert.equal(followup.note.revision, 1);
   await emit({ type: 'notes.save.result', scope: 'workspace', requestId: initial.requestId, id: initial.note.id, note: { ...initial.note, revision: 1 } });
-  assert.equal(await page.locator('#notes-back').isDisabled(), true, 'late old ACK cannot release a newer write');
+  // Typing does not dim the note controls; a still-unacknowledged write is visible as no new save after the typing pause.
+  const savesBeforeLateEdit = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.save').length);
+  await page.locator('#notes-body').fill('확인 누락 중 편집한 본문과 이어 쓴 문장'); await page.clock.fastForward(1100);
+  assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.save').length), savesBeforeLateEdit, 'late old ACK cannot release a newer write');
   await emit({ type: 'notes.save.result', scope: 'workspace', requestId: followup.requestId, id: followup.note.id, note: { ...followup.note, revision: 2 } });
+  const continued = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.save').at(-1));
+  assert.equal(continued.note.body, '확인 누락 중 편집한 본문과 이어 쓴 문장'); assert.equal(continued.note.revision, 2);
+  await emit({ type: 'notes.save.result', scope: 'workspace', requestId: continued.requestId, id: continued.note.id, note: { ...continued.note, revision: 3 } });
   assert.equal(await page.locator('#notes-back').isDisabled(), false);
   // A conflicting store observation preserves the draft and offers an explicit copy.
-  await page.locator('#notes-body').fill('다른 창 충돌에서 보존할 본문'); await page.clock.fastForward(250);
+  await page.locator('#notes-body').fill('다른 창 충돌에서 보존할 본문'); await page.clock.fastForward(1100);
   const conflicting = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.save').at(-1));
   await page.clock.fastForward(31000);
   const conflictRead = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.list' && m.requestId).at(-1));
-  await emit({ type: 'notes.list.result', scope: 'workspace', requestId: conflictRead.requestId, notes: [{ ...conflicting.note, body: '다른 창의 저장', revision: 3 }], folders: [] });
+  await emit({ type: 'notes.list.result', scope: 'workspace', requestId: conflictRead.requestId, notes: [{ ...conflicting.note, body: '다른 창의 저장', revision: 4 }], folders: [] });
   assert.equal(await page.locator('#notes-body').inputValue(), '다른 창 충돌에서 보존할 본문');
   await page.locator('#notes-more').click();
   await page.locator('#notes-save-copy').click();
   const copy = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'notes.save').at(-1));
   assert.notEqual(copy.note.id, conflicting.note.id); assert.equal(copy.note.body, conflicting.note.body); assert.equal(copy.note.revision, 0);
-  await emit({ type: 'notes.save.result', scope: 'workspace', requestId: conflicting.requestId, id: conflicting.note.id, note: { ...conflicting.note, revision: 3 } });
+  await emit({ type: 'notes.save.result', scope: 'workspace', requestId: conflicting.requestId, id: conflicting.note.id, note: { ...conflicting.note, revision: 4 } });
   await emit({ type: 'notes.save.result', scope: 'workspace', requestId: copy.requestId, id: copy.note.id, note: { ...copy.note, revision: 1 } });
   assert.equal(await page.locator('#notes-back').isDisabled(), false);
   const report = { host: 'browser fixture; simulated acquireVsCodeApi', envelopeDisplay, attachmentCount, stream,

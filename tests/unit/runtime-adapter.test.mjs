@@ -454,7 +454,9 @@ test("composer shows only supported controls across draft and bound sessions", a
     renderStatusCatalog() {},
     updateComposerControls() {},
     modelMenu: { querySelector() { return null; } },
-    promptSurface: { classList: { toggle() {} } }, prompt: {},
+    promptSurface: { classList: { toggle() {} } }, prompt: { removeAttribute() {}, setAttribute() {} },
+    // Composer shell mode is off: the chat's own placeholder applies.
+    chatUserShell: { shellActive: () => false, setShellMode() {}, shellPlaceholder: () => undefined },
     state: { role: 'main', businessMode: 'normal', taskMode: 'work', capabilities: { submit: { model: true }, send: {} }, model: 'gpt-6-astra', reasoning: 'medium', fastMode: true, goalMode: true },
     modelButton: button(), reasoningButton: button(), fastModeSetting: button(), fastModeButton: button(), fastModeValue: {}, orchestrateModeButton: button(), workIsolationButton: button(), goalModeButton: button(), workLoopButton: button(),
     orchestrateAvailable: () => true, enterAction: () => context.state.orchestrateMode === false ? "direct" : "orchestrate", singleSettings: () => context.state.orchestrateMode === false, conducting: () => context.state.orchestrateMode !== false,

@@ -319,5 +319,14 @@ async function checkPromptShortcuts(page) {
     await menu.getByRole('button', { name: /^(취소|Cancel)$/ }).click();
     assert.equal(await prompt.evaluate(n => n === document.activeElement), true);
   }
+  // "관리" next to adding opens the Variables window on its prompt shortcut tab (Human 2026-11-15, message c06d8830).
+  await prompt.fill(''); await prompt.fill('/');
+  const heading = menu.locator('.prompt-shortcut-heading');
+  assert.deepEqual(await heading.locator('button').allInnerTexts(), [await text('shortcuts.prompt.add'), await text('secureKeys.manage')]);
+  const opens = (await sent('control.view.open')).length;
+  await heading.getByRole('button', { name: await text('secureKeys.manage') }).click();
+  await page.waitForFunction(count => window.sentMessages.filter(m => m.type === 'control.view.open').length > count, opens);
+  assert.deepEqual((await sent('control.view.open')).at(-1), { type: 'control.view.open', view: 'secrets', section: 'shortcuts' });
+  assert.equal(await menu.isHidden(), true, 'the menu closes when the window opens');
 }
 module.exports = { checkPromptShortcuts };

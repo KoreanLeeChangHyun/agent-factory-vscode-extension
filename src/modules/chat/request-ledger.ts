@@ -97,13 +97,19 @@ function taskStates(entries: readonly ProjectTaskEntry[]): Map<string, TaskState
   for (const entry of entries) {
     if (!entry.mainAgentId) continue;
     for (const task of entry.tasks ?? []) {
-      const runs = (task.runs ?? []).map(run => ({ agentId: run.agentId, runId: run.runId, role: run.role, status: run.status,
-        parentRunId: run.parentRunId, at: latest(time(run.finishedAt), time(run.updatedAt), time(run.startedAt), time(run.acceptedAt)) }));
+      const runs = (task.runs ?? []).map(run => {
+        const at = latest(time(run.finishedAt), time(run.updatedAt), time(run.startedAt), time(run.acceptedAt));
+        // A run ends at its recorded finish. Its updatedAt keeps moving afterwards: the worker's exit bookkeeping (pending
+        // lessons, heartbeat) rewrites the run state after the engine has already started the report (observed 2026-11-15:
+        // finished 09:11:17, report started 09:11:25, state rewritten 09:11:37, so the reported request stayed "보고 대기").
+        return { agentId: run.agentId, runId: run.runId, role: run.role, status: run.status, parentRunId: run.parentRunId,
+          at, endAt: time(run.finishedAt) ?? at };
+      });
       // The task's current state governs earlier attempts; a closed workflow has no pending steps.
       // A loop at runtime-error has stopped: its task is not still queued for a performer.
       const status = TERMINAL.has(entry.status) ? entry.status : entry.status === "runtime-error" ? "failed"
         : task.verificationStatus === "running" ? "running" : task.workStatus ?? runs.at(-1)?.status ?? "unknown";
-      const ended = runs.filter(run => TERMINAL.has(run.status)).map(run => run.at);
+      const ended = runs.filter(run => TERMINAL.has(run.status)).map(run => run.endAt);
       // A stopped loop can stop while its run is still recorded as running: the stop itself is the end. Once every run has
       // ended, the runs date the end: a later recovery attempt only touches the loop (observed 2026-11-07: a conductor's heal
       // during its report turn moved the loop's updatedAt past the report start, leaving the request awaiting a report).

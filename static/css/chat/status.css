@@ -288,14 +288,3 @@
 .status-settings #shortcut-bindings dd > .shortcut-confirm:not(:disabled) { border-color: transparent; background: var(--af-primary-background); color: var(--af-primary-foreground); }
 .status-settings #shortcut-bindings dd > .shortcut-confirm:hover:not(:disabled) { background: var(--af-primary-hover); }
 .status-settings #shortcut-bindings dd > button:focus-visible {--af-focus-offset: 2px; }
-
-/* Startup loader shown by chat-boot-gate.js until every stylesheet has loaded. */
-.boot-loader {
-  position: fixed;
-  inset: 0 0 auto;
-  z-index: 1000;
-  width: 100%;
-  height: 2px;
-  color: var(--vscode-progressBar-background);
-  pointer-events: none;
-}

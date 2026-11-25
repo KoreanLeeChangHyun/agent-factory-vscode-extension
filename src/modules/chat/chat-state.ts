@@ -27,6 +27,11 @@ export interface ChatPanelState {
   readonly title: string;
   readonly agentId?: string;
   readonly conversationId?: string;
+  /**
+   * Earlier conversations of each session of a conductor chat that the Human reset alone (Human 2026-11-15, message
+   * fcda0521), oldest first. The chat's timeline keeps showing them; a whole-chat reset ends them.
+   */
+  readonly sessionConversations?: Readonly<Record<string, readonly string[]>>;
   /** Original runtime project; a worktree changes the working directory, not this binding. */
   readonly projectRoot?: string;
   readonly role?: "main" | "work" | "verification";
@@ -59,9 +64,32 @@ export interface ChatPanelState {
   readonly weeklyResetsAt?: number;
 }
 
-export interface SessionModel {
+/** One chosen model with its optional reasoning effort; without an effort the default effort applies. */
+export interface ChosenModel {
   readonly model: string;
   readonly reasoningEffort?: ChatPanelState["reasoning"];
+}
+
+/** The helper profiles an owner may set apart (Human 2026-11-18, message 85bae0d8); the other helper roles keep the default. */
+export const OWNER_HELPER_ROLES = ["work", "workLight"] as const;
+export type OwnerHelperRole = typeof OWNER_HELPER_ROLES[number];
+
+/**
+ * One owner's own models: its own model (absent: the composer's) and the models of the helpers it starts (absent: the
+ * chat's delegated settings). Human 2026-11-18, messages fa92db87, f5f79959 and 85bae0d8.
+ */
+export interface SessionModel {
+  readonly model?: string;
+  readonly reasoningEffort?: ChatPanelState["reasoning"];
+  readonly helpers?: Readonly<Partial<Record<OwnerHelperRole, ChosenModel>>>;
+}
+
+function readChosenModel(value: unknown): ChosenModel | undefined {
+  if (!isRecord(value)) return undefined;
+  const model = readNonEmptyString(value.model);
+  if (!model) return undefined;
+  const reasoningEffort = readReasoning(value.reasoningEffort);
+  return { model, ...(reasoningEffort ? { reasoningEffort } : {}) };
 }
 
 /** Stored per-session models: only well-formed entries for valid session identities survive. */
@@ -69,10 +97,13 @@ export function readSessionModels(value: unknown): Record<string, SessionModel> 
   if (!isRecord(value)) return undefined;
   const entries = Object.entries(value).flatMap(([agentId, entry]) => {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(agentId) || !isRecord(entry)) return [];
-    const model = readNonEmptyString(entry.model);
-    if (!model) return [];
-    const reasoningEffort = readReasoning(entry.reasoningEffort);
-    return [[agentId, { model, ...(reasoningEffort ? { reasoningEffort } : {}) }] as const];
+    const own = readChosenModel(entry);
+    const helpers = isRecord(entry.helpers) ? Object.fromEntries(OWNER_HELPER_ROLES.flatMap(role => {
+      const chosen = readChosenModel((entry.helpers as Record<string, unknown>)[role]);
+      return chosen ? [[role, chosen] as const] : [];
+    })) : {};
+    if (!own && !Object.keys(helpers).length) return [];
+    return [[agentId, { ...own, ...(Object.keys(helpers).length ? { helpers } : {}) }] as const];
   });
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
@@ -169,8 +200,19 @@ export function restoreChatState(
       : {}),
     ...(readManagedId(value.conversationId)
       ? { conversationId: readManagedId(value.conversationId) }
-      : {})
+      : {}),
+    ...(readSessionConversations(value.sessionConversations) ? { sessionConversations: readSessionConversations(value.sessionConversations) } : {})
   });
+}
+
+/** Stored earlier session conversations: only valid session and conversation identities survive. */
+function readSessionConversations(value: unknown): Record<string, readonly string[]> | undefined {
+  if (!isRecord(value)) return undefined;
+  const entries = Object.entries(value).flatMap(([agentId, ids]) => {
+    const kept = readManagedId(agentId) && Array.isArray(ids) ? [...new Set(ids.flatMap(id => readManagedId(id) ? [id as string] : []))] : [];
+    return kept.length ? [[agentId, kept] as const] : [];
+  });
+  return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
 /**

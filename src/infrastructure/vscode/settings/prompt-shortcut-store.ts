@@ -27,11 +27,21 @@ export class PromptShortcutError extends Error {
  */
 export class PromptShortcutStore {
   private pending: Promise<unknown> = Promise.resolve();
+  private readonly listeners = new Set<(shortcuts: PromptShortcut[]) => void>();
   public constructor(private readonly storage: Storage) {}
 
   public async list(): Promise<PromptShortcut[]> {
     await this.pending;
-    return [...this.read()].sort((a, b) => a.name.localeCompare(b.name));
+    return this.sorted();
+  }
+
+  /**
+   * Called with the new list after every save or delete, from any chat or the Variables window, so every open
+   * screen shows the same shortcuts.
+   */
+  public onDidChange(listener: (shortcuts: PromptShortcut[]) => void): { dispose(): void } {
+    this.listeners.add(listener);
+    return { dispose: () => { this.listeners.delete(listener); } };
   }
 
   public save(input: Omit<PromptShortcut, "updatedAt">): Promise<PromptShortcut> {
@@ -44,6 +54,7 @@ export class PromptShortcutStore {
       if (all.some(item => item.id !== input.id && sameName(item.name, input.name))) throw new PromptShortcutError("name_taken", "A shortcut with this name already exists");
       const saved = { id: input.id, name: input.name, ...(input.description !== undefined ? { description: input.description } : {}), body: input.body, revision: input.revision + 1, updatedAt: new Date().toISOString() };
       await this.storage.update(KEY, [...all.filter(item => item.id !== input.id), saved]);
+      this.changed();
       return saved;
     });
   }
@@ -55,7 +66,19 @@ export class PromptShortcutStore {
       if (!previous) throw new PromptShortcutError("missing", "This shortcut no longer exists");
       if (previous.revision !== revision) throw new PromptShortcutError("changed", "This shortcut changed in another chat; reopen it before deleting");
       await this.storage.update(KEY, all.filter(item => item.id !== id));
+      this.changed();
     });
+  }
+
+  private sorted(): PromptShortcut[] {
+    return [...this.read()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  private changed(): void {
+    const shortcuts = this.sorted();
+    for (const listener of [...this.listeners]) {
+      try { listener(shortcuts); } catch { /* One screen's failure never blocks the others or the save. */ }
+    }
   }
 
   private read(): PromptShortcut[] {

@@ -64,16 +64,17 @@ async function checkAutoScroll(page) {
     await settle();
     assert.equal(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send').length), sendsBefore + 1);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
-    assert.ok(await page.locator('#timeline').evaluate(element => Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 1), 'Sending while OFF must reveal the bottom: ' + JSON.stringify(await page.locator('#timeline').evaluate(e => ({top:e.scrollTop,height:e.scrollHeight,client:e.clientHeight,writes:window.scrollWrites,following:document.querySelector('#auto-scroll-state')?.dataset.state,selection:String(window.getSelection())}))));
-    assert.ok(await page.evaluate(() => window.scrollWrites >= 1 && window.scrollWrites <= 5), 'Sending permits bounded layout corrections');
+    // OFF, sending leaves the reader in place (Human 2026-11-14, "엔터 쳤을때 자동으로 맨 아래로 되는것도 옵션이여야").
+    assert.equal(await page.locator('#timeline').evaluate(element => element.scrollTop), 150, 'Sending while OFF keeps the reading position');
+    assert.equal(await page.evaluate(() => window.scrollWrites), 0, 'Sending while OFF must not write transcript scrollTop');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
     assert.equal(await page.evaluate(() => window.saved.autoScroll), false);
     await page.evaluate(() => { window.scrollWrites = 0; });
     const sent = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send').at(-1));
     await emit({ type: 'chat.started', id: sent.id, text: sent.text, attachments: [] });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
-    assert.ok(await page.locator('#timeline').evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1), 'Acceptance reveals the newly inserted request');
-    assert.ok(await page.evaluate(() => window.scrollWrites >= 1 && window.scrollWrites <= 5), 'Acceptance permits bounded layout corrections');
+    assert.equal(await page.locator('#timeline').evaluate(element => element.scrollTop), 150, 'Acceptance while OFF keeps the reading position');
+    assert.equal(await page.evaluate(() => window.scrollWrites), 0, 'Acceptance while OFF must not write transcript scrollTop');
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
     await page.evaluate(() => { window.scrollWrites = 0; });
     await emit({ type: 'chat.started', id: sent.id, text: sent.text, attachments: [] });
@@ -213,6 +214,41 @@ async function checkAutoScroll(page) {
     assert.ok(Math.abs(region.y + region.height - jump.y - jump.height - 12) <= 1, 'Jump button sits just above the composer');
     assert.ok(jump.x >= 0 && jump.x + jump.width <= width && jump.y >= 0 && jump.y + jump.height <= 740, 'Jump control stays in the viewport');
   }
+  // The button is opaque even when the theme's widget and hover colours carry alpha (Human 2026-11-14, message 47f7e971):
+  // its inside looks the same whatever lies under it.
+  const jumpInside = async () => {
+    const box = await page.locator('#jump-to-bottom').boundingBox();
+    return page.screenshot({ clip: { x: box.x + 9, y: box.y + 9, width: box.width - 18, height: box.height - 18 } });
+  };
+  await page.evaluate(() => {
+    const root = document.documentElement.style;
+    window.jumpThemeBefore = [root.getPropertyValue('--vscode-editorWidget-background'), root.getPropertyValue('--vscode-list-hoverBackground')];
+    root.setProperty('--vscode-editorWidget-background', 'rgba(37, 37, 38, .35)');
+    root.setProperty('--vscode-list-hoverBackground', 'rgba(90, 93, 94, .3)');
+    document.querySelector('#jump-to-bottom svg').style.visibility = 'hidden';
+  });
+  // Colour everything under the button's centre, so whatever shows through it changes.
+  const backdrop = color => page.locator('#jump-to-bottom').evaluate((button, color) => {
+    const box = button.getBoundingClientRect();
+    for (const element of document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2)) if (!button.contains(element)) element.style.background = color;
+  }, color);
+  for (const hover of [false, true]) {
+    if (hover) await page.locator('#jump-to-bottom').hover(); else await page.mouse.move(0, 0);
+    await backdrop('rgb(255, 0, 0)'); await settle(); const red = await jumpInside();
+    await backdrop('rgb(0, 0, 255)'); await settle(); const blue = await jumpInside();
+    assert.ok(red.equals(blue), `The jump button shows nothing through it${hover ? ' while hovered' : ''}`);
+  }
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => {
+    const root = document.documentElement.style, [widget, hover] = window.jumpThemeBefore;
+    if (widget) root.setProperty('--vscode-editorWidget-background', widget); else root.removeProperty('--vscode-editorWidget-background');
+    if (hover) root.setProperty('--vscode-list-hoverBackground', hover); else root.removeProperty('--vscode-list-hoverBackground');
+    document.querySelector('#jump-to-bottom svg').style.removeProperty('visibility');
+  });
+  await page.locator('#jump-to-bottom').evaluate(button => {
+    const box = button.getBoundingClientRect();
+    for (const element of document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2)) if (!button.contains(element)) element.style.removeProperty('background');
+  });
   await page.setViewportSize(originalViewport);
   await settle();
   await emit({ type: 'chat.assistant', text: 'New response while reading older content' });
@@ -242,6 +278,51 @@ async function checkAutoScroll(page) {
   await emit({ type: 'conversation.cleared', conversationId: 'cleared-after-selection' });
   assert.equal(await page.locator('#timeline .message').count(), 0);
   assert.equal(await page.evaluate(() => window.getSelection().toString()), '');
+
+  // OFF in a long conversation: a new message beyond the 200-message page must not move what the reader sees
+  // (Human 2026-11-14, message fbd228ab: "자동 스크롤 껐는데 자동으로 스크롤이 된다").
+  for (let index = 0; index < 205; index++) await page.evaluate(i => window.dispatchEvent(new MessageEvent('message', { data: { type: 'chat.assistant', text: 'Long message ' + i + '\n\n' + 'body '.repeat(20 + i % 7) } })), index);
+  await settle(); await settle();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  const view = () => page.locator('#timeline').evaluate(timeline => {
+    const box = timeline.getBoundingClientRect();
+    const first = [...timeline.querySelectorAll('.message')].find(node => node.getBoundingClientRect().bottom > box.top + 1);
+    return { id: first?.dataset.id, offset: Math.round(first ? first.getBoundingClientRect().top - box.top : 0), top: timeline.scrollTop };
+  });
+  for (const position of ['bottom', 'middle']) {
+    await page.locator('#timeline').evaluate((timeline, where) => { timeline.scrollTop = where === 'bottom' ? timeline.scrollHeight : timeline.scrollHeight / 2; }, position);
+    await settle(); await settle();
+    const before = await view();
+    await emit({ type: 'chat.assistant', text: 'Arrives while OFF at ' + position }); await settle();
+    const after = await view();
+    assert.ok(after.id === before.id && Math.abs(after.offset - before.offset) <= 1, 'OFF keeps the reader still at the ' + position + ': ' + JSON.stringify({ before, after }));
+  }
+
+  // A conductor answer is placed after its own query, in the middle of the conversation, and is created after the messages
+  // below it. Reading it while not following must keep it still when more of that run arrives below it (Human 2026-11-15,
+  // message 7c37101b: "지휘자 스크롤이 진짜 이상한데").
+  await emit({ type: 'chat.started', id: 'mid-q', text: 'Middle query', attachments: [], submission: { runId: 'run-mid', taskMode: 'orchestrate' } });
+  await emit({ type: 'chat.started', id: 'later-q', text: 'Later query', attachments: [], submission: { runId: 'run-later', taskMode: 'orchestrate' } });
+  for (let index = 0; index < 30; index++) await page.evaluate(i => window.dispatchEvent(new MessageEvent('message', { data: { type: 'chat.assistant', text: 'After middle ' + i + '\n\n' + 'tail '.repeat(80) } })), index);
+  await emit({ type: 'chat.assistant', runId: 'run-mid', phase: 'final', text: 'First part of the middle answer\n\n' + 'body '.repeat(200) });
+  await settle(); await settle();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  const midView = () => page.locator('#timeline').evaluate(timeline => {
+    const top = timeline.getBoundingClientRect().top, all = [...timeline.querySelectorAll('.message')];
+    const answer = all.find(node => node.textContent.includes('First part of the middle answer'));
+    return { index: all.indexOf(answer), query: all.findIndex(node => node.dataset.id === 'later-q') - 1, offset: answer ? Math.round(answer.getBoundingClientRect().top - top) : null };
+  });
+  await page.locator('#timeline').evaluate(timeline => {
+    const answer = [...timeline.querySelectorAll('.message')].find(node => node.textContent.includes('First part of the middle answer'));
+    timeline.scrollTop += answer.getBoundingClientRect().top - timeline.getBoundingClientRect().top - 20;
+  });
+  await settle(); await settle();
+  const midBefore = await midView();
+  assert.ok(midBefore.index === midBefore.query && Math.abs(midBefore.offset - 20) <= 2, 'The middle answer sits after its query at the top of the view: ' + JSON.stringify(midBefore));
+  await emit({ type: 'chat.assistant', runId: 'run-mid', phase: 'final', text: 'Second part of the middle answer\n\n' + 'more '.repeat(200) });
+  await settle(); await settle();
+  const midAfter = await midView();
+  assert.ok(Math.abs(midAfter.offset - midBefore.offset) <= 1, 'More of the run below the answer does not move the reader: ' + JSON.stringify({ midBefore, midAfter }));
 }
 
 module.exports = { checkAutoScroll };

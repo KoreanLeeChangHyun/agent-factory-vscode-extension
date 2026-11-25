@@ -151,7 +151,7 @@ button.dashboard-quota-reset:focus-visible { outline: 1px solid var(--vscode-foc
 .dashboard-grid-line { stroke: var(--vscode-panel-border); stroke-width: 1; }
 .dashboard-axis-label { fill: var(--af-muted); font-size: 12px; }
 .control-dashboard [data-token-provider] { --dashboard-provider-color: var(--vscode-descriptionForeground, #888888); }
-.control-dashboard [data-token-provider="codex"] { --dashboard-provider-color: var(--vscode-charts-green, #388a34); }
+.control-dashboard [data-token-provider="codex"] { --dashboard-provider-color: var(--vscode-charts-purple, #b180d7); }
 .control-dashboard [data-token-provider="claude"] { --dashboard-provider-color: var(--vscode-charts-orange, #d18616); }
 .control-dashboard [data-token-provider="antigravity"] { --dashboard-provider-color: var(--vscode-charts-blue, #007acc); }
 .dashboard-bar { fill: var(--dashboard-provider-color, var(--vscode-charts-purple, #b180d7)); }

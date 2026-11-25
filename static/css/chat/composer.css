@@ -289,6 +289,13 @@
   color: var(--af-foreground);
   background: var(--af-hover-background); }
 
+/* A circular button that stays on (the owners' room button while the room is open) is lit until it is turned off
+   (Human 2026-11-16, message 0f53fb0c: "클릭 했을때 … 불들어왔다 꺼지는 것처럼"). */
+.composer-actions button.circular-action[aria-pressed="true"],
+.composer-actions button.circular-action[aria-pressed="true"]:enabled:hover {
+  color: var(--af-option-active-foreground);
+  background: var(--af-option-active-background); }
+
 .composer-actions button.circular-action:disabled {
   opacity: var(--af-disabled-opacity);
   cursor: default; }
@@ -445,6 +452,7 @@
   #prompt::placeholder { color: CanvasText; }
   .mode-button.toggle-control[aria-pressed="true"] .toggle-icon rect { fill: Highlight; stroke: Highlight; }
   .mode-button.toggle-control[aria-pressed="true"] .toggle-thumb { fill: HighlightText; }
+  .composer-actions button.circular-action[aria-pressed="true"] { forced-color-adjust: none; color: HighlightText; background: Highlight; }
   .mode-switch-track { border: 1px solid ButtonText; }
   .mode-switch-segment { forced-color-adjust: none; color: HighlightText; background: Highlight; }
 }
@@ -637,6 +645,8 @@
 .prompt-shortcut-menu.session-mention-menu { height: auto; max-height: min(50vh, 320px); }
 .prompt-shortcut-menu.is-editing { max-height: min(420px, var(--prompt-shortcut-available-height, 420px)); }
 .prompt-shortcut-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* The "/" menu heading holds "+ 단축어 추가" and "관리" together on the right. */
+.prompt-shortcut-heading > strong { margin-right: auto; }
 .prompt-shortcut-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .prompt-shortcut-section { padding: 6px 6px 2px; color: var(--af-muted); font-size: 11px; font-weight: 600; }
 .prompt-shortcut-option { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
@@ -733,6 +743,9 @@
   font-variant-numeric: tabular-nums; }
 .interview-dock-question { margin: 0; min-width: 0; color: var(--af-foreground); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .interview-dock.is-folded .interview-dock-question { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; color: var(--af-muted); }
+.interview-dock-decision-required { font-weight: 400; }
+.interview-dock-answer-link { padding: 0; border: 0; color: var(--vscode-textLink-foreground); background: none; font: inherit; cursor: pointer; }
+.interview-dock-answer-link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); text-decoration: underline; }
 .interview-dock-navigation { display: flex; flex: none; gap: 2px; }
 /* The arrows match the header's other text buttons: no theme button border, the same muted colour and hover. */
 .interview-dock-step {
@@ -748,6 +761,25 @@
 .interview-dock-step:hover:not(:disabled) { color: var(--af-foreground); background: var(--af-hover-background); }
 .interview-dock-step:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
 .interview-dock-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+/* The interview's own two-line reply box (Human 2026-11-15, message 8e5591d1). */
+.interview-dock-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(2 * 1.5em + 10px);
+  max-height: calc(6 * 1.5em + 10px);
+  padding: 5px 8px;
+  border: 1px solid var(--af-border);
+  border-radius: 6px;
+  color: var(--af-foreground);
+  background: var(--af-input-background, var(--vscode-input-background));
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical; }
+.interview-dock-input:focus { outline: none; border-color: var(--af-focus-color); }
+.interview-dock-input:disabled { opacity: var(--af-disabled-opacity); }
+.interview-dock-input::placeholder { color: var(--af-muted); }
 .interview-dock-table th,
 .interview-dock-table td { padding: 4px 8px; border: 1px solid var(--af-border); text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
 .interview-dock-table th { color: var(--af-muted); font-weight: 600; white-space: nowrap; }
@@ -795,3 +827,22 @@
 
 
 #interview-button[hidden] { display: none; }
+
+/* Shell mode ("!" first, Human 2026-11-15): the frame takes the shell colour and a "!" stands before the command. */
+.composer, .message-shell { --af-shell-mode-color: var(--vscode-terminal-ansiMagenta, var(--af-cli-emphasis, #c678dd)); }
+.composer.is-shell-mode,
+.composer.is-shell-mode:has(#prompt:focus) { border-color: var(--af-shell-mode-color); }
+.composer.is-shell-mode .prompt-surface { display: flex; align-items: flex-start; }
+.composer.is-shell-mode #prompt { font-family: var(--vscode-editor-font-family, monospace); }
+.shell-mode-mark {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  padding: 1px 2px 0 4px;
+  color: var(--af-shell-mode-color);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-weight: 600;
+  line-height: 1.55; }
+.shell-mode-mark[hidden] { display: none; }
+/* The interview window with no interview in progress (Human 2026-11-15, message 5303f26f). */
+.interview-dock-empty { margin: 0; padding: 8px 12px; color: var(--af-muted); font-size: 12px; }

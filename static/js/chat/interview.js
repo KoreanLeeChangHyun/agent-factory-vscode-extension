@@ -12,12 +12,26 @@ globalThis.AgentFactoryChat.interview = function (host) {
   let selectedInterviewId;
   const hiddenInterviews = new Set();
   let picker;
+  // The interview's own two-line reply box (Human 2026-11-15, message 8e5591d1): replies typed in the main composer
+  // are ordinary messages and never answer the interview, so talking about something else cannot disturb it.
+  // Ctrl+↑ in the composer moves here and Ctrl+↓ moves back.
+  let answerInput;
+  let answerInputQuestionId;
   const parsedQuestions = new WeakMap();
   const STOP_ANSWERS = ["인터뷰를 여기서 중단하겠습니다.", "I will stop the interview here."];
 
+  // The interview button is always there in a Main chat, conductor or single (Human 2026-11-15, message 8f431db4: "지휘자에
+  // 인터뷰 아이콘 어디갔음? 단독자에는 인터뷰 아이콘 추가 필요"). It only opens and closes the interview window (Human
+  // 2026-11-15, message 5303f26f: "인터뷰로 시작은 아니고 인터뷰 창 열었다가 닫았다가"); with no open interview the
+  // window says so.
+  let emptyOpen = false;
   host.toggle?.addEventListener("click", () => {
     const entries = interviewQuestions();
-    if (!entries.length) return;
+    if (!entries.length || finishedInterview(entries)) {
+      emptyOpen = !emptyOpen;
+      renderInterviewDock();
+      return;
+    }
     if (dock.hidden) {
       hiddenInterviews.delete(entries[0].event.id);
       folded = false;
@@ -34,23 +48,100 @@ globalThis.AgentFactoryChat.interview = function (host) {
       const run = parent?.presentation?.runs.find(item => item.runId === event.runId);
       const current = state.pendingDecisionRunId === event.runId ||
         (indexedTimeline().latestTurn === parent && parent?.presentation?.runs.at(-1)?.runId === event.runId);
+      // In a conductor chat other owners keep working and the Human keeps writing to them, so neither the chat-wide running
+      // state nor a later message to another owner closes this owner's choices; only a later message to the same owner does
+      // (Human 2026-11-15, message 6ce17ba0: "인터뷰 선택이 안되는데"). A run without its owner recorded is still such an
+      // answer (Human report 2026-11-16: "인터뷰 버그 있는데 선택이 안됨").
+      if (state.conductorChat === true) {
+        return Boolean(run?.final && !run.conflicts?.length) && conductorChoiceOpen(event, questionOwner(event), state.timeline.indexOf(parent));
+      }
       return Boolean(run?.final && !run.conflicts?.length && current && !event.choiceAnswer && !state.running && !state.pendingRequests?.length && state.runtimeAvailable);
     }
     const scoped = host.conductorUI?.canAnswerChoice?.(event);
     if (scoped !== undefined) return scoped;
     if (event.type === "interview") {
       const position = indexedTimeline().positions.get(event.id);
-      if (position === undefined || state.timeline.slice(position + 1).some(item => sameInterviewOwner(event, item) && (item.type === "user" || item.type === "interview"))) return false;
+      if (position === undefined) return false;
+      const later = state.timeline.slice(position + 1);
+      // A conductor chat's running and waiting state covers every owner session; one owner working or a message queued
+      // for another owner disabled every interview button (Human report 2026-11-14, message e1da4153). The answer goes to
+      // the interviewing session, so only an answer already waiting for this same question blocks it.
+      // A bound question is answered only from its box (answer() sets choiceAnswer) or replaced by the owner's next
+      // question; other messages never close it (Human reports 2026-11-15, messages 16388d04 and 8e5591d1).
+      if (event.question?.intent) {
+        const intent = event.question.intent;
+        if (later.some(item => item.type === "interview" && sameInterviewOwner(event, item))) return false;
+        return !event.choiceAnswer && state.runtimeAvailable && !(state.pendingRequests || []).some(item => {
+          const sent = item.execution?.intentAnswer;
+          return sent?.agentId === intent.agentId && sent?.requestId === intent.requestId && sent?.questionId === intent.questionId;
+        });
+      }
+      if (state.conductorChat === true) {
+        // A marker question carries no answer binding; its owner's next question or a later message to that owner closes it.
+        if (later.some(item => item.type === "interview" && sameInterviewOwner(event, item))) return false;
+        return conductorChoiceOpen(event, questionOwner(event), position);
+      }
+      if (later.some(item => sameInterviewOwner(event, item) && (item.type === "user" || item.type === "interview"))) return false;
       return !event.choiceAnswer && !state.running && !state.pendingRequests?.length && state.runtimeAvailable;
+    }
+    if (state.conductorChat === true) {
+      const position = state.timeline.indexOf(event);
+      if (position >= 0) return conductorChoiceOpen(event, questionOwner(event), position);
     }
     return indexedTimeline().latestTurn === event && !event.choiceAnswer && !state.running && !state.pendingRequests?.length && state.runtimeAvailable;
   }
+  // The owner session an answer of a conductor chat came from: its own agent, the run's recorded owner, or the route of the
+  // message it answers.
+  function conductorOwner(event) {
+    if (event.agentId) return event.agentId;
+    for (const item of state.timeline) for (const run of item.presentation?.runs || []) if (run.runId === event.runId && run.agentId) return run.agentId;
+    const position = state.timeline.indexOf(event);
+    for (let index = position - 1; index >= 0; index--) {
+      const item = state.timeline[index];
+      if (item.type !== "user") continue;
+      if (item.submission?.runId && item.submission.runId !== event.runId) continue;
+      return item.agentId || state.messageRoutes?.[item.id]?.agentId || item.submission?.sessionTarget;
+    }
+    return undefined;
+  }
+  // The session a Human message went to, once known: its own agent, its assignment, or its mention.
+  function messageOwner(item) {
+    return item.agentId || state.messageRoutes?.[item.id]?.agentId || item.submission?.sessionTarget;
+  }
+  // Whether the Human has written to that owner since, or a message to it is waiting: only that closes its choices.
+  function ownerMovedOn(owner, position) {
+    return state.timeline.slice(position + 1).some(item => item.type === "user" && messageOwner(item) === owner)
+      || (state.pendingRequests || []).some(item => item.execution?.sessionTarget === owner);
+  }
+  // The session that asked a question: the bound intent, the answer's run, or the message the answer replies to.
+  function questionOwner(event) {
+    if (typeof event.question?.intent?.agentId === "string") return event.question.intent.agentId;
+    if (event.outputParentId) {
+      const parent = state.timeline.find(item => item.id === event.outputParentId);
+      const run = parent?.presentation?.runs.find(item => item.runId === event.runId);
+      return run?.agentId || (run?.messageIds || []).map(id => messageOwner(state.timeline.find(item => item.id === id) || { id })).find(Boolean)
+        || (parent ? conductorOwner(parent) : undefined);
+    }
+    return conductorOwner(event) || interviewOwner([{ event, question: questionOf(event) || {} }]);
+  }
+  // The asker of the question being checked, kept while the timeline and its assignments are unchanged: a decision scan
+  // asks it once per later message.
+  let askerCache;
+  function askerOf(event) {
+    const key = [event, state.timeline, state.timeline.length, state.messageRoutes];
+    if (!askerCache || askerCache.key.some((value, index) => value !== key[index])) askerCache = { key, owner: questionOwner(event) };
+    return askerCache.owner;
+  }
+  // A conductor chat question stays answerable while other owners work, messages wait for them or messages are not yet
+  // assigned; an answer, a later message to the same owner, or one waiting for it closes it. With its owner unknown only
+  // an answer closes it.
+  function conductorChoiceOpen(event, owner, position) {
+    return position >= 0 && !event.choiceAnswer && Boolean(state.runtimeAvailable) && !(owner && ownerMovedOn(owner, position));
+  }
 
+  // The main composer never answers an interview; its replies come from the box's own input (message 8e5591d1).
   function pendingIntentAnswer() {
-    const entries = interviewQuestions();
-    if (hiddenInterviews.has(entries[0]?.event.id)) return undefined;
-    const event = entries.at(-1)?.event;
-    return event?.question?.intent && canAnswerInterview(event) ? event.question.intent : undefined;
+    return undefined;
   }
 
   function isKorean(question) {
@@ -64,11 +155,24 @@ globalThis.AgentFactoryChat.interview = function (host) {
   function questionOf(event) {
     if (event.type === "interview") return Array.isArray(event.question?.options) ? event.question : undefined;
     if (event.type !== "assistant" || event.streaming || event.phase === "commentary" || typeof event.text !== "string") return undefined;
+    const lenient = state.conductorChat === true;
     const cached = parsedQuestions.get(event);
-    if (cached && cached.text === event.text) return cached.question;
-    const question = markdownQuestion(event.text);
-    parsedQuestions.set(event, { text: event.text, question });
-    return question;
+    if (cached && cached.text === event.text && cached.lenient === lenient) return cached.question || decisionQuestion(event);
+    const question = markdownQuestion(event.text, lenient);
+    parsedQuestions.set(event, { text: event.text, lenient, question });
+    return question || decisionQuestion(event);
+  }
+
+  // Every question to the Human goes through the interview (Human 2026-11-18, messages f05509ff and f95610ed). A Main
+  // answer that ended needing the Human's decision without an interview question (no structured question, no
+  // "질문 [n/m]:" heading) is shown in the box as "답변 필요": no choices, only the reply input and a link to the answer.
+  function decisionQuestion(event) {
+    if (state.role !== "main") return undefined;
+    const runIds = (event.presentation?.runs || []).filter(run => run.final && run.status === "needs-human-decision" && run.text).map(run => run.runId);
+    if (event.runId && event.runId === state.pendingDecisionRunId && !runIds.includes(event.runId)) runIds.push(event.runId);
+    if (!runIds.length || state.timeline.some(item => item.type === "interview" && runIds.includes(item.runId))) return undefined;
+    const korean = /[가-힣]/.test(event.text);
+    return { current: 1, total: 1, text: korean ? "답변 필요" : "Answer needed", options: [], yesNo: false, decisionRequired: true, runIds };
   }
 
   // The questions of the latest interview, oldest first. A question numbered lower than the one after it belongs to the
@@ -114,9 +218,12 @@ globalThis.AgentFactoryChat.interview = function (host) {
     options[0].value = "";
     for (const group of visible) {
       const owner = interviewOwner(group);
-      const label = host.sessionLabel?.(owner) || owner || "인터뷰";
+      // Before the host has sent the session numbers the label is the generic name, never the raw agent ID, which
+      // flashed in the box for a moment (Human report 2026-11-15, message 5c81787b).
+      const label = host.sessionLabel?.(owner) || (korean ? "인터뷰" : "Interview");
       const pending = group.filter(({ event, question }) => interviewDecision(event, question) === undefined).length;
-      const option = element("option", "", `${label} · #${interviewNumber(group[0])} · ${pending ? (korean ? "대기 " : "Pending ") + pending : (korean ? "다음 질문 대기" : "Awaiting next question")}`);
+      const option = element("option", "", group[0].question.decisionRequired ? `${label} · ${group[0].question.text}`
+        : `${label} · #${interviewNumber(group[0])} · ${pending ? (korean ? "대기 " : "Pending ") + pending : (korean ? "다음 질문 대기" : "Awaiting next question")}`);
       option.value = group[0].event.id;
       options.push(option);
     }
@@ -159,32 +266,53 @@ globalThis.AgentFactoryChat.interview = function (host) {
     const last = entries.at(-1);
     if (!last) return true;
     const decision = interviewDecision(last.event, last.question);
-    return decision !== undefined && (last.question.current >= last.question.total || STOP_ANSWERS.includes(decision));
+    if (decision === undefined) return supersededQuestion(last.event);
+    return last.question.current >= last.question.total || STOP_ANSWERS.includes(decision);
+  }
+  // In a conductor chat a question without an answer binding is closed once the Human writes to its owner again: the
+  // owner continues from that message, so the box no longer keeps the old question with controls nobody can press
+  // (Human report 2026-11-16: the box stayed on an earlier question with every choice disabled).
+  function supersededQuestion(event) {
+    if (state.conductorChat !== true || event.question?.intent) return false;
+    const owner = questionOwner(event), position = state.timeline.indexOf(event);
+    return Boolean(owner) && position >= 0 && ownerMovedOn(owner, position);
   }
 
   /** While an interview is open, every reply goes to the session conducting it; the router does not choose. */
+  // Messages from the main composer are assigned as usual even while an interview is open: the interview is answered
+  // in its own box (Human 2026-11-15, message 8e5591d1, replacing the composer pinning of message 99af754c).
   function activeInterviewOwner() {
-    const entries = interviewQuestions();
-    return finishedInterview(entries) || hiddenInterviews.has(entries[0]?.event.id) ? undefined : interviewOwner(entries);
+    return undefined;
   }
 
   const QUESTION_HEADING = /^(?:#{1,6}\s*)?(?:[*_]+\s*)?(?:질문|Question)\s*\[(\d+)\s*\/\s*(\d+)(?:\s*,[^\]\n]+)?\]\s*:\s*(?:[*_]+(?![*_])\s*)?(?!\s)(.*)$/i;
+  // Conductor chat owners also write "질문 [1/4] (다시):" and number their options as a list; earlier answers often marked
+  // each with [[proposal: ...]] (Human report 2026-11-16: those questions never reached the box).
+  const LENIENT_HEADING = /^(?:#{1,6}\s*)?(?:[*_]+\s*)?(?:질문|Question)\s*\[(\d+)\s*\/\s*(\d+)(?:\s*,[^\]\n]+)?\](?:\s*\([^)\n]{1,30}\))?\s*:\s*(?:[*_]+(?![*_])\s*)?(?!\s)(.*)$/i;
+  const LIST_ITEM = /^(\d+)\.\s+(.*)$/;
+  const RECOMMENDED_MARK = /\s*(?:[*_]+\s*)?\((?:추천|권장|Recommended)\)(?:\s*[*_]+)?/i;
   const plain = text => text.replace(/\*\*|__|`/g, "").trim();
   const cellsOf = line => line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map(cell => plain(cell.replace(/\\\|/g, "|")));
 
   // The last designated question of an answer written in the Markdown interview structure.
-  function markdownQuestion(text) {
+  function markdownQuestion(text, lenient = false) {
     if (typeof text !== "string" || !/(?:질문|Question)\s*\[/i.test(text)) return undefined;
     const lines = text.split(/\r?\n/);
+    const headingPattern = lenient ? LENIENT_HEADING : QUESTION_HEADING;
     let found;
     for (let index = 0; index < lines.length; index++) {
-      const heading = QUESTION_HEADING.exec(lines[index].trim());
+      const heading = headingPattern.exec(lines[index].trim());
       if (!heading) continue;
       let cursor = index + 1;
       while (cursor < lines.length && !lines[cursor].trim().startsWith("|")) {
         const line = lines[cursor].trim();
-        if (/^#{1,6}\s/.test(line) || QUESTION_HEADING.test(line) || /^[*_]*(?:권고|이전 결정|Recommendation|Previous decision)\s*:/i.test(line)) break;
+        if (/^#{1,6}\s/.test(line) || headingPattern.test(line) || /^[*_]*(?:권고|이전 결정|Recommendation|Previous decision)\s*:/i.test(line)) break;
         cursor++;
+      }
+      if (lenient && (cursor >= lines.length || !lines[cursor].trim().startsWith("|"))) {
+        const listed = listQuestion(lines, index + 1, cursor, heading);
+        if (listed) found = listed;
+        continue;
       }
       if (cursor >= lines.length || !lines[cursor].trim().startsWith("|")) continue;
       const header = cellsOf(lines[cursor]);
@@ -211,11 +339,55 @@ globalThis.AgentFactoryChat.interview = function (host) {
     return found;
   }
 
+  // Options written as a numbered list ("1. ...", two or three items) between a question heading and the next section.
+  function listQuestion(lines, start, end, heading) {
+    const first = lines.slice(start, end).findIndex(line => LIST_ITEM.exec(line.trim())?.[1] === "1");
+    if (first < 0) return undefined;
+    const items = [];
+    for (let row = start + first; row < end; row++) {
+      const line = lines[row];
+      const item = LIST_ITEM.exec(line.trim());
+      if (item && !/^\s{2,}/.test(line)) {
+        if (item[1] !== String(items.length + 1)) return undefined;
+        items.push(item[2]);
+      } else if (line.trim() && /^\s{2,}/.test(line)) items[items.length - 1] += " " + line.trim();
+      else if (line.trim()) break;
+    }
+    if (items.length < 2 || items.length > 3) return undefined;
+    let recommendedValue;
+    const options = items.map((raw, index) => {
+      const value = String(index + 1);
+      if (RECOMMENDED_MARK.test(raw)) recommendedValue ??= value;
+      const body = raw.replace(RECOMMENDED_MARK, "").replace(/\[\[topic:[^\]\n]*\]\]/gi, "").trim();
+      const marked = /^\[\[proposal:([^\]\n]*)\]\]\s*(.*)$/i.exec(body);
+      const bold = !marked && /^\*\*([^*]+)\*\*[\s:：.-]*(.*)$/.exec(body);
+      const label = plain(marked?.[1] || bold?.[1] || body.replace(/\[\[proposal:([^\]\n]*)\]\]/gi, "$1"));
+      const description = plain((marked?.[2] || bold?.[2] || "").replace(/\[\[proposal:([^\]\n]*)\]\]/gi, "$1"));
+      return { value, label: label || value, description };
+    });
+    for (const line of lines.slice(end)) {
+      const match = /^[*_]*(?:권고|Recommendation)\s*:[*_]*(?![*_])\s*(?!\s)(.*)$/i.exec(line.trim());
+      if (!match || recommendedValue) break;
+      const number = /(?:^|\D)([1-3])\s*(?:번|\)|\.|$)|option\s*([1-3])/i.exec(plain(match[1]));
+      if (number && Number(number[1] || number[2]) <= options.length) recommendedValue = number[1] || number[2];
+      break;
+    }
+    const text = plain(heading[3].replace(/\[\[(?:topic|proposal):([^\]\n]*)\]\]/gi, "$1"));
+    return { current: Number(heading[1]), total: Number(heading[2]), text, options, yesNo: false,
+      ...(recommendedValue ? { recommendedValue } : {}) };
+  }
+
   // What the Human decided for a question: the chosen option, or the reply written after it.
   function sameInterviewOwner(event, item) {
     const owner = interviewOwner([{ event, question: event.question || {} }]);
     const other = item.question?.intent?.agentId || item.agentId || state.messageRoutes?.[item.id]?.agentId;
-    return !owner || !other || owner === other;
+    if (state.conductorChat !== true) return !owner || !other || owner === other;
+    // A conductor chat has many owners: a message not yet assigned, or an item whose owner is unknown, is not this
+    // owner's (Human report 2026-11-16).
+    if (item.type !== "user" && item.type !== "interview" && !questionOf(item)) return false;
+    const asker = askerOf(event) || owner;
+    const known = other || (item.type === "user" ? messageOwner(item) : questionOwner(item));
+    return Boolean(asker && known && asker === known);
   }
 
   function interviewDecision(event, question = questionOf(event)) {
@@ -223,12 +395,19 @@ globalThis.AgentFactoryChat.interview = function (host) {
     if (event.choiceAnswer) return question.options.find(option => option.value === event.choiceAnswer)?.label || event.choiceAnswer;
     const position = indexedTimeline().positions.get(event.id);
     if (position === undefined) return undefined;
+    // A decision asked in prose is answered by the next message to the same session, from the box or the composer.
+    if (question.decisionRequired) {
+      const reply = state.timeline.slice(position + 1).find(item => item.type === "user" && sameInterviewOwner(event, item));
+      return reply ? String(reply.text || "").trim().split(/\r?\n/)[0] || "…" : undefined;
+    }
     for (const item of state.timeline.slice(position + 1)) {
       if (!sameInterviewOwner(event, item)) continue;
       if (item.type === "interview" || (item.type === "assistant" && item !== event && questionOf(item))) return undefined;
       if (item.type === "user") {
         // A typed option number or value names that option.
-        const reply = String(item.text || "").trim().split(/\r?\n/)[0];
+        let reply = String(item.text || "").trim().split(/\r?\n/)[0];
+        // A conductor chat reply names its owner first ("@A05 1").
+        if (state.conductorChat === true) reply = reply.replace(/^(?:@\S+\s+)+/, "");
         const option = question.options.find((choice, index) => reply === choice.value || reply === String(index + 1));
         return option ? option.label : undefined;
       }
@@ -243,16 +422,26 @@ globalThis.AgentFactoryChat.interview = function (host) {
     if (!event || hiddenInterviews.has(entries[0].event.id) || !canAnswerInterview(event)) return;
     const intent = event.question?.intent;
     const execution = message.execution || {};
-    const owner = interviewOwner(entries);
-    const linked = intent
-      ? execution.intentAnswer?.agentId === intent.agentId && execution.intentAnswer?.questionId === intent.questionId && execution.intentAnswer?.requestId === intent.requestId
-      : execution.interviewTarget && execution.sessionTarget === owner || !owner && !execution.sessionTarget && !execution.newSession;
+    // Only a reply bound to this question records it; composer messages are never inferred as answers (message 8e5591d1).
+    const linked = Boolean(intent) && execution.intentAnswer?.agentId === intent.agentId && execution.intentAnswer?.questionId === intent.questionId && execution.intentAnswer?.requestId === intent.requestId;
     if (linked) event.choiceAnswer = message.text;
   }
 
-  function answer(event, value) {
+  function answer(event, value, optionIndex) {
     if (!canAnswerInterview(event)) return;
-    if (submit("direct", "normal", false, value, false, event.question?.intent)) {
+    const intent = event.question?.intent;
+    // In a conductor chat an answer without a binding goes to the session that asked, never to the router.
+    submit.resendTo = !intent && state.conductorChat === true ? questionOwner(event) : undefined;
+    const question = questionOf(event);
+    const option = Number.isInteger(optionIndex) ? question?.options[optionIndex] : undefined;
+    const owner = questionOwner(event) || state.agentId;
+    const selection = option?.value === value && owner ? {
+      questionId: question.id || event.id, questionNumber: question.current, questionTotal: question.total,
+      optionNumber: optionIndex + 1, optionLabel: option.label, value, agentId: owner
+    } : undefined;
+    let sent;
+    try { sent = submit("direct", "normal", false, value, false, intent, selection); } finally { submit.resendTo = undefined; }
+    if (sent) {
       event.choiceAnswer = value;
       renderAll();
       persist();
@@ -306,20 +495,27 @@ globalThis.AgentFactoryChat.interview = function (host) {
     const decision = shown && interviewDecision(event, question);
     const enabled = Boolean(shown && shown === last && decision === undefined && canAnswerInterview(event));
     const position = shown ? entries.indexOf(shown) : -1;
-    const number = shown ? interviewNumber(entries[0]) : undefined;
+    const number = shown && !question.decisionRequired ? interviewNumber(entries[0]) : undefined;
     const owner = shown ? interviewOwner(entries) : undefined;
     const ownerLabel = owner ? host.sessionLabel?.(owner) : undefined;
     const key = shown ? JSON.stringify([event.id, question, decision, event.choiceAnswer, enabled, folded, position, entries.length, number, ownerLabel]) : JSON.stringify(["closed", entries[0]?.event.id]);
     if (host.toggle) {
-      host.toggle.hidden = !entries.length;
+      host.toggle.hidden = state.role !== "main";
       host.toggle.disabled = false;
-      host.toggle.setAttribute("aria-expanded", String(Boolean(shown)));
-      const label = !last || isKorean(last.question) ? "인터뷰" : "Interview";
+      const none = !entries.length || finished;
+      if (!none) emptyOpen = false;
+      host.toggle.setAttribute("aria-expanded", String(Boolean(shown) || (none && emptyOpen)));
+      const label = host.t?.("interview.toggle") || "인터뷰 창";
       host.toggle.setAttribute("aria-label", label);
       host.toggle.title = label;
     }
-    if (dock.dataset.renderKey === key) return;
-    dock.dataset.renderKey = key;
+    const emptyKey = !shown && emptyOpen ? "empty" : key;
+    if (dock.dataset.renderKey === emptyKey) return;
+    dock.dataset.renderKey = emptyKey;
+    if (!shown && emptyOpen) {
+      const note = document.createElement("p"); note.className = "interview-dock-empty"; note.textContent = host.t?.("interview.none") || "진행 중인 인터뷰가 없습니다.";
+      dock.hidden = false; dock.classList.remove("is-folded"); dock.replaceChildren(note); return;
+    }
     dock.hidden = !shown;
     if (!shown) { dock.replaceChildren(); return; }
     const korean = isKorean(question);
@@ -331,10 +527,10 @@ globalThis.AgentFactoryChat.interview = function (host) {
     fold.type = "button";
     fold.setAttribute("aria-expanded", String(!folded));
     fold.setAttribute("aria-label", folded ? (korean ? "인터뷰 펼치기" : "Expand interview") : (korean ? "인터뷰 접기" : "Collapse interview"));
-    const title = element("span", "interview-dock-title", (korean ? "인터뷰 #" : "Interview #") + number);
+    const title = element("span", "interview-dock-title", question.decisionRequired ? question.text : (korean ? "인터뷰 #" : "Interview #") + number);
     if (owner) title.title = owner;
-    fold.append(title,
-      element("span", "interview-dock-progress", (korean ? "질문 " : "Question ") + question.current + "/" + question.total));
+    fold.append(title);
+    if (!question.decisionRequired) fold.append(element("span", "interview-dock-progress", (korean ? "질문 " : "Question ") + question.current + "/" + question.total));
     fold.addEventListener("click", () => { folded = !folded; renderInterviewDock(); });
     const navigation = element("div", "interview-dock-navigation");
     for (const [label, step, name] of [["<", -1, korean ? "이전 질문" : "Previous question"], [">", 1, korean ? "다음 질문" : "Next question"]]) {
@@ -357,7 +553,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
       fold.append(line);
     }
     const actions = element("div", "interview-dock-actions");
-    if (shown === last && decision === undefined) {
+    if (shown === last && decision === undefined && !question.decisionRequired) {
       for (const [name, value] of korean
         ? [["건너뛰기", "이 질문은 건너뛰겠습니다."], ["인터뷰 중단", STOP_ANSWERS[0]]]
         : [["Skip", "I will skip this question."], ["Stop interview", STOP_ANSWERS[1]]]) {
@@ -376,8 +572,15 @@ globalThis.AgentFactoryChat.interview = function (host) {
       renderInterviewDock();
     });
     header.append(fold, picker, ...(actions.children.length ? [actions] : []), navigation, close);
-    const questionText = element("p", "interview-dock-question", question.text);
-    if (folded) { dock.replaceChildren(header, questionText); return; }
+    const questionText = question.decisionRequired ? decisionText(question, korean) : element("p", "interview-dock-question", question.text);
+    const reply = shown === last && decision === undefined ? replyBox(event, korean, enabled) : undefined;
+    const focusedReply = reply && document.activeElement === answerInput;
+    const selection = focusedReply ? [answerInput.selectionStart, answerInput.selectionEnd] : undefined;
+    const place = (...children) => {
+      dock.replaceChildren(...children, ...(reply ? [reply] : []));
+      if (focusedReply) { answerInput.focus(); answerInput.setSelectionRange(...selection); }
+    };
+    if (folded || question.decisionRequired) { place(header, questionText); return; }
 
     const comparison = question.options.some(option => option.pros || option.cons);
     const table = element("table", "interview-dock-table");
@@ -397,7 +600,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
       button.dataset.answerValue = option.value;
       button.setAttribute("aria-label", `${optionIndex + 1}: ${option.label}`);
       button.disabled = !enabled;
-      button.addEventListener("click", () => answer(event, option.value));
+      button.addEventListener("click", () => answer(event, option.value, optionIndex));
       choiceCell.append(button);
       const labelCell = element("td", "interview-dock-label");
       const labelContent = element("span", "interview-dock-label-content");
@@ -409,8 +612,56 @@ globalThis.AgentFactoryChat.interview = function (host) {
       body.append(row);
     }
     table.append(head, body);
-    dock.replaceChildren(header, questionText, table);
+    place(header, questionText, table);
   }
+
+  // The asked decision stays in the answer; the box links there instead of repeating or summarizing it.
+  function decisionText(question, korean) {
+    const line = element("p", "interview-dock-question interview-dock-decision-required",
+      korean ? "이 답변에 사용자님의 답이 필요합니다. " : "This answer needs your reply. ");
+    const link = element("button", "interview-dock-answer-link", korean ? "답변으로 이동" : "Go to the answer");
+    link.type = "button";
+    link.addEventListener("click", () => host.revealAnswer?.(question.runIds));
+    line.append(link);
+    return line;
+  }
+
+  // The box's own reply input: two lines, Enter sends to the interviewing session as this question's answer,
+  // Shift+Enter adds a line and Ctrl+↓ returns to the main composer.
+  function replyBox(event, korean, enabled) {
+    if (!answerInput) {
+      answerInput = element("textarea", "interview-dock-input");
+      answerInput.rows = 2;
+      answerInput.addEventListener("keydown", keyEvent => {
+        if ((keyEvent.ctrlKey || keyEvent.metaKey) && keyEvent.key === "ArrowDown") {
+          keyEvent.preventDefault();
+          document.getElementById("prompt")?.focus();
+          return;
+        }
+        if (keyEvent.key !== "Enter" || keyEvent.shiftKey || keyEvent.isComposing || keyEvent.keyCode === 229) return;
+        keyEvent.preventDefault();
+        const text = answerInput.value.trim();
+        const current = interviewQuestions().at(-1)?.event;
+        if (!text || !current || !canAnswerInterview(current)) return;
+        answerInput.value = "";
+        answer(current, text);
+      });
+    }
+    if (answerInputQuestionId !== event.id) { answerInputQuestionId = event.id; answerInput.value = ""; }
+    answerInput.disabled = !enabled;
+    answerInput.placeholder = korean ? "인터뷰 답변 · Enter 보내기 · Ctrl+↓ 입력창" : "Interview reply · Enter send · Ctrl+↓ composer";
+    answerInput.setAttribute("aria-label", korean ? "인터뷰 답변" : "Interview reply");
+    return answerInput;
+  }
+
+  // Ctrl+↑ in the main composer moves to the open interview's reply box.
+  globalThis.document?.getElementById("prompt")?.addEventListener("keydown", keyEvent => {
+    if (!(keyEvent.ctrlKey || keyEvent.metaKey) || keyEvent.key !== "ArrowUp" || keyEvent.altKey || keyEvent.shiftKey) return;
+    if (!answerInput || dock.hidden || !dock.contains(answerInput) || answerInput.disabled) return;
+    keyEvent.preventDefault();
+    keyEvent.stopImmediatePropagation();
+    answerInput.focus();
+  }, true);
 
   function renderInterviewChoices(content, event) {
     if (event.phase === "commentary") return;
@@ -441,7 +692,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
           button.type = "button";
           button.dataset.answerValue = value;
           button.disabled = !canAnswerInterview(event);
-          button.addEventListener("click", () => answer(event, value));
+          button.addEventListener("click", () => answer(event, value, index));
           row.cells[0].replaceChildren(button);
         }
       }

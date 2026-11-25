@@ -8,6 +8,12 @@
   outline: var(--af-focus-ring) !important;
   outline-offset: var(--af-focus-offset, 2px) !important;
 }
+/* A click or tap draws no focus ring; Tab still does (Human 2026-11-14, message e8495cfb). VS Code injects
+   `input:focus, select:focus, textarea:focus, a:focus { outline: 1px solid -webkit-focus-ring-color }` into every Webview,
+   which shows on pointer focus where :focus-visible does not match. Text fields match :focus-visible even when clicked,
+   so focus-modality.js records how focus arrived and the root rule hides the ring for a pointer focus. */
+:is(a, input, select, textarea):focus:not(:focus-visible) { outline: none; }
+:root[data-af-focus="pointer"] :focus { outline: none !important; }
 :where(button, input, select, textarea):disabled,
 :where(button, [role="button"])[aria-disabled="true"] { opacity: var(--af-disabled-opacity); cursor: default; }
 

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; img-src {{cspSource}} data: blob:; font-src {{cspSource}}; style-src {{cspSource}}; script-src 'nonce-{{nonce}}' 'wasm-unsafe-eval'; connect-src ws://127.0.0.1:47631;"
+      content="default-src 'none'; img-src {{cspSource}} data: blob:; font-src {{cspSource}}; style-src {{cspSource}} 'nonce-{{nonce}}'; script-src 'nonce-{{nonce}}' 'wasm-unsafe-eval'; connect-src ws://127.0.0.1:47631;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat-boot-gate.js"></script>
@@ -23,22 +23,28 @@
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/bot.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/conductor-queue.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/conductor-ui.css" />
-    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/topic-references.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/loading.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-home.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/control-tools.css" />
-    <link rel="stylesheet" href="{{chatStyleBaseUri}}/image-tool.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/settings-home.css" />
     <title>Conductor</title>
   </head>
   <body data-settings-home="{{settingsHome}}">
     {{homeContent}}
-    <svg id="boot-loader" class="boot-loader" width="100%" height="2" visibility="visible" role="progressbar" aria-label="Loading" focusable="false"><rect width="30%" height="2" fill="currentColor" opacity="0.7"><animate attributeName="x" values="-30%;100%" dur="1.2s" repeatCount="indefinite"></animate></rect></svg>
     <main class="chat-shell" aria-label="Conductor chat" data-i18n-aria-label="ui.main.agent.chat">
       <div class="timeline-region">
         <nav id="conductor-filters" class="conductor-filters" aria-label="Task filters" hidden></nav>
-        <nav id="session-tabs" class="session-tabs" role="tablist" aria-label="Sessions" hidden></nav>
-        <section id="owner-room" class="owner-room" aria-live="polite" aria-label="Owners' room" data-i18n-aria-label="sessionTabs.roomTitle" hidden></section>
+        <!-- The owners' room replaces the conversation while open, under a "← 대화로" bar (Human 2026-11-16, message
+             97be03b0: "담당자 대화방은 돌리셈", back from the modal of message 4c0d54c8). -->
+        <div id="owner-room-modal" class="owner-room-modal" hidden>
+          <div id="owner-room-dialog" class="owner-room-dialog" role="region" aria-labelledby="owner-room-title" tabindex="-1">
+            <header class="owner-room-header">
+              <button id="owner-room-close" class="owner-room-close" type="button" data-i18n="ownerRoom.back">← Back to conversation</button>
+              <h2 id="owner-room-title" class="owner-room-title" data-i18n="ownerRoom.title">Owners' room</h2>
+            </header>
+            <section id="owner-room" class="owner-room" aria-live="polite" aria-label="Owners' room" data-i18n-aria-label="sessionTabs.roomTitle" hidden></section>
+          </div>
+        </div>
         <section id="timeline" class="timeline" aria-live="polite" aria-label="Conversation" data-i18n-aria-label="ui.conversation">
           <!-- The welcome stage shows connected circles for the Conductor, or one circle for a soloist.
                chat.js sets data-role; welcome.css draws the stage. -->
@@ -272,14 +278,14 @@
             </div>
             <div class="composer-actions-end setting-control">
               <button id="interview-button" class="icon-button circular-action" type="button" title="Interview" aria-label="Interview" aria-controls="interview-dock" aria-expanded="false" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 4h14v13H9l-4 4V4Z M9 8h6 M9 12h4"></path></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4.5H7.5A2.5 2.5 0 0 0 5 7v11.5A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V7a2.5 2.5 0 0 0-2.5-2.5H15"></path><rect x="9" y="3" width="6" height="3" rx="1"></rect><path d="M10 11a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5v.3"></path><path d="M12 17.5h.01"></path></svg>
               </button>
               <button id="conversation-clear-button" class="icon-button circular-action" type="button" title="Clear conversation" aria-label="Clear conversation" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12a8 8 0 1 1 8 8M4 6v6h6"></path></svg>
               </button>
               <div class="utility-picker question-picker">
                 <button id="question-button" class="utility-button question-button circular-action" type="button" title="User questions" aria-label="User questions" aria-haspopup="dialog" aria-expanded="false" aria-controls="question-menu" data-i18n-title="ui.user.questions" data-i18n-aria-label="ui.user.questions">
-                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H5a2 2 0 0 0-2 2v11l4-3h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Z"></path><path d="M8 16v1a2 2 0 0 0 2 2h7l4 3V11a2 2 0 0 0-2-2"></path></svg>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5.5 3.5h7A2.5 2.5 0 0 1 15 6v4.5a2.5 2.5 0 0 1-2.5 2.5H8l-3.5 3v-3.2A2.5 2.5 0 0 1 3 10.5V6a2.5 2.5 0 0 1 2.5-2.5Z"></path><path d="M17.5 8h1A2.5 2.5 0 0 1 21 10.5V15a2.5 2.5 0 0 1-1.5 2.3v3.2L16 17.5h-4A2.5 2.5 0 0 1 9 15"></path></svg>
                 </button>
                 <div id="question-menu" class="utility-list-menu question-menu" role="dialog" aria-label="User questions and conversation history" hidden data-i18n-aria-label="ui.user.questions.and.history">
                   <div class="question-tabs" role="tablist" aria-label="Conversation lists" data-i18n-aria-label="ui.conversation.lists">
@@ -294,12 +300,6 @@
                   </div>
                 </div>
               </div>
-              <button id="secure-key-button" class="icon-button circular-action" type="button" title="Attach secure key" aria-label="Attach secure key" aria-haspopup="listbox" aria-expanded="false" aria-controls="secure-key-menu" data-i18n-title="secureKeys.attach" data-i18n-aria-label="secureKeys.attach">
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4"></circle><path d="m10.8 12.2 8.7-8.7M16 7l2.5 2.5M13.5 9.5l2 2"></path></svg>
-              </button>
-              <button id="secure-input-toggle" class="icon-button circular-action" type="button" title="Secure keys" aria-label="Secure keys" data-i18n-title="secretManager.title" data-i18n-aria-label="secretManager.title">
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"></rect><path d="M8 10V6a4 4 0 0 1 8 0"></path><path d="M12 14v3"></path></svg>
-              </button>
               <button id="send-button" class="send-button circular-action" type="button" title="Send (Enter)" aria-label="Send message" data-i18n-title="ui.send.enter" data-i18n-aria-label="ui.send.message">
                 <svg id="send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"></path></svg>
                 <svg id="goal-send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" hidden><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><circle cx="12" cy="12" r="1"></circle></svg>
@@ -354,6 +354,7 @@
           <button id="settings-tab-testing" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-testing" data-settings-tab="testing" data-i18n="ui.testing.tab">Testing</button>
           <button id="settings-tab-status" type="button" role="tab" aria-selected="false" tabindex="-1" aria-controls="settings-panel-status" data-settings-tab="status" data-i18n="ui.status.bar">Status bar</button>
           <button id="settings-tab-bot" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-bot" data-settings-tab="bot" tabindex="-1" data-i18n="ui.bot">Bot</button>
+          <button id="settings-tab-developer" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-developer" data-settings-tab="developer" tabindex="-1" hidden data-i18n="developer.tab">Developer</button>
           <button id="settings-tab-keyboard" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-keyboard" data-settings-tab="keyboard" tabindex="-1" data-i18n="ui.keyboard.shortcuts">Keyboard shortcuts</button>
         </div>
         <div id="settings-panel-general" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-general">
@@ -381,7 +382,6 @@
           <div id="provider-settings"></div>
         </div>
         <div id="settings-panel-tools" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-tools" hidden>
-          <section id="image-tool" class="image-tool" aria-labelledby="image-tool-title"></section>
           <h2 class="settings-tools-heading" data-i18n="tools.agentCatalog">Agent tools</h2>
           <section id="tool-catalog-settings" class="control-tools" aria-label="Agent tools" data-i18n-aria-label="tools.agentCatalog"></section>
         </div>
@@ -411,6 +411,9 @@
             <button id="bot-prompt-reset" type="button" data-i18n="bot.prompt.reset">Use default</button>
           </div>
           <p id="bot-prompt-status" role="status" class="status-settings-hint"></p>
+        </div>
+        <div id="settings-panel-developer" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-developer" hidden>
+          <section id="developer-tools" class="developer-tools" aria-labelledby="settings-tab-developer"></section>
         </div>
         <div id="settings-panel-keyboard" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-keyboard" tabindex="0" hidden>
           <p class="status-settings-hint" data-i18n="ui.keyboard.controls.in.this.chat">Keyboard controls in this chat</p>
@@ -546,10 +549,12 @@
     <script nonce="{{nonce}}" src="{{executionReferencesScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{localizationScriptUri}}"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/icon-set.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/focus-modality.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/loading-state.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-documents.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activities.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activity-rows.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/model-order.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/agent-settings.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/general-settings.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/agents.js"></script>
@@ -585,7 +590,7 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/syntax.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/task-flow.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/terminal.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/topic-references.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/user-shell.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/session-tabs.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/session-mentions.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/owner-room.js"></script>
@@ -595,7 +600,7 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/perf-monitor.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-home.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control-tools.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/image-tool.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/developer-tools.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/settings-home.js"></script>
     <script nonce="{{nonce}}" src="{{scriptUri}}"></script>
   </body>

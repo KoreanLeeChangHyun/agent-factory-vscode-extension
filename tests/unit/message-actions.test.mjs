@@ -18,7 +18,7 @@ for (const action of actions) for (const goalEnabled of [false, true]) {
       taskModeNames: Object.fromEntries(['direct', ...actions].map(value => [value, value])),
       inputFeedback: {}, prompt: { value: 'Current draft', focus() {} }, timeline: {}, followLatest: false,
       conversationClearing: false, conversationWorktree: undefined,
-      chatEvidence: { context: () => undefined, clear() {} },
+      chatEvidence: { context: () => undefined, clear() {} }, chatUserShell: { takeShellResults: () => [] },
       currentCapabilities: () => ({ goal: true }), createId: () => String(sent.length), pendingIntentAnswer: () => undefined,
       appendNotice() { throw Error('Unexpected notice'); }, saveComposerSettings() {}, renderAll() {}, resizePrompt() {}, persist() {},
       vscode: { postMessage(message) { sent.push(message); } }
@@ -57,7 +57,7 @@ for (const action of ['direct', ...actions]) {
       taskModeNames: Object.fromEntries(['direct', ...actions].map(value => [value, value])),
       inputFeedback: {}, prompt: { value: '   ', focus() {} }, timeline: {}, followLatest: false,
       conversationClearing: false, conversationWorktree: undefined,
-      chatEvidence: { context: () => undefined, clear() {} },
+      chatEvidence: { context: () => undefined, clear() {} }, chatUserShell: { takeShellResults: () => [] },
       currentCapabilities: () => ({ goal: true }), createId: () => 'attachment-only', pendingIntentAnswer: () => undefined,
       appendNotice() { throw Error('Unexpected notice'); }, saveComposerSettings() {}, renderAll() {}, resizePrompt() {}, persist() {},
       vscode: { postMessage(message) { sent.push(message); } }

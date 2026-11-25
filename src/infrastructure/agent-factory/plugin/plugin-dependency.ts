@@ -90,11 +90,45 @@ export async function ensureAgentFactoryPlugin(
  * A failed plugin list is thrown so it is not mistaken for an outdated install.
  */
 export async function readInstalledCodexPluginVersion(runner: ProcessRunner = runProcess, requiredVersion?: string): Promise<string | undefined> {
+  return (await readInstalledCodexPlugin(runner, requiredVersion))?.version;
+}
+
+export interface InstalledCodexPlugin {
+  readonly version: string;
+  readonly source: { readonly command: "codex plugin list"; readonly marketplace: string; readonly scoped: boolean };
+}
+
+/** Keep the CLI's installation/enabled evidence, including the marketplace that supplied the version. */
+export async function readInstalledCodexPlugin(runner: ProcessRunner = runProcess, requiredVersion?: string): Promise<InstalledCodexPlugin | undefined> {
+  if (requiredVersion) {
+    try {
+      // Codex 0.170 also fetches the remote catalog for an installed-only global list.
+      // Explicit marketplace queries avoid that network dependency without guessing from cache folders.
+      const marketplaces = await listMarketplaces(runner);
+      const records: PluginRecord[] = [];
+      for (const marketplace of marketplaces) {
+        const listed = await listPlugins(runner, "installed", marketplace.name);
+        records.push(...listed.filter(record => record.marketplaceName === marketplace.name));
+      }
+      const matching = records.find(record => record.name === "agent-factory" && record.installed && record.enabled
+        && semanticBase(record.version) === semanticBase(requiredVersion));
+      if (matching) return installedPlugin(matching, true);
+    } catch {
+      // Older CLIs and invalid snapshots still get the existing authoritative global query/error.
+    }
+  }
+  // Configured marketplaces are not the entire remote catalog. Only a successful global
+  // list may establish absence or select a nonmatching version; partial reads cannot do so.
   const records = await listPlugins(runner, "installed");
   const active = records.filter(record => record.name === "agent-factory" && record.installed && record.enabled);
   const matching = requiredVersion
     ? active.find(record => semanticBase(record.version) === semanticBase(requiredVersion)) : undefined;
-  return (matching ?? active[0])?.version;
+  const selected = matching ?? active[0];
+  return selected ? installedPlugin(selected, false) : undefined;
+}
+
+function installedPlugin(record: PluginRecord, scoped: boolean): InstalledCodexPlugin {
+  return { version: record.version, source: { command: "codex plugin list", marketplace: record.marketplaceName, scoped } };
 }
 
 async function ensurePlugin(requiredBase: string, runner: ProcessRunner): Promise<void> {
@@ -139,7 +173,7 @@ async function ensureOfficialMarketplace(runner: ProcessRunner): Promise<void> {
   }
 }
 
-async function hasOfficialMarketplace(runner: ProcessRunner): Promise<boolean> {
+async function listMarketplaces(runner: ProcessRunner): Promise<readonly (Record<string, unknown> & { name: string })[]> {
   const result = await invoke(runner, ["plugin", "marketplace", "list", "--json"],
     LIST_TIMEOUT_MS, localize("ui.list.codex.marketplaces"));
   const value = parseJsonObject(result.stdout, localize("ui.codex.marketplace.list"));
@@ -147,7 +181,11 @@ async function hasOfficialMarketplace(runner: ProcessRunner): Promise<boolean> {
     || value.marketplaces.some((entry) => !isObject(entry) || !isNonEmptyString(entry.name))) {
     throw new PluginDependencyError(localize("ui.the.codex.marketplace.list.has.an.invalid.format"));
   }
-  const matches = value.marketplaces.filter((entry) => entry.name === "agent-factory");
+  return value.marketplaces as (Record<string, unknown> & { name: string })[];
+}
+
+async function hasOfficialMarketplace(runner: ProcessRunner): Promise<boolean> {
+  const matches = (await listMarketplaces(runner)).filter((entry) => entry.name === "agent-factory");
   if (!matches.length) return false;
   // CLI list exposes repository identity but may omit the configured ref. Never rewrite it.
   const sources = new Set([
@@ -157,10 +195,11 @@ async function hasOfficialMarketplace(runner: ProcessRunner): Promise<boolean> {
     `git@github.com:${OFFICIAL_SOURCE}.git`,
     `ssh://git@github.com/${OFFICIAL_SOURCE}.git`
   ]);
-  if (matches.length !== 1 || !isObject(matches[0].marketplaceSource)
-    || matches[0].marketplaceSource.sourceType !== "git"
-    || typeof matches[0].marketplaceSource.source !== "string"
-    || !sources.has(matches[0].marketplaceSource.source)) {
+  const source = matches[0]?.marketplaceSource;
+  if (matches.length !== 1 || !isObject(source)
+    || source.sourceType !== "git"
+    || typeof source.source !== "string"
+    || !sources.has(source.source)) {
     throw new PluginDependencyError(localize("ui.marketplace.name.conflict.agent.factory.is.configured.with.a.different.or.unconfirmed.source.resolve.it.in.codex.marketplace.settings.then.retry.no.source.was.overwritten"));
   }
   return true;
@@ -174,12 +213,15 @@ export function semanticBase(version: string): string {
 
 async function listPlugins(
   runner: ProcessRunner,
-  list: "installed" | "available"
+  list: "installed" | "available",
+  marketplace?: string
 ): Promise<readonly PluginRecord[]> {
   const includeAvailable = list === "available";
+  const arguments_ = [...(includeAvailable ? LIST_AVAILABLE_ARGUMENTS : LIST_INSTALLED_ARGUMENTS),
+    ...(marketplace ? ["--marketplace", marketplace] : [])];
   const result = await invoke(
     runner,
-    includeAvailable ? LIST_AVAILABLE_ARGUMENTS : LIST_INSTALLED_ARGUMENTS,
+    arguments_,
     LIST_TIMEOUT_MS,
     includeAvailable ? localize("ui.list.available.codex.plugins") : localize("ui.list.installed.codex.plugins"),
     includeAvailable ? MAX_AVAILABLE_OUTPUT_BYTES : MAX_OUTPUT_BYTES
@@ -192,7 +234,7 @@ async function listPlugins(
     await new Promise((resolve) => setTimeout(resolve, LIST_RETRY_DELAY_MS));
     const retry = await invoke(
       runner,
-      includeAvailable ? LIST_AVAILABLE_ARGUMENTS : LIST_INSTALLED_ARGUMENTS,
+      arguments_,
       LIST_TIMEOUT_MS,
       includeAvailable ? localize("ui.list.available.codex.plugins") : localize("ui.list.installed.codex.plugins"),
       includeAvailable ? MAX_AVAILABLE_OUTPUT_BYTES : MAX_OUTPUT_BYTES

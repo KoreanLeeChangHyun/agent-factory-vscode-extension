@@ -2,8 +2,10 @@ import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { localize } from "../../../common/localization";
 import { parseClientMessage } from "../../../protocol/validator";
-import type { HostMessage } from "../../../protocol/messages";
+import type { HostMessage, VariablesSection } from "../../../protocol/messages";
 import type { SecretBroker } from "../chat/secret-broker";
+import { PromptShortcutError, type PromptShortcutStore } from "../settings/prompt-shortcut-store";
+import { createLoadingWebviewPanel, withPageLoader } from "../webview-loading";
 
 /** Opens the page from the command palette, the agents view and the control center home. */
 export const SECRET_MANAGER_COMMAND = "agentFactory.secureValues.manage";
@@ -11,19 +13,28 @@ export const SECRET_MANAGER_COMMAND = "agentFactory.secureValues.manage";
 const OWNER = "secret-manager";
 
 /**
- * The secure key management page: one editor tab listing the workspace's registered keys
- * (names and times only) where the Human adds, replaces or deletes them. Values only travel
- * sealed from the page to the extension host, exactly like the chat's secure input.
+ * The Variables page (formerly the secure key page; Human 2026-11-15, message c06d8830): one editor tab with two tabs,
+ * the Human's prompt shortcuts ("/", user-wide) and this workspace's secure keys ("$", names and times only). Key values
+ * only travel sealed from the page to the extension host, exactly like the chat's secure input. Shortcuts use the same
+ * store as every chat, so a change on either side reaches the other at once.
  */
 export class SecretManagerWindow {
   private static panel: vscode.WebviewPanel | undefined;
+  /** A tab asked for while the page was not loaded; it is shown once the page asks for its first data. */
+  private static pendingSection: VariablesSection | undefined;
 
-  public static async open(extensionUri: vscode.Uri, broker: SecretBroker): Promise<void> {
+  /** Without a section the page opens the tab last viewed. */
+  public static async open(extensionUri: vscode.Uri, broker: SecretBroker, shortcuts: PromptShortcutStore, section?: VariablesSection): Promise<void> {
     if (this.panel) {
-      this.panel.reveal(vscode.ViewColumn.Active);
+      const panel = this.panel;
+      // A hidden tab reloads its page when revealed (retainContextWhenHidden is off), so the tab waits for that load.
+      if (section && panel.visible) void panel.webview.postMessage({ type: "variables.section", section } satisfies HostMessage).then(undefined, () => undefined);
+      else this.pendingSection = section;
+      panel.reveal(vscode.ViewColumn.Active);
       return;
     }
-    const panel = vscode.window.createWebviewPanel("agentFactory.secureValues", localize("secretManager.title"), vscode.ViewColumn.Active, {
+    this.pendingSection = section;
+    const panel = createLoadingWebviewPanel("agentFactory.secureValues", localize("secretManager.title"), vscode.ViewColumn.Active, {
       enableScripts: true,
       retainContextWhenHidden: false,
       localResourceRoots: [vscode.Uri.joinPath(extensionUri, "static")]
@@ -34,14 +45,40 @@ export class SecretManagerWindow {
     this.panel = panel;
     const post = (message: HostMessage) => { void panel.webview.postMessage(message).then(undefined, () => undefined); };
     const list = () => post({ type: "secret.entries", entries: broker.entries() });
+    const deliverSection = () => {
+      const pending = this.pendingSection;
+      this.pendingSection = undefined;
+      if (pending) post({ type: "variables.section", section: pending });
+    };
     const subscriptions = [
       broker.onDidChange(list),
+      shortcuts.onDidChange(items => post({ type: "promptShortcuts.result", shortcuts: items })),
       panel.webview.onDidReceiveMessage(async raw => {
         const message = parseClientMessage(raw);
         switch (message?.type) {
           case "secret.list":
+            deliverSection();
             list();
             break;
+          case "promptShortcuts.list":
+            deliverSection();
+            post({ type: "promptShortcuts.result", shortcuts: await shortcuts.list() });
+            break;
+          case "promptShortcuts.save":
+          case "promptShortcuts.delete": {
+            // The same store, rules and messages as the chat's "/" editor; the change event updates every chat.
+            const action = message.type === "promptShortcuts.save" ? "save" as const : "delete" as const;
+            const id = message.type === "promptShortcuts.save" ? message.shortcut.id : message.id;
+            try {
+              if (message.type === "promptShortcuts.save") await shortcuts.save(message.shortcut);
+              else await shortcuts.delete(message.id, message.revision);
+              post({ type: "promptShortcuts.result", shortcuts: await shortcuts.list(), action, id });
+            } catch (error) {
+              post({ type: "promptShortcuts.result", shortcuts: await shortcuts.list(), action, id,
+                error: error instanceof Error ? error.message : String(error), ...(error instanceof PromptShortcutError ? { code: error.code } : {}) });
+            }
+            break;
+          }
           case "secret.prepare":
             post({ type: "secret.challenge", id: message.id, publicKey: broker.challenge(OWNER, message.id) });
             break;
@@ -64,7 +101,7 @@ export class SecretManagerWindow {
     ];
     panel.onDidDispose(() => {
       for (const subscription of subscriptions) subscription.dispose();
-      if (this.panel === panel) this.panel = undefined;
+      if (this.panel === panel) { this.panel = undefined; this.pendingSection = undefined; }
     });
     panel.webview.html = await render(panel.webview, extensionUri);
   }
@@ -73,16 +110,18 @@ export class SecretManagerWindow {
 async function render(webview: vscode.Webview, extensionUri: vscode.Uri): Promise<string> {
   const template = Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(extensionUri, "templates", "secret-manager.html"))).toString("utf8");
   const uri = (...path: string[]) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "static", ...path)).toString();
+  const nonce = randomBytes(24).toString("base64url");
   const replacements: Readonly<Record<string, string>> = {
     "{{hostLanguage}}": vscode.env.language,
     "{{cspSource}}": webview.cspSource,
-    "{{nonce}}": randomBytes(24).toString("base64url"),
+    "{{nonce}}": nonce,
     "{{styleUri}}": uri("css", "secret-manager.css"),
+    "{{focusScriptUri}}": uri("js", "focus-modality.js"),
     "{{localizationScriptUri}}": uri("js", "localization.js"),
     "{{sealScriptUri}}": uri("js", "seal-for-host.js"),
     "{{scriptUri}}": uri("js", "secret-manager.js")
   };
-  return Object.entries(replacements).reduce((html, [placeholder, value]) => html.replaceAll(placeholder, escapeAttribute(value)), template);
+  return withPageLoader(Object.entries(replacements).reduce((html, [placeholder, value]) => html.replaceAll(placeholder, escapeAttribute(value)), template), nonce, webview);
 }
 
 function escapeAttribute(value: string): string {

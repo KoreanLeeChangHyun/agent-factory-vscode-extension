@@ -19,6 +19,7 @@ export interface MessageRoute {
   readonly reason?: string;
   readonly explanation?: string;
   readonly request?: string;
+  readonly interviewAnswer?: ExecutionOptions["interviewAnswer"];
   readonly sessionStatus?: "unknown";
   readonly sessionError?: string;
   /**
@@ -34,6 +35,22 @@ export interface MessageRoute {
 }
 
 /** A presentation projection, never an execution/approval or completion authority. */
+/** The latest activity, with what the chat's activity rows need to name it ("검색함 …"): kind, target and scope. */
+export interface PresentedActivity {
+  readonly id: string;
+  readonly phase: string;
+  readonly text: string;
+  readonly category?: string;
+  /** The raw command or tool text when `text` holds a title instead. */
+  readonly title?: string;
+  readonly raw?: string;
+  readonly kind?: string;
+  readonly target?: string;
+  readonly scope?: string;
+  readonly lineStart?: number;
+  readonly lineEnd?: number;
+}
+
 export interface PresentedRun {
   readonly agentId: string;
   readonly runId: string;
@@ -46,13 +63,15 @@ export interface PresentedRun {
   readonly text: string;
   readonly commentary?: string;
   /** Latest observed tool/file/command activity, independent of assistant prose. */
-  readonly activity?: { readonly id: string; readonly phase: string; readonly text: string };
+  readonly activity?: PresentedActivity;
   readonly localization?: LocalizedMessage;
   readonly final: boolean;
   readonly images?: readonly (GeneratedImage & { readonly delivery?: ImageDelivery })[];
   /** Completion of delivery, separate from the provider's execution status. */
   readonly imageDelivery?: ImageDelivery;
   readonly conflicts: readonly string[];
+  /** What the run reported it did (changed paths, own checks); absent for runs recorded before the report existed. */
+  readonly outcome?: { readonly changedPaths: readonly string[]; readonly checks: "passed" | "failed" | "not-run" };
 }
 
 export interface ChatOutput {
@@ -135,6 +154,12 @@ export class ChatOutputPresenter {
   public activity(runId: string, activity: NonNullable<PresentedRun["activity"]>): void {
     const run = this.get(runId);
     if (run && !run.final) this.update(runId, { ...run, activity });
+  }
+
+  /** Records the run's reported outcome; the answer and status stay as they are. */
+  public outcome(runId: string, outcome: NonNullable<PresentedRun["outcome"]>): void {
+    const run = this.get(runId);
+    if (run && JSON.stringify(run.outcome) !== JSON.stringify(outcome)) this.update(runId, { ...run, outcome });
   }
 
   public finish(runId: string, status: string, text: string, localization?: LocalizedMessage): void {

@@ -20,6 +20,11 @@
   const dates = new Intl.DateTimeFormat(language, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const datesWithYear = new Intl.DateTimeFormat(language, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const waiting = new Map();
+  /** The tab's loading screen stays until both lists, and so both tab counts, are drawn. */
+  const loaded = { secrets: false, shortcuts: false };
+  function readyWhenLoaded() {
+    if (loaded.secrets && loaded.shortcuts) globalThis.AgentFactoryPageLoader?.ready();
+  }
   let entries = [];
   /** The one row being edited: { name, mode: "replace" | "delete" }. */
   let editing = null;
@@ -31,6 +36,18 @@
       entries = Array.isArray(message.entries) ? message.entries : [];
       if (editing && !entries.some(entry => entry.name === editing.name)) editing = null;
       render();
+      loaded.secrets = true;
+      readyWhenLoaded();
+      return;
+    }
+    if (message.type === "promptShortcuts.result") {
+      shortcutTab.receive(message);
+      loaded.shortcuts = true;
+      readyWhenLoaded();
+      return;
+    }
+    if (message.type === "variables.section") {
+      select(message.section, false);
       return;
     }
     if (message.type === "secret.deleted" && message.failed) {
@@ -82,6 +99,7 @@
     return element;
   }
   const ICONS = {
+    edit: "M11.2 2.3a1.5 1.5 0 0 1 2.1 2.1L5.5 12.2l-2.8.7.7-2.8 7.8-7.8zM10 3.5l2.5 2.5",
     replace: "M8.5 2.5a3 3 0 1 1 2.1 5.1L9 9.2H7.5v1.5H6v1.5H3.5V9.7l3.9-3.9a3 3 0 0 1 1.1-3.3zM10.75 4.5h.01",
     delete: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.75 7v4M9.25 7v4"
   };
@@ -234,6 +252,186 @@
     }
   });
 
+  // Tabs: prompt shortcuts ("/") and secure keys ("$"). The tab last viewed is kept in the webview state, so the
+  // settings tile and the command palette reopen it; a chat's "/" or "$" menu asks for its own tab (variables.section).
+  const tabs = [...document.querySelectorAll("#variables-tabs [role=\"tab\"]")];
+  function select(section, focus) {
+    const tab = tabs.find(item => item.dataset.section === section);
+    if (!tab) return;
+    for (const item of tabs) {
+      const selected = item === tab;
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      document.getElementById(item.getAttribute("aria-controls")).hidden = !selected;
+    }
+    vscode.setState({ ...(vscode.getState() || {}), section });
+    if (focus) tab.focus();
+  }
+  for (const tab of tabs) {
+    tab.addEventListener("click", function () { select(tab.dataset.section, false); });
+    tab.addEventListener("keydown", function (event) {
+      const index = tabs.indexOf(tab);
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      select(tabs[(next + tabs.length) % tabs.length].dataset.section, true);
+    });
+  }
+  select(vscode.getState()?.section === "secrets" ? "secrets" : "shortcuts", false);
+
+  const shortcutTab = shortcutsTab({ vscode, t, time, button, iconButton });
   render();
+  vscode.postMessage({ type: "promptShortcuts.list" });
   vscode.postMessage({ type: "secret.list" });
+
+  /**
+   * The prompt shortcut tab: the same user-wide store, rules and error texts as the chat's "/" editor. Adding and editing
+   * happen in one editor above the table; deleting asks once more, as for keys.
+   */
+  function shortcutsTab(ui) {
+    const rowsBody = document.getElementById("shortcut-rows");
+    const emptyText = document.getElementById("shortcut-empty");
+    const countBadge = document.getElementById("shortcut-count");
+    const descriptionHead = document.querySelector(".shortcut-description-head");
+    const listFeedback = document.getElementById("shortcut-feedback");
+    const editor = document.getElementById("shortcut-editor");
+    const editorTitle = document.getElementById("shortcut-editor-title");
+    const nameInput = document.getElementById("shortcut-name");
+    const bodyInput = document.getElementById("shortcut-body");
+    const editorError = document.getElementById("shortcut-error");
+    const saveButton = document.getElementById("shortcut-save");
+    const cancelButton = document.getElementById("shortcut-cancel");
+    const addButton = document.getElementById("shortcut-add");
+    let shortcuts = [];
+    /** The shortcut in the editor: { id, revision, description? }; revision 0 adds a new one. */
+    let draft = null;
+    /** The row asking to confirm its deletion. */
+    let deleting = null;
+    /** The one request waiting for its result: { action, id }. */
+    let pending = null;
+
+    function feedback(element, text) {
+      element.textContent = text || "";
+      element.hidden = !text;
+    }
+    function busy() {
+      const waiting = Boolean(pending);
+      for (const control of [nameInput, bodyInput, saveButton, cancelButton]) control.disabled = waiting;
+    }
+    function openEditor(item) {
+      draft = item ? { id: item.id, revision: item.revision, ...(item.description !== undefined ? { description: item.description } : {}) }
+        : { id: crypto.randomUUID().replace(/-/g, ""), revision: 0 };
+      deleting = null;
+      editorTitle.textContent = ui.t(item ? "shortcuts.prompt.editTitle" : "shortcuts.prompt.addTitle");
+      editor.setAttribute("aria-label", editorTitle.textContent);
+      nameInput.value = item ? item.name : "";
+      bodyInput.value = item ? item.body : "";
+      feedback(editorError, "");
+      feedback(listFeedback, "");
+      editor.hidden = false;
+      busy();
+      render();
+      nameInput.focus();
+    }
+    function closeEditor() {
+      draft = null;
+      editor.hidden = true;
+      feedback(editorError, "");
+      render();
+    }
+    function preview(body) {
+      return body.split("\n").find(line => line.trim()) || "";
+    }
+    function render() {
+      countBadge.textContent = shortcuts.length ? String(shortcuts.length) : "";
+      emptyText.hidden = shortcuts.length > 0;
+      // The description column shows only when a shortcut has one.
+      const described = shortcuts.some(item => item.description && item.description.trim());
+      descriptionHead.hidden = !described;
+      rowsBody.replaceChildren(...shortcuts.flatMap(item => row(item, described)));
+    }
+    function row(item, described) {
+      const tr = document.createElement("tr");
+      tr.dataset.id = item.id;
+      const cell = (text, className) => { const td = document.createElement("td"); td.className = className; td.textContent = text; return td; };
+      const name = cell("/" + item.name, "secret-name shortcut-name");
+      const body = cell(preview(item.body), "shortcut-preview");
+      body.title = item.body.length > 400 ? item.body.slice(0, 400) + "…" : item.body;
+      const updated = cell(ui.time(Date.parse(item.updatedAt)), "secret-time");
+      const actions = document.createElement("td");
+      actions.className = "secret-actions";
+      actions.append(
+        ui.iconButton("edit", ui.t("shortcuts.prompt.editNamed", item.name), function () { openEditor(item); }),
+        ui.iconButton("delete", ui.t("shortcuts.prompt.delete"), function () {
+          deleting = deleting === item.id ? null : item.id;
+          feedback(listFeedback, "");
+          render();
+          rowsBody.querySelector(`tr[data-detail-for="${CSS.escape(item.id)}"] button`)?.focus();
+        }));
+      tr.append(name, ...(described ? [cell(item.description || "", "shortcut-description")] : []), body, updated, actions);
+      if (draft?.id === item.id) tr.classList.add("secret-editing-source");
+      if (deleting !== item.id) return [tr];
+      tr.classList.add("secret-editing", "secret-deleting");
+      const detail = document.createElement("tr");
+      detail.className = "secret-detail";
+      detail.dataset.detailFor = item.id;
+      const td = document.createElement("td");
+      td.colSpan = described ? 5 : 4;
+      const controls = document.createElement("div");
+      controls.className = "secret-replace";
+      const confirm = ui.button(ui.t("shortcuts.prompt.deleteConfirm"), "secret-danger", function () {
+        if (pending) return;
+        pending = { action: "delete", id: item.id };
+        confirm.disabled = true;
+        ui.vscode.postMessage({ type: "promptShortcuts.delete", id: item.id, revision: item.revision });
+      });
+      controls.append(confirm, ui.button(ui.t("shortcuts.prompt.cancel"), "secret-secondary", function () { deleting = null; render(); }));
+      td.append(controls);
+      detail.append(td);
+      return [tr, detail];
+    }
+    function receive(message) {
+      shortcuts = Array.isArray(message.shortcuts) ? message.shortcuts : shortcuts;
+      if (deleting && !shortcuts.some(item => item.id === deleting)) deleting = null;
+      const mine = pending && message.action === pending.action && message.id === pending.id;
+      if (mine) {
+        const done = pending;
+        pending = null;
+        busy();
+        if (message.error) {
+          // The host's text, exactly as the chat's "/" editor shows it.
+          if (done.action === "save" && draft?.id === done.id) { feedback(editorError, message.error); render(); nameInput.focus(); return; }
+          deleting = null;
+          feedback(listFeedback, message.error);
+        } else if (done.action === "save" && draft?.id === done.id) {
+          closeEditor();
+          addButton.focus();
+          return;
+        }
+      }
+      render();
+    }
+
+    addButton.addEventListener("click", function () { openEditor(null); });
+    // An explained error goes away once the Human edits the text it was about.
+    for (const input of [nameInput, bodyInput]) input.addEventListener("input", function () { if (!pending) feedback(editorError, ""); });
+    cancelButton.addEventListener("click", function () { closeEditor(); addButton.focus(); });
+    editor.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !event.isComposing && !pending) { event.preventDefault(); closeEditor(); addButton.focus(); }
+    });
+    editor.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (pending || !draft) return;
+      // Empty values are explained; nothing else about the text is checked or changed (same as the chat editor).
+      if (!nameInput.value.trim()) { feedback(editorError, ui.t("shortcuts.prompt.nameRequired")); nameInput.focus(); return; }
+      if (!bodyInput.value.trim()) { feedback(editorError, ui.t("shortcuts.prompt.bodyRequired")); bodyInput.focus(); return; }
+      feedback(editorError, "");
+      pending = { action: "save", id: draft.id };
+      busy();
+      ui.vscode.postMessage({ type: "promptShortcuts.save", shortcut: { id: draft.id, name: nameInput.value, ...(draft.description !== undefined ? { description: draft.description } : {}),
+        body: bodyInput.value, revision: draft.revision } });
+    });
+    render();
+    return { receive };
+  }
 })();

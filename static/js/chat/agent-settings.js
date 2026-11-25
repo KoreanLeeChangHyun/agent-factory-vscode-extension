@@ -396,7 +396,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
         tab.tabIndex = selected ? 0 : -1;
       }
       list.replaceChildren();
-      for (const model of models.filter(item => modelVendor(item) === active)) {
+      for (const model of models.filter(item => modelVendor(item) === active).sort(globalThis.AgentFactoryModelOrder)) {
         const option = document.createElement("button");
         option.type = "button";
         option.className = "model-picker-option";

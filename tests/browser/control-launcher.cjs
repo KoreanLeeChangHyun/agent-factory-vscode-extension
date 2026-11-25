@@ -9,8 +9,9 @@ async function checkControlLauncher(page) {
   fs.mkdirSync(artifact, { recursive: true });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const views = ['flow', 'dashboard', 'logs', 'docs', 'notes', 'connections', 'secrets'];
-  const feature = { flow: '#control-flow', dashboard: '#control-dashboard', logs: '#control-logs', docs: '#control-docs', notes: '#notes-panel', connections: '#control-connections-panel' };
+  // The logs are a tab of the dashboard, so the home has no separate logs launcher.
+  const views = ['flow', 'dashboard', 'docs', 'notes', 'connections', 'secrets'];
+  const feature = { flow: '#control-flow', dashboard: '#control-dashboard', docs: '#control-docs', notes: '#notes-panel', connections: '#control-connections-panel' };
   for (const [width, height] of [[879, 1049], [841, 700], [840, 700], [1280, 860], [721, 402], [465, 556], [320, 402]]) {
     await page.setViewportSize({ width, height });
     await page.goto(new URL('/center?lang=ko&view=home', page.url()).href);
@@ -30,8 +31,8 @@ async function checkControlLauncher(page) {
     assert.deepEqual(await page.locator('.control-home-group h2').allTextContents(), ['도구 및 자료']);
     assert.deepEqual(await page.locator('.control-home-session h2 span').allTextContents(), ['담당자']);
     // The 채팅 item is gone from the home (Human 2026-11-10, message 14644f45: "채팅 항목은 필요 없으니 제거").
-    assert.deepEqual(await page.locator('.control-home-secondary-link span').allTextContents(), ['대시보드', '로그', '문서', '노트', '연결', '보안 키 관리']);
-    assert.equal(await page.locator('.control-home-secondary-link .control-home-icon[aria-hidden="true"]').count(), 6);
+    assert.deepEqual(await page.locator('.control-home-secondary-link span').allTextContents(), ['대시보드', '메모리', '노트', '연결', '변수 관리'], 'the secure key tile is now Variables (Human 2026-11-15, message c06d8830)');
+    assert.equal(await page.locator('.control-home-secondary-link .control-home-icon[aria-hidden="true"]').count(), 5);
     assert.equal(await page.locator('.control-home-icon').evaluateAll(icons => icons.every(icon => icon.getAttribute('aria-hidden') === 'true')), true);
     for (const id of ['control-home-summary', 'control-home-status', 'control-home-refresh']) assert.equal(await page.locator('#' + id).count(), 0, 'the home has no session summary line');
     assert.equal(await page.locator('[data-home-count], .control-home-role-values').count(), 0, 'the home has no session counts');
@@ -52,8 +53,8 @@ async function checkControlLauncher(page) {
       const r = (button.closest(".control-home-session") || button).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
     }));
     assert.ok(bounds.every(r => r.left >= 0 && r.right <= width), 'every launcher button fits the editor width');
-    const columns = width > 1040 ? 7 : width > 600 ? 4 : width > 440 ? 3 : 2;
-    assert.equal(bounds.length, 7, 'all seven menus share the responsive grid');
+    const columns = width > 1040 ? 6 : width > 440 ? 3 : 2;
+    assert.equal(bounds.length, 6, 'all six menus share the responsive grid');
     for (const [index, box] of bounds.entries()) {
       assert.ok(Math.abs((box.right - box.left) - (bounds[0].right - bounds[0].left)) <= 2, 'menu widths match at ' + width + ': ' + JSON.stringify(bounds));
       assert.ok(Math.abs(box.top - bounds[Math.floor(index / columns) * columns].top) <= 1, 'each row is aligned');
@@ -61,7 +62,7 @@ async function checkControlLauncher(page) {
     assert.equal(await page.locator('.control-home-secondary-link > span').evaluateAll(labels => labels.every(label => {
       const a = label.getBoundingClientRect(), b = label.parentElement.getBoundingClientRect();
       return a.width > 1 && a.left >= b.left && a.right <= b.right && a.bottom <= b.bottom;
-    })), true, 'labels remain visible inside their buttons, including Secure keys');
+    })), true, 'labels remain visible inside their buttons, including Variables');
     if (width >= 465) assert.ok(bounds.every(r => r.top >= 0 && r.bottom <= height), 'primary buttons fit the short editor');
     const beforeClick = await page.evaluate(() => window.sentMessages.length);
     await page.mouse.click(primary.x + primary.width / 2, primary.y + primary.height / 2);
@@ -153,8 +154,9 @@ async function checkControlLauncher(page) {
       await page.locator('#notes-body').fill('창을 다시 열어도 초안을 보존합니다.');
       await page.locator('#notes-body').blur();
       await postNote({ type: 'control.notes.select', scope: 'workspace', id: 'other-note' });
+      // Opening another note waits for this draft's write; while the write is unacknowledged the draft stays open.
       assert.equal(await page.locator('#notes-body').inputValue(), '창을 다시 열어도 초안을 보존합니다.');
-      assert.match(await page.locator('#notes-status').textContent(), /초안|작업|저장/);
+      assert.equal(await page.locator('#notes-title').inputValue(), '독립 노트');
       const saved = await page.evaluate(() => window.saved);
       assert.equal(saved.controlView, 'notes');
       assert.equal(saved.noteDraft.body, '창을 다시 열어도 초안을 보존합니다.');
@@ -195,38 +197,8 @@ async function checkControlLauncher(page) {
   assert.equal(await page.evaluate(() => window.sentMessages.some(message => message.type === 'tools.request')), false, 'the catalog loads only when its tab opens');
   await page.locator('#settings-tab-tools').click();
   assert.equal(await page.locator('#settings-panel-tools').isVisible(), true);
-  {
-    // The image tool resizes and re-encodes in the webview and asks the host to save a new file.
-    const tool = page.locator('#image-tool');
-    assert.equal(await tool.locator('.image-tool-save').isDisabled(), true, 'nothing to save before an image is chosen');
-    const png = await page.evaluate(async () => {
-      const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 200;
-      const context = canvas.getContext('2d'); context.fillStyle = '#3366cc'; context.fillRect(0, 0, 400, 200);
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-      return [...new Uint8Array(await blob.arrayBuffer())];
-    });
-    await tool.locator('input[type="file"]').setInputFiles({ name: '화면 캡처.png', mimeType: 'image/png', buffer: Buffer.from(png) });
-    await tool.locator('.image-tool-facts').filter({ hasText: '400 × 200 px · PNG' }).waitFor();
-    assert.equal(await tool.locator('.image-tool-save').isDisabled(), true, 'same size and format is not a change');
-    await tool.locator('.image-tool-number').first().fill('100');
-    assert.equal(await tool.locator('.image-tool-number').nth(1).inputValue(), '50', 'height follows the kept aspect ratio');
-    await tool.locator('.image-tool-format').selectOption('image/jpeg');
-    await page.screenshot({ path: path.join(artifact, 'settings-image-tool.png') });
-    await tool.locator('.image-tool-save').click();
-    await page.waitForFunction(() => window.sentMessages.some(message => message.type === 'image.tool.save'));
-    const save = await page.evaluate(() => window.sentMessages.find(message => message.type === 'image.tool.save'));
-    assert.equal(save.name, '화면 캡처-100x50.jpg'); assert.equal(save.mediaType, 'image/jpeg');
-    const written = Buffer.from(save.data, 'base64');
-    assert.equal(written.length, save.size); assert.deepEqual([...written.subarray(0, 3)], [0xff, 0xd8, 0xff], 'the payload is a JPEG');
-    const decoded = await page.evaluate(async data => { const image = new Image(); image.src = 'data:image/jpeg;base64,' + data; await image.decode(); return [image.naturalWidth, image.naturalHeight]; }, save.data);
-    assert.deepEqual(decoded, [100, 50], 'the saved image has the chosen size');
-    assert.equal(await tool.locator('.image-tool-save').isDisabled(), true, 'saving is busy until the host answers');
-    await post({ type: 'image.tool.saved', id: save.id, path: '/projects/p/docs/output/화면 캡처-100x50.jpg' });
-    assert.equal(await tool.locator('.image-tool-status').textContent(), '화면 캡처-100x50.jpg 파일로 저장했습니다.');
-    await tool.locator('.image-tool-reveal').click();
-    assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'image.tool.reveal').at(-1)), { type: 'image.tool.reveal', id: save.id });
-    await page.screenshot({ path: path.join(artifact, 'settings-image-tool-saved.png') });
-  }
+  assert.equal(await page.locator('#image-tool').count(), 0, 'the image conversion panel is removed from settings');
+  assert.equal(await page.locator('.settings-tools-heading').textContent(), '에이전트 도구');
   {
     const request = await page.evaluate(() => window.sentMessages.find(message => message.type === 'tools.request'));
     assert.ok(request && Number.isSafeInteger(request.requestId), 'the tools tab asks the host for the catalog once it is shown');
@@ -253,6 +225,41 @@ async function checkControlLauncher(page) {
       assert.equal(await panel.locator('.control-tools-row').count(), 1);
       await panel.locator('.control-tools-search').fill('');
     }
+  }
+  {
+    // The developer tab belongs to the Agent Factory source workspace: hidden until the host announces it.
+    const tab = page.locator('#settings-tab-developer'), tools = page.locator('#developer-tools');
+    const sentCount = type => page.evaluate(type => window.sentMessages.filter(message => message.type === type).length, type);
+    assert.equal(await tab.isVisible(), false, 'other projects never see the developer tab');
+    await post({ type: 'developer.tools', running: false });
+    assert.equal(await tab.isVisible(), true);
+    assert.equal(await tab.getAttribute('aria-label'), '개발자');
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 914, height: 620 });
+    await tab.click();
+    assert.equal(await page.locator('#settings-panel-developer').isVisible(), true);
+    assert.equal(await tools.locator('.developer-apply').innerText(), '샌드박스 환경을 이 프로젝트에 즉시 반영');
+    assert.equal(await tools.locator('.developer-reload').isVisible(), false, 'nothing to reload before an apply');
+    await page.screenshot({ path: path.join(artifact, 'settings-developer.png') });
+    await tools.locator('.developer-apply').click();
+    assert.equal(await sentCount('developer.apply'), 1);
+    assert.equal(await tools.locator('.developer-apply').isDisabled(), true, 'one apply at a time');
+    await post({ type: 'developer.apply.progress', stage: 'install' });
+    assert.equal(await tools.locator('.developer-status').textContent(), '익스텐션을 설치하는 중…');
+    await page.screenshot({ path: path.join(artifact, 'settings-developer-running.png') });
+    await post({ type: 'developer.apply.result', error: 'vsce package failed' });
+    assert.equal(await tools.locator('.developer-status').textContent(), '반영하지 못했습니다: vsce package failed');
+    assert.equal(await tools.locator('.developer-status').getAttribute('data-error'), 'true');
+    assert.equal(await tools.locator('.developer-reload').isVisible(), false, 'a failed apply leaves nothing to reload');
+    await tools.locator('.developer-apply').click();
+    assert.equal(await sentCount('developer.apply'), 2, 'a failed apply can be retried');
+    await post({ type: 'developer.apply.result' });
+    assert.equal(await tools.locator('.developer-status').textContent(), '반영했습니다. 창을 다시 불러오면 적용됩니다.');
+    assert.equal(await tools.locator('.developer-apply').isDisabled(), false);
+    await page.screenshot({ path: path.join(artifact, 'settings-developer-applied.png') });
+    await tools.locator('.developer-reload').click();
+    assert.equal(await sentCount('developer.reload'), 1);
+    await page.setViewportSize(viewport);
   }
   for (const category of ['providers', 'status', 'bot']) {
     await page.locator('#settings-tab-' + category).click();

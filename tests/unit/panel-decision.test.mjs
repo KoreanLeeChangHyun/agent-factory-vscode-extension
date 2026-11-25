@@ -87,6 +87,33 @@ test("shortcut save and delete failures identify the pending edit and permit a c
   assert.equal(posted.at(-1).shortcuts.length, 1);
 });
 
+test("every chat and the Variables window share one shortcut store, so a change on either side reaches the others", async () => {
+  const values = new Map();
+  const manager = new module.exports.ChatPanelManager(panelContext({ globalState: {
+    get(key) { return values.get(key); }, async update(key, value) { values.set(key, value); }
+  } }), {}, () => [], async () => ({ available: false }));
+  const chat = () => { const posted = []; return { posted, state: { role: "main" }, panel: { webview: { async postMessage(message) { posted.push(message); return true; } } } }; };
+  const first = chat(), second = chat();
+  manager.panels.set("first", first);
+  manager.panels.set("second", second);
+  const names = managed => managed.posted.filter(message => message.type === "promptShortcuts.result").at(-1)?.shortcuts.map(item => item.name).join("|");
+  // Saved from one chat's "/" editor: that chat gets its result and every other chat its new list.
+  await manager.handleMessage(first, { type: "promptShortcuts.save", shortcut: { id: "a1", name: "summary", body: "Summarize", revision: 0 } });
+  assert.equal(first.posted.at(-1).action, "save");
+  assert.equal(names(second), "summary");
+  // The Variables window uses the same store instance: its save reaches every open chat at once.
+  const store = manager.promptShortcuts();
+  assert.equal(manager.promptShortcuts(), store, "one store for the extension host");
+  await store.save({ id: "w1", name: "deploy-check", body: "Check before deploying", revision: 0 });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(names(first), "deploy-check|summary");
+  assert.equal(names(second), "deploy-check|summary");
+  await store.delete("a1", 1);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(names(first), "deploy-check");
+  assert.equal(names(second), "deploy-check");
+});
+
 test("default branch notice does not hold chat submissions until dismissal", async () => {
   const root = await mkdtemp(join(tmpdir(), "af-notice-"));
   const originalNotice = vscode.window.showInformationMessage;
@@ -236,8 +263,6 @@ test("debug observation does not wait for input preparation, while sends require
 test("host forwards chosen execution mode for new and existing Main sessions", async () => {
   const calls = [];
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error("not used"); });
-  const { EMPTY_TOPIC_REGISTRY } = await importTypeScript("src/modules/chat/topic-references.ts");
-  manager.topicReferenceStore = { async read() { return EMPTY_TOPIC_REGISTRY; } };
   const managed = {
     state: { role: "main" },
     panel: { webview: { async postMessage() { return true; } } },

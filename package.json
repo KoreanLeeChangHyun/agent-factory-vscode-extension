@@ -274,11 +274,6 @@
           "command": "agentFactory.sidebar.center",
           "when": "view == agentFactory.agents",
           "group": "navigation"
-        },
-        {
-          "command": "agentFactory.secureValues.manage",
-          "when": "view == agentFactory.agents",
-          "group": "navigation@5"
         }
       ],
       "view/item/context": [

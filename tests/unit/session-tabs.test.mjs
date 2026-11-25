@@ -142,34 +142,35 @@ test('a conductor chat owner learns the other owners and their shared room with 
   assert.doesNotMatch(sessionIdentityGuidance({ number: 'A01' }), /Other owners/, 'a chat with one owner has no room guidance');
 });
 
-test('the Human reads the owners room and speaks there only through announcements', () => {
-  // Human 2026-11-10, messages 3900075d and 59bae57b: no chat posts from the Human, only announcements to every owner.
+test('the owners room has no announcements: the Human speaks there with a "@전체" mention', async () => {
+  // Human 2026-11-16 ("공지는 필요 없고 전체 멘션이 필요한거라"): the standing announcement is gone; saved ones stay unread.
   assert.deepEqual(parseClientMessage({ type: 'owners.room.request' }), { type: 'owners.room.request' });
-  // Since Human 2026-11-10 (message 18de6733) a message mentioning several owners is also posted in the room; see the mention test.
-  assert.deepEqual(parseClientMessage({ type: 'owners.notice.add', text: '오늘은 chat.js를 건드리지 마세요' }), { type: 'owners.notice.add', text: '오늘은 chat.js를 건드리지 마세요' });
-  for (const text of ['', '   ', 7, 'x'.repeat(2_001)]) assert.equal(parseClientMessage({ type: 'owners.notice.add', text }), undefined, String(text).slice(0, 10));
-  const id = 'notice-0b1e7d2c-8f3a-4c51-9d6e-2a7f4b8c1e90';
-  assert.deepEqual(parseClientMessage({ type: 'owners.notice.remove', id }), { type: 'owners.notice.remove', id });
-  for (const bad of ['', 'msg-1', '../notice', 7]) assert.equal(parseClientMessage({ type: 'owners.notice.remove', id: bad }), undefined, String(bad));
+  assert.equal(parseClientMessage({ type: 'owners.notice.add', text: '오늘은 chat.js를 건드리지 마세요' }), undefined);
+  assert.equal(parseClientMessage({ type: 'owners.notice.remove', id: 'notice-0b1e7d2c-8f3a-4c51-9d6e-2a7f4b8c1e90' }), undefined);
+  const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
+  const saved = [{ id: 'notice-0b1e7d2c-8f3a-4c51-9d6e-2a7f4b8c1e90', text: '오늘은 chat.js를 건드리지 마세요', createdAt: '2026-11-10T05:20:00.000Z' }];
+  const store = new MessageFlowStore([{ chatId: 'chat', title: '지휘자', sessionRole: 'conductor', routes: [], outputs: [], notices: saved }]);
+  assert.equal(typeof store.addNotice, 'undefined');
+  assert.equal(typeof store.notices, 'undefined');
+  assert.deepEqual(new MessageFlowStore(JSON.parse(JSON.stringify(store.snapshot()))).snapshot()[0].notices, saved, 'A saved announcement is kept in the record, never deleted');
+  const { sessionIdentityGuidance } = await importTypeScript('src/modules/chat/pending-sends.ts');
+  const guidance = sessionIdentityGuidance({ number: 'A02', notices: saved, owners: [{ agentId: 'main-chat', number: 'A01' }] });
+  assert.doesNotMatch(guidance, /announcement|chat\.js를 건드리지/, 'No announcement is sent with an owner message');
+  assert.match(guidance, /"@전체" is the user's one-time mention of every open owner, not yours/);
 });
 
-test('a conductor chat keeps its announcements and every routed owner message carries them in the Human\'s words', async () => {
-  const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
-  const store = new MessageFlowStore([{ chatId: 'chat', title: '지휘자', sessionRole: 'conductor', routes: [], outputs: [] },
-    { chatId: 'solo', title: '단독자', sessionRole: 'soloist', routes: [], outputs: [] }]);
-  const notice = { id: 'notice-0b1e7d2c-8f3a-4c51-9d6e-2a7f4b8c1e90', text: '  오늘은 chat.js를 건드리지 마세요  ', createdAt: '2026-11-10T05:20:00.000Z' };
-  assert.equal(store.addNotice('solo', notice), false, 'A soloist chat has no owners to announce to');
-  assert.equal(store.addNotice('chat', notice), true);
-  assert.equal(store.addNotice('chat', notice), false, 'The same announcement is kept once');
-  assert.deepEqual(store.notices('chat'), [{ ...notice, text: '오늘은 chat.js를 건드리지 마세요' }]);
-  const restored = new MessageFlowStore(JSON.parse(JSON.stringify(store.snapshot())));
-  assert.equal(restored.notices('chat').length, 1, 'Announcements survive a restart');
-  const { sessionIdentityGuidance } = await importTypeScript('src/modules/chat/pending-sends.ts');
-  const guidance = sessionIdentityGuidance({ number: 'A02', notices: restored.notices('chat') });
-  assert.match(guidance, /The user's standing announcements to every owner of this conductor chat, in the user's own words; follow them in this and later turns until the user removes them: 1\. "오늘은 chat\.js를 건드리지 마세요"/);
-  assert.equal(restored.removeNotice('chat', notice.id), true);
-  assert.deepEqual(restored.notices('chat'), []);
-  assert.doesNotMatch(sessionIdentityGuidance({ number: 'A02', notices: [] }), /announcements/);
+test('a "@전체" copy names its own session; its group needs two owners', async () => {
+  const send = execution => parseClientMessage({ type: 'chat.send', id: 'one', text: '@전체 진행 상태 보고', attachments: [], execution: { fast: false, goal: false, ...execution } });
+  assert.deepEqual(send({ sessionTarget: 'main-chat', mentionGroup: ['A01', 'A02'], everyone: true }).execution, { sessionTarget: 'main-chat', mentionGroup: ['A01', 'A02'], everyone: true, fast: false, goal: false });
+  assert.equal(send({ sessionTarget: 'main-chat', everyone: true }).execution.everyone, true, 'A chat with one open owner sends one copy without a group');
+  assert.equal(send({ everyone: true }), undefined, 'Every copy names its session');
+  assert.equal(send({ sessionTarget: 'main-chat', everyone: 'yes' }), undefined);
+  const { mergePendingSends } = await importTypeScript('src/modules/chat/pending-sends.ts');
+  const routed = execution => mergePendingSends([{ text: '@전체 진행 상태 보고', attachments: [], execution: { taskMode: 'direct', sessionTarget: 'main-chat', ...execution }, routing: { agentId: 'main-chat' } }]).text;
+  assert.match(routed({ mentionGroup: ['A01', 'A02', 'A03'], everyone: true }), /mentioned every open owner of this conductor chat \(A01, A02, A03\) with "@전체"/);
+  assert.match(routed({ mentionGroup: ['A01', 'A02', 'A03'], everyone: true }), /messages post --room owners/);
+  assert.match(routed({ everyone: true }), /you are the only open owner, so answer the user here once/);
+  assert.doesNotMatch(routed({}), /mentioned every open owner|only open owner/);
 });
 
 // Human request 2026-11-09 (message 9cc70399): each owner session may run on its own model.
@@ -191,6 +192,119 @@ test('an owner session runs on the model chosen for it, not the composer model',
   assert.equal(run.execution.reasoningEffort, 'high');
   // A session without its own model keeps the composer's.
   assert.equal(controller.withSessionModel('main-chat-c1', { model: 'gpt-6-astra' }).model, 'gpt-6-astra');
+});
+
+// Human 2026-11-18 (messages fa92db87 and f5f79959): the owner window sets one owner's model. That owner's next query runs
+// on it; another owner keeps the composer's model. The runtime's submission is the run's recorded model.
+test('an owner\'s chosen model reaches the runtime for that owner only; another owner runs the composer model', async () => {
+  const submitted = [];
+  const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
+  const capture = (agentId, request, execution) => { submitted.push({ agentId, model: execution.model, reasoningEffort: execution.reasoningEffort }); return new Promise(() => {}); };
+  const runtime = new Proxy({ submit: capture, send: capture }, { get: (target, name) => name === 'then' ? undefined : target[name] ?? (async () => undefined) });
+  const chosen = { 'main-chat-c2': { model: 'claude-opus-5-5', reasoningEffort: 'high' } };
+  const numbers = { A03: 'main-chat-c2', A04: 'main-chat-c3' };
+  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 5, conductorChat: true,
+    sessionByNumber: number => numbers[number], sessionModel: agentId => chosen[agentId],
+    semanticInference: async () => { throw Error('These messages are assigned without inference'); } });
+  controller.restoreTopics = async () => {};
+  controller.sendAndDrainQueue = async () => { submitted.push({ agentId: 'main-chat' }); };
+  const send = text => void controller.send(text, [], { taskMode: 'direct', messageId: text, model: 'claude-sonnet-5-5', reasoningEffort: 'low' });
+  send('3번에 모델 확인');
+  send('4번에 모델 확인');
+  for (let wait = 0; wait < 200 && submitted.length < 2; wait++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(submitted.sort((a, b) => a.agentId.localeCompare(b.agentId)), [
+    { agentId: 'main-chat-c2', model: 'claude-opus-5-5', reasoningEffort: 'high' },
+    { agentId: 'main-chat-c3', model: 'claude-sonnet-5-5', reasoningEffort: 'low' }
+  ]);
+});
+
+// Human 2026-11-18 (message 85bae0d8): each owner also chooses the models of the helpers it starts. Owner A's request carries
+// its own work/workLight models in the delegated settings (the execution and the guidance Main reads); owner B keeps the chat's.
+test('an owner\'s helper models replace the delegated work settings in that owner\'s request only', async () => {
+  const submitted = [];
+  const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
+  const capture = (agentId, request, execution) => { submitted.push({ agentId, request, agentModels: execution.agentModels, model: execution.model }); return new Promise(() => {}); };
+  const runtime = new Proxy({ submit: capture, send: capture }, { get: (target, name) => name === 'then' ? undefined : target[name] ?? (async () => undefined) });
+  const chosen = { 'main-chat-c2': { helpers: { work: { model: 'claude-sonnet-5-5', reasoningEffort: 'high' }, workLight: { model: 'gpt-6-luna' } } } };
+  const numbers = { A03: 'main-chat-c2', A04: 'main-chat-c3' };
+  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 5, conductorChat: true,
+    sessionByNumber: number => numbers[number], sessionModel: agentId => chosen[agentId],
+    semanticInference: async () => { throw Error('These messages are assigned without inference'); } });
+  controller.restoreTopics = async () => {};
+  controller.sendAndDrainQueue = async () => { submitted.push({ agentId: 'main-chat' }); };
+  const chatModels = { work: { model: 'gpt-6-astra', reasoningEffort: 'medium', fast: true, candidates: [{ model: 'gpt-6-astra' }, { model: 'claude-opus-5-5' }], selection: 'conductor' },
+    workLight: { model: 'gpt-6-astra', reasoningEffort: 'low' }, explore: { model: 'claude-haiku-5-5' } };
+  const send = text => void controller.send(text, [], { taskMode: 'orchestrate', messageId: text, model: 'claude-sonnet-5-5', agentModels: structuredClone(chatModels) });
+  send('3번에 보조자 확인');
+  send('4번에 보조자 확인');
+  for (let wait = 0; wait < 200 && submitted.length < 2; wait++) await new Promise(resolve => setTimeout(resolve, 5));
+  const byOwner = Object.fromEntries(submitted.map(run => [run.agentId, run]));
+  assert.deepEqual(byOwner['main-chat-c2'].agentModels, {
+    work: { model: 'claude-sonnet-5-5', reasoningEffort: 'high' },
+    workLight: { model: 'gpt-6-luna', reasoningEffort: 'low' },
+    explore: { model: 'claude-haiku-5-5' } }, 'A\'s helpers use A\'s models; the other helper kinds keep the chat settings');
+  assert.match(byOwner['main-chat-c2'].request, /\[Delegated agent model settings for this request\]\n\{"work":\{"model":"claude-sonnet-5-5","reasoningEffort":"high"\},"workLight":\{"model":"gpt-6-luna","reasoningEffort":"low"\}/);
+  assert.deepEqual(byOwner['main-chat-c3'].agentModels, chatModels, 'B keeps the chat\'s delegated settings');
+  assert.match(byOwner['main-chat-c3'].request, /"work":\{"model":"gpt-6-astra","reasoningEffort":"medium","fast":true/);
+  assert.equal(byOwner['main-chat-c2'].model, 'claude-sonnet-5-5', 'An owner without its own model keeps the composer model');
+});
+
+test('the chat\'s first owner session also sends its own helper models', async () => {
+  const submitted = [];
+  const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
+  const capture = (agentId, request, execution) => { submitted.push({ agentId, request, agentModels: execution.agentModels }); return new Promise(() => {}); };
+  const runtime = new Proxy({ submit: capture, send: capture }, { get: (target, name) => name === 'then' ? undefined : target[name] ?? (async () => undefined) });
+  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 1,
+    sessionModel: agentId => agentId === 'main-chat' ? { helpers: { workLight: { model: 'claude-haiku-5-5', reasoningEffort: 'low' } } } : undefined });
+  controller.restoreTopics = async () => {};
+  void controller.send('첫 담당자 보조자 확인', [], { taskMode: 'direct', messageId: 'primary-helper', model: 'claude-sonnet-5-5',
+    agentModels: { work: { model: 'gpt-6-astra' }, workLight: { model: 'gpt-6-luna', reasoningEffort: 'medium' } } });
+  for (let wait = 0; wait < 200 && !submitted.length; wait++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(submitted[0]?.agentId, 'main-chat', JSON.stringify(submitted));
+  assert.deepEqual(submitted[0].agentModels, { work: { model: 'gpt-6-astra' }, workLight: { model: 'claude-haiku-5-5', reasoningEffort: 'low' } });
+  assert.match(submitted[0].request, /"workLight":\{"model":"claude-haiku-5-5","reasoningEffort":"low"\}/);
+});
+
+test('an owner model whose session moved to another provider falls back to the composer model and is let go', () => {
+  const reset = [];
+  const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
+  const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
+  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3,
+    sessionModel: () => ({ model: 'claude-opus-5-5', reasoningEffort: 'high' }), sessionModelReset: agentId => reset.push(agentId) });
+  assert.equal(controller.withSessionModel('main-chat-c2', { model: 'gpt-6-astra' }).model, 'claude-opus-5-5', 'A session on an unknown provider takes the choice');
+  controller.sessionProviders.set('main-chat-c2', 'codex');
+  assert.deepEqual(controller.withSessionModel('main-chat-c2', { model: 'gpt-6-astra', reasoningEffort: 'low' }), { model: 'gpt-6-astra', reasoningEffort: 'low' });
+  assert.deepEqual(reset, ['main-chat-c2']);
+  // A chat that can move its sessions between providers moves the session back to the chosen model's provider instead.
+  const moving = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3, migrateSession: async () => {},
+    sessionModel: () => ({ model: 'claude-opus-5-5' }), sessionModelReset: () => reset.push('moving') });
+  moving.sessionProviders.set('main-chat-c2', 'codex');
+  assert.equal(moving.withSessionModel('main-chat-c2', { model: 'gpt-6-astra' }).model, 'claude-opus-5-5');
+  assert.deepEqual(reset, ['main-chat-c2']);
+});
+
+test('an owner\'s chosen model survives reopening the chat; the owner window\'s request is validated', async () => {
+  const { restoreChatState } = await importTypeScript('src/modules/chat/chat-state.ts');
+  const saved = restoreChatState({ agentSettingsVersion: 1, panelId: 'chat-1', title: '지휘자', agentId: 'main-chat', model: 'claude-sonnet-5-5',
+    sessionModels: { 'main-chat-c2': { model: 'claude-opus-5-5', reasoningEffort: 'high' }, 'main-chat-c3': { model: 'claude-haiku-5-5' } } });
+  const reopened = restoreChatState(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(reopened.sessionModels, { 'main-chat-c2': { model: 'claude-opus-5-5', reasoningEffort: 'high' }, 'main-chat-c3': { model: 'claude-haiku-5-5' } });
+  assert.equal(reopened.model, 'claude-sonnet-5-5', 'The composer model stays the chat default');
+  const helpers = restoreChatState(JSON.parse(JSON.stringify({ ...saved, sessionModels: { 'main-chat-c2': { helpers: { work: { model: 'claude-sonnet-5-5', reasoningEffort: 'high' },
+    workLight: { model: 'gpt-6-luna', reasoningEffort: 'bad' }, explore: { model: 'claude-haiku-5-5' } } }, 'main-chat-c3': { helpers: { work: { model: '' } } } } })));
+  assert.deepEqual(helpers.sessionModels, { 'main-chat-c2': { helpers: { work: { model: 'claude-sonnet-5-5', reasoningEffort: 'high' }, workLight: { model: 'gpt-6-luna' } } } },
+    'Helper models survive reopening; only the Development and Fix helpers are kept');
+  assert.deepEqual(parseClientMessage({ type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2', role: 'work', model: 'claude-sonnet-5-5' }),
+    { type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2', role: 'work', model: 'claude-sonnet-5-5' });
+  assert.deepEqual(parseClientMessage({ type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2', role: 'workLight' }),
+    { type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2', role: 'workLight' });
+  assert.equal(parseClientMessage({ type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2', role: 'explore', model: 'claude-haiku-5-5' }), undefined);
+  assert.deepEqual(parseClientMessage({ type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2', model: 'claude-opus-5-5', reasoningEffort: 'high' }),
+    { type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2', model: 'claude-opus-5-5', reasoningEffort: 'high' });
+  assert.deepEqual(parseClientMessage({ type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2' }),
+    { type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2' }, 'Without a model the owner returns to the default');
+  assert.equal(parseClientMessage({ type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2', model: 'x y' }), undefined);
+  assert.equal(parseClientMessage({ type: 'work.session.model', chatId: 'chat-1', agentId: 'main-chat-c2', model: 'claude-opus-5-5', reasoningEffort: 'huge' }), undefined);
 });
 
 // Human 2026-11-12 (proposal "전체 탭을 지휘자 기준으로"): Work isolation is set per owner session on its numbered tab,
@@ -249,22 +363,6 @@ test('in a conductor chat, numbered messages sent while one session works each r
     ['4번', 'main-chat-c3'], ['5번', 'main-chat-c4'], ['2번', 'main-chat-c1'], ['3번', 'main-chat-c2']], JSON.stringify(runs));
 });
 
-test('the routed owner hears the chat announcements with its message', async () => {
-  const observed = [];
-  const events = new Proxy({ onRoute: route => observed.push({ route }) }, { get: (target, name) => target[name] ?? (() => {}) });
-  const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
-  const notices = [{ id: 'notice-0b1e7d2c-8f3a-4c51-9d6e-2a7f4b8c1e90', text: '오늘은 chat.js를 건드리지 마세요', createdAt: '2026-11-10T05:20:00.000Z' }];
-  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3, conductorChat: true,
-    sessionIdentity: agentId => agentId === 'main-chat-c1' ? { number: 'A02' } : undefined, sessionNotices: () => notices,
-    semanticInference: async () => { throw Error('A session tab message must not be routed by inference'); } });
-  controller.restoreTopics = async () => {};
-  controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, routing: item.routing });
-  void controller.send('세션 탭 정리', [], { taskMode: 'direct', sessionTarget: 'main-chat-c1', messageId: 'notice-message' });
-  for (let wait = 0; wait < 100 && !observed.some(item => item.owner); wait++) await new Promise(resolve => setTimeout(resolve, 5));
-  const run = observed.find(item => item.owner);
-  assert.deepEqual(run.routing.identity, { number: 'A02', notices: [{ text: notices[0].text, createdAt: notices[0].createdAt }] });
-});
-
 test('a closed owner session takes no message, keeps its number and can be reopened', async () => {
   // Human 2026-11-10, message 79079e3b: closing a session removes it from distribution and the tabs, keeping its records.
   const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
@@ -310,6 +408,63 @@ test('a closed owner session takes no message, keeps its number and can be reope
   assert.equal(restored.sessionClosed('chat', 'main-chat-c1'), false);
 });
 
+test('"+" numbers a new owner session at once; its first message creates that session', async () => {
+  // Human 2026-11-13, message b2566df0: "+" gives the next number immediately, before any message.
+  const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
+  const store = new MessageFlowStore([{ chatId: 'chat', title: '지휘자', sessionRole: 'conductor', outputs: [],
+    routes: [{ messageId: 'm1', agentId: 'main-chat-c1', observedAt: '2026-11-13T00:00:00Z', producer: 'host', revision: 1, status: 'completed' }],
+    sessionNumbers: { 'main-chat': 'A01', 'main-chat-c1': 'A02' } }, { chatId: 'solo', title: '단독자', sessionRole: 'soloist', routes: [], outputs: [] }]);
+  const calls = [];
+  const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async (...args) => { calls.push([name, args[0]]); return { runId: 'run-1' }; } });
+  const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
+  const options = { maxSessions: 4, conductorChat: true,
+    sessionIdentity: agentId => store.sessionNumber('chat', agentId) ? { number: store.sessionNumber('chat', agentId) } : undefined,
+    sessionStarted: agentId => store.sessionStarted('chat', agentId) };
+  const controller = new ChatSessionController(runtime, events, 'main-chat', options);
+  const added = controller.addSession();
+  assert.equal(added, 'main-chat-c2', 'A numbered session that has no lane yet keeps its identity');
+  assert.equal(store.addSession('chat', added), 'A03');
+  assert.equal(store.addSession('chat', added), 'A03', 'Adding again keeps the number');
+  assert.equal(store.sessionStarted('chat', added), false);
+  assert.equal(store.addSession('solo', 'main-solo-c1'), undefined, 'Only a conductor chat adds owner sessions');
+  assert.equal(store.addSession('chat', 'main-chat'), undefined, "The chat's first session is not added");
+  assert.equal(new MessageFlowStore(JSON.parse(JSON.stringify(store.snapshot()))).sessionNumber('chat', added), 'A03', 'The number survives a restart');
+  assert.equal(controller.addSession(), 'main-chat-c3', 'The next "+" takes the next session');
+  assert.equal(new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 4 }).addSession(), undefined, 'Only a conductor chat adds sessions');
+  // After a restart the controller knows no lane for it; the added session still starts with its first message.
+  const restarted = new ChatSessionController(runtime, events, 'main-chat', options);
+  assert.equal(restarted.deliveryLane(added).created, false, 'A session added with "+" and never run is created by its first message');
+  assert.equal(restarted.deliveryLane('main-chat-c1').created, true, 'A session that already ran is continued');
+  store.removeSession('chat', 'main-chat-c3');
+  assert.equal(store.sessionNumber('chat', 'main-chat-c3'), undefined);
+});
+
+test('at the owner-session count the router adds no session and gives the message to an open one', async () => {
+  // Human 2026-11-14, message fe40fb3e: with every owner session open, the distributor still made a new chat.
+  for (const full of [true, false]) {
+    const runs = [];
+    const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
+    const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
+    const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 4, conductorChat: true, sessionsFull: () => full,
+      sessionLabel: agentId => ({ 'main-chat': 'A01', 'main-chat-c1': 'A02' })[agentId],
+      semanticInference: async () => ({ agentId: null, reason: 'new topic', newSession: true, continuation: false, unmatchedTarget: '' }) });
+    controller.restoreTopics = async () => {};
+    controller.busy = true;
+    controller.lanes.push({ agentId: 'main-chat-c1', created: true, busy: false, cancelRequested: false, followUps: [] });
+    controller.sendAndDrainQueue = async () => { runs.push('main-chat'); };
+    controller.runOnLane = async lane => { runs.push(lane.agentId); };
+    void controller.send('새 주제 시작', [], { taskMode: 'direct', messageId: 'full-' + full });
+    for (let wait = 0; wait < 100 && !runs.length; wait++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepEqual(runs, [full ? 'main-chat-c1' : 'main-chat-c2'], full ? 'The idle open session takes it' : 'Below the count a new session starts');
+    assert.equal(controller.lanes.some(lane => lane.agentId === 'main-chat-c2'), !full);
+    if (full) assert.equal(controller.freeSession(), 'main-chat-c1');
+  }
+});
+
+test('adding a session is a plain request', () => {
+  assert.deepEqual(parseClientMessage({ type: 'session.add', agentId: 'main-chat-c1' }), { type: 'session.add' });
+});
+
 test('closing and reopening a session are plain requests for one session', () => {
   assert.deepEqual(parseClientMessage({ type: 'session.close', agentId: 'main-chat-c1' }), { type: 'session.close', agentId: 'main-chat-c1' });
   assert.equal(parseClientMessage({ type: 'session.close', agentId: '../main' }), undefined);
@@ -343,4 +498,27 @@ test('the interview mark is accepted only with the session it names', () => {
 test('shared session display count only accepts positive safe integers', () => {
   assert.deepEqual(parseClientMessage({ type: 'control.flow.sessionLimit', count: 6 }), { type: 'control.flow.sessionLimit', count: 6 });
   for (const count of [0, -1, 1.5, '6', null, Number.MAX_SAFE_INTEGER + 1]) assert.equal(parseClientMessage({ type: 'control.flow.sessionLimit', count }), undefined);
+});
+
+test('a conductor chat owner starts its message while other owners work, whatever the concurrent-session setting', async () => {
+  // Human report 2026-11-13 (messages ef85fbf7, b67c8cf8): with the default of 2 concurrent sessions, "@A02 진행 상황
+  // 보고좀" waited 2 minutes behind A03 and A04 although A02 was idle; "그러한 제한은 필요 없음".
+  const runs = [];
+  const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
+  const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
+  const numbers = { A01: 'main-chat', A02: 'main-chat-c1', A03: 'main-chat-c2', A04: 'main-chat-c3' };
+  const options = { conductorChat: true, sessionByNumber: number => numbers[number],
+    semanticInference: async () => { throw Error('A message addressed by number must not be routed by inference'); } };
+  for (const maxSessions of [1, 2]) {
+    runs.length = 0;
+    const controller = new ChatSessionController(runtime, events, 'main-chat', { ...options, maxSessions });
+    controller.restoreTopics = async () => {};
+    controller.runOnLane = async (lane, item) => { lane.busy = true; runs.push({ owner: lane.agentId, text: item.text }); await new Promise(() => {}); };
+    for (const text of ['4번에 작업', '3번에 작업', '2번에 진행 상황 보고']) void controller.send(text, [], { taskMode: 'direct', messageId: text + maxSessions });
+    for (let wait = 0; wait < 200 && runs.length < 3; wait++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepEqual(runs.map(run => run.owner).sort(), ['main-chat-c1', 'main-chat-c2', 'main-chat-c3'], `maxSessions ${maxSessions}: ${JSON.stringify(runs)}`);
+  }
+  // An ordinary chat keeps its setting: with 1 session a second independent message waits for the first.
+  const plain = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 1 });
+  assert.equal(plain.sessionLimit, 1);
 });

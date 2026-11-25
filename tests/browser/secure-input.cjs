@@ -16,18 +16,16 @@ async function checkSecureInput(page) {
   const initialize = { type: 'host.initialize', panelId: 'secure-fixture', agentId: 'main-secure', conversationId: 'conversation-one', role: 'main', runtimeAvailable: true,
     botsEnabled: false, botsAvailable: false, companionAvailable: false, capabilities: { submit: capability, send: capability } };
   await post(initialize);
-  const prompt = page.locator('#prompt'), toggle = page.locator('#secure-input-toggle');
+  const prompt = page.locator('#prompt');
   assert.equal(await page.locator('#secure-input-fields').count(), 0, 'the composer has no key and value rows');
   assert.equal(await page.locator('#secure-input-hint').count(), 0, 'the screen-masking notice is gone');
   assert.equal(/Screen masking only|화면만 가립니다/.test(await page.locator('body').innerText()), false);
-  assert.match(await toggle.getAttribute('aria-label'), /Secure keys|보안 키 관리/);
+  // No key buttons: "$" attaches keys and its list opens the key window (Human 2026-11-15, message 477ea529).
+  assert.equal(await page.locator('#secure-input-toggle').count(), 0, 'the separate lock button is gone');
+  assert.equal(await page.locator('#secure-key-button').count(), 0, 'the key attach button is gone');
   await page.locator('.composer-region').screenshot({ path: path.join(directory, 'secure-off-v2.png') });
 
-  // The lock opens the secure key window, where values are added; the chat itself never takes a value.
-  await toggle.focus();
-  await page.keyboard.press('Space');
-  await waitForSent('control.view.open', 1);
-  assert.deepEqual((await sent('control.view.open')).at(-1), { type: 'control.view.open', view: 'secrets' });
+  // The chat itself never takes a value; values are added in the secure key window.
   assert.equal(await page.locator('#composer input[type="password"], .composer input[type="password"]').count(), 0);
   assert.equal((await sent('secret.prepare')).length, 0);
 
@@ -36,6 +34,8 @@ async function checkSecureInput(page) {
     submission: { taskMode: 'direct', businessMode: 'normal', goal: false, runId: 'run-keys' } });
   await page.waitForFunction(() => document.querySelectorAll('article[data-id="keys-message"] .secure-key-chip').length === 2);
   const article = page.locator('article[data-id="keys-message"]');
+  // A message outside the view skips rendering (content-visibility), so its rendered text is read once it is drawn.
+  await waitForText('article[data-id="keys-message"]', 'PUBLIC_REQUEST_TEXT');
   assert.match(await article.innerText(), /PUBLIC_REQUEST_TEXT/);
   assert.deepEqual(await article.locator('.secure-key-chip').allInnerTexts(), ['FIRST_KEY', 'SECOND_KEY']);
   assert.match(await article.locator('.secure-key-chip').first().getAttribute('title'), /Secure key|보안 키/);
@@ -63,10 +63,6 @@ async function checkSecureInput(page) {
       })) document.documentElement.style.setProperty(token, value);
     }, { background, foreground });
     await page.setViewportSize({ width: 320, height: 900 });
-    for (const button of [toggle, page.locator('#secure-key-button')]) {
-      const bounds = await button.boundingBox();
-      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320, 'the lock and key buttons remain reachable at narrow widths');
-    }
     await page.locator('.composer-region').screenshot({ path: path.join(directory, `secure-${theme}-320-v2.png`) });
   }
   // Exercise the real manager dragstart handler, then transfer its public payload to the composer.
@@ -76,13 +72,15 @@ async function checkSecureInput(page) {
   let managerHtml = fs.readFileSync(path.join(__dirname, '../../templates/secret-manager.html'), 'utf8');
   managerHtml = managerHtml.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '').replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
   await manager.setContent(managerHtml);
-  await manager.evaluate(() => { window.acquireVsCodeApi = () => ({ postMessage() {} }); });
+  await manager.evaluate(() => { window.acquireVsCodeApi = () => ({ postMessage() {}, getState() {}, setState() {} }); });
   for (const file of ['localization.js', 'secret-manager.js']) {
     await manager.addScriptTag({ content: fs.readFileSync(path.join(__dirname, '../../static/js', file), 'utf8') });
   }
   await manager.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: {
     type: 'secret.entries', entries: [{ name: 'SAVED_TOKEN', storedAt: Date.now() }]
   } })));
+  // The keys are the Variables window's "$" tab (Human 2026-11-15, message c06d8830).
+  await manager.locator('#variables-tab-secrets').click();
   await manager.evaluate(() => document.addEventListener('dragstart', event => {
     const transfer = event.dataTransfer;
     window.dragPayload = { draggable: event.target.draggable, effect: transfer.effectAllowed,
@@ -162,26 +160,26 @@ async function checkSecureInput(page) {
   assert.match((await sent('chat.send')).at(-1).text, /^\[(Secure value key|보안 값 키): SAVED_TOKEN\]$/, 'a key-only message can be sent');
   await page.evaluate(() => sessionStorage.removeItem('submission-restoration-fixture'));
 
-  // Registered keys attach from the composer: the key button lists them and "$" completes their names.
-  const keyButton = page.locator('#secure-key-button'), keyMenu = page.locator('#secure-key-menu');
+  // Registered keys attach from the composer: "$" lists them and completes their names.
+  const keyMenu = page.locator('#secure-key-menu');
   const optionNames = () => keyMenu.locator('.secure-key-option strong').allTextContents();
   const entries = { type: 'secret.entries', entries: [{ name: 'GITHUB_TOKEN', storedAt: 1 }, { name: 'NPM_TOKEN' }, { name: 'SAVED_TOKEN' }] };
   await page.setViewportSize({ width: 465, height: 556 });
-  assert.equal(await keyButton.isVisible(), true);
   const listRequests = (await sent('secret.list')).length;
-  await keyButton.click();
+  await prompt.fill('');
+  await prompt.pressSequentially('$');
   await waitForSent('secret.list', listRequests + 1);
-  assert.equal(await keyMenu.isVisible(), true);
-  assert.equal(await keyButton.getAttribute('aria-expanded'), 'true');
   await post(entries);
-  assert.deepEqual(await optionNames(), ['GITHUB_TOKEN', 'NPM_TOKEN', 'SAVED_TOKEN']);
+  await keyMenu.waitFor();
+  assert.deepEqual(await optionNames(), ['GITHUB_TOKEN', 'NPM_TOKEN', 'SAVED_TOKEN'], 'a bare "$" lists every key');
   assert.equal(/NOT_A_REAL|value/i.test(await keyMenu.innerText()), false, 'the list shows key names only');
-  await page.locator('.composer-region').screenshot({ path: path.join(directory, 'secure-key-button-menu.png') });
+  await page.locator('.composer-region').screenshot({ path: path.join(directory, 'secure-key-bare-dollar-menu.png') });
   await keyMenu.locator('.secure-key-option', { hasText: 'NPM_TOKEN' }).click();
   assert.equal(await keyMenu.isVisible(), false);
   assert.deepEqual(await referenceNames(), ['NPM_TOKEN']);
-  assert.equal(await prompt.inputValue(), '', 'choosing from the button leaves the draft as it was');
-  await keyButton.click();
+  assert.equal(await prompt.inputValue(), '', 'choosing removes only the "$"');
+  await prompt.pressSequentially('$');
+  await keyMenu.waitFor();
   assert.deepEqual(await optionNames(), ['GITHUB_TOKEN', 'SAVED_TOKEN'], 'attached keys are not offered again');
   await page.keyboard.press('Escape');
   assert.equal(await keyMenu.isVisible(), false);
@@ -205,14 +203,17 @@ async function checkSecureInput(page) {
   assert.match((await sent('chat.send')).at(-1).text, /^Deploy with \$HOME\n\n\[(Secure value key|보안 값 키): NPM_TOKEN, GITHUB_TOKEN\]$/);
 
   await post({ type: 'secret.entries', entries: [] });
-  await keyButton.click();
+  await prompt.fill('');
+  await prompt.pressSequentially('$');
+  await keyMenu.waitFor();
   assert.match(await keyMenu.innerText(), /No secure keys are registered|등록된 보안 키가 없습니다/);
   const opens = (await sent('control.view.open')).length;
   await keyMenu.locator('.prompt-shortcut-heading button').click();
   await waitForSent('control.view.open', opens + 1);
   assert.equal((await sent('control.view.open')).at(-1).view, 'secrets');
+  assert.equal((await sent('control.view.open')).at(-1).section, 'secrets', '"관리" opens the Variables window on its key tab');
   assert.equal(await keyMenu.isVisible(), false);
   assert.deepEqual(errors, []);
-  console.log('Secure input: no masking notice, lock opens the secure key window, no composer value rows, sent key chips, legacy history masking, 320px themes, manager key filtering without notices, manager drag payload, reference drop/deduplication/removal/restoration, key-only sends and the key button and $ key pickers passed.');
+  console.log('Secure input: no masking notice, lock opens the secure key window, no composer value rows, sent key chips, legacy history masking, 320px themes, manager key filtering without notices, manager drag payload, reference drop/deduplication/removal/restoration, key-only sends and the $ key picker (bare "$" lists all keys and opens the key window) passed.');
 }
 module.exports = { checkSecureInput };

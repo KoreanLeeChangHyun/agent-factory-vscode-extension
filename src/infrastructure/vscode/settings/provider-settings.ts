@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { execFile } from "node:child_process";
 import { localize } from "../../../common/localization";
-import { readInstalledCodexPluginVersion } from "../../agent-factory/plugin/plugin-dependency";
+import { readInstalledCodexPlugin, type InstalledCodexPlugin } from "../../agent-factory/plugin/plugin-dependency";
 import { ensureAgentFactoryCodexRuntime } from "../../agent-factory/plugin/codex-plugin-setup";
 import { ensureAgentFactoryClaudePlugin, readInstalledClaudePluginVersion } from "../../agent-factory/plugin/claude-plugin-dependency";
 import { ensureAgentFactoryAntigravityPlugin, installedAntigravityPluginVersion } from "../../agent-factory/plugin/antigravity-plugin-dependency";
@@ -169,13 +169,18 @@ export interface ProviderVersions {
   readonly pluginCurrent?: boolean;
   /** Why the installed plugin version could not be read (for example, the CLI's own plugin list failed). */
   readonly pluginError?: string;
+  /** CLI evidence for the displayed Codex version, retained across settings refreshes. */
+  readonly pluginSource?: InstalledCodexPlugin["source"];
 }
 
 const VERSION_PROBE_TIMEOUT_MS = 5_000;
-const PLUGIN_VERSION_READERS: Readonly<Record<ProviderId, (requiredVersion?: string) => Promise<string | undefined>>> = {
-  codex: requiredVersion => readInstalledCodexPluginVersion(undefined, requiredVersion),
-  claude: () => readInstalledClaudePluginVersion(),
-  antigravity: () => installedAntigravityPluginVersion()
+const PLUGIN_VERSION_READERS: Readonly<Record<ProviderId, (requiredVersion?: string) => Promise<Pick<ProviderVersions, "plugin" | "pluginSource">>>> = {
+  codex: async requiredVersion => {
+    const installed = await readInstalledCodexPlugin(undefined, requiredVersion);
+    return installed ? { plugin: installed.version, pluginSource: installed.source } : {};
+  },
+  claude: async () => ({ plugin: await readInstalledClaudePluginVersion() }),
+  antigravity: async () => ({ plugin: await installedAntigravityPluginVersion() })
 };
 
 function probeCliVersion(executable: string): Promise<string | undefined> {
@@ -195,14 +200,14 @@ export function providerVersions(): Partial<Readonly<Record<ProviderId, Provider
 
 /**
  * Look up each detected provider's CLI and Agent Factory plugin version. Read-only: never installs
- * or updates anything. Spawns one or two short-lived processes per detected provider, so this is
+ * or updates anything. Codex can query each configured marketplace separately, so this is
  * called on request (opening the providers settings tab, or a manual refresh), not on every detect.
  */
 export async function refreshProviderVersions(requiredVersion?: string): Promise<Partial<Readonly<Record<ProviderId, ProviderVersions>>>> {
   const detected = providerStatuses().filter((status): status is ProviderStatus & { path: string } => status.detected && typeof status.path === "string");
   const entries = await Promise.all(detected.map(async status => {
     const [cli, read] = await Promise.all([probeCliVersion(status.path), PLUGIN_VERSION_READERS[status.id](requiredVersion).then(
-      plugin => ({ plugin }),
+      result => result,
       (error: unknown) => ({ plugin: undefined, error: error instanceof Error && error.message ? error.message : String(error) })
     )]);
     const { plugin } = read;
@@ -211,6 +216,7 @@ export async function refreshProviderVersions(requiredVersion?: string): Promise
     return [status.id, {
       ...(cli ? { cli } : {}),
       ...(plugin ? { plugin } : {}),
+      ...("pluginSource" in read && read.pluginSource ? { pluginSource: read.pluginSource } : {}),
       ...(requiredVersion ? { pluginCurrent: pluginVersionIsCurrent(plugin, requiredVersion) } : {})
     }] as const;
   }));

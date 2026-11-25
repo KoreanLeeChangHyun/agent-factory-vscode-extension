@@ -38,7 +38,8 @@ test("the editor tab icon files are generated from the shared set", function () 
 
 test("the settings home tiles and buttons draw the shared icons", function () {
   const home = read("templates/control-home.html");
-  const expected = { dashboard: "dashboard", logs: "logs", docs: "docs", notes: "notes", connections: "connections", secrets: "secrets" };
+  assert.equal(home.includes('data-control-open="logs"'), false, "the logs are a dashboard tab, not a separate tile");
+  const expected = { dashboard: "dashboard", docs: "docs", notes: "notes", connections: "connections", secrets: "secrets" };
   for (const [view, icon] of Object.entries(expected)) {
     const button = new RegExp(`data-control-open="${view}"[^>]*><svg[^>]*viewBox="0 0 24 24"[^>]*>.*?<path d="([^"]+)"`).exec(home);
     assert.equal(button?.[1], paths[icon], `${view} tile`);

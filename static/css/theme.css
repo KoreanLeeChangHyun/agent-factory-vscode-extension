@@ -50,6 +50,14 @@
   --af-icon-size-large: 20px;
   --af-icon-stroke-width: 1.7;
   --af-motion-scale: 1;
+  /* Shared motion (Human 2026-11-15, message 5bcdc85a: "애니메이션 같은거 전체적으로 부드럽게"). Every one-off transition
+     and entrance uses these; repeating progress marks keep their own period and linear/ease curves. No overshoot. */
+  --af-motion-short: calc(120ms * var(--af-motion-scale)); /* hover, focus and colour changes */
+  --af-motion-medium: calc(200ms * var(--af-motion-scale)); /* unfolding, appearing, moving within a view */
+  --af-motion-long: calc(320ms * var(--af-motion-scale)); /* whole-view changes and long moves */
+  --af-ease-standard: cubic-bezier(.2, 0, 0, 1); /* decelerate: the default and every entrance */
+  --af-ease-enter: var(--af-ease-standard);
+  --af-ease-exit: cubic-bezier(.3, 0, 1, 1); /* accelerate: leaving */
 }
 @media (forced-colors: active) {
   :root {

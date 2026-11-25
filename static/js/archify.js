@@ -12,6 +12,8 @@
     if (message?.type === "error") {
       globalThis.AgentFactoryArchifyProblems.render(problems, message, reveal);
       status.hidden = true; problems.hidden = false;
+      // A rendered diagram replaces this page; its findings end the tab's loading screen here.
+      globalThis.AgentFactoryPageLoader?.ready();
     }
   });
   vscode.postMessage({ type: "ready" });

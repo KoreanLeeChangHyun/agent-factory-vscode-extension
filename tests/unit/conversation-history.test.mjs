@@ -162,7 +162,7 @@ const script = await readChatSource();
 const handler = script.slice(script.indexOf('      case "conversation.history":'), script.indexOf('      case "sessions.open":'));
 function deliver(state, message) {
   runInNewContext(`switch (message.type) { ${handler} }`, { state, message, renderTimeline() {}, scheduleTimelineRender() {}, updateModeControls() {}, persist() {},
-    chatTopicReferences: { historyLoaded() {} }, chatRequestTracker: { historyLoaded() {} } });
+    chatRequestTracker: { historyLoaded() {} } });
 }
 const messages = [
   { type: "user", id: "u1", runId: "run-1", text: "question" },

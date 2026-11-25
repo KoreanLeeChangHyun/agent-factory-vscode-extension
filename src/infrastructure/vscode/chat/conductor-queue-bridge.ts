@@ -5,6 +5,7 @@ import type { ExecutionMode } from "../../agent-factory/runtime/agent-client";
 import { createHash, randomUUID } from "node:crypto";
 import { effectiveResolver } from "../../../core/config/agent-settings";
 import { localize } from "../../../common/localization";
+import { userShellContext } from "../../../modules/chat/user-shell-context";
 import * as vscode from "vscode";
 
 export interface ConductorQueueHost {
@@ -154,7 +155,9 @@ export class ConductorQueueBridge implements vscode.Disposable {
     if (!managed.state.projectRoot) throw new Error(localize("ui.no.workspace"));
     if (!this.conductorPanels.has(managed.state.panelId)) await this.syncConductorQueue(managed);
     const accepted = await this.conductorQueue(managed.state.projectRoot).request("ingest", { chatId: this.conductorChatId(managed), class: "conversation",
-      payload: { clientMessageId: message.id, text: message.text, ...(message.conductorTarget ?? {}) }, sentAt: Date.now() / 1000 }) as { inputId: string; acceptedAt: string };
+      payload: { clientMessageId: message.id,
+        // The Human's shell-mode commands go with this message to whichever session it reaches; the chat hides the block.
+        text: message.text + userShellContext(message.execution.shellResults), ...(message.conductorTarget ?? {}) }, sentAt: Date.now() / 1000 }) as { inputId: string; acceptedAt: string };
     await this.host.post(managed.panel, { type: "conductor.accepted", id: message.id, text: message.text, acceptedAt: accepted.acceptedAt, inputId: accepted.inputId });
   }
 }

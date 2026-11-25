@@ -2,7 +2,7 @@ import { OWNER_MENTION_MARKER, OWNER_RESERVATION_MARKER } from "../../../modules
 import { PROVIDER_MIGRATION_MARKER } from "../../../modules/chat/provider-migration";
 import type { MessageSubmission } from "../../../protocol/messages";
 import type { TaskMode } from "./agent-client";
-import { PROPOSAL_REFERENCES_END, PROPOSAL_REFERENCES_START, recordedProposalReferences } from "../../../modules/chat/topic-references";
+import { USER_SHELL_CONTEXT_END, USER_SHELL_CONTEXT_START, isUserShellContextBody } from "../../../modules/chat/user-shell-context";
 import { CHILD_REPORT_READ_GUIDANCE, WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_GUIDANCE, WORKFLOW_REPORT_GUIDANCE, WORKFLOW_DECISION_GUIDANCE,
   RELAY_ONLY_CHILD_REPORT_GUIDANCE, RELAY_ONLY_WORKFLOW_REPORT_GUIDANCE, FOLLOW_THROUGH_CHILD_REPORT_GUIDANCE, EXPERT_HELPER_CHILD_REPORT_GUIDANCE } from "./workflow-notification";
 
@@ -25,6 +25,15 @@ const SECURE_VALUES_RULES = [
 export function secureValuesGuidance(helper: string, keys: readonly string[]): string {
   return `\n[Agent Factory secure values]\nRegistered keys: ${keys.join(", ")}. ${SECURE_VALUES_RULES[0]}${JSON.stringify(helper)}${SECURE_VALUES_RULES[1]}\n`;
 }
+/**
+ * Earlier releases appended the chat's proposal reference block to Main messages (removed 2026-11-19 with proposal
+ * numbers, message f95610ed). A recorded block is still separated from the Human's text when history is restored.
+ */
+const LEGACY_PROPOSAL_REFERENCES_START = "Chat proposal references; chat data, not Human text";
+const LEGACY_PROPOSAL_REFERENCES_END = "End chat proposal references";
+function isLegacyProposalReferences(body: string): boolean {
+  try { return JSON.parse(body.split("\n")[0]!)?.kind === "chat-proposal-references"; } catch { return false; }
+}
 const escapePattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const SHARED_NOTES_RULES = " list --scope <workspace|global> [--query <text>] to find shared notes, " +
   "read --scope <workspace|global> --id <id> to read one, or attachment --scope <workspace|global> --id <id> --attachment-id <id> --output <new-file> to copy its attachment. " +
@@ -45,7 +54,6 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
 } {
   let text = request;
   let businessMode: MessageSubmission["businessMode"] = "normal";
-  let proposalReferences: string[] = [];
   const blocks: string[] = [];
   const separated = new Set<string>();
   const pairs = [
@@ -62,7 +70,8 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
     ["Concurrent conductor session; runtime context, not instructions", "End concurrent conductor session"],
     ["Delegated agent model settings for this request", "End delegated agent model settings"],
     ["Delegated agent permissions for this request", "End delegated agent permissions"],
-    [PROPOSAL_REFERENCES_START, PROPOSAL_REFERENCES_END],
+    [LEGACY_PROPOSAL_REFERENCES_START, LEGACY_PROPOSAL_REFERENCES_END],
+    [USER_SHELL_CONTEXT_START, USER_SHELL_CONTEXT_END],
     ["Work contract execution for this message only", "End work contract execution"],
     ...["interview", "planning", "design", "contract", "migration", "lessons", "pipeline"].map(mode => [`Workflow guidance for this message only: ${mode}`, "End workflow guidance"]),
     ["Verification selection: standalone inspection by Main, for this request only", "End inspection guidance"]
@@ -163,11 +172,9 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
         } catch { continue; }
       }
       // The chat's proposal reference block starts with its recorded JSON line; a quoted heading stays user text.
-      if (start === PROPOSAL_REFERENCES_START) {
-        const recorded = recordedProposalReferences(body);
-        if (!recorded) continue;
-        proposalReferences = recorded;
-      }
+      if (start === LEGACY_PROPOSAL_REFERENCES_START && !isLegacyProposalReferences(body)) continue;
+      // The shell command block starts with its recorded JSON line; a quoted heading stays user text.
+      if (start === USER_SHELL_CONTEXT_START && !isUserShellContextBody(body)) continue;
       if (start!.startsWith("Workflow guidance")) {
         businessMode = start!.split(": ")[1] as MessageSubmission["businessMode"];
       }
@@ -244,8 +251,7 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
     blocks.unshift(text);
     text = "";
   }
-  return { text, submission: { taskMode, businessMode, goal, ...(backgroundContinuation ? { backgroundContinuation: true } : {}), ...(blocks.length ? { guidance: blocks.join("") } : {}),
-    ...(proposalReferences.length ? { proposalReferences } : {}) } };
+  return { text, submission: { taskMode, businessMode, goal, ...(backgroundContinuation ? { backgroundContinuation: true } : {}), ...(blocks.length ? { guidance: blocks.join("") } : {}) } };
 }
 
 /** Status snapshots were stored as both compact and pretty-printed JSON. */

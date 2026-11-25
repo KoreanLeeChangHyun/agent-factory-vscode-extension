@@ -1,3 +1,4 @@
+const { settleTransitions } = require('../support/settle-transitions.cjs');
 const { installStandaloneFlow } = require('./standalone-flow.cjs');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
@@ -616,6 +617,7 @@ async function checkFlowControlTheme(page, _board) {
           '--vscode-editor-foreground': light ? '#333333' : '#cccccc', '--vscode-panel-border': light ? '#cccccc' : '#454545' })) root.style.setProperty(key, value);
       }, mode);
       await page.mouse.move(1, 1); await page.locator('#control-flow-view').focus();
+      await settleTransitions(page);
       const inputStyle = await palette(select), buttonStyle = await palette(refresh);
       assert.equal(buttonStyle.background, 'rgba(0, 0, 0, 0)', 'Refresh remains a quiet icon action');
       const referenceStyle = await palette(page.locator('#maestro-filter-toggle'));
@@ -627,16 +629,24 @@ async function checkFlowControlTheme(page, _board) {
       const pointer = await palette(select);
       assert.equal(await select.evaluate(node => document.activeElement === node), true,
         'Toggling a filter preserves button focus');
-      assert.equal(pointer.outlineWidth, '2px');
-      assert.equal(pointer.outlineStyle, 'solid');
-      assert.equal(pointer.outline, mode === 'high-contrast' ? 'rgb(255, 176, 0)' : 'rgb(50, 150, 246)');
+      // A click draws no focus ring (Human 2026-11-14, message e8495cfb); keyboard focus keeps the theme ring.
+      assert.equal(pointer.outlineStyle, 'none', 'Pointer focus draws no ring');
       await page.screenshot({ path: path.join(evidence, mode + '-pointer-focus.png') });
-      await search.focus();
-      assert.equal((await palette(search)).outline, pointer.outline, 'Search and select use the same keyboard focus');
-      await refresh.focus();
-      assert.equal((await palette(refresh)).outline, pointer.outline, 'Buttons use the same keyboard focus');
+      await search.click();
+      assert.equal((await palette(search)).outlineStyle, 'none', 'A clicked search field draws no ring either');
+      await page.keyboard.press('Shift');
+      await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))); await select.focus();
+      const keyboard = await palette(select);
+      assert.equal(keyboard.outlineWidth, '2px');
+      assert.equal(keyboard.outlineStyle, 'solid');
+      assert.equal(keyboard.outline, mode === 'high-contrast' ? 'rgb(255, 176, 0)' : 'rgb(50, 150, 246)');
+      await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))); await search.focus();
+      assert.equal((await palette(search)).outline, keyboard.outline, 'Search and select use the same keyboard focus');
+      await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))); await refresh.focus();
+      assert.equal((await palette(refresh)).outline, keyboard.outline, 'Buttons use the same keyboard focus');
       await page.screenshot({ path: path.join(evidence, mode + '-focus.png') });
       await refresh.hover();
+      await settleTransitions(page);
       assert.equal(await refresh.evaluate(node => getComputedStyle(node).backgroundColor), await refresh.evaluate(node => {
         const probe = document.createElement('span'); probe.style.background = 'var(--af-hover-background)'; node.append(probe);
         const colour = getComputedStyle(probe).backgroundColor; probe.remove(); return colour;

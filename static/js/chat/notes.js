@@ -5,6 +5,11 @@ globalThis.AgentFactoryChat.notes = function (host) {
   const {
     saved, persist, vscode, t
   } = host;
+  // Typing writes the screen state once input pauses; other changes keep the immediate write.
+  const persistSoon = host.persistSoon || persist;
+  // A note is saved after this pause in typing. Leaving the note, hiding the screen and
+  // attachment, sharing and navigation actions write it at once.
+  const TYPING_SAVE_DELAY = 1000;
 
   const notesPanel = document.getElementById("notes-panel");
   const notesScopeTabs = Array.from(document.querySelectorAll("[data-notes-scope]"));
@@ -145,7 +150,8 @@ globalThis.AgentFactoryChat.notes = function (host) {
     document.getElementById("notes-content").setAttribute("aria-labelledby", "notes-tab-" + selectedNotesScope);
   }
   function selectNotesScope(tab) {
-    if (noteSending || noteMoving || noteDirty || attachmentBusy() || folderOperation || folderEdit || tab.disabled || tab.dataset.notesScope === selectedNotesScope) return;
+    if (noteMoving || attachmentBusy() || folderOperation || folderEdit || tab.disabled || tab.dataset.notesScope === selectedNotesScope) return;
+    if (noteSending || noteDirty) { whenSaved(() => selectNotesScope(tab)); return; }
     selectedNotesScope = tab.dataset.notesScope;
     selectedNoteFolder = "";
     try { localStorage.setItem("agentFactory.notes.scope", selectedNotesScope); } catch { /* Webview state is also saved. */ }
@@ -165,45 +171,67 @@ globalThis.AgentFactoryChat.notes = function (host) {
       notesScopeTabs[next].focus();
     });
   }
-  document.getElementById("notes-new").addEventListener("click", function () {
+  function createNote() {
     if (noteMoving || attachmentBusy() || folderOperation || folderEdit) return;
-    if (noteSending || noteDirty) return;
+    if (noteSending || noteDirty) { whenSaved(createNote); return; }
     noteDraft = { folder: selectedNoteFolder, scope: selectedNotesScope, id: crypto.randomUUID(), title: "", body: "", revision: 0 };
     noteDirty = true;
     noteFailed = false;
     renderNoteEditor();
     saveNote();
     notesTitle.focus();
-  });
-  document.getElementById("notes-back").addEventListener("click", function () {
-    if (noteSending || noteDirty || attachmentBusy()) return;
+  }
+  document.getElementById("notes-new").addEventListener("click", createNote);
+  function closeNote() {
+    if (attachmentBusy()) return;
+    if (noteSending || noteDirty) { whenSaved(closeNote); return; }
     noteDraft = null;
     persist();
     loadNotes();
-  });
+  }
+  document.getElementById("notes-back").addEventListener("click", closeNote);
+  // Each key only records the draft: the screen state and the note are written once typing pauses.
   for (const field of [notesTitle, notesBody]) field.addEventListener("input", function () {
     if (!noteDraft) return;
     noteDraft.title = notesTitle.value;
     noteDraft.body = notesBody.value;
+    const wasDirty = noteDirty;
     noteDirty = true;
-    persist();
-    refreshNoteControls();
+    persistSoon();
+    if (!wasDirty) refreshNoteControls();
     clearTimeout(noteSaveTimer);
-    noteSaveTimer = setTimeout(saveNote, 200);
+    noteSaveTimer = setTimeout(saveNote, TYPING_SAVE_DELAY);
   });
+  // An action that leaves or changes the open note runs once its edits are acknowledged.
+  // The controls stay enabled while typing is saved, so the list and toolbar do not dim on each save.
+  // A failed or unconfirmed write keeps the note open and drops the action.
+  let afterSave = null;
+  function whenSaved(action) {
+    if (noteFailed) { afterSave = null; notesStatus.textContent = t("notes.draft.busy"); return; }
+    afterSave = action;
+    saveNote();
+  }
+  function runAfterSave() {
+    if (!afterSave || noteDirty || noteSending || noteFailed) return;
+    const action = afterSave;
+    afterSave = null;
+    action();
+  }
   document.getElementById("notes-copy").addEventListener("click", function () {
     // Copies only the body text; attachments travel with "Insert into input".
     vscode.postMessage({ type: "message.copy", text: notesBody.value });
     notesStatus.textContent = "";
   });
   let insertRequest;
-  shareButton.addEventListener("click", function () {
-    if (!noteDraft || noteSending || noteDirty || noteMoving || attachmentBusy() || folderOperation || folderEdit) return;
+  function toggleShare() {
+    if (!noteDraft || noteMoving || attachmentBusy() || folderOperation || folderEdit) return;
+    if (noteSending || noteDirty) { whenSaved(toggleShare); return; }
     noteDraft.shared = noteDraft.shared !== true;
     noteDirty = true;
     persist();
     saveNote();
-  });
+  }
+  shareButton.addEventListener("click", toggleShare);
   insertButton.addEventListener("click", function () {
     if (insertRequest || uploadsBusy()) return;
     insertRequest = crypto.randomUUID();
@@ -541,26 +569,36 @@ globalThis.AgentFactoryChat.notes = function (host) {
     } else { finishNotesDrag(); saveNote(); }
     renderExplorer();
   }
+  // Only changed values are written, so a refresh does not restyle controls that keep their state.
+  function setDisabled(element, disabled) { if (element.disabled !== disabled) element.disabled = disabled; }
+  function notesBlocked() {
+    // Unsaved typing is not a block: navigation waits for its save (whenSaved). A failed write is.
+    return Boolean(noteFailed || noteMoving || attachmentBusy() || folderOperation || folderEdit);
+  }
   function refreshNoteControls() {
-    const pending = Boolean(noteSending || noteDirty || noteMoving || attachmentBusy() || folderOperation || folderEdit);
-    document.getElementById("notes-new").disabled = pending;
-    notesFolderAdd.disabled = !notesLoaded || pending || Boolean(noteMoving);
-    notesSearch.disabled = Boolean(folderOperation || folderEdit);
+    const pending = notesBlocked();
+    setDisabled(document.getElementById("notes-new"), pending);
+    setDisabled(notesFolderAdd, !notesLoaded || pending);
+    setDisabled(notesSearch, Boolean(folderOperation || folderEdit));
     const folderInput = notesPanel.querySelector(".notes-folder-name-editor");
-    if (folderInput) folderInput.disabled = Boolean(folderOperation);
-    for (const tab of notesScopeTabs) tab.disabled = pending;
-    document.getElementById("notes-back").disabled = pending;
+    if (folderInput) setDisabled(folderInput, Boolean(folderOperation));
+    for (const tab of notesScopeTabs) setDisabled(tab, pending);
+    setDisabled(document.getElementById("notes-back"), pending);
     // Typing continues while files are copied: imports never change the note revision.
-    notesTitle.disabled = Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
-    notesBody.disabled = Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
-    attachButton.disabled = !noteDraft || Boolean(attachmentPending || noteMoving || folderOperation || folderEdit);
-    insertButton.disabled = Boolean(insertRequest || uploadsBusy());
-    shareButton.disabled = !noteDraft || pending;
+    setDisabled(notesTitle, Boolean(attachmentPending || noteMoving || folderOperation || folderEdit));
+    setDisabled(notesBody, Boolean(attachmentPending || noteMoving || folderOperation || folderEdit));
+    setDisabled(attachButton, !noteDraft || Boolean(attachmentPending || noteMoving || folderOperation || folderEdit));
+    setDisabled(insertButton, Boolean(insertRequest || uploadsBusy()));
+    setDisabled(shareButton, !noteDraft || pending);
     // Display the acknowledged state, including when a sharing write fails.
     const shared = noteRecords.find(note => note.id === noteDraft?.id)?.shared === true;
-    shareButton.setAttribute("aria-pressed", String(shared));
-    shareButton.textContent = t(shared ? "notes.unshare" : "notes.share");
-    for (const button of notesList.querySelectorAll("[data-note-id]")) button.disabled = pending;
+    if (shareButton.getAttribute("aria-pressed") !== String(shared)) shareButton.setAttribute("aria-pressed", String(shared));
+    const shareLabel = t(shared ? "notes.unshare" : "notes.share");
+    if (shareButton.textContent !== shareLabel) shareButton.textContent = shareLabel;
+    for (const button of notesList.querySelectorAll("[data-note-id]")) {
+      setDisabled(button, pending);
+      if (button.draggable === pending) button.draggable = !pending;
+    }
     document.getElementById("notes-save-copy").hidden = !noteFailed;
   }
   let editorOwner = "";
@@ -619,22 +657,27 @@ globalThis.AgentFactoryChat.notes = function (host) {
   function reconcileNote() {
     if (!noteSending) return;
     noteFailed = true;
+    afterSave = null;
     notesStatus.textContent = t("notes.save.unconfirmed");
     refreshNoteControls();
     noteReconcileRequest ||= crypto.randomUUID();
     vscode.postMessage({ type: "notes.list", scope: noteSending.scope, requestId: noteReconcileRequest });
     noteAckTimer = setTimeout(reconcileNote, 30000);
   }
-  window.addEventListener("pagehide", () => clearTimeout(noteAckTimer));
-  notesFolderAdd.addEventListener("click", () => {
-    if (!notesLoaded || noteDirty || noteSending || attachmentBusy() || noteMoving || folderOperation || folderEdit) return;
+  window.addEventListener("pagehide", () => { saveNote(); clearTimeout(noteAckTimer); });
+  // A hidden editor tab writes the paused note at once instead of waiting for the typing pause.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveNote(); });
+  function addFolder() {
+    if (!notesLoaded || attachmentBusy() || noteMoving || folderOperation || folderEdit) return;
+    if (noteDirty || noteSending) { whenSaved(addFolder); return; }
     folderOperation = { kind: "create", requestId: crypto.randomUUID(), scope: selectedNotesScope };
     notesSearch.value = "";
     renderNoteFolders();
     refreshNoteControls();
     notesStatus.textContent = "";
     vscode.postMessage({ type: "notes.folder.create", requestId: folderOperation.requestId, scope: selectedNotesScope, parent: selectedNoteFolder, name: t("notes.folder.default") });
-  });
+  }
+  notesFolderAdd.addEventListener("click", addFolder);
   function focusFolderEditor(select = false) {
     const input = notesPanel.querySelector(".notes-folder-name-editor");
     if (!notesPanel.hidden && input && !input.disabled) { input.focus(); if (select) input.select(); }
@@ -688,7 +731,10 @@ globalThis.AgentFactoryChat.notes = function (host) {
     dragElement = null; draggedItem = null;
   }
   function beginNotesDrag(event, item) {
-    if (!notesLoaded || noteMoving || noteDirty || noteSending || attachmentBusy() || folderOperation || folderEdit) { event.preventDefault(); return; }
+    if (!notesLoaded || noteMoving || noteDirty || noteSending || attachmentBusy() || folderOperation || folderEdit) {
+      // Unsaved typing is written now, so the next drag can start.
+      event.preventDefault(); saveNote(); return;
+    }
     finishNotesDrag();
     draggedItem = { ...item, scope: selectedNotesScope };
     notesListView.classList.add("notes-dragging");
@@ -837,7 +883,7 @@ globalThis.AgentFactoryChat.notes = function (host) {
     for (const note of visibleNotes) {
       const row = document.createElement("div"); row.className = "notes-entry";
       const button = document.createElement("button"); button.type = "button"; button.textContent = note.title || t("notes.untitled"); button.draggable = true; button.dataset.noteId = note.id;
-      button.disabled = Boolean(folderOperation || folderEdit || noteDirty || noteSending || attachmentBusy()); button.draggable = !button.disabled;
+      button.disabled = notesBlocked(); button.draggable = !button.disabled;
       button.setAttribute("aria-current", String(noteDraft?.id === note.id));
       button.addEventListener("dragstart", event => beginNotesDrag(event, { kind: "note", id: note.id }));
       button.addEventListener("click", () => {
@@ -854,9 +900,11 @@ globalThis.AgentFactoryChat.notes = function (host) {
     if (noteDraft?.scope === scope && noteDraft?.id === id) {
       notesBody.focus(); return true;
     }
-    if (folderOperation || folderEdit || noteMoving || noteSending || noteDirty || attachmentBusy()) {
+    if (folderOperation || folderEdit || noteMoving || attachmentBusy() || noteFailed) {
       notesStatus.textContent = t("notes.draft.busy"); return false;
     }
+    // Switching notes writes the open note now and opens the other one once the write is acknowledged.
+    if (noteSending || noteDirty) { whenSaved(() => openStoredNote(scope, id)); return true; }
     pendingStoredNote = { scope, id };
     if (scope !== selectedNotesScope) {
       selectNotesScope(notesScopeTabs.find(tab => tab.dataset.notesScope === scope));
@@ -1033,11 +1081,26 @@ globalThis.AgentFactoryChat.notes = function (host) {
       noteFailed = false;
       notesStatus.textContent = "";
       noteDraft.revision = message.note.revision;
-      rememberNote(message.note); renderNoteFolders();
+      const previous = noteRecords.find(note => note.id === message.note.id);
+      rememberNote(message.note); updateNoteRow(message.note, previous);
       if (noteDirty) saveNote();
     }
+    if (message.error) afterSave = null;
     persist();
     refreshNoteControls();
+    runAfterSave();
+  }
+  // A content save changes at most one row's title. A new note, a folder change or a change
+  // in what the current search shows still redraws the list.
+  function updateNoteRow(note, previous) {
+    if (!notesLoaded) return;
+    const query = renderedNotesQuery;
+    const matches = value => value.normalize("NFC").toLowerCase().includes(query);
+    const title = note.title || t("notes.untitled");
+    const shown = !query || matches(title) || matches(note.folder || "");
+    const button = notesList.querySelector('[data-note-id="' + CSS.escape(note.id) + '"]');
+    if (!previous || (previous.folder || "") !== (note.folder || "") || Boolean(button) !== shown) { renderNoteFolders(); return; }
+    if (button && button.textContent !== title) button.textContent = title;
   }
 
   return {

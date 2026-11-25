@@ -26,10 +26,11 @@
 #maestro-workspace[data-domain-detail="true"] > #maestro-detail { min-width: 0; border: 0; }
 
 /* Provider identity colours for the model name; role colours stay on the role text. */
-.work-run-model[data-provider="codex"] { color: color-mix(in srgb, #10a37f 45%, var(--af-muted)); }
+/* Codex (OpenAI) in purple, as in the dashboard and usage bar (Human 2026-11-15, message 13f3329a). */
+.work-run-model[data-provider="codex"] { color: color-mix(in srgb, #b180d7 45%, var(--af-muted)); }
 .work-run-model[data-provider="claude"] { color: color-mix(in srgb, #d97757 45%, var(--af-muted)); }
 .work-run-model[data-provider="antigravity"] { color: color-mix(in srgb, #4c8df6 45%, var(--af-muted)); }
-.vscode-light .work-run-model[data-provider="codex"] { color: #0b6e56; }
+.vscode-light .work-run-model[data-provider="codex"] { color: #7a3eb1; }
 .vscode-light .work-run-model[data-provider="claude"] { color: #a4472a; }
 .vscode-light .work-run-model[data-provider="antigravity"] { color: #1f5fc4; }
 .domain-capacity { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 0; min-width: 0; margin: 0; }

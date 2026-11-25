@@ -116,12 +116,30 @@
     sash.setAttribute("role", "separator"); sash.setAttribute("aria-orientation", "vertical"); sash.setAttribute("aria-label", t("docs.resize"));
     const view = node("article", undefined, "docs-view"); view.tabIndex = -1;
     container.append(toolbar, pane, sash, view);
-    const experience = globalThis.AgentFactoryControlExperience?.({ list, view, vscode, t, nextId: () => ++sequence });
-    let syncData, syncReadId, syncWriteId, syncRefreshAgain = false, syncError = "";
+    const experience = globalThis.AgentFactoryControlExperience?.({ list, view, vscode, t, nextId: () => ++sequence,
+      sync: { back: () => switchMode?.("documents"), reconcile: () => reconcileSync(), run: () => startSync("sync") } });
+    let syncData, syncReadId, syncWriteId, syncWriteKind, syncOutcome, syncRefreshAgain = false, syncError = "";
     const syncTools = node("div", undefined, "docs-sync-tools"); syncTools.hidden = !experience;
-    const syncStatus = node("button", t("sync.checking"), "maestro-button docs-sync-status"); syncStatus.type = "button";
+    // The status chip opens the sync details: a state icon, the state and a chevron that turns while they are open.
+    const svg = (className, paths) => {
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); icon.setAttribute("viewBox", "0 0 16 16");
+      icon.setAttribute("aria-hidden", "true"); icon.setAttribute("focusable", "false"); icon.setAttribute("class", className);
+      for (const d of paths) { const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", d); icon.append(path); }
+      return icon;
+    };
+    const SYNC_ICONS = {
+      current: ["M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2Z", "M5.5 8.2 7.2 10l3.3-3.6"],
+      outdated: ["M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2Z", "M8 5v5.5M5.7 8.4 8 10.7l2.3-2.3"],
+      attention: ["M8 2.2 14.2 13H1.8L8 2.2Z", "M8 6.5v3", "M8 11.4v.1"],
+      busy: ["M13 8a5 5 0 1 1-1.5-3.5", "M13 2.5v3h-3"],
+      idle: ["M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2Z", "M5.5 8h5"]
+    };
+    const syncStatus = node("button", undefined, "docs-sync-status"); syncStatus.type = "button";
     syncStatus.dataset.syncStatus = "true"; syncStatus.setAttribute("aria-expanded", "false");
-    syncStatus.setAttribute("aria-live", "polite");
+    syncStatus.setAttribute("aria-label", t("sync.details")); syncStatus.title = t("sync.details");
+    const syncLabel = node("span", t("sync.checking"), "docs-sync-label"); syncLabel.id = "docs-sync-label";
+    syncLabel.setAttribute("aria-live", "polite"); syncStatus.setAttribute("aria-describedby", syncLabel.id);
+    syncStatus.append(svg("docs-sync-icon", SYNC_ICONS.busy), syncLabel, svg("docs-sync-chevron", ["M4.5 6.5 8 10l3.5-3.5"]));
     const syncButton = node("button", t("sync.run"), "maestro-button"); syncButton.type = "button";
     syncButton.dataset.syncRun = "true"; syncButton.disabled = true;
     syncTools.append(syncStatus, syncButton);
@@ -139,8 +157,9 @@
         search.placeholder = t(mode === "documents" ? "docs.search" : "experience.search");
         search.setAttribute("aria-label", search.placeholder);
         syncStatus.setAttribute("aria-expanded", String(mode === "sync-status"));
+        if (mode !== "sync-status") syncOutcome = undefined;
         if (mode === "sync-status") {
-          experience.showSync(syncData || { hosts: [] }, syncError);
+          showSync();
           if (!syncData) refreshSync();
         } else if (mode !== "documents") experience.activate(mode, search.value);
         else { experience.deactivate(); listPending = readPending = false; rendered = undefined; reload(); renderList(); if (!current) renderHome(); }
@@ -150,19 +169,31 @@
     }
     toolbar.append(syncTools);
     syncStatus.addEventListener("click", () => switchMode?.(mode === "sync-status" ? "documents" : "sync-status"));
-    syncButton.addEventListener("click", () => {
+    syncButton.addEventListener("click", () => startSync("sync"));
+    /** Both writes apply the plan the reader last saw; a reconcile also backs changed copies up first. */
+    function startSync(kind) {
       if (syncWriteId !== undefined || syncReadId !== undefined || !syncData?.syncPlanId || !syncData.syncHosts?.length) return;
-      syncWriteId = ++sequence; syncError = ""; renderSyncHeader();
-      vscode.postMessage({ type: "docs.sync.request", requestId: syncWriteId, planId: syncData.syncPlanId });
-    });
+      syncWriteId = ++sequence; syncWriteKind = kind; syncError = ""; syncOutcome = undefined; renderSyncHeader();
+      if (kind === "reconcile" || mode === "sync-status") showSync();
+      vscode.postMessage({ type: "docs.sync.request", requestId: syncWriteId, planId: syncData.syncPlanId, ...(kind === "reconcile" ? { reconcile: true } : {}) });
+    }
+    function reconcileSync() { startSync("reconcile"); }
+    function showSync() {
+      experience.showSync(syncData || { hosts: [] }, syncOutcome?.error ? "" : syncError,
+        { reconciling: syncWriteId !== undefined && syncWriteKind === "reconcile", busy: syncWriteId !== undefined || syncReadId !== undefined, outcome: syncOutcome });
+    }
     function renderSyncHeader() {
       const states = (syncData?.hosts || []).filter(host => syncData?.syncHosts?.includes(host.host)).map(host => host.state);
       const conflict = states.some(state => ["conflict", "recovery-required", "partial"].includes(state));
       const state = syncWriteId !== undefined ? "syncing" : syncReadId !== undefined ? "checking" : conflict ? "conflict"
         : syncError || states.includes("error") ? "failed" : states.includes("source-missing") ? "sourceMissing"
           : !syncData?.syncHosts?.length ? "noTargets" : states.includes("outdated") ? "outdated" : "current";
-      syncStatus.textContent = t("sync.header." + state);
-      syncStatus.title = syncError || t("sync.details");
+      syncLabel.textContent = t("sync.header." + state);
+      if (syncStatus.dataset.state !== state) {
+        const icon = state === "syncing" || state === "checking" ? "busy" : state === "current" ? "current" : state === "outdated" ? "outdated"
+          : state === "noTargets" ? "idle" : "attention";
+        syncStatus.firstChild.replaceWith(svg("docs-sync-icon", SYNC_ICONS[icon]));
+      }
       syncStatus.dataset.state = state;
       syncButton.textContent = t(syncWriteId === undefined ? "sync.run" : "sync.running");
       syncButton.disabled = syncWriteId !== undefined || syncReadId !== undefined || !syncData?.syncPlanId || !syncData.syncHosts?.length;
@@ -179,15 +210,21 @@
         syncReadId = undefined; syncError = message.error || "";
         syncData = message.error ? undefined : message.data;
         renderSyncHeader();
-        if (mode === "sync-status") experience.showSync(syncData || { hosts: [] }, syncError);
+        if (mode === "sync-status") showSync();
         if (syncRefreshAgain) { syncRefreshAgain = false; refreshSync(); }
         return true;
       }
       if (message.type === "docs.sync.result" && message.requestId === syncWriteId) {
-        syncWriteId = undefined; syncError = message.error || "";
+        const kind = syncWriteKind;
+        syncWriteId = syncWriteKind = undefined; syncError = message.error || "";
         syncData = message.data; renderSyncHeader();
-        if (syncError) switchMode("sync-status");
-        else if (mode === "sync-status") experience.showSync(syncData || { hosts: [] });
+        const reconciled = message.data?.reconciled;
+        syncOutcome = kind !== "reconcile" ? undefined : syncError ? { error: syncError }
+          : { hosts: Array.isArray(reconciled?.hosts) ? reconciled.hosts.map(String) : [], backups: Array.isArray(reconciled?.backups) ? reconciled.backups.map(String) : [] };
+        // A sync that leaves a conflict or fails opens the details, where the conflict can be resolved.
+        if (syncError || syncStatus.dataset.state === "conflict" || kind === "reconcile") {
+          if (mode === "sync-status") showSync(); else switchMode("sync-status");
+        } else if (mode === "sync-status") showSync();
         else if (requested) reload(true);
         if (syncRefreshAgain || !syncData) { syncRefreshAgain = false; refreshSync(); }
         return true;

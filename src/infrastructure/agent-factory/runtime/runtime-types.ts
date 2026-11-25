@@ -9,6 +9,19 @@ import type { WorkProfile } from "../../../common/types/agent-models";
 /** Activity details inside a RunUpdate, whose own `kind` is the update discriminant. */
 export type ActivityDetails = Omit<ProtocolActivityDetails, "kind"> & { readonly activityKind?: ActivityKind };
 
+export const COMPACTION_STATUSES = ["compacted", "busy", "unsupported", "no-conversation"] as const;
+
+/** The runtime's answer to compacting one session's conversation now (`exec.py compact-conversation`). */
+export interface ConversationCompaction {
+  readonly status: typeof COMPACTION_STATUSES[number];
+  readonly provider?: string;
+  /** Why nothing was compacted (busy, unsupported, no conversation). */
+  readonly reason?: string;
+  readonly before?: { readonly usedTokens: number; readonly contextWindowTokens?: number };
+  readonly after?: { readonly usedTokens: number; readonly contextWindowTokens?: number };
+  readonly compactedAt?: string;
+}
+
 export interface ContextUsage {
   readonly usedTokens: number;
   readonly contextWindowTokens: number;
@@ -46,9 +59,16 @@ export interface RunStatus {
   readonly status: string;
 }
 
+/** What a run reported it did: the paths it changed itself and its own checks (never a separate Verification pass). */
+export interface RunOutcome {
+  readonly changedPaths: readonly string[];
+  readonly checks: "passed" | "failed" | "not-run";
+}
+
 export interface RunResult extends RunStatus {
   readonly images?: readonly GeneratedImageTypes.GeneratedImage[];
   readonly decisionKind?: "approval" | "clarification";
+  readonly outcome?: RunOutcome;
   readonly text: string;
 }
 

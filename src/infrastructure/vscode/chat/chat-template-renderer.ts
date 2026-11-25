@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
+import { withPageLoader } from "../webview-loading";
 
 export class ChatTemplateRenderer {
   public constructor(private readonly extensionUri: vscode.Uri) {}
@@ -68,7 +69,9 @@ export class ChatTemplateRenderer {
       html = html.replace("</head>", `<link rel="stylesheet" href="${styles}/work-chat.css" /></head>`)
         .replace("<head>", `<head><script id="work-chat-bootstrap" type="application/json" nonce="${escapeAttribute(nonce)}">${bootstrap}</script><script nonce="${escapeAttribute(nonce)}" src="${scripts}/work-chat-api.js"></script>`);
     }
-    return html;
+    // The tab's loading screen continues in the page until its first data is drawn. An embedded chat opens later
+    // inside another page, so it counts toward the slow notice from its own start, not from that page's tab.
+    return withPageLoader(html, nonce, options.embedded ? undefined : webview);
   }
 }
 

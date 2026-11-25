@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 // The chat and the control center's performer results share this helper from the Markdown module.
 const script = readFileSync(new URL("../../static/js/chat/markdown.js", import.meta.url), "utf8");
-const helper = script.slice(script.indexOf("  function assistantDisplayText("), script.indexOf("  /** An answer's body"));
+const helper = script.slice(script.indexOf("  function stripProposalMarks("), script.indexOf("  /** An answer's body"));
 const context = {};
 vm.runInNewContext(helper, context);
 
@@ -34,6 +34,21 @@ test("ordinary JSON and malformed envelopes remain source-faithful", () => {
     "{not json",
     "plain text"
   ]) assert.equal(context.assistantDisplayText(value), value);
+});
+
+// Proposal numbers were removed (Human 2026-11-19, message f95610ed): a [[proposal: ...]] or [[topic: ...]] mark in a new
+// or stored answer shows as plain text, never as a number badge or the raw mark.
+test("proposal and topic marks render as plain text without numbers", () => {
+  const answer = "[[topic: #12 캐시 정리]]\n\n1. [[proposal: x]] 캐시를 지웁니다.\n2. [[proposal: 재시작]] **재시작** 후 확인합니다.\n" +
+    "- [[proposal:  ]] 빈 제목\n\n```md\n[[proposal: 코드 예제]]\n```";
+  const shown = context.assistantDisplayText(answer);
+  assert.equal(shown, "캐시 정리\n\n1. x 캐시를 지웁니다.\n2. **재시작** 후 확인합니다.\n- 빈 제목\n\n```md\n[[proposal: 코드 예제]]\n```");
+  assert.doesNotMatch(shown.replace(/```[\s\S]*```/, ""), /\[\[|#12|#\d+-\d+/);
+  assert.equal(context.assistantDisplayText("### [[proposal: 단독 제안]]"), "### 단독 제안");
+  assert.equal(context.assistantDisplayText("[[topic: #3]]\n본문"), "\n본문");
+  const envelope = JSON.stringify({ decisionKind: null, resultPath: "/tmp/result.md", resultText: "- [[proposal: 선택지]] 설명", status: "completed" });
+  assert.equal(context.assistantDisplayText(envelope), "- 선택지 설명");
+  assert.equal(context.assistantDisplayText("plain [x] text"), "plain [x] text");
 });
 
 const documents = {};

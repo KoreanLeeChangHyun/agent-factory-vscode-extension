@@ -28,7 +28,12 @@ async function checkQueryHistory(page) {
   const titles = () => rows.locator('.work-query-title').allTextContents();
   const expected = chats.flatMap(chat => chat.routes.map(route => route.request));
   assert.deepEqual((await titles()).sort(), expected.slice().sort());
-  assert.equal(await page.locator('[data-kind="query-group"], [data-kind="helper"], .work-query-doc').count(), 0);
+  assert.equal(await page.locator('[data-kind="query-group"], .work-query-doc').count(), 0);
+  // The helper at work is listed on the right of its owner (Human 2026-11-14, "왼쪽은 담당자 질의 오른쪽은 보조자 실행 현황");
+  // the finished one (worker-b) is read in the chat, so exactly one helper line exists and none sits among the queries.
+  assert.equal(await page.locator('[data-kind="helper"]').count(), 1);
+  assert.equal(await page.locator('.work-owner-helpers [data-kind="helper"]').count(), 1);
+  assert.match(await page.locator('[data-kind="helper"] .work-helper-state').textContent(), /진행 중/);
   for (const width of [1400, 795, 360, 320]) {
     await page.setViewportSize({ width, height: 900 });
     const measurements = await rows.evaluateAll(nodes => nodes.map(node => {

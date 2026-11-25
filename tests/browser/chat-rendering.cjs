@@ -33,7 +33,15 @@ const scenarios = [
   ['--session-display-sync-only', page => require('./unified-work.cjs').checkSessionDisplaySync(page), true],
   ['--owner-session-limit-only', page => require('./unified-work.cjs').checkOwnerSessionLimit(page), true],
   ['--work-queries-only', page => require('./work-queries.cjs').checkWorkQueries(page), true],
+  ['--owner-window-smooth-only', page => require('./owner-window-smooth.cjs').checkOwnerWindowSmooth(page), true],
+  ['--owner-helper-docs-only', page => require('./owner-helper-docs.cjs').checkOwnerHelperDocs(page), true],
+  ['--finished-helpers-only', page => require('./finished-helpers.cjs').checkFinishedHelpers(page), true],
   ['--session-tabs-only', page => require('./session-tabs.cjs').checkSessionTabs(page), true],
+  ['--assignment-front-only', page => require('./session-tabs.cjs').checkAssignmentFront(page), true],
+  ['--owner-room-button-only', page => require('./owner-room-button.cjs').checkOwnerRoomButton(page), true],
+  ['--owner-compact-only', page => require('./owner-compact.cjs').checkOwnerCompact(page), true],
+  ['--owner-stop-cancel-only', page => require('./owner-stop-cancel.cjs').checkOwnerStopCancel(page), true],
+  ['--owner-model-menu-only', page => require('./owner-model-menu.cjs').checkOwnerModelMenu(page), true],
   ['--session-models-only', page => require('./unified-work.cjs').checkSessionModels(page), true],
   ['--ui-ux-safety-only', page => require('./ui-ux-safety.cjs').checkUiUxSafety(page), false],
   ['--answer-copy-only', page => require('./answer-copy.cjs').checkAnswerCopy(page), true],
@@ -55,7 +63,9 @@ const scenarios = [
   ['--worker-row-motion-only', page => require('./maestro.cjs').checkWorkerRowMotionView(page), true],
   ['--conductor-ui-only', page => require('./conductor-ui.cjs').checkConductorUI(page), false],
   ['--prompt-shortcuts-only', page => require('./prompt-shortcuts.cjs').checkPromptShortcuts(page), false],
+  ['--variables-manager-only', page => require('./variables-manager.cjs').checkVariablesManager(page), true],
   ['--input-history-only', page => require('./input-history.cjs').checkInputHistory(page), true],
+  ['--shell-mode-only', page => require('./shell-mode.cjs').checkShellMode(page), true],
   ['--composer-alignment-only', page => require('./composer-alignment.cjs').checkComposerAlignment(page), false],
   ['--control-appearance-only', page => require('./appearance.cjs').checkControlCenterAppearance(page), true],
   ['--appearance-only', page => require('./appearance.cjs').checkAppearance(page), true],
@@ -72,6 +82,7 @@ const scenarios = [
   ['--generated-images-only', page => require('./generated-images.cjs').checkGeneratedImages(page), true],
   ['--notes-only', page => require('./notes.cjs').checkNotes(page), true],
   ['--note-sharing-only', page => require('./notes.cjs').checkNoteSharing(page), true],
+  ['--note-performance-only', page => require('./notes.cjs').checkNotePerformance(page), true],
   ['--tab-focus-only', page => require('./tab-focus.cjs').checkTabFocus(page), true],
   ['--conversation-history-only', page => require('./conversation-history.cjs').checkConversationHistory(page), true],
   ['--streaming-parity-only', page => require('./rich-markdown.cjs').checkStreamingParity(page), true],
@@ -107,7 +118,7 @@ const scenarios = [
   ['--astra-stars-only', page => checkAstraStars(page), true],
   ['--work-units-only', page => require('./work-units.cjs').checkWorkUnits(page), true],
   ['--interview-choices-only', page => require('./interview-choices.cjs').checkInterviewChoices(page), true],
-  ['--topic-references-only', page => require('./topic-references.cjs').checkTopicReferences(page), true],
+  ['--decision-interview-only', page => require('./decision-interview.cjs').checkDecisionInterview(page), true],
   ['--request-tracking-only', page => require('./request-tracking.cjs').checkRequestTracking(page), true],
   ['--control-toolbar-only', page => require('./control-toolbar.cjs').checkControlToolbar(page), true],
   ['--conductor-sessions-only', page => require('./conductor-sessions.cjs').checkConductorSessions(page), true],
@@ -123,6 +134,7 @@ const scenarios = [
   ['--real-docs-only', page => require('./real-docs.cjs').renderRealDocs(page), true],
   ['--real-work-tree-only', page => require('./real-work-tree.cjs').renderRealWorkTree(page), true],
   ['--experience-only', page => require('./experience.cjs').checkExperience(page), true],
+  ['--real-skill-sync-only', page => require('./experience.cjs').renderRealSkillSync(page), true],
   ['--docs-tree-state-only', page => require('./real-docs.cjs').checkDocumentTreeState(page), true],
   ['--docs-artifacts-only', page => require('./real-docs.cjs').checkDocumentArtifacts(page), true],
   ['--agent-presets-only', page => require('./agent-presets.cjs').checkAgentPresets(page), true],
@@ -218,6 +230,14 @@ async function main() {
         svgScriptUri: '/static/js/archify-svg.js', syntaxScriptUri: '/static/vendor/syntax-highlighter.js', ansiScriptUri: '/static/js/ansi-renderer.js', executionReferencesScriptUri: '/static/js/execution-references.js', iconUri: '/static/images/agent-factory.svg',
         conductorArtUri: '/static/images/role-conductor.svg', performerArtUri: '/static/images/role-soloist.svg'
       })) html = html.replaceAll('{{' + key + '}}', value);
+      response.setHeader('Content-Type', 'text/html');
+      response.end(html.replace('</head>', '<link rel="stylesheet" href="/theme.css"></head>'));
+    } else if (url.pathname === '/variables') {
+      // The Variables window (templates/secret-manager.html) with the same simulated host API as the chat.
+      let html = fs.readFileSync(path.join(root, 'templates/secret-manager.html'), 'utf8');
+      for (const [key, value] of Object.entries({ hostLanguage: url.searchParams.get('lang') === 'en' ? 'en' : 'ko', cspSource: "'self'", nonce: 'browser-regression',
+        styleUri: '/static/css/secret-manager.css', focusScriptUri: '/static/js/focus-modality.js', localizationScriptUri: '/static/js/localization.js',
+        sealScriptUri: '/static/js/seal-for-host.js', scriptUri: '/static/js/secret-manager.js' })) html = html.replaceAll('{{' + key + '}}', value);
       response.setHeader('Content-Type', 'text/html');
       response.end(html.replace('</head>', '<link rel="stylesheet" href="/theme.css"></head>'));
     } else if (url.pathname === '/favicon.ico') {

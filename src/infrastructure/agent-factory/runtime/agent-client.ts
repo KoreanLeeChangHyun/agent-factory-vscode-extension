@@ -13,13 +13,17 @@ const log = diagnostics("runtime");
 export const LOOP_HEAL_INTERVAL_MS = 15_000;
 
 /**
- * A loop the plugin's `heal` may advance: active (its driver can be gone), or stopped only because no driver could
- * start (plugin loop.py DRIVER_ONLY_ERRORS). The plugin rechecks this under the loop lock and skips a live driver.
+ * A loop the plugin's `heal` may advance: active (its driver can be gone), or stopped only because its driver could not
+ * start or exhausted its retries of a transient read (plugin loop.py DRIVER_ONLY_ERRORS; a plugin replaced under a running
+ * driver left loops "running" for hours, 2026-11-15). The plugin rechecks this under the loop lock and skips a live driver.
  */
+const DRIVER_ONLY_ERRORS = new Set(["driver_launch_failed", "driver_retry_exhausted"]);
+/** Project folder of each managed skill-sync host (plugin sync_documents.py HOST_DIRECTORIES). */
+const SYNC_HOST_FOLDERS: Readonly<Record<string, string>> = { codex: ".codex", claude: ".claude", antigravity: ".agents" };
 export function driverlessCandidate(state: Record<string, unknown>): boolean {
   if (state.status === "active") return true;
   const error = state.controlPlaneError;
-  return state.status === "runtime-error" && error !== null && typeof error === "object" && (error as Record<string, unknown>).code === "driver_launch_failed";
+  return state.status === "runtime-error" && error !== null && typeof error === "object" && DRIVER_ONLY_ERRORS.has((error as Record<string, unknown>).code as string);
 }
 
 /** Identifiers of a runtime invocation; flag values other than ids are never recorded. */
@@ -64,7 +68,7 @@ export {
   type GoalAction, type NativeGoal, type SavedConversation, type TaskMode, type TaskStopTarget, type WorktreeOptions, type WorktreeRepository
 };
 
-import { type ChildAgentSession, type ContextUsage, type ContextUsageSnapshot, type ConversationHistory, type HandoffStatus, type MainAgentSession, type PlanProgress, REVISION_LIMIT_EXTENSION, type RevisionLimitDecision, type RunAcceptance, type RunResult, type RunStatus, type RunUpdate, type RunUpdates, type RuntimeImageInput, type WorkerCommandResult, type WorkerCommandTarget } from "./runtime-types";
+import { type ChildAgentSession, type ContextUsage, type ContextUsageSnapshot, type ConversationCompaction, COMPACTION_STATUSES, type ConversationHistory, type HandoffStatus, type MainAgentSession, type PlanProgress, REVISION_LIMIT_EXTENSION, type RevisionLimitDecision, type RunAcceptance, type RunOutcome, type RunResult, type RunStatus, type RunUpdate, type RunUpdates, type RuntimeImageInput, type WorkerCommandResult, type WorkerCommandTarget } from "./runtime-types";
 import { type ChildAgentReference, childAgentReferencesFromCommand } from "./child-agent-references";
 import { MANAGED_ID, parsePlanProgress, readAcceptance, readLoopOutput, readRecord, readRecordOrUndefined, readRunStatus, runDiagnostics, textOf } from "./runtime-records";
 import { type ProcessOutput, executionArguments, executionPolicyArguments, expectedRuntimeHome, runBoundedProcess } from "./runtime-process";
@@ -75,7 +79,7 @@ import type { GeneratedImage } from "../../../common/types/generated-image";
 import { checkManagedComponents, isMissingFile, readManagedBytes, realProjectRoot } from "./managed-files";
 import { projectSupervision, projectTaskCommands, projectTaskEntry, projectTaskRun, resultHighlight, resultSummaryLine } from "../projects/project-tasks";
 
-export { type ActivityDetails, type ChildAgentSession, type ContextObservation, type ConversationHistory, type HandoffStatus, type MainAgentSession, type PlanProgress, REVISION_LIMIT_EXTENSION, type RevisionLimitDecision, type RunAcceptance, type RunResult, type RunStatus, type RunUpdate, type RunUpdates, type RuntimeImageInput, type WorkerCommandResult, type WorkerCommandTarget } from "./runtime-types";
+export { type ActivityDetails, type ChildAgentSession, type ContextObservation, type ConversationHistory, type HandoffStatus, type MainAgentSession, type PlanProgress, REVISION_LIMIT_EXTENSION, type RevisionLimitDecision, type RunAcceptance, type RunOutcome, type RunResult, type RunStatus, type RunUpdate, type RunUpdates, type RuntimeImageInput, type WorkerCommandResult, type WorkerCommandTarget } from "./runtime-types";
 export { executionPolicyArguments, expectedRuntimeHome, runBoundedProcess } from "./runtime-process";
 export { commandActionDetails, summarizeToolArguments, toolActivityDetails } from "./run-events";
 export { resultHighlight, resultSummaryLine } from "../projects/project-tasks";
@@ -129,8 +133,10 @@ export interface PreparedComposerDispatch {
 }
 
 export interface AgentRuntimeClient {
+  /** This project's runtime storage directory (`<home>/projects/<project-id>`), as the runtime reported it. */
+  runtimeRoot?(): Promise<string>;
   experience?(action: ExperienceAction, input: ExperienceInput): Promise<Record<string, unknown>>;
-  syncDocuments?(planId: string): Promise<Record<string, unknown>>;
+  syncDocuments?(planId: string, options?: { reconcile?: boolean }): Promise<Record<string, unknown>>;
   testing?(command: string, options?: { profile?: string; session?: string; input?: Record<string, unknown> }): Promise<Record<string, unknown>>;
   /** Git handling of the managed docs/ tree (`exec.py docs-git`); never creates a repository or changes the index. */
   docsGit?(action: "status" | "apply" | "unignore", mode?: "project" | "separate" | "local"): Promise<DocsGitStatus>;
@@ -143,7 +149,9 @@ export interface AgentRuntimeClient {
   forkConversation?(sourceAgentId: string, runId: string): Promise<string>;
   rewindConversation?(agentId: string, runId: string, editId: string): Promise<{ conversationId: string; startedAt: string; undoneRuns: readonly string[] }>;
   history?(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }): Promise<ConversationHistory>;
-  capabilities(agentId?: string, model?: string): Promise<{ readonly submit: ExecutionCapabilities; readonly send: ExecutionCapabilities; readonly executionMode?: "read-only" | "workspace-write" | "danger-full-access" | "bypass" }>;
+  capabilities(agentId?: string, model?: string): Promise<{ readonly submit: ExecutionCapabilities; readonly send: ExecutionCapabilities; readonly executionMode?: "read-only" | "workspace-write" | "danger-full-access" | "bypass";
+    /** Whether the provider compacts a conversation in place (`compact-conversation`); absent on older runtimes. */
+    readonly compact?: boolean }>;
   submit(agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<RunAcceptance>;
   send(agentId: string, message: string, execution: ExecutionOptions, images?: readonly RuntimeImageInput[]): Promise<RunAcceptance>;
   status(agentId: string, runId: string): Promise<RunStatus>;
@@ -163,6 +171,10 @@ export interface AgentRuntimeClient {
   pendingDecision?(agentId: string): Promise<{ readonly runId: string } | undefined>;
   goal(agentId: string, action: GoalAction): Promise<{ readonly goal?: NativeGoal | null; readonly accepted?: RunAcceptance; readonly error?: string }>;
   resetConversation(agentId: string): Promise<{ readonly conversationId: string; readonly startedAt: string }>;
+  /** Compacts an idle session's conversation now; it keeps its provider session and the gist of the conversation. */
+  compactConversation?(agentId: string): Promise<ConversationCompaction>;
+  /** The context usage a session's last compaction left, with when it was compacted. */
+  compactedContext?(agentId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens?: number; readonly compactedAt: string } | undefined>;
   listSessions(): Promise<readonly MainAgentSession[]>;
   childRun?(mainAgentId: string, agentId: string, runId: string): Promise<ChildAgentSession | undefined>;
   /** The performer session of an exact run, found through the conductor that recorded it. */
@@ -184,6 +196,8 @@ export interface AgentRuntimeClient {
   runLogs?(query: LogQuery): Promise<LogPage>;
   runRecordLines?(agentId: string, runId: string): Promise<{ readonly trace: readonly string[]; readonly events: readonly string[] }>;
   listProjectTasks?(): Promise<readonly ProjectTaskEntry[]>;
+  /** Settles every loop still `active` whose current child already ended or lost its worker; resolves to how many changed. */
+  sweepStaleLoops?(): Promise<number>;
   sendWorkerCommand?(agentId: string, text: string, commandId: string, expected?: WorkerCommandTarget): Promise<WorkerCommandResult>;
   stopWorkerTask?(agentId: string, loopId: string, workflowId: string, taskId: string): Promise<Record<string, unknown>>;
   handoffWorker?(agentId: string, loopId: string, toModel: string, reason: string, reference: string, trigger?: "human" | "quota"): Promise<Record<string, unknown>>;
@@ -208,6 +222,8 @@ export interface AgentRuntimeClient {
   teamRoom?(room: string): Promise<TeamRoomContent>;
   /** Posts the user's own text to a room. */
   teamPost?(room: string, text: string): Promise<void>;
+  /** Sends the user's own message to one agent (messages.py send); a working agent receives it between its tool calls. */
+  teamSend?(agentId: string, text: string): Promise<void>;
   /** Pending reservations owners of a conductor chat made of their own later starts. */
   teamReservations?(room: string): Promise<readonly OwnerMentionsTypes.OwnerReservation[]>;
   /** Records a reservation the chat started (fired), let go (skipped) or the user cancelled. */
@@ -216,6 +232,13 @@ export interface AgentRuntimeClient {
   teamNumbers?(room: string, numbers: readonly string[]): Promise<void>;
 
   toolCatalog?(): Promise<readonly ToolCatalogEntry[]>;
+}
+
+/** The run's own report of changed paths and checks; absent for runs recorded before the field existed. */
+function runOutcome(value: unknown): RunOutcome | undefined {
+  const outcome = readRecordOrUndefined(value);
+  if (!outcome || !Array.isArray(outcome.changedPaths) || !["passed", "failed", "not-run"].includes(outcome.checks as string)) return undefined;
+  return { changedPaths: outcome.changedPaths.filter((path): path is string => typeof path === "string" && path.length > 0), checks: outcome.checks as RunOutcome["checks"] };
 }
 
 export class AgentFactoryClient implements AgentRuntimeClient {
@@ -251,6 +274,11 @@ export class AgentFactoryClient implements AgentRuntimeClient {
       });
     }
     return this.locationPromise;
+  }
+
+  public async runtimeRoot(): Promise<string> {
+    const location = await this.location();
+    return join(location.home, "projects", location.projectId);
   }
 
   private async loadLocation(): Promise<{ home: string; projectId: string; agentsRoot: string }> {
@@ -321,7 +349,8 @@ export class AgentFactoryClient implements AgentRuntimeClient {
     return {
       submit: readCapabilities(document.submit), send: readCapabilities(document.send),
       ...(document.executionMode === "read-only" || document.executionMode === "workspace-write" || document.executionMode === "danger-full-access" || document.executionMode === "bypass"
-        ? { executionMode: document.executionMode } : {})
+        ? { executionMode: document.executionMode } : {}),
+      ...(typeof readRecordOrUndefined(document.compact)?.supported === "boolean" ? { compact: readRecordOrUndefined(document.compact)!.supported as boolean } : {})
     };
   }
 
@@ -403,6 +432,34 @@ export class AgentFactoryClient implements AgentRuntimeClient {
     return { conversationId: document.conversationId, startedAt: document.startedAt };
   }
 
+  public async compactConversation(agentId: string): Promise<ConversationCompaction> {
+    const document = await this.command(["compact-conversation", "--project-root", this.projectRoot, "--agent", agentId]);
+    const status = String(document.status);
+    if (document.kind !== "conversation-compaction" || document.agentId !== agentId || !COMPACTION_STATUSES.includes(status as ConversationCompaction["status"])) {
+      throw new Error(localize("sessionTabs.compact.invalid"));
+    }
+    const tokens = (value: unknown) => {
+      const record = readRecordOrUndefined(value), usedTokens = readTokenCount(record?.usedTokens), window = readTokenCount(record?.contextWindowTokens);
+      return usedTokens === undefined ? undefined : { usedTokens, ...(window ? { contextWindowTokens: window } : {}) };
+    };
+    const before = tokens(document.before), after = tokens(document.after);
+    if (status === "compacted") this.contextUsageSnapshots.clear();
+    return { status: status as ConversationCompaction["status"], ...(typeof document.provider === "string" ? { provider: document.provider } : {}),
+      ...(typeof document.reason === "string" ? { reason: document.reason } : {}), ...(before ? { before } : {}), ...(after ? { after } : {}),
+      ...(typeof document.compactedAt === "string" ? { compactedAt: document.compactedAt } : {}) };
+  }
+
+  public async compactedContext(agentId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens?: number; readonly compactedAt: string } | undefined> {
+    const path = await this.managedPath(agentId, "session.json");
+    let session: Record<string, unknown>;
+    try { session = readRecord(JSON.parse((await readManagedBytes(path, MAX_RESULT_BYTES)).toString("utf8")), "session"); }
+    catch (error) { if (isMissingFile(error)) return undefined; throw error; }
+    const record = readRecordOrUndefined(session.lastCompaction), after = readRecordOrUndefined(record?.after);
+    const usedTokens = readTokenCount(after?.usedTokens), window = readTokenCount(after?.contextWindowTokens);
+    if (!record || record.sessionId !== session.sessionId || usedTokens === undefined || typeof record.compactedAt !== "string") return undefined;
+    return { usedTokens, ...(window ? { contextWindowTokens: window } : {}), compactedAt: record.compactedAt };
+  }
+
   private invalidateCapabilities(agentId: string): void {
     this.capabilityCache.deleteWhere((key) => (JSON.parse(key) as unknown[])[1] === agentId);
   }
@@ -481,11 +538,35 @@ export class AgentFactoryClient implements AgentRuntimeClient {
     const failure = readRecordOrUndefined(value.error);
     if (output.exitCode !== 0 || failure) throw new Error(typeof failure?.message === "string" ? failure.message : output.stderr || "Experience request failed");
     if (value.kind !== "project-experience" || value.schemaVersion !== 1 || value.action !== action) throw new Error("Invalid experience response");
+    if (action === "sync-status") await this.addSyncTimes(value);
     return value;
   }
 
-  public async syncDocuments(planId: string): Promise<Record<string, unknown>> {
+  /**
+   * The status has no clock, so each host row gets `lastSyncedAt`: the newer modification time of the host's sync
+   * manifest and batch record, both written only when a sync changes that copy.
+   */
+  private async addSyncTimes(status: Record<string, unknown>): Promise<void> {
+    if (!Array.isArray(status.hosts)) return;
+    await Promise.all(status.hosts.map(async entry => {
+      const row = readRecordOrUndefined(entry);
+      const host = String(row?.host);
+      const folder = Object.hasOwn(SYNC_HOST_FOLDERS, host) ? SYNC_HOST_FOLDERS[host] : undefined;
+      if (!row || !folder) return;
+      const times = await Promise.all(["manifest.json", "batch.json"].map(name => lstat(join(this.projectRoot, folder, ".document-sync", name))
+        .then(info => info.isFile() ? info.mtimeMs : 0, () => 0)));
+      const newest = Math.max(...times);
+      if (newest > 0) row.lastSyncedAt = new Date(newest).toISOString();
+    }));
+  }
+
+  /**
+   * Applies the status plan to every managed host. `reconcile` backs up changed copies first and rebuilds them from
+   * docs/skills; the result then reports the backed-up hosts and backup folders beside the new status.
+   */
+  public async syncDocuments(planId: string, options: { reconcile?: boolean } = {}): Promise<Record<string, unknown>> {
     if (!/^[a-f0-9]{64}$/.test(planId)) throw new Error("Invalid document sync plan");
+    const reconcile = options.reconcile === true;
     // Re-read managed targets in this bound project; webview input supplies no paths or recovery flags.
     const current = await this.experience("sync-status", {});
     const hosts = current.syncHosts;
@@ -495,14 +576,23 @@ export class AgentFactoryClient implements AgentRuntimeClient {
     const script = join(dirname(this.execPath), "sync_documents.py");
     if (!await lstat(script).then(info => info.isFile() && !info.isSymbolicLink(), () => false)) throw new Error(localize("experience.unavailable"));
     const output = await runBoundedProcess(this.pythonCommand, [script, "--project-root", this.projectRoot,
-      ...hosts.flatMap(host => ["--host", String(host)]), "--expect-plan", planId],
+      ...hosts.flatMap(host => ["--host", String(host)]), ...(reconcile ? ["--reconcile"] : []), "--expect-plan", planId],
     0, Infinity, pluginRuntimeEnvironment(this.developmentRoot));
     if (output.exitCode !== 0) {
       let message = output.stderr || output.stdout;
       try { const failure = JSON.parse(message); if (typeof failure.error === "string") message = failure.error; } catch { /* Preserve the process diagnostic. */ }
       throw new Error(message || localize("sync.failed"));
     }
-    return this.experience("sync-status", {});
+    const status = await this.experience("sync-status", {});
+    if (!reconcile) return status;
+    let changes: unknown = [];
+    try { changes = readRecord(JSON.parse(output.stdout || "{}"), "document sync").changes; } catch { /* The new status still shows the result. */ }
+    const backups = (Array.isArray(changes) ? changes : []).flatMap(change => {
+      const item = readRecordOrUndefined(change);
+      return item?.action === "backup" && typeof item.path === "string" ? [item.path] : [];
+    });
+    const reconciled = hosts.map(String).filter(host => backups.some(path => path.split(/[\\/]/)[0] === SYNC_HOST_FOLDERS[host]));
+    return { ...status, reconciled: { hosts: reconciled, backups } };
   }
 
   public async testing(command: string, options: { profile?: string; session?: string; input?: Record<string, unknown> } = {}): Promise<Record<string, unknown>> {
@@ -1240,6 +1330,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       ...diagnostics,
       status,
       ...(status === "needs-human-decision" && (run.decisionKind === "approval" || run.decisionKind === "clarification") ? { decisionKind: run.decisionKind } : {}),
+      ...(runOutcome(run.workOutcome) ? { outcome: runOutcome(run.workOutcome) } : {}),
       text,
       ...(images.length ? { images } : {})
     };
@@ -1607,6 +1698,42 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
    */
   public listProjectTasks(): Promise<readonly ProjectTaskEntry[]> {
     return this.projectTaskCache.get("project", () => this.readProjectTasks());
+  }
+
+  /**
+   * The periodic stale-loop cleanup (Human decision 2026-11-15, issue #25): every loop of this project that is still
+   * `active` with a current child goes to the plugin's `loop.py sweep`, which changes it only when that child's run already
+   * ended or its worker process is gone. A running child, a stopped loop and an unconfirmed dispatch are left alone.
+   * A settled loop drops the task list cache, so the next work-list read shows its new state.
+   */
+  public async sweepStaleLoops(): Promise<number> {
+    const location = await this.location();
+    let swept = 0;
+    for (const agent of await this.managedDirectoryEntries(location.agentsRoot)) {
+      if (!agent.isDirectory() || !MANAGED_ID.test(agent.name)) continue;
+      const members = await this.managedDirectoryEntries(await this.managedPath(agent.name)).catch(error => {
+        if (isMissingFile(error)) return [];
+        throw error;
+      });
+      if (!members.some(entry => entry.name === "loops" && entry.isDirectory())) continue;
+      for (const loop of await this.managedDirectoryEntries(await this.managedPath(agent.name, "loops"))) {
+        if (!loop.isDirectory() || !MANAGED_ID.test(loop.name)) continue;
+        let state: Record<string, unknown> | undefined;
+        try { state = readRecordOrUndefined(JSON.parse((await readManagedBytes(await this.managedPath(agent.name, "loops", loop.name, "state.json"), MAX_RESULT_BYTES)).toString("utf8"))); }
+        catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) continue; throw error; }
+        if (state?.status !== "active" || !readRecordOrUndefined(state.currentChild) || readRecordOrUndefined(state.pendingDispatch)) continue;
+        try {
+          const result = await this.controlLoopCommand(agent.name, loop.name, state, "sweep", []);
+          if (result.swept !== true) continue;
+          swept += 1;
+          log.info("loop.swept", { loopId: loop.name, from: state.status, to: result.status });
+        } catch (error) {
+          log.warn("loop.sweep.failed", { loopId: loop.name, error: describeError(error) });
+        }
+      }
+    }
+    if (swept) this.projectTaskCache.deleteWhere(() => true);
+    return swept;
   }
 
   private async readProjectTasks(): Promise<readonly ProjectTaskEntry[]> {
@@ -2003,7 +2130,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   }
 
   /** Run loop.py for a worker with the loop's own parent Main run and policy, verified to lie inside this project's records. */
-  private async controlLoopCommand(agentId: string, loopId: string | undefined, state: Record<string, unknown>, command: "steer" | "revise" | "stop-task" | "start" | "handoff" | "heal", extra: readonly string[]): Promise<Record<string, unknown>> {
+  private async controlLoopCommand(agentId: string, loopId: string | undefined, state: Record<string, unknown>, command: "steer" | "revise" | "stop-task" | "start" | "handoff" | "heal" | "sweep", extra: readonly string[]): Promise<Record<string, unknown>> {
     const location = await this.location();
     const environment: Record<string, string | undefined> = { ...pluginRuntimeEnvironment(this.developmentRoot) };
     // Only this loop's own parent and policy apply; never ones inherited from the extension host's environment.
@@ -2123,6 +2250,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
 
   public async teamPost(room: string, text: string): Promise<void> {
     await this.pluginCommand("messages.py", ["post", "--room", room, "--message", text, "--actor", "human"]);
+  }
+
+  public async teamSend(agentId: string, text: string): Promise<void> {
+    await this.pluginCommand("messages.py", ["send", "--to", agentId, "--message", text, "--actor", "human"]);
   }
 
   public async teamRoom(room: string): Promise<TeamRoomContent> {

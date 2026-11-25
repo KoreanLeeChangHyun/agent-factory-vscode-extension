@@ -32,7 +32,12 @@
   --af-scrollbar-size: 8px;
   --af-scrollbar-display: block;
   --af-scrollbar-gutter: stable; }
-
+/* The conductor chat has no follow controller: the browser's own anchoring keeps what the reader sees (Human 2026-11-15).
+   Its messages render at their real size: with skipped (content-visibility) messages, an answer appended below the reader at
+   the very bottom while the oldest message leaves the page moved the view by the removed message's height (reproduced
+   2026-11-15, 140px in Chromium). */
+#timeline.reader-scroll { overflow-anchor: auto; }
+#timeline.reader-scroll > .message { content-visibility: visible; }
 .history-pages {
   display: flex;
   flex-wrap: wrap;
@@ -815,11 +820,10 @@ button.act-row { cursor: pointer; }
 .message-user .message-submission { display: inline-flex; vertical-align: baseline; margin: 0 8px 0 0; }
 .message-submission span { padding: 1px 6px; border-radius: 4px; background: var(--vscode-editorWidget-background); }
 /* The routed session, shown once on the user's message instead of in the reply. */
-.message-assignment { margin-top: 2px; overflow: hidden; color: var(--af-muted); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+.message-assignment { display: inline-block; margin-right: 6px; color: var(--af-muted); font-size: 11px; white-space: nowrap; vertical-align: baseline; }
 /* The assignment mark opens a menu to send the message again to another conductor session (2026-11-09). */
 .message-assignment-toggle { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-/* Where the message went: a muted arrow and the session's number as a small, restrained chip. */
-.message-assignment-arrow { margin-right: 4px; }
+/* Where the message went: the session's number as a small, restrained chip at the front of the text. */
 .message-assignment-target { display: inline-block; padding: 0 5px; border-radius: 3px; color: var(--af-foreground, var(--vscode-foreground)); background: color-mix(in srgb, currentColor 10%, transparent); line-height: 16px; }
 .message-assignment-toggle:hover .message-assignment-target, .message-assignment-toggle[aria-expanded="true"] .message-assignment-target { background: color-mix(in srgb, currentColor 18%, transparent); }
 .message-assignment-toggle:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
@@ -840,13 +844,19 @@ button.act-row { cursor: pointer; }
 .message-guidance[open] summary .submission-chevron { transform: rotate(90deg); }
 
 .timeline-region { position: relative; display: grid; min-height: 0; min-width: 0; }
-/* Conductor session tabs (Human 2026-11-08, "지휘자 세션 탭"): [전체] then each numbered session with its role. */
-.timeline-region:has(> .session-tabs:not([hidden])) { display: flex; flex-direction: column; overflow: hidden; }
-.timeline-region:has(> .session-tabs:not([hidden])) > #timeline { flex: 1 1 auto; min-height: 0; }
-.session-tabs { display: flex; flex: none; gap: 2px; padding: 0 8px; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--vscode-panel-border); }
-.session-tabs[hidden] { display: none; }
-/* The owners' room replaces the conversation while its tab is open (Human decision 2026-11-10). */
-.timeline-region.owner-room-open > #timeline { display: none; }
+/* The owners' room replaces the conversation while open, under a "← 대화로" bar (Human 2026-11-16, message 97be03b0:
+   back from the modal). It covers only the conversation region, so the composer below keeps writing to the room. */
+.owner-room-modal { position: absolute; inset: 0; z-index: 10; display: flex; background: var(--vscode-editor-background, var(--af-chat-background)); }
+.owner-room-modal[hidden] { display: none; }
+/* The conversation's own jump stays under the room. */
+.timeline-region.owner-room-open > #jump-to-bottom { display: none; }
+.owner-room-dialog { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; color: var(--af-foreground); }
+.owner-room-dialog:focus { outline: none; }
+.owner-room-header { display: flex; flex: none; align-items: center; gap: 8px; padding: 3px 8px; border-bottom: 1px solid var(--vscode-panel-border); font-size: 12px; line-height: 17px; }
+.owner-room-title { min-width: 0; margin: 0; overflow: hidden; color: var(--vscode-descriptionForeground); font-size: inherit; font-weight: normal; line-height: inherit; text-overflow: ellipsis; white-space: nowrap; }
+.owner-room-close { flex: none; padding: 2px 6px; border: 0; border-radius: 3px; background: transparent; color: var(--vscode-textLink-foreground, #4daafc); font: inherit; cursor: pointer; }
+.owner-room-close:hover { background: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 10%, transparent)); }
+.owner-room-close:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .owner-room { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px 12px; }
 .owner-room[hidden] { display: none; }
 .owner-room-empty, .owner-room-error { margin: 12px 0; color: var(--vscode-descriptionForeground); font-size: 12px; }
@@ -862,7 +872,6 @@ button.act-row { cursor: pointer; }
 .owner-room-body { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: min(78%, 560px); }
 .owner-room-message[data-side="mine"] .owner-room-body { align-items: flex-end; }
 .owner-room-head { display: flex; align-items: baseline; gap: 6px; margin: 0 2px 3px; font-size: 11px; line-height: 15px; }
-.owner-room-to { color: var(--vscode-descriptionForeground); }
 .owner-room-bubble { max-width: 100%; padding: 6px 10px; border-radius: 12px; color: var(--vscode-foreground); background: color-mix(in srgb, var(--vscode-foreground) 9%, var(--vscode-editor-background, transparent)); }
 .owner-room-message[data-side="theirs"]:not([data-continued]) .owner-room-bubble { border-top-left-radius: 4px; }
 .owner-room-message[data-side="mine"] .owner-room-bubble { color: var(--af-primary-foreground); background: var(--af-primary-background); }
@@ -872,24 +881,37 @@ button.act-row { cursor: pointer; }
 .owner-room-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 19px; }
 .owner-room-paths { margin-top: 3px; opacity: .8; font-family: var(--vscode-editor-font-family); font-size: 11px; overflow-wrap: anywhere; }
 .owner-room-time { margin: 2px 4px 0; color: var(--vscode-descriptionForeground); font-size: 10px; }
-.owner-room-event { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 4px 6px; align-self: center; max-width: 90%; margin: 12px auto 0; padding: 3px 10px; border-radius: 10px; color: var(--vscode-descriptionForeground); background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent); font-size: 11px; text-align: center; }
+/* Notices sit on the left, in line with the owners' message bubbles (Human 2026-11-13, message 8e0c32e0: centred notices
+   between left and right messages looked out of place). 38px = avatar 30px + gap 8px. */
+.owner-room-event { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 4px 6px; align-self: flex-start; max-width: min(calc(100% - 38px), 640px); margin: 12px 0 0 38px; padding: 3px 10px; border-radius: 10px; color: var(--vscode-descriptionForeground); background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent); font-size: 11px; text-align: left; }
 .owner-room-event .owner-room-head { margin: 0; }
+/* A run of claims, releases and change notices is one quiet line; the records open under it. */
+.owner-room-records { align-self: flex-start; max-width: min(calc(100% - 38px), 640px); margin: 10px 0 0 38px; color: var(--vscode-descriptionForeground); font-size: 11px; }
+.owner-room-records-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; padding: 1px 0; list-style: none; cursor: pointer; line-height: 16px; }
+.owner-room-records-summary::-webkit-details-marker { display: none; }
+.owner-room-records-summary::before { content: "›"; display: inline-block; width: 8px; transition: transform var(--af-motion-short) var(--af-ease-standard); }
+.owner-room-records[open] > .owner-room-records-summary::before { transform: rotate(90deg); }
+.owner-room-records-summary:hover { color: var(--af-foreground, var(--vscode-foreground)); }
+.owner-room-records-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
+.owner-room-records-summary .owner-room-time { margin: 0; }
+.owner-room-records > .owner-room-event { margin: 4px 0 0; max-width: 100%; }
 .owner-room-event .owner-room-text, .owner-room-event .owner-room-paths { margin: 0; font-size: 11px; line-height: 16px; }
 .owner-room-event .owner-room-time { margin: 0; }
+/* One line per record: owner, kind, file count, a change notice's own words cut to the line, and the time. */
+.owner-room-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; white-space: nowrap; line-height: 16px; }
+.owner-room-owner { flex: none; color: var(--vscode-foreground); font-weight: 600; font-variant-numeric: tabular-nums; }
+.owner-room-line > .owner-room-kind, .owner-room-count, .owner-room-dot, .owner-room-line > .owner-room-time { flex: none; }
+.owner-room-dot { margin: 0 -2px; opacity: .7; }
+.owner-room-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+summary.owner-room-line { list-style: none; cursor: pointer; }
+summary.owner-room-line::-webkit-details-marker { display: none; }
+details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top: 3px; white-space: pre-wrap; }
 .owner-room-head strong { color: var(--vscode-foreground); font-weight: 600; }
 .owner-room-kind { padding: 0 5px; border-radius: 3px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 11px; }
 .owner-room-event[data-kind="conflict"] .owner-room-kind { background: var(--vscode-inputValidation-warningBackground, var(--vscode-badge-background)); }
-.session-tab { display: inline-flex; flex: none; align-items: center; gap: 5px; max-width: 220px; padding: 3px 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--vscode-descriptionForeground); font: inherit; font-size: 12px; line-height: 17px; white-space: nowrap; cursor: pointer; }
-.session-tab:hover { color: var(--af-foreground, var(--vscode-foreground)); }
-.session-tab[aria-selected="true"] { color: var(--af-foreground, var(--vscode-foreground)); border-bottom-color: var(--vscode-focusBorder); }
-.session-tab:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.session-tab-number { font-weight: 600; font-variant-numeric: tabular-nums; }
-.session-tab-reserved { display: inline-block; position: relative; width: 7px; height: 7px; margin-left: 4px; border: 1px solid var(--vscode-descriptionForeground); border-radius: 50%; vertical-align: super; box-sizing: border-box; }
-.session-tab-reserved::after { content: ""; position: absolute; left: 2px; top: 1px; width: 1px; height: 2px; background: var(--vscode-descriptionForeground); box-shadow: 1px 1px 0 0 var(--vscode-descriptionForeground); }
 .owner-room-reservation-owner { flex: none; font-variant-numeric: tabular-nums; }
 .owner-room-reservation-importance { flex: none; color: var(--vscode-descriptionForeground); font-size: 11px; }
 .owner-room-reservation-importance[data-importance="high"] { color: var(--vscode-textLink-foreground, #4daafc); }
-.session-tab-mention { display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; vertical-align: super; background: var(--vscode-textLink-foreground, #4daafc); }
 .owner-room-text .session-mention { border-radius: 3px; padding: 0 2px; background: color-mix(in srgb, var(--vscode-textLink-foreground, #4daafc) 14%, transparent); }
 .jump-to-bottom {
   position: absolute;
@@ -905,11 +927,14 @@ button.act-row { cursor: pointer; }
   border: 1px solid var(--vscode-panel-border, #454545);
   border-radius: 50%;
   color: var(--af-foreground);
-  background: var(--vscode-editorWidget-background, var(--af-chat-background));
+  /* Theme widget and hover colours may carry alpha; an opaque editor base under them keeps the conversation from
+     showing through the button (Human 2026-11-14, message 47f7e971: "투명도 있는 거 좀 이상한거 같음"). */
+  --jump-surface: var(--vscode-editorWidget-background, var(--af-chat-background));
+  background: linear-gradient(var(--jump-surface), var(--jump-surface)), var(--vscode-editor-background, #1e1e1e);
   box-shadow: 0 2px 8px #0004;
   cursor: pointer; }
 .jump-to-bottom[hidden] { display: none; }
-.jump-to-bottom:hover { background: var(--af-list-hover); }
+.jump-to-bottom:hover { background: linear-gradient(var(--af-list-hover), var(--af-list-hover)), linear-gradient(var(--jump-surface), var(--jump-surface)), var(--vscode-editor-background, #1e1e1e); }
 .jump-to-bottom:focus-visible {--af-focus-offset: 2px; }
 .jump-to-bottom svg {width: 18px;height: 18px; }
 @media (max-width: 560px) {
@@ -990,9 +1015,8 @@ button.act-row { cursor: pointer; }
 .output-request-title { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--af-foreground); }
 
 .timeline > * { --af-scrollbar-width: none; --af-scrollbar-size: 0px; --af-scrollbar-display: none; --af-scrollbar-gutter: auto; }
-/* A revealed original message (asked for from the conductor graph) is marked briefly so the eye finds it after the jump. */
-.request-revealed { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; border-radius: 4px; }
-@media (forced-colors: active) { .request-revealed { outline-color: Highlight; } }
+/* A revealed message (opened from the work view) is centred in view without a ring that appears and fades (Human 2026-11-14,
+   message ba3d65e0: "포커싱 됐다가 사라짐"). The class stays as the reveal's marker for tests and diagnostics. */
 
 /* Transcript text remains selectable; action labels stay outside copied selections. */
 .timeline .message-content { user-select: text; }
@@ -1019,6 +1043,7 @@ button.act-row { cursor: pointer; }
 /* A sent message waiting for its turn: shown in place, muted, with its state and withdrawal actions on the same row
    as a sent message's copy button, so the row keeps its height when the message starts. */
 .message-pending { padding-right: 150px; }
+.message-pending[data-assigned="true"] { padding-right: 50px; }
 .message-pending .message-content { color: var(--af-cli-muted); }
 .pending-transcript-status {
   position: absolute;
@@ -1031,6 +1056,22 @@ button.act-row { cursor: pointer; }
   font-family: var(--vscode-font-family);
   white-space: nowrap; }
 .pending-transcript-status .pending-request-feedback { display: inline; }
+.pending-transcript-status .pending-request-feedback[data-busy="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: pending-request-spin 1s linear infinite;
+}
+@keyframes pending-request-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .pending-transcript-status .pending-request-feedback[data-busy="true"]::before { animation: none; }
+}
 .pending-transcript-status .pending-queue-actions { display: inline-flex; gap: 4px; }
 .pending-transcript-status button {
   height: 22px;
@@ -1043,6 +1084,10 @@ button.act-row { cursor: pointer; }
   font-size: 12px; }
 .pending-transcript-status button:disabled { opacity: var(--af-disabled-opacity); }
 .pending-transcript-status button:focus-visible { --af-focus-offset: 1px; }
+@media (max-width: 480px) {
+  .message-pending { padding-right: 6px; }
+  .message-pending .pending-transcript-status { position: static; justify-content: flex-end; margin-top: 4px; }
+}
 /* Standing announcements to every owner, pinned above the room's conversation (Human 2026-11-10, messages 3900075d,
    59bae57b): the Human's only voice in the room, so they read as notices, not as a chat bubble. */
 .owner-room-notices { position: sticky; top: -8px; z-index: 1; display: grid; gap: 4px; margin: -8px -12px 4px; padding: 8px 12px; background: var(--vscode-editor-background, var(--vscode-sideBar-background)); border-bottom: 1px solid var(--vscode-panel-border); }
@@ -1055,10 +1100,6 @@ button.act-row { cursor: pointer; }
 .owner-room-notice-remove:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 /* Closing an owner session (Human 2026-11-10, message 79079e3b): a quiet × over the tab's top-right corner on hover or
    focus. It takes no width, so the tab bar keeps its spacing. */
-.session-tab-item { position: relative; display: inline-flex; flex: none; align-items: center; }
-.session-tab-close { position: absolute; top: 1px; right: -6px; width: 12px; height: 12px; z-index: 1; padding: 0; border: 0; border-radius: 3px; background: var(--vscode-editor-background, var(--vscode-sideBar-background)); color: var(--vscode-descriptionForeground); font: inherit; font-size: 11px; line-height: 12px; cursor: pointer; visibility: hidden; }
-.session-tab-item:hover .session-tab-close, .session-tab-item:focus-within .session-tab-close { visibility: visible; }
-.session-tab-close:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
 .interview-record p { margin: 0; }
 .interview-record-question { font-weight: 600; }
 .interview-record-decision { color: var(--af-muted); }
@@ -1070,4 +1111,32 @@ button.act-row { cursor: pointer; }
   color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); font: inherit; }
 .message-editor-actions { display: flex; gap: 8px; margin-top: 4px; }
 
-.session-tab-picker { flex: none; max-width: 190px; margin: 2px; color: var(--vscode-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); font: inherit; }
+
+/* A shell-mode command the Human ran: "사용자 실행", its state and time, then the shared command and output block. */
+.message-shell .shell-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 2px;
+  color: var(--af-cli-muted);
+  font-family: var(--vscode-font-family, sans-serif);
+  font-size: 0.92em; }
+.message-shell .shell-badge { color: var(--af-shell-mode-color); font-weight: 600; }
+.message-shell[data-phase="failed"] .shell-status { color: var(--af-cli-failure); }
+.message-shell .shell-stop { height: 22px; margin-left: auto; }
+.message-shell .shell-delivery { margin-left: auto; }
+.message-shell .shell-note {
+  margin: 2px 0 0 2ch;
+  color: var(--af-cli-muted);
+  font-family: var(--vscode-font-family, sans-serif);
+  font-size: 0.92em; }
+/* A query the Human cancelled from the owner window before it ran (Human 2026-11-17): it stays where it was sent, muted,
+   and says it was cancelled. */
+.message-cancelled .message-content { color: var(--af-cli-muted); }
+.message-cancelled-status { display: block; margin-top: 4px; font-family: var(--vscode-font-family); font-size: 12px; color: var(--af-muted); }
+
+/* Secure keys a message registered: the key name only, with the same lock as the composer. */
+.secure-key-trail { display: flex; margin-top: 4px; gap: 4px; flex-wrap: wrap; }
+.secure-key-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; color: var(--af-foreground); background: color-mix(in srgb, var(--vscode-textLink-foreground) 12%, transparent); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; line-height: 18px; }
+.secure-key-chip svg { flex: none; width: 12px; height: 12px; fill: none; stroke: var(--vscode-textLink-foreground); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

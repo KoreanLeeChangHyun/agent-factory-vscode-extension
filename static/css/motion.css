@@ -1,18 +1,62 @@
 /* Shared motion recipes and bindings. Existing names and state selectors remain
    stable so live task animation continuity and specialized artwork are preserved.
-   --af-motion-scale controls all CSS timing; reduced motion always wins. */
+   Timing and curves come from the theme.css tokens (--af-motion-short/medium/long, --af-ease-*), which
+   --af-motion-scale scales; repeating progress marks keep their own period. Only transform, opacity and
+   colours move: no geometry, and nothing moves a scroll position. Reduced motion always wins. */
 
+/* Reduced motion, for every view: one-off transitions and entrances finish at once and repeating marks stand
+   still in their resting shape. Feature files may add a static resting shape for a mark; they need not repeat this. */
 @media (prefers-reduced-motion: reduce) {
-*,
-  *::before,
-  *::after { scroll-behavior: auto !important; transition: none !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+/* Kept apart: a view whose engine lacks ::details-content must still read the rule above. */
+@media (prefers-reduced-motion: reduce) {
+  details::details-content { transition: none !important; }
 }
 
-.utility-button { transition: color calc(120ms * var(--af-motion-scale)) ease, background-color calc(120ms * var(--af-motion-scale)) ease, border-color calc(120ms * var(--af-motion-scale)) ease; }
+/* Hover, focus and selection colours ease instead of snapping. Zero specificity: a component's own transition wins.
+   The focus ring (outline) is left out: it appears at once in its own colour. */
+:where(button, a[href], summary, select, input, textarea, [role="button"], [role="tab"], [role="option"], [role="menuitem"],
+  [role="menuitemradio"], [role="menuitemcheckbox"], [role="treeitem"], [role="row"], [role="switch"],
+  .flow-node, .work-session, .secret-table tbody tr, .docs-row, .act-row) {
+  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, box-shadow;
+  transition-duration: var(--af-motion-short);
+  transition-timing-function: var(--af-ease-standard);
+}
+
+/* A disclosure unfolds: its content fades and settles in place while its height opens at once, so nothing below
+   slides and long lists keep their frame rate. Closing is immediate. A disclosure rendered already open does not animate. */
+details::details-content { opacity: 0; transform: translateY(-4px); }
+details[open]::details-content {
+  opacity: 1; transform: none;
+  transition: opacity var(--af-motion-medium) var(--af-ease-enter), transform var(--af-motion-medium) var(--af-ease-enter);
+}
+
+/* Shared entrances. [data-af-reveal] is set by a view on the element it just unfolded or added on the reader's
+   action; restored and re-rendered content never carries it. */
+@keyframes af-fade-in { from { opacity: 0; } }
+@keyframes af-reveal { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes af-rise { from { opacity: 0; transform: translateY(4px); } }
+@keyframes af-fade-in-folded { from { opacity: 0; } }
+[data-af-reveal] { animation: af-reveal var(--af-motion-medium) var(--af-ease-enter) both; }
+/* A message that arrives while the conversation is open fades in; opacity only, so the scroll height and the
+   reader's position are untouched (the conductor chat keeps the browser's own position). */
+#timeline > .message[data-af-enter] { animation: af-fade-in var(--af-motion-medium) var(--af-ease-enter) both; }
+
+/* Menus, popovers and tooltips open with a short fade (opacity only: their placement is measured when they open). */
+:is(.af-menu, .setting-menu, .utility-list-menu, .model-picker-popup, .maestro-filter-popover, .maestro-filter-menu, .bot-menu,
+  .prompt-shortcut-menu, .agent-model-menu, .question-menu, .message-assignment-menu, .worktree-menu, .session-menu,
+  .session-mention-menu, .agents-menu, .act-tooltip):not([hidden]) { animation: af-fade-in var(--af-motion-short) var(--af-ease-enter); }
+
+/* The interview box rises in when it opens and fades when it is folded or unfolded (a different animation name restarts it). */
+.interview-dock:not([hidden]):not(.is-folded) { animation: af-rise var(--af-motion-medium) var(--af-ease-enter); }
+.interview-dock.is-folded:not([hidden]) { animation: af-fade-in-folded var(--af-motion-medium) var(--af-ease-enter); }
+
+.utility-button { transition: color var(--af-motion-short) var(--af-ease-standard), background-color var(--af-motion-short) var(--af-ease-standard), border-color var(--af-motion-short) var(--af-ease-standard); }
 
 #conversation-clear-button[aria-busy="true"] svg { animation: compaction-spin calc(900ms * var(--af-motion-scale)) linear infinite; }
 
-.context-token-meter-fill { transition: width calc(180ms * var(--af-motion-scale)) ease-out; }
+.context-token-meter-fill { transition: width var(--af-motion-short) var(--af-ease-standard); }
 
 .agent-progress.is-progressing .run-status-pulse, .task-flow-state[data-pulse="true"] > .run-status-pulse { animation: run-status-dot-breathe calc(1.8s * var(--af-motion-scale)) ease-in-out infinite; }
 
@@ -75,7 +119,7 @@ html[data-af-hidden="true"] *,
 html[data-af-hidden="true"] *::before,
 html[data-af-hidden="true"] *::after { animation-play-state: paused !important; }
 
-:is(#run-stage-list, #task-history-panel) summary.task-flow-row::before { transition: transform calc(120ms * var(--af-motion-scale)) ease; }
+:is(#run-stage-list, #task-history-panel) summary.task-flow-row::before { transition: transform var(--af-motion-short) var(--af-ease-standard); }
 
 @media (prefers-reduced-motion: reduce) {
 :is(#run-stage-list, #task-history-panel) summary.task-flow-row::before { transition: none; }
@@ -95,15 +139,15 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
   to { transform: rotate(360deg); }
 }
 
-.composer { transition: border-color calc(140ms * var(--af-motion-scale)) ease; }
+.composer { transition: border-color var(--af-motion-short) var(--af-ease-standard); }
 
 .icon-button,
-.send-button { transition: color calc(120ms * var(--af-motion-scale)) ease, background-color calc(120ms * var(--af-motion-scale)) ease, transform calc(120ms * var(--af-motion-scale)) ease; }
+.send-button { transition: color var(--af-motion-short) var(--af-ease-standard), background-color var(--af-motion-short) var(--af-ease-standard), transform var(--af-motion-short) var(--af-ease-standard); }
 
 .setting-button,
-.mode-button { transition: color calc(120ms * var(--af-motion-scale)) ease, background-color calc(120ms * var(--af-motion-scale)) ease; }
+.mode-button { transition: color var(--af-motion-short) var(--af-ease-standard), background-color var(--af-motion-short) var(--af-ease-standard); }
 
-.astra-stars { transition: opacity calc(.35s * var(--af-motion-scale)) ease; }
+.astra-stars { transition: opacity var(--af-motion-long) var(--af-ease-standard); }
 
 .astra-star:nth-child(4n + 1) { animation: astra-glint calc(4.6s * var(--af-motion-scale)) ease-in-out infinite; }
 
@@ -144,7 +188,7 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 .astra-stars { transition: none; }
 }
 
-.bash-command-toggle svg { transition: transform calc(140ms * var(--af-motion-scale)) ease; }
+.bash-command-toggle svg { transition: transform var(--af-motion-short) var(--af-ease-standard); }
 
 .act-mark.is-running::before { animation: act-spin calc(0.9s * var(--af-motion-scale)) linear infinite; }
 
@@ -172,11 +216,11 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 }
 
 .message-user .message-copy,
-.message-user .message-guidance summary { transition: background-color calc(120ms * var(--af-motion-scale)) ease, color calc(120ms * var(--af-motion-scale)) ease; }
+.message-user .message-guidance summary { transition: background-color var(--af-motion-short) var(--af-ease-standard), color var(--af-motion-short) var(--af-ease-standard); }
 
-.agent-fast-toggle .toggle-icon rect { transition: fill calc(.15s * var(--af-motion-scale)) ease, stroke calc(.15s * var(--af-motion-scale)) ease; }
+.agent-fast-toggle .toggle-icon rect { transition: fill var(--af-motion-short) var(--af-ease-standard), stroke var(--af-motion-short) var(--af-ease-standard); }
 
-.agent-fast-toggle .toggle-thumb { transition: transform calc(.15s * var(--af-motion-scale)) ease, fill calc(.15s * var(--af-motion-scale)) ease; }
+.agent-fast-toggle .toggle-thumb { transition: transform var(--af-motion-short) var(--af-ease-standard), fill var(--af-motion-short) var(--af-ease-standard); }
 
 @media (prefers-reduced-motion: reduce) {
 .agent-fast-toggle .toggle-icon rect, .agent-fast-toggle .toggle-thumb { transition: none; }
@@ -413,15 +457,15 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 .performer-row-button { transition: none; }
 }
 
-.maestro-splitter::before { transition: background-color calc(120ms * var(--af-motion-scale)) ease; }
+.maestro-splitter::before { transition: background-color var(--af-motion-short) var(--af-ease-standard); }
 
 @media (prefers-reduced-motion: reduce) {
 .maestro-splitter::before { transition: none; }
 }
 
-.maestro-section-toggle svg { transition: transform calc(120ms * var(--af-motion-scale)) ease; }
+.maestro-section-toggle svg { transition: transform var(--af-motion-short) var(--af-ease-standard); }
 
-.maestro-group > summary svg { transition: transform calc(120ms * var(--af-motion-scale)) ease; }
+.maestro-group > summary svg { transition: transform var(--af-motion-short) var(--af-ease-standard); }
 
 @media (prefers-reduced-motion: reduce) {
 .maestro-center svg { transition: none !important; }
@@ -450,28 +494,28 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 /* Work list: rows rise in when they first appear (staggered), a recorded state change flashes once,
    running states spin and the inline detail unfolds below its row. Geometry is never animated. */
-.work-tree .flow-node { transition: background-color calc(100ms * var(--af-motion-scale)) ease; }
+.work-tree .flow-node { transition: background-color var(--af-motion-short) var(--af-ease-standard); }
 
-.work-tree .flow-node[data-enter] { animation: work-row-enter calc(200ms * var(--af-motion-scale)) ease-out both; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)); }
+.work-tree .flow-node[data-enter] { animation: work-row-enter var(--af-motion-medium) var(--af-ease-enter) both; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)); }
 
-.work-tree .flow-node[data-enter] > .work-session-head { animation: work-row-rise calc(200ms * var(--af-motion-scale)) ease-out both; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)); }
+.work-tree .flow-node[data-enter] > .work-session-head { animation: work-row-rise var(--af-motion-medium) var(--af-ease-enter) both; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)); }
 
-.work-tree .flow-node[data-changed] { animation: work-row-changed calc(1.4s * var(--af-motion-scale)) ease-out; }
+.work-tree .flow-node[data-changed] { animation: work-row-changed calc(1.4s * var(--af-motion-scale)) var(--af-ease-standard); }
 
-.work-tree .flow-node[data-changed]:not([data-state-tone="running"]) .work-state-symbol { animation: work-state-pop calc(420ms * var(--af-motion-scale)) cubic-bezier(.3, 1.6, .5, 1); }
+.work-tree .flow-node[data-changed]:not([data-state-tone="running"]) .work-state-symbol { animation: work-state-pop var(--af-motion-long) var(--af-ease-standard); }
 
 .work-tree .flow-node[data-state-tone="running"] .work-state-symbol { animation: orbit-spin calc(1s * var(--af-motion-scale)) linear infinite; }
 
 .work-tree .flow-node[data-kind="request"][data-state-tone="running"] { animation: work-row-scan calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; }
 
 /* The sweep keeps running while the one-off enter and change animations play. */
-.work-tree .flow-node[data-kind="request"][data-state-tone="running"][data-enter] { animation: work-row-enter calc(200ms * var(--af-motion-scale)) ease-out both, work-row-scan calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)), 0s; }
+.work-tree .flow-node[data-kind="request"][data-state-tone="running"][data-enter] { animation: work-row-enter var(--af-motion-medium) var(--af-ease-enter) both, work-row-scan calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; animation-delay: calc(var(--work-enter-index, 0) * 22ms * var(--af-motion-scale)), 0s; }
 
-.work-tree .flow-node[data-kind="request"][data-state-tone="running"][data-changed] { animation: work-row-changed calc(1.4s * var(--af-motion-scale)) ease-out, work-row-scan calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; }
+.work-tree .flow-node[data-kind="request"][data-state-tone="running"][data-changed] { animation: work-row-changed calc(1.4s * var(--af-motion-scale)) var(--af-ease-standard), work-row-scan calc(2.4s * var(--af-motion-scale)) ease-in-out infinite; }
 
 html[data-af-hidden="true"] .work-tree .flow-node[data-kind="request"][data-state-tone="running"] { animation-play-state: paused; }
 
-.work-tree > .work-inline-slot:not([hidden]) { animation: work-detail-reveal calc(220ms * var(--af-motion-scale)) ease-out; }
+.work-tree > .work-inline-slot:not([hidden]) { animation: work-detail-reveal var(--af-motion-medium) var(--af-ease-enter); }
 
 @keyframes work-row-enter { from { opacity: 0; } }
 
@@ -528,11 +572,3 @@ html[data-af-hidden="true"] .work-tree .flow-node[data-kind="request"][data-stat
 .is-paused *, .is-paused *::before, .is-paused *::after { animation-play-state: paused !important; }
 
 .is-replaying .status-preview *, .is-replaying .status-preview *::before, .is-replaying .status-preview *::after { animation-delay: calc(0s * var(--af-motion-scale)); }
-
-@media (prefers-reduced-motion: reduce) {
-*, *::before, *::after { animation: none !important; transition: none !important; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-}

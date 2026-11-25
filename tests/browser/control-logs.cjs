@@ -2,7 +2,8 @@ const { openControlView } = require('./control-view.cjs');
 const assert = require('node:assert/strict');
 exports.checkControlLogs = async function (page) {
   // The log toolbar lives in the shared header; work-detail owns a separate log reader.
-  const view = page.locator('#control-logs, #control-tools > .logs-toolbar:has([data-log-field="request"])');
+  // The logs are the dashboard's last tab; the dashboard's refresh button reads them again.
+  const view = page.locator('#dashboard-panel-logs, #control-tools > .logs-toolbar:has([data-log-field="request"])');
   const emit = message => page.evaluate(message => new Promise(resolve => { window.postMessage(message, '*'); requestAnimationFrame(() => requestAnimationFrame(resolve)); }), message);
   const latest = type => page.evaluate(type => window.sentMessages.filter(item => item.type === type).at(-1), type);
   for (const lang of ['en', 'ko']) {
@@ -23,7 +24,7 @@ exports.checkControlLogs = async function (page) {
   }
   await page.goto(new URL('/center?lang=ko', page.url()).href);
   await openControlView(page, 'logs');
-  assert.equal(await page.locator('#control-logs').isVisible(), true);
+  assert.equal(await page.locator('#dashboard-panel-logs').isVisible(), true);
   assert.equal(await page.locator('#domain-center').isVisible(), false);
   let request = await latest('logs.runs.request');
   await emit({ type: 'logs.runs', requestId: request.requestId, runs: [
@@ -66,7 +67,7 @@ exports.checkControlLogs = async function (page) {
   await emit({ type: 'logs.page', requestId: request.requestId, error: 'permission denied' });
   assert.match(await view.locator('.logs-status').innerText(), /조회 실패.*permission denied/);
   assert.equal(await view.locator('[data-log-field="request"]').inputValue(), 'run-exact-old', 'navigation shows the run it opened');
-  await view.getByRole('button', { name: '로그 새로고침', exact: true }).click();
+  await page.locator('.dashboard-refresh').click();
   request = await latest('logs.read.request');
   await emit({ ...response, requestId: request.requestId, rows: [{ ...row('row-current', '전달 명령서와 도구 실행 결과 원문입니다.\n' + '기록 내용 '.repeat(100)), agentId: 'main-a', runId: 'run-exact-old' }], issues: [] });
   const before = request.requestId;
@@ -92,7 +93,7 @@ exports.checkControlLogs = async function (page) {
   request = await latest('logs.read.request');
   await emit({ type: 'logs.page', requestId: request.requestId, rows: steps, total: steps.length, issues: [] });
   assert.equal(await view.getByRole('button', { name: 'AI용 JSONL 복사', exact: true }).count(), 0);
-  const refresh = view.getByRole('button', { name: '로그 새로고침', exact: true });
+  const refresh = page.locator('.dashboard-refresh');
   assert.equal(await refresh.innerText(), '');
   assert.equal(await refresh.locator('svg').count(), 1);
   const previousRequest = (await latest('logs.read.request')).requestId;
@@ -101,18 +102,18 @@ exports.checkControlLogs = async function (page) {
   assert.equal((await latest('logs.read.request')).query.all, undefined);
   for (const width of [360, 1000]) {
     await page.setViewportSize({ width, height: 900 });
-    assert.equal(await page.locator('#control-logs').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'Log controls and source body fit narrow windows');
+    assert.equal(await page.locator('#dashboard-panel-logs').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'Log controls and source body fit narrow windows');
   }
   if (process.env.AF_LOGS_SCREENSHOT) await page.locator('#maestro-center').screenshot({ path: process.env.AF_LOGS_SCREENSHOT });
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
-  assert.equal(await page.locator('#control-logs').isVisible(), true, 'Reload restores the log tab');
+  assert.equal(await page.locator('#dashboard-panel-logs').isVisible(), true, 'Reload restores the log tab');
   request = await latest('logs.runs.request');
   await emit({ type: 'logs.runs', requestId: request.requestId, runs: [{ agentId: 'worker-new', runId: 'run-new', at: '2026-10-16T10:00:00Z' }], issues: [] });
   request = await latest('logs.read.request');
   assert.equal(request.query.agentId, 'main-a'); assert.equal(request.query.runId, 'run-exact-old', 'Reload never replaces the chosen historical run with a newer run');
   await openControlView(page, 'performers');
-  assert.equal(await page.locator('#control-logs').isVisible(), false);
+  assert.equal(await page.locator('#dashboard-panel-logs').isVisible(), false);
   assert.equal(await page.locator('#control-flow').isVisible(), true, 'The legacy performers route opens the unified work screen');
   console.log('Control logs: run binding, filters, pagination, raw text, stale responses, live refresh, navigation and narrow layout passed');
 };

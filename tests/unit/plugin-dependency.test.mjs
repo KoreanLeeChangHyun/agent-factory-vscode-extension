@@ -16,7 +16,7 @@ const importActivation = createTypeScriptImporter({ plugins: [{
       if (args.path === "bootstrap") return { contents: "export function bootstrap() {}" };
       if (args.path === "claude-dependency") return { contents: "export async function ensureAgentFactoryClaudePlugin() {} export async function readInstalledClaudePluginVersion() { return undefined; }" };
       if (args.path === "antigravity-dependency") return { contents: "export async function ensureAgentFactoryAntigravityPlugin() {} export async function installedAntigravityPluginVersion() { return undefined; }" };
-      return { contents: "export async function ensureAgentFactoryPlugin() {} export function semanticBase(value) { return String(value).split('+')[0]; } export async function readInstalledCodexPluginVersion() { return undefined; }" };
+      return { contents: "export async function ensureAgentFactoryPlugin() {} export function semanticBase(value) { return String(value).split('+')[0]; } export async function readInstalledCodexPlugin() { return undefined; } export async function readInstalledCodexPluginVersion() { return undefined; }" };
     });
   }
 }] });
@@ -203,20 +203,115 @@ test("version status prefers the compatible active copy over local or newer mark
   const matching = record({ version: "1.0.2+codex.build", installed: true, enabled: true });
   const newer = record({ version: "1.0.3", installed: true, enabled: true });
   for (const records of [[local, matching, newer], [newer, matching, local], [matching, local]]) {
-    const process = queuedRunner([json(currentList(records)), json(currentList(records))]);
+    const process = queuedRunner([json(currentList(records)), marketplaceList(), json(currentList(records))]);
     // Update and display must agree even when CLI list ordering changes.
     await dependency.ensureAgentFactoryPlugin("1.0.2+extension.build", process.runner);
     assert.equal(await dependency.readInstalledCodexPluginVersion(process.runner, "1.0.2+extension.build"), matching.version);
-    assert.ok(process.calls.every(call => JSON.stringify(call.args) === JSON.stringify(["plugin", "list", "--json"])));
+    assert.deepEqual(process.calls.map(call => call.args), [
+      ["plugin", "list", "--json"], ["plugin", "marketplace", "list", "--json"], ["plugin", "list", "--json"]
+    ]);
   }
   for (const records of [[local], [local, { ...matching, enabled: false }], [local, { ...matching, installed: false }]]) {
-    const process = queuedRunner([json(currentList(records))]);
+    const process = queuedRunner([marketplaceList(), json(currentList(records))]);
     assert.equal(await dependency.readInstalledCodexPluginVersion(process.runner, "1.0.2"), "local");
   }
-  const missing = queuedRunner([json(currentList([]))]);
+  const missing = queuedRunner([marketplaceList(), json(currentList([]))]);
   assert.equal(await dependency.readInstalledCodexPluginVersion(missing.runner, "1.0.2"), undefined);
   const unspecified = queuedRunner([json(currentList([local, matching]))]);
   assert.equal(await dependency.readInstalledCodexPluginVersion(unspecified.runner), "local");
+});
+
+test("version read avoids the remote catalog when a configured marketplace confirms an active matching installation", async () => {
+  const calls = [];
+  const runner = async (_command, args, options) => {
+    calls.push([...args]);
+    assert.equal(options.timeout, 15_000, "the fix must not increase the timeout");
+    if (args[1] === "marketplace") return marketplaceList({ name: "personal" }, { name: "team" });
+    const marketplace = args[args.indexOf("--marketplace") + 1];
+    if (marketplace === "personal") return json(currentList([record({ version: "local", installed: true, enabled: true })]));
+    if (marketplace === "team") return json(currentList([record({ marketplaceName: "team", installed: true, enabled: true })]));
+    throw Object.assign(new Error("remote catalog stalled"), { killed: true });
+  };
+  assert.deepEqual(await dependency.readInstalledCodexPlugin(runner, "1.0.2+extension"), {
+    version: "1.0.2+codex.test", source: { command: "codex plugin list", marketplace: "team", scoped: true }
+  });
+  assert.equal(calls.length, 3);
+  assert.ok(calls.slice(1).every(args => args.includes("--marketplace")));
+});
+
+test("scoped absence, disabled, uninstalled and nonmatching copies never turn a global timeout into missing/current", async () => {
+  for (const records of [[], [record({ installed: true, enabled: false })], [record({ installed: false, enabled: true })],
+    [record({ version: "local", installed: true, enabled: true })],
+    [record({ marketplaceName: "wrong-marketplace", installed: true, enabled: true })]]) {
+    const process = queuedRunner([marketplaceList({ name: "personal" }), json(currentList(records)),
+      Object.assign(new Error("timeout"), { killed: true })]);
+    await assert.rejects(dependency.readInstalledCodexPlugin(process.runner, "1.0.2"), /timed out/i);
+    assert.deepEqual(process.calls.at(-1).args, ["plugin", "list", "--json"]);
+  }
+});
+
+test("global success resolves actual absence or a remote matching copy after an inconclusive scoped read", async () => {
+  for (const scoped of [json(currentList([])), Object.assign(new Error("timeout"), { killed: true })]) {
+    const missing = queuedRunner([marketplaceList({ name: "personal" }), scoped, json(currentList([]))]);
+    assert.equal(await dependency.readInstalledCodexPlugin(missing.runner, "1.0.2"), undefined);
+    const remote = queuedRunner([marketplaceList({ name: "personal" }), scoped,
+      json(currentList([record({ marketplaceName: "remote", installed: true, enabled: true })]))]);
+    assert.deepEqual(await dependency.readInstalledCodexPlugin(remote.runner, "1.0.2"), {
+      version: "1.0.2+codex.test", source: { command: "codex plugin list", marketplace: "remote", scoped: false }
+    });
+  }
+});
+
+test("unsupported or malformed marketplace discovery falls back to the existing full CLI list", async () => {
+  for (const discovery of [Object.assign(new Error("unsupported"), { code: 2 }), json({ marketplaces: [{}] }),
+    json({ marketplaces: "invalid" }), Object.assign(new Error("timeout"), { killed: true })]) {
+    const process = queuedRunner([discovery, json(currentList([record({ installed: true, enabled: true })]))]);
+    assert.equal(await dependency.readInstalledCodexPluginVersion(process.runner, "1.0.2"), "1.0.2+codex.test");
+    assert.equal(process.calls.length, 2);
+  }
+});
+
+test("provider settings preserves CLI provenance and distinguishes an unreadable version from an absent plugin", async t => {
+  const installed = { version: "1.0.2+codex.test", source: { command: "codex plugin list", marketplace: "team", scoped: true } };
+  globalThis.__afPluginVersionRead = installed;
+  t.after(() => { delete globalThis.__afPluginVersionRead; });
+  const importer = createTypeScriptImporter({ plugins: [{
+    name: "provider-version-mocks",
+    setup(build) {
+      const mocks = {
+        vscode: "export const workspace = {}; export const ConfigurationTarget = { Global: 1 };",
+        "node:child_process": "export function execFile(_executable, _args, _options, callback) { callback(null, '0.170.0'); }",
+        "plugin-dependency": "export async function readInstalledCodexPlugin() { const value = globalThis.__afPluginVersionRead; if (value instanceof Error) throw value; return value; }",
+        "codex-plugin-setup": "export async function ensureAgentFactoryCodexRuntime() {}",
+        "claude-plugin-dependency": "export async function ensureAgentFactoryClaudePlugin() {} export async function readInstalledClaudePluginVersion() { return '1.0.2'; }",
+        "antigravity-plugin-dependency": "export async function ensureAgentFactoryAntigravityPlugin() {} export async function installedAntigravityPluginVersion() { return '1.0.1'; }",
+        "development-plugin": "export function developmentPluginRoot() {}",
+        "provider-detection": `export const PROVIDER_IDS = ['codex', 'claude', 'antigravity']; export const PROVIDER_PATH_SETTINGS = {};
+          export function providerStatuses() { return PROVIDER_IDS.map(id => ({ id, detected: true, path: id })); }
+          export function pluginVersionIsCurrent(installed, required) { return installed?.split('+')[0] === required.split('+')[0]; }
+          export function canInstallSpecificPluginVersion() {} export function detectProviders() {}`,
+        "agent-settings-store": "export function initializeAgentDefaults() {} export function refreshMaestroSet() {}",
+        "model-catalog": "export function readProviderModels() {}",
+        "provider-setup": "export function probeVersionOutput() {}",
+        "managed-tools": "export function existingManagedSoftware() {}"
+      };
+      build.onResolve({ filter: /.*/ }, args => {
+        const key = args.path.split('/').at(-1);
+        if (Object.hasOwn(mocks, key)) return { path: key, namespace: "version-mock" };
+      });
+      build.onLoad({ filter: /.*/, namespace: "version-mock" }, args => ({ contents: mocks[args.path] }));
+    }
+  }] });
+  const settings = await importer("src/infrastructure/vscode/settings/provider-settings.ts");
+  const versions = await settings.refreshProviderVersions("1.0.2");
+  assert.deepEqual(versions.codex, { cli: "0.170.0", plugin: installed.version, pluginSource: installed.source, pluginCurrent: true });
+  assert.deepEqual(versions.claude, { cli: "0.170.0", plugin: "1.0.2", pluginCurrent: true });
+  assert.deepEqual(versions.antigravity, { cli: "0.170.0", plugin: "1.0.1", pluginCurrent: false });
+  globalThis.__afPluginVersionRead = new Error("plugin list timed out");
+  assert.deepEqual((await settings.refreshProviderVersions("1.0.2")).codex, { cli: "0.170.0", pluginError: "plugin list timed out" });
+  globalThis.__afPluginVersionRead = undefined;
+  assert.deepEqual((await settings.refreshProviderVersions("1.0.2")).codex, { cli: "0.170.0", pluginCurrent: false });
+  assert.deepEqual(settings.providerVersions().codex, { cli: "0.170.0", pluginCurrent: false });
 });
 
 test("matching older installed versions work even when a newer release is available", async () => {

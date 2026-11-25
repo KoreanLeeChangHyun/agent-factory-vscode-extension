@@ -1,0 +1,64 @@
+/* A helper's request and result in one modal of the owner window (Human 2026-11-18, message 993f673e). Centred, up to
+   860px wide and 85% high with the body scrolling inside; a narrow window gives it the whole view. Theme colours only,
+   one quiet rule between the two parts instead of boxes; a short fade, none with reduced motion. */
+.helper-report {
+  box-sizing: border-box;
+  width: min(860px, calc(100vw - 32px));
+  max-width: none;
+  max-height: 85vh;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-editor-background);
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+  border-radius: 6px;
+  box-shadow: 0 8px 28px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+  /* The chat's Markdown colours live under its transcript; here they follow the editor's theme colours. */
+  --af-cli-foreground: var(--vscode-editor-foreground);
+  --af-cli-muted: var(--vscode-descriptionForeground);
+  --af-cli-heading: var(--vscode-editor-foreground);
+  --af-cli-link: var(--vscode-textLink-foreground);
+  --af-cli-code: var(--vscode-textPreformat-foreground, var(--vscode-editor-foreground)); }
+.helper-report[data-shown] { opacity: 1; }
+.helper-report .markdown-body a:hover { color: var(--vscode-textLink-activeForeground, var(--af-cli-link)); }
+.helper-report::backdrop { background: var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36)); opacity: 0; transition: opacity 140ms ease-out; }
+.helper-report[data-shown]::backdrop { opacity: 1; }
+.helper-report[data-motion="none"], .helper-report[data-motion="none"]::backdrop { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .helper-report, .helper-report::backdrop { transition: none; }
+}
+
+.helper-report-panel { display: flex; flex-direction: column; max-height: 85vh; min-height: 0; }
+.helper-report-header { flex: none; padding: 14px 18px 10px; border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 70%, transparent); }
+.helper-report-top { display: flex; align-items: flex-start; gap: 12px; }
+.helper-report-title { flex: 1; min-width: 0; margin: 0; font-size: 1.1em; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.helper-report-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: -2px -6px 0 0; padding: 0;
+  border: 0; border-radius: 4px; color: var(--vscode-icon-foreground, var(--vscode-foreground)); background: transparent; font-size: 18px; line-height: 1; cursor: pointer; }
+.helper-report-close:hover { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
+.helper-report-close:focus { outline: none; }
+.helper-report-close:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.helper-report-meta { display: flex; flex-wrap: wrap; gap: 4px 0; margin-top: 4px; color: var(--vscode-descriptionForeground); font-size: 0.92em; }
+.helper-report-meta > span + span::before { content: "·"; padding: 0 6px; color: var(--vscode-descriptionForeground); }
+.helper-report-status[data-tone="completed"] { color: var(--vscode-testing-iconPassed, var(--vscode-descriptionForeground)); }
+.helper-report-status[data-tone="failed"] { color: var(--vscode-errorForeground); }
+.helper-report-status:is([data-tone="running"], [data-tone="waiting"], [data-tone="input"]) { color: var(--vscode-textLink-foreground); }
+
+.helper-report-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 18px 18px; overscroll-behavior: contain; }
+.helper-report-section { padding: 12px 0 4px; }
+.helper-report-section + .helper-report-section { margin-top: 8px; border-top: 1px solid color-mix(in srgb, var(--vscode-panel-border) 70%, transparent); }
+.helper-report-heading { margin: 0 0 8px; color: var(--vscode-descriptionForeground); font-size: 0.85em; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.helper-report .work-doc-section + .work-doc-section { margin-top: 10px; }
+.helper-report .work-doc-heading { margin: 0 0 4px; font-size: 1em; font-weight: 600; color: var(--af-cli-heading, var(--vscode-foreground)); }
+.helper-report-markdown { min-width: 0; overflow-wrap: anywhere; line-height: 1.55; }
+.helper-report-markdown pre { overflow-x: auto; }
+.helper-report-note { margin: 0; color: var(--vscode-descriptionForeground); }
+.helper-report-error .helper-report-detail { margin: 6px 0 0; color: var(--vscode-errorForeground); font-family: var(--vscode-editor-font-family); font-size: 0.92em; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* A narrow window: the modal takes the whole view. */
+@media (max-width: 600px) {
+  .helper-report { width: 100vw; height: 100vh; max-height: 100vh; border: 0; border-radius: 0; }
+  .helper-report-panel { height: 100%; max-height: 100vh; }
+}

@@ -106,29 +106,28 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     return flowFor(event.id, event.submission?.runId)?.run?.agentId;
   }
 
-  function renderAssignment(content, id) {
+  function renderAssignment(content, id, interactive = true) {
     const route = state.messageRoutes[id];
     if (!route?.agentId || !["completed", "skipped"].includes(route.status)) return;
     const target = host.sessionName?.(route.agentId) || sessionLabel(route.agentId);
     const detail = host.sessionDetail?.(route.agentId) || route.agentId;
-    // Where the message went comes first: an arrow and the session's number, not the word "assigned" (Human
-    // 2026-11-09, message 9faf689b). The accessible name still says it was assigned there.
+    // Where the message went comes first, in the first character's place: the session's number as a chip, not the word
+    // "assigned" (Human 2026-11-09, message 9faf689b; at the very front of the text, Human 2026-11-15, "첫 글자에 누구
+    // 한테 배정이 됬는지"). The accessible name still says it was assigned there.
     const fill = element => {
-      const arrow = document.createElement("span");
-      arrow.className = "message-assignment-arrow"; arrow.setAttribute("aria-hidden", "true"); arrow.textContent = "→";
       const name = document.createElement("span");
       name.className = "message-assignment-target"; name.textContent = target;
-      element.replaceChildren(arrow, name);
+      element.replaceChildren(name);
       element.setAttribute("aria-label", t("messageFlow.assignedTo", target));
     };
     // In a conductor chat with numbered sessions the mark opens a menu to send the message again to another session
     // (Human 2026-11-09, message d71424af); otherwise it is plain text.
-    const choices = host.sessionChoices?.(route.agentId) || [];
-    const mark = document.createElement("div");
+    const choices = interactive ? host.sessionChoices?.(route.agentId) || [] : [];
+    const mark = document.createElement("span");
     mark.className = "message-assignment";
     if (!choices.length) {
       // The session's number (A03) once the host has told it; the shortened ID until then. The role is in the tooltip.
-      fill(mark); mark.title = detail; content.append(mark); return;
+      fill(mark); mark.title = detail; content.prepend(mark); return;
     }
     const toggle = document.createElement("button");
     toggle.type = "button"; toggle.className = "message-assignment-toggle"; fill(toggle);
@@ -171,7 +170,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus(); }
     });
     mark.append(toggle);
-    content.append(mark);
+    content.prepend(mark);
   }
 
   function renderFlow(content, id, runId) {

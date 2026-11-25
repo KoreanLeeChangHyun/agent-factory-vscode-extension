@@ -19,7 +19,6 @@ function harness() {
     messageElements: new Map(), messageRenderKeys: new Map(), eventVersion: () => 1, followLatest: false,
     assistantDisplayText: value => value, localizedText: value => value,
     chatInterview: { renderInterviewChoices() {} }, chatActivities: { renderDecisionActions() {} },
-    chatTopicReferences: { prepare: (_event, text) => ({ text, finish() {} }) },
     createId: () => "id-" + (id += 1), scheduleTimelineRender() { context.renders += 1; }, renderRunStatus() {}, renderWorkLoopPanel() {},
     extractTaskFlows: text => ({ text, flows: [] }), currentTaskFlows: () => [], hasTranscriptSelection: () => false, chatMarkdown: { renderAssistantMarkdown() {}, assistantDisplayText: text => text, renderAssistantText(content, text) { this.renderAssistantMarkdown(content, text); } }, persist() {}
   };

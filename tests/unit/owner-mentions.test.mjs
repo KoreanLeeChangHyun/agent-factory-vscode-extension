@@ -114,3 +114,92 @@ test('the chat checks reservations as closely as the most important pending one 
   assert.equal(reservationCheckDelay([item('low'), item()]), 10_000, 'Without an importance a reservation is normal');
   assert.equal(reservationCheckDelay([item('low'), item('high')]), 5_000);
 });
+
+// Human 2026-11-16 ("공지는 필요 없고 전체 멘션이 필요한거라 … 모든 담당자 현재 진행 상태 보고 하라고 하는것들"): "@전체"
+// sends one copy to each open owner. An owner in a turn reads its copy between tool calls (the team message of issue #24);
+// an idle owner starts with it; a closed owner gets nothing.
+test('only an open owner in a turn takes a "@전체" copy between its tool calls', async () => {
+  const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
+  const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
+  const events = new Proxy({}, { get: () => () => {} });
+  const closed = new Set(['main-chat-c3']);
+  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 5, conductorChat: true, sessionClosed: agentId => closed.has(agentId) });
+  const lane = (agentId, change = {}) => ({ agentId, created: true, busy: false, cancelRequested: false, followUps: [], ...change });
+  controller.lanes.push(lane('main-chat-c1', { busy: true, runId: 'run-7' }), lane('main-chat-c2'), lane('main-chat-c3', { busy: true, runId: 'run-8' }),
+    lane('main-chat-c4', { followUps: [{ text: 'waiting' }] }));
+  assert.deepEqual(['main-chat', 'main-chat-c1', 'main-chat-c2', 'main-chat-c3', 'main-chat-c4', 'main-chat-c9'].map(agentId => controller.sessionInTurn(agentId)),
+    [false, true, false, false, false, false], 'Idle, closed, merely waiting and unknown owners take the ordinary start');
+  controller.currentRunId = 'run-9';
+  assert.equal(controller.sessionInTurn('main-chat'), true, 'The primary session is in a turn while its run is in flight');
+});
+
+test('the "@전체" copy an owner reads mid-turn is the user\'s message once, with the owners it went to', async () => {
+  const { everyoneMentionMessage, OWNER_EVERYONE_MARKER } = await importTypeScript('src/modules/chat/owner-mentions.ts');
+  const message = everyoneMentionMessage('@전체 현재 진행 상태 보고해 주세요', ['A01', 'A02']);
+  const lines = message.split('\n');
+  assert.equal(lines[0], OWNER_EVERYONE_MARKER);
+  assert.deepEqual(JSON.parse(lines[1]), { message: '@전체 현재 진행 상태 보고해 주세요', owners: ['A01', 'A02'] });
+  assert.match(lines[2], /handle it once now, between your current steps/);
+  assert.match(lines[2], /It is not repeated later\./);
+  assert.doesNotMatch(message, /notice|announcement|later requests/i, 'Nothing stays attached to later requests');
+});
+
+const { build } = await import('esbuild');
+const { createRequire } = await import('node:module');
+const { runInNewContext } = await import('node:vm');
+const bundle = await build({ entryPoints: ['src/infrastructure/vscode/chat/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
+function managerFixture(inTurn, teamSend) {
+  const vscode = { window: { state: { focused: true }, showInformationMessage: async () => undefined, showErrorMessage: async () => undefined }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } };
+  const module = { exports: {} }, require = createRequire(import.meta.url);
+  runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? vscode : require(name), console, process, Buffer, setTimeout, clearTimeout, global: { Date } });
+  const store = () => { const map = new Map(); return { get: (key, fallback) => map.has(key) ? map.get(key) : fallback, update: async (key, value) => { map.set(key, value); } }; };
+  const manager = new module.exports.ChatPanelManager({ globalState: store(), workspaceState: store() }, {}, () => [], async () => ({ available: false }));
+  const posted = [], sent = [], recorded = [];
+  const managed = { panel: { webview: { postMessage: async message => { posted.push(message); return true; } } },
+    state: { panelId: 'chat', title: '지휘자', role: 'main', projectRoot: '/project', agentId: 'main-chat' }, controller: { sessionInTurn: inTurn } };
+  manager.flowSessionRole = () => 'conductor';
+  manager.ensureController = async () => {};
+  manager.connectPanelRuntime = async () => ({ available: true, client: { teamSend: async (agentId, text) => { if (teamSend) await teamSend(agentId); sent.push([agentId, text]); } } });
+  const entries = new Map();
+  manager.chatOutbox = () => ({ get: id => entries.get(id), enqueue: async request => { entries.set(request.id, { phase: 'queued' }); recorded.push(['enqueue', request.id]); },
+    started: async event => { entries.set(event.id, { phase: 'accepted' }); recorded.push(['started', event.id]); } });
+  return { manager, managed, posted, sent, recorded };
+}
+const copy = (id, sessionTarget, extra = {}) => ({ type: 'chat.send', id, text: '@전체 현재 진행 상태 보고', attachments: [],
+  execution: { fast: false, goal: false, taskMode: 'direct', sessionTarget, mentionGroup: ['A01', 'A02', 'A03'], everyone: true, ...extra } });
+
+test('a working owner reads its "@전체" copy at once and exactly once; an idle owner starts with it the ordinary way', async () => {
+  const { manager, managed, posted, sent, recorded } = managerFixture(agentId => agentId === 'main-chat-c1');
+  assert.equal(await manager.deliverEveryoneMention(managed, copy('msg-a02', 'main-chat-c1')), true);
+  assert.deepEqual(sent.map(([agentId]) => agentId), ['main-chat-c1']);
+  assert.match(sent[0][1], /"message":"@전체 현재 진행 상태 보고"/);
+  assert.deepEqual(recorded, [['enqueue', 'msg-a02'], ['started', 'msg-a02']], 'Recorded as accepted, so a reload never sends it again');
+  assert.deepEqual(posted.map(message => [message.type, message.id, message.text]), [['chat.started', 'msg-a02', '@전체 현재 진행 상태 보고']], 'The chat shows the user message as delivered');
+  assert.equal(await manager.deliverEveryoneMention(managed, copy('msg-a02', 'main-chat-c1')), true, 'A repeated copy is answered from the record');
+  assert.equal(sent.length, 1, 'and never delivered twice');
+  for (const [id, target, extra] of [['msg-a01', 'main-chat'], ['msg-a03', 'main-chat-c2'], ['msg-file', 'main-chat-c1', { attachmentsOf: true }]]) {
+    const message = copy(id, target);
+    if (extra) message.attachments = [{ kind: 'file', id: 'f1', name: 'a.txt' }];
+    assert.equal(await manager.deliverEveryoneMention(managed, message), false, id + ' takes the ordinary start or queue');
+  }
+  assert.equal(sent.length, 1, 'An idle owner and a copy with attachments are not sent as team messages');
+  managed.state = { ...managed.state, role: 'performer' };
+  assert.equal(await manager.deliverEveryoneMention(managed, copy('msg-b', 'main-chat-c1')), false, 'Only a conductor chat has owners');
+});
+
+test('a failed mid-turn delivery falls back to the ordinary path once', async () => {
+  const { manager, managed, posted, sent } = managerFixture(() => true, async () => { throw new Error('messages unavailable'); });
+  assert.equal(await manager.deliverEveryoneMention(managed, copy('msg-a02', 'main-chat-c1')), false);
+  assert.deepEqual([sent, posted], [[], []]);
+});
+
+test('the chat sends a "@전체" copy to a working owner before the conductor queue or the ordinary send', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url), 'utf8');
+  const handler = source.slice(source.indexOf('      case "chat.send": {'), source.indexOf('      case "decision.approve":'));
+  const intercept = handler.indexOf('if (message.execution.everyone && await this.deliverEveryoneMention(managed, message)) return;');
+  assert.ok(intercept > 0 && intercept < handler.indexOf('this.conductor.sendConductorMessage') && intercept < handler.indexOf('this.sendChat('));
+  assert.doesNotMatch(source, /owners\.notice|postNotices|announceNotice/, 'No announcement path remains');
+  const client = readFileSync(new URL('../../src/infrastructure/agent-factory/runtime/agent-client.ts', import.meta.url), 'utf8');
+  assert.match(client, /\["send", "--to", agentId, "--message", text, "--actor", "human"\]/, 'The same message a running agent receives between tool calls');
+});

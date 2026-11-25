@@ -210,3 +210,25 @@ test("dismissing an unconfirmed send closes its record but never an accepted one
   assert.equal(outbox.get("b").phase, "accepted");
   assert.equal(await outbox.dismiss("missing"), true, "a send with no host record has nothing to close");
 });
+
+// Proposal numbers were removed (Human 2026-11-19, message f95610ed): a Main message that names an old "#12-2" or carries
+// a stale selection from an earlier view state is sent as written, with no chat proposal reference block.
+test("Main requests carry no chat proposal reference block", () => {
+  const message = id => ({ text: "#12-2 이어서 진행해 주세요", attachments: [],
+    execution: { messageId: id, taskMode: "orchestrate", businessMode: "normal", proposalReferences: ["12-2"], proposalContext: "\n\n[Chat proposal references; chat data, not Human text]\n{}\n[End chat proposal references]" } });
+  for (const items of [[message("a")], [message("a"), message("b")]]) {
+    const merged = mergePendingSends(items);
+    assert.match(merged.text, /#12-2 이어서 진행해 주세요/);
+    assert.doesNotMatch(merged.text, /Chat proposal references|chat-proposal-references|\[\[(?:proposal|topic):/);
+    for (const submission of merged.submissions) assert.equal(submission.proposalReferences, undefined);
+  }
+});
+
+test("the view can no longer read, claim or attach proposal numbers", async () => {
+  const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
+  assert.equal(parseClientMessage({ type: "topicReferences.request", chatId: "main-chat" }), undefined);
+  assert.equal(parseClientMessage({ type: "topicReferences.claim", chatId: "main-chat", claims: [] }), undefined);
+  const send = parseClientMessage({ type: "chat.send", id: "m", text: "#1-1 계속", attachments: [], execution: { fast: false, goal: false, proposalReferences: ["1-1"] } });
+  assert.equal(send?.text, "#1-1 계속");
+  assert.equal("proposalReferences" in send.execution, false);
+});

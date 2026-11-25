@@ -11,7 +11,7 @@ const root = "/projects/A";
 const saved = { panelId: "chat-one", title: "Main Agent", role: "main", projectRoot: root, agentId: "main-one" };
 
 // A window with a restored layout: `tabs` mirrors VS Code tab groups, and panels fire their dispose listeners like VS Code.
-async function fixture({ tabs = [], connect = async () => ({ available: false }), saved: savedChats = [saved], existingState, activate, development = false } = {}) {
+async function fixture({ tabs = [], connect = async () => ({ available: false }), saved: savedChats = [saved], existingState, activate, development = false, render = async () => "<html></html>" } = {}) {
   const created = [], closed = [], notices = [];
   const group = { tabs, viewColumn: 1, get activeTab() { return this.tabs.find(tab => tab.isActive); } };
   for (const tab of tabs) tab.group ??= group;
@@ -72,12 +72,44 @@ async function fixture({ tabs = [], connect = async () => ({ available: false })
   const workspaceState = existingState ?? store(new Map([["agentFactory.sidebar.agents", savedChats], ["agentFactory.mainChat.lastPanel", saved.panelId]]));
   const manager = new module.exports.ChatPanelManager(
     { extensionUri: { fsPath: extensionRoot }, extensionMode: development ? 2 : 1, globalState: store(), workspaceState, subscriptions: [] },
-    { localResourceRoots: [], render: async () => "<html></html>" }, () => [], connect
+    { localResourceRoots: [], render }, () => [], connect
   );
   manager.tabIcon = () => ({ fsPath: "icon" });
   manager.webviewOptions = () => ({});
   return { manager, created, closed, group, panel, vscode, workspaceState, notices, live: () => [...manager.panels.values()].filter(managed => !managed.disposed) };
 }
+
+test("chat and control center tabs show the loading screen before binding, connecting or reading their template", async t => {
+  let open;
+  const gate = new Promise(resolve => { open = resolve; });
+  const renders = [];
+  const render = async (_webview, template) => { renders.push(template); await gate; return `<html><head></head><body>${template}</body></html>`; };
+  const f = await fixture({ render }); t.after(() => f.manager.dispose());
+  f.manager.context.globalStorageUri = { fsPath: "/tmp" };
+  const loader = /^<!doctype html>.*id="af-page-loader"/s;
+  // A tab VS Code restores: the loading screen is set before the first await of the restore.
+  const restored = f.panel();
+  const reviving = f.manager.revive(restored, saved);
+  assert.match(restored.webview.html, loader);
+  // A control center tab VS Code restores, even one whose project turns out to be missing.
+  const center = f.panel();
+  const centerReviving = f.manager.reviveControlCenter(center, { projectRoot: "/projects/missing", controlView: "dashboard" });
+  assert.match(center.webview.html, loader);
+  await centerReviving;
+  assert.equal(center.disposed, true);
+  // A new control center screen: created with the loading screen while its template read is pending.
+  const opening = f.manager.controlCenterWindows().open(root, undefined, "dashboard");
+  for (let index = 0; index < 50 && !renders.includes("control-center.html"); index++) await new Promise(resolve => setImmediate(resolve));
+  const created = f.created.at(-1);
+  assert.ok(created && renders.includes("control-center.html"), "The control center template read started");
+  assert.match(created.webview.html, loader, "Still the loading screen while the template is read");
+  for (let index = 0; index < 50 && !renders.includes("chat.html"); index++) await new Promise(resolve => setImmediate(resolve));
+  assert.match(restored.webview.html, loader, "The restored chat waits for its template under the loading screen");
+  open();
+  await Promise.all([reviving, opening]);
+  assert.equal(restored.webview.html, "<html><head></head><body>chat.html</body></html>");
+  assert.equal(created.webview.html, "<html><head></head><body>control-center.html</body></html>");
+});
 
 test("the control screen registers query navigation immediately and targets the exact live chat", async t => {
   const f = await fixture(); t.after(() => f.manager.dispose());
@@ -119,7 +151,7 @@ test("query navigation reopens a saved chat and waits for history; deleted chats
 test("closed chats publish their role through the saved project binding without reviving a tab", async () => {
   const f = await fixture(), calls = [];
   await f.workspaceState.update('agentFactory.panel.project.chat-one', root);
-  f.manager.controlCenters = { renameFlowChat(...args) { calls.push(args); } };
+  f.manager.controlCenters = { renameFlowChat(...args) { calls.push(args); }, flowRecords: () => [] };
   f.manager.renameFlowChat({ ...saved, projectRoot: undefined });
   assert.deepEqual(calls[0], [root, saved.panelId, saved.title, 'soloist']);
   await f.workspaceState.update('agentFactory.mainChat.conductorChats', { [root]: saved.panelId });

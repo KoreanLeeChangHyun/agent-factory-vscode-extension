@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
   const data = root.AgentFactoryUsageData;
-  root.AgentFactoryControlDashboard = function ({ container, vscode, t, language, saved, persist, openLogs }) {
+  root.AgentFactoryControlDashboard = function ({ container, vscode, t, language, saved, persist, openLogs, onTab, refreshLogs }) {
     let runs = [], visible = false, pending = false, requestId = 0, signature, renderedClock, manualRefresh = false;
     let requestTimer, accountRequestTimer, requestExpired = false, accountRequestExpired = false, usageError = false;
     let accounts = [], accountPending = false, accountRequestId = 0, accountsReceived = false, accountSnapshot = false;
@@ -66,10 +66,11 @@
     refreshIcon.append(svgNode("path", { d: "M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" })); refresh.append(refreshIcon);
     refresh.setAttribute("aria-label", t("maestro.refresh")); refresh.title = t("maestro.refresh");
     refresh.type = "button"; refresh.setAttribute("aria-busy", "false");
-    refresh.addEventListener("click", () => { if (manualRefresh) return; manualRefresh = true; request(true, ["resources", "questions"].includes(activeTab)); requestAccounts(true); updateRefresh(); });
+    refresh.addEventListener("click", () => { if (activeTab === "logs") { refreshLogs?.(); return; } if (manualRefresh) return; manualRefresh = true; request(true, ["resources", "questions"].includes(activeTab)); requestAccounts(true); updateRefresh(); });
     const tabs = node("div", undefined, "dashboard-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", t("dashboard.tab"));
     const panels = {}, tabButtons = {};
-    for (const key of ["overview", "tokens", "resources", "questions"]) {
+    // The run logs are the last tab; their reader (control-logs.js) fills the panel and polls only while it shows.
+    for (const key of ["overview", "tokens", "resources", "questions", "logs"]) {
       const button = node("button", t("dashboard.page." + key)); button.type = "button"; button.id = "dashboard-tab-" + key; button.dataset.dashboardTab = key;
       button.setAttribute("role", "tab"); button.setAttribute("aria-controls", "dashboard-panel-" + key);
       button.addEventListener("click", () => selectTab(key));
@@ -172,6 +173,8 @@
     container.append(toolbar, content);
     projectToggle.addEventListener("click", () => { expandProject(!filters.projectExpanded); save(); });
     function selectTab(key) {
+      // Usage polling pauses on the logs tab; leaving it reads the current usage at once.
+      const fromLogs = activeTab === "logs" && key !== "logs";
       activeTab = key;
       for (const [name, panel] of Object.entries(panels)) {
         panel.hidden = name !== key; tabButtons[name].setAttribute("aria-selected", String(name === key)); tabButtons[name].tabIndex = name === key ? 0 : -1;
@@ -179,11 +182,13 @@
       project.hidden = tokenScope !== "project"; historyPanel.hidden = tokenScope !== "providers";
       for (const button of scopeSwitch.children) button.setAttribute("aria-pressed", String(button.dataset.tokenScope === tokenScope));
       (key === "resources" ? resourceHeader : key === "questions" ? questionHeader : projectHeader).append(form);
-      form.hidden = key === "overview" || key === "tokens" && (tokenScope !== "project" || filters.projectExpanded === false);
+      form.hidden = key === "overview" || key === "logs" || key === "tokens" && (tokenScope !== "project" || filters.projectExpanded === false);
       controls.unit.parentElement.hidden = key !== "tokens";
       if (["resources", "questions"].includes(key) && !analysis) request(false, true);
+      else if (fromLogs) request();
       render(); renderAccounts();
       content.scrollTop = 0;
+      onTab?.(key);
     }
     const timestamp = value => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toLocaleString(language, { timeZone: "UTC" }) + " UTC" : t("meter.unknown");
     const relativeTime = new Intl.RelativeTimeFormat(language, { numeric: "always", style: "short" });
@@ -709,11 +714,14 @@
     window.addEventListener("resize", () => {
       cancelAnimationFrame(resizeFrame); resizeFrame = requestAnimationFrame(() => { if (visible) { if (signature !== undefined) render(); renderAccounts(); } });
     });
-    const timer = setInterval(() => { if (visible && !document.hidden) request(); }, 5000);
-    const accountTimer = setInterval(() => { if (visible && !document.hidden) requestAccounts(); }, 60000);
+    const timer = setInterval(() => { if (visible && !document.hidden && activeTab !== "logs") request(); }, 5000);
+    const accountTimer = setInterval(() => { if (visible && !document.hidden && activeTab !== "logs") requestAccounts(); }, 60000);
     window.addEventListener("pagehide", () => { clearInterval(timer); clearInterval(accountTimer); clearTimeout(requestTimer); clearTimeout(accountRequestTimer); cancelAnimationFrame(resizeFrame); });
     selectTab("overview");
     return {
+      logsPanel: panels.logs,
+      get tab() { return activeTab; },
+      selectTab(key) { if (panels[key] && key !== activeTab) selectTab(key); },
       setVisible(value) { visible = value; if (value) { request(); requestAccounts(); requestAnimationFrame(() => { if (visible) { if (signature !== undefined) render(); renderAccounts(); } }); } },
       receive(message) {
         if (message.type === "usage.account.report") {

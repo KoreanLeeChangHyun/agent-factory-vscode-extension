@@ -65,6 +65,13 @@ export class ChatOutbox {
     });
   }
 
+  /** The chat's primary session started a new conversation by itself; its waiting inputs stay this chat's (Human 2026-11-15). */
+  async rescope(from: string, to: string): Promise<void> {
+    await this.update(entries => {
+      for (const entry of Object.values(entries)) if (entry.scope?.conversationId === from) entry.scope = { ...entry.scope, conversationId: to };
+    });
+  }
+
   async fail(id: string, failure?: OutboxFailure): Promise<void> {
     await this.update(entries => {
       if (entries[id]?.phase === "queued") entries[id] = { ...entries[id]!, phase: "failed", ...(failure ? { failure } : {}) };

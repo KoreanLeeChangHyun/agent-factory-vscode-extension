@@ -1,6 +1,6 @@
 import type { AgentModels } from "./agent-models";
 import type { AgentPermissions } from "./agent-permissions";
-import type { BusinessMode } from "./business-mode";
+import type { BusinessMode, InterviewAnswerSelection } from "./business-mode";
 
 /** Latest account-wide limit windows reported by one provider, independent of any chat's context. */
 export interface AccountLimits {
@@ -96,19 +96,25 @@ export interface ExecutionOptions {
   readonly conversationTarget?: "current" | "new";
   /** The exact Main session of this chat chosen in its session tab; the message goes there without routing (Human 2026-11-08, "지휘자 세션 탭"). */
   readonly sessionTarget?: string;
+  /**
+   * Host-only: the message continues the target session's own work (its provider move), so it reaches that session
+   * even while the owner window hides it. Never accepted from a webview.
+   */
+  readonly ownerWork?: true;
   /** The session target is the session conducting the open interview. */
   readonly interviewTarget?: true;
+  readonly interviewAnswer?: InterviewAnswerSelection;
   /**
    * The owner numbers ("A01", "A02") one message mentioned together (Human 2026-11-10, message 18de6733): the same
    * message goes to each of them and they share their answers in the owners' room.
    */
   readonly mentionGroup?: readonly string[];
+  /** The message is one copy of a "@전체" mention of every open owner of a conductor chat (Human 2026-11-16). */
+  readonly everyone?: true;
   /** Sent from the chat's "+" session tab: start a new Main session of this chat without routing (Human 2026-11-09). */
   readonly newSession?: true;
-  /** Proposal numbers (`12-2`) the Human attached to this message, recorded with its submission. */
-  readonly proposalReferences?: readonly string[];
-  /** Host-built proposal reference block appended after the message text; never accepted from the view. */
-  readonly proposalContext?: string;
+  /** Host-built block of the Human's shell-mode commands appended after the message text; never accepted from the view as text. */
+  readonly shellContext?: string;
   /**
    * Host-owned: the delegated roles this send moved off a used-up provider (Human decision 2026-10-18). Main is told,
    * so a follow-up for a session on that provider starts on the switched model instead of asking; never from the view.

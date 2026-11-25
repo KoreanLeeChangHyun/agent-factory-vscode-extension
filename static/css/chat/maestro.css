@@ -30,12 +30,8 @@
   line-height: 16px; }
 .maestro-center h1, .maestro-center h2, .maestro-center h3, .maestro-center h4, .maestro-center p { margin: 0; }
 .maestro-center [hidden] { display: none !important; }
-/* VS Code's injected :focus rule uses a platform-native colour. All Control Center
-   fields and actions share the theme ring for pointer focus as well as keyboard focus. */
-.maestro-center :is(button, input, select, textarea):focus {
-  --af-focus-offset: -1px;
-  outline: var(--af-focus-ring);
-  outline-offset: var(--af-focus-offset); }
+/* Control Center fields and actions draw the theme ring for keyboard focus only; a click draws none (components.css). */
+.maestro-center :is(button, input, select, textarea):focus-visible { --af-focus-offset: -1px; }
 /* Notes use the full editor surface, including the space occupied by other screens' toolbars. */
 .maestro-center > .notes-panel { position: static; grid-area: 1 / 1 / -1 / -1; border: 0; border-radius: 0; box-shadow: none; }
 

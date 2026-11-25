@@ -283,10 +283,10 @@ async function checkOutputPlacement(page) {
   await emit(route('m4', 'completed', primary, 2));
   await emit(started('m4'));
   const mark = page.locator('[data-id="m4"] .message-assignment');
-  assert.equal(await mark.innerText(), '→main-d8e4d06a');
+  assert.equal(await mark.innerText(), 'main-d8e4d06a');
   assert.equal(await mark.getAttribute('title'), primary, 'the full session ID stays available on hover');
   await emit(route('m4', 'completed', primary + '-c1', 3));
-  assert.equal(await mark.innerText(), '→main-d8e4d06a-c1', 'a later distribution to a free session updates the mark');
+  assert.equal(await mark.innerText(), 'main-d8e4d06a-c1', 'a later distribution to a free session updates the mark');
   await emit(route('m5', 'failed', undefined, 1));
   await emit(started('m5'));
   assert.equal(await page.locator('[data-id="m5"] .message-assignment').count(), 0, 'no mark without a completed assignment');
@@ -299,7 +299,7 @@ async function checkOutputPlacement(page) {
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
   await page.locator('[data-id="m4"] .message-assignment').waitFor();
-  assert.equal(await page.locator('[data-id="m4"] .message-assignment').innerText(), '→main-d8e4d06a-c1', 'the mark survives reload');
+  assert.equal(await page.locator('[data-id="m4"] .message-assignment').innerText(), 'main-d8e4d06a-c1', 'the mark survives reload');
 }
 module.exports.checkOutputPlacement = checkOutputPlacement;
 
@@ -350,12 +350,15 @@ async function checkTurnSeparators(page) {
   await emit(output('run-c', 'turn-c', session, '후속 답변입니다.'));
   const continuation = page.locator('[data-id="turn-c"]');
   assert.equal(await continuation.evaluate(element => getComputedStyle(element, '::before').content), 'none');
-  assert.equal(await continuation.locator('.message-assignment').count(), 0, 'one assignment header for consecutive turns in one session');
+  assert.equal(await continuation.locator('.message-assignment').count(), 1, 'consecutive turns in one session each show their assignment');
+  assert.equal(await continuation.locator('.message-assignment').innerText(), 'main-d8e4d06a-c1');
   assert.equal(await page.locator('[data-id="turn-b"] .message-assignment').count(), 1);
   await emit(assign('turn-c', 'different-session', 2));
-  assert.equal(await continuation.locator('.message-assignment').count(), 1, 'a changed route splits the group on rerender');
+  assert.equal(await continuation.locator('.message-assignment').count(), 1);
+  assert.notEqual(await continuation.locator('.message-assignment').innerText(), 'main-d8e4d06a-c1', 'a changed route updates the mark on rerender');
   await emit(assign('turn-c', session, 3));
-  assert.equal(await continuation.locator('.message-assignment').count(), 0);
+  assert.equal(await continuation.locator('.message-assignment').innerText(), 'main-d8e4d06a-c1');
+  assert.equal(await continuation.evaluate(element => element.querySelector('.message-content').firstElementChild?.classList.contains('message-assignment')), true, 'the mark is the first thing in the message');
   await emit(assign('turn-d', 'main-d8e4d06a-deb7-4adb-84b3-b10280342c72'));
   await emit(started('turn-d', 'run-d', '앞서 사용한 세션으로 돌아옵니다.'));
   assert.equal(await page.locator('[data-id="turn-d"]').evaluate(element => getComputedStyle(element, '::before').borderTopStyle), 'solid', 'returning after another session starts a new group');

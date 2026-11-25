@@ -21,7 +21,9 @@ test("sync status protocol accepts read-only requests only", () => {
   }
   const apply = { type: "docs.sync.request", requestId: 32, planId: "a".repeat(64) };
   assert.deepEqual(parseClientMessage(apply), apply);
-  for (const extra of [{ reconcile: true }, { hosts: ["claude"] }, { projectRoot: "/outside" }, { planId: "stale" }]) {
+  assert.deepEqual(parseClientMessage({ ...apply, reconcile: true }), { ...apply, reconcile: true }, "backup-and-rebuild is an explicit request flag");
+  for (const extra of [{ reconcile: "true" }, { reconcile: 1 }, { reconcile: false }, { reconcile: true, host: "claude" },
+    { hosts: ["claude"] }, { projectRoot: "/outside" }, { planId: "stale" }, { reconcile: true, planId: "A".repeat(64) }]) {
     assert.equal(parseClientMessage({ ...apply, ...extra }), undefined);
   }
 });
@@ -42,6 +44,9 @@ test("document sync client reaches the real CLI, guards revisions and preserves 
   client.location = async () => binding;
   let data = await client.experience("sync-status", {});
   assert.deepEqual(data.syncHosts, ["codex"], "an unrelated host folder is not a write target");
+  const manifestTime = (await stat(join(root, ".codex/.document-sync/manifest.json"))).mtimeMs;
+  assert.ok(Date.parse(data.hosts.find(row => row.host === "codex").lastSyncedAt) >= Math.floor(manifestTime), "the last sync time comes from the host's sync records");
+  assert.equal(data.hosts.find(row => row.host === "claude").lastSyncedAt, undefined, "a never-synced host has no time");
   await writeFile(file, "# New\n");
   await assert.rejects(client.syncDocuments(data.syncPlanId), /plan|계획/i);
   data = await client.experience("sync-status", {});
@@ -54,6 +59,20 @@ test("document sync client reaches the real CLI, guards revisions and preserves 
   data = await client.experience("sync-status", {});
   await assert.rejects(client.syncDocuments(data.syncPlanId), /Independent destination change/);
   assert.equal(await readFile(target, "utf8"), "independent edit");
+  // Reconcile runs the plugin with --reconcile --expect-plan, backs the copy up and reports where.
+  await assert.rejects(client.syncDocuments("b".repeat(64), { reconcile: true }), /plan|계획/i, "a stale plan is refused before any backup");
+  assert.equal(await readFile(target, "utf8"), "independent edit");
+  await assert.rejects(client.syncDocuments("not-a-plan", { reconcile: true }), /Invalid document sync plan/);
+  data = await client.experience("sync-status", {});
+  assert.equal(data.hosts.find(row => row.host === "codex").state, "conflict");
+  const reconciled = await client.syncDocuments(data.syncPlanId, { reconcile: true });
+  assert.equal(await readFile(target, "utf8"), "# New\n", "the copy is rebuilt from docs/skills");
+  assert.equal(await readFile(file, "utf8"), "# New\n", "the canonical source is unchanged");
+  assert.deepEqual(reconciled.reconciled.hosts, ["codex"]);
+  assert.equal(reconciled.reconciled.backups.length, 1);
+  assert.match(reconciled.reconciled.backups[0], /^\.codex\/\.document-sync\/backups\/reconcile-/);
+  assert.equal(await readFile(join(root, reconciled.reconciled.backups[0], "skills/info-example/SKILL.md"), "utf8"), "independent edit");
+  assert.equal(reconciled.hosts.find(row => row.host === "codex").state, "current");
 });
 const { mergePendingSends } = await importTypeScript("src/modules/chat/pending-sends.ts");
 const revision = "a".repeat(64);
@@ -150,4 +169,10 @@ test("control center binds searches and selections to its own project and only s
   await windows.syncDocuments("/project", center, { type: "docs.sync.request", requestId: 7, planId: "b".repeat(64) });
   assert.equal(replies.at(-1).error, "conflict preserved");
   assert.equal(replies.at(-1).data.hosts[0].state, "conflict");
+  const options = [];
+  access.sync = async (_root, _plan, option) => { options.push(option); return option ? { reconciled: { hosts: ["codex"], backups: [".codex/.document-sync/backups/reconcile-1"] } } : new Promise(() => {}); };
+  void windows.syncDocuments("/project", center, { type: "docs.sync.request", requestId: 8, planId: "c".repeat(64) });
+  await windows.syncDocuments("/project", center, { type: "docs.sync.request", requestId: 9, planId: "c".repeat(64), reconcile: true });
+  assert.equal(JSON.stringify(options), JSON.stringify([undefined, { reconcile: true }]), "a reconcile never reuses a plain sync in flight");
+  assert.deepEqual(replies.at(-1).data.reconciled.backups, [".codex/.document-sync/backups/reconcile-1"]);
 });

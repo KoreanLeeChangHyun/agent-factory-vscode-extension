@@ -8,6 +8,28 @@ export interface InterviewQuestionOption {
   readonly cons: string;
 }
 
+/** Display evidence captured only by an explicit option click; never an execution value. */
+export interface InterviewAnswerSelection {
+  readonly questionId: string;
+  readonly questionNumber: number;
+  readonly questionTotal: number;
+  readonly optionNumber: number;
+  readonly optionLabel: string;
+  readonly value: string;
+  readonly agentId: string;
+}
+
+export function parseInterviewAnswerSelection(value: unknown): InterviewAnswerSelection | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const item = value as Record<string, unknown>;
+  if (!["questionId", "optionLabel", "value", "agentId"].every(key => typeof item[key] === "string" && (item[key] as string).trim())
+    || !Number.isSafeInteger(item.questionNumber) || Number(item.questionNumber) < 1
+    || !Number.isSafeInteger(item.questionTotal) || Number(item.questionTotal) < Number(item.questionNumber)
+    || !Number.isSafeInteger(item.optionNumber) || Number(item.optionNumber) < 1 || Number(item.optionNumber) > 3) return undefined;
+  return { questionId: item.questionId as string, questionNumber: Number(item.questionNumber), questionTotal: Number(item.questionTotal),
+    optionNumber: Number(item.optionNumber), optionLabel: item.optionLabel as string, value: item.value as string, agentId: item.agentId as string };
+}
+
 export interface IntentAnswerBinding {
   readonly agentId: string;
   readonly requestId: string;

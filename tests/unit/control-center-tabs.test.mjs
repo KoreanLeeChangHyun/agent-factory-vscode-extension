@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const prepare = createTypeScriptBuilder({ format: "cjs", external: ["vscode"] });
 const bundle = await prepare("src/infrastructure/vscode/windows/control-center-window.ts");
 const localization = require("../../static/js/localization.js");
-const titles = { home: "control.home", performers: "domainCenter.tab", dashboard: "dashboard.tab", flow: "messageFlow.tab", logs: "logs.tab", docs: "docs.tab", notes: "notes.title" };
+const titles = { home: "control.home", performers: "domainCenter.tab", dashboard: "dashboard.tab", flow: "messageFlow.tab", docs: "docs.tab", notes: "notes.title" };
 const type = "agentFactory.controlCenter";
 const root = "/projects/A";
 
@@ -188,17 +188,17 @@ test("missing query conversations produce a short native toast instead of a hidd
 test("a closed screen reopens in its last column rather than its sibling's column", async t => {
   const f = fixture(); t.after(() => f.windows.dispose());
   await f.windows.revive(root, f.panel("home", { column: 2 }), "home");
-  const logs = f.panel("logs", { column: 4 });
-  await f.windows.revive(root, logs, "logs");
+  const logs = f.panel("dashboard", { column: 4 });
+  await f.windows.revive(root, logs, "dashboard");
   logs.dispose();
   // VS Code no longer allows reading a disposed panel's properties.
   Object.defineProperty(logs, "viewColumn", { get() { throw new Error("Disposed panel"); } });
-  await f.windows.open(root, undefined, "logs");
+  await f.windows.open(root, undefined, "dashboard");
   assert.equal(f.created.length, 1);
   assert.equal(f.created[0].viewColumn, 4);
   f.created[0].move(3);
   f.created[0].dispose();
-  await f.windows.open(root, undefined, "logs");
+  await f.windows.open(root, undefined, "dashboard");
   assert.equal(f.created[1].viewColumn, 3);
 });
 
@@ -207,10 +207,10 @@ test("moved screen columns persist across hosts with separate projects and scree
   const store = { get: key => data.get(key), async update(key, value) { await Promise.resolve(); data.set(key, value); } };
   const otherRoot = "/projects/B";
   const before = fixture({ store, folders: [root, otherRoot] });
-  const logs = before.panel("logs", { column: 4 });
+  const logs = before.panel("dashboard", { column: 4 });
   await Promise.all([
-    before.windows.revive(root, logs, "logs"),
-    before.windows.revive(otherRoot, before.panel("logs", { project: otherRoot, column: 5 }), "logs"),
+    before.windows.revive(root, logs, "dashboard"),
+    before.windows.revive(otherRoot, before.panel("dashboard", { project: otherRoot, column: 5 }), "dashboard"),
     before.windows.revive(root, before.panel("docs", { column: 2 }), "docs"),
     before.windows.revive(root, before.panel("performers", { column: 6 }), "performers")
   ]);
@@ -218,7 +218,7 @@ test("moved screen columns persist across hosts with separate projects and scree
   await before.windows.orderWrite;
   before.windows.dispose();
   const after = fixture({ store, folders: [root, otherRoot] }); t.after(() => after.windows.dispose());
-  for (const [project, view, column] of [[`${root}/`, "logs", 3], [otherRoot, "logs", 5], [root, "docs", 2], [root, "flow", 6]]) {
+  for (const [project, view, column] of [[`${root}/`, "dashboard", 3], [otherRoot, "dashboard", 5], [root, "docs", 2], [root, "flow", 6]]) {
     await after.windows.open(project, undefined, view);
     assert.equal(after.created.at(-1).viewColumn, column, `${project}: ${view}`);
   }
@@ -230,23 +230,23 @@ test("a pending storage write does not lose the latest in-memory position", asyn
   const store = { get: key => data.get(key), async update(key, value) { await gate; data.set(key, value); } };
   const f = fixture({ store }); t.after(() => f.windows.dispose());
   try {
-    const logs = f.panel("logs", { column: 4 });
-    await f.windows.revive(root, logs, "logs");
+    const logs = f.panel("dashboard", { column: 4 });
+    await f.windows.revive(root, logs, "dashboard");
     logs.move(3);
     logs.dispose();
-    await f.windows.open(root, undefined, "logs");
+    await f.windows.open(root, undefined, "dashboard");
     assert.equal(f.created[0].viewColumn, 3);
   } finally { release(); }
   await f.windows.orderWrite;
-  assert.equal(data.get("agentFactory.controlCenter.editorPositions")[`${root}\0logs`], 3);
+  assert.equal(data.get("agentFactory.controlCenter.editorPositions")[`${root}\0dashboard`], 3);
 });
 
 test("invalid stored columns fall back to an existing sibling", async t => {
   for (const column of [0, -2, 1.5, "4", null, Infinity]) {
-    const store = { get: key => key === "agentFactory.controlCenter.editorPositions" ? { [`${root}\0logs`]: column } : undefined, async update() {} };
+    const store = { get: key => key === "agentFactory.controlCenter.editorPositions" ? { [`${root}\0dashboard`]: column } : undefined, async update() {} };
     const f = fixture({ store }); t.after(() => f.windows.dispose());
     await f.windows.revive(root, f.panel("home", { column: 3 }), "home");
-    await f.windows.open(root, undefined, "logs");
+    await f.windows.open(root, undefined, "dashboard");
     assert.equal(f.created[0].viewColumn, 3);
   }
 });
@@ -255,7 +255,7 @@ for (const view of Object.keys(titles)) {
   test(`${view}: serializer preserves the restored column, tab order and selection`, async t => {
     const f = fixture();
     t.after(() => f.windows.dispose());
-    const before = f.panel("logs", { column: 4 });
+    const before = f.panel("dashboard", { column: 4 });
     before.tab.input = { uri: { fsPath: "/projects/A/before.txt" } };
     const restored = f.panel(view, { column: 4 });
     const after = f.panel("docs", { column: 4, active: true });
@@ -277,7 +277,7 @@ for (const view of Object.keys(titles)) {
     t.after(() => f.windows.dispose());
     const hidden = f.panel(view, { language: "ko", viewType: `mainThreadWebview-${type}` });
     const copy = f.panel(view, { column: 4 });
-    const other = f.panel(view === "logs" ? "docs" : "logs", { active: true });
+    const other = f.panel(view === "dashboard" ? "docs" : "dashboard", { active: true });
     const file = { label: hidden.title, input: { uri: { fsPath: "/projects/A/readme" } }, group: hidden.tab.group };
     file.group.tabs.push(file);
 
@@ -304,10 +304,10 @@ for (const view of Object.keys(titles)) {
 test("an active restored tab attaches while open waits for it, without deadlocking or creating a tab", { timeout: 2000 }, async t => {
   const f = fixture();
   t.after(() => f.windows.dispose());
-  const restored = f.panel("logs", { active: true });
+  const restored = f.panel("dashboard", { active: true });
   const selection = { workflowId: "flow-one", taskId: "task-one" };
-  const opening = f.windows.open(root, selection, "logs");
-  await f.windows.revive(root, restored, "logs");
+  const opening = f.windows.open(root, selection, "dashboard");
+  await f.windows.revive(root, restored, "dashboard");
   await opening;
   restored.send({ type: "client.ready" });
   await new Promise(resolve => setImmediate(resolve));
@@ -321,15 +321,15 @@ test("an active restored tab attaches while open waits for it, without deadlocki
 test("reviving one tab closes hidden restored duplicates and keeps its own tab registered", async t => {
   const f = fixture();
   t.after(() => f.windows.dispose());
-  const restored = f.panel("logs", { active: true });
-  const duplicate = f.panel("logs");
-  const elsewhere = f.panel("logs", { column: 4 });
-  await f.windows.revive(root, restored, "logs");
+  const restored = f.panel("dashboard", { active: true });
+  const duplicate = f.panel("dashboard");
+  const elsewhere = f.panel("dashboard", { column: 4 });
+  await f.windows.revive(root, restored, "dashboard");
   assert.equal(duplicate.disposed, true);
   assert.equal(elsewhere.disposed, true);
   assert.equal(restored.disposed, false);
-  await f.windows.revive(root, restored, "logs");
-  await f.windows.open(root, undefined, "logs");
+  await f.windows.revive(root, restored, "dashboard");
+  await f.windows.open(root, undefined, "dashboard");
   assert.equal(f.created.length, 0);
   assert.deepEqual(f.tabs(), [restored.tab]);
 });
@@ -349,12 +349,12 @@ test("projects with the same folder name keep their restored tabs separate", asy
   const otherRoot = "/elsewhere/A";
   const f = fixture({ folders: [root, otherRoot] });
   t.after(() => f.windows.dispose());
-  const restored = f.panel("logs", { project: otherRoot });
-  await f.windows.open(root, undefined, "logs");
+  const restored = f.panel("dashboard", { project: otherRoot });
+  await f.windows.open(root, undefined, "dashboard");
   assert.equal(restored.disposed, false);
-  await f.windows.revive(otherRoot, restored, "logs");
+  await f.windows.revive(otherRoot, restored, "dashboard");
   assert.equal(f.tabs().length, 2);
-  await f.windows.open(otherRoot, undefined, "logs");
+  await f.windows.open(otherRoot, undefined, "dashboard");
   assert.equal(f.created.length, 1);
 });
 
@@ -397,11 +397,11 @@ test("restoring the only tab in a split never closes that group", async t => {
 
 test("restoration during activation takes ownership before a new panel can be created", async t => {
   let owner;
-  const f = fixture({ activate: async () => { await f.windows.revive(root, owner, "logs"); } });
+  const f = fixture({ activate: async () => { await f.windows.revive(root, owner, "dashboard"); } });
   t.after(() => f.windows.dispose());
-  f.panel("logs");
-  owner = f.panel("logs", { project: "/not-matching-title", active: true, column: 4 });
-  await f.windows.open(root, undefined, "logs");
+  f.panel("dashboard");
+  owner = f.panel("dashboard", { project: "/not-matching-title", active: true, column: 4 });
+  await f.windows.open(root, undefined, "dashboard");
   assert.equal(f.created.length, 0);
   assert.equal(owner.disposed, false);
   assert.deepEqual(f.tabs(), [owner.tab]);
@@ -422,9 +422,9 @@ test("shutdown during restored tab activation prevents a late panel from being c
 test("the capture bridge preserves a tab restored on behalf of the user", async t => {
   const f = fixture();
   t.after(() => f.windows.dispose());
-  const restored = f.panel("logs", { active: true });
-  const capturing = f.windows.debugTarget(root, "logs");
-  await f.windows.revive(root, restored, "logs");
+  const restored = f.panel("dashboard", { active: true });
+  const capturing = f.windows.debugTarget(root, "dashboard");
+  await f.windows.revive(root, restored, "dashboard");
   restored.send({ type: "client.ready" });
   const target = await capturing;
   assert.equal(target.opened, false);
@@ -448,13 +448,13 @@ test("settings reuses a restored Control Center title in either language without
 test("a tab title names only its screen while one project is open, and the project once another joins", async t => {
   const f = fixture({ folders: [root] });
   t.after(() => f.windows.dispose());
-  await f.windows.open(root, undefined, "logs");
-  assert.equal(f.created[0].title, "Logs");
+  await f.windows.open(root, undefined, "dashboard");
+  assert.equal(f.created[0].title, "Dashboard");
   await f.windows.open("/projects/B", undefined, "docs");
-  assert.equal(f.created[0].title, "Logs · A");
-  assert.equal(f.created[1].title, "Documents · B");
+  assert.equal(f.created[0].title, "Dashboard · A");
+  assert.equal(f.created[1].title, "Memory · B");
   f.created[1].dispose();
-  assert.equal(f.created[0].title, "Logs");
+  assert.equal(f.created[0].title, "Dashboard");
 });
 
 // Navigation is handled by the actual window manager and validated protocol, including the launcher and Notes.
@@ -470,16 +470,32 @@ test("launcher buttons open and reuse independent feature panels while the launc
     home.send({ type: "control.view.open", view });
     await new Promise(resolve => setImmediate(resolve));
   }
-  assert.equal(f.created.length, 6);
+  // The logs are a tab of the dashboard: opening them reuses the dashboard editor.
+  assert.equal(f.created.length, 5);
   assert.equal(home.disposed, false);
-  assert.deepEqual(rendered.map(value => value.controlView), ["home", "flow", "dashboard", "logs", "docs", "notes"]);
+  assert.deepEqual(rendered.map(value => value.controlView), ["home", "flow", "dashboard", "docs", "notes"]);
   assert.ok(rendered.every(value => value.template === "control-center.html"));
   for (const view of Object.keys(titles)) home.send({ type: "control.view.open", view });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.created.length, 6, "the work screen shares one panel per project");
+  assert.equal(f.created.length, 5, "the work screen shares one panel per project");
   home.send({ type: "control.view.open", view: "unknown" });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.created.length, 6, "invalid navigation is rejected");
+  assert.equal(f.created.length, 5, "invalid navigation is rejected");
+});
+
+test("the former logs screen opens the dashboard, and a restored logs tab becomes the dashboard", async t => {
+  const f = fixture(); t.after(() => f.windows.dispose());
+  const restored = f.panel("dashboard", { column: 4 });
+  await f.windows.revive(root, restored, "logs");
+  await f.windows.open(root, undefined, "logs");
+  await f.windows.open(root, undefined, "dashboard");
+  assert.equal(f.created.length, 0, "logs and dashboard share one editor");
+  restored.send({ type: "client.ready" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(restored.messages.find(message => message.type === "control.center.project").view, "dashboard");
+  await f.windows.showLogs(root, { agentId: "work-one", runId: "run-one" });
+  assert.equal(f.created.length, 0, "log navigation reuses the dashboard editor");
+  assert.deepEqual(restored.messages.find(message => message.type === "control.logs.selection").selection, { agentId: "work-one", runId: "run-one" });
 });
 
 test("a note recovered from a chat opens its own editor and leaves performers and the launcher intact", async t => {
@@ -621,7 +637,7 @@ test("explicit sandbox reset replaces its stale work tab beside the chat without
   const f = fixture({ store, activate: () => { throw new Error("Must not restore deleted work history"); } });
   t.after(() => f.windows.dispose());
   const stale = f.panel("flow", { column: 2 });
-  const unrelated = f.panel("logs", { column: 2 });
+  const unrelated = f.panel("dashboard", { column: 2 });
   const oldTab = f.tabs().find(tab => tab.panel === stale);
   await f.windows.resetObservations(root, true);
   assert.equal(f.created.length, 1);
@@ -645,7 +661,7 @@ test("session display count persists per project and broadcasts one ordered iden
   f.created[0].send({ type: "control.flow.sessionLimit", count: 6 });
   await new Promise(resolve => setTimeout(resolve, 10));
   const expected = ['owner-1', 'owner-3', 'owner-4', 'owner-5', 'owner-6', 'owner-7'];
-  assert.deepEqual(JSON.parse(JSON.stringify(f.windows.sessionDisplay(root))), { count: 6, agentIds: expected });
+  assert.deepEqual(JSON.parse(JSON.stringify(f.windows.sessionDisplay(root))), { count: 6, agentIds: expected, open: 16 });
   assert.equal(data.get("agentFactory.controlCenter.flowSessionLimit")[root], 6);
   assert.ok(changed.some(([project, chat]) => project === root && chat === 'sync'));
   const message = f.created[0].messages.findLast(m => m.type === 'control.flow.snapshot');

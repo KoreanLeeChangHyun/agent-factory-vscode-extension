@@ -4,6 +4,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { ArchifyClient, ArchifyPreview, ArchifyRenderError } from "../../agent-factory/projects/archify-client";
 import { ArchifyHostCondition, ArchifyProblemReport, archifyProblems } from "./archify-problems";
+import { showPanelLoading, withPageLoader } from "../webview-loading";
 import { locateAgentFactoryExec } from "../../agent-factory/plugin/plugin-locator";
 import { developmentPluginRoot, runtimeExecOverride } from "../../agent-factory/plugin/development-plugin";
 import { defaultPythonCommand, runtimeEnvironment } from "../../agent-factory/providers/process-environment";
@@ -136,6 +137,8 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, "static")]
     };
+    // The tab shows the loading screen while the template is read and the diagram is prepared.
+    showPanelLoading(panel);
     const resource = (path: string) => panel.webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "static", ...path.split("/"))).toString();
     const template = await readFile(vscode.Uri.joinPath(this.extensionUri, "templates", "archify.html").fsPath, "utf8");
     const key = document.uri.toString();
@@ -144,9 +147,10 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
     const showStatus = () => {
       page = "status";
       let html = template;
-      for (const [name, value] of Object.entries({ nonce: randomUUID(), cspSource: panel.webview.cspSource,
+      const nonce = randomUUID();
+      for (const [name, value] of Object.entries({ nonce, cspSource: panel.webview.cspSource,
         styleUri: resource("css/archify.css"), scriptUri: resource("js/archify.js"), problemsUri: resource("js/archify-problems.js") })) html = html.replaceAll(`{{${name}}}`, value);
-      panel.webview.html = html;
+      panel.webview.html = withPageLoader(html, nonce, panel.webview);
     };
     const showViewer = (official: string) => {
       const theme = vscode.window.activeColorTheme.kind;
@@ -158,11 +162,12 @@ export class ArchifyEditor implements vscode.CustomTextEditorProvider {
     };
     const showErd = async () => {
       let html = await readFile(vscode.Uri.joinPath(this.extensionUri, "templates", "erd.html").fsPath, "utf8");
-      for (const [name, value] of Object.entries({ nonce: randomUUID(), cspSource: panel.webview.cspSource,
+      const nonce = randomUUID();
+      for (const [name, value] of Object.entries({ nonce, cspSource: panel.webview.cspSource,
         styleUri: resource("css/erd-viewer.css"), scriptUri: resource("js/erd-viewer.js"), svgScriptUri: resource("js/archify-svg.js"),
         problemsUri: resource("js/archify-problems.js") })) html = html.replaceAll(`{{${name}}}`, value);
       page = "erd";
-      panel.webview.html = html;
+      panel.webview.html = withPageLoader(html, nonce, panel.webview);
     };
     let version = 0, closed = false;
     // Serializing one panel coalesces saves and prevents older renders from replacing newer content.

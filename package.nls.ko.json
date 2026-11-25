@@ -11,7 +11,7 @@
   "agentFactory.mainChat.resume.title": "Agent Factory: 지휘자 재개",
   "agentFactory.mainChat.rename.title": "지휘자 이름 변경",
   "agentFactory.mainChat.clearConversation.title": "대화 초기화",
-  "agentFactory.secureValues.manage.title": "보안 키 관리",
+  "agentFactory.secureValues.manage.title": "변수 관리",
   "agentFactory.loadingAnimations.preview.title": "로딩 애니메이션 미리보기",
   "agentFactory.diagnostics.open.title": "진단 로그 열기",
   "agentFactory.desktopBot.show.title": "데스크톱 봇 표시",

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { settleTransitions } = require('../support/settle-transitions.cjs');
 
 exports.checkNativeElements = async function (page) {
   for (const route of ['/', '/center', '/gallery', '/archify', '/contracts']) {
@@ -32,6 +33,7 @@ exports.checkNativeElements = async function (page) {
           '--vscode-focusBorder': '#00aabb', '--vscode-input-border': '#789abc', '--vscode-dropdown-border': '#789abc' };
         for (const [key, value] of Object.entries(values)) document.documentElement.style.setProperty(key, value);
       }, mode);
+      await settleTransitions(page);
       const observed = await page.evaluate(() => {
         const select = getComputedStyle(document.getElementById('native-select')), input = getComputedStyle(document.getElementById('native-text'));
         return { color: select.color, background: select.backgroundColor, border: select.borderTopColor, radius: select.borderRadius,

@@ -557,7 +557,7 @@ async function checkNotes(page) {
     const panel = await page.locator('#notes-panel').boundingBox();
     assert.ok(Math.abs(panel.x - center.x) <= 1 && Math.abs(panel.width - center.width) <= 1, 'Notes use the full editor width.');
     assert.ok(Math.abs(panel.y - center.y) <= 1 && Math.abs(panel.height - center.height) <= 1, 'Notes fill the editor height.');
-    assert.equal(await page.locator('#domain-center:visible, #control-logs:visible, #control-dashboard:visible').count(), 0, 'Notes have no underlying feature screen.');
+    assert.equal(await page.locator('#domain-center:visible, #dashboard-panel-logs:visible, #control-dashboard:visible').count(), 0, 'Notes have no underlying feature screen.');
   }
   assert.equal(await page.locator('#notes-panel').count(), 0, 'Notes remain in Control Center.');
   assert.equal(await page.locator('#notes-toggle').count(), 0, 'The chat notes button is removed.');
@@ -838,7 +838,7 @@ async function checkNotes(page) {
   await openControlView(page, 'logs');
   assert.equal(await page.locator('#notes-panel').isVisible(), false);
   await openControlView(page, 'notes');
-  assert.equal(await page.locator('#control-logs').isVisible(), false, 'Notes have their own screen.');
+  assert.equal(await page.locator('#dashboard-panel-logs').isVisible(), false, 'Notes have their own screen.');
   assert.equal(await page.locator('body').getAttribute('data-control-view'), 'notes');
   await openControlView(page, 'dashboard');
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'usage.report', requestId: window.sentMessages.filter(m => m.type === 'usage.request').at(-1).requestId, runs: [], issues: [] } })));
@@ -1089,4 +1089,205 @@ async function checkNoteSharing(page, language = 'en') {
   if (language === 'en') await checkNoteSharing(page, 'ko');
 }
 
-module.exports = { checkNotes, checkNoteSharing };
+// A host with dozens of notes in nested folders and long bodies; saves and lists answer on the next task like the extension host.
+async function openLargeNotes(page) {
+  await page.goto(new URL('/center', page.url()).href);
+  await page.evaluate(() => {
+    const paragraph = '회의에서 정한 작업 순서와 확인할 항목을 정리합니다. Each line keeps the decisions, owners and follow-up checks. ';
+    const folders = ['Projects', 'Projects/Agent', 'Projects/Agent/Notes', 'Research', 'Research/Papers', 'Meetings', 'Meetings/2026', 'Archive'];
+    const records = { global: {}, workspace: {} };
+    for (let index = 0; index < 60; index++) {
+      const id = '00000000-0000-4000-8000-' + String(index).padStart(12, '0');
+      records.workspace[id] = { id, title: 'Note ' + String(index).padStart(2, '0') + ' 기록', body: paragraph.repeat(60), folder: index % 3 ? folders[index % folders.length] : '',
+        revision: 1, shared: false, updatedAt: new Date(Date.UTC(2026, 10, 1, 0, index)).toISOString() };
+    }
+    window.noteRecords = records;
+    window.noteFolders = { global: [], workspace: folders };
+    window.measurePersistence = true;
+    const original = window.sentMessages.push.bind(window.sentMessages);
+    window.sentMessages.push = message => {
+      original(message);
+      const emit = data => setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data })), 0);
+      if (message.type === 'notes.list') emit({ type: 'notes.list.result', scope: message.scope, ...(message.requestId ? { requestId: message.requestId } : {}),
+        notes: Object.values(records[message.scope]), folders: window.noteFolders[message.scope] });
+      if (message.type === 'notes.save') {
+        const result = { type: 'notes.save.result', scope: message.scope, id: message.note.id, requestId: message.requestId };
+        if (window.noteReject) { window.noteReject = false; emit({ ...result, error: 'This note changed in another chat. Save a copy to keep your edits.' }); return; }
+        if (window.holdNoteSave) { window.heldNoteSave = { ...result, note: { ...message.note, revision: message.note.revision + 1, updatedAt: new Date().toISOString() } }; return; }
+        const note = { ...message.note, revision: message.note.revision + 1, updatedAt: new Date().toISOString() };
+        records[message.scope][note.id] = note;
+        emit({ ...result, note });
+      }
+    };
+  });
+  await openControlView(page, 'notes');
+  await page.locator('#notes-list > .notes-entry [data-note-id]').first().waitFor();
+  for (const folder of ['Projects', 'Projects/Agent', 'Research', 'Meetings']) await page.locator('summary[data-folder="' + folder + '"]').click();
+}
+// Typing rhythm with short gaps and thinking pauses; the same keys and delays run before and after a change.
+const TYPING_DELAYS = [90, 140, 110, 260, 120, 80, 300, 130, 100, 240];
+async function measureNoteTyping(page, text) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await page.evaluate(() => {
+    const metrics = window.noteTypingMetrics = { latencies: [], longTasks: 0, longTaskMs: 0, listNodes: 0, listRebuilds: 0, toggles: 0, statusChanges: 0, saveResults: 0 };
+    window.persistenceCalls = 0;
+    metrics.saves = window.sentMessages.filter(message => message.type === 'notes.save').length;
+    new PerformanceObserver(list => { for (const entry of list.getEntries()) { metrics.longTasks++; metrics.longTaskMs += entry.duration; } }).observe({ type: 'longtask' });
+    const list = document.querySelector('#notes-list');
+    new MutationObserver(records => {
+      for (const record of records) {
+        if (record.target === list && record.removedNodes.length) metrics.listRebuilds++;
+        for (const node of record.addedNodes) if (node.nodeType === 1) metrics.listNodes += 1 + node.querySelectorAll('*').length;
+      }
+    }).observe(list, { childList: true, subtree: true });
+    new MutationObserver(records => { metrics.toggles += records.length; }).observe(document.querySelector('#notes-panel'), { attributes: true, subtree: true, attributeFilter: ['disabled'] });
+    // Painted flicker: frames whose set of dimmed (disabled) note controls differs from the previous frame.
+    metrics.dimFrames = 0;
+    let dimmed = '';
+    const sample = () => {
+      if (!window.noteTypingMetrics.stopped) requestAnimationFrame(sample);
+      const now = [...document.querySelectorAll('#notes-panel :disabled')].map(el => el.id || el.dataset.noteId || el.tagName).join();
+      if (now !== dimmed) metrics.dimFrames++;
+      dimmed = now;
+    };
+    dimmed = [...document.querySelectorAll('#notes-panel :disabled')].map(el => el.id || el.dataset.noteId || el.tagName).join();
+    requestAnimationFrame(sample);
+    new MutationObserver(() => { metrics.statusChanges++; }).observe(document.querySelector('#notes-status'), { childList: true, characterData: true, subtree: true });
+    // Registered after the screen's listeners: event creation to here is the screen's handling of one save result.
+    metrics.saveHandlerMs = [];
+    window.addEventListener('message', event => { if (event.data?.type === 'notes.save.result') { metrics.saveResults++; metrics.saveHandlerMs.push(performance.now() - event.timeStamp); } });
+    // Event creation to the task after the next frame: what a key waits for before its character can be painted.
+    document.addEventListener('keydown', event => {
+      const start = event.timeStamp;
+      requestAnimationFrame(() => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => metrics.latencies.push(performance.now() - start);
+        channel.port2.postMessage(0);
+      });
+    }, true);
+  });
+  const body = page.locator('#notes-body');
+  await body.focus();
+  await body.evaluate(el => { el.selectionStart = el.selectionEnd = el.value.length; });
+  for (const [index, key] of [...text].entries()) {
+    await page.keyboard.type(key);
+    await page.waitForTimeout(TYPING_DELAYS[index % TYPING_DELAYS.length]);
+  }
+  await page.waitForFunction(expected => window.sentMessages.filter(message => message.type === 'notes.save').at(-1)?.note.body.endsWith(expected), text, { timeout: 10000 });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => { window.noteTypingMetrics.stopped = true; });
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await cdp.detach();
+  return page.evaluate(count => {
+    const metrics = window.noteTypingMetrics;
+    const sorted = [...metrics.latencies].sort((a, b) => a - b);
+    const at = ratio => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * ratio))] * 10) / 10;
+    const saves = window.sentMessages.filter(message => message.type === 'notes.save').length - metrics.saves;
+    return { keys: count, inputLatencyMs: { median: at(0.5), p95: at(0.95), max: Math.round(sorted.at(-1) * 10) / 10 },
+      longTasks: metrics.longTasks, longTaskMs: Math.round(metrics.longTaskMs), setStateCalls: window.persistenceCalls, saveRequests: saves, saveResults: metrics.saveResults,
+      listRebuilds: metrics.listRebuilds, listNodesCreated: metrics.listNodes, listNodesPerSave: metrics.saveResults ? Math.round(metrics.listNodes / metrics.saveResults) : 0,
+      saveHandlerMs: { median: Math.round([...metrics.saveHandlerMs].sort((a, b) => a - b)[Math.floor(metrics.saveHandlerMs.length / 2)] * 10) / 10 || 0, max: Math.round(Math.max(0, ...metrics.saveHandlerMs) * 10) / 10 },
+      disabledWrites: metrics.toggles, dimmedFrameChanges: metrics.dimFrames, statusChanges: metrics.statusChanges, listRows: document.querySelectorAll('#notes-list *').length };
+  }, [...text].length);
+}
+async function checkNotePerformance(page) {
+  await openLargeNotes(page);
+  await page.locator('#notes-list > .notes-entry [data-note-id]').first().click();
+  await page.waitForFunction(() => document.querySelector('#notes-body').value.length > 5000);
+  const metrics = await measureNoteTyping(page, ' 입력 지연을 확인하는 문장입니다 and a few English words for typing speed 0123456789.');
+  const label = process.env.AF_NOTE_PERF_LABEL || 'current';
+  fs.writeFileSync(path.join(artifactDirectory('note-performance'), label + '.json'), JSON.stringify(metrics, null, 2) + '\n');
+  console.log('Note typing (' + label + '): ' + JSON.stringify(metrics));
+  // Typing writes the Webview state and the note once per pause, not once per key.
+  assert.ok(metrics.setStateCalls <= Math.ceil(metrics.keys / 4), 'Screen state is written in batches: ' + metrics.setStateCalls);
+  assert.ok(metrics.saveRequests <= Math.ceil(metrics.keys / 10), 'Notes are saved after typing pauses: ' + metrics.saveRequests);
+  assert.equal(metrics.listRebuilds, 0, 'A content save keeps the drawn list.');
+  assert.equal(metrics.listNodesCreated, 0, 'A content save creates no list nodes.');
+  assert.equal(metrics.dimmedFrameChanges, 0, 'Saving does not dim and restore the note controls.');
+  await checkNoteSaveFlows(page);
+  return metrics;
+}
+async function checkNoteSaveFlows(page) {
+  const list = page.locator('#notes-list-view');
+  const lastSave = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'notes.save').at(-1));
+  const saveCount = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'notes.save').length);
+  // A title save rewrites only its row: other rows, folder expansion and the list scroll stay as drawn.
+  await list.evaluate(el => { el.scrollTop = 80; });
+  const before = await page.evaluate(() => {
+    window.keptRows = [...document.querySelectorAll('#notes-list [data-note-id]')];
+    return { scroll: document.querySelector('#notes-list-view').scrollTop, open: [...document.querySelectorAll('#notes-list details[open] > summary')].map(el => el.dataset.folder) };
+  });
+  const id = await page.locator('#notes-body').evaluate(() => document.querySelector('#notes-list [aria-current="true"]').dataset.noteId);
+  await page.locator('#notes-title').fill('제목을 바꾼 노트');
+  await page.waitForFunction(() => window.sentMessages.filter(message => message.type === 'notes.save').at(-1)?.note.title === '제목을 바꾼 노트');
+  await page.waitForFunction(id => document.querySelector('[data-note-id="' + id + '"]').textContent === '제목을 바꾼 노트', id);
+  assert.deepEqual(await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#notes-list [data-note-id]')];
+    return { same: rows.length === window.keptRows.length && rows.every((row, index) => row === window.keptRows[index]),
+      scroll: document.querySelector('#notes-list-view').scrollTop, open: [...document.querySelectorAll('#notes-list details[open] > summary')].map(el => el.dataset.folder) };
+  }), { same: true, ...before }, 'Only the saved row changes.');
+  assert.equal(await page.locator('#notes-title').evaluate(el => el === document.activeElement), true, 'Focus stays in the editor.');
+
+  // A hidden editor tab writes the screen state and the note at once, before the typing pause ends.
+  // The edit and the hide run in one task, so neither the state batch nor the typing pause has ended.
+  const hidden = await page.evaluate(() => {
+    const body = document.querySelector('#notes-body');
+    const saves = () => window.sentMessages.filter(message => message.type === 'notes.save').length;
+    const before = saves();
+    body.value += ' 숨김 직전 입력';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    const typed = { draft: window.saved.noteDraft?.body, saves: saves() - before };
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    return { typed, draft: window.saved.noteDraft?.body, saves: saves() - before };
+  });
+  assert.equal(hidden.typed.saves, 0, 'A key alone does not save the note.');
+  assert.ok(!hidden.typed.draft?.endsWith(' 숨김 직전 입력'), 'A key alone does not write the screen state.');
+  assert.ok(hidden.draft.endsWith(' 숨김 직전 입력'), 'Hiding the tab writes the unsaved draft.');
+  assert.equal(hidden.saves, 1, 'Hiding the tab saves the note at once.');
+  assert.ok((await lastSave()).note.body.endsWith(' 숨김 직전 입력'));
+  await page.evaluate(() => { delete document.visibilityState; });
+  await page.waitForFunction(noteSettledInPage);
+
+  // Switching notes saves the open note at once and opens the other one after the acknowledgement.
+  await page.locator('#notes-body').press('End');
+  await page.keyboard.type(' 전환 직전 입력');
+  await page.evaluate(() => { window.holdNoteSave = true; });
+  const target = page.locator('#notes-list > .notes-entry [data-note-id]').nth(1);
+  const targetId = await target.getAttribute('data-note-id');
+  assert.equal(await target.isDisabled(), false, 'Rows stay enabled while typing.');
+  await page.locator('#notes-panel').screenshot({ path: path.join(artifactDirectory('note-performance'), 'notes-while-typing.png') });
+  const savesBeforeSwitch = await saveCount();
+  await target.click();
+  assert.equal(await saveCount(), savesBeforeSwitch + 1, 'Switching saves the open note at once.');
+  assert.ok((await lastSave()).note.body.endsWith(' 전환 직전 입력'));
+  assert.notEqual(await page.locator('#notes-list [aria-current="true"]').getAttribute('data-note-id'), targetId, 'The note stays open until its write is acknowledged.');
+  await page.evaluate(() => {
+    window.holdNoteSave = false;
+    const result = window.heldNoteSave; window.heldNoteSave = undefined;
+    window.noteRecords[result.scope][result.id] = result.note;
+    window.dispatchEvent(new MessageEvent('message', { data: result }));
+  });
+  await page.waitForFunction(id => document.querySelector('#notes-list [aria-current="true"]')?.dataset.noteId === id, targetId);
+  assert.ok(await page.evaluate(id => window.noteRecords.workspace[id].body.endsWith(' 전환 직전 입력'), id), 'The previous note keeps its last words.');
+
+  // A rejected save keeps the edits, offers a copy and keeps the other notes closed until it is resolved.
+  await page.evaluate(() => { window.noteReject = true; });
+  await page.locator('#notes-body').press('End');
+  await page.keyboard.type(' 충돌 편집');
+  await page.waitForFunction(() => document.querySelector('#notes-status').textContent.includes('changed in another chat'));
+  assert.equal(await page.locator('#notes-body').evaluate(el => el.value.endsWith(' 충돌 편집')), true);
+  assert.equal(await page.locator('#notes-list > .notes-entry [data-note-id]').first().isDisabled(), true, 'A failed write blocks switching.');
+  assert.equal(await page.locator('#notes-new').isDisabled(), true);
+  await page.locator('#notes-more').click();
+  await page.locator('#notes-save-copy').click();
+  await page.waitForFunction(noteSettledInPage);
+  assert.equal(await page.locator('#notes-new').isDisabled(), false);
+  const copy = await lastSave();
+  assert.equal(copy.note.revision, 0); assert.notEqual(copy.note.id, targetId); assert.ok(copy.note.body.endsWith(' 충돌 편집'));
+  await page.locator('#notes-panel').screenshot({ path: path.join(artifactDirectory('note-performance'), 'notes-after-save.png') });
+  console.log('Notes: batched screen state and saves, single-row update with scroll/expansion/focus kept, hidden-tab write, immediate save on switch, conflict copy passed.');
+}
+
+module.exports = { checkNotes, checkNoteSharing, checkNotePerformance };

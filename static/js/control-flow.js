@@ -15,6 +15,7 @@ globalThis.AgentFactoryControlFlow = function (host) {
   };
   function receive(message) {
     if (message.type === "work.session.label.result") { graph.labelResult(message); return true; }
+    if (message.type === "control.flow.owners") { graph.setOwners?.(message.chats); return true; }
     if (message.type === "control.center.project") {
       graph.restoreCollapsed(message.flowCollapsed);
       return false;
@@ -106,19 +107,71 @@ globalThis.AgentFactoryControlFlow = function (host) {
   const queueBar = node("div", undefined, "status-bar work-queue-bar");
   queueBar.setAttribute("aria-label", t("ui.queued.messages"));
   queueBar.setAttribute("role", "status");
+  // The bottom bar holds a query from the moment it is sent until an owner takes it; the owner's rows above take over
+  // from there (Human 2026-11-14, message 004468db: "엔터 치자 마자 저기 들어가 있다가 위로 올라가는 모션").
+  const holding = ["waiting", "running", "not-started"];
+  let queued = new Map();
+  function unassigned(model) {
+    const taken = new Map(model.edges.filter(edge => ["assigned", "accepted"].includes(edge.label)).map(edge => [edge.from, edge.to]));
+    return { taken, waiting: model.nodes.filter(item => item.kind === "request" && item.sourceMessage !== false && !item.runId && !taken.has(item.id) && holding.includes(item.status)) };
+  }
+  // The bar keeps its count and each waiting query's entry between paints and moves only what changed, so a repaint with
+  // the same queue touches nothing: no restarted arrival, and focus and hover stay on their entry.
+  const queueCount = node("span", "", "work-queue-count");
   function renderQueue(model) {
-    const waiting = model.nodes.filter(item => item.kind === "request" && item.status === "waiting" && !item.runId);
-    const count = node("span", t("queue.count", waiting.length), "work-queue-count");
+    const { taken, waiting } = unassigned(model);
+    const before = queued, label = t("queue.count", waiting.length);
+    if (queueCount.textContent !== label) queueCount.textContent = label;
+    queued = new Map();
     const items = waiting.map(item => {
-      const entry = node(item.chatId && item.messageId ? "button" : "span", item.title, "work-queue-question");
-      entry.title = item.title;
-      if (entry.tagName === "BUTTON") {
-        entry.type = "button";
-        entry.addEventListener("click", () => vscode.postMessage({ type: "requests.reveal", chatId: item.chatId, messageId: item.messageId }));
+      const link = Boolean(item.chatId && item.messageId), kept = before.get(item.id);
+      if (kept && kept._title === item.title && kept._link === link) { queued.set(item.id, kept); return kept; }
+      // A query waiting for the distributor is cancelled from its own place in this bar; the owners above do not move
+      // (Human 2026-11-17, message 2087d6c3: a separate "분배 대기" box above the owners shifted the whole screen).
+      const entry = node("span", undefined, "work-queue-question");
+      const title = node(link ? "button" : "span", item.title, "work-queue-title");
+      entry.title = item.title; entry._title = item.title; entry._link = link; entry.append(title);
+      if (link) {
+        title.type = "button";
+        title.addEventListener("click", () => vscode.postMessage({ type: "requests.reveal", chatId: item.chatId, messageId: item.messageId }));
+        const cancel = node("button", "×", "work-queue-cancel"); cancel.type = "button";
+        cancel.title = t("work.query.cancel", item.title.slice(0, 60)); cancel.setAttribute("aria-label", cancel.title);
+        cancel.addEventListener("click", () => { cancel.disabled = true; vscode.postMessage({ type: "work.query.cancel", chatId: item.chatId, messageId: item.messageId }); });
+        entry.append(cancel);
       }
+      // An entry kept across paints arrives once; the mark goes when its arrival ends, so moving it later does not replay it.
+      if (!before.has(item.id)) { entry.dataset.arrived = ""; entry.addEventListener("animationend", event => { if (event.animationName === "work-queue-arrive") delete entry.dataset.arrived; }); }
+      queued.set(item.id, entry);
       return entry;
     });
-    queueBar.replaceChildren(count, ...items);
+    const children = [queueCount, ...items];
+    for (const child of [...queueBar.childNodes]) if (!children.includes(child)) child.remove();
+    let following = null;
+    for (const el of children.reverse()) { if (el.parentNode !== queueBar || el.nextSibling !== following) queueBar.insertBefore(el, following); following = el; }
+    // Queries an owner took since the last paint: that owner's area shows it was assigned (Human 2026-11-15, message
+    // e27d540e: "위로 올라가는 애니메이션은 필요없고 해당 담당자에게 명확하게 배정됐다는 애니메이션").
+    return [...before.keys()].filter(id => !queued.has(id) && taken.has(id)).map(id => ({ id, owner: taken.get(id) }));
+  }
+  function rowOf(id, owner) {
+    let query, header;
+    for (const el of container.querySelectorAll("[data-tree-key]")) {
+      let parts; try { parts = JSON.parse(el.dataset.treeKey); } catch { continue; }
+      if (parts[parts.length - 1] === id && el.getClientRects().length) query = el;
+      if (parts[0] === "session" && parts[1] === owner) header = el;
+    }
+    return { query, header: header?.getClientRects().length ? header : undefined };
+  }
+  const motionScale = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--af-motion-scale")) || 1;
+  /** The query line an owner just took is tinted faintly and fades; nothing else moves (Human 2026-11-17, message 232644fa).
+   *  A line that is not on screen (folded away) is not marked. Reduced motion keeps the tint still until it is removed. */
+  function markAssigned(moves) {
+    for (const move of moves) {
+      const { query } = rowOf(move.id, move.owner);
+      if (!query) continue;
+      delete query.dataset.landed; void query.offsetWidth; query.dataset.landed = "";
+      clearTimeout(query._landedTimer);
+      query._landedTimer = setTimeout(() => { delete query.dataset.landed; }, 1000 * motionScale());
+    }
   }
   function render() {
     if (!visible) return;
@@ -126,16 +179,22 @@ globalThis.AgentFactoryControlFlow = function (host) {
     const model = globalThis.AgentFactoryConductorFlowModel({ chats: [...chats.values()].map(chat => chat.raw), entries, helperNumbers, ownerContext, team, pools, performers, modelAliases, hiddenWorkers, workerOrder,
       rows: queueEnabled ? [...projection.values()] : [], disconnected, tasksError: Boolean(tasksError || teamError || team?.status === "error"), tracked });
     host.onModel?.(model);
-    renderQueue(model);
+    const moves = renderQueue(model);
     const surface = graph.render(model, error);
     // Keep the graph mounted: data updates and detail toggles must not reset its viewport or focus.
     if (surface.parentElement !== container) container.replaceChildren(surface, empty, queueBar);
     // The work list owns its empty state; keep its status footer at the bottom.
-    empty.hidden = Boolean(host.openDetail || model.nodes.length || error);
+    const quiet = Boolean(host.openDetail || model.nodes.length || error);
+    if (empty.hidden !== quiet) empty.hidden = quiet;
     if (selection && graph.select(selection)) selection = undefined;
+    markAssigned(moves);
   }
   return { receive, toolbar: graph.toolbar, setShowHidden(value) { graph.setShowHidden(value); }, setVisible(value) {
     if (value && !visible) vscode.postMessage({ type: "requests.request" });
-    visible = value; render();
+    // Every data message paints on its own; showing the tab again (or hiding it) is the only reason to paint here. The
+    // control center calls this after each project.tasks message, which had already painted (measured 2026-11-15: two
+    // full repaints per message).
+    const shown = value !== visible;
+    visible = value; if (shown) render();
   } };
 };

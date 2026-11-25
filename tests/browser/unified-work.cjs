@@ -809,23 +809,71 @@ async function checkWorkQueueBar(page) {
   ] }];
   await emit({ type: 'control.flow.snapshot', chats });
   const bar = page.locator('.work-queue-bar');
-  assert.equal(await bar.locator('.work-queue-question').count(), 2);
-  assert.equal(await bar.locator('.work-queue-question').first().textContent(), '첫 번째 대기 질문');
+  // The bar holds only queries no owner has taken yet (Human 2026-11-14, message 004468db); an assigned query is in its owner's rows.
+  assert.equal(await bar.locator('.work-queue-question').count(), 1, 'An assigned query leaves the bar for its owner');
+  assert.equal(await bar.locator('.work-queue-question .work-queue-title').first().textContent(), '첫 번째 대기 질문');
+  // The host's request ledger marks a just-sent query "not-started"; it still waits in the bar.
+  await emit({ type: 'requests.state', requests: [{ id: JSON.stringify(['message', 'queue-chat', 'first']), chatId: 'queue-chat', messageId: 'first', text: '첫 번째 대기 질문', stage: 'not-started', next: 'router', reason: 'routing' }] });
+  assert.equal(await bar.locator('.work-queue-question').count(), 1, 'A not-started query from the ledger stays in the bar');
+  assert.equal(await bar.locator('.work-queue-count').textContent(), '대기 1건');
   await bar.locator('button').first().click();
   assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'requests.reveal' && m.messageId === 'first' && m.chatId === 'queue-chat')));
   const before = await bar.boundingBox();
   assert.equal(before.height, 22);
   assert.ok(Math.abs(before.y + before.height - 650) <= 2, 'Queue stays at the bottom of the pane');
+  // Enter: the router's first "waiting" observation puts the query in the bar at once, with a short arrival motion.
+  chats[0].routes.push({ messageId: 'third', producer: 'host', revision: 1, request: '방금 보낸 질문', status: 'waiting' });
+  await emit({ type: 'control.flow.snapshot', chats });
+  const arrived = bar.locator('.work-queue-question', { hasText: '방금 보낸 질문' });
+  assert.equal(await arrived.count(), 1, 'A sent query is in the bar before any owner takes it');
+  assert.equal(await arrived.getAttribute('data-arrived'), '', 'A new query arrives with a motion');
+  assert.equal(await bar.locator('.work-queue-question', { hasText: '첫 번째 대기 질문' }).getAttribute('data-arrived'), null, 'A query already waiting does not replay it');
+  // Assignment: no flight from the bar; the owner that took the query shows it plainly (Human 2026-11-15, message e27d540e).
+  await page.evaluate(() => {
+    window.flights = 0;
+    new MutationObserver(records => { for (const record of records) for (const added of record.addedNodes) if (added.nodeType === 1 && added.parentElement === document.body) window.flights++; })
+      .observe(document.body, { childList: true });
+  });
+  chats[0].routes[2] = { ...chats[0].routes[2], revision: 2, status: 'completed', agentId: 'owner-a' };
+  await emit({ type: 'control.flow.snapshot', chats });
+  assert.equal(await bar.locator('.work-queue-question', { hasText: '방금 보낸 질문' }).count(), 0, 'The assigned query leaves the bar');
+  assert.equal(await page.evaluate(() => window.flights), 0, 'Nothing flies from the bar to the owner');
+  // Only the query line the owner took is marked; its area and number are not (Human 2026-11-17, message 232644fa).
+  assert.equal(await page.locator('[data-assigned]').count(), 0, "The owner's area and number are not marked");
+  const landed = page.locator('.work-tree [data-landed]');
+  assert.equal(await landed.count(), 1, 'The query line it took is marked'); assert.match(await landed.textContent(), /방금 보낸 질문/);
+  assert.equal(await landed.evaluate(el => getComputedStyle(el).animationName), 'work-queue-landed', 'The query line plays the faint fade, not the new row\'s enter animation');
+  assert.equal(await landed.evaluate(el => getComputedStyle(el).transform), 'none', 'The query line does not move or scale');
+  // Hold the fade at its first frame so the evidence shows the tint at its strongest.
+  await landed.evaluate(el => el.getAnimations().forEach(animation => { animation.pause(); animation.currentTime = 0; }));
+  assert.ok(!/rgba\(0, 0, 0, 0\)|transparent/.test(await landed.evaluate(el => getComputedStyle(el).backgroundColor)), 'The query line is tinted at the start of the fade');
+  await page.screenshot({ path: path.join(artifactDirectory('work-queue-bar'), 'queue-assigned.png') });
+  await landed.evaluate(el => el.getAnimations().forEach(animation => animation.play()));
+  await page.waitForFunction(() => !document.querySelector('[data-assigned], [data-landed]'), undefined, { timeout: 3000 });
+  // Reduced motion: the same faint tint, standing still, then removed.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  chats[0].routes.push({ messageId: 'fourth', producer: 'host', revision: 1, request: '조용히 보낸 질문', status: 'waiting' });
+  await emit({ type: 'control.flow.snapshot', chats });
+  chats[0].routes[3] = { ...chats[0].routes[3], revision: 2, status: 'completed', agentId: 'owner-a' };
+  await emit({ type: 'control.flow.snapshot', chats });
+  assert.equal(await landed.count(), 1, 'Reduced motion still marks the query line');
+  assert.equal(await landed.evaluate(el => getComputedStyle(el).animationName), 'none', 'Reduced motion plays no animation');
+  assert.ok(!/rgba\(0, 0, 0, 0\)|transparent/.test(await landed.evaluate(el => getComputedStyle(el).backgroundColor)), 'Reduced motion shows the tint while it stands');
+  await page.waitForFunction(() => !document.querySelector('[data-assigned], [data-landed]'), undefined, { timeout: 3000 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.setViewportSize({ width: 420, height: 650 });
+  chats[0].routes[0] = { ...chats[0].routes[0], request: '긴 대기 질문 '.repeat(40) };
+  await emit({ type: 'control.flow.snapshot', chats });
   assert.equal((await bar.boundingBox()).height, 22, 'Long text does not wrap the bottom bar');
   await page.screenshot({ animations: 'disabled', path: path.join(artifactDirectory('work-queue-bar'), 'queue-narrow.png') });
-  chats[0].outputs = [{ id: 'started', producer: 'host', revision: 1, runs: [{ agentId: 'owner-a', runId: 'run-a', messageIds: ['second'], status: 'running', request: chats[0].routes[1].request }] }];
+  chats[0].outputs = [{ id: 'started', producer: 'host', revision: 1, runs: [{ agentId: 'owner-a', runId: 'run-a', messageIds: ['first'], status: 'running', request: chats[0].routes[0].request }] }];
   await emit({ type: 'control.flow.snapshot', chats });
-  assert.equal(await bar.locator('.work-queue-question').count(), 1, 'Started requests leave the queue bar');
+  assert.equal(await bar.locator('.work-queue-question').count(), 0, 'Started requests leave the queue bar');
   await emit({ type: 'control.flow.snapshot', chats: [] });
+  await emit({ type: 'requests.state', requests: [] });
   assert.equal(await bar.locator('.work-queue-question').count(), 0);
   assert.equal((await bar.boundingBox()).height, 22, 'Empty queue keeps the bottom bar');
-  console.log('Work queue bar: queued questions, navigation, bottom alignment, narrow width, started removal and empty state passed.');
+  console.log('Work queue bar: unassigned queries, ledger not-started, arrival, assignment tint on the query line only, reduced motion, navigation, bottom alignment, narrow width, started removal and empty state passed.');
 }
 module.exports.checkWorkQueueBar = checkWorkQueueBar;
 
@@ -852,9 +900,11 @@ async function checkSessionDisplaySync(page) {
   await emit({ type: 'control.flow.snapshot', chats, sessionDisplay: display });
   const right = await ids();
   assert.deepEqual(right, display.agentIds);
-  await page.locator('[data-kind="more"] .work-fold').click();
+  // The hidden and closed owners open from the owner bar (Human 2026-11-15: the chat's session tabs moved there).
+  assert.equal(await page.locator('[data-owner-action="group:more"]').getAttribute('aria-label'), '숨긴 담당자 10');
+  await page.locator('[data-owner-action="group:more"]').click();
   assert.equal(await page.locator('[data-kind="more-session"]').count(), 10);
-  await page.locator('[data-kind="closed"] .work-fold').click();
+  await page.locator('[data-owner-action="group:closed"]').click();
   assert.equal(await page.locator('[data-kind="closed-session"]').count(), 1);
   await page.locator('[data-kind="more-session"]').first().getByRole('button', { name: '기록 보기' }).click();
   assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'work.chat.open' && m.agentId === 'sync-owner-8')));
@@ -865,23 +915,10 @@ async function checkSessionDisplaySync(page) {
   assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'work.session.reopen' && m.agentId === 'sync-owner-2')));
 
   await page.screenshot({ animations: 'disabled', path: path.join(artifactDirectory('session-display-sync'), 'right.png') });
+  // The chat has no session tabs or pickers any more; the owner window is the one place that lists the owners.
   await page.goto(new URL('/?lang=ko', base).href);
   await emit({ type: 'chat.sessions', sessions: sessions.map(s => ({ ...s, visible: display.agentIds.includes(s.agentId), ...(s.agentId === 'sync-owner-2' ? { closed: true } : {}) })) });
-  const tabIds = () => page.locator('#session-tabs [data-session-tab^="sync-owner-"]').evaluateAll(tabs => tabs.map(tab => tab.dataset.sessionTab));
-  assert.deepEqual(await tabIds(), right, 'Both panes use exactly the same host-selected session identities');
-  const more = page.locator('[data-session-picker="more"]'), closed = page.locator('[data-session-picker="closed"]');
-  assert.equal(await more.locator('option').count(), 11);
-  assert.equal(await closed.locator('option').count(), 3);
-  await more.selectOption('sync-owner-17');
-  assert.equal(await page.locator('[data-session-picker="more"]').inputValue(), 'sync-owner-17');
-  await closed.selectOption('sync-owner-2');
-  assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'agent.open' && m.agentId === 'sync-owner-2')));
-  await closed.selectOption('+reopen:sync-owner-2');
-  assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'session.reopen' && m.agentId === 'sync-owner-2')));
-
-  await page.screenshot({ animations: 'disabled', path: path.join(artifactDirectory('session-display-sync'), 'left.png') });
-  await emit({ type: 'chat.sessions', sessions: sessions.map(s => ({ ...s, visible: true })) });
-  assert.equal((await tabIds()).length, 17, 'Increasing the shared limit retains A17');
-  console.log('Shared session display: 17 sessions, limit changes, empty sessions, closed sessions and identical pane identities passed.');
+  assert.equal(await page.locator('#session-tabs, [data-session-tab], [data-session-picker]').count(), 0, 'The chat lists no sessions of its own');
+  console.log('Shared session display: 17 sessions, limit changes, empty sessions, hidden and closed owners from the owner bar passed.');
 }
 module.exports.checkSessionDisplaySync = checkSessionDisplaySync;

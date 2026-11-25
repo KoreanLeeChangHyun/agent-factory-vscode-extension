@@ -354,9 +354,40 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     }
   }
 
+  /**
+   * Earlier answers marked offers with [[topic: ...]] and [[proposal: ...]] for chat proposal numbers, which were
+   * removed (Human 2026-11-19, message f95610ed). A stored answer shows them as plain text: the title stays, the marks
+   * go. A proposal title the line already begins with is not repeated. Marks inside fenced code stay literal.
+   */
+  function stripProposalMarks(text) {
+    if (!/\[\[(?:proposal|topic):/i.test(text)) return text;
+    const plain = value => value.normalize("NFKC").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+    let fence;
+    return text.split("\n").map(line => {
+      const mark = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+      const fenced = Boolean(fence) || Boolean(mark);
+      if (mark && !fence) fence = mark[1][0];
+      else if (mark && fence === mark[1][0]) fence = undefined;
+      if (fenced) return line;
+      const topic = line.match(/^(\s{0,3}(?:[-*+]\s+)?)\[\[topic:([^\]\n]*)\]\]\s*$/i);
+      if (topic) {
+        const title = topic[2].trim().replace(/^#\d+\b\s*/, "");
+        return title ? topic[1] + title : "";
+      }
+      return line.replace(/\[\[proposal:([^\]\n]*)\]\][ \t]*/gi, function (marker, title, offset, whole) {
+        const name = title.trim();
+        const rest = plain(whole.slice(offset + marker.length));
+        return !name || rest.startsWith(plain(name)) ? "" : rest ? name + " " : name;
+      });
+    }).join("\n");
+  }
+
   // A structured agent envelope ({ status, resultPath, resultText, decisionKind }) shows only its result text.
   function assistantDisplayText(value) {
     if (typeof value !== "string") return value;
+    return stripProposalMarks(envelopeText(value));
+  }
+  function envelopeText(value) {
     let candidate = value.trim();
     const listItem = candidate.match(/^(?:[-+*]|\u2022)[ \t]+(\{[\s\S]*\})$/);
     if (listItem) candidate = listItem[1];
@@ -425,6 +456,6 @@ globalThis.AgentFactoryChat.markdown = function (host) {
 
   return {
     renderAssistantMarkdown, markdown, renderMath, renderExecutionReferences,
-    appendAssistantMarkdown, assistantDisplayText, renderAssistantText
+    appendAssistantMarkdown, assistantDisplayText, stripProposalMarks, renderAssistantText
   };
 };

@@ -1,6 +1,7 @@
 import { localize } from "../../../common/localization";
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
+import { createLoadingWebviewPanel } from "../webview-loading";
 
 export class LoadingAnimationGallery {
   private static panel: vscode.WebviewPanel | undefined;
@@ -11,7 +12,8 @@ export class LoadingAnimationGallery {
       return;
     }
 
-    const panel = vscode.window.createWebviewPanel(
+    // Static samples: the host's loading screen covers only the template read.
+    const panel = createLoadingWebviewPanel(
       "agentFactory.loadingAnimations",
       localize("ui.loading.animation.samples"),
       vscode.ViewColumn.Active,

@@ -98,6 +98,22 @@ Another owner of this conductor chat named you in its owners' room (entries abov
 }
 
 /**
+ * "@전체" mentions every open owner of a conductor chat once (Human 2026-11-16: "전체 담당자에게 멘션이 있어야 … 모든
+ * 담당자 현재 진행 상태 보고 하라고 하는것들"). Each owner gets its own copy of the user's message: an idle owner starts with
+ * it like any mention, and an owner in a turn reads it between its tool calls through the team message a running agent
+ * already receives that way (issue #24), instead of waiting until its turn ends. Closed owners get nothing.
+ */
+export const OWNER_EVERYONE_MARKER = "[@전체 — the user's message to every open owner of this chat]";
+const EVERYONE_TEXT_LIMIT = 20_000;
+
+/** The copy an owner in a turn reads between its tool calls. */
+export function everyoneMentionMessage(text: string, numbers: readonly string[]): string {
+  return `${OWNER_EVERYONE_MARKER}
+${JSON.stringify({ message: text.slice(0, EVERYONE_TEXT_LIMIT), ...(numbers.length ? { owners: numbers } : {}) })}
+The user just sent this message with "@전체" to every open owner of this conductor chat, and it reached you while you work. It is the user's own request to you: handle it once now, between your current steps (answer the user, or do what it asks), then carry on with your current work. It is not repeated later.`;
+}
+
+/**
  * An owner's own one-time reservation (Human 2026-11-10, messages bb9c0aa1 and 9621b2e8; plugin
  * conductor/reservations.py): the chat starts the owner once at the reserved time, or lets it go when the chat was
  * closed for more than a day past it.

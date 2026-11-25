@@ -11,6 +11,12 @@ globalThis.AgentFactoryConductorFlowStatus = function (item) {
 /* Read-only graph projection. Only recorded identities establish ownership or request relationships. */
 globalThis.AgentFactoryConductorFlowModel = function (source) {
   "use strict";
+  // When a run started: its record, else the time in its id (run-20261115T011204…).
+  const runStart = run => {
+    if (!run) return 0;
+    const match = /^run-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/.exec(run.runId || "");
+    return (new Date(run.startedAt || 0).getTime() || 0) || (match ? Date.UTC(+match[1], +match[2] - 1, +match[3], +match[4], +match[5], +match[6]) : 0);
+  };
   const { chats = [], entries = [], helperNumbers = {}, ownerContext = {}, team, rows = [], disconnected = false, tasksError = false, tracked = [], pools, performers, modelAliases = {}, hiddenWorkers = [], workerOrder = [] } = source;
   const nodes = new Map(), edges = new Map(), runRequests = new Map(), messageRequests = new Map();
   const key = (...parts) => JSON.stringify(parts);
@@ -85,6 +91,12 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     let queryOrder = 0;
     for (const messageId of new Set([...routes.keys(), ...runs.keys()])) {
       const route = routes.get(messageId), { run, output } = runs.get(messageId) || {};
+      const selection = route?.interviewAnswer;
+      const interviewAnswer = selection?.questionId && selection.optionLabel && selection.value === route.request
+        && selection.agentId === (run?.agentId || route?.agentId) && Number.isInteger(selection.optionNumber)
+        && selection.optionNumber >= 1 && selection.optionNumber <= 3 && Number.isInteger(selection.questionNumber)
+        && selection.questionNumber >= 1 && Number.isInteger(selection.questionTotal) && selection.questionTotal >= selection.questionNumber
+        ? selection : undefined;
       const followed = route?.follows ? requestOfRun.get(route.follows) : undefined;
       if (followed) {
         if (run?.agentId || route?.agentId) bindMessage(run?.agentId || route.agentId, messageId, followed);
@@ -102,9 +114,10 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
           connect(followed, owner.id, "assigned", [followed], observed(run.status, output.restored && !run.settled));
           const original = nodes.get(followed);
           const status = observed(run.status, output.restored && !run.settled);
-          Object.assign(original, { agentId: run.agentId, runId: run.runId, executionStatus: status, taskMode: run.taskMode,
+          Object.assign(original, { agentId: run.agentId, runId: run.runId, executionStatus: status, taskMode: run.taskMode, outcome: run.outcome,
             model: run.model, reasoningEffort: run.reasoningEffort,
             status, resultText: run.text, activity: status === "running" && !run.final ? run.activity?.text || run.commentary : undefined,
+            activityEvent: status === "running" && !run.final && !run.commentary ? run.activity : undefined,
             updatedAt: newest(output.observedAt, run.updatedAt, run.finishedAt, run.startedAt) });
           if (run.final || run.text) {
             const result = add({ id: key("output", chat.chatId, output.id), kind: "output", rank: 4, title: chat.title, status,
@@ -113,10 +126,11 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
             connect(owner.id, result.id, "answer", [followed], result.status);
           }
         }
-        continue;
+        // Keep the continuation linked to its original request, while an explicit option click also has its own visible row.
+        if (!interviewAnswer) continue;
       }
       const id = key("message", chat.chatId, messageId), requests = [id];
-      if (run) requestOfRun.set(run.runId, id);
+      if (run) requestOfRun.set(run.runId, followed || id);
       // A finished routing step only chose a session: without a run the request has not started.
       const requestStatus = run ? observed(run.status, output.restored && !run.settled)
         : route && ["completed", "skipped"].includes(route.status) ? (route.restored ? "unknown" : "waiting") : observed(route?.status, route?.restored);
@@ -124,11 +138,11 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       // Older cached internal deliveries have this explicit runtime marker. They are reports, never new user requests.
       const report = title.startsWith("[Engine workflow result — not a new Human request]");
       const activity = requestStatus === "running" && !run?.final ? run?.activity?.text || run?.commentary : undefined;
-      const request = add({ id, kind: report ? "report" : "request", rank: 0, title, titleKey: report ? "conductorFlow.report" : undefined, status: requestStatus,
+      const request = add({ id, kind: report ? "report" : "request", rank: 0, title, interviewAnswer, titleKey: report ? "conductorFlow.report" : undefined, status: requestStatus,
         chatId: chat.chatId, chatTitle: chat.title, sessionRole: chat.sessionRole, messageId, identity: messageId, requests, acknowledged: Boolean(chat.acknowledged?.[messageId]),
         model: run?.model, reasoningEffort: run?.reasoningEffort,
-        agentId: run?.agentId, runId: run?.runId, resultText: run?.text, executionStatus: run ? observed(run.status, output.restored && !run.settled) : undefined, taskMode: run?.taskMode, routing: route && { status: observed(route.status, route.restored), agentId: route.agentId, selection: route.selection, explanation: route.explanation, reason: route.reason }, activity, activityPhase: activity ? run?.activity?.phase : undefined, detail: activity || run?.commentary || route?.explanation,
-        sourceMessage: Boolean(route || run?.messageIds?.length), queryOrder: queryOrder++, queryAt: route?.observedAt || run?.startedAt,
+        agentId: run?.agentId, runId: run?.runId, resultText: run?.text, outcome: run?.outcome, executionStatus: run ? observed(run.status, output.restored && !run.settled) : undefined, taskMode: run?.taskMode, routing: route && { status: observed(route.status, route.restored), agentId: route.agentId, selection: route.selection, explanation: route.explanation, reason: route.reason }, activity, activityPhase: activity ? run?.activity?.phase : undefined, activityEvent: activity && run?.activity && !run?.commentary ? run.activity : undefined, detail: activity || run?.commentary || route?.explanation,
+        sourceMessage: Boolean(route || run?.messageIds?.length), queryOrder: queryOrder++, queryAt: route?.observedAt || run?.startedAt, runStartedAt: runStart(run),
         updatedAt: newest(route?.observedAt, output?.observedAt, run?.updatedAt, run?.finishedAt, run?.startedAt) });
       const agentId = run?.agentId || route?.agentId;
       if (!agentId) {
@@ -201,6 +215,8 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
           model: run.model, provider: run.provider, context: contextOf(run.context),
           workflowId: entry.id, taskId: task.id, progressKey: live?.progressKey, resultRecorded: run.result?.availability === "recorded" || Boolean(run.receipt) || live?.report === "present", resultText: run.result?.summary,
           startedAt: run.startedAt, finishedAt: run.finishedAt,
+          // What the helper reported: its changed paths and own checks (Work), or its verdict (Verification).
+          changedPaths: run.receipt?.changedPaths?.length, checksRun: run.receipt?.checksRun, verdict: run.verification?.decision,
           detail: live?.liveActivity?.title || live?.liveActivity?.text || run.result?.summary,
           updatedAt: live?.updatedAt || run.updatedAt || run.finishedAt || run.startedAt });
         connect(item.id, worker.id, "assigned", requests, worker.status);
@@ -326,7 +342,8 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     const order = workerOrder.indexOf(node.agentId); if (order >= 0) node.order = order;
   }
   for (const node of nodes.values()) if (node.model) node.modelLabel = Object.hasOwn(modelAliases, node.model) ? modelAliases[node.model] : node.model;
-  return { nodes: [...nodes.values()], edges: [...edges.values()] };
+  // The owner window names an owner's own model (one with no run yet) by the same short names.
+  return { nodes: [...nodes.values()], edges: [...edges.values()], modelAliases };
 };
 
 // Presentation groups only: never infer task ownership or merge message/run identities.
@@ -422,9 +439,17 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
 globalThis.AgentFactoryWorkTree = function (view) {
   "use strict";
   const time = value => new Date(typeof value === "number" ? value * 1000 : value || 0).getTime() || 0;
-  // The route store preserves message insertion order when its status/timestamp changes.
-  const chronological = items => [...items].sort((a, b) => a.chatId === b.chatId && Number.isInteger(a.queryOrder) && Number.isInteger(b.queryOrder)
-    ? a.queryOrder - b.queryOrder : time(a.queryAt) && time(b.queryAt) ? time(a.queryAt) - time(b.queryAt) : 0);
+  // An owner's area reads like its chat, the newest query at the bottom (Human 2026-11-15, messages 5a5380ec and eb38ae5e:
+  // "담당자 질문 항상 맨밑에", "담당자의 채팅영역"). An owner runs its queries one at a time, so the order its runs started is
+  // the order they were sent, whether or not a route was recorded (interview answers and mentions skip the router). Queries
+  // not started yet follow, in the order the route store kept them.
+  const chronological = items => [...items].sort((a, b) => {
+    const started = (b.runStartedAt ? 1 : 0) - (a.runStartedAt ? 1 : 0);
+    if (a.runStartedAt && b.runStartedAt) return a.runStartedAt - b.runStartedAt;
+    if (started) return -started;
+    return a.chatId === b.chatId && Number.isInteger(a.queryOrder) && Number.isInteger(b.queryOrder)
+      ? a.queryOrder - b.queryOrder : time(a.queryAt) && time(b.queryAt) ? time(a.queryAt) - time(b.queryAt) : 0;
+  });
   const key = (...parts) => JSON.stringify(parts);
   function workersOf(flow, owner) {
     const tasks = new Set(flow.nodes.filter(item => item.kind === "task" && flow.edges.some(edge => edge.from === owner.id && edge.to === item.id)).map(item => item.id));

@@ -27,7 +27,7 @@ function harness(overrides = {}, text = "오류 수정") {
     summarizeChildAgents: () => ({ activeUnits: 0, workActive: 0, verificationActive: 0, totalCalled: 0 }),
     appendNotice: (level, text) => notices.push({ level, text }), vscode: { postMessage: message => sent.push(message) },
     // No evidence is selected in the composer.
-    chatEvidence: { context: () => undefined, clear() {} },
+    chatEvidence: { context: () => undefined, clear() {} }, chatUserShell: { takeShellResults: () => [] },
     workLoopButton: {}, sendButton: {}
   };
   runInNewContext(submit + controls, context);
@@ -215,8 +215,7 @@ test("host derives the objective from chat text and rejects blank goals before d
   const hostSource = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
   const method = hostSource.slice(hostSource.indexOf("  private async sendChat("), hostSource.indexOf("  private statusItemsWrite:"));
   const { code } = await transform(method.replace("private async sendChat(", "async function sendChat("), { loader: "ts" });
-  // An unbound chat has no proposal numbers; the reference block itself is checked in topic-references.test.mjs.
-  const sendChat = runInNewContext(code + "\nsendChat;", { taskExecution: () => ({}), EMPTY_TOPIC_REGISTRY: {}, proposalReferenceContext: () => "" });
+  const sendChat = runInNewContext(code + "\nsendChat;", { taskExecution: () => ({}) });
   const calls = [];
   let isolation = false;
   // No provider has run out here, so the automatic provider switch changes nothing.
@@ -226,8 +225,11 @@ test("host derives the objective from chat text and rejects blank goals before d
     controller: { async send(text, attachments, execution, onStarted) { calls.push(execution); onStarted(); } }
   };
   const send = (text, execution) => sendChat.call(host, managed, text, [], execution, "id", "workspace-write", false);
-  await send(" Current composer goal ", { goal: true, goalObjective: "Stale hidden objective" });
+  await send(" Current composer goal ", { goal: true, goalObjective: "Stale hidden objective", proposalReferences: ["1-1"] });
   assert.equal(calls[0].goalObjective, "Current composer goal");
+  // Proposal numbers were removed (message f95610ed): the host appends no proposal reference block.
+  assert.equal(calls[0].proposalContext, undefined);
+  assert.equal(calls[0].proposalReferences, undefined);
   // Main carries the project's Work isolation toggle: the message's value, else the stored one.
   assert.equal(calls[0].workIsolation, false);
   await assert.rejects(send("", { goal: true, goalObjective: "Stale hidden objective" }), /goal|목표/i);

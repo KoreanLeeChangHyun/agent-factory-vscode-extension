@@ -426,21 +426,23 @@ test('each screen opens as its own editor tab and a restored tab keeps its scree
   const module={exports:{}};runInNewContext(centerBundle.outputFiles[0].text,{module,exports:module.exports,Buffer,require:name=>name==='vscode'?{}:nodeRequire(name)});
   const view=module.exports.restoredControlCenterView;
   assert.equal(view({controlView:'performers'}),'flow','legacy performer editors restore to the unified work screen');
-  assert.equal(view({controlView:'logs'}),'logs');
+  assert.equal(view({controlView:'logs'}),'dashboard','the former logs editor restores to the dashboard that holds the logs tab');
   assert.equal(view({controlView:'usage'}),'dashboard','legacy usage editors restore to the dashboard');
   assert.equal(view({controlView:'dashboard'}),'dashboard');
   assert.equal(view({controlView:'flow',usageVisible:true}),'flow');
   assert.equal(view({usageVisible:true}),'dashboard','tabs saved before separate editors keep their visible screen');
   assert.equal(view({flowsVisible:true}),'flow');
-  assert.equal(view({logsVisible:true}),'logs');
+  assert.equal(view({logsVisible:true}),'dashboard');
   assert.equal(view({controlView:'bogus'}),'flow');
   assert.equal(view(undefined),'flow');
   const f=editorFixture();
   await f.windows.open('/projects/A');await f.windows.open('/projects/A',undefined,'logs');await f.windows.open('/projects/A',undefined,'logs');
-  assert.equal(f.panels.length,2,'the logs screen gets one editor of its own, reused on the next open');
+  assert.equal(f.panels.length,2,'the logs open the dashboard editor, reused on the next open');
   f.panels[0].send({type:'client.ready'});await settle();
   f.panels[0].send({type:'control.view.open',view:'dashboard'});await settle();
-  assert.equal(f.panels.length,3,'a tab button opens that screen as another editor');
+  assert.equal(f.panels.length,2,'the dashboard and its logs tab share one editor');
+  f.panels[0].send({type:'control.view.open',view:'docs'});await settle();
+  assert.equal(f.panels.length,3,'a tab button opens another screen as another editor');
   f.windows.dispose();
 });
 
@@ -448,20 +450,20 @@ test('the chat test bridge captures a screen without taking focus and closes onl
   // 2026-10-18: the AI captures control center screens itself; the Human's layout and focus stay as they were.
   const f=editorFixture();const reports=[];
   f.windows.debugTap={report:(target,message)=>reports.push({target,message})};
-  const opening=f.windows.debugTarget('/projects/A','logs');await settle();
+  const opening=f.windows.debugTarget('/projects/A','dashboard');await settle();
   assert.equal(f.panels.length,1);
   assert.deepEqual({...f.panels[0].column},{viewColumn:-2,preserveFocus:true},'a screen opened for a capture does not take focus');
   f.panels[0].send({type:'client.ready'});
   const target=await opening;
-  assert.deepEqual({id:target.id,opened:target.opened},{id:'control-center:logs:/projects/A',opened:true});
+  assert.deepEqual({id:target.id,opened:target.opened},{id:'control-center:dashboard:/projects/A',opened:true});
   assert.equal(await f.windows.debugPost(target.id,{type:'debug.capture.request',requestId:'r1'}),true);
   assert.equal(f.panels[0].messages.at(-1).type,'debug.capture.request');
   f.panels[0].send({type:'debug.report',requestId:'r1',kind:'capture',payload:{html:'<html></html>'}});
-  assert.deepEqual(reports.map(report=>[report.target,report.message.requestId]),[['control-center:logs:/projects/A','r1']]);
+  assert.deepEqual(reports.map(report=>[report.target,report.message.requestId]),[['control-center:dashboard:/projects/A','r1']]);
   target.close();
   assert.equal(f.panels[0].disposed,true,'the screen opened for the capture is closed again');
-  await f.windows.open('/projects/A',undefined,'logs');f.panels[1].send({type:'client.ready'});await settle();
-  const existing=await f.windows.debugTarget('/projects/A','logs');
+  await f.windows.open('/projects/A',undefined,'dashboard');f.panels[1].send({type:'client.ready'});await settle();
+  const existing=await f.windows.debugTarget('/projects/A','dashboard');
   assert.equal(existing.opened,false);assert.equal(f.panels[1].reveals,0,'an open screen is not revealed');
   existing.close();assert.equal(f.panels[1].disposed,false,'a screen the Human opened stays open');
   assert.equal(await f.windows.debugTarget('/projects/A','bogus'),undefined);
@@ -846,5 +848,36 @@ test('notes center reuses stored notes, preserves revisions and binds insertion 
   f.panels[1].send({ type: 'notes.insert', text: 'Choose a chat', requestId: 'insert-three' }); await settle();
   assert.deepEqual(inserted[2].slice(0, 3), ['/projects/B', 'Choose a chat', undefined]);
   assert.equal(inserted[2][3].length, 0);
+  f.windows.dispose();
+});
+
+test('the work tab receives a flow snapshot only when the records changed, and owner marks and requests only when they changed', async () => {
+  // Route events arrive per routing step and again when a chat replays its routes; each used to post the whole snapshot,
+  // the owner marks and the requests, three full repaints of the owner window (measured 2026-11-15).
+  const f = editorFixture(); const root = '/projects/A';
+  f.windows.ownerMarks = () => [{ chatId: 'chat-a', primaryAgentId: 'main-1', mentioned: [], reservations: [] }];
+  await f.windows.open(root, undefined, 'flow'); const panel = f.panels[0]; panel.send({ type: 'client.ready' }); await settle(); await settle();
+  const counts = () => Object.fromEntries(['control.flow.snapshot', 'control.flow.owners', 'requests.state'].map(type => [type, panel.messages.filter(message => message.type === type).length]));
+  const opened = counts();
+  assert.deepEqual(Object.values(opened).map(Boolean), [true, true, true], 'A screen that loads receives the snapshot, the owner marks and the requests: ' + JSON.stringify(opened));
+  for (let query = 0; query < 10; query++) {
+    const route = { messageId: 'q' + query, producer: 'host', revision: 1, status: 'running', agentId: 'main-' + (query % 6 + 1), request: 'Query ' + query };
+    f.windows.recordFlow(root, 'chat-a', 'Conductor', { route }, 'conductor'); await settle();
+    f.windows.recordFlow(root, 'chat-a', 'Conductor', { route }, 'conductor'); await settle();
+    f.windows.recordFlow(root, 'chat-a', 'Conductor', { route: { ...route, revision: 2, status: 'completed' } }, 'conductor'); await settle();
+  }
+  await new Promise(resolve => setTimeout(resolve, 250)); await settle();
+  const after = counts(), sent = Object.fromEntries(Object.entries(after).map(([type, count]) => [type, count - opened[type]]));
+  console.log('owner-window delivery', JSON.stringify({ routeEvents: 30, changed: 20, sent }));
+  assert.equal(sent['control.flow.snapshot'], 20, 'One snapshot per changed record; a replayed route posts nothing');
+  assert.equal(sent['control.flow.owners'], 0, 'Unchanged owner marks are not posted again');
+  assert.ok(sent['requests.state'] <= 20, 'Requests are posted only when they changed: ' + sent['requests.state']);
+  const last = panel.messages.filter(message => message.type === 'control.flow.snapshot').at(-1);
+  assert.equal(last.chats[0].routes.length, 10, 'The last snapshot holds every query');
+  assert.ok(last.chats[0].routes.every(route => route.revision === 2), 'Every query has its latest route');
+  // A screen that loads again receives everything, changed or not.
+  panel.send({ type: 'client.ready' }); await settle(); await settle();
+  const reloaded = counts();
+  assert.deepEqual(['control.flow.snapshot', 'control.flow.owners', 'requests.state'].map(type => reloaded[type] - after[type]), [1, 1, 1], 'Reloading the screen posts all three again');
   f.windows.dispose();
 });

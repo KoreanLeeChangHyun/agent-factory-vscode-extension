@@ -262,6 +262,8 @@
   window.addEventListener('message', ({data: message}) => {
     if (message.type === 'detail') {data = message.data; workflows = message.workflows || []; workflowError = message.workflowError; render();}
     if (message.type === 'error') {const warning=el('p','갱신 실패: ' + message.message + ' · 기존 표시는 마지막 조회 결과입니다.','notice');warning.setAttribute('role','alert');app.prepend(warning);}
+    // The tab's loading screen stays until the contract or its error is drawn.
+    if (message.type === 'detail' || message.type === 'error') globalThis.AgentFactoryPageLoader?.ready();
   });
   app.append(el('p','계약을 불러오는 중입니다…')); api.postMessage({type:'ready'});
 })();

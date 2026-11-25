@@ -74,6 +74,8 @@
       catch (error) { stale({ message: "도표를 그리지 못했습니다.", problems: [{ message: String(error) }] }); }
     } else if (message?.type === "theme") draw();
     else if (message?.type === "error") stale(message);
+    // The tab's loading screen stays until the diagram or its findings are drawn.
+    if (message?.type === "diagram" || message?.type === "error") globalThis.AgentFactoryPageLoader?.ready();
   });
   vscode.postMessage({ type: "ready" });
 })();

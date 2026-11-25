@@ -245,7 +245,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     }
     return result;
   }
-  let visibleSessionIds;
+  let visibleSessionIds, sessionLimitState, owners = [];
   let showHidden = false;
   // The work tab lists every query of each session, reviewed or not; only the count limits it.
   function filters() { return host.openDetail ? { perSession, sessionCount, showHidden, grouping } : { status: status.values, period: period.values, from: from.value, to: to.value, search: search.value, perSession, sessionCount, showHidden, grouping }; }
@@ -290,7 +290,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       overviewWidth = viewport.clientWidth;
       const view = globalThis.AgentFactoryConductorFlowView(model, filters());
       if (workList.element.parentElement !== viewport) viewport.replaceChildren(workList.element);
-      workList.render(view, { grouping, perSession, sessionCount, visibleSessionIds, selected });
+      workList.render(view, { grouping, perSession, sessionCount, visibleSessionIds, selected, owners, sessionLimit: sessionLimitState, modelAliases: model.modelAliases });
       observed.textContent = sourceError || (from.value && to.value && from.value > to.value ? t("conductorFlow.invalidPeriod") : "");
       return;
     }
@@ -553,7 +553,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   function showDetail() {
     const item = model.nodes.find(item => item.id === selected);
     if (!item) detailOpen = false;
-    detail.hidden = !detailOpen;
+    if (detail.hidden !== !detailOpen) detail.hidden = !detailOpen;
     if (!detailOpen) return;
     const scroll = detailBody.scrollTop;
     const focused = detail.contains(document.activeElement) ? document.activeElement.dataset.flowFocus : undefined;
@@ -624,7 +624,11 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     setSessionDisplay(value) {
       if (!Number.isSafeInteger(value.count) || value.count < 1 || !Array.isArray(value.agentIds)) return;
       sessionCount = value.count; sessionLimit.value = String(sessionCount); visibleSessionIds = value.agentIds;
+      // "+ 새 담당자" adds no owner once the open owners reach the count (Human 2026-11-14, message 32f4b0f5).
+      sessionLimitState = Number.isSafeInteger(value.open) ? { count: value.count, full: value.open >= value.count } : undefined;
     },
+    /** Each open conductor chat's primary session, called owners and reservations, for the owner window. */
+    setOwners(value) { owners = Array.isArray(value) ? value : []; paint(); },
     setShowHidden(value) { showHidden = Boolean(value); paint(); },
     /** The filters; the control center shows them in its header tool area. */
     toolbar,
@@ -646,7 +650,8 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     labelResult(message) { workList?.labelResult(message); },
     render(next, error) {
       model = next; sourceError = error || "";
-      root.hidden = !model.nodes.length && !sourceError && !workList;
+      const hide = !model.nodes.length && !sourceError && !workList;
+      if (root.hidden !== hide) root.hidden = hide;
       paint(); showDetail(); return root;
     }
   };

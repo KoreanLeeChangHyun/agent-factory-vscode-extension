@@ -529,6 +529,16 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     }
   }
 
+  // A detail the reader just opened settles in once (motion.css [data-af-reveal]); restored or re-rendered details do not.
+  function reveal(element) {
+    element.dataset.afReveal = "";
+    element.addEventListener("animationend", function settled(event) {
+      if (event.target !== element) return;
+      delete element.dataset.afReveal;
+      element.removeEventListener("animationend", settled);
+    });
+  }
+
   function setExpanded(wrap, expanded) {
     const button = wrap.querySelector(":scope > .act-row");
     const detail = wrap.querySelector(":scope > .act-detail");
@@ -601,7 +611,9 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
       detail.hidden = true;
       builders.set(detail, function () { renderDetail(detail, event, row); });
       button.addEventListener("click", function () {
-        setExpanded(wrap, button.getAttribute("aria-expanded") !== "true");
+        const expanding = button.getAttribute("aria-expanded") !== "true";
+        setExpanded(wrap, expanding);
+        if (expanding) reveal(detail);
       });
       wrap.append(detail);
     }

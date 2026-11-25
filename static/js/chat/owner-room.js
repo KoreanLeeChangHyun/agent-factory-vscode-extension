@@ -1,15 +1,35 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // The owners' room of a conductor chat (Human decision 2026-11-10, message e5114790): the posts and direct messages its
 // owner sessions (A01, A02 …) exchanged, with the files they claimed and the changes they announced in the project
-// room. The Human reads it in the room tab and speaks there only through standing announcements to every owner, pinned at
-// the top (Human 2026-11-10, messages 3900075d and 59bae57b). Entries are runtime records shown as plain text; nothing
-// here grants an agent authority.
+// room. What the Human writes in the room's composer is a "@전체" mention of every open owner (Human 2026-11-16: "공지는
+// 필요 없고 전체 멘션이 필요한거라"), sent and recorded by the chat like any mention. Entries are runtime records shown as
+// plain text; nothing here grants an agent authority.
 globalThis.AgentFactoryChat.ownerRoom = function (host) {
   "use strict";
   const { t, vscode } = host;
   const panel = document.getElementById("owner-room");
   const POLL_MS = 5000;
-  let entries = [], notices = [], error = "", loaded = false, visible = false, timer;
+  let entries = [], error = "", loaded = false, visible = false, timer;
+  // The room has its own jump to its latest entry, like the conversation's (Human 2026-11-15, "대화방도 가장 하단으로
+  // 내려가는거 있었으면 좋겠음"); it counts entries that arrived below while the reader was up in the room.
+  const jump = document.createElement("button");
+  jump.type = "button"; jump.className = "jump-to-bottom owner-room-jump"; jump.hidden = true;
+  jump.setAttribute("aria-controls", "owner-room");
+  const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg"), arrowPath = document.createElementNS(arrow.namespaceURI, "path");
+  arrow.setAttribute("viewBox", "0 0 24 24"); arrow.setAttribute("aria-hidden", "true"); arrow.setAttribute("focusable", "false");
+  arrowPath.setAttribute("d", "m6 5 6 6 6-6m-12 8 6 6 6-6"); arrow.append(arrowPath); jump.append(arrow);
+  panel.after(jump);
+  let unseen = 0, seenCount = 0;
+  const atEnd = () => panel.scrollHeight - panel.scrollTop - panel.clientHeight < 24;
+  function updateJump() {
+    const hidden = !visible || atEnd();
+    if (hidden) { unseen = 0; seenCount = entries.length; }
+    jump.hidden = hidden;
+    const name = unseen ? t("ui.new.messages.jump", unseen) : t("ui.jump.to.latest.message");
+    jump.dataset.count = unseen ? String(unseen) : ""; jump.title = name; jump.setAttribute("aria-label", name);
+  }
+  jump.addEventListener("click", () => { panel.scrollTop = panel.scrollHeight; updateJump(); });
+  panel.addEventListener("scroll", updateJump, { passive: true });
 
   function sessionName(agentId) {
     const session = (host.sessions?.() || []).find(item => item.agentId === agentId);
@@ -18,18 +38,35 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
   // Mentions read as keywords in the room too (Human 2026-11-10, message 7ad508f1): "@A02", "@2", "@전체", and an
   // owner named by its agent id shows its number.
   const MENTION = /(^|\s)@([A-Za-z0-9][A-Za-z0-9._-]{0,63}|전체)(?![0-9A-Za-z가-힣])/gu;
-  function mentionText(text) {
+  /** The owner number a mention names ("@A02", "@2" or an agent id), or "전체". */
+  function mentioned(name) {
+    const known = (host.sessions?.() || []).find(item => item.agentId === name);
+    const number = /^[Aa]?\d{1,3}$/.test(name) ? "A" + String(Number(name.replace(/^[Aa]/, ""))).padStart(2, "0") : undefined;
+    return { known, label: known?.number || number || (name === "전체" ? name : undefined) };
+  }
+  function chip(label, agentId) {
+    const node = element("span", "session-mention", "@" + label);
+    if (agentId) node.title = agentId;
+    return node;
+  }
+  /**
+   * A direct message names its recipient as a mention, like the owners' own "@A01" (Human 2026-11-14, message 3b487ddf:
+   * "표현 방법이 2개인데 차라리 멘션으로 통일하셈"); a text that already mentions the recipient is not given a second one.
+   */
+  function mentionText(text, to) {
     const node = element("div", "owner-room-text");
     let last = 0;
+    if (to) {
+      const label = sessionName(to);
+      const already = [...String(text || "").matchAll(MENTION)].some(match => { const named = mentioned(match[2]); return named.known?.agentId === to || named.label === label; });
+      if (!already) node.append(chip(label, to), document.createTextNode(" "));
+    }
     for (const match of String(text || "").matchAll(MENTION)) {
       const name = match[2], start = match.index + match[1].length;
-      const known = (host.sessions?.() || []).find(item => item.agentId === name);
-      const number = /^[Aa]?\d{1,3}$/.test(name) ? "A" + String(Number(name.replace(/^[Aa]/, ""))).padStart(2, "0") : undefined;
-      if (!known && !number && name !== "전체") continue;
+      const { known, label } = mentioned(name);
+      if (!label) continue;
       if (start > last) node.append(document.createTextNode(text.slice(last, start)));
-      const chip = element("span", "session-mention", "@" + (known?.number || number || name));
-      if (known) chip.title = known.agentId;
-      node.append(chip);
+      node.append(chip(label, known?.agentId));
       last = start + match[0].length - match[1].length;
     }
     if (last < String(text || "").length) node.append(document.createTextNode(text.slice(last)));
@@ -50,6 +87,7 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
     const changed = visible !== open;
     visible = open;
     panel.hidden = !open;
+    updateJump();
     if (!changed) return;
     if (open) { render(); request(); }
     poll();
@@ -62,12 +100,8 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
     render();
     return true;
   }
-  /** Announces to every owner; the host keeps it and sends it with each message to an owner until it is removed. */
-  function announce(text) {
-    vscode.postMessage({ type: "owners.notice.add", text });
-  }
-  // Owners' reservations of their own later starts (Human 2026-11-10, message 9621b2e8), pinned with the announcements;
-  // the user may cancel any of them.
+  // Owners' reservations of their own later starts (Human 2026-11-10, message 9621b2e8), pinned above the room; the
+  // user may cancel any of them.
   let reservations = [];
   function receiveReservations(list) {
     reservations = Array.isArray(list) ? list.filter(item => item && typeof item.id === "string" && typeof item.owner === "string" && typeof item.dueAt === "string") : [];
@@ -92,24 +126,9 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
       bar.append(row);
     }
   }
-  function receiveNotices(list) {
-    notices = Array.isArray(list) ? list.filter(item => item && typeof item.id === "string" && typeof item.text === "string") : [];
-    render();
-  }
-  function noticeBar() {
+  function reservationBar() {
     const bar = element("section", "owner-room-notices");
-    bar.setAttribute("aria-label", t("ownerRoom.notices"));
-    for (const item of notices) {
-      const row = element("div", "owner-room-notice"); row.dataset.id = item.id;
-      const label = element("span", "owner-room-notice-label", t("ownerRoom.notice"));
-      const text = element("span", "owner-room-notice-text", item.text);
-      const at = timeNode("owner-room-notice-time", item.createdAt);
-      const remove = element("button", "owner-room-notice-remove", "×");
-      remove.type = "button"; remove.title = t("ownerRoom.notice.remove"); remove.setAttribute("aria-label", t("ownerRoom.notice.remove") + ": " + item.text);
-      remove.addEventListener("click", () => { remove.disabled = true; vscode.postMessage({ type: "owners.notice.remove", id: item.id }); });
-      row.append(label, text, at, remove);
-      bar.append(row);
-    }
+    bar.setAttribute("aria-label", t("ownerRoom.reservations"));
     reservationRows(bar);
     return bar;
   }
@@ -126,15 +145,28 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
     return node;
   };
   const timeNode = (className, value) => { const at = element("time", className, time(value)); if (value) at.dateTime = value; return at; };
-  /** Claims, releases, changes and conflicts are notices in the middle of the conversation, not anyone's message. */
+  /**
+   * Claims, releases, changes and conflicts are notices in the middle of the conversation, not anyone's message. Each is
+   * one line, "[A02] 찜 · 파일 3개 · 오전 02:11" (Human 2026-11-16, proposal #13-10); its full text and paths show on
+   * hover. A change notice keeps its own words, shortened to the line. An overlap of claims names both owners and opens
+   * to the runtime's original warning.
+   */
   function notice(entry) {
-    const row = element("div", "owner-room-event");
+    const conflict = entry.kind === "conflict";
+    const row = element(conflict ? "details" : "div", "owner-room-event");
     row.dataset.kind = entry.kind; row.dataset.id = entry.id;
-    const head = element("div", "owner-room-head");
-    head.append(element("strong", "", sender(entry)), element("span", "owner-room-kind", t(KIND[entry.kind])));
-    row.append(head, mentionText(entry.text || ""));
-    if (entry.paths?.length) row.append(element("span", "owner-room-paths", entry.paths.join(", ")));
-    row.append(timeNode("owner-room-time", entry.createdAt));
+    const line = element(conflict ? "summary" : "div", "owner-room-line");
+    const owners = conflict ? [...new Set((entry.sessions || []).map(sessionName))].filter(Boolean) : [sender(entry)];
+    line.append(element("strong", "owner-room-owner", "[" + (owners.length ? owners.join(" ↔ ") : sender(entry)) + "]"),
+      element("span", "owner-room-kind", t(KIND[entry.kind])));
+    const parts = [], count = entry.paths?.length || 0;
+    if (count) parts.push(element("span", "owner-room-count", t("ownerRoom.files", count)));
+    if (entry.kind === "change" && entry.text) parts.push(element("span", "owner-room-summary", String(entry.text).replace(/\s+/g, " ")));
+    parts.push(timeNode("owner-room-time", entry.createdAt));
+    for (const part of parts) line.append(element("span", "owner-room-dot", "·"), part);
+    row.title = [entry.kind === "release" ? "" : entry.text, ...(entry.paths || [])].filter(Boolean).join("\n");
+    row.append(line);
+    if (conflict) row.append(mentionText(entry.text || ""));
     return row;
   }
   /**
@@ -154,34 +186,60 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
     if (!continued) {
       const head = element("div", "owner-room-head");
       if (!mine) head.append(element("strong", "", who));
-      if (entry.kind === "room-direct" && entry.to) head.append(element("span", "owner-room-to", "→ " + sessionName(entry.to)));
       if (head.childNodes.length) body.append(head);
     }
     const bubble = element("div", "owner-room-bubble");
-    bubble.append(mentionText(entry.text || ""));
+    bubble.append(mentionText(entry.text || "", entry.kind === "room-direct" ? entry.to : undefined));
     if (entry.paths?.length) bubble.append(element("div", "owner-room-paths", entry.paths.join(", ")));
     body.append(bubble, timeNode("owner-room-time", entry.createdAt));
-    row.setAttribute("aria-label", who + (entry.kind === "room-direct" && entry.to ? " → " + sessionName(entry.to) : ""));
+    row.setAttribute("aria-label", who + (entry.kind === "room-direct" && entry.to ? " · @" + sessionName(entry.to) : ""));
     row.append(body);
     return { row, who, to: entry.to || "", kind: entry.kind, createdAt: entry.createdAt };
+  }
+  // Claims, releases and change notices crowd out what the owners say (Human 2026-11-14, message 511cf1a9: "찜, 찜해제,
+  // 변경알림이 너무 많아서 정작 중요한 대화는 잘 안보이는"). Each run of them between messages folds into one quiet line
+  // with its counts and owners; opening it shows the records. An overlap of claims stays in view on its own.
+  const RECORD = new Set(["claim", "release", "change"]);
+  const openRecords = new Set();
+  function records(run) {
+    const key = run[0].id;
+    const group = element("details", "owner-room-records"); group.dataset.id = key;
+    group.open = openRecords.has(key);
+    group.addEventListener("toggle", () => { if (group.open) openRecords.add(key); else openRecords.delete(key); });
+    const summary = element("summary", "owner-room-records-summary");
+    // Remembered on the click itself: the room refreshes every few seconds and may replace the line before "toggle" fires.
+    summary.addEventListener("click", () => { if (group.open) openRecords.delete(key); else openRecords.add(key); });
+    const counts = ["claim", "release", "change"].map(kind => [kind, run.filter(entry => entry.kind === kind).length]).filter(([, count]) => count)
+      .map(([kind, count]) => t(KIND[kind]) + " " + count);
+    const owners = [...new Set(run.map(sender))];
+    summary.append(element("span", "owner-room-records-label", t("ownerRoom.records", run.length)),
+      element("span", "owner-room-records-detail", [...counts, owners.join(", ")].join(" · ")), timeNode("owner-room-time", run.at(-1).createdAt));
+    group.append(summary, ...run.map(notice));
+    return group;
   }
   function render() {
     if (!visible) return;
     const atBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 24;
-    // Standing announcements stay pinned above the conversation; the room itself is the owners' own exchange.
-    const items = notices.length || reservations.length ? [noticeBar()] : [];
+    // Reservations stay pinned above the conversation; the room itself is the owners' own exchange.
+    const items = reservations.length ? [reservationBar()] : [];
     if (error) items.push(element("p", "owner-room-error", error));
     else if (!loaded) items.push(element("p", "owner-room-empty", t("ownerRoom.loading")));
     else if (!entries.length) items.push(element("p", "owner-room-empty", t("ownerRoom.empty")));
-    let previous;
+    let previous, run = [];
+    const flush = () => { if (run.length) items.push(records(run)); run = []; };
     for (const entry of entries) {
+      if (RECORD.has(entry.kind)) { run.push(entry); continue; }
+      flush();
       if (KIND[entry.kind]) { items.push(notice(entry)); previous = undefined; continue; }
       previous = message(entry, previous);
       items.push(previous.row);
     }
+    flush();
     panel.replaceChildren(...items);
     if (atBottom || !panel.dataset.scrolled) { panel.scrollTop = panel.scrollHeight; panel.dataset.scrolled = "1"; }
+    else if (entries.length > seenCount) unseen = entries.length - seenCount;
+    updateJump();
   }
   document.addEventListener("visibilitychange", () => { if (visible && !document.hidden) request(); });
-  return { show, receive, receiveNotices, receiveReservations, announce, render, get open() { return visible; } };
+  return { show, receive, receiveReservations, render, get open() { return visible; } };
 };

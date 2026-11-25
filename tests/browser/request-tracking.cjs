@@ -78,6 +78,8 @@ async function checkRequestTracking(page) {
   await emit({ type: 'requests.reveal', chatId, messageId: 'dark-theme', runIds: [] });
   assert.equal(await page.evaluate(() => document.activeElement?.dataset?.id), 'dark-theme');
   assert.equal(await page.locator('.message[data-id="dark-theme"]').evaluate(element => element.classList.contains('request-revealed')), true);
+  // A revealed message draws no ring that appears and fades (Human 2026-11-14, message ba3d65e0).
+  assert.deepEqual(await page.locator('.message[data-id="dark-theme"]').evaluate(element => [getComputedStyle(element).outlineStyle, document.documentElement.dataset.afFocus]), ['none', 'pointer']);
   await emit({ type: 'requests.reveal', chatId, messageId: 'deploy', runIds: [ids.q], focus: 'decision' });
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'prompt', 'Answering is written in the chat composer; nothing is sent for the Human');
   assert.equal(await page.locator('.message-assistant.request-revealed').evaluate(element => element.textContent.includes('운영 서버에 바로 배포할까요')), true);

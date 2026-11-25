@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 
-// Composer input history: Up/Down at the first/last line recall this chat's earlier messages like a terminal,
-// keep the unsent draft, skip secure inputs, leave caret movement inside multi-line text alone and are listed
+// Composer input history: Up/Down at the first/last line of an empty composer recall this chat's earlier messages like
+// a terminal, never replace typed text, skip secure inputs, leave caret movement inside multi-line text alone and are listed
 // (rebindable) in the shortcut settings.
 async function checkInputHistory(page) {
   const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work'] };
@@ -16,7 +16,13 @@ async function checkInputHistory(page) {
   const value = () => prompt.inputValue();
   const caret = () => prompt.evaluate(node => [node.selectionStart, node.selectionEnd]);
   await prompt.click();
+  // Typed text is never replaced by a recalled message (Human 2026-11-13, message 160718e0).
   await prompt.fill('unsent draft');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await value(), 'unsent draft', 'Up with typed text keeps the text');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await value(), 'unsent draft', 'Down with typed text keeps the text');
+  await prompt.fill('');
   await page.keyboard.press('ArrowUp');
   assert.equal(await value(), 'third message', 'Up recalls the latest message; the secure input after it is skipped');
   assert.deepEqual(await caret(), [13, 13], 'the caret goes to the end like a terminal');
@@ -31,9 +37,9 @@ async function checkInputHistory(page) {
   await page.keyboard.press('ArrowDown');
   assert.equal(await value(), 'third message');
   await page.keyboard.press('ArrowDown');
-  assert.equal(await value(), 'unsent draft', 'Down past the newest entry restores the draft');
+  assert.equal(await value(), '', 'Down past the newest entry returns to the empty composer');
   await page.keyboard.press('ArrowDown');
-  assert.equal(await value(), 'unsent draft');
+  assert.equal(await value(), '');
 
   // Caret movement inside a multi-line draft is unchanged.
   await prompt.fill('line a\nline b');
@@ -41,10 +47,15 @@ async function checkInputHistory(page) {
   await page.keyboard.press('ArrowUp');
   assert.equal(await value(), 'line a\nline b', 'Up on a lower line only moves the caret');
   await page.keyboard.press('ArrowUp');
-  assert.equal(await value(), 'third message', 'Up on the first line recalls');
+  assert.equal(await value(), 'line a\nline b', 'Up on the first line of typed text does not recall either');
 
-  // An edited recall is sent as typed and becomes the newest entry.
+  // An edited recall is typed text: the keys leave it alone, and it is sent as typed and becomes the newest entry.
+  await prompt.fill('');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await value(), 'third message');
   await page.keyboard.type(' edited');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await value(), 'third message edited', 'Up after editing a recalled entry keeps the edit');
   await page.keyboard.press('Enter');
   const send = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send').at(-1));
   assert.equal(send.text, 'third message edited');

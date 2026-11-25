@@ -1,12 +1,12 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
-// Attaching registered secure keys from the composer (Human 2026-11-10, message 9e273238 approving both ways): the key
-// button next to the secure-input lock lists the registered keys, and typing "$" at the start of a word lists the keys
-// that match. Choosing one adds its lock chip, as dragging it from the secure key window does. Only key names reach the
+// Attaching registered secure keys from the composer (Human 2026-11-10, message 9e273238): typing "$" at the start of a
+// word lists the keys that match. The separate key button is gone; "$" alone does it (Human 2026-11-15, message 477ea529).
+// A bare "$" lists every key, or says none is registered, with "관리" to the Variables window's secure key tab. Choosing one adds its lock chip, as dragging it from that tab does. Only key names reach the
 // chat; values stay in the extension host.
 globalThis.AgentFactoryChat.secureKeyPicker = function (host) {
   "use strict";
 
-  const { t, vscode, prompt, menu, button, enabled, attached, attach, isComposing, onDraftChanged } = host;
+  const { t, vscode, prompt, menu, enabled, attached, attach, isComposing, onDraftChanged } = host;
   const TRIGGER = /(^|\s)\$([A-Za-z0-9_]*)$/;
   let keys = [], loaded = false, open = false, mode = "", query = "", trigger = null, active = 0;
 
@@ -28,19 +28,15 @@ globalThis.AgentFactoryChat.secureKeyPicker = function (host) {
     if (!open) return;
     open = false;
     menu.hidden = true; menu.replaceChildren();
-    button.setAttribute("aria-expanded", "false");
     prompt.removeAttribute("aria-activedescendant");
     prompt.setAttribute("aria-expanded", "false");
   }
   function show(nextMode) {
-    if (!open && nextMode === "button") refresh();
     open = true; mode = nextMode;
-    button.setAttribute("aria-expanded", String(mode === "button"));
     render();
   }
   /** A "$query" ending at the caret opens the list only when a registered key matches, so "$HOME" stays plain text. */
   function detect() {
-    if (mode === "button") return close();
     if (!enabled() || prompt.selectionStart !== prompt.selectionEnd) return close();
     const before = prompt.value.slice(0, prompt.selectionStart);
     const found = TRIGGER.exec(before);
@@ -53,14 +49,9 @@ globalThis.AgentFactoryChat.secureKeyPicker = function (host) {
     if (query !== found[2]) active = 0;
     query = found[2];
     mode = "trigger";
-    if (!matches().length) return hide();
+    // A "$word" without a matching key stays plain text; a bare "$" still opens the list and its "관리".
+    if (!matches().length && query) return hide();
     show("trigger");
-  }
-  function toggle() {
-    if (open && mode === "button") { close(); return; }
-    close();
-    show("button");
-    prompt.focus({ preventScroll: true });
   }
   function choose(name) {
     const span = trigger;
@@ -87,7 +78,7 @@ globalThis.AgentFactoryChat.secureKeyPicker = function (host) {
     const manage = el("button", t("secureKeys.manage"));
     manage.type = "button";
     manage.addEventListener("mousedown", event => event.preventDefault());
-    manage.addEventListener("click", () => { close(); vscode.postMessage({ type: "control.view.open", view: "secrets" }); });
+    manage.addEventListener("click", () => { close(); vscode.postMessage({ type: "control.view.open", view: "secrets", section: "secrets" }); });
     heading.append(el("strong", t("secureInput.keys")), manage);
     const listbox = el("ul", undefined, "prompt-shortcut-list");
     listbox.id = "secure-key-list";
@@ -129,23 +120,20 @@ globalThis.AgentFactoryChat.secureKeyPicker = function (host) {
     keys = [...new Set((Array.isArray(message.entries) ? message.entries : [])
       .map(entry => entry?.name).filter(name => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)))];
     loaded = true;
-    if (open && mode === "button") render();
-    else if (prompt === document.activeElement) detect();
+    if (prompt === document.activeElement) detect();
   }
 
-  button.addEventListener("click", toggle);
   document.addEventListener("pointerdown", event => {
-    if (open && event.target !== prompt && !menu.contains(event.target) && !button.contains(event.target)) close();
+    if (open && event.target !== prompt && !menu.contains(event.target)) close();
   });
   prompt.addEventListener("keydown", function (event) {
     if (keydown(event)) { event.preventDefault(); event.stopImmediatePropagation(); event.stopPropagation(); }
   }, true);
   prompt.addEventListener("input", function (event) { if (!event.isComposing) detect(); });
   prompt.addEventListener("compositionend", function () { setTimeout(detect, 0); });
-  prompt.addEventListener("click", function () { if (mode !== "button") detect(); });
+  prompt.addEventListener("click", detect);
   prompt.addEventListener("blur", function () {
-    // The key button's list stays open while the prompt takes focus; a pointer outside or Escape closes it.
-    setTimeout(function () { if (mode !== "button" && document.activeElement !== prompt && !menu.contains(document.activeElement) && document.activeElement !== button) close(); }, 0);
+    setTimeout(function () { if (document.activeElement !== prompt && !menu.contains(document.activeElement)) close(); }, 0);
   });
   return { close, receive, get open() { return open; } };
 };

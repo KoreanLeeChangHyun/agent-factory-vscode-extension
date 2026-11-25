@@ -181,6 +181,7 @@
       if (initialized && !selection) read();
     }
     sync();
-    return { receive, setVisible };
+    // Inside the dashboard the dashboard's refresh button reads the logs again, so this reader's own button is hidden.
+    return { receive, setVisible, refresh() { if (visible) { catalog(); read(); } }, refreshButton: refresh };
   };
 })();

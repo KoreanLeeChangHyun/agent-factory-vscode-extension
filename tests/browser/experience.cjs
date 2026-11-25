@@ -4,6 +4,18 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
+const SYNC_FOLDERS = { codex: '.codex', claude: '.claude', antigravity: '.agents' };
+// Mirrors the host (agent-client addSyncTimes): each row's last sync time is the newer of its manifest.json and batch.json times.
+function withSyncTimes(root, data) {
+  for (const row of data.hosts || []) {
+    const newest = Math.max(0, ...['manifest.json', 'batch.json'].map(name => {
+      try { return fs.statSync(path.join(root, SYNC_FOLDERS[row.host], '.document-sync', name)).mtimeMs; } catch { return 0; }
+    }));
+    if (newest > 0) row.lastSyncedAt = new Date(newest).toISOString();
+  }
+  return data;
+}
+
 // Actual plugin storage and CLI, real browser DOM. VS Code transport/chooser is a fixture.
 exports.checkExperience = async function (page) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'af-experience-'));
@@ -46,9 +58,13 @@ print(json.dumps({**binding,'projectRoot':str(root)}))
     };
     const answerStatus = async () => {
       const message = await page.evaluate(() => window.sentMessages.filter(item => item.type === 'experience.request' && item.action === 'sync-status').at(-1));
-      const data = invoke('sync-status', {});
+      const data = withSyncTimes(binding.projectRoot, invoke('sync-status', {}));
       await send({ type: 'experience.result', requestId: message.requestId, action: 'sync-status', data });
       return { message, data };
+    };
+    // Answers status reads until the chip stops checking (closing the details reloads the documents and the status).
+    const settleStatus = async () => {
+      for (let round = 0; round < 5 && await page.locator('[data-sync-status]').getAttribute('data-state') === 'checking'; round++) await answerStatus();
     };
     await page.goto(new URL('/center?lang=ko', page.url()).href);
     await send({ type: 'control.center.project', view: 'docs' });
@@ -102,22 +118,88 @@ print(json.dumps({**binding,'projectRoot':str(root)}))
     const before = fs.readFileSync(manifest, 'utf8');
     await page.locator('.docs-toolbar button[aria-label="새로고침"]').click();
     const staleStatus = await answerStatus();
-    assert.equal(await page.locator('[data-sync-status]').innerText(), '충돌');
-    await page.locator('[data-sync-status]').click();
+    // The toolbar chip is the entry point: icon, state and chevron, named for what it opens.
+    const chip = page.locator('[data-sync-status]');
+    assert.equal(await chip.innerText(), '충돌');
+    assert.equal(await chip.getAttribute('aria-label'), '동기화 상세 보기');
+    assert.equal(await chip.getAttribute('title'), '동기화 상세 보기');
+    assert.equal(await chip.locator('svg').count(), 2, 'state icon and chevron');
+    const chipStyle = await chip.evaluate(element => ({ border: getComputedStyle(element).borderTopWidth,
+      icon: getComputedStyle(element.querySelector('.docs-sync-icon')).color, text: getComputedStyle(element).color }));
+    assert.equal(chipStyle.border, '0px', 'no state-coloured border');
+    assert.notEqual(chipStyle.icon, chipStyle.text, 'conflict shows in the icon colour');
+    await page.setViewportSize({ width: 1000, height: 850 });
+    await page.locator('[data-experience-mode]').selectOption('documents'); await settleStatus();
+    await page.locator('.docs-toolbar').screenshot({ path: path.join(evidence, 'skill-sync-entry.png') });
+    await chip.click();
+    assert.equal(await chip.getAttribute('aria-expanded'), 'true');
+    assert.match(await page.locator('.sync-head h2').innerText(), /^스킬 · /, 'the summary line heads the details');
+    assert.equal(await page.locator('[data-sync-back]').innerText(), '← 메모리로');
+    await page.locator('[data-sync-back]').click(); await settleStatus();
+    assert.equal(await chip.getAttribute('aria-expanded'), 'false', 'back closes the details');
+    assert.equal(await page.locator('.sync-head').count(), 0);
+    await chip.click(); await chip.click(); await settleStatus();
+    assert.equal(await chip.getAttribute('aria-expanded'), 'false', 'the chip toggles the details closed');
+    await chip.click();
+    // Summary first: one line naming the tools that need attention; no full revision on the default screen.
+    assert.equal(await page.locator('[data-sync-summary]').innerText(), '스킬 · codex 변경 검토 필요 · claude 업데이트 필요');
+    const screenText = await page.locator('.control-docs').innerText();
+    assert.doesNotMatch(screenText, /[0-9a-f]{64}/, 'no 64-character revision on the default screen');
+    assert.doesNotMatch(screenText, /정본 버전:|확인되지 않음|세션이 읽은 버전/);
+    // The tools are a single-select list with a state icon; the selection is visible and follows the keyboard.
+    const tools = page.locator('.docs-list [role="listbox"] [role="option"]');
+    assert.deepEqual(await tools.evaluateAll(items => items.map(item => [item.dataset.syncHost, item.dataset.tone,
+      item.getAttribute('aria-selected'), item.tabIndex, item.querySelectorAll('svg.sync-state-icon').length])),
+    [['codex', 'warn', 'true', 0, 1], ['claude', 'warn', 'false', -1, 1]]);
+    const toolStyle = await tools.evaluateAll(items => items.map(item => ({ background: getComputedStyle(item).backgroundColor,
+      border: getComputedStyle(item).borderTopWidth, accent: getComputedStyle(item, '::before').content })));
+    assert.notEqual(toolStyle[0].background, toolStyle[1].background, 'the selected tool has the selection background');
+    assert.notEqual(toolStyle[0].accent, 'none', 'the selected tool has an accent bar');
+    assert.ok(toolStyle.every(style => style.border === '0px'), 'no state-coloured border');
+    await tools.first().focus(); await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.syncHost), 'claude');
+    assert.deepEqual(await tools.evaluateAll(items => items.map(item => item.getAttribute('aria-selected'))), ['false', 'true']);
+    assert.match(await page.locator('.sync-host-title').innerText(), /^claude · 업데이트 필요$/);
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.syncHost), 'claude', 'the last tool stays selected');
+    await page.keyboard.press('Home');
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.syncHost), 'codex');
+    assert.match(await page.locator('.sync-host-title').innerText(), /^codex · 변경 검토 필요$/);
+    assert.equal(await page.locator('.sync-sentence').innerText(), '이 사본에 정본과 다른 변경이 있습니다.');
+    // Revisions live in one closed "Details": first 8 characters, the full value as the tooltip; no unread session row.
+    await page.screenshot({ path: path.join(evidence, 'skill-sync-conflict-summary.png') });
+    const more = page.locator('[data-sync-more]');
+    assert.equal(await more.evaluate(element => element.open), false);
+    await more.locator('summary').click();
+    const shown = invoke('sync-status', {}), shownCodex = shown.hosts.find(row => row.host === 'codex');
+    for (const [key, full] of [['source', shown.sourceRevision], ['disk', shownCodex.revision], ['last', shownCodex.lastSyncedRevision], ['plan', shown.planId]]) {
+      const code = more.locator(`[data-sync-fact="${key}"] code`);
+      assert.equal(await code.innerText(), full.slice(0, 8), key);
+      assert.equal(await code.getAttribute('title'), full, key);
+    }
+    assert.equal(await more.locator('[data-sync-fact="session"]').count(), 0, 'no session revision until a session reports one');
+    assert.doesNotMatch(await more.innerText(), /확인되지 않음/);
+    await page.screenshot({ path: path.join(evidence, 'skill-sync-details-open.png') });
+    await more.locator('summary').click();
+    await page.setViewportSize({ width: 420, height: 850 });
     assert.match(await page.locator('.docs-view').innerText(), /변경 검토 필요/);
-    assert.match(await page.locator('.docs-view').innerText(), /세션이 읽은 버전[\s\S]*확인되지 않음/);
+    assert.equal(await page.locator('[data-sync-reconcile]').innerText(), '백업하고 정본으로 맞추기');
+    assert.match(await page.locator('[data-sync-resolve]').innerText(), /사본 쪽 변경을 백업한 뒤 docs\/skills 기준으로 다시 만듭니다\. 정본은 바뀌지 않습니다\./);
     await page.locator('.sync-file summary').click();
     assert.match(await page.locator('.sync-file').innerText(), /사본 독립 변경/);
     assert.equal(await page.locator('.sync-file img').count(), 0);
     assert.equal(fs.readFileSync(manifest, 'utf8'), before, 'viewing status never writes ownership');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({ path: path.join(evidence, 'document-sync-conflict-narrow.png') });
+    // The host runs the real CLI exactly as agent-client does: --reconcile only when the request asks for it.
     const answerSync = async () => {
       const message = await last('docs.sync.request');
-      let error;
-      try { synchronize('--expect-plan', message.planId); }
+      let error, output;
+      try { output = synchronize(...(message.reconcile ? ['--reconcile'] : []), '--expect-plan', message.planId); }
       catch (failure) { error = JSON.parse(failure.stderr.toString()).error; }
-      await send({ type: 'docs.sync.result', requestId: message.requestId, data: invoke('sync-status', {}), ...(error ? { error } : {}) });
+      const backups = (output?.changes || []).filter(change => change.action === 'backup').map(change => change.path);
+      const data = { ...withSyncTimes(binding.projectRoot, invoke('sync-status', {})), ...(message.reconcile && !error ? { reconciled: { hosts: backups.length ? ['codex'] : [], backups } } : {}) };
+      await send({ type: 'docs.sync.result', requestId: message.requestId, data, ...(error ? { error } : {}) });
       return error;
     };
     await page.locator('[data-sync-run]').evaluate(button => { button.click(); button.click(); });
@@ -128,12 +210,53 @@ print(json.dumps({**binding,'projectRoot':str(root)}))
     assert.equal(fs.readFileSync(copy, 'utf8'), '# Local <img src=x onerror=window.unsafe=1>\n');
     assert.equal(await page.locator('[data-sync-run]').isDisabled(), false);
     assert.match(await page.locator('.docs-error').innerText(), /Independent destination change/);
-    const plan = synchronize('--status');
-    const recovered = synchronize('--reconcile', '--expect-plan', plan.planId);
+    assert.equal(await chip.getAttribute('aria-expanded'), 'true', 'a failed sync keeps the details open');
+    // Resolve inside the details: the first press only asks, the second sends one reconcile for the shown plan.
+    await page.setViewportSize({ width: 1000, height: 850 });
+    await page.screenshot({ path: path.join(evidence, 'skill-sync-conflict.png') });
+    const sentBefore = await page.evaluate(() => window.sentMessages.filter(item => item.type === 'docs.sync.request').length);
+    await page.locator('[data-sync-reconcile]').click();
+    assert.equal(await page.evaluate(() => window.sentMessages.filter(item => item.type === 'docs.sync.request').length), sentBefore, 'the first press only asks');
+    assert.equal(await page.locator('[data-sync-reconcile-confirm]').innerText(), '백업하고 맞추기 확인');
+    await page.locator('.sync-resolve').getByRole('button', { name: '취소', exact: true }).click();
+    assert.equal(await page.locator('[data-sync-reconcile-confirm]').count(), 0);
+    await page.locator('[data-sync-reconcile]').click();
+    await page.screenshot({ path: path.join(evidence, 'skill-sync-confirm.png') });
+    const shownPlan = synchronize('--status').planId;
+    await page.locator('[data-sync-reconcile-confirm]').evaluate(button => { button.click(); button.click(); });
+    const reconcileRequests = await page.evaluate(() => window.sentMessages.filter(item => item.type === 'docs.sync.request' && item.reconcile === true));
+    assert.equal(reconcileRequests.length, 1, 'one reconcile request');
+    assert.equal(reconcileRequests[0].planId, shownPlan, 'the reconcile carries the shown plan');
+    assert.match(await page.locator('[data-sync-resolve]').innerText(), /백업하고 맞추는 중/);
+    assert.equal(await answerSync(), undefined);
+    assert.equal(fs.readFileSync(copy, 'utf8'), fs.readFileSync(skill, 'utf8'), 'the copy is rebuilt from docs/skills');
+    const outcome = await page.locator('[data-sync-outcome]').innerText();
+    assert.match(outcome, /정본으로 맞췄습니다/);
+    assert.match(outcome, /맞춘 호스트\s+codex/);
+    const backupPath = await page.locator('.sync-backup-path').innerText();
+    assert.match(backupPath, /^\.codex\/\.document-sync\/backups\/reconcile-/);
+    assert.equal(fs.readFileSync(path.join(binding.projectRoot, backupPath, 'skills/info-sync/SKILL.md'), 'utf8'), '# Local <img src=x onerror=window.unsafe=1>\n');
+    assert.match(outcome, /새 상태\s+codex · 최신/);
+    assert.equal(await page.locator('[data-sync-reconcile]').count(), 0, 'nothing left to resolve');
+    await page.screenshot({ path: path.join(evidence, 'skill-sync-reconciled.png') });
+    // A rejected reconcile shows its reason in the same place.
+    await chip.click(); await chip.click(); await settleStatus();
+    fs.writeFileSync(copy, '# Local again\n');
+    await page.locator('.docs-toolbar button[aria-label="새로고침"]').click(); await settleStatus();
+    fs.writeFileSync(copy, '# Changed after planning\n');
+    await page.locator('[data-sync-reconcile]').click(); await page.locator('[data-sync-reconcile-confirm]').click();
+    assert.match(await answerSync(), /plan/i);
+    assert.match(await page.locator('[data-sync-outcome]').innerText(), /맞추지 못했습니다: .*plan/i);
+    assert.equal(fs.readFileSync(copy, 'utf8'), '# Changed after planning\n', 'a stale plan changes nothing');
+    const recovered = synchronize('--reconcile', '--expect-plan', synchronize('--status').planId);
     assert.ok(recovered.changes.some(change => change.action === 'backup'));
     await page.locator('.docs-toolbar button[aria-label="새로고침"]').click(); await answerStatus();
-    assert.match(await page.locator('.docs-view h2').innerText(), /최신/);
+    assert.match(await page.locator('.sync-host-title').innerText(), /최신/);
     assert.equal(await page.locator('.sync-file').count(), 0);
+    assert.deepEqual(await tools.evaluateAll(items => items.map(item => item.dataset.tone)), ['ok', 'warn']);
+    const iconColours = await page.locator('.sync-tool .sync-state-icon').evaluateAll(icons => icons.map(icon => getComputedStyle(icon).color));
+    assert.notEqual(iconColours[0], iconColours[1], 'up to date and update needed differ in icon colour');
+    assert.equal(await page.locator('[data-sync-summary]').innerText(), '스킬 · claude 업데이트 필요');
     assert.equal(fs.readFileSync(copy, 'utf8'), fs.readFileSync(skill, 'utf8'));
     await page.setViewportSize({ width: 1000, height: 850 });
     await page.screenshot({ path: path.join(evidence, 'document-sync-recovered.png') });
@@ -145,20 +268,40 @@ print(json.dumps({**binding,'projectRoot':str(root)}))
     fs.writeFileSync(skill, '# Updated\n');
     await send({ type: 'docs.changed' }); await answerStatus();
     assert.equal(await page.locator('[data-sync-status]').innerText(), '업데이트 필요');
+    // An update alone needs only the toolbar's Sync button; the details offer no reconcile.
+    await chip.click(); assert.equal(await page.locator('.sync-head').count(), 1);
+    assert.equal(await page.locator('[data-sync-reconcile]').count(), 0);
+    assert.equal(await page.locator('[data-sync-resolve]').count(), 0);
+    assert.equal(await page.locator('[data-sync-detail-run]').innerText(), '동기화', 'the details offer the update itself');
+    assert.equal(await page.locator('[data-sync-detail-run]').isEnabled(), true);
+    await page.locator('[data-sync-back]').click(); await settleStatus();
+    await send({ type: 'control.docs.open', source: 'project', path: 'docs/skills/info-sync/SKILL.md' });
+    const reread = await last('docs.read.request');
+    await send({ type: 'docs.read', requestId: reread.requestId, source: reread.source, path: reread.path, text: '# Base\n\n' + '읽던 문서 내용\n\n'.repeat(100) });
     await page.locator('.docs-view').evaluate(view => { view.scrollTop = view.scrollHeight; });
     assert.equal(await page.locator('[data-sync-run]').isVisible(), true, 'header remains visible while reading');
     await page.locator('[data-sync-run]').click();
     assert.equal(await answerSync(), undefined);
     assert.equal(fs.readFileSync(copy, 'utf8'), '# Updated\n');
-    assert.equal(await page.locator('[data-sync-status]').innerText(), '최신 ✓');
+    assert.equal(await page.locator('[data-sync-status]').innerText(), '최신');
     assert.equal(await page.locator('[data-experience-mode]').inputValue(), 'documents');
     await send({ type: 'experience.result', requestId: staleStatus.message.requestId, action: 'sync-status', data: staleStatus.data });
-    assert.equal(await page.locator('[data-sync-status]').innerText(), '최신 ✓', 'old status cannot replace the completed sync');
+    assert.equal(await page.locator('[data-sync-status]').innerText(), '최신', 'old status cannot replace the completed sync');
     await page.screenshot({ path: path.join(evidence, 'document-sync-header-reading.png') });
     await page.setViewportSize({ width: 420, height: 850 });
     assert.equal(await page.locator('[data-sync-run]').isVisible(), true);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({ path: path.join(evidence, 'document-sync-header-narrow.png') });
+    // With every tool up to date the summary is one line with the last sync time.
+    fs.rmSync(path.join(binding.projectRoot, '.claude'), { recursive: true });
+    await page.setViewportSize({ width: 1000, height: 850 });
+    await page.locator('.docs-toolbar button[aria-label="새로고침"]').click(); await settleStatus();
+    await chip.click();
+    assert.match(await page.locator('[data-sync-summary]').innerText(), /^스킬 · codex 최신 · 마지막 동기화 \d{2}\/\d{2} \d{2}:\d{2}$/);
+    assert.equal(await page.locator('.sync-sentence').innerText(), '정본 스킬과 같습니다.');
+    assert.equal(await page.locator('[data-sync-detail-run]').count(), 0);
+    await page.screenshot({ path: path.join(evidence, 'skill-sync-current.png') });
+    await page.locator('[data-sync-back]').click(); await settleStatus();
     // Opening a canonical document from elsewhere leaves the experience mode coherently.
     await send({ type: 'control.docs.open', source: 'project', path: 'docs/refined/example/SKILL.md' });
     assert.equal(await page.locator('[data-experience-mode]').inputValue(), 'documents');
@@ -184,4 +327,31 @@ print(json.dumps({**binding,'projectRoot':str(root)}))
     await page.locator('#prompt').fill('새 메시지'); await page.locator('#send-button').click();
     assert.equal((await last('chat.send')).execution.documentContext, undefined, 'selection does not leak to another message');
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+};
+
+// The skill-sync details with this project's real status, read-only: the CLI only diagnoses and the host is a fixture.
+exports.renderRealSkillSync = async function (page) {
+  const project = path.resolve(__dirname, '../../..'), plugin = path.join(project, 'plugin');
+  const evidence = require('../support/artifact-output.cjs').artifactDirectory('skill-sync-real', process.env.AF_BROWSER_EVIDENCE_DIR);
+  const environment = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: path.join(plugin, 'runtime') + ':' + path.join(plugin, 'scripts') };
+  const data = withSyncTimes(project, JSON.parse(execFileSync('python3', [path.join(plugin, 'scripts/experience.py'), 'sync-status',
+    '--project-root', project, '--input-json', '{}'], { env: environment, encoding: 'utf8' })));
+  const send = message => page.evaluate(item => window.dispatchEvent(new MessageEvent('message', { data: item })), message);
+  await page.goto(new URL('/center?lang=ko', page.url()).href);
+  await page.setViewportSize({ width: 1000, height: 850 });
+  await send({ type: 'control.center.project', view: 'docs' });
+  const status = await page.evaluate(() => window.sentMessages.filter(item => item.type === 'experience.request' && item.action === 'sync-status').at(-1));
+  await send({ type: 'experience.result', requestId: status.requestId, action: 'sync-status', data });
+  await page.locator('[data-sync-status]').click();
+  const summary = await page.locator('[data-sync-summary]').innerText();
+  console.log('Real skill-sync summary: ' + summary);
+  assert.match(summary, /^스킬 · /);
+  assert.doesNotMatch(await page.locator('.control-docs').innerText(), /[0-9a-f]{64}/);
+  assert.equal(await page.locator('.docs-list [role="option"]').count(), data.hosts.length);
+  await page.screenshot({ path: path.join(evidence, 'skill-sync-real.png') });
+  await page.locator('.docs-list [role="option"][aria-selected="true"]').focus();
+  await page.keyboard.press('ArrowDown');
+  await page.locator('[data-sync-more] summary').click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(evidence, 'skill-sync-real-details.png') });
 };

@@ -75,7 +75,11 @@ globalThis.AgentFactoryChat.promptShortcuts = function (host) {
     const add = el("button", t("shortcuts.prompt.add"), "prompt-shortcut-add maestro-button"); add.type = "button";
     add.addEventListener("mousedown", event => event.preventDefault());
     add.addEventListener("click", () => startEdit(null));
-    heading.append(add);
+    // "관리" opens the Variables window on its prompt shortcut tab, as the "$" menu's opens its secure key tab.
+    const manage = el("button", t("secureKeys.manage"), "prompt-shortcut-manage"); manage.type = "button";
+    manage.addEventListener("mousedown", event => event.preventDefault());
+    manage.addEventListener("click", () => { close(); vscode.postMessage({ type: "control.view.open", view: "secrets", section: "shortcuts" }); });
+    heading.append(add, manage);
     menu.append(heading);
     const filters = el("div", undefined, "prompt-shortcut-filters");
     filters.setAttribute("role", "group");

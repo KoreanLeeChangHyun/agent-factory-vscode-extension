@@ -8,22 +8,38 @@
   let notes, workDetail;
   globalThis.AgentFactoryPerfMonitor?.(message => vscode.postMessage(message), () => "control:" + controlView);
   // Each editor tab shows one screen. Tabs saved before separate editors keep the section they showed.
-  const VIEWS = ["home", "performers", "dashboard", "flow", "logs", "docs", "notes", "connections"];
+  // The logs are a tab of the dashboard; a tab saved as the former logs screen opens the dashboard on that tab.
+  const VIEWS = ["home", "performers", "dashboard", "flow", "docs", "notes", "connections"];
   const initialView = document.body.dataset.controlView;
-  let controlView = saved.controlView === "usage" ? "dashboard" : VIEWS.includes(saved.controlView) ? saved.controlView : VIEWS.includes(initialView) ? initialView
-    : saved.flowsVisible === true ? "flow" : saved.usageVisible === true ? "dashboard" : saved.logsVisible === true ? "logs" : "home";
+  let controlView = saved.controlView === "usage" ? "dashboard" : [...VIEWS, "logs"].includes(saved.controlView) ? saved.controlView : [...VIEWS, "logs"].includes(initialView) ? initialView
+    : saved.flowsVisible === true ? "flow" : saved.usageVisible === true || saved.logsVisible === true ? "dashboard" : "home";
+  const initialLogs = controlView === "logs" || saved.logsVisible === true;
   if (controlView === "performers") controlView = "flow";
+  if (controlView === "logs") controlView = "dashboard";
   let notesVisible = controlView === "notes";
-  let flowsVisible = controlView === "flow", logsVisible = controlView === "logs", dashboardVisible = controlView === "dashboard", docsVisible = controlView === "docs";
+  let flowsVisible = controlView === "flow", dashboardVisible = controlView === "dashboard", docsVisible = controlView === "docs";
   let docsState = saved.docs, dashboardState = saved.dashboard;
+  let logs, logTools, logsShown = false;
   let logQuery = saved.logQuery;
   let flowCollapsed = Array.isArray(saved.flowCollapsed) ? saved.flowCollapsed : [];
   let flowPerSession = Number.isSafeInteger(saved.flowPerSession) && saved.flowPerSession > 0 ? saved.flowPerSession : 5;
   let flowSessionCount = Number.isSafeInteger(saved.flowSessionCount) && saved.flowSessionCount > 0 ? saved.flowSessionCount : 5;
-  const persist = () => { vscode.setState({ controlView, work: workDetail?.state() || saved.work, flowCollapsed, flowPerSession, flowSessionCount, dashboard: dashboardState, notesVisible, notesScope: notes?.selectedNotesScope ?? saved.notesScope, notesExplorerHidden: notes?.explorerHidden ?? saved.notesExplorerHidden, notesExplorerWidth: notes?.explorerWidth ?? saved.notesExplorerWidth, noteDraft: notes ? ((notes.noteDirty || notes.noteSending) ? notes.noteDraft : null) : saved.noteDraft, logsVisible, logQuery, docs: docsState, centerViewVersion: 3, centerSelection: state.centerSelection, centerFilter: state.centerFilter, centerView: state.centerView, centerCollapsed: state.centerCollapsed, centerDetailOpen: state.centerDetailOpen, centerCommandLog: state.centerCommandLog, projectRoot: state.projectRoot, workerOrder: state.workerOrder, domainOrder: state.domainOrder, centerListWidth: state.centerListWidth, domainDetailWidth: state.domainDetailWidth, centerScope: state.centerScope }); };
+  // Typing in a note asks for persistSoon: one write once input pauses, at most every two seconds while it continues.
+  // Any immediate persist and a hidden or closing tab write the pending state at once, so an unsaved draft survives.
+  let persistTimer = 0, persistFirst = 0;
+  function persistSoon() {
+    const now = performance.now();
+    if (!persistTimer) persistFirst = now;
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(persist, Math.max(0, Math.min(400, persistFirst + 2000 - now)));
+  }
+  const flushPersist = () => { if (persistTimer) persist(); };
+  window.addEventListener("pagehide", flushPersist);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPersist(); });
+  const persist = () => { clearTimeout(persistTimer); persistTimer = 0; vscode.setState({ controlView, work: workDetail?.state() || saved.work, flowCollapsed, flowPerSession, flowSessionCount, dashboard: dashboardState, notesVisible, notesScope: notes?.selectedNotesScope ?? saved.notesScope, notesExplorerHidden: notes?.explorerHidden ?? saved.notesExplorerHidden, notesExplorerWidth: notes?.explorerWidth ?? saved.notesExplorerWidth, noteDraft: notes ? ((notes.noteDirty || notes.noteSending) ? notes.noteDraft : null) : saved.noteDraft, logsVisible: logsShown, logQuery, docs: docsState, centerViewVersion: 3, centerSelection: state.centerSelection, centerFilter: state.centerFilter, centerView: state.centerView, centerCollapsed: state.centerCollapsed, centerDetailOpen: state.centerDetailOpen, centerCommandLog: state.centerCommandLog, projectRoot: state.projectRoot, workerOrder: state.workerOrder, domainOrder: state.domainOrder, centerListWidth: state.centerListWidth, domainDetailWidth: state.domainDetailWidth, centerScope: state.centerScope }); };
   document.documentElement.lang = language;
   globalThis.AgentFactoryI18n.apply(document, language);
-  notes = globalThis.AgentFactoryChat.notes({ saved, persist, vscode, t });
+  notes = globalThis.AgentFactoryChat.notes({ saved, persist, persistSoon, vscode, t });
   globalThis.AgentFactoryChat.hostDialog({ vscode });
   function hideNotes() {
     if (notesVisible) notes.setNotesOpen(false);
@@ -61,43 +77,56 @@
   const rolePools = globalThis.AgentFactoryRolePools?.({ container: document.getElementById("role-pools"), vscode: workVscode, language, contextual: true });
   const performers = globalThis.AgentFactoryPerformers?.({ container: document.getElementById("performers"), vscode: workVscode, language, contextual: true });
   const workspace = document.getElementById("maestro-workspace");
-  const logSection = document.getElementById("control-logs");
-  const logs = globalThis.AgentFactoryControlLogs({ container: logSection, vscode, t, language, saved: logQuery,
-    persist(query) { logQuery = query; persist(); } });
   const dashboardSection = document.getElementById("control-dashboard");
   const dashboard = globalThis.AgentFactoryControlDashboard({ container: dashboardSection, vscode, t, language, saved: dashboardState,
-    persist(value) { dashboardState = value; persist(); }, openLogs: showLogs });
+    persist(value) { dashboardState = value; persist(); }, openLogs: showLogs, onTab() { syncLogs(); persist(); }, refreshLogs() { logs?.refresh(); } });
+  logs = globalThis.AgentFactoryControlLogs({ container: dashboard.logsPanel, vscode, t, language, saved: logQuery,
+    persist(query) { logQuery = query; persist(); } });
+  logs.refreshButton.hidden = true;
+  if (initialLogs) dashboard.selectTab("logs");
+  /** The log reader reads and polls only while the dashboard shows its logs tab; a selection reads that request at once. */
+  function syncLogs(selection) {
+    if (!logs) return;
+    const shown = dashboardVisible && dashboard.tab === "logs";
+    if (logTools) logTools.hidden = !shown;
+    if (selection) { logsShown = true; logs.setVisible(true, selection); return; }
+    if (shown !== logsShown) { logsShown = shown; logs.setVisible(shown); }
+  }
   const docsSection = document.getElementById("control-docs");
   const docs = globalThis.AgentFactoryControlDocs({ container: docsSection, vscode, t, language, saved: docsState,
     persist(value) { docsState = value; persist(); } });
   // Each independent screen keeps its own filters and actions in the header.
   const tools = document.getElementById("control-tools");
   const refreshButton = document.getElementById("maestro-refresh");
-  const logTools = logSection.querySelector(".logs-toolbar"), docsTools = docsSection.querySelector(".logs-toolbar");
+  logTools = dashboard.logsPanel.querySelector(".logs-toolbar");
+  const docsTools = docsSection.querySelector(".logs-toolbar");
   const dashboardTools = dashboardSection.querySelector(".logs-toolbar");
-  for (const toolbar of [logTools, docsTools, dashboardTools]) if (toolbar) { toolbar.classList.add("control-tab-tools"); tools.insertBefore(toolbar, refreshButton); }
+  // The logs request field follows the dashboard tabs in the header row.
+  for (const toolbar of [docsTools, dashboardTools, logTools]) if (toolbar) { toolbar.classList.add("control-tab-tools"); tools.insertBefore(toolbar, refreshButton); }
   document.getElementById("control-launcher").addEventListener("click", event => {
     const button = event.target.closest("button[data-control-open]");
     if (button) vscode.postMessage({ type: "control.view.open", view: button.dataset.controlOpen });
   });
   function applyView(view) {
     if (view === "performers") view = "flow";
+    if (view === "logs") { view = "dashboard"; dashboard.selectTab("logs"); }
     if (!VIEWS.includes(view) || view === controlView) return;
     hideNotes();
-    controlView = view; flowsVisible = view === "flow"; logsVisible = view === "logs"; dashboardVisible = view === "dashboard"; docsVisible = view === "docs";
+    controlView = view; flowsVisible = view === "flow"; dashboardVisible = view === "dashboard"; docsVisible = view === "docs";
     notesVisible = view === "notes";
-    logs.setVisible(logsVisible); dashboard.setVisible(dashboardVisible); showView(); docs.setVisible(docsVisible);
+    dashboard.setVisible(dashboardVisible); showView(); docs.setVisible(docsVisible);
     if (notesVisible) notes.setNotesOpen(true);
     persist();
+    syncPageLoader();
   }
-  /** Log navigation from another screen opens the logs editor with that selection. */
+  /** Log navigation opens the dashboard's logs tab with that selection; another screen asks the host to open the dashboard. */
   function showLogs(selection) {
-    if (controlView !== "logs") {
+    if (controlView !== "dashboard") {
       const id = key => typeof selection?.[key] === "string" && selection[key] ? selection[key] : undefined;
       vscode.postMessage({ type: "control.logs.open", agentId: id("agentId"), runId: id("runId"), workflowId: id("workflowId"), taskId: id("taskId"), provider: selection?.provider, providers: selection?.providers, model: selection?.model, runFrom: selection?.runFrom, runTo: selection?.runTo });
       return;
     }
-    hideNotes(); showView(); logs.setVisible(true, selection); persist();
+    hideNotes(); syncLogs(selection); dashboard.selectTab("logs"); showView(); persist();
   }
   const flowSection = document.getElementById("control-flow");
   function showFlows() { if (controlView === "flow") { hideNotes(); showView(); persist(); } }
@@ -122,15 +151,14 @@
     home.setVisible(controlView === "home");
     document.querySelector(".maestro-header").hidden = controlView === "home" || controlView === "notes";
     dashboardSection.hidden = !dashboardVisible;
-    logSection.hidden = !logsVisible;
     docsSection.hidden = !docsVisible;
     document.getElementById("control-connections-panel").hidden = controlView !== "connections";
     workspace.style.display = "none";
-    if (logTools) logTools.hidden = !logsVisible;
+    syncLogs();
     if (dashboardTools) dashboardTools.hidden = !dashboardVisible;
     if (docsTools) docsTools.hidden = !docsVisible;
     if (flowTools) flowTools.hidden = !flowsVisible;
-    refreshButton.hidden = logsVisible || dashboardVisible || docsVisible || controlView === "connections";
+    refreshButton.hidden = dashboardVisible || docsVisible || controlView === "connections";
     for (const selector of ["#maestro-scope-switch", ".maestro-header > .maestro-search", ".maestro-filter-menu"]) {
       const node = document.querySelector(selector); if (node) node.style.display = "none";
     }
@@ -215,9 +243,26 @@
       conductorQueue.receive(message);
     }
   });
+  // The tab's loading screen (src/infrastructure/vscode/webview-loading.ts) stays until the screen shown has drawn
+  // its first data; a switch to a screen that has none yet shows it again. Listeners run in order, so this one runs
+  // after the screen above has drawn the message. An error notice ends it so the screen's own error shows.
+  const FIRST_DATA = { flow: ["project.tasks"], dashboard: ["usage.report", "logs.runs"], docs: ["docs.list", "docs.read", "experience.result"],
+    notes: ["notes.list.result"], home: ["control.center.project"] };
+  const drawnViews = new Set();
+  function syncPageLoader() {
+    const loader = globalThis.AgentFactoryPageLoader;
+    if (!loader) return;
+    if (!FIRST_DATA[controlView] || drawnViews.has(controlView)) loader.ready(); else loader.wait();
+  }
+  window.addEventListener("message", ({ data: message }) => {
+    if (!message || typeof message.type !== "string") return;
+    if (message.type === "host.notice") { globalThis.AgentFactoryPageLoader?.ready(); return; }
+    const view = Object.keys(FIRST_DATA).find(key => FIRST_DATA[key].includes(message.type));
+    if (view) { drawnViews.add(view); if (view === controlView) syncPageLoader(); }
+  });
   center.render();
   showView();
-  if (logsVisible) logs.setVisible(true);
+  syncPageLoader();
   if (docsVisible) docs.setVisible(true);
   if (dashboardVisible) dashboard.setVisible(true);
   if (notesVisible) notes.setNotesOpen(true);

@@ -11,7 +11,7 @@
   "agentFactory.mainChat.resume.title": "Agent Factory: Resume Conductor",
   "agentFactory.mainChat.rename.title": "Rename Conductor",
   "agentFactory.mainChat.clearConversation.title": "Clear Conversation",
-  "agentFactory.secureValues.manage.title": "Manage Secure Keys",
+  "agentFactory.secureValues.manage.title": "Variables",
   "agentFactory.loadingAnimations.preview.title": "Preview Loading Animations",
   "agentFactory.diagnostics.open.title": "Open Diagnostics Log",
   "agentFactory.desktopBot.show.title": "Show Desktop Bot",

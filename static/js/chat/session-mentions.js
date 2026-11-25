@@ -4,7 +4,8 @@ globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // "@query" with "@A03 ". A message from any tab that mentions exactly one session goes to that session without the
 // router (Human 2026-11-10, message 11765da7: "@2" must mean A02); the text itself stays as written.
 // As in a chat app (Human 2026-11-10, message 18de6733): several mentioned sessions each receive the message and answer in
-// the owners' room, "@전체" is an announcement to every session, and mentions show in their own colour like keywords.
+// the owners' room, "@전체" mentions every open session the same way (Human 2026-11-16: "공지는 필요 없고 전체 멘션이
+// 필요한거라"), and mentions show in their own colour like keywords.
 globalThis.AgentFactoryChat.sessionMentions = function (host) {
   "use strict";
 
@@ -113,7 +114,8 @@ globalThis.AgentFactoryChat.sessionMentions = function (host) {
   }
   /** The sessions the text mentions with "@A03" or "@3", in the order written, each once. */
   function targets(text) {
-    const known = new Map(numbered().map(session => [session.number, session]));
+    // A hidden owner (past the owner window's count) receives no copy; the host tells a shown owner it was named.
+    const known = new Map(numbered().filter(session => session.visible !== false).map(session => [session.number, session]));
     const found = new Map();
     for (const match of String(text || "").matchAll(MENTION)) {
       const session = known.get(normal(match[1]));
@@ -126,10 +128,18 @@ globalThis.AgentFactoryChat.sessionMentions = function (host) {
     const found = targets(text);
     return found.length === 1 ? found[0].agentId : undefined;
   }
-  /** Whether the text is an announcement to every session ("@전체"). */
+  /** Whether the text mentions every session ("@전체"). */
   function everyone(text) { return numbered().length > 0 && EVERYONE.test(String(text || "")); }
-  /** The text without its "@전체" mention, as the announcement reads. */
+  /** The text without its "@전체" mention: what is left to say to every session. */
   function withoutEveryone(text) { return String(text || "").replace(new RegExp(EVERYONE.source, "giu"), " ").replace(/[ \t]{2,}/g, " ").trim(); }
+  /** Every open, shown session "@전체" reaches, in number order, each once; a closed or hidden session receives no message. */
+  function everyoneTargets() {
+    const found = new Map();
+    for (const session of numbered().filter(item => !item.closed && item.visible !== false).sort((a, b) => Number(a.number.slice(1)) - Number(b.number.slice(1)))) {
+      if (!found.has(session.agentId)) found.set(session.agentId, { agentId: session.agentId, number: session.number });
+    }
+    return [...found.values()];
+  }
   /** Appends the text to the node with each mention token in its own span. */
   function appendHighlighted(node, text, known) {
     let last = 0;
@@ -178,7 +188,12 @@ globalThis.AgentFactoryChat.sessionMentions = function (host) {
   }, true);
   prompt.addEventListener("input", function (event) { paint(); if (!event.isComposing) detect(); });
   prompt.addEventListener("scroll", () => { mirror.scrollTop = prompt.scrollTop; });
-  new ResizeObserver(paint).observe(prompt);
+  // The mirror sits at the textarea's offset in the composer, which moves when attachments appear above it (Human 2026-11-18,
+  // message 2e8335f1: an image pasted after "@A03" drew the text over the image). The composer grows or shrinks with them.
+  const follow = new ResizeObserver(() => { if (!mirror.hidden) paint(); });
+  follow.observe(prompt);
+  const box = prompt.closest(".composer") || prompt.offsetParent;
+  if (box && box !== prompt) follow.observe(box);
   // Sending, input history and restores set the draft without an input event; the mirror follows those too.
   const valueProperty = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
   let paintQueued = false;
@@ -187,5 +202,5 @@ globalThis.AgentFactoryChat.sessionMentions = function (host) {
   prompt.addEventListener("compositionend", function () { setTimeout(detect, 0); });
   prompt.addEventListener("click", detect);
   prompt.addEventListener("blur", function () { setTimeout(function () { if (!menu.contains(document.activeElement)) close(); }, 0); });
-  return { close, target, targets, everyone, withoutEveryone, highlight, paint, get open() { return open; } };
+  return { close, target, targets, everyone, everyoneTargets, withoutEveryone, highlight, paint, get open() { return open; } };
 };

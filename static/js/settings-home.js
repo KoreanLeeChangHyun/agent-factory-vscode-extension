@@ -8,7 +8,7 @@ globalThis.AgentFactorySettingsHome = {
       "general.set", "docsAudit.set", "workIsolation.set", "models.request", "testing.request", "status.reorder",
       "providers.request", "providers.detect", "providers.configure", "providers.pick", "providers.updateMode.select", "providers.update", "providers.cli.install",
       "providers.auth.request", "providers.login", "providers.versions.request", "providers.setup", "providers.dependencies.detect", "providers.dependencies.configure", "providers.dependencies.pick", "providers.testTools.detect", "providers.testTools.setup", "providers.managed.install",
-      "bots.configure", "bot.character.save", "bot.model.save", "bot.prompt.save", "tools.request", "image.tool.save", "image.tool.reveal"].includes(message.type);
+      "bots.configure", "bot.character.save", "bot.model.save", "bot.prompt.save", "tools.request", "image.tool.save", "image.tool.reveal", "developer.apply", "developer.reload"].includes(message.type);
   },
   mount(host) {
     const { vscode, state, selectTab, saved, persist, t } = host;
@@ -22,13 +22,14 @@ globalThis.AgentFactorySettingsHome = {
     // The plugin's agent-facing tool catalog, read only; it loads the first time its tab opens.
     const toolCatalog = globalThis.AgentFactoryControlTools({ container: document.getElementById("tool-catalog-settings"), vscode, t });
     const showTools = name => toolCatalog.setVisible(name === "tools");
-    const imageTool = globalThis.AgentFactoryImageTool({ container: document.getElementById("image-tool"), vscode, t });
+    // Hidden until the host reports the Agent Factory source workspace.
+    const developerTools = globalThis.AgentFactoryDeveloperTools({ container: document.getElementById("developer-tools"), tab: document.getElementById("settings-tab-developer"), vscode, t });
     // Configuration categories retain their controls and save handlers.
     const tabs = [...settings.querySelectorAll("[data-settings-tab]")];
     const tablist = settings.querySelector('[role="tablist"]');
     // The shared icon set (static/js/icon-set.js) for each settings tab.
     const shared = globalThis.AgentFactoryIcons.paths;
-    const icons = { general: shared.settings, agents: shared.performers, providers: shared.providers, tools: shared.tools, status: shared.status, bot: shared.bot };
+    const icons = { general: shared.settings, agents: shared.performers, providers: shared.providers, tools: shared.tools, status: shared.status, bot: shared.bot, developer: shared.build };
     for (const tab of tabs) {
       if (!icons[tab.dataset.settingsTab]) continue;
       const key = tab.dataset.i18n, label = t(key);
@@ -71,7 +72,7 @@ globalThis.AgentFactorySettingsHome = {
       if (data.type === "control.center.project") { state.projectRoot = data.projectRoot; persist(); }
       home.receive(data);
       toolCatalog.receive(data);
-      imageTool.receive(data);
+      developerTools.receive(data);
       if (data.type === "host.initialize" && restoreSection) { choose(restoreSection); restoreSection = undefined; }
       if (data.type === "host.notice" && ["error", "warning"].includes(data.level)) { feedback.textContent = data.text; feedback.hidden = false; }
       if (["general.updated", "agent.preset.result", "agent.preset.field.result", "bot.prompt.saved", "bot.model.saved"].includes(data.type) && !data.error && !data.failed) feedback.hidden = true;

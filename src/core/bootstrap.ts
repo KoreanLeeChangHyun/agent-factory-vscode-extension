@@ -68,5 +68,7 @@ export function bootstrap(context: vscode.ExtensionContext): void {
   const startup = setTimeout(() => { void container.chatPanels.openStartup().catch(error => log.diagnostics.warn("startup.chat.failed", { error: describeError(error) })); }, 0);
   // After visible tabs had time to revive, chats with messages still waiting resume in the background.
   const resume = setTimeout(() => { void container.chatPanels.resumePendingQueues().catch(error => log.diagnostics.warn("queue.resume.failed", { error: describeError(error) })); }, 5_000);
-  context.subscriptions.push(new vscode.Disposable(() => { clearTimeout(startup); clearTimeout(resume); }));
+  // A project keeps one conductor chat: a designation lost with the workspace state is restored, and a duplicate is demoted.
+  const conductor = setTimeout(() => { void container.chatPanels.repairConductorChats().catch(error => log.diagnostics.warn("conductor.repair.failed", { error: describeError(error) })); }, 5_000);
+  context.subscriptions.push(new vscode.Disposable(() => { clearTimeout(startup); clearTimeout(resume); clearTimeout(conductor); }));
 }

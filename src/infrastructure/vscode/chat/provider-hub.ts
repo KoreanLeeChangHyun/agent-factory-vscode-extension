@@ -432,11 +432,16 @@ export class ProviderHub implements vscode.Disposable {
     return refresh;
   }
 
-  public async sendModelList(managed: ManagedPanel): Promise<void> {
-    // Undetected providers contribute no models; with none detected the picker is empty.
-    const models = await readProviderModels(undefined, undefined, undefined, undefined, {
+  /** The models of the detected providers; undetected providers contribute none. Undefined when unreadable. */
+  public providerModels(): Promise<readonly string[] | undefined> {
+    return readProviderModels(undefined, undefined, undefined, undefined, {
       codex: isProviderDetected("codex"), claude: isProviderDetected("claude"), antigravity: isProviderDetected("antigravity")
     });
+  }
+
+  public async sendModelList(managed: ManagedPanel): Promise<void> {
+    // Undetected providers contribute no models; with none detected the picker is empty.
+    const models = await this.providerModels();
     if (models !== undefined) await this.host.post(managed.panel, { type: "models.list", models, fallbacks: providerFallbackModels(models, this.host.exhaustedProviders?.()),
       fastProviders: await this.fastProviders(managed) });
   }

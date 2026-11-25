@@ -11,7 +11,8 @@ import { directProfileModel, effectiveResolver, semanticProfileModels } from "..
 import { docsAuditDue, parseDocsAuditSchedule, type DocsAuditSchedule, type DocsAuditRecord } from "../../../common/types/docs-audit";
 import { BOT_DEFAULT_PROMPTS, resolveBotPrompt } from "../../../modules/chat/bot-prompts";
 import { localCompanionAvailable } from "../../../modules/chat/bot-build-policy";
-import { CONDUCTOR_CHAT_TITLE, chooseConductorChat, conductorRenameRefusal } from "../../../modules/chat/conductor-chat";
+import { CONDUCTOR_CHAT_TITLE, DEMOTED_CONDUCTOR_TITLE, chooseConductorChat, conductorRenameRefusal, recordedConductors } from "../../../modules/chat/conductor-chat";
+import type { ConversationFlow } from "../../../modules/chat/message-flow";
 import { workUnitContextText, workUnitBranch } from "../work-units/work-unit-context";
 import { unitGit, validateUnitBranch, directBranchEvidence } from "../work-units/work-unit-git";
 import { CONTROL_CENTER_VIEW_TYPE, ControlCenterWindows, restoredControlCenterRoot, restoredControlCenterView } from "../windows/control-center-window";
@@ -37,8 +38,6 @@ import { stat } from "node:fs/promises";
 import { readGitBranch } from "../work-units/git-branch";
 import { NoteStore } from "../settings/note-store";
 import { NoteBroker } from "./note-broker";
-import { TopicReferenceStore } from "./topic-reference-store";
-import { proposalReferenceContext, EMPTY_TOPIC_REGISTRY } from "../../../modules/chat/topic-references";
 import { NoteAttachmentStore } from "../attachments/note-attachment-store";
 import { PromptShortcutError, PromptShortcutStore } from "../settings/prompt-shortcut-store";
 import { RunningTitle, shouldShowTabLoading } from "./running-title";
@@ -53,15 +52,18 @@ import {
   PERFORMER_CHAT_TITLE,
   type ChatPanelState,
   type CapturedAgentRun,
-  type ComposerPreferences
+  type ComposerPreferences,
+  type OwnerHelperRole,
+  type SessionModel
 } from "../../../modules/chat/chat-state";
-import type { ChatRejectionReason, HostMessage } from "../../../protocol/messages";
+import type { ChatRejectionReason, HostMessage, VariablesSection } from "../../../protocol/messages";
 import { DISPATCH_ID, type ExecutionOptions } from "../../../common/types/agent-runtime";
 import { providerMigrationMessage } from "../../../modules/chat/provider-migration";
 import { parseClientMessage } from "../../../protocol/validator";
 import type { ChatTemplateRenderer } from "./chat-template-renderer";
 import type { AgentRuntimeClient, ChildAgentSession, ConversationHistory } from "../../agent-factory/runtime/agent-client";
 import { modelSelectionCatalog } from "../../agent-factory/providers/model-catalog";
+import { isProviderDetected } from "../../agent-factory/providers/provider-detection";
 import { MAESTRO_SET_ID, maestroForProvider } from "../../agent-factory/providers/maestro-selection";
 import type { AgentModels, AgentModelSetting } from "../../../common/types/agent-models";
 import { exhaustedProviders, fallbackModel, switchRoleModels, type ProviderSwitch } from "../../../modules/chat/provider-switch";
@@ -69,6 +71,8 @@ import { ChatSessionController, isInternalMainSession } from "../../../modules/c
 import { ChatSemanticSessions } from "../../codex/semantic-sessions";
 import { semanticExecution } from "../../../modules/chat/semantic-dialogue";
 import { SudoBroker } from "./sudo-broker";
+import { UserShellRunner } from "./user-shell";
+import { userShellContext } from "../../../modules/chat/user-shell-context";
 import { SecretBroker } from "./secret-broker";
 import { SecretManagerWindow } from "../windows/secret-manager";
 import { ConductorQueueChannel, type ConductorQueueLine } from "../../agent-factory/projects/conductor-queue-client";
@@ -76,6 +80,7 @@ import type { ManagedPanel, PostMessage, RuntimeConnection } from "./managed-pan
 import type { DebugActivity, DebugBridgeHost, DebugChat, DebugDelegation, DebugTap } from "./debug-bridge";
 import { modelProvider } from "./managed-panel";
 import { diagnostics, describeError } from "../../../common/diagnostics";
+import { createRoutingLog, type RoutingLog } from "../../agent-factory/runtime/routing-log";
 
 const hostLog = diagnostics("host.chat");
 const dispatchFailure = (error: unknown): OutboxFailure => ({ kind: "dispatch", at: new Date().toISOString(),
@@ -93,7 +98,8 @@ import { ConductorQueueBridge } from "./conductor-queue-bridge";
 import { ProviderHub } from "./provider-hub";
 import { TestEnvironmentHub } from "./test-environment-hub";
 import { DocsGitOffer } from "./docs-git-offer";
-import { OwnerMentionWaker, ownerMentionMessage, ownerReservationMessage, RESERVATION_IDLE_CHECK_MS, RESERVATION_LATE_LIMIT_MS, reservationCheckDelay } from "../../../modules/chat/owner-mentions";
+import { createLoadingWebviewPanel, showPanelLoading } from "../webview-loading";
+import { everyoneMentionMessage, OwnerMentionWaker, ownerMentionMessage, ownerReservationMessage, RESERVATION_IDLE_CHECK_MS, RESERVATION_LATE_LIMIT_MS, reservationCheckDelay } from "../../../modules/chat/owner-mentions";
 export { deployStatusRetryable } from "./chat-deploy";
 
 const GENERAL_SETTINGS_KEY = "agentFactory.general.v1";
@@ -183,7 +189,6 @@ export class ChatPanelManager implements vscode.Disposable {
   private readonly noteBroker = new NoteBroker(
     () => this.noteStore ??= new NoteStore(this.context.globalState, this.context.workspaceState),
     () => new NoteAttachmentStore(this.context.globalStorageUri.fsPath));
-  private topicReferenceStore?: TopicReferenceStore;
   private promptShortcutStore?: PromptShortcutStore;
   private readonly disposedPanels = new WeakSet<vscode.WebviewPanel>();
   private readonly panels = new Map<string, ManagedPanel>();
@@ -210,6 +215,8 @@ export class ChatPanelManager implements vscode.Disposable {
   private readonly deletedPanels = new Set<string>();
   private readonly secretBroker = new SecretBroker(() => this.context.secrets, () => this.context.workspaceState,
     (names, executable) => hostLog.info("secret.use", { names, executable }));
+  /** Composer shell mode: the Human's own commands, run by the host per chat panel. */
+  private readonly userShell = new UserShellRunner();
   private readonly sudoBroker = new SudoBroker((runId, agentId) => {
     const active = this.findActivePanel();
     const managed = active && (active.state.role ?? "main") === "main" && active.controller?.running && active.controller.runId === runId && active.state.agentId === agentId ? active :
@@ -358,16 +365,211 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   /** Designation is explicit: opening a soloist never promotes it to conductor. */
-  private async ensureConductor(projectRoot: string, fallbackPanelId?: string, replacement?: string): Promise<string | undefined> {
+  /**
+   * The one place a chat becomes its project's conductor (Human 2026-11-25, message d5ca4c00: "두번쨰 지휘자라는 개념은
+   * 없음 무조건 기존 지휘자가 열려야함"). Any record of an existing conductor wins: the owner window's flow records, then
+   * the designation, then a saved chat with the conductor's name. `draftPanelId` is designated only when the project
+   * has no record of a conductor at all.
+   */
+  private async ensureConductor(projectRoot: string, draftPanelId?: string): Promise<string | undefined> {
+    const recorded = await this.adoptRecordedConductor(projectRoot);
+    if (recorded) return recorded;
     const current = this.conductorPanelId(projectRoot);
     if (current) return current;
     const map = this.context.workspaceState?.get<Record<string, string>>(CONDUCTOR_CHATS_KEY) ?? {};
-    const id = projectRoot in map ? replacement
-      : chooseConductorChat(this.savedAgents().filter(entry => !this.removedChat(entry)), projectRoot)?.panelId ?? fallbackPanelId ?? replacement;
+    const designated = map[projectRoot];
+    // A designation whose chat left the chat list without being deleted still names the existing conductor.
+    if (typeof designated === "string" && !this.deletedPanels.has(designated) && !this.context.workspaceState?.get<readonly string[]>(DELETED_PANELS_KEY)?.includes(designated)
+      && !this.conductorSessionGone.has(JSON.stringify([projectRoot, designated]))) return designated;
+    const id = projectRoot in map ? draftPanelId
+      : chooseConductorChat(this.savedAgents().filter(entry => !this.removedChat(entry)), projectRoot)?.panelId ?? draftPanelId;
     if (!id) return undefined;
     await this.context.workspaceState?.update(CONDUCTOR_CHATS_KEY, { ...map, [projectRoot]: id });
     hostLog.info("conductor.designated", { projectRoot, panelId: id });
+    // Conductor records left at this point belong to deleted conductors; their owners must not count beside the new one's.
+    if (this.flowRecords(projectRoot).some(flow => flow.sessionRole === "conductor" && flow.chatId !== id)) await this.demoteConductors(projectRoot, id);
     return id;
+  }
+
+  /** Recorded conductor chats whose primary session the runtime no longer holds: deleted conductors, never reopened. */
+  private readonly conductorSessionGone = new Set<string>();
+  private readonly conductorRepairRetries = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly conductorSwitches = new Map<string, ReturnType<typeof setTimeout>>();
+
+  /**
+   * One conductor chat per project (Human 2026-11-25, message 776deeaa: "지휘자는 1개여야함"). The chat list and the
+   * designation live in workspace state, which VS Code starts empty when it opens the folder under a new workspace
+   * identity (observed 2026-11-21: storage c7d29076 → d4a36228, after which ON created a second conductor chat). The
+   * owner window's flow records live in global state and the sessions in the runtime, so the earliest recorded
+   * conductor chat whose primary session still exists is designated again, restored to the chat list, and every later
+   * conductor chat becomes a soloist with its records kept. Returns the kept chat, or undefined when none is recorded.
+   */
+  private async adoptRecordedConductor(projectRoot: string): Promise<string | undefined> {
+    const flows = this.flowRecords(projectRoot);
+    if (!flows.some(flow => flow.sessionRole === "conductor")) return undefined;
+    const connection = await this.connectRuntime(projectRoot).catch(() => ({ available: false as const }));
+    const sessions = connection.available
+      ? await connection.client.listSessions().then(list => new Map(list.map(session => [session.agentId, session])), () => undefined) : undefined;
+    // Without the runtime, no recorded conductor is taken for deleted: the earliest one opens, and demoting the others
+    // waits until the runtime confirms which sessions exist (a retry below), so a wrong guess cannot demote the real one.
+    const recorded = recordedConductors(flows, agentId => !sessions || sessions.has(agentId));
+    if (sessions) {
+      for (const flow of recordedConductors(flows, () => true)) {
+        const key = JSON.stringify([projectRoot, flow.chatId]);
+        if (sessions.has(flow.agentId)) this.conductorSessionGone.delete(key); else this.conductorSessionGone.add(key);
+      }
+    } else this.scheduleConductorRepair(projectRoot);
+    const keep = recorded.find(chat => !this.removedChat({ panelId: chat.chatId, projectRoot, agentId: chat.agentId } as ChatPanelState));
+    if (!keep) return undefined;
+    const live = this.panels.get(keep.chatId);
+    if (!(live && !live.disposed) && !this.savedAgents().some(entry => entry.panelId === keep.chatId)) {
+      await this.rememberAgent({ panelId: keep.chatId, title: CONDUCTOR_CHAT_TITLE, role: "main", projectRoot, agentId: keep.agentId,
+        ...(sessions?.get(keep.agentId)?.model ? { model: sessions.get(keep.agentId)!.model } : {}) } as ChatPanelState);
+      hostLog.info("conductor.listRestored", { projectRoot, panelId: keep.chatId, agentId: keep.agentId });
+    }
+    const map = this.context.workspaceState?.get<Record<string, string>>(CONDUCTOR_CHATS_KEY) ?? {};
+    if (map[projectRoot] !== keep.chatId) {
+      await this.context.workspaceState?.update(CONDUCTOR_CHATS_KEY, { ...map, [projectRoot]: keep.chatId });
+      hostLog.info("conductor.recovered", { projectRoot, panelId: keep.chatId, previous: map[projectRoot] });
+    }
+    if (sessions && flows.some(flow => flow.sessionRole === "conductor" && flow.chatId !== keep.chatId)) await this.demoteConductors(projectRoot, keep.chatId);
+    return keep.chatId;
+  }
+
+  /** Repeats the repair until the runtime answers, so a demotion deferred while it was unreachable is not left undone. */
+  private scheduleConductorRepair(projectRoot: string, delay = 5_000): void {
+    if (this.disposed || this.conductorRepairRetries.has(projectRoot)) return;
+    this.conductorRepairRetries.set(projectRoot, setTimeout(() => {
+      this.conductorRepairRetries.delete(projectRoot);
+      void this.connectRuntime(projectRoot).then(connection => {
+        if (!connection.available) { this.scheduleConductorRepair(projectRoot, Math.min(delay * 2, 60_000)); return; }
+        return this.repairConductorChats(projectRoot);
+      }).catch(error => hostLog.warn("conductor.repair.failed", { projectRoot, error: describeError(error) }));
+    }, delay));
+  }
+
+  /** Work a chat still has in flight: closing its tab now would interrupt it. */
+  private panelBusy(panel: ManagedPanel): boolean {
+    return Boolean(this.tabLoading(panel) || panel.controller?.queueLength || panel.pendingMessageIds?.size || panel.controllerInitialization ||
+      panel.sessionTransition || panel.backgroundContinuation || panel.queueResumeInFlight);
+  }
+
+  /**
+   * The conductor's own chat, opened. A tab that already shows the conductor's session under another panel ID (opened
+   * from the chat list after the list was rebuilt) is that conductor, not a second one: it closes and the conductor's
+   * chat opens on the same session; while it is still working, it stays in front and the switch follows when it is idle.
+   */
+  private async openDesignatedConductor(projectRoot: string, id: string, background = false): Promise<void> {
+    const live = this.panels.get(id);
+    if (live && !live.disposed) {
+      hostLog.info("conductor.reused", { panelId: id });
+      await this.presentAsConductor(live);
+      if (!background) live.panel.reveal(undefined, false);
+      return;
+    }
+    const saved = this.savedAgents().find(entry => entry.panelId === id);
+    const agentId = saved?.agentId ?? recordedConductors(this.flowRecords(projectRoot).filter(flow => flow.chatId === id), () => true)[0]?.agentId;
+    const alias = agentId ? [...this.panels.values()].find(panel => !panel.disposed && panel.state.panelId !== id && (panel.state.role ?? "main") === "main"
+      && panel.state.agentId === agentId && this.sameProject(panel.state, { projectRoot } as ChatPanelState)) : undefined;
+    if (alias) {
+      if (this.panelBusy(alias)) {
+        hostLog.info("conductor.switch.deferred", { panelId: id, alias: alias.state.panelId });
+        if (!background) alias.panel.reveal(undefined, false);
+        this.switchWhenIdle(projectRoot, id, alias);
+        return;
+      }
+      hostLog.info("conductor.aliasClosed", { panelId: id, alias: alias.state.panelId, agentId });
+      alias.panel.dispose();
+    }
+    // Only the designation is left: the chat reopens under its own identity, with its session when one is recorded.
+    const target = saved ?? { ...createDraftChatState(this.newChatPreferences()), panelId: id, role: "main" as const, projectRoot, title: CONDUCTOR_CHAT_TITLE,
+      ...(agentId ? { agentId } : {}) };
+    if (!saved) await this.rememberAgent(target);
+    hostLog.info("conductor.reopened", { panelId: id });
+    await this.openSidebarAgent(target, background);
+  }
+
+  /** Finishes a deferred switch once the tab holding the conductor's session has no work in flight. */
+  private switchWhenIdle(projectRoot: string, id: string, alias: ManagedPanel): void {
+    const key = JSON.stringify([projectRoot, id]);
+    if (this.conductorSwitches.has(key)) return;
+    this.conductorSwitches.set(key, setTimeout(() => {
+      this.conductorSwitches.delete(key);
+      if (this.disposed || alias.disposed && this.panels.get(id)) return;
+      if (!alias.disposed && this.panelBusy(alias)) { this.switchWhenIdle(projectRoot, id, alias); return; }
+      const change = this.conductorChanges.then(async () => {
+        if (this.disposed || !this.conductorEnabled(projectRoot) || this.conductorPanelId(projectRoot) !== id) return;
+        await this.openDesignatedConductor(projectRoot, id, !alias.panel.active);
+        this.updateConductorContext();
+        this.notifyAgents();
+      });
+      this.conductorChanges = change.catch(error => hostLog.warn("conductor.switch.failed", { projectRoot, error: describeError(error) }));
+    }, 1_000));
+  }
+
+  /** A live chat that just became the conductor shows the conductor's name and screen. */
+  private async presentAsConductor(managed: ManagedPanel): Promise<void> {
+    if (managed.tabRole === "conductor" && managed.state.title === CONDUCTOR_CHAT_TITLE) return;
+    managed.state = { ...managed.state, title: CONDUCTOR_CHAT_TITLE };
+    managed.panel.title = CONDUCTOR_CHAT_TITLE;
+    this.setTabRole(managed, "conductor");
+    await this.rememberAgent(managed.state);
+    this.renameFlowChat(managed.state);
+    if (!this.panelBusy(managed)) managed.panel.webview.html = await this.templates.render(managed.panel.webview, "chat.html", { initialRole: "conductor" });
+  }
+
+  /** The owner window's flow records of the project: its live store once open, else the saved global state. */
+  private flowRecords(projectRoot: string): readonly ConversationFlow[] {
+    if (this.controlCenters) return this.controlCenters.flowRecords(projectRoot);
+    const saved = this.context.globalState?.get<Record<string, readonly ConversationFlow[]>>("agentFactory.controlCenter.messageFlows")?.[projectRoot];
+    return Array.isArray(saved) ? saved : [];
+  }
+
+  /** Every other conductor chat of the project becomes a soloist named DEMOTED_CONDUCTOR_TITLE; nothing is deleted. */
+  private async demoteConductors(projectRoot: string, keepChatId: string): Promise<void> {
+    const ids = await this.controlCenterWindows().demoteConductorFlows(projectRoot, keepChatId,
+      chat => chat.title === CONDUCTOR_CHAT_TITLE ? DEMOTED_CONDUCTOR_TITLE : chat.title);
+    for (const id of ids) {
+      hostLog.info("conductor.demoted", { projectRoot, panelId: id, kept: keepChatId });
+      const managed = this.panels.get(id);
+      if (managed && !managed.disposed) {
+        if (managed.state.title === CONDUCTOR_CHAT_TITLE) {
+          managed.state = { ...managed.state, title: DEMOTED_CONDUCTOR_TITLE };
+          managed.panel.title = DEMOTED_CONDUCTOR_TITLE;
+        }
+        this.setTabRole(managed, "performer");
+        await this.rememberAgent(managed.state);
+        // An idle chat reloads as a soloist now; a busy one keeps its screen until its next reload.
+        if (!this.tabLoading(managed) && !managed.controller?.queueLength) {
+          managed.panel.webview.html = await this.templates.render(managed.panel.webview, "chat.html", { initialRole: "performer" });
+        }
+        continue;
+      }
+      const saved = this.savedAgents().find(entry => entry.panelId === id && entry.title === CONDUCTOR_CHAT_TITLE);
+      if (saved) await this.rememberAgent({ ...saved, title: DEMOTED_CONDUCTOR_TITLE });
+    }
+  }
+
+  /**
+   * Startup repair of the one-conductor rule for the workspace's project. When it moves the designation away from an
+   * open conductor chat, the kept conductor opens beside it in the background.
+   */
+  public repairConductorChats(projectRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath): Promise<void> {
+    if (!projectRoot) return Promise.resolve();
+    const change = this.conductorChanges.then(async () => {
+      const before = this.conductorPanelId(projectRoot);
+      const kept = await this.adoptRecordedConductor(projectRoot);
+      const keptLive = kept ? this.panels.get(kept) : undefined;
+      if (keptLive && !keptLive.disposed) await this.presentAsConductor(keptLive);
+      if (!kept || kept === before) return;
+      this.updateConductorContext();
+      this.notifyAgents();
+      const replaced = before ? this.panels.get(before) : undefined;
+      const saved = this.savedAgents().find(entry => entry.panelId === kept);
+      if (replaced && !replaced.disposed && saved && this.conductorEnabled(projectRoot)) await this.openSidebarAgent(saved, true);
+    });
+    this.conductorChanges = change.catch(() => undefined);
+    return change;
   }
 
   /** Tab menus hide Rename while the active tab is a conductor chat. */
@@ -380,7 +582,18 @@ export class ChatPanelManager implements vscode.Disposable {
   /** The renamed chat's name on the flow screen as well. */
   private renameFlowChat(state: ChatPanelState): void {
     state = this.restoreProjectBinding(state);
-    if (state.projectRoot) this.controlCenters?.renameFlowChat(state.projectRoot, state.panelId, state.title, this.flowSessionRole(state));
+    if (state.projectRoot) this.controlCenters?.renameFlowChat(state.projectRoot, state.panelId, state.title, this.recordedFlowRole(state));
+  }
+
+  /**
+   * The role written to the chat's flow record. A record that says conductor keeps saying it while the chat is not the
+   * designated conductor (a tab restored after the designation was lost): only an explicit demotion changes it, or the
+   * project's conductor record would be lost and a second conductor created.
+   */
+  private recordedFlowRole(state: ChatPanelState): "conductor" | "soloist" | "performer" | undefined {
+    const role = this.flowSessionRole(state);
+    if (role === "conductor" || !state.projectRoot) return role;
+    return this.flowRecords(state.projectRoot).some(flow => flow.chatId === state.panelId && flow.sessionRole === "conductor") ? undefined : role;
   }
 
   private flowSessionRole(state: ChatPanelState): "conductor" | "soloist" | "performer" {
@@ -800,16 +1013,31 @@ export class ChatPanelManager implements vscode.Disposable {
     }
     if (this.disposed) return;
     const viewColumn = vscode.ViewColumn.Active;
-    const panel = vscode.window.createWebviewPanel(this.viewType, state.title,
+    const panel = createLoadingWebviewPanel(this.viewType, state.title,
       background ? { viewColumn, preserveFocus: true } : viewColumn, this.webviewOptions(state.panelId));
     const savedBefore = this.savedAgents();
     await this.attach(panel, restoreChatState(state, this.newChatPreferences(state.role ?? "main")));
     await this.closeRestoredDuplicates(state, savedBefore);
   }
 
-  /** The separate secure key management page for this workspace's registered keys. */
-  public openSecretManager(): Promise<void> {
-    return SecretManagerWindow.open(this.context.extensionUri, this.secretBroker);
+  /**
+   * The Variables window: prompt shortcuts and this workspace's secure keys. Without a section it opens the tab last viewed.
+   */
+  public openSecretManager(section?: VariablesSection): Promise<void> {
+    return SecretManagerWindow.open(this.context.extensionUri, this.secretBroker, this.promptShortcuts(), section);
+  }
+
+  /**
+   * The one prompt shortcut store of this extension host, shared by every chat and the Variables window. Each save or
+   * delete, wherever it came from, refreshes the "/" list of every open chat.
+   */
+  private promptShortcuts(): PromptShortcutStore {
+    if (this.promptShortcutStore) return this.promptShortcutStore;
+    const store = new PromptShortcutStore(this.context.globalState);
+    store.onDidChange(shortcuts => {
+      for (const panel of this.panels.values()) if (!panel.disposed) void this.post(panel.panel, { type: "promptShortcuts.result", shortcuts }).catch(() => undefined);
+    });
+    return this.promptShortcutStore = store;
   }
 
   public async openControlCenter(state?: ChatPanelState, selection?: { workflowId: string; taskId: string }): Promise<void> {
@@ -821,6 +1049,8 @@ export class ChatPanelManager implements vscode.Disposable {
 
   /** Rebind a control center tab VS Code restored; an unknown or missing project closes it instead of guessing. */
   public async reviveControlCenter(panel: vscode.WebviewPanel, serializedState: unknown): Promise<void> {
+    // A restored tab shows the loading screen before the project check and template read.
+    showPanelLoading(panel);
     const root = restoredControlCenterRoot(serializedState, (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath));
     const exists = root ? await stat(root).then(value => value.isDirectory(), () => false) : false;
     if (!root || !exists) { panel.dispose(); return; }
@@ -865,10 +1095,224 @@ export class ChatPanelManager implements vscode.Disposable {
     }
   }
 
-  /** The conductor chat's standing announcements, for its room tab. */
-  private postNotices(managed: ManagedPanel): void {
-    if (!managed.state.projectRoot || this.flowSessionRole(managed.state) !== "conductor") return;
-    void this.post(managed.panel, { type: "chat.notices", notices: this.controlCenterWindows().notices(managed.state.projectRoot, managed.state.panelId) });
+  /** The reservations last shown in each conductor chat, for the owner window's clock marks. */
+  private readonly ownerReservations = new WeakMap<ManagedPanel, readonly OwnerMentionsTypes.OwnerReservation[]>();
+  /** Chats the owner window asked to show their owners' room, until their composer is ready. */
+  private readonly roomRequests = new WeakSet<ManagedPanel>();
+
+  /** The chat's own Development and Fix helper models, shown on an owner that chose none (Human 2026-11-19, message 35750b1b). */
+  private helperDefaults(state: ChatPanelState): Pick<MessagesTypes.ConductorOwnerMarks, "helperDefaults"> {
+    const defaults: Partial<Record<"work" | "workLight", { model: string; reasoningEffort?: string }>> = {};
+    for (const role of ["work", "workLight"] as const) {
+      const setting = state.agentModels?.[role];
+      if (setting?.model) defaults[role] = { model: setting.model, ...(setting.reasoningEffort ? { reasoningEffort: setting.reasoningEffort } : {}) };
+    }
+    return Object.keys(defaults).length ? { helperDefaults: defaults } : {};
+  }
+  /**
+   * What the work tab's owner window shows of each conductor chat beyond its flow records (Human 2026-11-15: the chat's
+   * session tabs moved there): the primary session, which cannot be closed, and for an open chat the owners another owner
+   * called and the owners' pending reservations.
+   */
+  private ownerMarks(root: string): MessagesTypes.ConductorOwnerMarks[] {
+    const marks = new Map<string, MessagesTypes.ConductorOwnerMarks>();
+    for (const state of this.savedAgents().map(saved => this.restoreProjectBinding(saved))) {
+      if (state.projectRoot !== root || !state.agentId || this.flowSessionRole(state) !== "conductor" || this.removedChat(state)) continue;
+      marks.set(state.panelId, { chatId: state.panelId, primaryAgentId: state.agentId, mentioned: [], reservations: [],
+        ...(state.sessionModels ? { sessionModels: state.sessionModels } : {}), ...this.helperDefaults(state) });
+    }
+    for (const managed of this.panels.values()) {
+      const state = managed.state;
+      if (managed.disposed || state.projectRoot !== root || !state.agentId || this.flowSessionRole(state) !== "conductor") continue;
+      const compacting = [...(this.ownerCompactions.get(managed) ?? [])];
+      marks.set(state.panelId, { chatId: state.panelId, primaryAgentId: state.agentId, mentioned: [...(managed.ownerWaker?.pending() ?? [])],
+        reservations: (this.ownerReservations.get(managed) ?? []).map(item => ({ owner: item.owner, dueAt: item.dueAt, note: item.note, ...(item.importance ? { importance: item.importance } : {}) })),
+        ...(compacting.length ? { compacting } : {}), ...(state.sessionModels ? { sessionModels: state.sessionModels } : {}), ...this.helperDefaults(state) });
+    }
+    // The owner window's model menu offers the detected providers' models; they are read once and then reused.
+    const models = this.ownerModelOptions;
+    if (!models) this.loadOwnerModelOptions(root);
+    return [...marks.values()].map(mark => models?.length ? { ...mark, models } : mark);
+  }
+
+  /** The detected providers' models for the owner window's model menu (Human 2026-11-18, messages fa92db87 and f5f79959). */
+  private ownerModelOptions?: readonly string[];
+  private ownerModelsLoading?: Promise<void>;
+  private loadOwnerModelOptions(root: string): void {
+    if (this.ownerModelsLoading) return;
+    this.ownerModelsLoading = this.providers.providerModels().then(models => {
+      this.ownerModelOptions = models ?? [];
+      if (models?.length) this.controlCenterWindows().ownersChanged(root);
+    }, error => {
+      this.ownerModelsLoading = undefined;
+      hostLog.warn("owner.models.failed", { error: String(error) });
+    });
+  }
+
+  /**
+   * The model one owner session runs its next queries on (Human 2026-11-18, messages fa92db87 and f5f79959; first decided
+   * 2026-11-09, message 9cc70399), or the model of the Expert (work) or Worker (workLight) helpers that owner starts (Human
+   * 2026-11-18, message 85bae0d8). Only that owner changes; a turn already running keeps its settings. Without a model the
+   * part follows the composer (the owner) or the chat's delegated settings (a helper) again. The choice is kept in the
+   * chat's state, so it survives reopening the chat, a restart and closing and reopening the owner.
+   */
+  private async setOwnerModel(managed: ManagedPanel, agentId: string, role: "owner" | OwnerHelperRole, model: string | undefined,
+    reasoningEffort: ChatPanelState["reasoning"]): Promise<void> {
+    const root = managed.state.projectRoot;
+    const known = agentId === managed.state.agentId
+      || Boolean(root && this.controlCenterWindows().sessionIdentities(root, managed.state.panelId).some(item => item.agentId === agentId));
+    if (!known) throw new Error(localize("work.owner.model.unavailable"));
+    const offered = this.ownerModelOptions;
+    if (model && offered?.length && !offered.includes(model)) throw new Error(localize("work.owner.model.unavailable"));
+    const chosen = model ? { model, ...(reasoningEffort ? { reasoningEffort } : {}) } : undefined;
+    const previous = managed.state.sessionModels?.[agentId];
+    await this.storeOwnerModel(managed, agentId, role, chosen);
+    hostLog.info("session.model", { panelId: managed.state.panelId, agentId, role, model: model ?? null, reasoningEffort: reasoningEffort ?? null,
+      previous: (role === "owner" ? previous?.model : previous?.helpers?.[role]?.model) ?? null });
+  }
+
+  /** Replaces one part of an owner's models (undefined: back to the default) and keeps the chat's state. */
+  private async storeOwnerModel(managed: ManagedPanel, agentId: string, role: "owner" | OwnerHelperRole,
+    chosen: { readonly model: string; readonly reasoningEffort?: ChatPanelState["reasoning"] } | undefined): Promise<void> {
+    const { [agentId]: current, ...others } = managed.state.sessionModels ?? {};
+    let next: SessionModel;
+    if (role === "owner") {
+      next = { ...(current?.helpers ? { helpers: current.helpers } : {}), ...chosen };
+    } else {
+      const { [role]: _replaced, ...helpers } = current?.helpers ?? {};
+      const kept = chosen ? { ...helpers, [role]: chosen } : helpers;
+      next = { ...(current?.model ? { model: current.model } : {}), ...(current?.reasoningEffort ? { reasoningEffort: current.reasoningEffort } : {}),
+        ...(Object.keys(kept).length ? { helpers: kept } : {}) };
+    }
+    const sessionModels = next.model || next.helpers ? { ...others, [agentId]: next } : others;
+    managed.state = { ...managed.state, sessionModels: Object.keys(sessionModels).length ? sessionModels : undefined };
+    await this.rememberAgent(managed.state);
+    const root = managed.state.projectRoot;
+    if (root) this.controlCenterWindows().ownersChanged(root);
+  }
+
+  /**
+   * The owner's own models for the run starting now. A model whose provider can no longer run it (its usage limit ran out
+   * or the provider is no longer detected) is let go: that part follows its default again and the chat says so once, as
+   * the provider switch does (Human 2026-11-18, message f5f79959).
+   */
+  private ownerSessionModel(managed: ManagedPanel, agentId: string): SessionModel | undefined {
+    const chosen = managed.state.sessionModels?.[agentId];
+    if (!chosen) return undefined;
+    const unusable = (model: string): string | undefined => {
+      const provider = modelProvider(model);
+      if (!provider || !isProviderDetected(provider)) return "undetected";
+      return this.exhaustedProviders().has(provider) ? "exhausted" : undefined;
+    };
+    let usable: SessionModel = chosen;
+    for (const role of ["owner", "work", "workLight"] as const) {
+      const model = role === "owner" ? usable.model : usable.helpers?.[role]?.model;
+      const reason = model ? unusable(model) : undefined;
+      if (!reason) continue;
+      void this.resetOwnerModel(managed, agentId, role, reason);
+      if (role === "owner") { const { model: _model, reasoningEffort: _effort, ...rest } = usable; usable = rest; }
+      else { const { [role]: _dropped, ...helpers } = usable.helpers ?? {}; usable = { ...usable, helpers }; }
+    }
+    return usable.model || Object.keys(usable.helpers ?? {}).length ? usable : undefined;
+  }
+
+  private async resetOwnerModel(managed: ManagedPanel, agentId: string, role: "owner" | OwnerHelperRole, reason: string): Promise<void> {
+    const current = managed.state.sessionModels?.[agentId];
+    const model = role === "owner" ? current?.model : current?.helpers?.[role]?.model;
+    if (!model) return;
+    await this.storeOwnerModel(managed, agentId, role, undefined);
+    hostLog.info("session.model.reset", { panelId: managed.state.panelId, agentId, role, model, reason });
+    const root = managed.state.projectRoot;
+    const name = (root ? this.controlCenterWindows().sessionIdentity(root, managed.state.panelId, agentId)?.number : undefined) ?? agentId;
+    const text = role === "owner" ? localize("work.owner.model.reset", name, model)
+      : localize("work.owner.helperModel.reset", name, localize("work.owner.helper." + role), model);
+    await this.post(managed.panel, { type: "host.notice", level: "info", text });
+  }
+
+  /** The open (or reopened) conductor chat the owner window names. */
+  private async conductorPanel(root: string, chatId: string, background: boolean): Promise<ManagedPanel | undefined> {
+    const find = () => [...this.panels.values()].find(panel => !panel.disposed && panel.state.projectRoot === root && panel.state.panelId === chatId
+      && !this.removedChat(panel.state) && !this.deletingPanels.has(panel.state.panelId));
+    let target = find();
+    if (!target) {
+      const saved = this.savedAgents().map(state => this.restoreProjectBinding(state)).find(state => state.projectRoot === root && state.panelId === chatId);
+      if (!saved || this.removedChat(saved) || this.deletingPanels.has(saved.panelId)) return undefined;
+      await this.openSidebarAgent(saved, background);
+      target = find();
+    }
+    return target && this.flowSessionRole(target.state) === "conductor" ? target : undefined;
+  }
+
+  /**
+   * The owner window's requests for a conductor chat: adding a session opens the chat, whose composer then starts with the
+   * new session's mention; the room opens in the chat in place of the conversation; closing asks as the chat's own close
+   * does. Each runs as the chat's own request, with its checks and confirmations.
+   */
+  private async ownerSessionRequest(root: string, request: Extract<MessagesTypes.ClientMessage, { type: "work.session.add" | "work.session.close" | "work.session.reset" | "work.session.compact" | "work.session.stop" | "work.session.model" | "work.query.cancel" | "work.room.open" }>): Promise<void> {
+    const target = await this.conductorPanel(root, request.chatId, request.type === "work.session.close" || request.type === "work.session.reset" || request.type === "work.session.compact"
+      || request.type === "work.session.stop" || request.type === "work.session.model" || request.type === "work.query.cancel");
+    if (!target) throw new Error(localize("requests.chatClosed"));
+    if (request.type === "work.session.close") { await this.handleMessage(target, { type: "session.close", agentId: request.agentId }); return; }
+    if (request.type === "work.session.reset") { await this.handleMessage(target, { type: "session.reset", agentId: request.agentId }); return; }
+    if (request.type === "work.session.compact") { await this.handleMessage(target, { type: "session.compact", agentId: request.agentId }); return; }
+    if (request.type === "work.session.stop") { await this.stopOwnerSession(target, request.agentId); return; }
+    if (request.type === "work.session.model") { await this.setOwnerModel(target, request.agentId, request.role ?? "owner", request.model, request.reasoningEffort); return; }
+    if (request.type === "work.query.cancel") { await this.cancelOwnerQuery(target, request.messageId); return; }
+    target.panel.reveal(undefined, false);
+    if (request.type === "work.session.add") { await this.handleMessage(target, { type: "session.add" }); return; }
+    if (target.composerReady) await this.post(target.panel, { type: "owners.room.show" });
+    else this.roomRequests.add(target);
+  }
+
+  /**
+   * Withdraws one message still waiting in the host queue; a dispatched one keeps running. `cancelled` marks a withdrawal
+   * the Human made from the owner window (Human 2026-11-17): the chat keeps the message, marked cancelled.
+   */
+  private async withdrawQueued(managed: ManagedPanel, message: { readonly id: string; readonly restore?: boolean; readonly dismiss?: boolean },
+    cancelled = false): Promise<boolean> {
+    const outbox = this.chatOutbox(managed);
+    await outbox?.remove(message.id);
+    let removed = managed.controller?.removeQueued(message.id) === true || outbox?.get(message.id)?.phase === "removed";
+    // An unconfirmed send is cleared only when this host is not sending it now and has not seen it start.
+    if (!removed && message.dismiss && !managed.pendingMessageIds?.has(message.id) && !managed.startedMessages?.some(event => event.id === message.id)) {
+      removed = outbox ? await outbox.dismiss(message.id) : true;
+      if (removed) hostLog.info("queue.unconfirmed.dismissed", { panelId: managed.state.panelId, id: message.id, restore: message.restore === true });
+    }
+    if (removed) {
+      managed.pendingMessageIds?.delete(message.id);
+      if (managed.state.projectRoot) {
+        const centers = this.controlCenterWindows();
+        if (centers.pendingQuery(managed.state.projectRoot, managed.state.panelId, message.id)) {
+          await centers.dismissPendingQuery(managed.state.projectRoot, managed.state.panelId, message.id);
+        }
+      }
+    }
+    await this.post(managed.panel, { type: "chat.removed", id: message.id, removed, ...(message.restore ? { restore: true } : {}), ...(removed && cancelled ? { cancelled: true } : {}) });
+    await this.post(managed.panel, { type: "queue.updated", count: managed.controller?.queueLength ?? 0 });
+    return removed;
+  }
+
+  /**
+   * Stops one owner's running turn from the owner window (Human 2026-11-17, "담당자별로 … 중지"), as the chat's stop does for
+   * every session: the other owners keep working, finished changes stay and the owner's helpers are not touched. An owner
+   * not working now has nothing to stop.
+   */
+  private async stopOwnerSession(managed: ManagedPanel, agentId: string): Promise<void> {
+    const root = managed.state.projectRoot;
+    const known = agentId === managed.state.agentId
+      || Boolean(root && this.controlCenterWindows().sessionIdentities(root, managed.state.panelId).some(item => item.agentId === agentId));
+    if (!known) throw new Error(localize("work.owner.stop.unavailable"));
+    const controller = managed.controller;
+    if (!controller?.sessionRunning(agentId)) return;
+    hostLog.info("session.stop", { panelId: managed.state.panelId, agentId });
+    await controller.stopSession(agentId);
+  }
+
+  /** Withdraws one of the Human's queries that has not started, from the owner window; it never runs (Human 2026-11-17). */
+  private async cancelOwnerQuery(managed: ManagedPanel, messageId: string): Promise<void> {
+    if ((managed.state.role ?? "main") !== "main" || managed.state.capturedRun) throw new Error(localize("work.query.cancel.unavailable"));
+    hostLog.info("query.cancel.requested", { panelId: managed.state.panelId, messageId });
+    if (!await this.withdrawQueued(managed, { id: messageId }, true)) throw new Error(localize("work.query.cancel.unavailable"));
   }
 
   /** Output arrives per streamed chunk; the session list is rebuilt at most once per interval for it. */
@@ -886,10 +1330,13 @@ export class ChatPanelManager implements vscode.Disposable {
     const display = this.controlCenterWindows().sessionDisplay(managed.state.projectRoot);
     const sessions = identities.map(session => ({ ...session, visible: display.agentIds.includes(session.agentId), ...(waiting?.has(session.agentId) ? { mentioned: true } : {}) }));
     void this.recordOwnerNumbers(managed, identities);
-    const signature = JSON.stringify(sessions);
+    // "+" adds no session once the open owner sessions reach the work tab's owner-session count (Human 2026-11-14, message 32f4b0f5).
+    const limit = { count: display.count, full: display.open >= display.count };
+    const signature = JSON.stringify([sessions, limit]);
     if (!force && managed.sessionsSignature === signature) return;
     managed.sessionsSignature = signature;
-    void this.post(managed.panel, { type: "chat.sessions", sessions });
+    void this.post(managed.panel, { type: "chat.sessions", sessions, limit });
+    this.controlCenterWindows().ownersChanged(managed.state.projectRoot);
   }
 
   /** Records the numbers the chat shows in its owners' room, so owners can call each other by them ("@A02"). */
@@ -965,7 +1412,46 @@ export class ChatPanelManager implements vscode.Disposable {
     if (managed.reservationsSignature === signature) return pending;
     managed.reservationsSignature = signature;
     void this.post(managed.panel, { type: "chat.reservations", reservations: pending });
+    this.ownerReservations.set(managed, pending);
+    this.controlCenterWindows().ownersChanged(root);
     return pending;
+  }
+
+  /**
+   * One copy of a "@전체" mention (Human 2026-11-16) for an owner in a turn: it reads the message between its tool calls
+   * through the team message a running agent already receives that way (issue #24), instead of waiting until the turn
+   * ends. The copy is then recorded as accepted, so a reload never sends it again. An idle owner, a copy with
+   * attachments, an already known message or a failed delivery returns false and takes the ordinary path once.
+   */
+  private async deliverEveryoneMention(managed: ManagedPanel, message: Extract<MessagesTypes.ClientMessage, { type: "chat.send" }>): Promise<boolean> {
+    const target = message.execution.sessionTarget;
+    if (!target || !managed.state.projectRoot || (managed.state.role ?? "main") !== "main" || this.flowSessionRole(managed.state) !== "conductor"
+      || message.attachments.length || message.secureInput) return false;
+    const previous = managed.startedMessages?.find(item => item.id === message.id);
+    if (previous) { await this.post(managed.panel, previous); return true; }
+    if (managed.pendingMessageIds?.has(message.id) || this.chatOutbox(managed)?.get(message.id)) return false;
+    await this.ensureController(managed);
+    if (!managed.controller?.sessionInTurn(target)) return false;
+    try {
+      const connection = await this.connectPanelRuntime(managed);
+      if (!connection.available || !connection.client.teamSend) return false;
+      await connection.client.teamSend(target, everyoneMentionMessage(message.text, message.execution.mentionGroup ?? []));
+    } catch (error) {
+      hostLog.warn("owners.everyone.deliver.failed", { panelId: managed.state.panelId, agentId: target, id: message.id, error: describeError(error) });
+      return false;
+    }
+    const event: Extract<HostMessage, { type: "chat.started" }> = { type: "chat.started", id: message.id, text: message.text, attachments: [],
+      submission: { taskMode: message.execution.taskMode ?? "direct", businessMode: message.execution.businessMode ?? "normal", goal: false } };
+    (managed.startedMessages ??= []).push(event);
+    const outbox = this.chatOutbox(managed);
+    try {
+      await outbox?.enqueue(message, managed.executionMode ?? this.defaultExecutionMode(), Boolean(managed.executionModeExplicit),
+        { agentId: managed.state.agentId, conversationId: managed.state.conversationId });
+      await outbox?.started(event);
+    } catch (error) { hostLog.error("queue.ack.persist.failed", { error: describeError(error) }); }
+    hostLog.info("owners.everyone.delivered", { panelId: managed.state.panelId, agentId: target, id: message.id });
+    await this.post(managed.panel, event);
+    return true;
   }
 
   /**
@@ -1038,7 +1524,7 @@ export class ChatPanelManager implements vscode.Disposable {
         return;
       }
       if (!await controller.migratePrimary(model, reasoningEffort)) return;
-      void controller.send(providerMigrationMessage(model), [], { taskMode: "direct", sessionTarget: controller.primaryAgentId, model,
+      void controller.send(providerMigrationMessage(model), [], { taskMode: "direct", sessionTarget: controller.primaryAgentId, ownerWork: true, model,
         ...(reasoningEffort ? { reasoningEffort } : {}) }, undefined, error => hostLog.warn("session.migrate.read.failed", { error: String(error) }));
     } catch (error) {
       hostLog.warn("session.migrate.failed", { panelId: managed.state.panelId, error: describeError(error) });
@@ -1122,6 +1608,7 @@ export class ChatPanelManager implements vscode.Disposable {
       runStatus: async (projectRoot, agentId, runId) => (await (await this.controlCenterClient(projectRoot)).status(agentId, runId)).status,
       runExecution: async (projectRoot, agentId, runId) => (await this.controlCenterClient(projectRoot)).runExecution?.(agentId, runId),
       runContext: async (projectRoot, agentId, runId) => (await this.controlCenterClient(projectRoot)).runContext?.(agentId, runId),
+      compactedContext: async (projectRoot, agentId) => (await this.controlCenterClient(projectRoot)).compactedContext?.(agentId),
       docsAudits: projectRoot => this.docsAuditRecords(projectRoot),
       messageRuns: async (projectRoot, conductorId, messageIds) => {
         const client = await this.controlCenterClient(projectRoot);
@@ -1188,11 +1675,11 @@ export class ChatPanelManager implements vscode.Disposable {
         if (!client.experience) throw new Error(localize("experience.unavailable"));
         return client.experience(action, input);
       },
-      sync: async (root, planId) => {
+      sync: async (root, planId, options) => {
         if (!vscode.workspace.isTrusted) throw new Error(localize("docs.untrusted"));
         const client = await this.controlCenterClient(root);
         if (!client.syncDocuments) throw new Error(localize("experience.unavailable"));
-        return client.syncDocuments(planId);
+        return client.syncDocuments(planId, options);
       },
       stageEvidence: async (root, title, documentContext) => {
         const candidates = [...this.panels.values()].filter(panel => !panel.disposed && panel.state.role !== "work" &&
@@ -1245,8 +1732,11 @@ export class ChatPanelManager implements vscode.Disposable {
       },
       reveal: (projectRoot, request) => this.revealTrackedRequest(projectRoot, request)
     });
+    this.controlCenters.ownerMarks = root => this.ownerMarks(root);
+    this.controlCenters.setOwnerSessionBridge((root, request) => this.ownerSessionRequest(root, request));
     this.controlCenters.sessionsChanged = (root, chatId) => {
-      for (const managed of this.panels.values()) if (managed.state.projectRoot === root && managed.state.panelId === chatId) { this.postSessions(managed); this.postNotices(managed); }
+      // A change of the shown owners also moves messages waiting for an owner that was just hidden (Human 2026-11-25).
+      for (const managed of this.panels.values()) if (managed.state.projectRoot === root && managed.state.panelId === chatId) { this.postSessions(managed); managed.controller?.ownersChanged(); }
     };
     return this.controlCenters;
   }
@@ -1726,18 +2216,18 @@ export class ChatPanelManager implements vscode.Disposable {
 
   private async openConductor(projectRoot: string): Promise<void> {
     const id = await this.ensureConductor(projectRoot);
-    const live = id ? this.panels.get(id) : undefined;
-    if (live && !live.disposed) { hostLog.info("conductor.reused", { panelId: live.state.panelId }); live.panel.reveal(undefined, false); return; }
-    const saved = id ? this.savedAgents().find(entry => entry.panelId === id) : undefined;
-    if (saved) { hostLog.info("conductor.reopened", { panelId: saved.panelId }); await this.openSidebarAgent(saved); return; }
+    if (id) { await this.openDesignatedConductor(projectRoot, id); return; }
     await this.createDraftChat(projectRoot, true);
   }
 
   private async createDraftChat(projectRoot: string | undefined, designateConductor = false, column = vscode.ViewColumn.Active): Promise<void> {
     const draft = { ...createDraftChatState(this.newChatPreferences()), role: "main" as const, projectRoot };
-    const conductor = Boolean(designateConductor && projectRoot && await this.ensureConductor(projectRoot, draft.panelId, draft.panelId) === draft.panelId);
+    const designated = designateConductor && projectRoot ? await this.ensureConductor(projectRoot, draft.panelId) : undefined;
+    // A conductor recorded meanwhile is opened instead; the draft is never a second conductor, nor a stray soloist.
+    if (designated && designated !== draft.panelId) { await this.openDesignatedConductor(projectRoot!, designated); return; }
+    const conductor = Boolean(designated);
     const state = conductor ? { ...draft, title: CONDUCTOR_CHAT_TITLE } : draft;
-    const panel = vscode.window.createWebviewPanel(
+    const panel = createLoadingWebviewPanel(
       this.viewType,
       state.title,
       column,
@@ -1747,6 +2237,8 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   public async revive(panel: vscode.WebviewPanel, serializedState: unknown): Promise<void> {
+    // A restored tab shows the loading screen before its project binding, runtime connection and template read.
+    showPanelLoading(panel);
     let state = this.restoreProjectBinding(restoreChatState(serializedState, this.newChatPreferences()));
     this.rememberChatTab(panel, panel.title || state.title);
     if (this.removedChat(state)) { panel.dispose(); return; }
@@ -1840,8 +2332,10 @@ export class ChatPanelManager implements vscode.Disposable {
 
   public dispose(): void {
     this.disposed = true;
+    for (const timer of [...this.conductorRepairRetries.values(), ...this.conductorSwitches.values()]) clearTimeout(timer);
     if (this.docsAuditTimer) clearInterval(this.docsAuditTimer);
     this.conductor.dispose();
+    this.userShell.dispose();
     this.sudoBroker.dispose();
     this.secretBroker.dispose();
     this.noteBroker.dispose();
@@ -1894,6 +2388,10 @@ export class ChatPanelManager implements vscode.Disposable {
     if (conductor && state.title !== CONDUCTOR_CHAT_TITLE) {
       hostLog.info("conductor.title.fixed", { panelId: state.panelId });
       state = { ...state, title: CONDUCTOR_CHAT_TITLE };
+    } else if (!conductor && state.title === CONDUCTOR_CHAT_TITLE && state.projectRoot && (state.role ?? "main") === "main" &&
+      this.flowRecords(state.projectRoot).some(chat => chat.chatId === state.panelId && chat.title === DEMOTED_CONDUCTOR_TITLE)) {
+      // A demoted conductor's restored tab still carries the conductor's name.
+      state = { ...state, title: DEMOTED_CONDUCTOR_TITLE };
     }
     await this.rememberProjectBinding(state);
     if (this.context.globalState) await ensureAgentPresets(this.context.globalState, this.context.workspaceState, state.panelId, this.agentSettingsFromState(state));
@@ -1975,6 +2473,7 @@ export class ChatPanelManager implements vscode.Disposable {
         managed.disposed = true;
         if (managed.reservationTimer) clearTimeout(managed.reservationTimer);
         this.sudoBroker.cancelPanel(managed.state.panelId);
+        this.userShell.stopOwner(managed.state.panelId);
         this.disposedPanels.add(panel);
         managed.lunaBot?.dispose();
         if (managed.agentRefreshTimer) clearTimeout(managed.agentRefreshTimer);
@@ -2276,6 +2775,7 @@ export class ChatPanelManager implements vscode.Disposable {
       await guard(() => this.refreshWorktree(managed));
       managed.composerReady = true;
       if (managed.requestReveal) await this.post(managed.panel, managed.requestReveal);
+      if (this.roomRequests.delete(managed)) await this.post(managed.panel, { type: "owners.room.show" });
       for (const text of managed.composerReferences?.splice(0) ?? []) await this.post(managed.panel, { type: "composer.reference", text });
       if (managed.initialPrompt) { await this.post(managed.panel, { type: "composer.prefill", text: managed.initialPrompt }); managed.initialPrompt = undefined; }
     } finally {
@@ -2365,6 +2865,8 @@ export class ChatPanelManager implements vscode.Disposable {
         return;
       case "client.ready": {
         hostDialogs.register(managed.panel);
+        // A reloaded chat marks its running shell blocks as interrupted; their commands end with them.
+        if (managed.state?.panelId) this.userShell.stopOwner(managed.state.panelId);
         // Share the per-panel order with chat.send so a reload cannot interleave
         // with an earlier send or reset the conversation boundary under a later one.
         const ready = (managed.chatSendPreparation ?? Promise.resolve()).then(() => this.initializeClient(managed, message.pendingMessageIds ?? [], message.pendingRequests, message.unfinishedRuns));
@@ -2373,7 +2875,6 @@ export class ChatPanelManager implements vscode.Disposable {
         await this.conductor.syncConductorQueue(managed);
         await this.desktopBot.sendConfig(managed);
         this.postSessions(managed, true);
-        this.postNotices(managed);
         managed.reservationsSignature = undefined;
         this.watchReservations(managed);
         return;
@@ -2385,6 +2886,12 @@ export class ChatPanelManager implements vscode.Disposable {
       case "message.copy":
         await vscode.env.clipboard.writeText(message.text);
         return;
+      case "shell.run":
+        this.runUserShell(managed, message.id, message.command);
+        return;
+      case "shell.stop":
+        if (managed.state?.panelId) this.userShell.stop(managed.state.panelId, message.id);
+        return;
       case "chat.fork":
         await this.forkChat(managed, message.runId, message.agentId);
         return;
@@ -2394,23 +2901,6 @@ export class ChatPanelManager implements vscode.Disposable {
       case "requests.reveal.result":
         await this.requestTracking(managed, message);
         return;
-      case "topicReferences.request":
-      case "topicReferences.claim": {
-        // Numbers belong to this chat only; a view of another chat cannot read or claim them.
-        if (message.chatId !== managed.state.agentId) return;
-        const store = this.topicReferenceStore ??= new TopicReferenceStore(this.context.workspaceState);
-        try {
-          const registry = message.type === "topicReferences.claim" ? await store.claim(message.chatId, message.claims) : await store.read(message.chatId);
-          for (const panel of this.panels.values()) {
-            if (panel.state.agentId === message.chatId) await this.post(panel.panel, { type: "topicReferences.state", chatId: message.chatId, registry });
-          }
-        } catch (error) {
-          hostLog.error("topicReferences.failed", { error: describeError(error) });
-          await this.post(managed.panel, { type: "topicReferences.state", chatId: message.chatId,
-            registry: await store.read(message.chatId).catch(() => EMPTY_TOPIC_REGISTRY), failed: true });
-        }
-        return;
-      }
       case "reference.copy":
         await vscode.env.clipboard.writeText(message.id);
         return;
@@ -2449,6 +2939,8 @@ export class ChatPanelManager implements vscode.Disposable {
           await this.post(managed.panel, { type: "chat.rejected", id: message.id });
           return;
         }
+        // A "@전체" copy reaches an owner in a turn between its tool calls; an idle owner starts with it below.
+        if (message.execution.everyone && await this.deliverEveryoneMention(managed, message)) return;
         if (!message.execution.editRunId && !message.execution.docsAudit && !message.execution.intentAnswer && !message.execution.documentContext && this.conductor.conductorQueueEnabled() && conductorQueueIngress(message.execution)) {
           // Conductor-mode messages enter the conductor queue: durable acceptance first, routing and answers follow on the feed.
           // Direct, workflow and Goal messages keep the existing Main session below.
@@ -2644,29 +3136,9 @@ export class ChatPanelManager implements vscode.Disposable {
         await this.ensureController(managed);
         void managed.controller?.controlGoal(message.action);
         return;
-      case "queue.remove": {
-        // Only a message still waiting in the host queue is withdrawn; a dispatched one keeps running.
-        const outbox = this.chatOutbox(managed);
-        await outbox?.remove(message.id);
-        let removed = managed.controller?.removeQueued(message.id) === true || outbox?.get(message.id)?.phase === "removed";
-        // An unconfirmed send is cleared only when this host is not sending it now and has not seen it start.
-        if (!removed && message.dismiss && !managed.pendingMessageIds?.has(message.id) && !managed.startedMessages?.some(event => event.id === message.id)) {
-          removed = outbox ? await outbox.dismiss(message.id) : true;
-          if (removed) hostLog.info("queue.unconfirmed.dismissed", { panelId: managed.state.panelId, id: message.id, restore: message.restore === true });
-        }
-        if (removed) {
-          managed.pendingMessageIds?.delete(message.id);
-          if (managed.state.projectRoot) {
-            const centers = this.controlCenterWindows();
-            if (centers.pendingQuery(managed.state.projectRoot, managed.state.panelId, message.id)) {
-              await centers.dismissPendingQuery(managed.state.projectRoot, managed.state.panelId, message.id);
-            }
-          }
-        }
-        await this.post(managed.panel, { type: "chat.removed", id: message.id, removed, ...(message.restore ? { restore: true } : {}) });
-        await this.post(managed.panel, { type: "queue.updated", count: managed.controller?.queueLength ?? 0 });
+      case "queue.remove":
+        await this.withdrawQueued(managed, message);
         return;
-      }
       case "session.migrate":
         await this.migrateNow(managed, message.model, message.reasoningEffort);
         return;
@@ -2697,6 +3169,12 @@ export class ChatPanelManager implements vscode.Disposable {
         }
         return;
       case "conversation.clear": {
+        // A conductor chat resets one owner at a time from the owner window (Human 2026-11-15, message fcda0521); an
+        // older screen's whole-chat reset would end every owner's conversation.
+        if (this.flowSessionRole(managed.state) === "conductor") {
+          await this.post(managed.panel, { type: "host.notice", level: "warning", text: localize("conversation.clear.conductor") });
+          return;
+        }
         await this.transitionConversation(managed);
         return;
       }
@@ -2872,7 +3350,7 @@ export class ChatPanelManager implements vscode.Disposable {
         return;
       }
       case "control.view.open": {
-        if (message.view === "secrets") { await this.openSecretManager(); return; }
+        if (message.view === "secrets") { await this.openSecretManager(message.section); return; }
         // A chat may open one control-center screen as its own editor for the chat's project.
         const root = managed.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         if (!root) throw new Error(localize("ui.no.workspace"));
@@ -2988,15 +3466,13 @@ export class ChatPanelManager implements vscode.Disposable {
       case "promptShortcuts.list":
       case "promptShortcuts.save":
       case "promptShortcuts.delete": {
-        this.promptShortcutStore ??= new PromptShortcutStore(this.context.globalState);
-        const store = this.promptShortcutStore;
+        const store = this.promptShortcuts();
         try {
+          // A save or delete reaches every other open chat and the Variables window through the store's change event.
           if (message.type === "promptShortcuts.save") await store.save(message.shortcut);
           else if (message.type === "promptShortcuts.delete") await store.delete(message.id, message.revision);
           const shortcuts = await store.list();
-          const result = { type: "promptShortcuts.result" as const, shortcuts, ...(message.type !== "promptShortcuts.list" ? { action: message.type === "promptShortcuts.save" ? "save" as const : "delete" as const, id: message.type === "promptShortcuts.save" ? message.shortcut.id : message.id } : {}) };
-          // Every open chat sees the same saved list.
-          for (const panel of this.panels.values()) if (!panel.disposed) await this.post(panel.panel, panel === managed ? result : { type: "promptShortcuts.result", shortcuts });
+          await this.post(managed.panel, { type: "promptShortcuts.result" as const, shortcuts, ...(message.type !== "promptShortcuts.list" ? { action: message.type === "promptShortcuts.save" ? "save" as const : "delete" as const, id: message.type === "promptShortcuts.save" ? message.shortcut.id : message.id } : {}) });
         } catch (error) {
           await this.post(managed.panel, { type: "promptShortcuts.result", shortcuts: await store.list(), action: message.type === "promptShortcuts.delete" ? "delete" : message.type === "promptShortcuts.save" ? "save" : undefined,
             ...(message.type === "promptShortcuts.save" ? { id: message.shortcut.id } : message.type === "promptShortcuts.delete" ? { id: message.id } : {}),
@@ -3025,6 +3501,25 @@ export class ChatPanelManager implements vscode.Disposable {
         await this.postOwnersRoom(managed);
         return;
       }
+      case "session.add": {
+        // "+" numbers a new owner session at once (Human 2026-11-13, message b2566df0); its first message starts it.
+        const root = managed.state.projectRoot;
+        if (!root || this.flowSessionRole(managed.state) !== "conductor") throw new Error(localize("sessionTabs.add.unavailable"));
+        const display = this.controlCenterWindows().sessionDisplay(root);
+        if (display.open >= display.count) {
+          this.postSessions(managed, true);
+          throw new Error(localize("sessionTabs.add.full", String(display.count)));
+        }
+        await this.ensureController(managed);
+        const agentId = managed.controller?.addSession();
+        const number = agentId ? await this.controlCenterWindows().addSession(root, managed.state.panelId, agentId) : undefined;
+        if (!agentId || !number) throw new Error(localize("sessionTabs.add.unavailable"));
+        hostLog.info("session.added", { panelId: managed.state.panelId, agentId, number });
+        // A chat the owner window just opened is not listening yet: its composer starts with the mention instead.
+        if (!managed.composerReady) managed.initialPrompt ??= "@" + number + " ";
+        await this.post(managed.panel, { type: "session.added", agentId, number });
+        return;
+      }
       case "session.reopen": {
         const root = managed.state.projectRoot;
         if (!root || this.flowSessionRole(managed.state) !== "conductor") return;
@@ -3049,16 +3544,12 @@ export class ChatPanelManager implements vscode.Disposable {
         if (choice === stop) await managed.controller?.stopSession(message.agentId);
         return;
       }
-      case "owners.notice.add":
-      case "owners.notice.remove": {
-        if (!managed.state.projectRoot || this.flowSessionRole(managed.state) !== "conductor") throw new Error(localize("ownerRoom.unavailable"));
-        const windows = this.controlCenterWindows();
-        const done = message.type === "owners.notice.add" ? await windows.addNotice(managed.state.projectRoot, managed.state.panelId, message.text)
-          : await windows.removeNotice(managed.state.projectRoot, managed.state.panelId, message.id);
-        if (!done) throw new Error(localize(message.type === "owners.notice.add" ? "ownerRoom.notice.failed" : "ownerRoom.notice.removeFailed"));
-        this.postNotices(managed);
+      case "session.reset":
+        await this.resetOwnerSession(managed, message.agentId);
         return;
-      }
+      case "session.compact":
+        await this.compactOwnerSession(managed, message.agentId);
+        return;
       case "history.request": {
         const connection = await this.connectPanelRuntime(managed);
         if (connection.available) await this.restoreConversationHistory(managed, connection.client, message.before, message.session);
@@ -3666,7 +4157,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       agentId: child.agentId, projectRoot, capturedRun, role: child.role,
       ...(child.verifiedWorkRunId ? { verifiedWorkRunId: child.verifiedWorkRunId } : {})
     };
-    const panel = vscode.window.createWebviewPanel(this.viewType, state.title, vscode.ViewColumn.Active, this.webviewOptions(state.panelId));
+    const panel = createLoadingWebviewPanel(this.viewType, state.title, vscode.ViewColumn.Active, this.webviewOptions(state.panelId));
     await this.attach(panel, state, client);
   }
 
@@ -3721,7 +4212,7 @@ ${CHILD_REPORT_GUIDANCE}`;
         role: child.role,
         ...(child.verifiedWorkRunId ? { verifiedWorkRunId: child.verifiedWorkRunId } : {})
       };
-      const panel = vscode.window.createWebviewPanel(
+      const panel = createLoadingWebviewPanel(
         this.viewType,
         state.title,
         vscode.ViewColumn.Active,
@@ -4166,13 +4657,13 @@ ${CHILD_REPORT_GUIDANCE}`;
             }
             if (output.runs.some(run => run.final)) this.scheduleOwnerScan(managed);
           }
-          if (managed.state.projectRoot) this.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { output }, this.flowSessionRole(managed.state));
+          if (managed.state.projectRoot) this.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { output }, this.recordedFlowRole(managed.state));
           this.scheduleSessions(managed);
         },
         onRoute: (route) => {
           void this.recordRoutingFailure(managed, route);
           void this.post(managed.panel, { type: "chat.route", route });
-          if (managed.state.projectRoot) this.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { route }, this.flowSessionRole(managed.state));
+          if (managed.state.projectRoot) this.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { route }, this.recordedFlowRole(managed.state));
           this.postSessions(managed);
         },
         onAssistantText: (responseText, phase, runId, localization) => {
@@ -4235,11 +4726,23 @@ ${CHILD_REPORT_GUIDANCE}`;
           ? this.controlCenterWindows().sessionIdentity(managed.state.projectRoot, managed.state.panelId, agentId) : undefined,
         sessionOwners: () => managed.state.projectRoot
           ? this.controlCenterWindows().sessionIdentities(managed.state.projectRoot, managed.state.panelId) : [],
-        sessionNotices: () => managed.state.projectRoot
-          ? this.controlCenterWindows().notices(managed.state.projectRoot, managed.state.panelId) : [],
         sessionClosed: agentId => Boolean(managed.state.projectRoot)
           && this.controlCenterWindows().sessionClosed(managed.state.projectRoot!, managed.state.panelId, agentId),
+        // "숨긴 담당자" (Human 2026-11-25, message c405bef5): the owner window's saved owner count, read at each decision.
+        sessionHidden: agentId => Boolean(managed.state.projectRoot)
+          && this.controlCenterWindows().sessionHidden(managed.state.projectRoot!, agentId),
+        sessionsFull: () => {
+          if (!managed.state.projectRoot) return false;
+          const display = this.controlCenterWindows().sessionDisplay(managed.state.projectRoot);
+          return display.open >= display.count;
+        },
+        sessionStarted: agentId => !managed.state.projectRoot
+          || this.controlCenterWindows().sessionStarted(managed.state.projectRoot, managed.state.panelId, agentId),
         sessionWorkIsolation: agentId => this.sessionWorkIsolation()[agentId],
+        // The owner window's per-owner model (Human 2026-11-18, messages fa92db87 and f5f79959).
+        sessionModel: agentId => this.ownerSessionModel(managed, agentId),
+        sessionModelReset: agentId => { void this.resetOwnerModel(managed, agentId, "owner", "provider-moved"); },
+        ...((managed.state.role ?? "main") === "main" ? { routingRecord: this.routingLog(managed, connection.client).record } : {}),
         refreshSessionLabels: () => managed.state.projectRoot
           ? this.controlCenterWindows().refreshConductorLabels(managed.state.projectRoot) : Promise.resolve(),
         ...((managed.state.role ?? "main") === "main" ? { migrateSession: (agentId: string, model: string, reasoningEffort: ExecutionOptions["reasoningEffort"]) =>
@@ -4344,7 +4847,7 @@ ${CHILD_REPORT_GUIDANCE}`;
             }).filter(Boolean).join("\n\n");
         }
         const state = { ...createDraftChatState(this.newChatPreferences()), role: "main" as const, title: name.trim(), projectRoot: managed.state.projectRoot };
-        const panel = vscode.window.createWebviewPanel(this.viewType, state.title, vscode.ViewColumn.Active, this.webviewOptions(state.panelId));
+        const panel = createLoadingWebviewPanel(this.viewType, state.title, vscode.ViewColumn.Active, this.webviewOptions(state.panelId));
         await this.attach(panel, state, connection.client);
         targetPanel = this.panels.get(state.panelId)!;
         targetPanel.initialPrompt = summary;
@@ -4389,6 +4892,114 @@ ${CHILD_REPORT_GUIDANCE}`;
   }
 
   private readonly conversationClears = new WeakMap<ManagedPanel, Promise<void>>();
+
+  /**
+   * The Human resets one owner session's conversation of a conductor chat, the primary one included (Human 2026-11-15,
+   * message fcda0521: per owner, not the whole chat). The chat's timeline, waiting messages, numbers and helper work stay;
+   * a working owner stops first when the Human chooses so. The timeline keeps reading the owner's earlier conversation.
+   */
+  private async resetOwnerSession(managed: ManagedPanel, agentId: string): Promise<void> {
+    const root = managed.state.projectRoot;
+    const conductor = Boolean(root) && this.flowSessionRole(managed.state) === "conductor";
+    const session = conductor
+      ? this.controlCenterWindows().sessionIdentities(root!, managed.state.panelId).find(item => item.agentId === agentId && !item.closed) : undefined;
+    if (!conductor || !session && agentId !== managed.state.agentId) throw new Error(localize("sessionTabs.reset.unavailable"));
+    await this.ensureController(managed);
+    const controller = managed.controller;
+    if (!controller) throw new Error(localize("sessionTabs.reset.unavailable"));
+    const name = session?.number ?? agentId;
+    const running = controller.sessionRunning(agentId);
+    const confirm = localize(running ? "sessionTabs.reset.stop" : "sessionTabs.reset.confirm");
+    const choice = await vscode.window.showWarningMessage(localize("sessionTabs.reset.question", name),
+      { modal: true, detail: localize("sessionTabs.reset.detail") }, confirm);
+    if (choice !== confirm || managed.disposed || managed.controller !== controller) return;
+    const primary = agentId === managed.state.agentId;
+    hostLog.info("session.reset.requested", { panelId: managed.state.panelId, agentId, primary, stop: running });
+    const failed = (error: unknown) => this.post(managed.panel, { type: "host.notice", level: "error",
+      text: localize("sessionTabs.reset.failed", name, error instanceof Error ? describeLocalizedMessage(error.message) ?? error.message : String(error)) });
+    try {
+      const connection = await this.connectPanelRuntime(managed);
+      const previous = (connection.available ? await connection.client.sessionConversationId?.(agentId).catch(() => undefined) : undefined)
+        ?? (primary ? managed.state.conversationId : undefined);
+      if (running) await controller.stopSession(agentId);
+      const reset = await controller.resetSession(agentId);
+      if (managed.disposed || managed.controller !== controller) return;
+      if (reset) {
+        const earlier = managed.state.sessionConversations?.[agentId] ?? [];
+        const sessionConversations = previous && previous !== reset.conversationId && !earlier.includes(previous)
+          ? { ...managed.state.sessionConversations, [agentId]: [...earlier, previous] } : managed.state.sessionConversations;
+        const before = managed.state.conversationId;
+        managed.state = { ...managed.state, ...(sessionConversations ? { sessionConversations } : {}),
+          // The primary session's conversation is the chat's; inputs still waiting move with it.
+          ...(primary ? { conversationId: reset.conversationId, contextUsedTokens: undefined, contextWindowTokens: undefined } : {}) };
+        if (primary && before) {
+          await managed.chatSendPreparation?.catch(() => undefined);
+          await this.chatOutbox(managed)?.rescope(before, reset.conversationId);
+        }
+        await this.rememberAgent(managed.state);
+        if (managed.disposed) return;
+        if (primary) await this.post(managed.panel, { type: "conversation.rebound", agentId, conversationId: reset.conversationId });
+      }
+      hostLog.info("session.reset", { panelId: managed.state.panelId, agentId, conversationId: reset?.conversationId });
+      await this.post(managed.panel, { type: "host.notice", level: "info", text: localize("sessionTabs.reset.done", name) });
+      this.postSessions(managed, true);
+    } catch (error) {
+      hostLog.warn("session.reset.failed", { panelId: managed.state.panelId, agentId, error: describeError(error) });
+      if (!managed.disposed) await failed(error);
+    }
+  }
+
+  /** Owners whose conversation is being compacted now, per chat, for the owner window's progress mark. */
+  private readonly ownerCompactions = new WeakMap<ManagedPanel, Set<string>>();
+
+  /**
+   * The Human compacts one owner session's conversation now (Human 2026-11-16, message cc65f550), the primary one included.
+   * Unlike a reset nothing is asked first: the owner keeps the gist of its conversation and only its context shrinks. A
+   * working owner is not compacted and nothing is stopped for it. The outcome is one line in the chat.
+   */
+  private async compactOwnerSession(managed: ManagedPanel, agentId: string): Promise<void> {
+    const root = managed.state.projectRoot;
+    const conductor = Boolean(root) && this.flowSessionRole(managed.state) === "conductor";
+    const session = conductor
+      ? this.controlCenterWindows().sessionIdentities(root!, managed.state.panelId).find(item => item.agentId === agentId && !item.closed) : undefined;
+    if (!conductor || !session && agentId !== managed.state.agentId) throw new Error(localize("sessionTabs.compact.unavailable"));
+    await this.ensureController(managed);
+    const controller = managed.controller;
+    if (!controller) throw new Error(localize("sessionTabs.compact.unavailable"));
+    const name = session?.number ?? agentId, primary = agentId === managed.state.agentId;
+    const compacting = this.ownerCompactions.get(managed) ?? new Set<string>();
+    this.ownerCompactions.set(managed, compacting);
+    if (compacting.has(agentId)) throw new Error(localize("sessionTabs.compact.busy"));
+    compacting.add(agentId);
+    this.controlCenterWindows().ownersChanged(root!);
+    hostLog.info("session.compact.requested", { panelId: managed.state.panelId, agentId, primary });
+    const notice = (level: "info" | "error", text: string) => managed.disposed ? Promise.resolve() : this.post(managed.panel, { type: "host.notice", level, text });
+    try {
+      const result = await controller.compactSession(agentId);
+      hostLog.info("session.compact", { panelId: managed.state.panelId, agentId, status: result.status, before: result.before?.usedTokens, after: result.after?.usedTokens });
+      if (result.status !== "compacted") {
+        const reason = localize(result.status === "busy" ? "sessionTabs.compact.running" : result.status === "unsupported" ? "sessionTabs.compact.unsupported" : "sessionTabs.compact.empty");
+        await notice("error", localize("sessionTabs.compact.failed", name, reason));
+        return;
+      }
+      if (primary && result.after && !managed.disposed) {
+        managed.state = { ...managed.state, contextUsedTokens: result.after.usedTokens,
+          ...(result.after.contextWindowTokens ? { contextWindowTokens: result.after.contextWindowTokens } : {}) };
+        await this.rememberAgent(managed.state);
+      }
+      await notice("info", result.before && result.after
+        ? localize("sessionTabs.compact.doneTokens", name, tokenCount(result.before.usedTokens), tokenCount(result.after.usedTokens))
+        : localize("sessionTabs.compact.done", name));
+    } catch (error) {
+      hostLog.warn("session.compact.failed", { panelId: managed.state.panelId, agentId, error: describeError(error) });
+      await notice("error", localize("sessionTabs.compact.failed", name, error instanceof Error ? describeLocalizedMessage(error.message) ?? error.message : String(error)));
+    } finally {
+      compacting.delete(agentId);
+      this.controlCenterWindows().ownersChanged(root!);
+      this.controlCenterWindows().ownerContextChanged(root!);
+      if (!managed.disposed) this.postSessions(managed, true);
+    }
+  }
 
   private async transitionConversation(managed: ManagedPanel): Promise<void> {
     const clearing = this.conversationClears.get(managed);
@@ -4435,6 +5046,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       managed.state = {
         ...managed.state,
         conversationId: reset.conversationId,
+        sessionConversations: undefined,
         contextUsedTokens: undefined,
         contextWindowTokens: undefined,
         weeklyUsedPercent: undefined,
@@ -4467,8 +5079,8 @@ ${CHILD_REPORT_GUIDANCE}`;
     try {
       // A session tab pages through exactly one Main session of this chat (Human 2026-11-08, "지휘자 세션 탭").
       if (session && !(await client.chatSessionIds?.(agentId).catch(() => [agentId]) ?? [agentId]).includes(session)) return;
-      const history = session ? await this.sessionHistory(client, session, before, managed.state.conversationId)
-        : await this.chatHistory(client, agentId, before);
+      const history = session ? await this.sessionHistory(client, session, before, managed.state.conversationId, managed.state.sessionConversations?.[session])
+        : await this.chatHistory(client, agentId, before, managed.state.sessionConversations);
       if (managed.disposed || managed.state.agentId !== agentId ||
           history.conversationId !== managed.state.conversationId) return;
       await this.post(managed.panel, { type: "conversation.history", agentId, history, ...(session ? { session } : {}) });
@@ -4484,13 +5096,17 @@ ${CHILD_REPORT_GUIDANCE}`;
    * answer the same chat, so a chat reopened without its cached view still shows their answers (observed 2026-10-18:
    * after a restart only the primary session's turns came back).
    */
-  private async chatHistory(client: AgentRuntimeClient, agentId: string, before?: string): Promise<ConversationHistory> {
+  private async chatHistory(client: AgentRuntimeClient, agentId: string, before?: string, earlier?: ChatPanelState["sessionConversations"]): Promise<ConversationHistory> {
     const limit = 50, page = { limit, ...(before ? { before } : {}) };
     // Each message keeps the session it came from, so the chat's session tabs can show it (Human 2026-11-08).
     const primary = withSession(await client.history!(agentId, page), agentId);
     const sessionIds = await client.chatSessionIds?.(agentId).catch(() => [agentId]) ?? [agentId];
-    if (sessionIds.length < 2) return primary;
-    const internal = await Promise.all(sessionIds.filter(id => id !== agentId).map(id => client.history!(id, page).then(part => withSession(part, id)).catch(() => undefined)));
+    // A session reset alone started a new conversation; the chat's timeline still shows what it said before.
+    const archived = (id: string) => (earlier?.[id] ?? []).map(conversationId =>
+      client.history!(id, { ...page, conversationId }).then(part => withSession(part, id)).catch(() => undefined));
+    if (sessionIds.length < 2 && !earlier?.[agentId]?.length) return primary;
+    const internal = await Promise.all([...archived(agentId), ...sessionIds.filter(id => id !== agentId).flatMap(id =>
+      [client.history!(id, page).then(part => withSession(part, id)).catch(() => undefined), ...archived(id)])]);
     const parts = [primary, ...internal.filter((part): part is ConversationHistory => Boolean(part))];
     // Run identities sort by creation time across sessions.
     const runs = [...new Set(parts.flatMap(part => part.messages.map(message => message.runId)))].sort();
@@ -4503,9 +5119,19 @@ ${CHILD_REPORT_GUIDANCE}`;
   }
 
   /** One page of a single Main session of this chat, under the chat's conversation, for that session's tab. */
-  private async sessionHistory(client: AgentRuntimeClient, session: string, before: string | undefined, conversationId: string | undefined): Promise<ConversationHistory> {
-    const part = withSession(await client.history!(session, { limit: 50, ...(before ? { before } : {}) }), session);
-    return { ...(conversationId ? { conversationId } : {}), messages: part.messages, ...(part.nextBefore ? { nextBefore: part.nextBefore } : {}) };
+  private async sessionHistory(client: AgentRuntimeClient, session: string, before: string | undefined, conversationId: string | undefined, earlier: readonly string[] = []): Promise<ConversationHistory> {
+    const limit = 50, page = { limit, ...(before ? { before } : {}) };
+    const part = withSession(await client.history!(session, page), session);
+    if (!earlier.length) return { ...(conversationId ? { conversationId } : {}), messages: part.messages, ...(part.nextBefore ? { nextBefore: part.nextBefore } : {}) };
+    // The session's conversations before its own resets, newest page across all of them.
+    const parts = [part, ...(await Promise.all(earlier.map(id => client.history!(session, { ...page, conversationId: id }).then(value => withSession(value, session)).catch(() => undefined))))
+      .filter((value): value is ConversationHistory => Boolean(value))];
+    const runs = [...new Set(parts.flatMap(value => value.messages.map(message => message.runId)))].sort();
+    const kept = new Set(runs.slice(-limit));
+    const more = runs.length > kept.size || parts.some(value => value.nextBefore);
+    const messages = parts.flatMap(value => value.messages).filter(message => kept.has(message.runId)).sort((left, right) => left.runId.localeCompare(right.runId));
+    const nextBefore = more ? [...kept][0] : undefined;
+    return { ...(conversationId ? { conversationId } : {}), messages, ...(nextBefore ? { nextBefore } : {}) };
   }
 
   private chatOutbox(managed: ManagedPanel): ChatOutbox | undefined {
@@ -4725,14 +5351,10 @@ ${CHILD_REPORT_GUIDANCE}`;
     if (switched) execution = { ...execution, ...(switched.model ? { model: switched.model, reasoningEffort: switched.reasoningEffort as typeof execution.reasoningEffort,
       fast: switched.fast === true } : {}), agentModels: switched.agentModels as typeof execution.agentModels };
     const providerSwitch = switched?.switches.filter(item => item.role !== "main") ?? [];
-    // Main messages carry the chat's proposal numbers: selected and typed references with their original text.
-    const proposalContext = (managed.state.role ?? "main") === "main"
-      ? proposalReferenceContext(text, execution.proposalReferences ?? [], managed.state.agentId
-        ? await (this.topicReferenceStore ??= new TopicReferenceStore(this.context.workspaceState)).read(managed.state.agentId) : EMPTY_TOPIC_REGISTRY)
-      : undefined;
     void managed.controller.send(text, preparedAttachments, {
       messageId: id, receivedAt: this.chatOutbox(managed)?.get(id)?.receivedAt ?? new Date().toISOString(),
       ...(execution.intentAnswer ? { intentAnswer: execution.intentAnswer } : {}),
+      ...(execution.interviewAnswer ? { interviewAnswer: execution.interviewAnswer } : {}),
       ...(execution.documentContext ? { documentContext: execution.documentContext } : {}),
       ...((managed.state.role ?? "main") === "main" && (!managed.state.agentId || executionModeExplicit) ? { executionMode } : {}),
       ...((managed.state.role ?? "main") === "main" ? { ...taskExecution(execution.taskMode), businessMode: execution.businessMode ?? "normal" } : {}),
@@ -4749,9 +5371,9 @@ ${CHILD_REPORT_GUIDANCE}`;
       ...((managed.state.role ?? "main") === "main" && execution.sessionTarget ? { sessionTarget: execution.sessionTarget } : {}),
       ...((managed.state.role ?? "main") === "main" && execution.sessionTarget && execution.interviewTarget === true ? { interviewTarget: true as const } : {}),
       ...((managed.state.role ?? "main") === "main" && execution.sessionTarget && execution.mentionGroup?.length ? { mentionGroup: execution.mentionGroup } : {}),
+      ...((managed.state.role ?? "main") === "main" && execution.sessionTarget && execution.everyone === true ? { everyone: true as const } : {}),
       ...((managed.state.role ?? "main") === "main" && execution.newSession === true ? { newSession: true as const } : {}),
-      ...(execution.proposalReferences?.length ? { proposalReferences: execution.proposalReferences } : {}),
-      ...(proposalContext ? { proposalContext } : {}),
+      ...(execution.shellResults?.length ? { shellContext: userShellContext(execution.shellResults) } : {}),
       ...(providerSwitch.length ? { providerSwitch } : {}),
       ...((managed.state.role ?? "main") !== "main" ? { actor: "human" as const } : {}),
       ...(managed.state.verifiedWorkRunId ? { verifiedWorkRunId: managed.state.verifiedWorkRunId } : {})
@@ -4792,6 +5414,27 @@ ${CHILD_REPORT_GUIDANCE}`;
 
   private statusItemsWrite: Promise<void> = Promise.resolve();
   private pendingStatusWrites = 0;
+
+  /**
+   * Composer shell mode (Human 2026-11-15, "! 누르면 쉘 실행 … 클로드 코드와 같은 방식"): the host runs the command itself, in
+   * the folder the chat's agent works in — its Work isolation worktree while one is connected, else the project — and
+   * never through a model, the router or a runtime session. Logs name the operation only, never the command or output.
+   */
+  private runUserShell(managed: ManagedPanel, id: string, command: string): void {
+    const owner = managed.state?.panelId;
+    if (!owner) return;
+    const cwd = managed.worktree?.workingDirectory ?? managed.state.projectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? homedir();
+    hostLog.info("shell.run", { panelId: owner, id });
+    this.userShell.start(owner, id, command, cwd, {
+      started: () => { void this.post(managed.panel, { type: "shell.started", id, cwd }); },
+      output: snapshot => { void this.post(managed.panel, { type: "shell.output", id, output: snapshot.output, truncated: snapshot.truncated }); },
+      finished: result => {
+        hostLog.info("shell.finished", { panelId: owner, id, exitCode: result.exitCode, signal: result.signal, stopped: result.stopped, durationMs: result.durationMs, failed: Boolean(result.error) });
+        void this.post(managed.panel, { type: "shell.finished", id, exitCode: result.exitCode, signal: result.signal, durationMs: result.durationMs,
+          output: result.output, truncated: result.truncated, stopped: result.stopped, ...(result.error ? { error: result.error } : {}) });
+      }
+    });
+  }
 
   /** Detect provider CLIs again and bring every open chat up to date without a window reload. */
   public refreshProviders(): Promise<void> {
@@ -4870,6 +5513,24 @@ ${CHILD_REPORT_GUIDANCE}`;
   private concurrentSessions(): number {
     const value = vscode.workspace.getConfiguration("agentFactory").get<number>("chat.concurrentSessions", 2);
     return Number.isInteger(value) ? Math.min(4, Math.max(1, value)) : 2;
+  }
+
+  /**
+   * The durable distributor record of one chat (Human 2026-11-15, message 10a88815): `routing/YYYY-MM-DD.jsonl` in the
+   * project's runtime storage, or in this extension's global storage per project when the runtime cannot name it.
+   */
+  private routingLog(managed: ManagedPanel, client: AgentRuntimeClient): RoutingLog {
+    const projectRoot = managed.state.projectRoot ?? "";
+    return createRoutingLog({ chatId: managed.state.panelId,
+      directory: async () => {
+        if (client.runtimeRoot) {
+          try { return join(await client.runtimeRoot(), "routing"); }
+          catch (error) { hostLog.warn("routing.record.location", { panelId: managed.state.panelId, error: describeError(error) }); }
+        }
+        return join(this.context.globalStorageUri.fsPath, "routing", createHash("sha256").update(projectRoot).digest("hex").slice(0, 16));
+      },
+      // Secure-input messages are recorded as "[hidden]"; their text never reaches the record.
+      hidden: messageId => this.secureInputIds(managed).includes(messageId) });
   }
 
   /** Only screen-presentation IDs live here, never an additional copy of the original text. */
@@ -4973,4 +5634,11 @@ function restrictedProfileModels(settings: AgentDefaults): Pick<AgentDefaults, "
   const light = { ...(settings.work ?? {}), ...(settings.workLight ?? {}) };
   if (!settings.explore && !settings.scribe && !Object.keys(light).length) return {};
   return { explore: { ...light, ...(settings.explore ?? {}) }, scribe: { ...light, ...(settings.scribe ?? {}) } };
+}
+
+/** A token count as the chat shows it: 950, 6.2k, 180k. */
+function tokenCount(value: number): string {
+  if (value < 1000) return String(value);
+  if (value < 10_000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  return `${Math.round(value / 1000)}k`;
 }

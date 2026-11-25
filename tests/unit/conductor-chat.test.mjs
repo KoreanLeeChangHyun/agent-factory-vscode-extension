@@ -30,3 +30,46 @@ test("renaming a chat renames its recorded flow without touching its requests", 
   assert.equal(chat.title, "지휘자");
   assert.deepEqual(chat.routes.map(route => route.messageId), ["m1"]);
 });
+
+test("the earliest recorded conductor whose primary session exists is kept; soloists and missing sessions never count", async () => {
+  const { recordedConductors, DEMOTED_CONDUCTOR_TITLE } = await importTypeScript("src/modules/chat/conductor-chat.ts");
+  const flow = (chatId, sessionRole, sessionNumbers, routes = []) => ({ chatId, title: CONDUCTOR_CHAT_TITLE, sessionRole, sessionNumbers, routes, outputs: [] });
+  const original = flow("f3803963", "conductor", { "main-0775-c2": "A03", "main-0775": "A01", "main-0775-c1": "A02" });
+  const second = flow("3afb09dc", "conductor", { "main-83c0": "A07" });
+  const solo = flow("solo", "soloist", { "main-solo": "S001" });
+  const all = new Set(["main-0775", "main-83c0", "main-solo"]);
+  // Saved order must not decide: the chat holding A01 is the earlier conductor.
+  assert.deepEqual(recordedConductors([second, solo, original], id => all.has(id)), [
+    { chatId: "f3803963", agentId: "main-0775" }, { chatId: "3afb09dc", agentId: "main-83c0" }]);
+  assert.deepEqual(recordedConductors([second, original], id => id !== "main-0775"), [{ chatId: "3afb09dc", agentId: "main-83c0" }],
+    "a conductor whose runtime session was deleted is not recovered");
+  // A chat whose numbers were never given falls back to its first recorded message, then to record order.
+  const early = flow("early", "conductor", {}, [{ agentId: "main-e-c1", observedAt: "2026-11-01T00:00:00Z" }]);
+  const late = flow("late", "conductor", {}, [{ agentId: "main-l", observedAt: "2026-11-20T00:00:00Z" }]);
+  assert.deepEqual(recordedConductors([late, early], () => true).map(chat => [chat.chatId, chat.agentId]), [["early", "main-e"], ["late", "main-l"]]);
+  assert.equal(conductorRenameRefusal(false, DEMOTED_CONDUCTOR_TITLE), undefined, "the demoted name is not the reserved name");
+});
+
+test("a demoted conductor becomes an ordinary soloist chat; its owner numbers are kept unused and soloists are never demoted", () => {
+  const route = (messageId, agentId, observedAt) => ({ messageId, producer: "chat", revision: 1, status: "completed", agentId, observedAt });
+  const store = new MessageFlowStore([
+    { chatId: "kept", title: CONDUCTOR_CHAT_TITLE, sessionRole: "conductor", sessionNumbers: { "main-a": "A01", "main-a-c1": "A02" }, routes: [], outputs: [] },
+    { chatId: "solo", title: "단독", sessionRole: "soloist", sessionNumbers: { "main-s": "S001" }, routes: [route("s1", "main-s", "2026-11-20T00:00:00Z")], outputs: [] },
+    { chatId: "later", title: CONDUCTOR_CHAT_TITLE, sessionRole: "conductor", sessionNumbers: { "main-b": "A03" }, sessionLabels: { "main-b": "검토" },
+      routes: [route("b1", "main-b", "2026-11-24T00:00:00Z")], outputs: [] }
+  ]);
+  assert.equal(store.demoteConductor("solo", "다른 이름"), false, "a soloist chat is never changed by the one-conductor rule");
+  assert.equal(store.demoteConductor("later", "지휘자 (정리됨)"), true);
+  assert.equal(store.demoteConductor("later", "지휘자 (정리됨)"), false, "demotion happens once");
+  const later = store.snapshot().find(chat => chat.chatId === "later");
+  assert.equal(later.sessionRole, "soloist");
+  assert.deepEqual(later.sessionNumbers, { "main-b": "S002" });
+  assert.deepEqual(later.formerConductorNumbers, { "main-b": "A03" });
+  assert.deepEqual(later.sessionLabels, { "main-b": "검토" });
+  assert.deepEqual(later.routes.map(item => item.messageId), ["b1"]);
+  assert.equal(store.sessionNumber("later", "main-b"), "S002");
+  assert.equal(store.addSession("later", "main-b-c1"), undefined, "a soloist chat takes no conductor owners");
+  // A03 stays reserved across a reload: the next conductor owner is A04.
+  const reloaded = new MessageFlowStore(store.snapshot());
+  assert.equal(reloaded.addSession("kept", "main-a-c2"), "A04");
+});

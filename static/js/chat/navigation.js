@@ -337,6 +337,16 @@ globalThis.AgentFactoryChat.navigation = function (host) {
   }
 
   function updateQuestionControl() {
+    // A conductor chat's two-bubble button opens the owners' room instead (Human 2026-11-15, message 99d1efd1).
+    if (state.role === "main" && state.conductorChat === true) {
+      const open = document.querySelector(".timeline-region")?.classList.contains("owner-room-open") === true;
+      questionButton.title = t(open ? "ownerRoom.back" : "ownerRoom.title");
+      questionButton.setAttribute("aria-label", questionButton.title);
+      questionButton.removeAttribute("aria-haspopup"); questionButton.removeAttribute("aria-controls");
+      questionButton.setAttribute("aria-pressed", String(open));
+      return;
+    }
+    questionButton.setAttribute("aria-haspopup", "dialog"); questionButton.setAttribute("aria-controls", "question-menu"); questionButton.removeAttribute("aria-pressed");
     const count = indexedTimeline().questions.length;
     questionButton.title = t("toolbar.questions", count);
     questionButton.setAttribute("aria-label", questionButton.title);

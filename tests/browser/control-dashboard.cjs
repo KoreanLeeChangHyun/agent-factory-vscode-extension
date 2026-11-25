@@ -201,7 +201,7 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await projectSegments.count(),3,'A shared time bucket stacks one segment per provider');
   const projectColors=await projectSegments.evaluateAll(bars=>bars.map(bar=>[bar.dataset.tokenProvider,getComputedStyle(bar).fill]));
   assert.deepEqual(projectColors,historyColors,'Account and project charts share provider colors');
-  const palette=['--vscode-charts-green','--vscode-charts-orange','--vscode-charts-blue'];
+  const palette=['--vscode-charts-purple','--vscode-charts-orange','--vscode-charts-blue'];
   const priorPalette=await page.evaluate(palette=>palette.map(key=>document.documentElement.style.getPropertyValue(key)),palette);
   await page.evaluate(palette=>palette.forEach((key,i)=>document.documentElement.style.setProperty(key,['#009966','#cc5500','#0066cc'][i])),palette);
   assert.deepEqual(await projectSegments.evaluateAll(bars=>bars.map(bar=>getComputedStyle(bar).fill)),['rgb(0, 153, 102)','rgb(204, 85, 0)','rgb(0, 102, 204)'],'Provider token colors follow host theme variables');
@@ -288,37 +288,42 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await value('inputTokens').innerText(),'1,500');
   assert.deepEqual(await field('model').locator('option').evaluateAll(options=>options.map(option=>option.value)),['','claude-test','gpt-test']);
   await page.locator('.dashboard-chart-bucket[role="button"]').first().click();
-  let multiSelection=await latest('control.logs.open');
-  assert.deepEqual(multiSelection.providers,['codex','claude'],'Drilldown keeps the complete selected provider subset');
-  await emit({type:'control.center.project',view:'logs'});await emit({type:'control.logs.selection',selection:multiSelection});
-  assert.deepEqual((await latest('logs.read.request')).query.providers,['codex','claude']);
-  assert.match(await page.locator('#control-logs .logs-selection-scope').innerText(),/OpenAI, Anthropic/);
-  await openControlView(page,'dashboard');await report();
+  // The logs are a tab of this dashboard: a drilldown switches to it in place instead of opening another editor.
+  assert.equal(await page.locator('[data-dashboard-tab="logs"]').getAttribute('aria-selected'),'true','Drilldown opens the dashboard logs tab');
+  assert.equal(await page.locator('#dashboard-panel-logs').isVisible(),true);
+  assert.equal(await page.evaluate(()=>window.sentMessages.filter(item=>item.type==='control.logs.open').length),0,'The dashboard does not open a separate logs editor');
+  assert.deepEqual((await latest('logs.read.request')).query.providers,['codex','claude'],'Drilldown keeps the complete selected provider subset');
+  assert.match(await page.locator('#dashboard-panel-logs .logs-selection-scope').innerText(),/OpenAI, Anthropic/);
+  assert.equal(await page.locator('#control-tools [data-log-field="request"]').isVisible(),true,'The request field joins the dashboard header on the logs tab');
+  const readsBefore=await page.evaluate(()=>window.sentMessages.filter(item=>item.type==='logs.read.request').length);
+  await page.locator('.dashboard-refresh').click();
+  assert.equal(await page.evaluate(()=>window.sentMessages.filter(item=>item.type==='logs.read.request').length),readsBefore+1,'The dashboard refresh reads the logs again on the logs tab');
+  assert.equal(await page.locator('#control-tools .logs-toolbar:has([data-log-field="request"]) .maestro-icon-button').isVisible(),false,'One refresh button serves the whole dashboard');
+  await showTab('tokens');await report();
+  assert.equal(await page.locator('#control-tools [data-log-field="request"]').isVisible(),false,'Other dashboard tabs hide the log request field');
   await selectProviders('project',['codex']);
   assert.equal(await value('inputTokens').innerText(), '1,000');
   assert.deepEqual(await field('model').locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'gpt-test']);
   await field('model').selectOption('gpt-test');
   await page.locator('.dashboard-breakdown .dashboard-model-link').click();
-  let selection = await latest('control.logs.open');
+  let selection = (await latest('logs.read.request')).query;
   assert.equal(selection.provider, 'codex'); assert.equal(selection.model, 'gpt-test');
   assert.ok(selection.runFrom && selection.runTo); assert.equal(selection.agentId, undefined, 'An aggregate opens the matching set of runs');
-  const query = { provider: selection.provider, model: selection.model, runFrom: selection.runFrom, runTo: selection.runTo };
-  await emit({ type: 'control.center.project', view: 'logs' });
-  await emit({ type: 'control.logs.selection', selection: query });
-  assert.deepEqual((await latest('logs.read.request')).query, { ...query, offset: 0 });
-  assert.match(await page.locator('#control-logs .logs-selection-scope').innerText(), /OpenAI.*gpt-test/);
+  assert.equal(selection.offset, 0);
+  assert.match(await page.locator('#dashboard-panel-logs .logs-selection-scope').innerText(), /OpenAI.*gpt-test/);
   await page.getByRole('button', { name: '조건 해제' }).click();
   assert.equal((await latest('logs.read.request')).query.provider, undefined);
-  await openControlView(page, 'dashboard'); await report();
+  await showTab('tokens'); await report();
   assert.equal(await providerButton('project','codex').getAttribute('aria-pressed'), 'true');
   assert.equal(await providerButton('project','claude').getAttribute('aria-pressed'), 'false');
   await field('period').selectOption('today'); await field('unit').selectOption('hour'); await field('metric').selectOption('outputTokens');
   const bucket = page.locator('.dashboard-chart-bucket[role="button"]').first();
   assert.match(await bucket.getAttribute('aria-label'), /출력 토큰: 100/);
   await bucket.focus(); await page.keyboard.press('Enter');
-  selection = await latest('control.logs.open');
+  selection = (await latest('logs.read.request')).query;
   assert.equal(selection.provider, 'codex'); assert.equal(selection.model, 'gpt-test');
   assert.ok(Date.parse(selection.runFrom) <= Date.parse(a.at) && Date.parse(selection.runTo) > Date.parse(a.at));
+  await showTab('tokens');
   await selectProviders('project',[]);
   assert.equal(await value('inputTokens').innerText(),'미확인','No selected providers does not fall back to all providers');
   await selectProviders('project',null); await field('period').selectOption('custom');
@@ -331,7 +336,8 @@ exports.checkControlDashboard = async function (page) {
   assert.match(await page.locator('.dashboard-data-note').allTextContents().then(lines => lines.join(' ')), /시간이 없는 1개/);
   assert.equal(await page.locator('.dashboard-breakdown .dashboard-table tbody tr').count(), 4);
   await page.locator('.dashboard-breakdown .dashboard-table tbody tr[data-provider=""] .dashboard-model-link').click();
-  selection = await latest('control.logs.open'); assert.equal(selection.provider, ''); assert.equal(selection.model, ''); assert.equal(selection.runFrom, undefined);
+  selection = (await latest('logs.read.request')).query; assert.equal(selection.provider, ''); assert.equal(selection.model, ''); assert.equal(selection.runFrom, undefined);
+  await showTab('tokens');
   await field('metric').selectOption('inputTokens');
   for (const [width, height] of [[1100, 850], [910, 1018], [842, 982], [465, 556], [721, 402], [360, 700]]) {
     await page.setViewportSize({ width, height });
@@ -452,7 +458,7 @@ exports.checkControlDashboard = async function (page) {
   await page.locator('#dashboard-panel-resources .dashboard-analysis-runs button').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#dashboard-panel-resources .dashboard-analysis-runs button').count(), 1);
   await page.locator('#dashboard-panel-resources .dashboard-analysis-runs button').click();
-  assert.equal((await latest('control.logs.open')).runId, a.runId);
+  assert.equal((await latest('logs.read.request')).query.runId, a.runId);
   await showTab('questions');
   assert.match(await page.locator('#dashboard-panel-questions').innerText(), /규칙으로 추정/);
   assert.match(await page.locator('[data-analysis-group="research"]').innerText(), /50%/);
@@ -499,7 +505,7 @@ exports.checkControlDashboard = async function (page) {
   await field('period').selectOption('week');
   await showTab('overview');
   const geometry = await page.locator('#control-dashboard').boundingBox(), toolbar = await page.locator('.dashboard-toolbar').boundingBox();
-  for (const name of ['tokens', 'resources', 'questions', 'overview']) {
+  for (const name of ['tokens', 'resources', 'questions', 'logs', 'overview']) {
     await showTab(name);
     assert.deepEqual(await page.locator('#control-dashboard').boundingBox(), geometry, 'Tab content never resizes the dashboard');
     assert.deepEqual(await page.locator('.dashboard-toolbar').boundingBox(), toolbar, 'Navigation stays in place');
@@ -514,7 +520,7 @@ exports.checkControlDashboard = async function (page) {
   await page.setViewportSize({ width: 1100, height: 850 });
   await page.locator('[data-dashboard-tab="overview"]').focus(); await page.keyboard.press('ArrowRight');
   assert.equal(await page.locator('[data-dashboard-tab="tokens"]').getAttribute('aria-selected'), 'true');
-  await page.keyboard.press('End'); assert.equal(await page.locator('[data-dashboard-tab="questions"]').getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('End'); assert.equal(await page.locator('[data-dashboard-tab="logs"]').getAttribute('aria-selected'), 'true', 'The logs are the last dashboard tab');
   await showTab('overview'); await accountReport(); await report();
   await page.clock.install();
   const beforeDelay = await loadingGeometry();
