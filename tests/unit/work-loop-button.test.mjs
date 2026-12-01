@@ -5,8 +5,10 @@ import test from "node:test";
 import { readChatSource } from "../support/chat-source.mjs";
 
 const script = await readChatSource();
-const submit = script.slice(script.indexOf("  function submit("), script.indexOf("  function cancelRun("))
-  // submit() resolves delegated model settings through these helpers.
+const submit = script.slice(script.indexOf("  function submit("), script.indexOf("  return { submit,"))
+  // The chat.js action helpers submit() calls (enterAction, singleSettings, workIsolationActive, ...).
+  + script.slice(script.indexOf("  function startDocsAudit("), script.indexOf("  function cancelRun("))
+  // submit() lives in chat/composer.js and resolves delegated model settings through these helpers.
   + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function createAgentSettingControl('))
   + script.slice(script.indexOf('  function agentFastMode('), script.indexOf('  function modelVendor('));
 const controls = script.slice(script.indexOf("  function updateSendButton()"), script.indexOf("  function updateRunControls()"));
@@ -47,7 +49,9 @@ test("mode submission preserves the draft, actual image reference and selected m
   assert.equal(context.state.pendingRequests[0].attachments[0].previewUri, "vscode-resource://input.png");
   assert.doesNotMatch(context.state.pendingRequests[0].text, /Work → Verification/);
   assert.equal(context.prompt.value, "");
-  assert.equal(context.timeline.scrollTop, 500);
+  // With automatic scrolling OFF, sending leaves the reader where they are (Human 2026-11-14,
+  // "엔터 쳤을때 자동으로 맨 아래로 되는것도 옵션이여야"); the earlier one-time reveal on send was removed.
+  assert.equal(context.timeline.scrollTop, 0);
   assert.notEqual(context.state.autoScroll, true);
   run("submit()");
   assert.equal(sent.length, 1);
@@ -219,7 +223,7 @@ test("host derives the objective from chat text and rejects blank goals before d
   const calls = [];
   let isolation = false;
   // No provider has run out here, so the automatic provider switch changes nothing.
-  const host = { context: {}, chatOutbox: () => undefined, async ensureController() {}, async post() {}, workIsolation: () => isolation, async providerSwitch() {} };
+  const host = { context: {}, chatQueue: { outbox: () => undefined, dispatch: (target, input) => void target.controller.send(input.text, input.prepared, input.execution, () => {}) }, async ensureController() {}, async post() {}, workIsolation: () => isolation, async providerSwitch() {} };
   const managed = {
     state: { role: "main", panelId: "panel" },
     controller: { async send(text, attachments, execution, onStarted) { calls.push(execution); onStarted(); } }

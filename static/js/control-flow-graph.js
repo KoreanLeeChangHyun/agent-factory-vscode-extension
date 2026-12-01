@@ -69,7 +69,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     });
     return control;
   }
-  const status = filterButtons("conductorFlow.filter.status", ["all", "running", "waiting", "failed", "completed", "cancelled", "unknown"], "all");
+  const status = filterButtons("conductorFlow.filter.status", globalThis.AgentFactoryRunStatus.flow.filters, "all");
   const period = filterButtons("conductorFlow.filter.period", ["all", "today", "week", "custom"], "all");
   const questionLimit = document.createElement("input"); questionLimit.type = "number"; questionLimit.min = "1"; questionLimit.step = "1";
   let perSession = Number.isSafeInteger(host.perSession) && host.perSession > 0 ? host.perSession : 5;
@@ -184,7 +184,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       : ["unknown", "unconfirmed"].includes(status) ? t("conductorFlow.distribution.noEvidence") : t("conductorFlow.distribution.assigned");
     if (["unknown", "unconfirmed"].includes(status)) return t("conductorFlow.distribution.noEvidence");
     if (["running", "interviewing", "planning"].includes(status)) return t("conductorFlow.distribution.working");
-    if (["failed", "cancelled"].includes(status)) return t("conductorFlow.distribution.none");
+    if (globalThis.AgentFactoryRunStatus.unsuccessful.includes(status)) return t("conductorFlow.distribution.none");
     return t("conductorFlow.distribution.direct");
   }
   const stageText = item => symbolOf(item) + " " + statusText(item) + (item.tracked?.stalled ? " · " + t("requests.stalled") : "");
@@ -216,7 +216,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     const state = document.createElement("span"); state.className = "flow-request-stage"; state.dataset.stage = displayStatus(flow.root); state.textContent = stageText(flow.root);
     // Who acts next and why, then the question or failure and the latest correction, like a chat request row.
     const parts = [t("requests.next." + tracked.next), t("requests.reason." + tracked.reason)];
-    if (tracked.detail && ["failed", "needs-human-decision", "interviewing", "planning"].includes(tracked.stage)) parts.push(oneLine(tracked.detail).slice(0, 240));
+    if (tracked.detail && globalThis.AgentFactoryRunStatus.flow.detailStages.includes(tracked.stage)) parts.push(oneLine(tracked.detail).slice(0, 240));
     const correction = tracked.corrections?.at(-1);
     if (correction) parts.push(t(correction.kind === "answer" ? "requests.answer" : "requests.correction", oneLine(correction.text)));
     info.append(state, " " + parts.join(" · ")); info.title = info.textContent;
@@ -499,7 +499,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
       } else if (compact) {
         // One title and one state. A delegated request uses its linked performers' states instead of repeating them.
         // A decision or failed request still needs attention even when its performer has finished.
-        const showState = item.kind !== "domain" && (!item.hasPerformers || item.tracked?.next === "user" || ["failed", "cancelled", "needs-human-decision"].includes(item.status));
+        const showState = item.kind !== "domain" && (!item.hasPerformers || item.tracked?.next === "user" || globalThis.AgentFactoryRunStatus.flow.stateShown.includes(item.status));
         const titleWidth = Math.min(item.titleWidth || nodeWidth, nodeWidth - (showState ? stateWidth + 12 : 0));
         const originWidth = item.origin ? Math.min(160, Math.max(0, titleWidth - 100) * .4) : 0;
         text(lines(titleText(item), Math.max(40, titleWidth - 20 - originWidth), 1, "600")[0], 10, 15, "flow-node-title");

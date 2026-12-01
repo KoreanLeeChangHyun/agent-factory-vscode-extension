@@ -3,17 +3,14 @@ import type { AttachmentReference } from "../../common/types/attachment";
 import type { ExecutionOptions } from "../../common/types/agent-runtime";
 import type { MessageSubmission } from "../../protocol/messages";
 import { fileURLToPath } from "node:url";
+import type { QueuedMessage } from "../chat-queue/index";
 import { localize } from "../../common/localization";
 import { withBusinessMode } from "../../common/types/business-mode";
 import { withInspectionGuidance, withContractExecutionGuidance } from "./task-selection";
 import { backgroundWorkflowGuidance, delegatedModelGuidance, delegatedPermissionGuidance, orchestratorModeGuidance, taskWorkspaceGuidance, workIsolationUnavailableGuidance } from "./delegation-guidance";
 
-export interface PendingSend {
-  readonly handoffId?: string;
-  readonly handoffRecord?: Promise<string[]>;
-  readonly text: string;
-  readonly attachments: readonly AttachmentReference[];
-  readonly execution: ExecutionOptions;
+/** A queued message with the host's routing observation (the queue item of `modules/chat-queue`). */
+export interface PendingSend extends QueuedMessage {
   /** Host routing observation, never inferred by the receiving Main from prior performer history. */
   readonly routing?: { readonly agentId: string;
     /** The destination name the user gave that matched no session of this chat. */
@@ -24,9 +21,6 @@ export interface PendingSend {
     readonly hiddenTarget?: string;
     /** The destination session's fixed number and the role the Human assigned to it. */
     readonly identity?: SessionIdentity };
-  readonly resolve?: () => void;
-  readonly onStarted?: (submission: MessageSubmission) => void;
-  readonly onFailure?: (error: unknown) => void;
 }
 
 export function mergePendingSends(items: readonly PendingSend[], workProfileRecorded = false, failureClassReported = false, taskWorkspaces = false, workIsolation = false, restrictedProfiles = false, roleDirectExceptions = false, taskAllocation = false, modelRecommendation = false, conductorGuidance = false): Pick<PendingSend, "text" | "attachments" | "execution"> & { submissions: MessageSubmission[] } {

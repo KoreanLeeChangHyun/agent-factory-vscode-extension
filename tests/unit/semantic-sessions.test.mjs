@@ -5,6 +5,12 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 
 const { ChatSemanticSessions } = await importTypeScript('src/infrastructure/codex/semantic-sessions.ts');
 const tick = () => new Promise(resolve => setImmediate(resolve));
+// run() first creates its session directory on disk, so the number of event-loop turns before the model call
+// depends on system load; wait for the expected calls instead of counting turns.
+async function until(condition, limit = 5000) {
+  const end = Date.now() + limit;
+  while (!condition()) { if (Date.now() > end) return; await tick(); }
+}
 const settings = { model: 'gpt-test', reasoningEffort: 'low', fast: false };
 
 test('router and output each own two sessions; compaction never blocks the peer or couples the two roles', async () => {
@@ -52,14 +58,14 @@ test('requests serialize inside a role while the other role continues; settings 
   const a = sessions.run('router', 'A', {}, settings, signal);
   const b = sessions.run('router', 'B', {}, settings, signal);
   const output = sessions.run('editor', 'O', {}, settings, signal);
-  await tick(); await tick();
+  await until(() => calls.length >= 2);
   assert.deepEqual(calls.map(call => call.prompt), ['A', 'O']);
-  pending[0]({ ok: true }); await a; await tick();
+  pending[0]({ ok: true }); await a; await until(() => calls.length >= 3);
   assert.equal(calls[2].prompt, 'B'); assert.equal(calls[2].previous, 'A');
   pending[2]({ ok: true }); pending[1]({ ok: true });
   await Promise.all([b, output]);
   const changed = sessions.run('router', 'new-model', {}, { model: 'claude-test' }, signal);
-  await tick();
+  await until(() => calls.length >= 4);
   assert.equal(calls[3].previous, undefined);
   pending[3]({ ok: true }); await changed;
   sessions.dispose();

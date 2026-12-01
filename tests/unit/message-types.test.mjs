@@ -117,8 +117,8 @@ const dynamicSends = {
   'static/js/work-detail.js { channel: "agent-factory-work-host", chatId, action: data.message ? "message" : "mode", ...data }': [],
   // The configuration-only API forwards the already-checked call sites below through canPost.
   'static/js/chat.js message': [],
-  // chat.js submitMessage: `message` holds id, text and settings and no `type`, so the spread cannot rename the request.
-  'static/js/chat.js { type: "chat.send", ...message }': ["chat.send"],
+  // composer.js submit and sendEditedMessage: `message` holds id, text and settings and no `type`, so the spread cannot rename the request.
+  'static/js/chat/composer.js { type: "chat.send", ...message }': ["chat.send"],
   // providers.js startInstall: its three callers pass literal provider update or CLI install requests.
   'static/js/chat/providers.js message': ["providers.update", "providers.cli.install"],
   // bot.js saveBotPrompt: botPromptPending is assigned { requestId, prompt, character } on the preceding lines.
@@ -309,7 +309,13 @@ test("every chat request type is sent, validated, handled and declared under the
   assertOnly("validator allow-list and parser cases disagree", [...difference(allowed, parsed), ...difference(parsed, allowed)], validatorListDisagreements);
 
   const handler = find(parse(panelManagerPath), node => ts.isMethodDeclaration(node) && node.name.getText() === "handleMessage", "handleMessage");
-  const handled = switchCases("handleMessage", handler, "message.type");
+  // The panel shell hands a feature's messages to that feature's host (src/modules/<feature>/host.ts, `handle`).
+  const featureHosts = readdirSync(new URL("src/modules/", root), { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && readdirSync(new URL(`src/modules/${entry.name}/`, root)).includes("host.ts"))
+    .map(entry => `src/modules/${entry.name}/host.ts`).sort();
+  assert.ok(featureHosts.length > 0, "no feature host was found; update the extractor in this test");
+  const handled = unique([switchCases("handleMessage", handler, "message.type"), ...featureHosts.map(path => switchCases(path,
+    find(parse(path), node => ts.isMethodDeclaration(node) && node.name.getText() === "handle", `${path} handle`), "message.type"))].flat());
   const declared = declaredTypes("ClientMessage");
 
   assertOnly("sent by the chat webview but rejected by parseClientMessage", difference(sent, accepted), sentButNotValidated);

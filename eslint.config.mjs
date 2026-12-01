@@ -47,7 +47,7 @@ export default [
   },
   {
     // Also exported through module.exports for the Node unit tests.
-    files: ["static/js/localization.js", "static/js/icon-set.js"],
+    files: ["static/js/localization.js", "static/js/icon-set.js", "static/js/rules/*.js"],
     languageOptions: { globals: { module: "readonly" } }
   },
   {

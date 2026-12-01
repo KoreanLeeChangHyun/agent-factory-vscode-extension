@@ -1,7 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { isContext, runInContext, runInNewContext } from "node:vm";
 
 const directory = new URL("../../static/js/", import.meta.url);
+/** The shared rule script every webview page loads before its feature scripts (templates/*.html). */
+export const AgentFactoryRunStatus = createRequire(import.meta.url)("../../static/js/rules/run-status.js");
 // Test workers inspect immutable checkout sources. Keep only the source string;
 // every harness still owns its mutable VM context. A new run reads the files again.
 let chatSource;
@@ -46,6 +49,7 @@ function lexicalBinding(context, key) {
 }
 
 export function withChatFeatures(context) {
+  if (!("AgentFactoryRunStatus" in context)) context.AgentFactoryRunStatus = AgentFactoryRunStatus;
   for (const name of [...featureInstances, "host"]) {
     if (name in context) continue;
     context[name] = new Proxy({}, {

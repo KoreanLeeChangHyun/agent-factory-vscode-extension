@@ -1,4 +1,5 @@
 import type { ChatOutput, MessageRoute, PresentedRun } from "./output-presenter";
+import { runStatus } from "../../common/run-status";
 
 /** UI observations only. Cached observations never resume or complete an execution. */
 export interface ConversationFlow {
@@ -68,7 +69,7 @@ export type FlowOutput = ChatOutput & { readonly restored?: boolean; readonly ob
 export type SettledRun = PresentedRun & { readonly settled?: true; readonly recovered?: true; readonly endedAt?: string };
 
 /** Runtime states that end a run's own execution. A Human decision is an end state of the run, not a completion. */
-const SETTLED_STATES = new Set(["completed", "needs-human-decision", "failed", "cancelled"]);
+const SETTLED_STATES = new Set(runStatus.settled);
 /** Settled observations come from the runtime record, not from the chat that started them. */
 const SETTLED_PRODUCER = "runtime-status";
 const RECOVERED_PRODUCER = "runtime-recovery";
@@ -405,7 +406,7 @@ export class MessageFlowStore {
   public pending(chatId: string, messageId: string): FlowRoute | undefined {
     const chat = this.chats.get(chatId);
     if (!chat || chat.dismissed?.[messageId] || chat.outputs.some(output => output.runs.some(run => (run.messageIds ?? []).includes(messageId)))) return undefined;
-    return chat.routes.find(route => route.messageId === messageId && (!route.agentId && ["failed", "cancelled"].includes(route.status) || startFailed(route)));
+    return chat.routes.find(route => route.messageId === messageId && (!route.agentId && runStatus.unsuccessful.includes(route.status) || startFailed(route)));
   }
 
   public dismissPending(chatId: string, messageId: string): boolean {

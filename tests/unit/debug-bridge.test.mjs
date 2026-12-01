@@ -87,7 +87,7 @@ function fixture(options = {}) {
 
 test("a send request drives the chat composer, traces both directions and settles with routing, runs and answers", async t => {
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture();
   const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
@@ -134,7 +134,7 @@ test("a send request drives the chat composer, traces both directions and settle
 
 test("a send waits for the Editor's combined answer before it settles", async t => {
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture({ editorMs: 250 });
   const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
@@ -147,7 +147,7 @@ test("a send waits for the Editor's combined answer before it settles", async t 
 
 test("clear, snapshot, status, unknown chats and invalid requests produce explicit results", async t => {
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture();
   const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
@@ -190,7 +190,7 @@ test("requests and webview reports are validated strictly", () => {
 test("a request that leaves its chat in two tabs fails, and a reload is not checked before the restart", async t => {
   // Human report 2026-10-18: restarts left a restored "지휘자" tab beside a newly opened one.
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture();
   let reloads = 0;
   host.reload = async () => { reloads++; };
@@ -213,7 +213,7 @@ test("a request that leaves its chat in two tabs fails, and a reload is not chec
 
 test("a capture writes the chat's serialized document beside the trace and reports where it is", async t => {
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture();
   const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());
@@ -246,7 +246,7 @@ test("live form controls require an explicit kept capture and reject arbitrary a
 test("a send waits for work the conductor delegated and records the conductor's report of it", async t => {
   // 2026-10-18 Worker test: the send settled on "작업자에게 위임했습니다", before the Worker ran and its report arrived.
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture();
   const worker = { agentId: "worker-w1", runId: "run-w1", status: "running", sessionAgentId: "main-root-c1", profile: "workLight", provider: "claude", model: "claude-sonnet-5-5" };
   state.delegation = { pending: true, runs: [worker] };
@@ -290,7 +290,7 @@ test("a send waits for work the conductor delegated and records the conductor's 
 test("a test the previous extension host left running is marked interrupted when the bridge starts", async t => {
   // 2026-10-18: a window reload during W2 ended the bridge session; its result stayed "running" and the CLI waited on.
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture();
   const { mkdir } = await import("node:fs/promises");
   await mkdir(join(directory, "results"), { recursive: true });
@@ -313,7 +313,7 @@ test("a test the previous extension host left running is marked interrupted when
 test("a capture with a view captures that control center screen and closes a screen it opened", async t => {
   // 2026-10-18: the AI needs the control center as rendered, not only the chat.
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture();
   const targets = [];
   let closed = 0;
@@ -350,7 +350,7 @@ test("a capture with a view captures that control center screen and closes a scr
 test("sandbox observation reset carries explicit authorization without reopening an old chat", async t => {
   assert.throws(() => parseRequest({ schemaVersion: 1, id: "reset", action: "reset-sandbox-view" }), /authorization/);
   const directory = await mkdtemp(join(tmpdir(), "af-debug-reset-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture();
   const references = [];
   host.resetSandboxView = async reference => { references.push(reference); return { clearedChats: 3, clearedFlows: 6 }; };
@@ -368,7 +368,7 @@ test("sandbox observation reset carries explicit authorization without reopening
 
 test("an earlier test's open question does not settle a new send as a decision", async t => {
   const directory = await mkdtemp(join(tmpdir(), "af-debug-bridge-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const { state, host } = fixture({ staleDecision: true });
   const bridge = state.bridge = new DebugBridge(directory, host, undefined, FAST);
   t.after(() => bridge.dispose());

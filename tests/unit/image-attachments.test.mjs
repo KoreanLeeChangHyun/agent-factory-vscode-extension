@@ -116,8 +116,12 @@ test("preview rendering opens only host-owned attachment identifiers and drops b
 
 test("sent image history retains host files while releasing only the composer budget", async function () {
   const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+  const queueHost = await readFile(new URL("../../src/modules/chat-queue/host.ts", import.meta.url), "utf8");
   const webview = await readChatSource();
-  assert.match(panel, /finally\(\(\) => \{[\s\S]*managed\.imageAttachments\.delete\(item\.id\)/);
+  // The queue host releases the composer images once a run took the input; the panel port deletes them.
+  assert.match(queueHost, /finally\(\(\) => \{[\s\S]*this\.ports\.attachmentsSent\(managed, attachments\)/);
+  assert.match(panel, /attachmentsSent: \(managed, attachments\) => \{[\s\S]*managed\.imageAttachments\.delete\(item\.id\)/);
+  assert.doesNotMatch(queueHost, /removeImageAttachment/);
   assert.doesNotMatch(panel, /finally\(\(\) => Promise\.all\(attachments[\s\S]*removeImageAttachment/);
   assert.match(webview, /attachments: submittedAttachments/);
   assert.match(webview, /case "attachments\.restored"/);

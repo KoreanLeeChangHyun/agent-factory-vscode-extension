@@ -107,6 +107,11 @@ test('stop ends the whole process group, children included', async () => {
   assert.equal(result.stopped, true);
   assert.equal(result.exitCode, null);
   assert.equal(result.signal, 'SIGTERM');
+  // Killed children leave the group once they are reaped, which can trail the shell's exit under load.
+  for (const deadline = Date.now() + 2000; Date.now() < deadline;) {
+    try { process.kill(-pid, 0); } catch { break; }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
   assert.throws(() => process.kill(-pid, 0), /ESRCH/, 'no process of the group is left');
   assert.equal(runner.stop('panel', 'long'), false);
 });

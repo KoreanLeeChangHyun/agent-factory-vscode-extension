@@ -49,6 +49,7 @@ import { lstat, mkdtemp, open as openFile, readdir, realpath, rm, writeFile } fr
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { AsyncCache } from "../../../common/async-cache";
+import { runStatus } from "../../../common/run-status";
 import { parseInterviewQuestion } from "../../../common/types/business-mode";
 import type { ProjectTaskEntry, TeamHistory, TeamActivity, TeamMemberProfile, TeamRoomEntry, TeamRoomEntryKind, TeamRoomSummary, TeamRoster, TeamStatusRow, TeamWorker } from "../../../protocol/messages";
 import type { RequestView, ToolCatalogEntry } from "../../../protocol/messages";
@@ -948,7 +949,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       if (state.agentId !== agentId || state.runId !== entry.name) throw new Error("Invalid conversation history run binding.");
       const id = typeof state.conversationId === "string" ? state.conversationId : null;
       if (id === current || (id !== null && !MANAGED_ID.test(id))) continue;
-      if (!["completed", "failed", "cancelled", "needs-human-decision"].includes(String(state.status))) continue;
+      if (!runStatus.settled.includes(String(state.status))) continue;
       const startedAt = typeof state.acceptedAt === "string" ? state.acceptedAt : entry.name;
       const previous = groups.get(id);
       groups.set(id, { conversationId: id, startedAt: previous && previous.startedAt < startedAt ? previous.startedAt : startedAt, runCount: (previous?.runCount ?? 0) + 1 });
@@ -1053,7 +1054,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
         try { state = readRecord(JSON.parse((await readManagedBytes(path, 256 * 1024)).toString("utf8")), "history run"); }
         catch (error) { if (isMissingFile(error)) continue; throw error; }
         if (state.agentId !== agentId || state.runId !== entry.name) throw new Error("Invalid conversation history run binding.");
-        if ((state.conversationId ?? undefined) === conversationId && ["completed", "failed", "cancelled", "needs-human-decision"].includes(String(state.status))) selected.push(entry);
+        if ((state.conversationId ?? undefined) === conversationId && runStatus.settled.includes(String(state.status))) selected.push(entry);
       }
     } else selected.push(...ordered);
     const page = options ? selected.slice(-options.limit) : selected;
@@ -1066,7 +1067,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       if (state.agentId !== agentId || state.runId !== entry.name) throw new Error("Invalid conversation history run binding.");
       if ((state.conversationId ?? undefined) !== conversationId) continue;
       // The controller replays active-run events separately after history is restored.
-      if (!["completed", "failed", "cancelled", "needs-human-decision"].includes(String(state.status))) continue;
+      if (!runStatus.settled.includes(String(state.status))) continue;
       const requestPath = await this.managedPath(agentId, "runs", entry.name, "request.md");
       const request = (await readManagedBytes(requestPath, 8 * 1024 * 1024)).toString("utf8");
 
@@ -1074,7 +1075,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       const options = readRecordOrUndefined(state.executionOptions);
       messages.push({ type: "user", id: `history-user-${entry.name}`, runId: entry.name,
         ...historyPresentation(request, taskMode, options?.goalMode === true) });
-      if (["completed", "failed", "cancelled", "needs-human-decision"].includes(String(state.status))) {
+      if (runStatus.settled.includes(String(state.status))) {
         const eventsPath = await this.managedPath(agentId, "runs", entry.name, "events.jsonl");
         try {
           const rawEvents = (await readManagedBytes(eventsPath, MAX_EVENTS_BYTES)).toString("utf8");
@@ -2179,7 +2180,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   public async handoffWorker(agentId: string, loopId: string, toModel: string, reason: string, reference: string, trigger: "human" | "quota" = "human"): Promise<Record<string, unknown>> {
     if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(loopId)) throw new Error("Invalid worker identity");
     const loop = (await this.workerLoops(agentId)).find(value => value.id === loopId);
-    if (!loop || ["completed", "cancelled"].includes(String(loop.state.status))) {
+    if (!loop || runStatus.closed.includes(String(loop.state.status))) {
       throw Object.assign(new Error("This worker has no running or stopped task in that loop"), { code: "worker_handoff_scope" });
     }
     // A new session ID for the receiving side; the earlier session and its records stay unchanged.
@@ -2771,8 +2772,7 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
               status: state.status,
               ...(typeof state.provider === "string" ? { provider: state.provider } : {}),
               ...(typeof state.updatedAt === "string" ? { updatedAt: state.updatedAt } : {}),
-              ...(["completed", "failed", "cancelled", "needs-human-decision", "runtime-error"].includes(state.status)
-                ? { card: await this.runCardEvidence(state, agentId, run.name) } : {}),
+              ...(runStatus.stopped.includes(state.status) ? { card: await this.runCardEvidence(state, agentId, run.name) } : {}),
               ...(state.status === "running" ? { progressKey: await this.childProgressKey(agentId, run.name) } : {}),
               runId: run.name,
               ...(typeof executionOptions?.model === "string" && executionOptions.model ? { model: executionOptions.model } : {}),

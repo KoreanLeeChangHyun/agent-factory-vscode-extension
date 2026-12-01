@@ -92,7 +92,7 @@
       block.append(el("p", [`${label("단계", "Stage")}: ${task.status}${task.stage && task.stage !== task.status ? " / " + task.stage : ""}`, `${label("등급", "Tier")}: ${tiers[task.tier] || task.tier}`,
         `${label("시도", "Attempts")}: ${task.attemptCount ?? "—"}`, `${label("최근 갱신", "Updated")}: ${time(task.updatedAt)}`].join(" · ")));
       if (task.waitReason) block.append(el("p", `${label("대기 이유", "Waiting because")}: ${wait(task.waitReason)}`, "performer-wait"));
-      const finished = ["completed", "failed", "cancelled"].includes(task.status);
+      const finished = globalThis.AgentFactoryRunStatus.terminal.includes(task.status);
       if (task.progress?.step && !finished) block.append(el("p", `${label("진행", "Progress")}: ${task.progress.step}${Number.isInteger(task.progress.total) ? ` (${task.progress.completed}/${task.progress.total})` : ""}`));
       if (task.summary) block.append(el("p", `${label("결과", "Result")}: ${task.summary}`));
       if (task.error?.code) block.append(el("p", `${label("오류", "Error")}: ${task.error.code}${task.error.message ? " — " + task.error.message : ""}`));

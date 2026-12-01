@@ -3,12 +3,13 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { importTypeScript } from '../support/import-typescript.mjs';
+import { AgentFactoryRunStatus } from '../support/chat-source.mjs';
 
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
 const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
-const { ChatOutbox } = await importTypeScript('src/infrastructure/vscode/chat/chat-outbox.ts');
+const { ChatOutbox } = await importTypeScript('src/modules/chat-queue/outbox.ts');
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
-const context = vm.createContext({});
+const context = vm.createContext({ AgentFactoryRunStatus });
 vm.runInContext(await readFile(new URL('../../static/js/control-flow-model.js', import.meta.url), 'utf8'), context);
 const answer = { questionId: 'scope', questionNumber: 2, questionTotal: 3, optionNumber: 1,
   optionLabel: '현재 범위', value: 'current-scope', agentId: 'main-chat-c1' };

@@ -174,7 +174,7 @@ async function checkHostRecovery(page, original, capability) {
       messages.push(structuredClone(message));
       await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), message); return true;
     } } } };
-  const outbox = manager.chatOutbox(managed);
+  const outbox = manager.chatQueue.outbox(managed);
   const requests = Array.from({ length: 5 }, (_, index) => ({ ...original, id: `durable-${index}`, text: `original ${index}`,
     execution: { ...original.execution, taskMode: 'direct', conversationTarget: 'current', agentPermissions: { main: 'workspace-write' } } }));
   for (const request of requests) await outbox.enqueue(request, 'workspace-write', true);
@@ -204,7 +204,7 @@ async function checkHostRecovery(page, original, capability) {
     // Same host-owned restoration as the production ready path: stored input the Webview no longer has.
     const restored = Object.values(outbox.entries()).filter(entry => !['accepted', 'removed'].includes(entry.phase));
     if (restored.length) await panel.panel.webview.postMessage({ type: 'chat.restored', requests: restored.map(entry => entry.request) });
-    await manager.reconcileChatRequests(panel, [...new Set([...ids, ...restored.map(entry => entry.request.id)])], false, snapshots);
+    await manager.chatQueue.reconcile(panel, [...new Set([...ids, ...restored.map(entry => entry.request.id)])], false, snapshots);
   };
   manager.conductor.syncConductorQueue = async () => {};
   const webviewRows = [...requests, ...legacy, broken];

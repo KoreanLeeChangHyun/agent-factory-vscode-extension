@@ -7,7 +7,7 @@ globalThis.AgentFactoryChat.agents = function (host) {
   } = host;
 
   let statusFilter = "all";
-  const attention = agent => ["needs-human-decision", "failed"].includes(agent.status);
+  const attention = agent => globalThis.AgentFactoryRunStatus.attention.includes(agent.status);
   const filters = document.createElement("div");
   filters.className = "chat-list-filters";
   filters.setAttribute("role", "group");

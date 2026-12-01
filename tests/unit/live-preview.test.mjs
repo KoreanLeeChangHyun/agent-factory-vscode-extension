@@ -16,7 +16,7 @@ function harness() {
     state: { timeline: [] }, renders: 0, frames: [],
     timelineIndexes: new WeakMap(), nextTimelineIndex: 0, pendingPreviews: new Set(), previewFrame: undefined, previewTimer: undefined, previewRenderAfter: 0, performance: { now: () => 0 }, setTimeout, clearTimeout, taskFlowParseCache: new WeakMap(),
     document: { hidden: false, createElement: () => fakeElement() }, createModeIcon: () => fakeElement(), requestAnimationFrame(callback) { context.frames.push(callback); return context.frames.length; },
-    messageElements: new Map(), messageRenderKeys: new Map(), eventVersion: () => 1, followLatest: false,
+    messageElements: new Map(), messageRenderKeys: new Map(), eventVersion: () => 1, followLatest: false, followingLatest: () => false,
     assistantDisplayText: value => value, localizedText: value => value,
     chatInterview: { renderInterviewChoices() {} }, chatActivities: { renderDecisionActions() {} },
     createId: () => "id-" + (id += 1), scheduleTimelineRender() { context.renders += 1; }, renderRunStatus() {}, renderWorkLoopPanel() {},

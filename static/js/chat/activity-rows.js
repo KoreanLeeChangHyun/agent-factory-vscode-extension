@@ -252,7 +252,7 @@
 
   /** Display model for one activity event: one row, or one row per changed file. */
   function describe(event) {
-    const base = { phase: ["started", "completed", "failed"].includes(event.phase) ? event.phase : "started" };
+    const base = { phase: globalThis.AgentFactoryRunStatus.eventPhases.includes(event.phase) ? event.phase : "started" };
     const provided = KINDS.has(event.kind) ? event.kind : undefined;
     const lines = Number.isInteger(event.lineStart) && event.lineStart > 0
       ? { lineStart: event.lineStart, lineEnd: Number.isInteger(event.lineEnd) && event.lineEnd >= event.lineStart ? event.lineEnd : undefined } : {};

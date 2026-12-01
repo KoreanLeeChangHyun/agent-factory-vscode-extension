@@ -194,7 +194,8 @@ test("the production connection factory accepts an explicit project after folder
   vscode.workspace.onDidChangeConfiguration = disposable;
   try {
     runInNewContext(output.outputFiles[0].text, { module: factoryModule, exports: factoryModule.exports, console, process,
-      Buffer, URL, setTimeout, clearTimeout, require(name) {
+      // connect() tracks the project's stale loop sweeper; its interval never fires inside this check.
+      Buffer, URL, setTimeout, clearTimeout, setInterval: () => ({ unref() {} }), clearInterval() {}, require(name) {
         if (name === "vscode") return vscode;
         if (name.endsWith("/chat-panel-manager")) return { ChatPanelManager: class { constructor(_context, _templates, _status, connect) { this.connect = connect; } ensureManagedSoftware() { return Promise.resolve(); } } };
         if (name.endsWith("/chat-template-renderer")) return { ChatTemplateRenderer: class {} };
@@ -517,17 +518,17 @@ test("durable composer queue resumes once after host restart and keeps recorded 
   f.manager.ensureSudoBroker = async () => {};
   current.controller.reconnect = async () => false;
   f.manager.sendChat = async (_panel, text, attachments, execution, id, mode) => { sends.push({ id, text, attachments, execution, mode }); };
-  const outbox = f.manager.chatOutbox(previous);
+  const outbox = f.manager.chatQueue.outbox(previous);
   const request = id => ({ type: "chat.send", id, text: id, attachments: [], execution: { taskMode: "work", fast: false, goal: false } });
   await outbox.enqueue(request("a"), "workspace-write", true, { agentId: current.state.agentId, conversationId: current.state.conversationId });
   await outbox.enqueue(request("b"), "bypass", false);
   await outbox.fail("b", { kind: "dispatch", message: "controller refused", at: "2026-10-16T20:00:00.000Z" });
-  await f.manager.reconcileChatRequests(current, ["a", "b"]);
-  await f.manager.reconcileChatRequests(current, ["a", "b"]);
+  await f.manager.chatQueue.reconcile(current, ["a", "b"]);
+  await f.manager.chatQueue.reconcile(current, ["a", "b"]);
   assert.deepEqual(sends.map(item => item.id), ["a"]);
   assert.equal(sends[0].mode, "workspace-write");
   assert.ok(current.panel.notices.some(item => item.type === "chat.rejected" && item.id === "b" && item.retryable));
-  await f.manager.reconcileChatRequests(current, ["b"], true);
+  await f.manager.chatQueue.reconcile(current, ["b"], true);
   assert.deepEqual(sends.map(item => item.id), ["a", "b"]);
 });
 
@@ -543,14 +544,14 @@ test("legacy restoration checks acceptance across Main sessions, requeues confir
   view.controller.reconnect = async () => false;
   const requests = ["accepted", "missing"].map(id => ({ type: "chat.send", id, text: id, attachments: [], execution: { fast: false, goal: false } }));
   f.manager.sendChat = async (_panel, text, _attachments, _execution, id, mode, explicit) => { sends.push({ id, text, mode, explicit }); };
-  await f.manager.reconcileChatRequests(view, requests.map(item => item.id), false, requests);
+  await f.manager.chatQueue.reconcile(view, requests.map(item => item.id), false, requests);
   assert.ok(view.panel.notices.some(item => item.type === "chat.started" && item.id === "accepted" && item.submission.runId === "run-original"));
   assert.deepEqual(sends, [{ id: "missing", text: "missing", mode: "cli-default", explicit: false }], "a confirmed-unsent input returns to the queue and inherits the session policy");
   assert.ok(view.panel.notices.some(item => item.type === "chat.pending" && item.id === "missing"));
-  assert.equal(f.manager.chatOutbox(view).get("accepted").acceptedAgentId, "main-other");
+  assert.equal(f.manager.chatQueue.outbox(view).get("accepted").acceptedAgentId, "main-other");
   offline = true;
-  await f.manager.reconcileChatRequests(view, ["unknown"], false, [{ ...requests[0], id: "unknown" }]);
-  assert.equal(f.manager.chatOutbox(view).get("unknown"), undefined);
+  await f.manager.chatQueue.reconcile(view, ["unknown"], false, [{ ...requests[0], id: "unknown" }]);
+  assert.equal(f.manager.chatQueue.outbox(view).get("unknown"), undefined);
   const unknown = view.panel.notices.findLast(item => item.id === "unknown");
   assert.equal(unknown.type, "chat.rejected");
   assert.notEqual(unknown.retryable, true);
@@ -558,12 +559,12 @@ test("legacy restoration checks acceptance across Main sessions, requeues confir
 
 test("restored inputs cannot cross a changed conversation boundary", async () => {
   const f = fixture(), view = managed();
-  await f.manager.chatOutbox(view).enqueue({ type: "chat.send", id: "old", text: "old", attachments: [], execution: { fast: false, goal: false } },
+  await f.manager.chatQueue.outbox(view).enqueue({ type: "chat.send", id: "old", text: "old", attachments: [], execution: { fast: false, goal: false } },
     "workspace-write", true, { agentId: view.state.agentId, conversationId: "conversation-old" });
   f.manager.sendChat = async () => { throw new Error("must not dispatch in another conversation"); };
-  await f.manager.reconcileChatRequests(view, ["old"], true);
+  await f.manager.chatQueue.reconcile(view, ["old"], true);
   assert.equal(view.panel.notices.at(-1).type, "chat.rejected");
-  assert.equal(f.manager.chatOutbox(view).get("old").phase, "queued");
+  assert.equal(f.manager.chatQueue.outbox(view).get("old").phase, "queued");
 });
 
 

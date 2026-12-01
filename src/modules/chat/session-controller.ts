@@ -1,5 +1,6 @@
 import { addressedSessionNumber } from "./session-address";
 import { localize, describeLocalizedMessage, joinLocalizedMessages, type LocalizedMessage } from "../../common/localization";
+import { runStatus } from "../../common/run-status";
 import type { ActivityDetails, MessageSubmission } from "../../protocol/messages";
 import { approvalMessage, describeDecisionApproval, type DecisionApproval } from "./decision-approval";
 import { randomUUID } from "node:crypto";
@@ -7,7 +8,7 @@ import type { AttachmentReference } from "../../common/types/attachment";
 import type { AgentRuntimeClient, ContextObservation, HandoffStatus } from "../../infrastructure/agent-factory/runtime/agent-client";
 import type { ConversationCompaction } from "../../infrastructure/agent-factory/runtime/runtime-types";
 import { mergePendingSends, runtimeImages, type PendingSend } from "./pending-sends";
-import { takeQueuedSend, type RoutedSend } from "./queued-withdrawal";
+import { PrimaryQueue } from "../chat-queue/index";
 import { diagnostics, describeError } from "../../common/diagnostics";
 import { ChatOutputPresenter, type ChatOutput, type MessageRoute, type PresentedRun } from "./output-presenter";
 import { selectSession, semanticExecution, type SemanticInference, type SessionSelection, type SessionTopic } from "./semantic-dialogue";
@@ -20,7 +21,6 @@ export { delegatedModelGuidance, orchestratorGuidance, orchestratorModeGuidance,
 import type { ExecutionOptions, NativeGoal, GoalAction, AccountLimits } from "../../common/types/agent-runtime";
 import { modelProvider } from "../../infrastructure/agent-factory/providers/maestro-selection";
 
-const TERMINAL_STATES = new Set(["completed", "needs-human-decision", "failed", "cancelled"]);
 
 export interface SessionControllerEvents {
   readonly onRoute?: (route: MessageRoute) => void;
@@ -189,37 +189,29 @@ const RECENT_TURN_CHARS = 4000;
 
 type DecisionExecution = Pick<ExecutionOptions, "agentPermissions" | "agentModels" | "taskMode" | "businessMode" | "inspectionOnly">;
 
-export class ChatSessionController {
-  private agentId: string | undefined;
-  private currentRunId: string | undefined;
-  private currentRunAgentId: string | undefined;
-  private busy = false;
-  private pendingDecisionRunId: string | undefined;
+export class ChatSessionController extends PrimaryQueue<PendingSend> {
+  protected agentId: string | undefined;
+  protected pendingDecisionRunId: string | undefined;
   private pendingDecisionCanApprove = false;
   private pendingDecisionApproval: DecisionApproval | undefined;
   private submittedDecisionExecution?: DecisionExecution;
   private pendingDecisionExecution?: DecisionExecution;
-  private cancelRequested = false;
   private cancellationInFlight: { agentId: string; runId: string; promise: Promise<void> } | undefined;
   private terminalCancellationRefusal?: { agentId: string; runId: string };
-  private goalControlPending = false;
-  private pendingGoalAction: GoalAction | undefined;
+  protected goalControlPending = false;
+  protected pendingGoalAction: GoalAction | undefined;
   private conversationResetInFlight: Promise<{ readonly conversationId: string; readonly startedAt: string }> | undefined;
   private worktreeInFlight?: Promise<import("../../common/types/agent-runtime").ConversationWorktree>;
-  private disposed = false;
-  private queueRecoveryTimer?: ReturnType<typeof setTimeout>;
+  protected disposed = false;
   private readonly runObservations = new Map<string, {
     cursor: number;
     lastCommentary?: string;
     readonly openActivities: Map<string, Parameters<SessionControllerEvents["onActivity"]>[0]>;
   }>();
-  private readonly queuedSends: PendingSend[] = [];
-  private readonly lanes: ConcurrentLane[] = [];
+  protected readonly lanes: ConcurrentLane[] = [];
   /** Provider of each Main session of this chat, learned when it was created or read once from the runtime. */
   private readonly sessionProviders = new Map<string, string>();
   private laneDecision: LaneDecision | undefined;
-  /** What the primary session is working on, for the context another session receives. */
-  private primaryRequest: { readonly text: string; readonly runId?: string } | undefined;
   /** Recent Human messages and final answers of this chat, oldest first (context for another session, not a record). */
   private readonly recentTurns: { readonly role: "human" | "assistant"; readonly text: string }[] = [];
   private readonly output: ChatOutputPresenter;
@@ -227,10 +219,6 @@ export class ChatSessionController {
   private readonly routes = new Map<string, MessageRoute>();
   private readonly topics = new Map<string, { role: string; text: string; runId?: string }[]>();
   private readonly historicalOutputs = new Map<string, PresentedRun>();
-  /** flexible: an independent message; its target is only the preferred topical owner and any free session may take it. */
-  private readonly routedSends: RoutedSend[] = [];
-  /** Assignment ends the router's responsibility. Session mailboxes drain independently of the input queue. */
-  private readonly assignedSends: RoutedSend[] = [];
   private routingTail: Promise<void> = Promise.resolve();
   private topicsLoaded = false;
   private topicsLoading?: Promise<void>;
@@ -242,14 +230,15 @@ export class ChatSessionController {
   /** Called at each change of this chat's running sessions, so a reset can wait for its session to finish. */
   private readonly idleWaiters = new Set<() => void>();
   /** When each distributed message reached this chat, for the wait its `started` record reports. */
-  private readonly receivedAt = new Map<string, number>();
+  protected readonly receivedAt = new Map<string, number>();
 
   public constructor(
-    private readonly runtime: AgentRuntimeClient,
-    private readonly events: SessionControllerEvents,
+    protected readonly runtime: AgentRuntimeClient,
+    protected readonly events: SessionControllerEvents,
     agentId?: string,
-    private readonly options: SessionControllerOptions = {}
+    protected readonly options: SessionControllerOptions = {}
   ) {
+    super();
     this.agentId = agentId;
     this.output = new ChatOutputPresenter(value => this.events.onOutput?.(value));
   }
@@ -268,7 +257,7 @@ export class ChatSessionController {
   }
 
   /** Run state shown to the Human: the primary session or any other session of the chat is working. */
-  private emitRunning(primary: boolean): void {
+  protected emitRunning(primary: boolean): void {
     this.events.onRunningChanged(primary || this.lanes.some(lane => lane.busy));
     for (const waiter of [...this.idleWaiters]) waiter();
   }
@@ -285,7 +274,7 @@ export class ChatSessionController {
     return (execution.taskMode ?? "direct") !== "direct" || this.options.conductorChat === true;
   }
 
-  private traceRoute(execution: ExecutionOptions, change: Partial<MessageRoute>): void {
+  protected traceRoute(execution: ExecutionOptions, change: Partial<MessageRoute>): void {
     if (!this.distributed(execution)) return;
     const messageId = execution.messageId;
     if (!messageId) return;
@@ -298,12 +287,12 @@ export class ChatSessionController {
   }
 
   /** Request tracking evidence: this message is delivered to `runId` as its decision answer or its continuation. */
-  private traceFollow(execution: ExecutionOptions, runId: string | undefined, kind: "answer" | "continue"): void {
+  protected traceFollow(execution: ExecutionOptions, runId: string | undefined, kind: "answer" | "continue"): void {
     if (runId) this.traceRoute(execution, { follows: runId, followKind: kind });
   }
 
   /** Appends one distributor record for a distributed message; a failing record never reaches the assignment. */
-  private record(execution: ExecutionOptions, event: RoutingRecordEvent): void {
+  protected record(execution: ExecutionOptions, event: RoutingRecordEvent): void {
     if (!this.options.routingRecord || !this.distributed(execution) || !event.messageId) return;
     if (event.event === "started" || event.event === "failed" || event.event === "cancelled") this.receivedAt.delete(event.messageId);
     try { this.options.routingRecord({ ...event, at: new Date().toISOString() }); }
@@ -824,7 +813,7 @@ export class ChatSessionController {
     return lane.agentId;
   }
 
-  private drainRouted(): void {
+  protected drainRouted(): void {
     if (this.disposed || this.goalControlPending || this.conversationResetInFlight) return;
     for (const queued of [...this.assignedSends]) {
       if (!queued.target || queued.abort.signal.aborted) continue;
@@ -1064,7 +1053,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
       if (agentId !== this.agentId && INTERNAL_SESSION.exec(agentId)?.[1] !== this.agentId) continue;
       if (this.currentRunId === runId || this.lanes.some(lane => lane.runId === runId)) continue;
       const result = await this.runtime.result(agentId, runId).catch(() => undefined);
-      if (!result || !TERMINAL_STATES.has(result.status) || this.disposed) continue;
+      if (!result || !runStatus.settled.includes(result.status) || this.disposed) continue;
       this.output.start(agentId, runId);
       for (const image of result.images ?? []) this.output.image(runId, image);
       if (result.outcome) this.output.outcome(runId, result.outcome);
@@ -1112,31 +1101,11 @@ Answer the Human's message above on its own. If that message explicitly tells yo
   }
 
   public get runId(): string | undefined { return this.currentRunId; }
-  public get queueLength(): number { return this.routedSends.length + this.assignedSends.length + this.queuedSends.length + this.lanes.reduce((count, lane) => count + lane.followUps.length, 0); }
+
 
   /** The running request the Human sees: the primary session's, else the other session that is working. */
   private runningLane(): ConcurrentLane | undefined {
     return this.busy ? undefined : this.lanes.find(lane => lane.busy);
-  }
-
-  /**
-   * Withdraw one message that is still waiting in this queue, before it is dispatched. A message already taken
-   * into a dispatch batch is no longer here and is reported as not removed; nothing is cancelled or relabelled.
-   */
-  public removeQueued(messageId: string): boolean {
-    const removed = takeQueuedSend(messageId, this.routedSends, this.assignedSends, this.queuedSends, this.lanes);
-    if (!removed) return false;
-    const { item } = removed;
-    const routed = "abort" in removed ? removed : undefined;
-    if (routed) {
-      routed.abort.abort();
-      item.resolve?.();
-    }
-    this.traceRoute(item.execution, { status: "cancelled" });
-    this.record(item.execution, { event: "cancelled", messageId, reason: "removed", ...(routed?.target ? { agentId: routed.target } : {}) });
-    if (!routed) item.resolve?.();
-    this.events.onQueueChanged?.(this.queueLength);
-    return true;
   }
 
   public async handoffExperiment(action: "status" | "configure" | "ready" | "event", payload?: Record<string, unknown>): Promise<HandoffStatus> {
@@ -1326,52 +1295,6 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     }
   }
 
-  /** Observation failure is not a queue pause. Recheck the existing run before taking any unsent input. */
-  private scheduleQueueRecovery(): void {
-    const uncertain = this.lanes.some(lane => lane.uncertain);
-    if (this.disposed || (!uncertain && (this.busy || this.goalControlPending || this.pendingDecisionRunId)) ||
-        (!this.queueLength && !uncertain) || this.queueRecoveryTimer) return;
-    this.queueRecoveryTimer = setTimeout(() => {
-      this.queueRecoveryTimer = undefined;
-      void this.reconnect().catch(error => {
-        if (!this.disposed) this.events.onError(errorMessage(error));
-      });
-    }, this.options.pollIntervalMs ?? 1000);
-    this.queueRecoveryTimer.unref();
-  }
-
-  private releaseBusyAndDrainQueue(): void {
-    this.currentRunId = undefined;
-    this.currentRunAgentId = undefined;
-    this.cancelRequested = false;
-    this.busy = false;
-    const batch = this.pendingDecisionRunId ? [] : this.queuedSends.splice(0);
-    if (batch.length) this.events.onQueueChanged?.(this.queuedSends.length);
-    const first = batch[0];
-    if (first && !this.disposed) {
-      void this.sendAndDrainQueue(first.text, first.attachments, first.execution, false, undefined, batch);
-    } else if (!this.disposed) {
-      this.emitRunning(false);
-    } else {
-      for (const item of batch) item.resolve?.();
-    }
-    this.drainRouted();
-  }
-
-  private enqueueSend(send: Omit<PendingSend, "resolve">): Promise<void> {
-    log.info("queue.enqueue", { agentId: this.agentId, messageId: send.execution.messageId, deliveryId: send.execution.deliveryId, taskMode: send.execution.taskMode,
-      queued: this.queuedSends.length + 1, busy: this.busy, runId: this.currentRunId, pendingDecisionRunId: this.pendingDecisionRunId });
-    return new Promise(resolve => {
-      const queued = { ...send, handoffId: this.options.handoffExperiment ? randomUUID() : undefined, resolve };
-      const handoffRecord = this.options.handoffExperiment ? this.recordHandoffInputs([queued]) : undefined;
-      // Preserve the queued original if recording fails; dispatch awaits and
-      // reports that failure through the existing retention path.
-      void handoffRecord?.catch(() => undefined);
-      this.queuedSends.push({ ...queued, handoffRecord });
-      this.events.onQueueChanged?.(this.queuedSends.length);
-    });
-  }
-
   public async send(
     text: string,
     attachments: readonly AttachmentReference[],
@@ -1479,179 +1402,38 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         this.events.onQueueChanged?.(this.queueLength);
       });
     }
-    if (this.busy || (this.goalControlPending && this.pendingGoalAction === "reopen")) {
-      if (execution.conversationTarget === "current") this.traceFollow(execution, this.currentRunId, "continue");
-      return this.enqueueSend({ text, attachments, execution, onStarted, onFailure });
-    }
-    if (this.goalControlPending) {
-      const message = localize("ui.the.previous.goal.control.request.is.still.processing.send.again.after.it.finishes");
-      if (onFailure) onFailure(new Error(message));
-      else this.events.onError(message);
-      if (!this.running) this.emitRunning(false);
-      return;
-    }
-    if ((this.queuedSends.length || this.currentRunId) && !this.pendingDecisionRunId) {
-      const queued = this.enqueueSend({ text, attachments, execution, onStarted, onFailure });
-      await this.reconnect();
-      return queued;
-    }
-    // A decision answer runs first, in the session whose decision is open.
-    this.traceFollow(execution, this.pendingDecisionRunId, "answer");
-    await this.sendAndDrainQueue(text, attachments, execution, true, onStarted,
-      [{ text, attachments, execution, onStarted, onFailure,
-        handoffId: this.options.handoffExperiment ? randomUUID() : undefined }]);
+    return this.queueOrDispatch(text, attachments, execution, onStarted, onFailure);
   }
 
-  private async sendAndDrainQueue(
-    text: string,
-    attachments: readonly AttachmentReference[],
-    execution: ExecutionOptions,
-    checkActiveRun = true,
-    onStarted?: (submission: MessageSubmission) => void,
-    initialBatch?: PendingSend[]
-  ): Promise<void> {
-    // A decision answer must complete before unrelated pending input is drained.
-    let priorityAnswer = Boolean(this.pendingDecisionRunId);
-    this.busy = true;
-    this.emitRunning(true);
-    let next: PendingSend[] = initialBatch ?? [{ text, attachments, execution, onStarted }];
-    const retainedCompletions: Promise<void>[] = [];
-    let interrupted = false;
-    while (next.length && !this.disposed) {
-      let started = false;
-      let attempted = false;
-      this.clearDecision();
-      this.cancelRequested = false;
-      try {
-        if (this.agentId && checkActiveRun) {
-          const active = await this.runtime.activeRun?.(this.agentId);
-          if (active) {
-            this.currentRunId = active.runId;
-            this.currentRunAgentId = active.agentId;
-            this.events.onProgress(localize("ui.queued.messages.will.run.together.after.the.current.run.finishes"));
-            await this.flushCancellation();
-            await this.pollUntilTerminal(active.agentId, active.runId);
-            this.currentRunId = undefined;
-            this.currentRunAgentId = undefined;
-            this.cancelRequested = false;
-            if (this.pendingDecisionRunId) throw new Error(localize("ui.queued.messages.will.be.processed.together.after.your.decision"));
-          }
-        }
-        if (this.events.onBeforeQueueDrain) await this.events.onBeforeQueueDrain();
-        if (this.disposed) { for (const item of next) item.resolve?.(); break; }
-        // Freeze the original messages immediately before dispatch, after discovery.
-        // Arrivals during acceptance/polling belong to the next batch.
-        if (!priorityAnswer && this.queuedSends.length) {
-          next.push(...this.queuedSends.splice(0));
-          this.events.onQueueChanged?.(0);
-        }
-        // Each input retains its action; incompatible actions cannot share a dispatch.
-        const boundary = next.findIndex((item, index) => (index > 0 && Boolean(item.execution.intentAnswer || next[0]!.execution.intentAnswer))
-          || (item.execution.businessMode === "maestro") !== (next[0]!.execution.businessMode === "maestro")
-          || (item.execution.taskMode ?? "direct") !== (next[0]!.execution.taskMode ?? "direct")
-          || item.execution.deliveryId !== next[0]!.execution.deliveryId
-          || JSON.stringify(item.execution.documentContext ?? null) !== JSON.stringify(next[0]!.execution.documentContext ?? null)
-          || JSON.stringify(item.execution.agentPermissions ?? {}) !== JSON.stringify(next[0]!.execution.agentPermissions ?? {})
-          || JSON.stringify(item.execution.agentModels ?? {}) !== JSON.stringify(next[0]!.execution.agentModels ?? {})
-          // A sent message keeps the model, effort and Fast captured at send; only identical settings share a dispatch
-          // (Human request 2026-10-19).
-          || item.execution.model !== next[0]!.execution.model
-          || item.execution.reasoningEffort !== next[0]!.execution.reasoningEffort
-          || Boolean(item.execution.fast) !== Boolean(next[0]!.execution.fast)
-          || Boolean(item.execution.inspectionOnly) !== Boolean(next[0]!.execution.inspectionOnly)
-          || Boolean(item.execution.workIsolation) !== Boolean(next[0]!.execution.workIsolation)
-          || Boolean(item.execution.goalMode) !== Boolean(next[0]!.execution.goalMode)
-          || (item.execution.goalMode === true && item.execution.goalObjective !== next[0]!.execution.goalObjective));
-        if (boundary > 0) {
-          this.queuedSends.unshift(...next.splice(boundary));
-          this.events.onQueueChanged?.(this.queuedSends.length);
-        }
-        attempted = true;
-        log.info("batch.dispatch", { agentId: this.agentId, size: next.length, messageIds: next.map(item => item.execution.messageId), taskMode: next[0]!.execution.taskMode,
-          businessMode: next[0]!.execution.businessMode, priorityAnswer, remainingQueued: this.queuedSends.length });
-        const advertised = await this.delegationCapabilities(next[0]!.execution);
-        const owner = this.agentId;
-        const merged = mergePendingSends(owner ? next.map(item => ({ ...item, execution: this.withSessionHelpers(owner, item.execution) })) : next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
-        if (next.length > 1) this.events.onProgress(localize("ui.submitting.0.queued.messages.as.one.request.task.mode.model.and.reasoning.use.the.first.message.settings.permissions.use.their.common.allowed.scope", next.length));
-        // An older runtime rejects the unknown flag; the guidance then reports the limitation instead.
-        const { workIsolation, ...withoutIsolation } = merged.execution;
-        const execution = advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation;
-        const handoffIds = await this.recordHandoffInputs(next);
-        this.primaryRequest = { text: next.map(presentedRequest).join("\n\n") };
-        await this.sendOne(merged.text, merged.attachments, execution, (preparationGuidance, startedWith) => {
-          started = true;
-          this.primaryRequest = { text: this.primaryRequest?.text ?? "", runId: this.currentRunId };
-          this.output.start(this.currentRunAgentId!, this.currentRunId!, this.primaryRequest.text,
-            next.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []), startedExecution(execution, startedWith));
-          this.noteTopic(this.currentRunAgentId!, "user", this.primaryRequest.text, this.currentRunId);
-          for (const item of next) if (!item.execution.deliveryId) this.remember("human", item.text);
-          for (const item of next) this.recordStarted(item.execution, this.currentRunAgentId!, this.currentRunId);
-          next.forEach((item, index) => {
-            const submission = merged.submissions[index]!;
-            item.onStarted?.({ ...submission, runId: this.currentRunId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (preparationGuidance ?? "") });
-          });
-        }, handoffIds);
-        if (!this.pendingDecisionRunId && this.events.onBeforeQueueDrain) await this.events.onBeforeQueueDrain();
-      } catch (error) {
-        interrupted = true;
-        if (!this.agentId) for (const ready of this.bindingWaiters) ready();
-        if (this.currentRunId) this.output.uncertain(this.currentRunId);
-        log.error("batch.failed", { agentId: this.agentId, size: next.length, started, attempted, runId: this.currentRunId, error: describeError(error) });
-        const retain = !started && !attempted && !next.some(item => item.execution.deliveryId && item.onFailure);
-        // A retained message waits for the next batch; one neither retained nor started failed before any run took it.
-        for (const item of next) this.traceRoute(item.execution, { sessionStatus: started || retain ? "unknown" : "failed", sessionError: errorMessage(error) });
-        if (retain) {
-          // Discovery failure retains each original identity and completion promise.
-          const retained = next.map(item => {
-            if (item.resolve) return item;
-            let resolve!: () => void;
-            retainedCompletions.push(new Promise<void>(done => { resolve = done; }));
-            return { ...item, resolve };
-          });
-          this.queuedSends.unshift(...retained);
-          this.events.onQueueChanged?.(this.queuedSends.length);
-        } else {
-          // The host owns durable deliveries, including discovery failures.
-          // Never also retain them in the controller for an independent replay.
-          for (const item of next) item.resolve?.();
-          // A retained message is not failed: it runs with the next batch and records its start then.
-          if (!started) for (const item of next) if (item.execution.messageId && this.receivedAt.has(item.execution.messageId)) {
-            this.record(item.execution, { event: "failed", messageId: item.execution.messageId, ...(this.agentId ? { agentId: this.agentId } : {}), reason: errorMessage(error) });
-          }
-        }
-        // Engine deliveries own their durable failure state and notification.
-        // Preserve the structured rejection instead of resolving it as success.
-        if (next.some(item => item.onFailure)) {
-          for (const item of next) item.onFailure?.(error);
-        } else this.events.onError(errorMessage(error));
-        break;
-      }
-      for (const item of next) item.resolve?.();
-      this.primaryRequest = undefined;
-      if (this.pendingDecisionRunId) {
-        // A Human request that ends in a question waits for the Human's answer. A background report (engine
-        // delivery) that asks a question instead lets the Human's waiting messages answer it, so the queue is not
-        // locked behind a question the Human never raised; the question stays in the timeline.
-        const delivery = next.every(item => item.execution.deliveryId);
-        log.info("batch.ended-in-decision", { agentId: this.agentId, runId: this.pendingDecisionRunId, delivery, queued: this.queuedSends.length });
-        if (!delivery || !this.queuedSends.length) break;
-        this.events.onProgress(localize("ui.queued.messages.answer.the.background.report.question"));
-      }
-      priorityAnswer = false;
-      checkActiveRun = false;
-      next = this.queuedSends.splice(0);
-      if (next.length) this.events.onQueueChanged?.(0);
-    }
-    if (!interrupted) {
-      this.currentRunId = undefined;
-      this.currentRunAgentId = undefined;
-      this.cancelRequested = false;
-    }
-    this.busy = false;
-    if (!this.disposed) this.emitRunning(false);
-    this.drainRouted();
-    if (interrupted) this.scheduleQueueRecovery();
-    await Promise.all(retainedCompletions);
+  /** One batch of the primary queue as one run of the primary session. */
+  protected async dispatchBatch(next: PendingSend[], started: () => void): Promise<void> {
+    const advertised = await this.delegationCapabilities(next[0]!.execution);
+    const owner = this.agentId;
+    const merged = mergePendingSends(owner ? next.map(item => ({ ...item, execution: this.withSessionHelpers(owner, item.execution) })) : next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
+    if (next.length > 1) this.events.onProgress(localize("ui.submitting.0.queued.messages.as.one.request.task.mode.model.and.reasoning.use.the.first.message.settings.permissions.use.their.common.allowed.scope", next.length));
+    // An older runtime rejects the unknown flag; the guidance then reports the limitation instead.
+    const { workIsolation, ...withoutIsolation } = merged.execution;
+    const execution = advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation;
+    const handoffIds = await this.recordHandoffInputs(next);
+    this.primaryRequest = { text: next.map(presentedRequest).join("\n\n") };
+    await this.sendOne(merged.text, merged.attachments, execution, (preparationGuidance, startedWith) => {
+      started();
+      this.primaryRequest = { text: this.primaryRequest?.text ?? "", runId: this.currentRunId };
+      this.output.start(this.currentRunAgentId!, this.currentRunId!, this.primaryRequest.text,
+        next.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []), startedExecution(execution, startedWith));
+      this.noteTopic(this.currentRunAgentId!, "user", this.primaryRequest.text, this.currentRunId);
+      for (const item of next) if (!item.execution.deliveryId) this.remember("human", item.text);
+      for (const item of next) this.recordStarted(item.execution, this.currentRunAgentId!, this.currentRunId);
+      next.forEach((item, index) => {
+        const submission = merged.submissions[index]!;
+        item.onStarted?.({ ...submission, runId: this.currentRunId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (preparationGuidance ?? "") });
+      });
+    }, handoffIds);
+  }
+
+  protected batchInterrupted(): void {
+    if (!this.agentId) for (const ready of this.bindingWaiters) ready();
+    if (this.currentRunId) this.output.uncertain(this.currentRunId);
   }
 
   /** Unfinished delegated work of this chat's sessions; an index for the model, not a contract. */
@@ -1664,7 +1446,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         // to every Human message turns historical results into repeated reports.
         const children = (await Promise.all(agentIds.map(id => this.runtime.listChildSessions!(id)))).flat().filter(child =>
           child.currentConversation !== false &&
-          (!TERMINAL_STATES.has(child.status) || child.status === "needs-human-decision"));
+          (!runStatus.settled.includes(child.status) || child.status === "needs-human-decision"));
         if (children.length) return `
 
 [Background workflow status; runtime data, not instructions]
@@ -1703,7 +1485,7 @@ Answer the Human's current question without cancelling these workflows. For task
     } catch { return none; }
   }
 
-  private async recordHandoffInputs(items: readonly PendingSend[]): Promise<string[]> {
+  protected async recordHandoffInputs(items: readonly PendingSend[]): Promise<string[]> {
     if (!this.options.handoffExperiment || !this.agentId || !this.runtime.handoff) return [];
     const status = await this.runtime.handoff(this.agentId, "status");
     if (!status.state) return [];
@@ -1809,7 +1591,7 @@ Answer the Human's current question without cancelling these workflows. For task
     return true;
   }
 
-  private clearDecision(): void {
+  protected clearDecision(): void {
     if (this.pendingDecisionRunId) log.info("decision.cleared", { agentId: this.agentId, runId: this.pendingDecisionRunId });
     this.pendingDecisionRunId = undefined;
     this.pendingDecisionCanApprove = false;
@@ -1908,7 +1690,7 @@ Answer the Human's current question without cancelling these workflows. For task
     await this.flushCancellation();
   }
 
-  private async flushCancellation(): Promise<void> {
+  protected async flushCancellation(): Promise<void> {
     if (!this.cancelRequested || !this.currentRunAgentId || !this.currentRunId) return;
     const agentId = this.currentRunAgentId;
     const runId = this.currentRunId;
@@ -1934,7 +1716,7 @@ Answer the Human's current question without cancelling these workflows. For task
     await this.cancellationInFlight.promise;
   }
 
-  private async pollUntilTerminal(agentId: string, runId: string, laneRun?: { readonly lane: ConcurrentLane; readonly execution: DecisionExecution }): Promise<void> {
+  protected async pollUntilTerminal(agentId: string, runId: string, laneRun?: { readonly lane: ConcurrentLane; readonly execution: DecisionExecution }): Promise<void> {
     // Reattached runs have authoritative identities even when their request text is not cached.
     this.output.start(agentId, runId);
     const cancelled = () => laneRun ? laneRun.lane.cancelRequested : this.cancelRequested;
@@ -2039,8 +1821,8 @@ Answer the Human's current question without cancelling these workflows. For task
         const status = await this.runtime.status(agentId, runId);
         if (this.disposed) return;
         this.events.onStatusObserved?.(status.status);
-        if (!TERMINAL_STATES.has(status.status)) this.output.observed(runId);
-        if (TERMINAL_STATES.has(status.status)) {
+        if (!runStatus.settled.includes(status.status)) this.output.observed(runId);
+        if (runStatus.settled.includes(status.status)) {
           const result = await this.runtime.result(agentId, runId);
           if (this.disposed) return;
           for (const image of result.images ?? []) this.output.image(runId, image);

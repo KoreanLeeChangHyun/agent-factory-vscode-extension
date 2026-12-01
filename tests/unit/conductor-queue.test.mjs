@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { importTypeScript } from "../support/import-typescript.mjs";
+import { AgentFactoryRunStatus } from "../support/chat-source.mjs";
 
 const { ConductorQueueChannel } = await importTypeScript("src/infrastructure/agent-factory/projects/conductor-queue-client.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
@@ -106,7 +107,7 @@ async function webview(options = {}) {
     body
   };
   const posted = [];
-  const context = vm.createContext({ globalThis: {}, document, setTimeout, clearTimeout, Date });
+  const context = vm.createContext({ globalThis: {}, AgentFactoryRunStatus, document, setTimeout, clearTimeout, Date });
   context.globalThis = context;
   vm.runInContext(source, context);
   const state = { timeline: [], pendingRequests: [{ id: "m1" }] };

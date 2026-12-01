@@ -4,8 +4,9 @@ import vm from "node:vm";
 import test from "node:test";
 import { build as bundle } from "esbuild";
 import { createRequire } from "node:module";
+import { AgentFactoryRunStatus } from "../support/chat-source.mjs";
 
-const context = vm.createContext({});
+const context = vm.createContext({ AgentFactoryRunStatus });
 vm.runInContext(await readFile(new URL("../../static/js/control-flow-model.js", import.meta.url), "utf8"), context);
 const build = input => JSON.parse(JSON.stringify(context.AgentFactoryConductorFlowModel(input)));
 const route = (messageId, agentId = "main-a") => ({ messageId, agentId, request: messageId, status: "completed" });

@@ -2,7 +2,7 @@ globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 globalThis.AgentFactoryChat.conductorUi = function (host) {
   "use strict";
   const { state, timeline, persist, renderAll, uiLocale } = host;
-  const terminal = new Set(["completed", "failed", "cancelled"]);
+  const terminal = new Set(globalThis.AgentFactoryRunStatus.terminal);
   // Read-only copies of runtime projection rows. Never infer owners or persist these as runtime state.
   const projection = new Map();
   const inputsByClient = new Map(), latestQuestions = new Map(), latestStatuses = new Map();

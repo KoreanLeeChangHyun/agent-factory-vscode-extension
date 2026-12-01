@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
+import { AgentFactoryRunStatus } from "../support/chat-source.mjs";
 
 const { parseRolePoolMessage } = await importTypeScript("src/protocol/role-pools.ts");
 test("area role controls validate their private channel and strip supplied model overrides", () => {
@@ -96,7 +97,7 @@ function withLoading(context, runInNewContext) {
 function performerView() {
   return import("node:vm").then(({ runInNewContext }) => {
     const posted = [];
-    const context = { globalThis: {}, document: { createElement: tag => new Node(tag), activeElement: null }, crypto: { randomUUID: () => "cmd-" + posted.length }, CSS: { escape: v => v }, Date };
+    const context = { globalThis: {}, AgentFactoryRunStatus, document: { createElement: tag => new Node(tag), activeElement: null }, crypto: { randomUUID: () => "cmd-" + posted.length }, CSS: { escape: v => v }, Date };
     context.globalThis = context;
     withLoading(context, runInNewContext);
     runInNewContext(readFileSync(new URL("../../static/js/performers.js", import.meta.url), "utf8"), context);

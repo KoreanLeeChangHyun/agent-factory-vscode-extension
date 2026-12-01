@@ -1,4 +1,5 @@
 import type { ProjectTaskEntry } from "../../protocol/messages";
+import { runStatus } from "../../common/run-status";
 import { startFailed, type ConversationFlow, type FlowRoute, type SettledRun } from "./message-flow";
 
 /**
@@ -54,7 +55,7 @@ export interface TrackedRequest {
 }
 
 const REPORT_MARKER = "[Engine workflow result — not a new Human request]";
-const TERMINAL = new Set(["completed", "failed", "cancelled", "skipped", "needs-human-decision"]);
+const TERMINAL = new Set(runStatus.requestClosed);
 const ACTIVE_TASK = new Set(["running", "planning", "streaming", "cancelling", "cancel-requested", "awaiting-synthesis", "verifying"]);
 const QUEUED_TASK = new Set(["waiting", "pending", "queued", "ready", "accepted", "dispatched", "held", "blocked", "delegated", "awaiting-workers", "queued-for-instance", "awaiting-answer"]);
 const DECISION = new Set(["needs-human-decision", "awaiting-approval"]);

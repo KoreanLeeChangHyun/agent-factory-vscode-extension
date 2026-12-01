@@ -1,4 +1,5 @@
 import { stripMarkdownLinks } from "../../../common/plain-text";
+import { runStatus } from "../../../common/run-status";
 import { runMeasurement } from "./run-measurements";
 import { readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";
@@ -160,7 +161,7 @@ export async function readRunLogs(agentsRoot: string, query: LogQuery, only?: Re
     const timeKind = recordedAt ? "recorded" : source === "request.md" ? "run-start" : "file-modified";
     const event = text(item.event) || text(item.type) || text(item.stage) || source;
     const payload = record(item.item), message = record(item.message);
-    const failed = item.error || payload.error || message.error || [item.status, payload.status].some(status => ["failed", "error", "runtime-error"].includes(String(status)))
+    const failed = item.error || payload.error || message.error || [item.status, payload.status].some(status => runStatus.logFailure.includes(String(status)))
       || [item.exit_code, payload.exit_code].some(code => typeof code === "number" && code !== 0);
     const severity = (text(item.severity) || (failed || /fail|error|reject/i.test(event) || source === "trace-error.json" ? "ERROR" : "INFO")).toUpperCase();
     if (query.errorsOnly && !["ERROR", "FATAL", "CRITICAL"].includes(severity)) return;
@@ -234,7 +235,7 @@ export async function readRunLogs(agentsRoot: string, query: LogQuery, only?: Re
         // A missing file is reported only where it should exist: trace-error.json, provider.jsonl and trace.jsonl (absent in older runs) are optional,
         // and a run that has not finished has no receipt or result yet.
         // Receipts and results belong to delegated (work/verification) runs; conductor runs answer in their own reply.
-        const finished = ["completed", "failed", "cancelled", "runtime-error", "needs-human-decision"].includes(String(run.status)) && run.role !== "main";
+        const finished = runStatus.stopped.includes(String(run.status)) && run.role !== "main";
         const expected = !["trace-error.json", "provider.jsonl", "trace.jsonl"].includes(source) && (finished || !["receipt.json", "result.md"].includes(source));
         if (!isMissingFile(error) || expected) issues.push({ agentId: run.agentId, runId: run.runId, source, status: isMissingFile(error) ? "missing" : "error", error: isMissingFile(error) ? undefined : errorText(error) });
       }

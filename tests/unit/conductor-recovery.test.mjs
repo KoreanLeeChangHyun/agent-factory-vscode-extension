@@ -284,3 +284,18 @@ test("a conductor tab restored after the designation was lost keeps its conducto
   assert.equal(managed.tabRole, "conductor");
   assert.equal(restored.webview.html, "<html>conductor</html>");
 });
+
+// Characterization (refactoring phase 1, unit E8): concurrent requests to open the conductor of a project that has none
+// designate one chat; neither path creates a second conductor.
+test("concurrent ON requests on a fresh project open one conductor chat", async t => {
+  for (const open of [f => f.manager.createDraftChat(root, true), f => f.manager.openConductor(root)]) {
+    const f = await fixture({ flows: [], sessions: [] });
+    t.after(() => f.manager.dispose());
+    await Promise.all([open(f), open(f)]);
+    const live = f.live();
+    assert.equal(live.length, 1);
+    assert.equal(live[0].state.title, "지휘자");
+    // The designation map comes from the bundle's realm; compare its value, not its prototype.
+    assert.deepEqual(JSON.parse(JSON.stringify(f.workspaceState.get(DESIGNATED))), { [root]: live[0].state.panelId });
+  }
+});

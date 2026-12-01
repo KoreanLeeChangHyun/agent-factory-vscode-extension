@@ -1785,7 +1785,7 @@ test('invalid recovery queries signal queue uncertainty without appending chat e
   managed.pendingMessageIds = new Set(['original']);
   await manager.handleMessage(managed, { type: 'chat.status', ids: ['original'] });
   assert.equal(posted.at(-1).type, 'chat.pending');
-  manager.reconcileChatRequests = async () => { throw new Error('storage unavailable'); };
+  manager.chatQueue.reconcile = async () => { throw new Error('storage unavailable'); };
   await manager.handleMessage(managed, { type: 'chat.status', ids: ['original'] });
   assert.equal(posted.at(-1).type, 'chat.status.failed');
   assert.equal(posted.filter(message => message.type === 'host.notice').length, 0);
@@ -2098,7 +2098,7 @@ function recoveryFixture({ accepted = {}, unavailable = false } = {}) {
   };
   const managed = { state: { panelId: "recovery-panel", role: "main", agentId: "main-fixture", projectRoot: "/fixture-project" }, imageAttachments: new Map(),
     panel: { webview: { async postMessage(message) { posted.push(structuredClone(message)); return true; } } } };
-  return { manager, managed, posted, sent, queries, runtime, outbox: manager.chatOutbox(managed), snapshot: (id, extra = {}) => ({ type: "chat.send", id, text: `original ${id}`,
+  return { manager, managed, posted, sent, queries, runtime, outbox: manager.chatQueue.outbox(managed), snapshot: (id, extra = {}) => ({ type: "chat.send", id, text: `original ${id}`,
     attachments: [{ id: `file-${id}`, kind: "file", name: `${id}.md`, uri: `file:///${id}.md` }],
     execution: { fast: false, goal: false, taskMode: "orchestrate", businessMode: "maestro", model: "gpt-6-astra", reasoningEffort: "high", agentPermissions: { main: "workspace-write" }, ...extra } }) };
 }
@@ -2156,7 +2156,7 @@ test('an explicit work retry restores a retained removed query without automatic
   await f.failed('removed'); await f.failed('sibling');
   await f.outbox.remove('removed');
   const original = f.outbox.get('removed');
-  await f.manager.reconcileChatRequests(f.managed, ['removed']);
+  await f.manager.chatQueue.reconcile(f.managed, ['removed']);
   assert.equal(f.sent.length, 0, 'Reload/reconciliation must not undo a withdrawal');
   await f.act('removed', 'retry');
   assert.equal(f.sent.length, 1);
@@ -2275,7 +2275,7 @@ test("legacy Webview-only input that no Main session accepted returns to the que
   const f = recoveryFixture({ accepted: { "legacy-a": { agentId: "main-other", runId: "run-other" } } });
   const rows = [f.snapshot("legacy-a"), f.snapshot("legacy-b"), f.snapshot("legacy-c", { taskMode: "direct", businessMode: "normal", agentPermissions: undefined })];
   const ids = rows.map(row => row.id);
-  await f.manager.reconcileChatRequests(f.managed, ids, false, rows);
+  await f.manager.chatQueue.reconcile(f.managed, ids, false, rows);
   assert.deepEqual(f.queries, [{ ids, scope: undefined }], "acceptance is checked once across every Main session of the project");
   assert.deepEqual(f.posted.map(message => [message.type, message.id]), [["chat.started", "legacy-a"], ["chat.pending", "legacy-b"], ["chat.pending", "legacy-c"]]);
   assert.equal(f.posted[0].submission.runId, "run-other");
@@ -2288,7 +2288,7 @@ test("legacy Webview-only input that no Main session accepted returns to the que
   assert.equal(f.outbox.get("legacy-a").acceptedAgentId, "main-other");
   assert.ok(["legacy-b", "legacy-c"].every(id => f.outbox.get(id).phase === "queued" && f.outbox.get(id).scope.agentId === "main-fixture"));
   f.posted.length = 0;
-  await f.manager.reconcileChatRequests(f.managed, ids, false, rows);
+  await f.manager.chatQueue.reconcile(f.managed, ids, false, rows);
   await f.manager.handleMessage(f.managed, { type: "chat.status", ids });
   assert.equal(f.sent.length, 2, "repeated reload and status checks never dispatch again");
   assert.equal(f.queries.length, 1, "known identities are not looked up again");
@@ -2303,14 +2303,14 @@ test("input an earlier host stored as failed without a reason is verified and di
   const failure = { kind: "dispatch", message: "runtime refused", at: "2026-10-16T20:00:00.000Z" };
   await f.outbox.fail("broken", failure);
   const receivedAt = f.outbox.get("stale").receivedAt;
-  await f.manager.reconcileChatRequests(f.managed, ["stale", "stale-accepted", "broken"]);
+  await f.manager.chatQueue.reconcile(f.managed, ["stale", "stale-accepted", "broken"]);
   assert.deepEqual(f.queries, [{ ids: ["stale", "stale-accepted"], scope: undefined }], "only unclassified failures are re-verified");
   assert.deepEqual(f.posted.map(message => [message.type, message.id, message.retryable]), [["chat.pending", "stale", undefined], ["chat.started", "stale-accepted", undefined], ["chat.rejected", "broken", true]]);
   assert.deepEqual(f.sent.map(item => [item.id, item.executionMode, item.executionModeExplicit]), [["stale", "danger-full-access", true]], "stored settings drive the automatic dispatch");
   assert.equal(f.outbox.get("stale").receivedAt, receivedAt, "the original receipt time survives the return to the queue");
   assert.equal(f.outbox.get("stale-accepted").started.submission.runId, "run-accepted");
   assert.deepEqual(f.outbox.get("broken").failure, failure);
-  await f.manager.reconcileChatRequests(f.managed, ["broken"], true);
+  await f.manager.chatQueue.reconcile(f.managed, ["broken"], true);
   assert.deepEqual(f.sent.map(item => item.id), ["stale", "broken"], "an explicit retry resends the classified failure under its identity");
   assert.equal(f.outbox.get("broken").failure, undefined);
   assert.equal(f.queries.length, 1);
@@ -2321,13 +2321,13 @@ test("input whose routing failed stays failed: reconnect never resends it, only 
   // when the chat reconnected, without the Human asking.
   const f = await pendingActionFixture();
   await f.outbox.enqueue(f.snapshot("routed-now"), "workspace-write", true, { agentId: f.managed.state.agentId });
-  await f.manager.recordRoutingFailure(f.managed, { messageId: "routed-now", status: "failed", explanation: "Bot turn failed" });
+  await f.manager.chatQueue.recordRoutingFailure(f.managed, { messageId: "routed-now", status: "failed", explanation: "Bot turn failed" });
   assert.equal(f.outbox.get("routed-now").phase, "failed", "a routing failure is recorded the moment it is traced");
   assert.equal(f.outbox.get("routed-now").failure.message, "Bot turn failed");
   // An input a reload or crash left queued after its routing failure was recorded.
   await f.outbox.enqueue(f.snapshot("left-queued"), "workspace-write", true, { agentId: f.managed.state.agentId });
   f.store.record(f.chatId, "Original chat", { route: { messageId: "left-queued", producer: "host", revision: 1, status: "failed", request: "left-queued", explanation: "Bot turn failed" } });
-  await f.manager.reconcileChatRequests(f.managed, ["routed-now", "left-queued"]);
+  await f.manager.chatQueue.reconcile(f.managed, ["routed-now", "left-queued"]);
   assert.equal(f.sent.length, 0, "reconnect resends neither");
   assert.equal(f.outbox.get("left-queued").phase, "failed");
   assert.deepEqual(f.posted.filter(item => item.type === "chat.rejected").map(item => [item.id, item.retryable]), [["routed-now", true], ["left-queued", true]]);
@@ -2340,7 +2340,7 @@ test("acceptance lookup failure preserves unverified input as unknown and dispat
   await f.outbox.enqueue(f.snapshot("stale"), "workspace-write", true, { agentId: "main-fixture" });
   await f.outbox.fail("stale");
   const rows = [f.snapshot("legacy")];
-  await f.manager.reconcileChatRequests(f.managed, ["legacy", "stale"], false, rows);
+  await f.manager.chatQueue.reconcile(f.managed, ["legacy", "stale"], false, rows);
   assert.deepEqual(f.sent, []);
   assert.deepEqual(f.posted.map(message => [message.type, message.id, message.retryable]), [["chat.rejected", "legacy", undefined], ["chat.rejected", "stale", undefined]], "lookup failure is unknown, not failed");
   assert.equal(f.outbox.get("legacy"), undefined, "nothing is stored before acceptance is known");
@@ -2348,7 +2348,7 @@ test("acceptance lookup failure preserves unverified input as unknown and dispat
   assert.equal(f.outbox.get("stale").failure, undefined);
   f.runtime.messageAcceptances = async ids => { f.queries.push({ ids: [...ids], scope: undefined }); return {}; };
   f.posted.length = 0;
-  await f.manager.reconcileChatRequests(f.managed, ["legacy", "stale"], false, rows);
+  await f.manager.chatQueue.reconcile(f.managed, ["legacy", "stale"], false, rows);
   assert.deepEqual(f.sent.map(item => item.id), ["legacy", "stale"]);
   assert.deepEqual(f.posted.map(message => [message.type, message.id]), [["chat.pending", "legacy"], ["chat.pending", "stale"]]);
 });
@@ -2356,13 +2356,13 @@ test("acceptance lookup failure preserves unverified input as unknown and dispat
 test("a dispatch error during recovery is recorded so later reloads ask for an explicit retry instead of resending", async () => {
   const f = recoveryFixture();
   await f.outbox.enqueue(f.snapshot("doomed"), "workspace-write", true, { agentId: "main-fixture" });
-  await f.manager.reconcileChatRequests(f.managed, ["doomed"]);
+  await f.manager.chatQueue.reconcile(f.managed, ["doomed"]);
   assert.deepEqual(f.posted.map(message => [message.type, message.id, message.retryable]), [["chat.rejected", "doomed", true]]);
   assert.equal(f.outbox.get("doomed").phase, "failed");
   assert.deepEqual([f.outbox.get("doomed").failure.kind, f.outbox.get("doomed").failure.message], ["dispatch", "controller refused the input"]);
   assert.equal(f.managed.pendingMessageIds.has("doomed"), false);
   f.posted.length = 0;
-  await f.manager.reconcileChatRequests(f.managed, ["doomed"]);
+  await f.manager.chatQueue.reconcile(f.managed, ["doomed"]);
   assert.deepEqual(f.posted.map(message => [message.type, message.id, message.retryable]), [["chat.rejected", "doomed", true]]);
   assert.deepEqual(f.queries, [], "a classified failure is neither looked up nor dispatched automatically");
 });

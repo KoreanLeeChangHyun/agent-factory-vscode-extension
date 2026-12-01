@@ -49,6 +49,7 @@ export function fixture(renderer, options = {}) {
 }
 
 export async function waitFor(fn) {
-  const end=Date.now()+15_000;
+  // About 4 s alone; the full parallel test run (tests/run.py) multiplies that, so allow a wider bound.
+  const end=Date.now()+60_000;
   while(!fn()) { if(Date.now()>end)throw new Error('Editor update timed out');await new Promise(resolve=>setImmediate(resolve)); }
 }

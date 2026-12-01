@@ -184,7 +184,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     const summary = document.createElement("summary");
     summary.setAttribute("aria-label", t("messageFlow.details"));
     const sessionState = run ? run.conflicts?.length ? "conflict" : run.status
-      : ["failed", "cancelled"].includes(route?.status) ? "not-started" : route?.sessionStatus || (rejected || route?.restored || route?.status === "unknown" ? "unknown" : "waiting");
+      : globalThis.AgentFactoryRunStatus.unsuccessful.includes(route?.status) ? "not-started" : route?.sessionStatus || (rejected || route?.restored || route?.status === "unknown" ? "unknown" : "waiting");
     const shown = run?.text ? run.final ? "original" : "streaming"
       : ["not-started", "failed"].includes(sessionState) ? "not-started" : sessionState === "unknown" ? "unknown" : "waiting";
     // No Output (editor) stage: the role was removed on 2026-11-09 and answers show as their sessions wrote them.
@@ -336,7 +336,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     if (run.imageDelivery && run.imageDelivery !== "displayed") return t("image.delivery." + run.imageDelivery);
     if (run.status === "completed") return t("output.responseReady");
     if (run.status === "needs-human-decision") return t("maestro.recordedState.decision");
-    return t("maestro.recordedState." + (["running", "failed", "cancelled", "unknown"].includes(run.status) ? run.status : "unknown"));
+    return t("maestro.recordedState." + (globalThis.AgentFactoryRunStatus.maestro.recordedLabels.includes(run.status) ? run.status : "unknown"));
   }
 
   function renderImages(container, run) {

@@ -150,7 +150,7 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     for (const item of items) {
       const route = state.messageRoutes?.[item.id];
       const assigned = isAssigned(item);
-      const stopped = ["failed", "cancelled", "unknown"].includes(route?.status);
+      const stopped = globalThis.AgentFactoryRunStatus.routeStopped.includes(route?.status);
       const status = assigned ? "queue.waitingShort" : stopped ? "messageFlow.state." + route.status
         : route?.status === "running" && !route.restored ? "pipeline.router.running"
         : item.hostAcknowledged ? "queue.waitingShort" : item.confirming ? "queue.checkingShort" : "queue.sendingShort";
@@ -410,7 +410,37 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     }
   }
 
+  /** chat.restored: inputs an earlier view kept wait again, unless the transcript already has them. */
+  function restored(requests) {
+    for (const request of requests) {
+      if (!(state.pendingRequests || []).some(item => item.id === request.id) &&
+          !state.timeline.some(item => item.type === "user" && item.id === request.id)) {
+        (state.pendingRequests ??= []).push({ ...request, confirming: true, hostAcknowledged: false });
+      }
+    }
+    renderPendingQueue();
+  }
+
+  /** chat.pending: the host holds this input and will send it. */
+  function acknowledged(id) {
+    const pending = (state.pendingRequests || []).find(item => item.id === id);
+    if (pending) { pending.rejected = false; pending.hostAcknowledged = true; pending.confirming = false; pending.retryable = false; }
+    renderPendingQueue();
+  }
+
+  /** chat.rejected: the input was not sent; a retryable one waits for the Human's retry. */
+  function rejected(message) {
+    const pending = (state.pendingRequests || []).find(function (item) { return item.id === message.id; });
+    if (pending) { pending.rejected = true; pending.retryable = message.retryable === true; pending.confirming = false; pending.hostAcknowledged = false;
+      pending.rejectReason = message.retryable === true ? undefined : message.reason; }
+    if (pending) document.getElementById("pending-queue-toggle").setAttribute("aria-expanded", "true");
+    renderPendingQueue();
+  }
+
   return {
+    restored,
+    acknowledged,
+    rejected,
     renderPendingQueue,
     renderPendingTranscript,
     restoreToComposer,

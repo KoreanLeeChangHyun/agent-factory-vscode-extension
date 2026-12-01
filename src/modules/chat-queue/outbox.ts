@@ -1,17 +1,16 @@
 /** Durable composer inputs. A dispatch intent must reach storage before the runtime. */
 import { randomUUID } from "node:crypto";
-import type { Memento } from "vscode";
-import type { ClientMessage, HostMessage } from "../../../protocol/messages";
-import type { ExecutionMode, ExecutionOptions } from "../../../common/types/agent-runtime";
-import type { AgentRuntimeClient, PreparedComposerDispatch } from "../../agent-factory/runtime/agent-client";
+import type { ClientMessage, HostMessage } from "../../protocol/messages";
+import type { ExecutionMode, ExecutionOptions } from "../../common/types/agent-runtime";
+import type { ComposerRuntime, DispatchArguments, PreparedDispatch, QueueStorage } from "./ports";
 
 export type ComposerRequest = Extract<ClientMessage, { type: "chat.send" }>;
 type Started = Extract<HostMessage, { type: "chat.started" }>;
 type Dispatch = {
   method: "submit" | "send";
-  args: Parameters<AgentRuntimeClient["send"]>;
+  args: DispatchArguments;
   ids: string[];
-  prepared?: PreparedComposerDispatch;
+  prepared?: PreparedDispatch;
 };
 /** Why the host gave up on a queued input. Only an explicit retry resends a classified failure. */
 export interface OutboxFailure { readonly kind: "dispatch"; readonly message: string; readonly at: string }
@@ -42,7 +41,7 @@ export function unclassifiedFailure(entry: OutboxEntry | undefined): entry is Ou
 export class ChatOutbox {
   private writing: Promise<void> = Promise.resolve();
   private readonly recovering = new Map<string, Promise<Started | undefined>>();
-  constructor(private readonly storage: Memento, private readonly key: string) {}
+  constructor(private readonly storage: QueueStorage, private readonly key: string) {}
 
   entries(): Record<string, OutboxEntry> { return this.storage.get(this.key, {}); }
   get(id: string): OutboxEntry | undefined { return this.entries()[id]; }
@@ -121,9 +120,9 @@ export class ChatOutbox {
   }
 
   /** Preserve real runtime methods' receiver; intercept only composer dispatches. */
-  wrap(runtime: AgentRuntimeClient): AgentRuntimeClient {
+  wrap<TRuntime extends ComposerRuntime>(runtime: TRuntime): TRuntime {
     return new Proxy(runtime, { get: (target, property) => {
-      if (property === "submit" || property === "send") return async (...args: Parameters<AgentRuntimeClient["send"]>) => {
+      if (property === "submit" || property === "send") return async (...args: DispatchArguments) => {
         const execution = args[2];
         const ids = (execution.composerMessageIds ?? (execution.messageId ? [execution.messageId] : []))
           .filter(id => this.get(id));
@@ -158,7 +157,7 @@ export class ChatOutbox {
   }
 
   /** Query first. An explicit retry reuses the exact target and dispatch identity. */
-  recover(id: string, runtime: AgentRuntimeClient, retry = false): Promise<Started | undefined> {
+  recover(id: string, runtime: ComposerRuntime, retry = false): Promise<Started | undefined> {
     const entry = this.get(id);
     if (entry?.started) return Promise.resolve(entry.started);
     const dispatch = entry?.dispatch;

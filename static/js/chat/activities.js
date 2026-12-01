@@ -66,7 +66,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
     const last = events[events.length - 1];
     const outcome = globalThis.agentFactoryExecutionReferences.commandOutcome(last);
     const status = pendingRequest && outcome.status === "failed" ? "failed" : view.status;
-    const failed = ["failed", "runtime-error"].includes(status);
+    const failed = globalThis.AgentFactoryRunStatus.failure.includes(status);
     container.dataset.status = status;
     const heading = document.createElement("div");
     heading.className = "managed-agent-heading";
@@ -89,7 +89,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
     if (["submit", "send", "start", "resume"].includes(managed.action)) {
       progress.textContent = outcome.status === "failed" ? t("activity.request.failed") :
         outcome.status === "running" ? t("activity.request.pending") :
-        managed.runId && (view.confirmed || ["accepted", "queued", "starting", "running", "active", "completed", "failed", "cancelled", "needs-human-decision"].includes(managed.observedStatus)) ? t("activity.request.accepted") : t("activity.request.unconfirmed");
+        managed.runId && (view.confirmed || globalThis.AgentFactoryRunStatus.requestAccepted.includes(managed.observedStatus)) ? t("activity.request.accepted") : t("activity.request.unconfirmed");
     }
     container.append(heading);
     renderManagedInformation(container, { ...view, status });
@@ -163,7 +163,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
         ["work", "plan-work", "plan"].includes(view.taskMode) ? t("card.notRequested") : t("card.verificationUnknown");
     };
     const evidence = current?.card;
-    const failed = ["failed", "runtime-error"].includes(view.status);
+    const failed = globalThis.AgentFactoryRunStatus.failure.includes(view.status);
     const reason = evidence?.error || info.reason;
     const summary = element("dl", undefined, "managed-agent-facts");
     if (failed) {
@@ -237,7 +237,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
       cards.append(documents.card({ kind: "request", meta: [work ? performer(work) : ""], onOpen: work ? open("request") : undefined,
         body: documents.requestBody(task.description, render) }));
       const result = work?.card?.result, receipt = work?.card?.receipt;
-      if (result || receipt || ["completed", "failed", "cancelled", "needs-human-decision"].includes(work?.status)) {
+      if (result || receipt || globalThis.AgentFactoryRunStatus.settled.includes(work?.status)) {
         const body = [];
         if (result?.summary) body.push(render(result.summary));
         else if (result) body.push(element("p", t("card.result." + result.availability)));
@@ -303,8 +303,8 @@ globalThis.AgentFactoryChat.activities = function (host) {
   // are links. Nothing folds inside. Its progress never streams into the conversation; only this box changes. The box stays
   // grey; only the state mark and text carry the state colour.
   function helperPhase(status) {
-    if (["failed", "runtime-error"].includes(status)) return "failed";
-    if (["completed", "cancelled", "skipped"].includes(status)) return "completed";
+    if (globalThis.AgentFactoryRunStatus.failure.includes(status)) return "failed";
+    if (globalThis.AgentFactoryRunStatus.helperDone.includes(status)) return "completed";
     return "started";
   }
   function helperIcon(role) {

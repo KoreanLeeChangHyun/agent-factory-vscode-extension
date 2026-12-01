@@ -5,7 +5,7 @@ globalThis.AgentFactoryChat.conductorQueue = function (host) {
   // The chat passes no container (the board sits above the composer); the control center passes its own
   // section and asks for the worker list. Both read the same projection rows and versions.
   const { state, t, vscode, renderAll, persist, renderAssistant, boardContainer, showWorkers, draft } = host;
-  const TERMINAL = new Set(["completed", "failed", "cancelled"]);
+  const TERMINAL = new Set(globalThis.AgentFactoryRunStatus.terminal);
   // Canonical projection rows by key (request:, worker:, conductor:, input:) with their versions.
   const board = new Map();
   const answerDrafts = new Map();

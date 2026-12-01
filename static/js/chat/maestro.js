@@ -43,7 +43,7 @@ globalThis.AgentFactoryChat.maestroStatus = function (entry, task) {
   // A task cancelled by a later loop no longer waits for the decision its earlier run recorded.
   if (task.workStatus === "cancelled") return "cancelled";
   if (entry.status === "needs-human-decision" || run?.status === "needs-human-decision") return "decision";
-  if (["failed", "runtime-error"].includes(entry.status) || run?.status === "failed") return "failed";
+  if (globalThis.AgentFactoryRunStatus.failure.includes(entry.status) || run?.status === "failed") return "failed";
   if (entry.status === "cancelled" || run?.status === "cancelled") return "cancelled";
   if (task.workStatus === "blocked") return "blocked";
   if (task.workStatus === "verifying") return "verifying";
@@ -148,8 +148,8 @@ globalThis.AgentFactoryChat.maestroResultLine = function (summary) {
 };
 globalThis.AgentFactoryChat.maestroActivity = function (run) {
   if (!run) return "unknown";
-  return ({ "needs-human-decision": "decision", "runtime-error": "failed", queued: "waiting", pending: "waiting" })[run.status]
-    || (["running", "completed", "failed", "cancelled", "blocked"].includes(run.status) ? run.status : "unknown");
+  return globalThis.AgentFactoryRunStatus.maestro.aliases[run.status]
+    || (globalThis.AgentFactoryRunStatus.maestro.shown.includes(run.status) ? run.status : "unknown");
 };
 // A run still recorded as waiting for a decision or running cannot outlive its task: once the task's own
 // record is terminal (for example cancelled by a later loop), that recorded task state is what the row shows.
@@ -238,7 +238,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !filterPopover.hidden) { event.preventDefault(); setFilterPopover(false, true); }
   });
-  const filterStatusLabel = id => ["verifying", "completed", "cancelled", "unknown", "decision"].includes(id) ? t("maestro.filterStatus." + id) : stateLabel(id);
+  const filterStatusLabel = id => globalThis.AgentFactoryRunStatus.maestro.ownFilterLabel.includes(id) ? t("maestro.filterStatus." + id) : stateLabel(id);
   function selectedStatuses() {
     const value = state.centerFilter?.status;
     return (Array.isArray(value) ? value : value ? [value] : []).filter(id => statuses.includes(id));
@@ -261,7 +261,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   }
   // Supervision report: verdicts of unfinished loops, read once per click (operation_records.py supervise --dry-run).
   document.getElementById("maestro-supervision")?.addEventListener("click", requestSupervision);
-  const statuses = ["running", "verifying", "waiting", "blocked", "decision", "completed", "failed", "cancelled", "unknown"];
+  const statuses = globalThis.AgentFactoryRunStatus.maestro.filters;
   const sections = ["attention", "active", "recent", "earlier"];
   const PROFILE_ROLES = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe", designer: "designer" };
   let observedAt, error, notice, loading = true;
@@ -786,7 +786,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     }
     // Provider handoff: only a loop of this worker that has not ended can move to a new session.
     const movable = [...new Map(worker.rows.filter(value => value.entry.loopId && value.entry.workAgentId
-      && !["completed", "cancelled"].includes(value.entry.status) && (value.task.workAgentId || value.entry.workAgentId) === worker.agentId)
+      && !globalThis.AgentFactoryRunStatus.closed.includes(value.entry.status) && (value.task.workAgentId || value.entry.workAgentId) === worker.agentId)
       .map(value => [value.entry.loopId, value])).values()];
     const handing = pending("worker.handoff") || movable.map(value => workerPending[value.entry.workAgentId + "/worker.handoff"]).find(Boolean);
     const handoff = button(t(handing ? "maestro.handoffing" : "maestro.providerSwitch"), () => {
@@ -922,7 +922,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   // Rework preserves the ended task's identity. The host refuses it while the
   // worker runs something else, so a rework never lands in another task as an addition.
   function reworkBlock(entry, task, taskStatus) {
-    if (!["completed", "failed", "cancelled"].includes(taskStatus)) return undefined;
+    if (!globalThis.AgentFactoryRunStatus.terminal.includes(taskStatus)) return undefined;
     const agentId = task.workAgentId || task.runs?.find(value => value.role === "work")?.agentId;
     const key = entry.id + "/" + task.id;
     const section = node("section", undefined, "maestro-block maestro-rework");
@@ -1223,7 +1223,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   function liveAction(value) {
     const rows = globalThis.agentFactoryActivityRows;
     if (!rows?.headline || !value || typeof value !== "object" || !["command", "file", "tool"].includes(value.category)
-      || !["started", "completed", "failed"].includes(value.phase) || typeof value.text !== "string") return undefined;
+      || !globalThis.AgentFactoryRunStatus.eventPhases.includes(value.phase) || typeof value.text !== "string") return undefined;
     const event = { category: value.category, phase: value.phase, text: value.text };
     if (typeof value.title === "string") event.title = value.title;
     if (typeof value.kind === "string") event.kind = value.kind;
@@ -1488,7 +1488,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   }
 
   // Board columns follow the recorded task states; blocked and decision share a column but keep their own labels.
-  const columns = [["waiting", ["waiting"]], ["running", ["running"]], ["verifying", ["verifying"]], ["decision", ["decision", "blocked"]], ["completed", ["completed"]], ["ended", ["failed", "cancelled"]], ["unknown", ["unknown"]]];
+  const columns = globalThis.AgentFactoryRunStatus.maestro.columns;
   function cardFor(value, selected) {
     const { entry, task } = value;
     const card = button("", () => select(entry, task), "maestro-card");

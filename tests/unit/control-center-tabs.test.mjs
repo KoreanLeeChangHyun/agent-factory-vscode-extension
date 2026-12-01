@@ -551,12 +551,16 @@ test("home owns inline configuration initialization and category navigation with
   } });
   t.after(() => f.windows.dispose());
   const flush = () => new Promise(resolve => setImmediate(resolve));
+  // The window answers each message after its own asynchronous steps; their event-loop turns grow with system load.
+  const until = async condition => { const end = Date.now() + 5000; while (!condition() && Date.now() < end) await flush(); };
   await f.windows.showSettings(root, "providers");
-  const home = f.created[0]; home.send({ type: "client.ready" }); await flush();
+  const home = f.created[0]; home.send({ type: "client.ready" });
+  await until(() => calls.length >= 1 && home.messages.some(message => message.type === "settings.open"));
   assert.equal(f.created.length, 1); assert.equal(calls.length, 1); assert.equal(calls[0][0], root);
   assert.ok(home.messages.some(message => message.type === "settings.open" && message.section === "providers"));
-  home.send({ type: "general.set", key: "notifySound", value: true }); await flush(); assert.equal(handled.length, 1);
-  home.send({ type: "control.home.settings", section: "general" }); await flush();
+  home.send({ type: "general.set", key: "notifySound", value: true }); await until(() => handled.length >= 1); assert.equal(handled.length, 1);
+  home.send({ type: "control.home.settings", section: "general" });
+  await until(() => home.messages.findLast(message => message.type === "settings.open")?.section === "general");
   assert.equal(f.created.length, 1); assert.equal(home.messages.findLast(message => message.type === "settings.open").section, "general");
   home.dispose(); assert.ok(disposed.includes(home));
 });

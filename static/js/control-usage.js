@@ -10,7 +10,7 @@
     for (const run of runs) {
       const value = run.measurement || {};
       if (run.status === "completed") result.completed++;
-      if (["failed", "runtime-error"].includes(run.status)) result.failed++;
+      if (globalThis.AgentFactoryRunStatus.failure.includes(run.status)) result.failed++;
       if (run.status === "cancelled") result.cancelled++;
       if (typeof value.checksRun === "boolean") { result.checksKnown++; if (value.checksRun) result.checks++; }
       if (["pass", "fail"].includes(value.verification)) { result.verificationKnown++; if (value.verification === "pass") result.passed++; }

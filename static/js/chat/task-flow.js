@@ -27,7 +27,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
       try {
         const flow = JSON.parse(json);
         const validText = value => typeof value === "string" && value.trim();
-        const statuses = ["pending", "running", "verifying", "completed", "failed", "blocked", "cancelled"];
+        const statuses = globalThis.AgentFactoryRunStatus.taskFlow;
         if (!validTaskFlowId(flow.id) || !validText(flow.title) || !Array.isArray(flow.tasks) || !flow.tasks.length) return block;
         if (!flow.tasks.every(task => task && validTaskFlowId(task.id) && validText(task.title) && statuses.includes(task.status) &&
           (task.description === undefined || (typeof task.description === "string")) &&
@@ -63,7 +63,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
       if (!acceptedTaskAgent(agent) || !binding) continue;
       const task = { id: binding.taskId, title: binding.title, description: binding.description,
         status: agent.status === "completed" ? "completed" : agent.status === "needs-human-decision" ? "blocked" :
-          ["failed", "cancelled"].includes(agent.status) ? agent.status : agent.status === "running" ? (agent.role === "verification" ? "verifying" : "running") : "pending",
+          globalThis.AgentFactoryRunStatus.unsuccessful.includes(agent.status) ? agent.status : agent.status === "running" ? (agent.role === "verification" ? "verifying" : "running") : "pending",
         agentId: agent.agentId, runId: agent.runId, sessionRole: agent.role,
         ...(typeof agent.model === "string" && agent.model.trim() ? { model: agent.model } : {}) };
       if (recordedWorkProfile(agent.workProfile)) task.workProfile = agent.workProfile;
@@ -173,7 +173,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     let status = task.status;
     const agent = task.agentId && task.runId && state.childAgents.find(agent => agent.agentId === task.agentId && agent.runId === task.runId);
     if (agent && status !== "completed") {
-      if (["failed", "cancelled"].includes(agent.status)) status = agent.status;
+      if (globalThis.AgentFactoryRunStatus.unsuccessful.includes(agent.status)) status = agent.status;
       else if (agent.status === "needs-human-decision") status = "blocked";
       else if (agent.status === "running") status = agent.role === "verification" ? "verifying" : "running";
       // A finished child is not proof that the whole task passed verification.
@@ -898,12 +898,12 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     workflowDecisionsPending.clear();
   }
   function acceptedTaskAgent(agent) {
-    return Boolean(agent.runId) && ["accepted", "queued", "starting", "running", "cancelling", "needs-human-decision", "completed", "failed", "cancelled"].includes(agent.status);
+    return Boolean(agent.runId) && globalThis.AgentFactoryRunStatus.taskAccepted.includes(agent.status);
   }
   // Loops can retain pending stage snapshots after their driver has reached a
   // terminal state. That driver state wins: this panel is only for live workflows.
   function workflowEnded(flow) {
-    return Boolean(flow.engine && ["completed", "failed", "cancelled", "runtime-error"].includes(flow.engineStatus));
+    return Boolean(flow.engine && globalThis.AgentFactoryRunStatus.terminalOrError.includes(flow.engineStatus));
   }
   function childTaskName(agent) {
     const title = agent.taskBinding?.title;

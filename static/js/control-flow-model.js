@@ -5,7 +5,7 @@ globalThis.AgentFactoryConductorFlowStatus = function (item) {
   if (["interviewing", "planning"].includes(status)) return item.tracked?.next === "user" ? "waiting" : "running";
   if (["not-started", "needs-human-decision", "waiting-internal", "waiting-worker", "result-check", "idle"].includes(status)) return "waiting";
   if (status === "skipped") return "cancelled";
-  return ["running", "waiting", "failed", "completed", "cancelled"].includes(status) ? status : "unknown";
+  return globalThis.AgentFactoryRunStatus.flow.shown.includes(status) ? status : "unknown";
 };
 
 /* Read-only graph projection. Only recorded identities establish ownership or request relationships. */
@@ -25,7 +25,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     if (!messageRequests.has(id)) messageRequests.set(id, new Set());
     messageRequests.get(id).add(requestId);
   }
-  const terminal = status => ["completed", "failed", "cancelled", "skipped"].includes(status);
+  const terminal = status => globalThis.AgentFactoryRunStatus.taskTerminal.includes(status);
   // A loop at `runtime-error` has stopped until someone acts (observed 2026-10-29: shown as "상태 미확인" under a
   // spinning query). One stopped only for lack of a driver is resumed by the host's heal on the next read.
   const stopped = status => terminal(status) || status === "runtime-error";
@@ -35,10 +35,10 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     if (["needs-human-decision", "awaiting-approval"].includes(status)) return "needs-human-decision";
     if (["delegated", "awaiting-workers"].includes(status)) return "waiting-worker";
     if (["waiting", "pending", "queued", "ready", "accepted", "dispatched", "held", "blocked", "awaiting-answer", "queued-for-instance"].includes(status)) return "waiting";
-    if (["idle", "completed", "failed", "cancelled", "skipped"].includes(status)) return status;
+    if (globalThis.AgentFactoryRunStatus.flow.kept.includes(status)) return status;
     return "unknown";
   };
-  const aggregate = values => ["running", "needs-human-decision", "waiting-worker", "waiting", "unknown", "failed", "cancelled", "completed", "skipped", "idle"].find(status => values.includes(status)) || "unknown";
+  const aggregate = values => globalThis.AgentFactoryRunStatus.flow.aggregate.find(status => values.includes(status)) || "unknown";
   const newest = (...values) => values.filter(value => value != null && Number.isFinite(new Date(typeof value === "number" ? value * 1000 : value).getTime()))
     .sort((a, b) => new Date(typeof b === "number" ? b * 1000 : b) - new Date(typeof a === "number" ? a * 1000 : a))[0];
   function add(node) {
@@ -277,8 +277,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     else if (request.children.some(state => ["waiting", "needs-human-decision", "unknown"].includes(state))) request.status = aggregate(request.children);
   }
   // The host's request ledger is the one request state the chats show too; it replaces the local estimate.
-  const stageStatus = { "not-started": "not-started", interviewing: "interviewing", planning: "planning", running: "running", "needs-human-decision": "needs-human-decision", "waiting-internal": "waiting-worker",
-    failed: "failed", cancelled: "cancelled", "result-check": "result-check", completed: "completed", unconfirmed: "unknown" };
+  const stageStatus = globalThis.AgentFactoryRunStatus.flow.stages;
   for (const item of tracked) {
     // An open request whose route or run has not reached this screen is still drawn: no tracked request is dropped.
     const node = nodes.get(item.id) || add({ id: item.id, kind: "request", rank: 0, title: item.text, status: "unknown", chatId: item.chatId,
@@ -378,7 +377,7 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
   filter = filter || {};
   const byId = new Map(model.nodes.map(node => [node.id, node]));
   const ids = [...new Set(model.nodes.flatMap(node => node.requests))];
-  const priority = ["running", "needs-human-decision", "waiting-worker", "not-started", "interviewing", "planning", "waiting", "unknown", "failed", "result-check", "cancelled", "completed", "skipped", "idle"];
+  const priority = globalThis.AgentFactoryRunStatus.flow.priority;
   const timestamp = value => value == null ? NaN : new Date(typeof value === "number" ? value * 1000 : value).getTime();
   const now = new Date(filter.now ?? Date.now());
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -476,7 +475,7 @@ globalThis.AgentFactoryWorkTree = function (view) {
     for (const flow of flows.filter(flow => !["report", "domain"].includes(flow.root.kind) && !["soloist", "performer"].includes(flow.root.sessionRole) && !flow.owners.some(owner => ["soloist", "performer"].includes(owner.sessionRole)))) {
       const conductors = flow.owners.filter(owner => owner.kind === "conductor");
       if (!conductors.length) {
-        const status = ["running", "waiting", "failed", "cancelled"].includes(flow.root.routing?.status) ? flow.root.routing.status : "unknown";
+        const status = globalThis.AgentFactoryRunStatus.flow.routing.includes(flow.root.routing?.status) ? flow.root.routing.status : "unknown";
         if (flow.root.kind === "request") unassigned.push({ ...flow.root, workers: [], assignmentKey: "work.routing." + status });
       }
       for (const owner of conductors) {
@@ -499,7 +498,7 @@ globalThis.AgentFactoryWorkTree = function (view) {
           called.set(id, [...runs.values()]);
         }
         // A task assigned to a performer that has not started (queued, or stopped for a decision) still shows who holds it.
-        for (const task of flow.nodes.filter(item => item.kind === "task" && !item.started && item.workAgentId && !["completed", "failed", "cancelled"].includes(item.status)
+        for (const task of flow.nodes.filter(item => item.kind === "task" && !item.started && item.workAgentId && !globalThis.AgentFactoryRunStatus.terminal.includes(item.status)
           && flow.edges.some(edge => edge.from === owner.id && edge.to === item.id))) {
           if (called.has(task.workAgentId)) continue;
           called.set(task.workAgentId, [{ id: key("assigned", task.id), kind: "performer", agentId: task.workAgentId, identity: task.workAgentId,
@@ -518,7 +517,7 @@ globalThis.AgentFactoryWorkTree = function (view) {
         runId: currentRun?.runId || owner.runId, currentRequestId: current?.id, taskMode: currentRun?.taskMode,
         resultText: currentRun?.resultText };
       const group = performers.length ? [{ item: { id: key("performers", owner.id), kind: "performer-group", title: owner.agentId || owner.identity,
-        status: ["needs-human-decision", "running", "waiting", "failed"].find(status => performers.some(worker => worker.status === status)) || performers[0].status,
+        status: globalThis.AgentFactoryRunStatus.flow.workerGroup.find(status => performers.some(worker => worker.status === status)) || performers[0].status,
         workers: performers } }] : [];
       return { item, queries: ordered, children: [...ordered.map(item => ({ item })), ...group] };
     });
@@ -536,7 +535,7 @@ globalThis.AgentFactoryWorkTree = function (view) {
       if (names.filter(value => value === name).length > 1) branch.item.displayName = name + " · " + session.slice(0, 8) + (lane ? "-" + lane : "");
     }
     // An unassigned message may have failed or been cancelled; it is not necessarily waiting.
-    for (const status of ["running", "waiting", "failed", "cancelled", "unknown"]) {
+    for (const status of globalThis.AgentFactoryRunStatus.flow.unassigned) {
       const queries = unassigned.filter(item => item.assignmentKey === "work.routing." + status);
       if (queries.length) visibleBranches.push({ item: { id: "work-unassigned-" + status, kind: "unassigned", titleKey: "work.routing." + status, status },
         children: chronological(queries).map(item => ({ item })) });

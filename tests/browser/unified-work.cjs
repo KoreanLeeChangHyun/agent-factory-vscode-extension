@@ -653,7 +653,7 @@ async function checkPendingHostBridge(page) {
   values.set(manager.deliveryStorageKey('agentFactory.background.', managed.state), {});
   manager.controlCenterWindows = () => ({ pendingQuery: (_root, chat, id) => Boolean(store.pending(chat, id)),
     async dismissPendingQuery(_root, chat, id) { const removed = store.dismissPending(chat, id); await snapshot(); return removed; } });
-  const outbox = manager.chatOutbox(managed), dispatcher = outbox.wrap(runtime);
+  const outbox = manager.chatQueue.outbox(managed), dispatcher = outbox.wrap(runtime);
   managed.controller = { queueLength: 0, async reconnect() {}, removeQueued() { return false; },
     async send(text, attachments, execution, onStarted) {
       const submission = await dispatcher.send(agentId, text, execution, attachments);

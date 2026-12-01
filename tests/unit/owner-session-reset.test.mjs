@@ -6,7 +6,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 // Human 2026-11-15, message fcda0521: a conductor chat resets one owner's conversation at a time, never every owner's.
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
-const { ChatOutbox } = await importTypeScript('src/infrastructure/vscode/chat/chat-outbox.ts');
+const { ChatOutbox } = await importTypeScript('src/modules/chat-queue/outbox.ts');
 const { restoreChatState } = await importTypeScript('src/modules/chat/chat-state.ts');
 
 const lane = (agentId, change = {}) => ({ agentId, created: true, busy: false, cancelRequested: false, followUps: [], ...change });

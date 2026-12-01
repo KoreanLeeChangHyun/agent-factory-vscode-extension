@@ -161,7 +161,7 @@ function managerFixture(inTurn, teamSend) {
   manager.ensureController = async () => {};
   manager.connectPanelRuntime = async () => ({ available: true, client: { teamSend: async (agentId, text) => { if (teamSend) await teamSend(agentId); sent.push([agentId, text]); } } });
   const entries = new Map();
-  manager.chatOutbox = () => ({ get: id => entries.get(id), enqueue: async request => { entries.set(request.id, { phase: 'queued' }); recorded.push(['enqueue', request.id]); },
+  manager.chatQueue.outbox = () => ({ get: id => entries.get(id), enqueue: async request => { entries.set(request.id, { phase: 'queued' }); recorded.push(['enqueue', request.id]); },
     started: async event => { entries.set(event.id, { phase: 'accepted' }); recorded.push(['started', event.id]); } });
   return { manager, managed, posted, sent, recorded };
 }
@@ -198,7 +198,7 @@ test('the chat sends a "@전체" copy to a working owner before the conductor qu
   const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url), 'utf8');
   const handler = source.slice(source.indexOf('      case "chat.send": {'), source.indexOf('      case "decision.approve":'));
   const intercept = handler.indexOf('if (message.execution.everyone && await this.deliverEveryoneMention(managed, message)) return;');
-  assert.ok(intercept > 0 && intercept < handler.indexOf('this.conductor.sendConductorMessage') && intercept < handler.indexOf('this.sendChat('));
+  assert.ok(intercept > 0 && intercept < handler.indexOf('this.conductor.sendConductorMessage') && intercept < handler.indexOf('this.chatQueue.accept('));
   assert.doesNotMatch(source, /owners\.notice|postNotices|announceNotice/, 'No announcement path remains');
   const client = readFileSync(new URL('../../src/infrastructure/agent-factory/runtime/agent-client.ts', import.meta.url), 'utf8');
   assert.match(client, /\["send", "--to", agentId, "--message", text, "--actor", "human"\]/, 'The same message a running agent receives between tool calls');

@@ -102,7 +102,7 @@ test('automatic document checks keep their Main runtime route when conversation 
   f.manager.conductor.conductorQueueEnabled = () => true;
   f.manager.conductor.sendConductorMessage = async () => routes.push('conversation');
   for (const method of ['refreshWorktree', 'warnDirectBranch', 'ensureSudoBroker']) f.manager[method] = async () => {};
-  f.manager.chatOutbox = () => undefined;
+  f.manager.chatQueue.outbox = () => undefined;
   f.manager.sendChat = async () => routes.push('runtime');
   const request = { type: 'chat.send', id: 'audit-a', text: 'Check documents', attachments: [], execution: { taskMode: 'orchestrate', businessMode: 'normal', fast: false, goal: false, docsAudit: true } };
   assert.equal(parseClientMessage(request).execution.docsAudit, true);

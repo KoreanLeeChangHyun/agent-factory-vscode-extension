@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
+import { AgentFactoryRunStatus } from "../support/chat-source.mjs";
 
 const AgentFactoryI18n = createRequire(import.meta.url)("../../static/js/localization.js");
-const context = { AgentFactoryI18n, URL };
+const context = { AgentFactoryI18n, AgentFactoryRunStatus, URL };
 runInNewContext(await readFile(new URL("../../static/js/execution-references.js", import.meta.url), "utf8"), context);
 runInNewContext(await readFile(new URL("../../static/js/chat/activity-rows.js", import.meta.url), "utf8"), context);
 const rows = context.agentFactoryActivityRows;

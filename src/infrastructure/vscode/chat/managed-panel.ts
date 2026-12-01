@@ -54,7 +54,7 @@ export interface ManagedPanel {
   imageConversions?: Map<string, { root: string; name: string; mediaType: string }>;
   chatSendPreparation: Promise<void>;
   pendingMessageIds?: Set<string>;
-  outbox?: import("./chat-outbox").ChatOutbox;
+  outbox?: import("../../../modules/chat-queue/index").ChatOutbox;
   outboxKey?: string;
   queueReconciliation?: Promise<void>;
   startedMessages?: Extract<HostMessage, { type: "chat.started" }>[];

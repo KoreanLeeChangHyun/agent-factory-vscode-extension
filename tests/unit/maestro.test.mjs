@@ -3,6 +3,7 @@ import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {importTypeScript} from '../support/import-typescript.mjs';
+import { AgentFactoryRunStatus } from '../support/chat-source.mjs';
 
 test('Maestro persists only the chat choice, and protocol rejects unbound navigation shapes', async () => {
   const {restoreChatState, createDraftChatState} = await importTypeScript('src/modules/chat/chat-state.ts');
@@ -34,7 +35,7 @@ test('Maestro persists only the chat choice, and protocol rejects unbound naviga
 });
 
 test('result summaries preserve link formatting, including malformed and nested bracket runs', async () => {
-  const context = {};
+  const context = { AgentFactoryRunStatus };
   runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js', import.meta.url), 'utf8'), context);
   const result = context.AgentFactoryChat.maestroResultLine;
   const old = summary => {
@@ -58,7 +59,7 @@ test('result summaries preserve link formatting, including malformed and nested 
 });
 
 test('control center distinguishes actual completion receipts, decisions, blocked inputs and legacy unknowns', async () => {
-  const context={};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
   const status=context.AgentFactoryChat.maestroStatus;
   assert.equal(status({status:'completed'},{workStatus:'completed'}),'unknown');
   assert.equal(status({status:'completed'},{runs:[{role:'work',status:'completed',receipt:{outcome:'completed'}}]}),'completed');
@@ -304,7 +305,7 @@ test('tab movement and group closure do not dispose a surviving editor; reopenin
 
 
 test('worker index names the model and first assignment, lists every open task and only the newest ended one',async()=>{
-  const context={};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
   const row=(id,status,at,extra={})=>({agentId:'same-model-a',entry:{id:'flow-'+id,status:'active'},task:{id,title:'Task '+id,...extra.task},run:extra.run,status,at,domain:'',domainName:''});
   const index=context.AgentFactoryChat.maestroWorkerIndex([
     row('first','completed','2026-10-01T00:00:00Z',{task:{allocation:{unitReason:'  One owner for the API  '}},run:{model:'model-x'}}),
@@ -329,7 +330,7 @@ test('worker index names the model and first assignment, lists every open task a
 });
 
 test('purpose and result lines shorten recorded text by rule without adding facts',async()=>{
-  const context={};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
   const {maestroPurpose:purpose,maestroResultLine:result}=context.AgentFactoryChat;
   assert.equal(purpose('Agent Factory 작업 조율을 다양한 정상·경계·실패 조건에서 반복 시험하고, 실제 실행 증거와 남은 취약 지점을 보고하십시오. 단순 계산 반복이 아니라'),'Agent Factory 작업 조율을 다양한 정상·경계·실패 조건에서 반복 시험');
   assert.equal(purpose('사용자님이 승인하셨습니다. 하나의 채팅에서 실행 기반을 구현하고, 진전을 감찰하십시오.'),'하나의 채팅에서 실행 기반 구현');
@@ -351,7 +352,7 @@ test('purpose and result lines shorten recorded text by rule without adding fact
 });
 
 test('worker rows follow terminal task records, group by next action and show recorded relative times only', async () => {
-  const context={Intl,Date};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus,Intl,Date};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
   const {maestroStatus:status,maestroAssignment:assignment,maestroSection:section,maestroRelative:relative}=context.AgentFactoryChat;
   // A verification that was never requested keeps its initial pending record without running.
   assert.equal(status({status:'completed'},{workStatus:'completed',verificationDisposition:'not-requested',verificationStatus:'pending',runs:[{role:'work',receipt:{outcome:'completed'}}]}),'completed');
@@ -622,7 +623,7 @@ test('provider handoff is confirmed and carries a control-center reference; supe
 });
 
 test('worker display order: saved IDs follow the Human, new workers lead, moves keep one entry per ID', async()=>{
-  const context={};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
   const {maestroArrange:arrange,maestroReorder:reorder}=context.AgentFactoryChat;
   const json=value=>JSON.parse(JSON.stringify(value));
   const workers=['run','twin-a','twin-b','gpt'].map(agentId=>({agentId,model:agentId.startsWith('twin')?'same-model':agentId}));

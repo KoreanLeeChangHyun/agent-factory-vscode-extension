@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { importTypeScript } from '../support/import-typescript.mjs';
+import { AgentFactoryRunStatus } from '../support/chat-source.mjs';
 
 // Human 2026-11-30 (message 3758e2d1, "@A04 안고치냐"): a query sent to A03 whose provider move failed before any run took
 // it stayed in the owner window as "지정한 세션으로 보냈습니다 · 대기 1". A query the chosen session never took has failed:
@@ -48,7 +49,7 @@ function flowOf(routes, outputs = []) {
 
 /** The owner window's view model (static/js/control-flow-model.js) over a flow snapshot. */
 function viewModel(chats, tracked = []) {
-  const context = vm.createContext({ globalThis: undefined, Date, JSON, Map, Set, Math, Number, String, Array, Object, Boolean, RegExp });
+  const context = vm.createContext({ globalThis: undefined, AgentFactoryRunStatus, Date, JSON, Map, Set, Math, Number, String, Array, Object, Boolean, RegExp });
   context.globalThis = context;
   vm.runInContext(readFileSync(new URL('../../static/js/control-flow-model.js', import.meta.url), 'utf8'), context);
   return { model: context.AgentFactoryConductorFlowModel({ chats, tracked }), status: context.AgentFactoryConductorFlowStatus };

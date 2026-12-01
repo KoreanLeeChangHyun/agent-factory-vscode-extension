@@ -24,6 +24,7 @@ import { listContracts } from "../../filesystem/contracts";
 import { readAgentDefaults, updateAgentPresetField, updateAgentPresetFastMode, useAgentPreset, ensureAgentPresets, watchAgentSets } from "../settings/agent-settings-store";
 import { readMarkdownImage } from "./markdown-image";
 import { localize, describeLocalizedMessage } from "../../../common/localization";
+import { runStatus } from "../../../common/run-status";
 import { conductorQueueIngress, taskExecution } from "../../../modules/chat/task-selection";
 import { helperNumbers, workflowHelperCalls } from "../../../modules/chat/helper-numbers";
 import { homedir } from "node:os";
@@ -57,7 +58,7 @@ import {
   type OwnerHelperRole,
   type SessionModel
 } from "../../../modules/chat/chat-state";
-import type { ChatRejectionReason, HostMessage, VariablesSection } from "../../../protocol/messages";
+import type { HostMessage, VariablesSection } from "../../../protocol/messages";
 import { DISPATCH_ID, type ExecutionOptions } from "../../../common/types/agent-runtime";
 import { providerMigrationMessage } from "../../../modules/chat/provider-migration";
 import { parseClientMessage } from "../../../protocol/validator";
@@ -84,11 +85,9 @@ import { diagnostics, describeError } from "../../../common/diagnostics";
 import { createRoutingLog, type RoutingLog } from "../../agent-factory/runtime/routing-log";
 
 const hostLog = diagnostics("host.chat");
-const dispatchFailure = (error: unknown): OutboxFailure => ({ kind: "dispatch", at: new Date().toISOString(),
-  message: error && typeof error === "object" && "message" in error && typeof error.message === "string" ? error.message : String(error) });
 import { parseLocalLink, resolveLocalLinkPath, LINK_ATTACHMENTS_PREFIX, type LinkAttachment } from "./local-links";
 import { ChatAttachments, assertAttachmentScopeId, imageMediaType, uniqueUris } from "./chat-attachments";
-import { ChatOutbox, unclassifiedFailure, type ComposerRequest, type OutboxFailure } from "./chat-outbox";
+import { ChatQueueHost, unclassifiedFailure } from "../../../modules/chat-queue/index";
 import { ChatDeploy } from "./chat-deploy";
 import { TerminalDeliveries } from "./terminal-deliveries";
 import type { RequestTrackingMessage } from "../../../protocol/request-tracking";
@@ -170,6 +169,41 @@ export class ChatPanelManager implements vscode.Disposable {
   private readonly providers: ProviderHub;
   private readonly testEnvironment: TestEnvironmentHub;
   private readonly docsGitOffer: DocsGitOffer;
+  /** Sending, the waiting queue and the durable outbox of every chat panel (modules/chat-queue). */
+  private readonly chatQueue = new ChatQueueHost<ManagedPanel>({
+    storage: () => this.context.workspaceState,
+    post: (managed, message) => this.post(managed.panel, message),
+    connectRuntime: managed => this.connectPanelRuntime(managed),
+    bindAgent: async (managed, agentId) => {
+      managed.state = { ...managed.state, agentId };
+      await this.rememberAgent(managed.state);
+      await this.post(managed.panel, { type: "session.bound", agentId });
+    },
+    reconnectController: managed => this.reconnectController(managed),
+    ensureController: managed => this.ensureController(managed),
+    ensureSudoBroker: managed => this.ensureSudoBroker(managed),
+    refreshWorktree: managed => this.refreshWorktree(managed),
+    archived: managed => Boolean(managed.worktree?.worktree?.workUnit && managed.worktree.worktree.phase === "merged"),
+    warnDirectBranch: managed => this.warnDirectBranch(managed),
+    routingFailed: (managed, id) => this.routingFailed(managed, id),
+    sendChat: (managed, text, attachments, execution, id, executionMode, executionModeExplicit) =>
+      this.sendChat(managed, text, attachments, execution, id, executionMode, executionModeExplicit),
+    dismissPendingQuery: async (managed, id) => {
+      if (!managed.state.projectRoot) return;
+      const centers = this.controlCenterWindows();
+      if (centers.pendingQuery(managed.state.projectRoot, managed.state.panelId, id)) {
+        await centers.dismissPendingQuery(managed.state.projectRoot, managed.state.panelId, id);
+      }
+    },
+    failDocsAudit: (root, messageId) => this.failDocsAudit(root, messageId),
+    attachmentsSent: (managed, attachments) => {
+      for (const item of attachments) {
+        if (item.kind === "image") managed.imageAttachments.delete(item.id);
+      }
+    },
+    defaultExecutionMode: () => this.defaultExecutionMode(),
+    workIsolation: () => this.workIsolation()
+  });
   private controlCenters?: ControlCenterWindows;
   private readonly workChatPeers = new Map<vscode.WebviewPanel, Map<string, { managed: ManagedPanel; writable: boolean }>>();
   private readonly embeddedChats = new Map<string, EmbeddedChatSurface>();
@@ -1301,39 +1335,11 @@ export class ChatPanelManager implements vscode.Disposable {
     if (request.type === "work.session.compact") { await this.handleMessage(target, { type: "session.compact", agentId: request.agentId }); return; }
     if (request.type === "work.session.stop") { await this.stopOwnerSession(target, request.agentId); return; }
     if (request.type === "work.session.model") { await this.setOwnerModel(target, request.agentId, request.role ?? "owner", request.model, request.reasoningEffort); return; }
-    if (request.type === "work.query.cancel") { await this.cancelOwnerQuery(target, request.messageId); return; }
+    if (request.type === "work.query.cancel") { await this.chatQueue.cancelQuery(target, request.messageId); return; }
     target.panel.reveal(undefined, false);
     if (request.type === "work.session.add") { await this.handleMessage(target, { type: "session.add" }); return; }
     if (target.composerReady) await this.post(target.panel, { type: "owners.room.show" });
     else this.roomRequests.add(target);
-  }
-
-  /**
-   * Withdraws one message still waiting in the host queue; a dispatched one keeps running. `cancelled` marks a withdrawal
-   * the Human made from the owner window (Human 2026-11-17): the chat keeps the message, marked cancelled.
-   */
-  private async withdrawQueued(managed: ManagedPanel, message: { readonly id: string; readonly restore?: boolean; readonly dismiss?: boolean },
-    cancelled = false): Promise<boolean> {
-    const outbox = this.chatOutbox(managed);
-    await outbox?.remove(message.id);
-    let removed = managed.controller?.removeQueued(message.id) === true || outbox?.get(message.id)?.phase === "removed";
-    // An unconfirmed send is cleared only when this host is not sending it now and has not seen it start.
-    if (!removed && message.dismiss && !managed.pendingMessageIds?.has(message.id) && !managed.startedMessages?.some(event => event.id === message.id)) {
-      removed = outbox ? await outbox.dismiss(message.id) : true;
-      if (removed) hostLog.info("queue.unconfirmed.dismissed", { panelId: managed.state.panelId, id: message.id, restore: message.restore === true });
-    }
-    if (removed) {
-      managed.pendingMessageIds?.delete(message.id);
-      if (managed.state.projectRoot) {
-        const centers = this.controlCenterWindows();
-        if (centers.pendingQuery(managed.state.projectRoot, managed.state.panelId, message.id)) {
-          await centers.dismissPendingQuery(managed.state.projectRoot, managed.state.panelId, message.id);
-        }
-      }
-    }
-    await this.post(managed.panel, { type: "chat.removed", id: message.id, removed, ...(message.restore ? { restore: true } : {}), ...(removed && cancelled ? { cancelled: true } : {}) });
-    await this.post(managed.panel, { type: "queue.updated", count: managed.controller?.queueLength ?? 0 });
-    return removed;
   }
 
   /**
@@ -1350,13 +1356,6 @@ export class ChatPanelManager implements vscode.Disposable {
     if (!controller?.sessionRunning(agentId)) return;
     hostLog.info("session.stop", { panelId: managed.state.panelId, agentId });
     await controller.stopSession(agentId);
-  }
-
-  /** Withdraws one of the Human's queries that has not started, from the owner window; it never runs (Human 2026-11-17). */
-  private async cancelOwnerQuery(managed: ManagedPanel, messageId: string): Promise<void> {
-    if ((managed.state.role ?? "main") !== "main" || managed.state.capturedRun) throw new Error(localize("work.query.cancel.unavailable"));
-    hostLog.info("query.cancel.requested", { panelId: managed.state.panelId, messageId });
-    if (!await this.withdrawQueued(managed, { id: messageId }, true)) throw new Error(localize("work.query.cancel.unavailable"));
   }
 
   /** Output arrives per streamed chunk; the session list is rebuilt at most once per interval for it. */
@@ -1473,7 +1472,7 @@ export class ChatPanelManager implements vscode.Disposable {
       || message.attachments.length || message.secureInput) return false;
     const previous = managed.startedMessages?.find(item => item.id === message.id);
     if (previous) { await this.post(managed.panel, previous); return true; }
-    if (managed.pendingMessageIds?.has(message.id) || this.chatOutbox(managed)?.get(message.id)) return false;
+    if (managed.pendingMessageIds?.has(message.id) || this.chatQueue.outbox(managed)?.get(message.id)) return false;
     await this.ensureController(managed);
     if (!managed.controller?.sessionInTurn(target)) return false;
     try {
@@ -1487,7 +1486,7 @@ export class ChatPanelManager implements vscode.Disposable {
     const event: Extract<HostMessage, { type: "chat.started" }> = { type: "chat.started", id: message.id, text: message.text, attachments: [],
       submission: { taskMode: message.execution.taskMode ?? "direct", businessMode: message.execution.businessMode ?? "normal", goal: false } };
     (managed.startedMessages ??= []).push(event);
-    const outbox = this.chatOutbox(managed);
+    const outbox = this.chatQueue.outbox(managed);
     try {
       await outbox?.enqueue(message, managed.executionMode ?? this.defaultExecutionMode(), Boolean(managed.executionModeExplicit),
         { agentId: managed.state.agentId, conversationId: managed.state.conversationId });
@@ -1860,7 +1859,7 @@ export class ChatPanelManager implements vscode.Disposable {
       if ((managed.state.role ?? "main") !== "main" || managed.state.capturedRun) throw new Error(localize("work.pending.unavailable"));
       await managed.chatSendPreparation;
       await managed.queueReconciliation;
-      const outbox = this.chatOutbox(managed), entry = outbox?.get(request.messageId);
+      const outbox = this.chatQueue.outbox(managed), entry = outbox?.get(request.messageId);
       if (!entry) throw new Error(localize("work.pending.missing"));
       if (!centers.pendingQuery(root, request.chatId, request.messageId) || managed.pendingMessageIds?.has(request.messageId)
         || entry && (!["failed", "removed"].includes(entry.phase) || entry.started
@@ -1882,7 +1881,7 @@ export class ChatPanelManager implements vscode.Disposable {
           }
           await outbox!.enqueue(entry.request, entry.executionMode, entry.executionModeExplicit, entry.scope);
         }
-        await this.reconcileChatRequests(managed, [request.messageId], true);
+        await this.chatQueue.reconcile(managed, [request.messageId], true);
         if (!managed.pendingMessageIds?.has(request.messageId) && !outbox?.get(request.messageId)?.started) {
           throw new Error(outbox?.get(request.messageId)?.failure?.message || localize("work.pending.retryFailed"));
         }
@@ -2085,7 +2084,7 @@ export class ChatPanelManager implements vscode.Disposable {
     const client = connection.client;
     const recent = (agent: ChildAgentSession | undefined) => since === undefined ||
       (agent !== undefined && Date.parse(agent.dispatchedAt ?? agent.startedAt ?? agent.updatedAt ?? "") >= since);
-    const terminal = new Set(["completed", "failed", "cancelled", "needs-human-decision"]);
+    const terminal = new Set(runStatus.settled);
     const children = this.context.workspaceState?.get<Record<string, unknown>>(this.deliveryStorageKey("agentFactory.background.", state)) ?? {};
     const results = this.context.workspaceState?.get<Record<string, unknown>>(this.deliveryStorageKey("agentFactory.workflowResults.", state)) ?? {};
     // A loop ends again after a revision; only a delivered report of its current terminal state counts (observed
@@ -2093,7 +2092,7 @@ export class ChatPanelManager implements vscode.Disposable {
     const delivered = (stored: unknown, flow: Record<string, unknown>) => {
       const recorded = typeof stored === "string" ? stored : typeof stored === "object" && stored !== null ? (stored as { identity?: unknown }).identity : undefined;
       if (typeof recorded !== "string" || workflowDeliveryEvent(recorded) !== workflowDeliveryEvent(workflowDeliveryIdentity(flow))) return false;
-      return typeof stored === "string" || ["completed", "blocked", "failed"].includes(String((stored as { state?: unknown }).state));
+      return typeof stored === "string" || runStatus.deliveryFinal.includes(String((stored as { state?: unknown }).state));
     };
     for (const sessionId of await client.chatSessionIds?.(state.agentId) ?? [state.agentId]) {
       const conversation = sessionId === state.agentId ? state.conversationId : await client.sessionConversationId?.(sessionId);
@@ -2672,7 +2671,7 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   /** Initializes a loaded chat view; host.initialize is sent even when a preparation step fails. */
-  private async initializeClient(managed: ManagedPanel, pendingMessageIds: readonly string[], pendingRequests: readonly ComposerRequest[] = [],
+  private async initializeClient(managed: ManagedPanel, pendingMessageIds: readonly string[], pendingRequests: readonly Extract<MessagesTypes.ClientMessage, { type: "chat.send" }>[] = [],
     unfinishedRuns: readonly { readonly agentId: string; readonly runId: string }[] = []): Promise<void> {
     // A failed step must not prevent host.initialize; the chat reports it afterwards.
     const runtimeErrors = new Set<string>();
@@ -2727,12 +2726,12 @@ export class ChatPanelManager implements vscode.Disposable {
       };
       if (resetConversation) managed.startedMessages = [];
     }
-    const restored = Object.values(this.chatOutbox(managed)?.entries() ?? {}).filter(entry =>
+    const restored = Object.values(this.chatQueue.outbox(managed)?.entries() ?? {}).filter(entry =>
       !["accepted", "removed"].includes(entry.phase) &&
       (!entry.scope?.agentId || entry.scope.agentId === managed.state.agentId) &&
       (!entry.scope?.conversationId || entry.scope.conversationId === managed.state.conversationId));
     if (restored.length) await guard(() => this.post(managed.panel, { type: "chat.restored", requests: restored.map(entry => entry.request) }));
-    await guard(() => this.reconcileChatRequests(managed, [...new Set([...pendingMessageIds, ...restored.map(entry => entry.request.id)])], false, pendingRequests));
+    await guard(() => this.chatQueue.reconcile(managed, [...new Set([...pendingMessageIds, ...restored.map(entry => entry.request.id)])], false, pendingRequests));
     if (managed.state.agentId && !managed.executionMode) {
       await guard(() => this.post(managed.panel, { type: "execution.updated", mode: capabilities?.executionMode }));
     }
@@ -2868,6 +2867,8 @@ export class ChatPanelManager implements vscode.Disposable {
       return;
     }
 
+    // Each feature's host handles its own messages; this shell only hands them over by name.
+    if (this.chatQueue.handles(message)) { await this.chatQueue.handle(managed, message); return; }
     switch (message.type) {
       case "worktree.repositories": {
         const connection = await this.connectPanelRuntime(managed);
@@ -2894,13 +2895,6 @@ export class ChatPanelManager implements vscode.Disposable {
         finally { if (managed.sessionTransition === transition) managed.sessionTransition = undefined; }
         return;
       }
-      case "chat.status":
-        try { await this.reconcileChatRequests(managed, message.ids, message.retry, message.pendingRequests); }
-        catch (error) {
-          hostLog.warn("queue.status.failed", { panelId: managed.state?.panelId, error: describeError(error) });
-          await this.post(managed.panel, { type: "chat.status.failed" });
-        }
-        return;
       case "debug.report":
         if (managed.state?.panelId) this.debugTap?.report(managed.state.panelId, message);
         return;
@@ -2995,46 +2989,7 @@ export class ChatPanelManager implements vscode.Disposable {
           }
           return;
         }
-        // Reserve identity before any asynchronous preparation or status snapshot.
-        const previous = managed.startedMessages?.find(item => item.id === message.id);
-        if (previous) { await this.post(managed.panel, previous); return; }
-        if (managed.pendingMessageIds?.has(message.id)) {
-          await this.post(managed.panel, { type: "chat.pending", id: message.id });
-          return;
-        }
-        const saved = this.chatOutbox(managed)?.get(message.id);
-        if (saved && !["failed", "removed"].includes(saved.phase)) {
-          await this.reconcileChatRequests(managed, [message.id]);
-          return;
-        }
-        (managed.pendingMessageIds ??= new Set()).add(message.id);
-        const executionMode = managed.executionMode ?? this.defaultExecutionMode();
-        const executionModeExplicit = managed.executionModeExplicit || !managed.state.agentId;
-        // Serialize the whole preparation, preserving arrival order even when probes differ in latency.
-        const sendPreparation = (managed.chatSendPreparation ?? Promise.resolve()).then(async () => {
-          await this.refreshWorktree(managed);
-          await this.chatOutbox(managed)?.enqueue({ ...message, execution: { ...message.execution,
-            workIsolation: message.execution.workIsolation ?? this.workIsolation() } }, executionMode, Boolean(executionModeExplicit),
-          { agentId: managed.state.agentId, conversationId: managed.state.conversationId });
-          if (managed.worktree?.worktree?.workUnit && managed.worktree.worktree.phase === "merged") {
-            throw new Error(localize("unit.archived"));
-          }
-          await this.warnDirectBranch(managed);
-          await this.ensureSudoBroker(managed);
-          await this.sendChat(managed, message.text, message.attachments, this.chatOutbox(managed)?.get(message.id)?.request.execution ?? message.execution, message.id, executionMode, executionModeExplicit);
-        });
-        managed.chatSendPreparation = sendPreparation.then(() => undefined, () => undefined);
-        try {
-          await sendPreparation;
-        } catch (error) {
-          managed.pendingMessageIds?.delete(message.id);
-          if (message.execution.docsAudit && managed.state.projectRoot) await this.failDocsAudit(managed.state.projectRoot, message.id);
-          await this.chatOutbox(managed)?.fail(message.id).catch(() => undefined);
-          await this.post(managed.panel, { type: "chat.rejected", id: message.id, retryable: true });
-          await this.post(managed.panel, { type: "host.notice", level: "error", text: error instanceof Error ? error.message : String(error) });
-          await this.post(managed.panel, { type: "run.state", running: managed.controller?.running === true });
-          await this.post(managed.panel, { type: "queue.updated", count: managed.controller?.queueLength ?? 0 });
-        }
+        await this.chatQueue.accept(managed, message);
         return;
       }
       case "decision.approve":
@@ -3180,27 +3135,10 @@ export class ChatPanelManager implements vscode.Disposable {
         await this.ensureController(managed);
         void managed.controller?.controlGoal(message.action);
         return;
-      case "queue.remove":
-        await this.withdrawQueued(managed, message);
-        return;
       case "session.migrate":
         // A conductor chat's composer chooses the Conductor only; its owners move only by their own model menu.
         if (this.flowSessionRole(managed.state) === "conductor") { hostLog.info("session.migrate.ignored", { panelId: managed.state.panelId, reason: "conductor-composer" }); return; }
         await this.migrateNow(managed, message.model, message.reasoningEffort);
-        return;
-      case "queue.resume":
-        if (managed.queueResumeInFlight) return;
-        managed.queueResumeInFlight = true;
-        try {
-          if (!managed.controller) throw new Error("Chat controller is unavailable");
-          await managed.controller.reconnect();
-        } catch (error) {
-          console.error("[Agent Factory] Queue resume failed", error);
-          hostLog.error("queue.resume.failed", { panelId: managed.state.panelId, error: describeError(error) });
-          await this.post(managed.panel, { type: "host.notice", level: "error", text: localize("ui.queue.resume.failed") });
-        } finally {
-          managed.queueResumeInFlight = false;
-        }
         return;
       case "queue.answer":
         if (!managed.controller?.answerDecisionWithQueued()) {
@@ -3865,7 +3803,7 @@ export class ChatPanelManager implements vscode.Disposable {
       const stored = states[flow.loopId];
       if (typeof stored === "string" && eventIdentity(stored) === eventIdentity(identity)) continue;
       let previous = typeof stored === "object" && eventIdentity(stored.identity) === eventIdentity(identity) ? stored : undefined;
-      if (previous && ["completed", "blocked", "failed"].includes(previous.state)) continue;
+      if (previous && runStatus.deliveryFinal.includes(previous.state)) continue;
       const persistDelivery = async (value: Delivery): Promise<void> => {
         await this.deliveries.persistTerminalDeliveries(key, { [flow.loopId as string]: value }, eligible);
       };
@@ -3888,11 +3826,10 @@ export class ChatPanelManager implements vscode.Disposable {
         // transport failure or missing result is not a delivered report.
         try {
           // Ask the cached status first; the result command fails with result_not_ready until the report ends.
-          if (!["completed", "failed", "cancelled", "needs-human-decision"].includes((await connection.client.status(session, previous.runId)).status)) continue;
+          if (!runStatus.settled.includes((await connection.client.status(session, previous.runId)).status)) continue;
           const report = await connection.client.result(session, previous.runId);
-          if (!["completed", "failed", "cancelled", "needs-human-decision"].includes(report.status)) continue;
-          const delivered = ["completed", "failed", "needs-human-decision"].includes(report.status)
-            && !report.error && !report.goalError && Boolean(report.text.trim());
+          if (!runStatus.settled.includes(report.status)) continue;
+          const delivered = runStatus.delivered.includes(report.status) && !report.error && !report.goalError && Boolean(report.text.trim());
           previous = { ...previous, state: delivered ? "completed" : "failed" };
           await persistDelivery(previous);
           // Cancellation/failure ends this report attempt; polling must not
@@ -3983,8 +3920,8 @@ ${WORKFLOW_REPORT_GUIDANCE}${flow.pendingDecision ? "\n" + WORKFLOW_DECISION_GUI
         const connection = await this.connectPanelRuntime(managed);
         if (!connection.available || !eligible()) return;
         const report = await connection.client.result(session, delivery.runId);
-        if (!["completed", "failed", "cancelled", "needs-human-decision"].includes(report.status)) return;
-        const delivered = ["completed", "failed", "needs-human-decision"].includes(report.status)
+        if (!runStatus.settled.includes(report.status)) return;
+        const delivered = runStatus.delivered.includes(report.status)
           && !report.error && !report.goalError && Boolean(report.text.trim());
         await persistDelivery({ ...delivery, state: delivered ? "completed" : "failed" });
       }).catch(async error => {
@@ -4021,7 +3958,7 @@ ${WORKFLOW_REPORT_GUIDANCE}${flow.pendingDecision ? "\n" + WORKFLOW_DECISION_GUI
       } catch { return false; }
     };
     const observed: Record<string, string> = {};
-    const terminal = new Set(["completed", "failed", "cancelled", "needs-human-decision"]);
+    const terminal = new Set(runStatus.settled);
     const pending = [];
     for (const agent of agents) {
       if (!agent.runId) continue;
@@ -4651,7 +4588,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       }
       managed.runtimeClient = connection.client;
       const controllerLog = hostLog.child("controller");
-      managed.controller = new ChatSessionController(this.chatOutbox(managed)?.wrap(connection.client) ?? connection.client, {
+      managed.controller = new ChatSessionController(this.chatQueue.outbox(managed)?.wrap(connection.client) ?? connection.client, {
         onBound: (agentId) => {
           controllerLog.info("session.bound", { panelId: managed.state.panelId, agentId });
           managed.state = { ...managed.state, agentId, contextUsedTokens: undefined, contextWindowTokens: undefined, weeklyUsedPercent: undefined, fiveHourUsedPercent: undefined,
@@ -4707,7 +4644,7 @@ ${CHILD_REPORT_GUIDANCE}`;
           this.scheduleSessions(managed);
         },
         onRoute: (route) => {
-          void this.recordRoutingFailure(managed, route);
+          void this.chatQueue.recordRoutingFailure(managed, route);
           void this.post(managed.panel, { type: "chat.route", route });
           if (managed.state.projectRoot) this.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { route }, this.recordedFlowRole(managed.state));
           this.postSessions(managed);
@@ -4747,7 +4684,7 @@ ${CHILD_REPORT_GUIDANCE}`;
         },
         onStatusObserved: (status) => {
           controllerLog.info("run.status", { panelId: managed.state.panelId, agentId: managed.state.agentId, runId: managed.controller?.runId, status });
-          if (managed.state.projectRoot && ["completed", "failed", "cancelled", "needs-human-decision"].includes(status)) this.controlCenters?.documentsChanged(managed.state.projectRoot);
+          if (managed.state.projectRoot && runStatus.settled.includes(status)) this.controlCenters?.documentsChanged(managed.state.projectRoot);
           if ((status === "completed" || status === "failed") && managed.controller?.runId) this.notifyRun(managed, status, managed.controller.runId);
           if (status === "completed" || status === "failed") {
             managed.botContext = status;
@@ -4809,7 +4746,7 @@ ${CHILD_REPORT_GUIDANCE}`;
               if (managed.disposed || managed.semanticSessions !== sessions) return;
               const active = managed.semanticActiveRoles ??= new Set<string>();
               if (event.phase === "started") active.add(event.role);
-              if (["completed", "failed"].includes(event.phase)) active.delete(event.role);
+              if (runStatus.eventEnded.includes(event.phase)) active.delete(event.role);
               this.refreshTabLoading(managed);
             });
             const value = await sessions.run(role, prompt, schema, settings, signal, attempt => tap({ phase: "attempt", ...attempt }));
@@ -4980,7 +4917,7 @@ ${CHILD_REPORT_GUIDANCE}`;
           ...(primary ? { conversationId: reset.conversationId, contextUsedTokens: undefined, contextWindowTokens: undefined } : {}) };
         if (primary && before) {
           await managed.chatSendPreparation?.catch(() => undefined);
-          await this.chatOutbox(managed)?.rescope(before, reset.conversationId);
+          await this.chatQueue.outbox(managed)?.rescope(before, reset.conversationId);
         }
         await this.rememberAgent(managed.state);
         if (managed.disposed) return;
@@ -5180,27 +5117,6 @@ ${CHILD_REPORT_GUIDANCE}`;
     return { ...(conversationId ? { conversationId } : {}), messages, ...(nextBefore ? { nextBefore } : {}) };
   }
 
-  private chatOutbox(managed: ManagedPanel): ChatOutbox | undefined {
-    if (!this.context.workspaceState || !managed.state.projectRoot || !managed.state.panelId) return undefined;
-    // Panel identity survives initial agent binding and Webview reload. Projects stay isolated.
-    const key = `agentFactory.composerOutbox.${JSON.stringify([managed.state.projectRoot, managed.state.panelId])}`;
-    if (managed.outboxKey !== key) {
-      managed.outbox = new ChatOutbox(this.context.workspaceState, key);
-      managed.outboxKey = key;
-    }
-    return managed.outbox;
-  }
-
-  /**
-   * A failed routing is final for that input: record it in the outbox at once, so a reload or reconnect offers an
-   * explicit retry instead of resending it (observed 2026-11-08: messages whose routing failed on 11-05 and 11-07 ran
-   * again on reconnect, because the failure was written only when the send settled).
-   */
-  private async recordRoutingFailure(managed: ManagedPanel, route: { readonly messageId: string; readonly status: string; readonly explanation?: string }): Promise<void> {
-    if (route.status !== "failed") return;
-    await this.chatOutbox(managed)?.fail(route.messageId, dispatchFailure(new Error(route.explanation || "Routing failed"))).catch(() => undefined);
-  }
-
   /** The recorded failed routing of this chat's input, if its routing failed. */
   private routingFailed(managed: ManagedPanel, id: string): ReturnType<ControlCenterWindows["recordedRoute"]> {
     if (!managed.state.projectRoot) return undefined;
@@ -5208,125 +5124,6 @@ ${CHILD_REPORT_GUIDANCE}`;
     let route: ReturnType<ControlCenterWindows["recordedRoute"]>;
     try { route = this.controlCenterWindows().recordedRoute(managed.state.projectRoot, managed.state.panelId, id); } catch { return undefined; }
     return route?.status === "failed" ? route : undefined;
-  }
-
-  private async reconcileChatRequests(managed: ManagedPanel, ids: readonly string[], retry = false, snapshots: readonly ComposerRequest[] = []): Promise<void> {
-    // Serialize recovery without waiting on chatSendPreparation: client.ready already owns it.
-    if (managed.queueReconciliation) { await managed.queueReconciliation; return; }
-    const recovery = Promise.resolve().then(async () => {
-      const outbox = this.chatOutbox(managed);
-      let connection: RuntimeConnection | undefined;
-      const runtime = async () => {
-        connection ??= await this.connectPanelRuntime(managed);
-        if (!connection.available) throw new Error(connection.diagnostic);
-        return connection.client;
-      };
-      const known = (id: string) => managed.pendingMessageIds?.has(id) === true || managed.startedMessages?.some(event => event.id === id) === true;
-      // Input only an earlier Webview kept, plus input an earlier host marked failed without ever
-      // dispatching it: both need the acceptance record checked before anything else happens.
-      const missing = snapshots.filter(item => ids.includes(item.id) && !outbox?.get(item.id) && !known(item.id));
-      const unclassified = outbox ? [...new Set(ids)].filter(id => unclassifiedFailure(outbox.get(id)) && !known(id)) : [];
-      const candidates = [...missing.map(item => item.id), ...unclassified.filter(id => !missing.some(item => item.id === id))];
-      const unverified = new Set<string>();
-      if (candidates.length && outbox) {
-        try {
-          const client = await runtime();
-          if (!client.messageAcceptances) throw new Error("Runtime cannot reconcile legacy message identities");
-          // Routing may have placed the input on another Main session of this project: search every Main session.
-          const accepted = await client.messageAcceptances(candidates);
-          const linked: string[] = [], requeued: string[] = [];
-          for (const id of candidates) {
-            const stored = outbox.get(id);
-            const request = stored?.request ?? missing.find(item => item.id === id)!;
-            // Legacy inputs have no trustworthy host permission snapshot. Inherit the session
-            // unless the input itself captured a permission choice; never grant today's default.
-            const executionMode = stored?.executionMode ?? request.execution.agentPermissions?.main ?? "cli-default";
-            const executionModeExplicit = stored ? stored.executionModeExplicit : Boolean(request.execution.agentPermissions?.main);
-            // A confirmed-unsent input returns to the queue under its original identity, order and
-            // settings; the loop below dispatches it like any other queued input.
-            await outbox.enqueue(request, executionMode, executionModeExplicit,
-              stored?.scope ?? { agentId: managed.state.agentId, conversationId: managed.state.conversationId });
-            const prior = accepted[id];
-            if (prior) {
-              await outbox.started({ type: "chat.started", id, text: request.text, attachments: request.attachments,
-                submission: { taskMode: request.execution.taskMode ?? "direct", businessMode: request.execution.businessMode ?? "normal", goal: request.execution.goal, runId: prior.runId } }, prior.agentId);
-              linked.push(id);
-            } else requeued.push(id);
-          }
-          hostLog.info("queue.recovery.reconciled", { panelId: managed.state.panelId, linked, requeued });
-        } catch (error) {
-          // An unavailable/incomplete runtime is unknown, not proof that input was never sent.
-          for (const id of candidates) unverified.add(id);
-          hostLog.warn("queue.legacy.reconcile.failed", { panelId: managed.state.panelId, ids: candidates, error: describeError(error) });
-        }
-      }
-      for (const id of new Set(ids)) {
-        if (managed.disposed) return;
-        if (unverified.has(id)) { await this.post(managed.panel, { type: "chat.rejected", id, reason: "lookup-failed" }); continue; }
-        const scope = outbox?.get(id)?.scope;
-        if ((scope?.agentId && scope.agentId !== managed.state.agentId) ||
-            (scope?.conversationId && scope.conversationId !== managed.state.conversationId)) {
-          await this.post(managed.panel, { type: "chat.rejected", id, reason: "other-session" });
-          continue;
-        }
-        const started = managed.startedMessages?.find(item => item.id === id) ?? outbox?.get(id)?.started;
-        if (started) {
-          const acceptedAgentId = outbox?.get(id)?.acceptedAgentId;
-          if (!managed.state.agentId && acceptedAgentId) {
-            managed.state = { ...managed.state, agentId: acceptedAgentId };
-            await this.rememberAgent(managed.state);
-            await this.post(managed.panel, { type: "session.bound", agentId: acceptedAgentId });
-          }
-          await this.post(managed.panel, started);
-          continue;
-        }
-        if (managed.pendingMessageIds?.has(id)) { await this.post(managed.panel, { type: "chat.pending", id }); continue; }
-        const entry = outbox?.get(id);
-        let reason: ChatRejectionReason = entry ? "not-found" : "no-record";
-        try {
-          if (entry?.phase === "dispatching") {
-            const event = await outbox!.recover(id, await runtime(), true);
-            if (event) {
-              if (!managed.state.agentId && entry.dispatch) {
-                managed.state = { ...managed.state, agentId: entry.dispatch.args[0] };
-                await this.rememberAgent(managed.state);
-                await this.post(managed.panel, { type: "session.bound", agentId: managed.state.agentId! });
-              }
-              await this.post(managed.panel, event);
-              await this.reconnectController(managed);
-              continue;
-            }
-          } else if (entry?.phase === "queued" && !retry && this.routingFailed(managed, id)) {
-            // Its routing already failed (recorded before a reload or crash left it queued): it waits for the Human's
-            // explicit retry instead of running again on reconnect (observed 2026-11-08 with inputs from 11-05 and 11-07).
-            const route = this.routingFailed(managed, id)!;
-            await outbox!.fail(id, dispatchFailure(new Error(route.explanation || "Routing failed")));
-            hostLog.info("queue.routing.failed.kept", { panelId: managed.state.panelId, id });
-          } else if (entry?.phase === "queued" || (entry?.phase === "failed" && retry)) {
-            const request = entry.request;
-            (managed.pendingMessageIds ??= new Set()).add(id);
-            if (entry.phase === "failed") await outbox!.enqueue(request, entry.executionMode, entry.executionModeExplicit);
-            await this.refreshWorktree(managed);
-            if (managed.worktree?.worktree?.workUnit && managed.worktree.worktree.phase === "merged") throw new Error(localize("unit.archived"));
-            await this.ensureSudoBroker(managed);
-            await this.ensureController(managed);
-            await managed.controller?.reconnect();
-            await this.sendChat(managed, request.text, request.attachments, request.execution, id, entry.executionMode, entry.executionModeExplicit);
-            await this.post(managed.panel, { type: "chat.pending", id });
-            continue;
-          }
-        } catch (error) {
-          hostLog.warn("queue.reconcile.failed", { id, error: describeError(error) });
-          managed.pendingMessageIds?.delete(id);
-          reason = "lookup-failed";
-          await outbox?.fail(id, dispatchFailure(error)).catch(() => undefined);
-        }
-        await this.post(managed.panel, { type: "chat.rejected", id, ...(outbox?.get(id)?.phase === "failed" ? { retryable: true } : { reason }) });
-      }
-    });
-    managed.queueReconciliation = recovery;
-    try { await recovery; }
-    finally { if (managed.queueReconciliation === recovery) managed.queueReconciliation = undefined; }
   }
 
   private async sendChat(
@@ -5389,16 +5186,14 @@ ${CHILD_REPORT_GUIDANCE}`;
         if (!current()) return;
       }
     }
-    let started = false;
-    let failure: OutboxFailure | undefined;
     const switched = (managed.state.role ?? "main") === "main"
       ? await this.providerSwitch(managed, { model: execution.model, reasoningEffort: execution.reasoningEffort, fast: execution.fast, agentModels: execution.agentModels })
       : undefined;
     if (switched) execution = { ...execution, ...(switched.model ? { model: switched.model, reasoningEffort: switched.reasoningEffort as typeof execution.reasoningEffort,
       fast: switched.fast === true } : {}), agentModels: switched.agentModels as typeof execution.agentModels };
     const providerSwitch = switched?.switches.filter(item => item.role !== "main") ?? [];
-    void managed.controller.send(text, preparedAttachments, {
-      messageId: id, receivedAt: this.chatOutbox(managed)?.get(id)?.receivedAt ?? new Date().toISOString(),
+    this.chatQueue.dispatch(managed, { id, text, attachments, prepared: preparedAttachments, docsAudit: execution.docsAudit, execution: {
+      messageId: id, receivedAt: this.chatQueue.outbox(managed)?.get(id)?.receivedAt ?? new Date().toISOString(),
       ...(execution.intentAnswer ? { intentAnswer: execution.intentAnswer } : {}),
       ...(execution.interviewAnswer ? { interviewAnswer: execution.interviewAnswer } : {}),
       ...(execution.documentContext ? { documentContext: execution.documentContext } : {}),
@@ -5423,39 +5218,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       ...(providerSwitch.length ? { providerSwitch } : {}),
       ...((managed.state.role ?? "main") !== "main" ? { actor: "human" as const } : {}),
       ...(managed.state.verifiedWorkRunId ? { verifiedWorkRunId: managed.state.verifiedWorkRunId } : {})
-    }, (submission) => {
-      started = true;
-      managed.pendingMessageIds?.delete(id);
-      const event: Extract<HostMessage, { type: "chat.started" }> = { type: "chat.started", id, text, attachments, submission };
-      (managed.startedMessages ??= []).push(event);
-      // Retain accepted identities for this panel/conversation so delayed confirmations
-      // and explicit recovery cannot turn an already accepted request into a new run.
-      void (async () => {
-        await this.chatOutbox(managed)?.started(event);
-        await this.post(managed.panel, event);
-      })().catch(error => hostLog.error("queue.ack.persist.failed", { error: describeError(error) }));
-    }).catch(error => {
-      failure = dispatchFailure(error);
-      if (this.chatOutbox(managed)?.get(id)?.phase === "removed") return;
-      void this.post(managed.panel, { type: "host.notice", level: "error", text: String(error) });
-    }).finally(() => {
-      if (managed.disposed) return;
-      if (!started) {
-        managed.pendingMessageIds?.delete(id);
-        void (async () => {
-          if (execution.docsAudit && managed.state.projectRoot) await this.failDocsAudit(managed.state.projectRoot, id);
-          const outbox = this.chatOutbox(managed);
-          // Record why dispatch stopped so a later reload asks for an explicit retry instead of resending.
-          await outbox?.fail(id, failure ?? dispatchFailure(new Error("The host did not dispatch this input")));
-          if (outbox?.get(id)?.phase === "removed") return;
-          await this.post(managed.panel, { type: "chat.rejected", id, retryable: outbox?.get(id)?.phase === "failed" });
-        })().catch(error => hostLog.error("queue.failure.persist.failed", { error: describeError(error) }));
-        return;
-      }
-      for (const item of attachments) {
-        if (item.kind === "image") managed.imageAttachments.delete(item.id);
-      }
-    });
+    } });
   }
 
   private statusItemsWrite: Promise<void> = Promise.resolve();
@@ -5608,7 +5371,7 @@ ${CHILD_REPORT_GUIDANCE}`;
         message = { ...message, secureInput: true };
       }
       if ((message.type === "conversation.history" || message.type === "conversation.read.result") && message.history) {
-        const runs = new Set(Object.values(this.chatOutbox(maskOwner)?.entries() ?? {})
+        const runs = new Set(Object.values(this.chatQueue.outbox(maskOwner)?.entries() ?? {})
           .filter(entry => entry.request.secureInput || ids.includes(entry.request.id))
           .map(entry => entry.started?.submission?.runId).filter(Boolean));
         message = { ...message, history: { ...message.history, messages: message.history.messages.map(item =>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { ChatOutbox, unclassifiedFailure } = await importTypeScript("src/infrastructure/vscode/chat/chat-outbox.ts");
+const { ChatOutbox, unclassifiedFailure } = await importTypeScript("src/modules/chat-queue/outbox.ts");
 const { mergePendingSends } = await importTypeScript("src/modules/chat/pending-sends.ts");
 function storage() {
   const values = new Map();

@@ -94,7 +94,7 @@ test('structured option click sends stable answer and binding; ordinary reply ca
   }
   const event = { id: 'question-one', type: 'interview', question };
   const state = { timeline: [event], runtimeAvailable: true, running: false, pendingRequests: [] };
-  const context = vm.createContext({ document: { createElement: node } });
+  const context = vm.createContext({ document: { createElement: node, getElementById: () => null } });
   vm.runInContext(readFileSync(new URL('../../static/js/chat/interview.js', import.meta.url), 'utf8'), context);
   const dock = node('section');
   const api = context.AgentFactoryChat.interview({ state, dock,
@@ -116,7 +116,8 @@ test('structured option click sends stable answer and binding; ordinary reply ca
   other.renderInterviewDock();
   assert.equal(hiddenDock.hidden, false);
   assert.equal(buttons.length, 2);
-  assert.deepEqual(api.pendingIntentAnswer(), intent);
+  // The main composer never answers an interview; replies come from the box's own input (message 8e5591d1).
+  assert.equal(api.pendingIntentAnswer(), undefined);
   buttons[1].click();
   assert.equal(sent[0][3], 'public');
   assert.deepEqual(sent[0][5], intent);

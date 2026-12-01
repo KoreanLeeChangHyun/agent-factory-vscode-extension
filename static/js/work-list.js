@@ -659,7 +659,7 @@ globalThis.AgentFactoryWorkList = function (host) {
     if (!rows?.headline || !value || typeof value !== "object" || typeof value.text !== "string") return undefined;
     const category = ["command", "file", "tool"].includes(value.category) ? value.category : value.kind === "think" ? "tool" : undefined;
     if (!category) return undefined;
-    const event = { category, phase: ["started", "completed", "failed"].includes(value.phase) ? value.phase : "started", text: value.raw || value.text };
+    const event = { category, phase: globalThis.AgentFactoryRunStatus.eventPhases.includes(value.phase) ? value.phase : "started", text: value.raw || value.text };
     if (typeof value.title === "string") event.title = value.title;
     if (typeof value.kind === "string") event.kind = value.kind;
     for (const field of ["target", "scope"]) if (typeof value[field] === "string" && value[field]) event[field] = value[field];
@@ -738,7 +738,7 @@ globalThis.AgentFactoryWorkList = function (host) {
   // The progress column's memory (Human 2026-11-17): each helper run's tone at the last repaint, so an ending is seen only
   // as it happens; when each run seen ending leaves (about five seconds, then a short fade unless motion is reduced); and
   // which queries' ended helpers the Human opened, kept only while this screen lives.
-  const WORKING = ["running", "waiting", "input"], ENDED_BADLY = ["failed", "cancelled"], HELPER_LINGER = 5000, HELPER_LEAVE = 240;
+  const WORKING = ["running", "waiting", "input"], ENDED_BADLY = globalThis.AgentFactoryRunStatus.unsuccessful, HELPER_LINGER = 5000, HELPER_LEAVE = 240;
   const helperTones = new Map(), finishing = new Map();
   const leaveTime = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : HELPER_LEAVE;
   let seenRuns = new Set(), finishTimer, now = Date.now();

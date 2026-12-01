@@ -16,6 +16,7 @@ const runtimeProcess = await readFile(new URL("../../src/infrastructure/agent-fa
 const childAgentReferences = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/child-agent-references.ts", import.meta.url), "utf8");
 const panelManager = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
 const chatAttachments = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-attachments.ts", import.meta.url), "utf8");
+const queueHost = await readFile(new URL("../../src/modules/chat-queue/host.ts", import.meta.url), "utf8");
 const syntaxHighlighter = await readFile(new URL("../../src/webview/syntax-highlighter.ts", import.meta.url), "utf8");
 const loadingGallery = await readFile(new URL("../../templates/loading-animation-gallery.html", import.meta.url), "utf8");
 const loadingGalleryStyles = await readFile(new URL("../../static/css/loading-animation-gallery.css", import.meta.url), "utf8");
@@ -163,7 +164,7 @@ test("composer submits active-run input to the host queue and retains the empty-
   assert.match(chatScript, /case "queue\.updated"/);
   assert.match(chatScript, /queue: t\("ui\.queue"\) \+ Math\.max/);
   assert.match(panelManager, /onQueueChanged: \(count\)/);
-  assert.match(panelManager, /managed\.chatSendPreparation = sendPreparation\.then/);
+  assert.match(queueHost, /managed\.chatSendPreparation = sendPreparation\.then/);
 });
 
 test("image attachments render as previews inside the composer", function () {
