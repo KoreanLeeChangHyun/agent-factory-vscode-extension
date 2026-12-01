@@ -336,22 +336,18 @@ async function checkOwnerWindow(page) {
   await add.click({ force: true }); await add.focus(); await page.keyboard.press('Enter');
   assert.equal((await sent('work.session.add')).length, 1, 'No owner is requested at the maximum');
   await page.screenshot({ path: path.join(out, 'owner-window-full.png') });
-  // Closed and hidden owners open from the bar; a closed one reopens there.
+  // Closed owners open from the bar and reopen there; owners past the count have no toggle (Human 2026-11-25).
   await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 2, agentIds: ['main-chat', 'main-chat-c1'], open: 3 }, chats: [chat(four, { 'main-chat-c2': at(5) })] });
   const hiddenToggle = bar.locator('[data-owner-action="group:more"]'), closedToggle = bar.locator('[data-owner-action="group:closed"]');
   await closedToggle.waitFor();
-  assert.equal(await hiddenToggle.locator('.work-owner-label').textContent(), '숨긴 담당자');
-  assert.equal(await hiddenToggle.locator('.work-owner-count').textContent(), '1');
-  assert.equal(await hiddenToggle.getAttribute('aria-label'), '숨긴 담당자 1');
+  assert.equal(await hiddenToggle.count(), 0, 'No hidden-owner toggle');
   assert.equal(await closedToggle.getAttribute('aria-label'), '닫은 담당자 1');
   await closedToggle.click();
   const closedRow = tree.locator('[data-kind="closed-session"]');
   await closedRow.waitFor();
   await closedRow.getByRole('button', { name: 'A03 다시 열기', exact: true }).click();
   assert.deepEqual((await sent('work.session.reopen')).map(message => [message.chatId, message.agentId]), [['chat-main', 'main-chat-c2']]);
-  await hiddenToggle.click();
-  await tree.locator('[data-kind="more-session"]').waitFor();
-  assert.match(await tree.locator('[data-kind="more-session"] .work-closed-name').textContent(), /^A04/, 'The hidden owner is listed');
+  assert.equal(await tree.locator('[data-kind="more-session"]').count(), 0, 'The owner past the count is not listed');
   await still();
   await page.screenshot({ path: path.join(out, 'owner-window-closed.png') });
   if (process.env.AF_OWNER_WINDOW_LISTS_SCREENSHOT) await page.screenshot({ path: process.env.AF_OWNER_WINDOW_LISTS_SCREENSHOT });

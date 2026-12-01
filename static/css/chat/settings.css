@@ -482,6 +482,9 @@ html[data-af-hidden="true"] :is(.provider-spinner, .provider-progress::after) { 
 :is(#model-menu, #global-agent-settings) :is(#agent-preset-save, #agent-preset-rename-save) { padding: 0 8px; color: var(--af-primary-foreground); background: var(--af-primary-background); border: 0; cursor: pointer; }
 :is(#model-menu, #global-agent-settings) :is(#agent-preset-save, #agent-preset-rename-save):disabled { opacity: .45; cursor: default; }
 
+/* The conductor composer's note under the Conductor row: owners keep their own models. */
+.agent-settings-note { padding: 6px 4px 0; color: var(--af-muted); font-size: 11px; overflow-wrap: anywhere; }
+
 .agent-captured-run {
   min-width: 0;
   overflow-wrap: anywhere;

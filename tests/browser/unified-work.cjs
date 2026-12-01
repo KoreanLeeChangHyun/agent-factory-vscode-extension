@@ -137,7 +137,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   assert.equal(await graph.locator('[data-kind="conductor"]').count(), 1, 'Requests share their recorded conductor session');
   assert.equal(await graph.locator('[data-kind="user"]').count(), 0, 'The overview starts with conductor sessions');
   assert.equal(await graph.locator('[data-session-id="solo-agent"]').count(), 0, 'Soloist chats do not create a separate layer');
-  assert.ok(!(await graph.locator('[data-kind="conductor"] .work-session-kind').textContent()).includes('단독자'), 'A conductor’s direct reply does not relabel its session');
+  assert.ok(!(await graph.locator('[data-kind="conductor"] .work-session-head').textContent()).includes('단독자'), 'A conductor’s direct reply does not relabel its session');
   assert.equal(await graph.locator('[data-kind="request"]').count(), 1, 'Each query is immediately visible under its owning session');
   // Under the queries, the performers this conductor called, one row each with its live run first (Human request
   // 2026-11-07); a roster record with no task of this conductor is not one of them.
@@ -266,7 +266,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   assert.equal(await page.getByLabel('세션당 질의 수', { exact: true }).inputValue(), '5');
   const conductor = graph.locator('[data-kind="conductor"]');
   const queryRow = graph.locator('[data-kind="request"]');
-  assert.equal(await conductor.locator('.work-run-model').textContent(), '모델 6-astra');
+  assert.equal(await conductor.locator('.work-run-model').evaluate(el => el.firstChild.textContent), '모델 6-astra');
   assert.match(await conductor.locator('.work-run-model').getAttribute('title'), /gpt-6-astra\n추론 수준: 높음/);
   assert.equal(await conductor.locator('.work-session-head > .work-row-menu').count(), 0, 'Conductor rows show no conversation/execution/result buttons');
   assert.match(await queryRow.locator('.work-query-title').getAttribute('title'), /모델: gpt-6-astra\n추론 수준: 높음/);
@@ -522,7 +522,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await graph.locator('[data-kind="query-group"] .work-fold').click();
   assert.equal(await followupRows.count(), 2);
   assert.deepEqual(await followupRows.locator('.work-query-title').allTextContents(), ['같은 내용의 요청', '같은 내용의 요청']);
-  assert.equal(await graph.locator('[data-kind="conductor"] .work-run-model').textContent(), '모델 opus-5.5');
+  assert.equal(await graph.locator('[data-kind="conductor"] .work-run-model').evaluate(el => el.firstChild.textContent), '모델 opus-5.5');
   assert.deepEqual(await followupRows.locator('.work-performer-name').allTextContents(), ['전문가', '탐색자'], 'Each query uses the profile of its own performer execution');
   await checkColumns(followupRows, 8);
   assert.deepEqual(await followupRows.locator('.work-run-model').allTextContents(), ['opus-5.5', '6-sol'], 'Each query uses the model of its own performer run');
@@ -730,25 +730,25 @@ async function checkSessionModels(page) {
   await snapshot();
   const row = page.locator('[data-kind="conductor"]');
   const model = row.locator('.work-run-model');
-  assert.equal(await model.textContent(), '모델 6-astra', 'A later execution without metadata keeps the session model visible');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 6-astra', 'A later execution without metadata keeps the session model visible');
   assert.match(await model.getAttribute('title'), /gpt-6-astra\n추론 수준: 높음/);
   assert.equal(await model.getAttribute('data-unrecorded'), null);
   assert.match(await page.locator('.work-query-title').filter({ hasText: '모델 정보 없는 후속 실행' }).getAttribute('title'), /모델: 미확인/);
   await page.screenshot({ path: path.join(artifactDirectory('unified-work'), 'session-model-retained.png'), animations: 'disabled' });
   chat.outputs.reverse(); await snapshot();
-  assert.equal(await model.textContent(), '모델 6-astra', 'Restored outputs can arrive in reverse order');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 6-astra', 'Restored outputs can arrive in reverse order');
   await page.reload();
   await emit({ type: 'control.center.project', view: 'flow' });
   await emit({ type: 'project.tasks', entries: [], modelAliases: { 'gpt-6-astra': '6-astra', 'claude-opus-5-5': 'opus-5.5' } });
   await snapshot();
-  assert.equal(await model.textContent(), '모델 6-astra', 'Restoring the screen preserves the last recorded model');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 6-astra', 'Restoring the screen preserves the last recorded model');
   Object.assign(outputs.find(output => output.id === 'unknown').runs[0], { model: 'claude-opus-5-5', reasoningEffort: 'medium' });
   await snapshot();
-  assert.equal(await model.textContent(), '모델 opus-5.5', 'A newly recorded model replaces the earlier model');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 opus-5.5', 'A newly recorded model replaces the earlier model');
   assert.match(await model.getAttribute('title'), /claude-opus-5-5\n추론 수준: 보통/);
   for (const output of outputs) delete output.runs[0].model;
   await snapshot();
-  assert.equal(await model.textContent(), '모델 -', 'A session with no model evidence remains unknown');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 -', 'A session with no model evidence remains unknown');
   console.log('Session model retention, restored ordering, updates and unknown execution details passed.');
 }
 async function checkOwnerSessionLimit(page) {
@@ -764,16 +764,22 @@ async function checkOwnerSessionLimit(page) {
   await emit({ type: 'control.flow.snapshot', chats });
   const owners = page.locator('.flow-graph [data-kind="conductor"]');
   const queries = page.locator('.flow-graph [data-kind="request"]');
+  // Every query is listed; "세션당 질의 수" is how many lines each owner shows at once, the rest scrolled to (Human
+  // 2026-11-30, message b3bc1ad2).
+  const shown = { count: () => page.evaluate(() => [...document.querySelectorAll('.flow-graph [data-kind="request"]')].filter(row => {
+    const area = row.closest('.work-owner-scroll')?.getBoundingClientRect(), box = row.getBoundingClientRect();
+    return area && box.height > 0 && box.top >= area.top - 0.5 && box.bottom <= area.bottom + 0.5; }).length) };
   const limit = page.getByRole('spinbutton', { name: '담당자 세션 수', exact: true });
   const questions = page.getByRole('spinbutton', { name: '세션당 질의 수', exact: true });
   assert.equal(await limit.inputValue(), '5');
   assert.equal(await owners.count(), 5);
-  assert.equal(await queries.count(), 25);
+  assert.equal(await queries.count(), 35);
+  assert.equal(await shown.count(), 25);
   await limit.fill('2');
   assert.equal(await owners.count(), 2);
-  assert.equal(await queries.count(), 10);
+  assert.equal(await shown.count(), 10);
   await questions.fill('3');
-  assert.equal(await queries.count(), 6);
+  assert.equal(await shown.count(), 6);
   for (const invalid of ['', '0', '-1', '1.5']) {
     await limit.fill(invalid);
     assert.equal(await owners.count(), 2);
@@ -792,7 +798,7 @@ async function checkOwnerSessionLimit(page) {
   assert.equal(await owners.count(), 2);
   await limit.fill('8');
   assert.equal(await owners.count(), 8, 'All sessions remain available after raising the display limit');
-  assert.equal(await queries.count(), 24);
+  assert.equal(await shown.count(), 24);
   await page.screenshot({ animations: 'disabled', path: path.join(artifactDirectory('owner-session-limit'), 'owner-session-limit.png') });
   console.log('Owner session limit, independent query count, invalid input, persistence and restoration passed.');
 }
@@ -900,17 +906,15 @@ async function checkSessionDisplaySync(page) {
   await emit({ type: 'control.flow.snapshot', chats, sessionDisplay: display });
   const right = await ids();
   assert.deepEqual(right, display.agentIds);
-  // The hidden and closed owners open from the owner bar (Human 2026-11-15: the chat's session tabs moved there).
-  assert.equal(await page.locator('[data-owner-action="group:more"]').getAttribute('aria-label'), '숨긴 담당자 10');
-  await page.locator('[data-owner-action="group:more"]').click();
-  assert.equal(await page.locator('[data-kind="more-session"]').count(), 10);
+  // The closed owners open from the owner bar (Human 2026-11-15); owners past the count have no list (Human 2026-11-25).
+  assert.equal(await page.locator('[data-owner-action="group:more"]').count(), 0, 'No hidden-owner toggle');
   await page.locator('[data-owner-action="group:closed"]').click();
   assert.equal(await page.locator('[data-kind="closed-session"]').count(), 1);
-  await page.locator('[data-kind="more-session"]').first().getByRole('button', { name: '기록 보기' }).click();
-  assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'work.chat.open' && m.agentId === 'sync-owner-8')));
+  await page.locator('[data-kind="closed-session"]').first().getByRole('button', { name: '기록 보기' }).click();
+  assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'work.chat.open' && m.agentId === 'sync-owner-2')));
   await emit({ type: 'control.flow.snapshot', chats, sessionDisplay: display });
   assert.equal(await page.locator('#work-detail').isVisible(), true, 'Explicit session history survives snapshot refresh');
-  assert.equal(await page.locator('[data-kind="more-session"]').getByRole('button', { name: '다시 열기', exact: true }).count(), 0);
+  assert.equal(await page.locator('[data-kind="more-session"]').count(), 0);
   await page.locator('[data-kind="closed-session"]').getByRole('button', { name: 'A02 다시 열기' }).click();
   assert.ok(await page.evaluate(() => window.sentMessages.some(m => m.type === 'work.session.reopen' && m.agentId === 'sync-owner-2')));
 

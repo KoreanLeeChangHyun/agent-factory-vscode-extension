@@ -43,3 +43,16 @@
 .conductor-filters button:focus-visible, .conductor-task-band:focus-visible, .conductor-target-row select:focus-visible, .conductor-thread summary:focus-visible {--af-focus-offset: 2px; }
 .conductor-filters[hidden], .conductor-target-row[hidden], .conductor-waiting[hidden] { display: none; }
 @media (max-width: 500px) { .conductor-target-row { gap: 3px; } .conductor-target-row select { max-width: 100%; min-width: 0; height: 28px; } }
+/* The screens and settings row above a Main chat's conversation; a hidden row takes no grid track. */
+.chat-shell:has(> .conductor-panel-bar:not([hidden])) { grid-template-rows: auto minmax(0, 1fr) auto 22px; }
+.conductor-ui-enabled .chat-shell:has(> .conductor-panel-bar:not([hidden])) { grid-template-rows: auto minmax(0, 1fr) auto auto auto; }
+.conductor-panel-bar { container-type: inline-size; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 3px 8px; border-bottom: 1px solid var(--af-border); }
+.conductor-panel-bar[hidden] { display: none; }
+.conductor-panel-links { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.conductor-panel-link, .conductor-panel-settings { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 26px; padding: 0 7px; font: inherit; font-size: 12px; color: var(--af-foreground); background: transparent; border: 0; border-radius: var(--af-control-radius); cursor: pointer; white-space: nowrap; }
+.conductor-panel-settings { margin-inline-start: auto; width: 26px; padding: 0; justify-content: center; }
+.conductor-panel-link:hover, .conductor-panel-settings:hover { background: var(--af-hover-background); }
+.conductor-panel-link:focus-visible, .conductor-panel-settings:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.conductor-panel-bar svg { flex: 0 0 16px; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* Narrow chats keep every entry as an icon; the title and accessible name still carry the screen name. */
+@container (max-width: 500px) { .conductor-panel-link > span { display: none; } .conductor-panel-link { padding: 0 5px; } }

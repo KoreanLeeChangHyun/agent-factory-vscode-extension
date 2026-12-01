@@ -881,3 +881,21 @@ test('the work tab receives a flow snapshot only when the records changed, and o
   assert.deepEqual(['control.flow.snapshot', 'control.flow.owners', 'requests.state'].map(type => reloaded[type] - after[type]), [1, 1, 1], 'Reloading the screen posts all three again');
   f.windows.dispose();
 });
+
+// The conductor's screen row (Human 2026-11-30): every entry the chat template draws sends a message the host accepts, and the
+// Main chat routes the screens to their editors and the gear to the existing settings.
+test('the conductor screen row sends only messages the Main chat host opens', async () => {
+  const {parseClientMessage} = await importTypeScript('src/protocol/validator.ts');
+  const template = await readFile(new URL('../../templates/chat.html', import.meta.url), 'utf8');
+  const row = template.slice(template.indexOf('<nav id="conductor-panel-bar"'), template.indexOf('</nav>', template.indexOf('<nav id="conductor-panel-bar"')));
+  const views = [...row.matchAll(/data-control-open="([a-z]+)"/g)].map(match => match[1]);
+  assert.deepEqual(views, ['flow', 'dashboard', 'docs', 'notes', 'connections', 'secrets']);
+  for (const view of views) assert.deepEqual(parseClientMessage({type:'control.view.open',view}), {type:'control.view.open',view});
+  const sections = [...row.matchAll(/data-home-settings="([a-z]+)"/g)].map(match => match[1]);
+  assert.deepEqual(sections, ['general']);
+  assert.deepEqual(parseClientMessage({type:'control.home.settings',section:'general'}), {type:'control.home.settings',section:'general'});
+  const manager = await readFile(new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url), 'utf8');
+  const handler = name => manager.slice(manager.indexOf(`case "${name}": {`), manager.indexOf('return;\n      }', manager.indexOf(`case "${name}": {`)));
+  assert.match(handler('control.view.open'), /openSecretManager[\s\S]*controlCenterWindows\(\)\.open\(root, undefined, message\.view\)/);
+  assert.match(handler('control.home.settings'), /controlCenterWindows\(\)\.showSettings\(root, message\.section\)/);
+});

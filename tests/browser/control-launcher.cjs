@@ -3,15 +3,88 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 const { revealSetting } = require('./settings-fit.cjs');
+const { settleTransitions } = require('../support/settle-transitions.cjs');
+
+// The conductor's top row opens the six screens in the agreed order, then the settings gear at the row's right end
+// (Human 2026-11-30: "지휘자에 상단에 한줄 만들어서 저거 부를 수 있게").
+async function checkConductorPanelBar(page, artifact, views) {
+  const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+  const capability = { model: true, reasoningEffort: true, fast: true, agentModels: true, agentPermissions: true, taskMode: true };
+  const initialize = fields => emit({ type: 'host.initialize', panelId: 'panel-bar', agentId: 'main-chat', conversationId: 'panel-bar', role: 'main', title: '지휘자',
+    model: 'main-model', reasoning: 'medium', runtimeAvailable: true, capabilities: { submit: capability, send: capability }, ...fields });
+  const bar = page.locator('#conductor-panel-bar');
+  const opened = before => page.evaluate(before => window.sentMessages.slice(before).filter(message => ['control.view.open', 'control.home.settings'].includes(message.type)), before);
+  for (const [width, height, labelled] of [[1280, 860, true], [795, 700, true], [520, 700, true], [360, 640, false], [280, 520, false]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(new URL('/?lang=ko', page.url()).href);
+    await initialize({ conductorChat: true });
+    assert.equal(await bar.isVisible(), true, 'the conductor chat shows the screen row at ' + width);
+    assert.equal(await bar.getAttribute('aria-label'), '기능 화면 열기');
+    const buttons = bar.locator('button');
+    assert.deepEqual(await bar.locator('[data-control-open]').evaluateAll(items => items.map(item => item.dataset.controlOpen)), views, 'the agreed order');
+    assert.deepEqual(await bar.locator('[data-control-open]').evaluateAll(items => items.map(item => item.title)), ['담당자', '대시보드', '메모리', '노트', '연결', '변수 관리']);
+    assert.deepEqual(await buttons.evaluateAll(items => items.map(item => item.dataset.controlOpen || item.dataset.homeSettings)), [...views, 'general'], 'the gear closes the row');
+    const boxes = await buttons.evaluateAll(items => items.map(item => { const r = item.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }));
+    const barBox = await bar.boundingBox();
+    assert.ok(barBox.y <= 1 && barBox.height <= 36, 'one compact row at the top of the chat: ' + JSON.stringify(barBox));
+    assert.ok(boxes.every(box => Math.abs(box.top - boxes[0].top) <= 1 && box.left >= 0 && box.right <= width), 'every entry shares one row inside the chat width at ' + width + ': ' + JSON.stringify(boxes));
+    assert.ok(boxes.slice(0, -1).every(box => box.right <= boxes.at(-1).left), 'the gear sits right of the screens');
+    assert.ok(Math.abs(boxes.at(-1).right - (barBox.x + barBox.width - 8)) <= 1, 'the gear ends the row on its right side');
+    const labels = await bar.locator('[data-control-open] > span').evaluateAll(spans => spans.map(span => span.getClientRects().length > 0));
+    assert.deepEqual(labels, views.map(() => labelled), (labelled ? 'labels show' : 'only icons show') + ' at ' + width);
+    assert.equal(await buttons.evaluateAll(items => items.every(item => item.title && item.querySelector('svg[aria-hidden="true"]'))), true, 'every entry keeps its name with a decorative icon');
+    const timeline = await page.locator('.timeline-region').boundingBox(), composer = await page.locator('.composer-region').boundingBox();
+    assert.ok(barBox.y + barBox.height <= timeline.y + 1, 'the row sits above the conversation');
+    assert.ok(composer.y + composer.height <= height, 'the composer stays inside the chat');
+    if (width === 795) {
+      for (const view of views) {
+        const before = await page.evaluate(() => window.sentMessages.length);
+        await bar.locator('[data-control-open="' + view + '"]').click();
+        assert.deepEqual(await opened(before), [{ type: 'control.view.open', view }], view + ' opens its own screen');
+      }
+      const before = await page.evaluate(() => window.sentMessages.length);
+      await bar.locator('[data-control-open="secrets"]').focus(); await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'conductor-settings-button', 'Tab reaches the gear after the screens');
+      await page.keyboard.press('Enter');
+      assert.deepEqual(await opened(before), [{ type: 'control.home.settings', section: 'general' }], 'the gear opens the existing settings');
+      assert.notEqual(await page.locator('#conductor-settings-button').evaluate(element => getComputedStyle(element).outlineStyle), 'none', 'the keyboard focus shows');
+    }
+    await page.screenshot({ path: path.join(artifact, 'conductor-row-' + width + '.png') });
+  }
+  // A soloist Main chat keeps the row; performer chats have none.
+  await initialize({ conductorChat: false });
+  assert.equal(await bar.isVisible(), true, 'a single Main chat keeps the screen row');
+  await initialize({ role: 'work', conductorChat: undefined });
+  assert.equal(await bar.isVisible(), false, 'a performer chat shows no screen row');
+  for (const [theme, background, foreground] of [['vscode-light', '#ffffff', '#333333'], ['vscode-high-contrast', '#000000', '#ffffff']]) {
+    await page.setViewportSize({ width: 795, height: 700 });
+    await page.goto(new URL('/?lang=ko', page.url()).href);
+    await initialize({ conductorChat: true });
+    await page.evaluate(({ theme, background, foreground }) => {
+      document.body.className = theme;
+      for (const [key, value] of Object.entries({ '--vscode-editor-background': background, '--vscode-foreground': foreground, '--vscode-editor-foreground': foreground, '--vscode-focusBorder': '#007acc' })) document.documentElement.style.setProperty(key, value);
+    }, { theme, background, foreground });
+    await settleTransitions(page);
+    const contrast = await bar.locator('[data-control-open="flow"]').evaluate(element => {
+      const luminance = color => { const rgb = color.match(/[0-9.]+/g).slice(0, 3).map(Number).map(value => { const channel = value / 255; return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4; }); return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722; };
+      let surface = element; while (surface && getComputedStyle(surface).backgroundColor.replace(/\s/g, '').endsWith(',0)')) surface = surface.parentElement;
+      const a = luminance(getComputedStyle(element).color), b = luminance(getComputedStyle(surface || document.body).backgroundColor);
+      return { ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05), fg: getComputedStyle(element).color, bg: getComputedStyle(surface || document.body).backgroundColor, surface: surface?.tagName + '.' + surface?.className };
+    });
+    assert.ok(contrast.ratio >= 4.5, theme + ': the screen names stay readable ' + JSON.stringify(contrast));
+    await page.screenshot({ path: path.join(artifact, 'conductor-row-' + theme + '.png') });
+  }
+}
 
 async function checkControlLauncher(page) {
   const artifact = artifactDirectory('control-launcher', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(artifact, { recursive: true });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  // The logs are a tab of the dashboard, so the home has no separate logs launcher.
+  // The six screens open from the conductor's top row, so the settings tab holds settings only (Human 2026-11-30).
   const views = ['flow', 'dashboard', 'docs', 'notes', 'connections', 'secrets'];
   const feature = { flow: '#control-flow', dashboard: '#control-dashboard', docs: '#control-docs', notes: '#notes-panel', connections: '#control-connections-panel' };
+  await checkConductorPanelBar(page, artifact, views);
   for (const [width, height] of [[879, 1049], [841, 700], [840, 700], [1280, 860], [721, 402], [465, 556], [320, 402]]) {
     await page.setViewportSize({ width, height });
     await page.goto(new URL('/center?lang=ko&view=home', page.url()).href);
@@ -21,60 +94,27 @@ async function checkControlLauncher(page) {
     assert.equal(await page.evaluate(() => window.sentMessages.some(message => ['usage.refresh', 'usage.request', 'usage.account.request'].includes(message.type))), false, 'settings does not poll usage');
     assert.equal(await page.locator('.maestro-views').count(), 0, 'the old tabs are removed');
     assert.equal(await page.locator('.maestro-header').isVisible(), false);
-    const geometry = () => page.locator('.control-home-shortcuts').boundingBox();
+    assert.equal(await page.locator('#control-launcher [data-control-open], .control-home-shortcuts').count(), 0, 'the settings tab no longer repeats the screen launchers');
+    assert.equal(await page.locator('#conductor-panel-bar').isVisible(), false, 'the settings document shows no conductor row');
+    const geometry = () => page.locator('#control-home-settings').boundingBox();
     const loadingPosition = await geometry();
     await page.evaluate(() => {
       const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
       post({ type: 'control.center.project', projectRoot: '/projects/제어화면 프로젝트', view: 'home' });
     });
     assert.equal(await page.locator('#control-home-project').textContent(), '제어화면 프로젝트');
-    assert.deepEqual(await page.locator('.control-home-group h2').allTextContents(), ['도구 및 자료']);
-    assert.deepEqual(await page.locator('.control-home-session h2 span').allTextContents(), ['담당자']);
-    // The 채팅 item is gone from the home (Human 2026-11-10, message 14644f45: "채팅 항목은 필요 없으니 제거").
-    assert.deepEqual(await page.locator('.control-home-secondary-link span').allTextContents(), ['대시보드', '메모리', '노트', '연결', '변수 관리'], 'the secure key tile is now Variables (Human 2026-11-15, message c06d8830)');
-    assert.equal(await page.locator('.control-home-secondary-link .control-home-icon[aria-hidden="true"]').count(), 5);
-    assert.equal(await page.locator('.control-home-icon').evaluateAll(icons => icons.every(icon => icon.getAttribute('aria-hidden') === 'true')), true);
     for (const id of ['control-home-summary', 'control-home-status', 'control-home-refresh']) assert.equal(await page.locator('#' + id).count(), 0, 'the home has no session summary line');
     assert.equal(await page.locator('[data-home-count], .control-home-role-values').count(), 0, 'the home has no session counts');
-    assert.equal((await geometry()).y, loadingPosition.y, 'project connection must not move the launcher');
-    const primary = await page.locator('.control-home-session').first().boundingBox();
-    const secondary = await page.locator('.control-home-secondary-link').first().boundingBox();
-    assert.ok(Math.abs(primary.height - secondary.height) <= 2, 'work and auxiliary panels share compact launcher sizing');
-    assert.equal(primary.y, secondary.y, 'all panel launchers share one row');
-    assert.deepEqual(await page.locator('.control-home-description').allTextContents(), ['요청·보조자·결과를 한 화면에서 확인합니다.']);
+    assert.equal((await geometry()).y, loadingPosition.y, 'project connection must not move the settings');
     const centered = await page.locator('.control-home-content').boundingBox();
     assert.ok(centered.width >= width - 20 && centered.width <= width, 'settings use the editor width with small outer margins');
     assert.ok(Math.abs(centered.x + centered.width / 2 - width / 2) <= 1, 'project content is horizontally centered');
     assert.ok(centered.y < 40, 'content starts at the top of the editor');
     const header = await page.locator('.control-home-header').boundingBox();
-    const nav = await page.locator('.control-home-shortcuts').boundingBox();
-    assert.ok(header.y + header.height <= nav.y, 'the project title precedes feature navigation');
-    const bounds = await page.locator('.control-home-link').evaluateAll(buttons => buttons.map(button => {
-      const r = (button.closest(".control-home-session") || button).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-    }));
-    assert.ok(bounds.every(r => r.left >= 0 && r.right <= width), 'every launcher button fits the editor width');
-    const columns = width > 1040 ? 6 : width > 440 ? 3 : 2;
-    assert.equal(bounds.length, 6, 'all six menus share the responsive grid');
-    for (const [index, box] of bounds.entries()) {
-      assert.ok(Math.abs((box.right - box.left) - (bounds[0].right - bounds[0].left)) <= 2, 'menu widths match at ' + width + ': ' + JSON.stringify(bounds));
-      assert.ok(Math.abs(box.top - bounds[Math.floor(index / columns) * columns].top) <= 1, 'each row is aligned');
-    }
-    assert.equal(await page.locator('.control-home-secondary-link > span').evaluateAll(labels => labels.every(label => {
-      const a = label.getBoundingClientRect(), b = label.parentElement.getBoundingClientRect();
-      return a.width > 1 && a.left >= b.left && a.right <= b.right && a.bottom <= b.bottom;
-    })), true, 'labels remain visible inside their buttons, including Variables');
-    if (width >= 465) assert.ok(bounds.every(r => r.top >= 0 && r.bottom <= height), 'primary buttons fit the short editor');
-    const beforeClick = await page.evaluate(() => window.sentMessages.length);
-    await page.mouse.click(primary.x + primary.width / 2, primary.y + primary.height / 2);
-    assert.deepEqual(await page.evaluate(before => window.sentMessages.slice(before).filter(message => message.type === 'control.view.open'), beforeClick), [{ type: 'control.view.open', view: 'flow' }], 'the work tile opens from its full clickable area');
-    for (const view of views.filter(view => view !== 'chat')) {
-      const button = page.locator('.control-home-link[data-control-open="' + view + '"]');
-      const before = await page.evaluate(() => window.sentMessages.length);
-      await button.focus(); await page.keyboard.press('Enter');
-      assert.deepEqual(await page.evaluate(before => window.sentMessages.slice(before).filter(message => message.type === 'control.view.open'), before), [{ type: 'control.view.open', view }]);
-      assert.equal(await page.locator('#control-launcher').isVisible(), true, 'opening another editor leaves the launcher in place');
-    }
-    await page.screenshot({ path: path.join(artifact, 'launcher-' + width + '.png') });
+    const settings = await geometry();
+    assert.ok(header.y + header.height <= settings.y, 'the project title directly precedes the settings');
+    assert.ok(settings.y - (header.y + header.height) <= 12, 'no launcher row remains between the title and the settings');
+    await page.screenshot({ path: path.join(artifact, 'settings-' + width + '.png') });
   }
   // The home shows no session counts. Per-request records stay in the feature panels.
   await page.setViewportSize({ width: 1280, height: 860 });
@@ -114,22 +154,10 @@ async function checkControlLauncher(page) {
       document.documentElement.style.setProperty('--vscode-descriptionForeground', theme === 'vscode-light' ? '#616161' : '#ffffff');
       document.documentElement.style.setProperty('--vscode-errorForeground', theme === 'vscode-light' ? '#a1260d' : '#f48771');
     }, { theme, background, foreground });
-    await page.keyboard.press('Tab');
-    await page.locator('.control-home-link[data-control-open="flow"]').focus();
-    assert.notEqual(await page.locator('.control-home-link[data-control-open="flow"]').evaluate(element => getComputedStyle(element).outlineStyle), 'none');
-    const contrast = await page.locator('.control-home-session').first().evaluate(element => {
-      const luminance = color => {
-        const rgb = color.match(/[0-9.]+/g).slice(0, 3).map(Number).map(value => {
-          const channel = value / 255; return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
-        });
-        return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
-      };
-      const foreground = luminance(getComputedStyle(element.querySelector('h2')).color);
-      const background = luminance(getComputedStyle(element).backgroundColor);
-      return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
-    });
-    assert.ok(contrast >= 4.5, theme + ': session headings remain readable on the shared surface');
-    await page.screenshot({ path: path.join(artifact, 'launcher-' + theme + '.png') });
+    const tab = page.locator('#settings-tab-general');
+    await tab.focus();
+    assert.equal(await tab.evaluate(element => element.matches(':focus')), true, theme + ': the settings tabs stay keyboard reachable');
+    await page.screenshot({ path: path.join(artifact, 'settings-' + theme + '.png') });
   }
   // Each editor starts on its bound screen without waiting for the host ready response.
   for (const view of views.filter(view => view !== 'secrets')) {

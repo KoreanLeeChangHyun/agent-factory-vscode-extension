@@ -75,8 +75,9 @@ export const OWNER_HELPER_ROLES = ["work", "workLight"] as const;
 export type OwnerHelperRole = typeof OWNER_HELPER_ROLES[number];
 
 /**
- * One owner's own models: its own model (absent: the composer's) and the models of the helpers it starts (absent: the
- * chat's delegated settings). Human 2026-11-18, messages fa92db87, f5f79959 and 85bae0d8.
+ * One owner's own models: its own model (absent: the one it last ran with, or the composer's before its first run) and
+ * the models of the helpers it starts (absent: the chat's delegated settings). Human 2026-11-18, messages fa92db87,
+ * f5f79959 and 85bae0d8; 2026-11-30 (the composer chooses the Conductor only).
  */
 export interface SessionModel {
   readonly model?: string;
@@ -244,7 +245,7 @@ function readManagedId(value: unknown): string | undefined {
     : undefined;
 }
 
-function readReasoning(value: unknown): ChatPanelState["reasoning"] {
+export function readReasoning(value: unknown): ChatPanelState["reasoning"] {
   return typeof value === "string" && ["none", "low", "medium", "high", "xhigh", "max"].includes(value)
     ? value as ChatPanelState["reasoning"]
     : undefined;

@@ -36,19 +36,22 @@ test("the editor tab icon files are generated from the shared set", function () 
   assert.match(read("src/infrastructure/vscode/windows/secret-manager.ts"), /control-secrets-dark\.svg/);
 });
 
-test("the settings home tiles and buttons draw the shared icons", function () {
-  const home = read("templates/control-home.html");
-  assert.equal(home.includes('data-control-open="logs"'), false, "the logs are a dashboard tab, not a separate tile");
-  const expected = { dashboard: "dashboard", docs: "docs", notes: "notes", connections: "connections", secrets: "secrets" };
+test("the conductor row and the settings header draw the shared icons", function () {
+  const chat = read("templates/chat.html"), home = read("templates/control-home.html");
+  assert.equal(home.includes("data-control-open"), false, "the screens open from the conductor row, not from the settings tab");
+  assert.equal(chat.includes('data-control-open="logs"'), false, "the logs are a dashboard tab, not a separate entry");
+  const expected = { flow: "owner", dashboard: "dashboard", docs: "docs", notes: "notes", connections: "connections", secrets: "secrets" };
   for (const [view, icon] of Object.entries(expected)) {
-    const button = new RegExp(`data-control-open="${view}"[^>]*><svg[^>]*viewBox="0 0 24 24"[^>]*>.*?<path d="([^"]+)"`).exec(home);
-    assert.equal(button?.[1], paths[icon], `${view} tile`);
+    const button = new RegExp(`data-control-open="${view}"[^>]*><svg[^>]*viewBox="0 0 24 24"[^>]*><path d="([^"]+)"`).exec(chat);
+    assert.equal(button?.[1], paths[icon], `${view} entry`);
   }
+  const gear = /id="conductor-settings-button"[^>]*data-home-settings="general"[^>]*><svg viewBox="0 0 24 24"[^>]*><path d="([^"]+)"/.exec(chat);
+  assert.equal(gear?.[1], paths.gear, "the settings gear matches the settings tab icon");
+  assert.ok(tabIconFiles()["control-home-dark.svg"].includes(paths.gear), "the settings tab shows the same gear");
   for (const [section, icon] of Object.entries({ providers: "providers", general: "settings" })) {
     const button = new RegExp(`data-home-settings="${section}"[^>]*><svg viewBox="0 0 24 24"[^>]*><path d="([^"]+)"`).exec(home);
     assert.equal(button?.[1], paths[icon], `${section} button`);
   }
-  assert.ok(home.includes(`<path d="${paths.owner}"/>`), "the owners card shows the owner icon");
   assert.match(read("static/js/settings-home.js"), /AgentFactoryIcons\.paths/);
   assert.match(read("static/js/settings-home.js"), /tools: shared\.tools/, "the settings tools tab keeps the tools icon");
   assert.match(read("templates/chat.html"), /\/icon-set\.js"><\/script>[\s\S]*\/chat\/agent-settings\.js/);

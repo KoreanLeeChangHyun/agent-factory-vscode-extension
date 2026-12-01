@@ -353,7 +353,7 @@ export interface ConductorOwnerMarks {
   readonly reservations: readonly { readonly owner: string; readonly dueAt: string; readonly note?: string; readonly importance?: string }[];
   /** Owners whose conversation is being compacted now. */
   readonly compacting?: readonly string[];
-  /** The model each owner chose for itself, by session agent ID; an owner without one follows the composer's model. */
+  /** The model each owner chose for itself, by session agent ID; an owner without one keeps the model it last ran with. */
   readonly sessionModels?: Readonly<Record<string, { readonly model?: string; readonly reasoningEffort?: string;
     readonly helpers?: Readonly<Partial<Record<"work" | "workLight", { readonly model: string; readonly reasoningEffort?: string }>>> }>>;
   /** The chat's own Development and Fix helper models, which an owner without its own choice uses (Human 2026-11-19, message 35750b1b). */

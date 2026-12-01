@@ -116,7 +116,8 @@ export interface SessionControllerOptions {
   readonly sessionProvider?: (agentId: string) => Promise<string | undefined>;
   /**
    * The model the Human chose for one owner session (Human request 2026-11-09, message 9cc70399). It replaces the
-   * composer's model for every message that session runs; a session without one follows the composer.
+   * composer's model for every message that session runs. In a conductor chat the host also gives an owner without its
+   * own choice the model it last ran with (Human 2026-11-30); a session without either follows the composer.
    */
   readonly sessionModel?: (agentId: string) => {
     readonly model?: string; readonly reasoningEffort?: ExecutionOptions["reasoningEffort"];
@@ -894,15 +895,26 @@ Answer the Human's message above on its own. If that message explicitly tells yo
 [End concurrent conductor session]`;
   }
 
-  /** Before a run starts on an existing session whose provider differs from the model's, move that session there. */
-  private async ensureProvider(agentId: string, execution: ExecutionOptions): Promise<void> {
-    if (!this.options.migrateSession || !execution.model) return;
+  /**
+   * Before a run starts on an existing session whose provider differs from the model's, move that session there, and
+   * return the settings the run starts with. In a conductor chat only the owner's own model, chosen in the owner window,
+   * moves an owner (Human 2026-11-30: "세션의 모델은 다르게 설정이 되야 하는데 지좆대로 바뀌면 심각한 결함"): an owner
+   * without one keeps its provider and runs on its own model, so the composer's model is left out of that run.
+   */
+  private async ensureProvider(agentId: string, execution: ExecutionOptions, chosen = false): Promise<ExecutionOptions> {
+    if (!this.options.migrateSession || !execution.model) return execution;
     const wanted = modelProvider(execution.model);
     const current = await this.providerOf(agentId);
-    if (!current || !wanted || current === wanted) return;
+    if (!current || !wanted || current === wanted) return execution;
+    if (this.options.conductorChat && !chosen && !this.options.sessionModel?.(agentId)?.model) {
+      log.info("session.model.kept", { agentId, provider: current, composerModel: execution.model });
+      const { model: _model, reasoningEffort: _effort, fast: _fast, ...kept } = execution;
+      return kept;
+    }
     log.info("provider.migrate", { agentId, from: current, to: wanted, model: execution.model });
     await this.options.migrateSession(agentId, execution.model, execution.reasoningEffort);
     this.sessionProviders.set(agentId, wanted);
+    return execution;
   }
 
   /** Whether this chat's primary session exists and is idle, so it can move to another provider now. */
@@ -917,7 +929,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     if (!this.agentId || !this.primaryIdle()) return false;
     const current = await this.providerOf(this.agentId);
     if (!current || current === modelProvider(model)) return false;
-    await this.ensureProvider(this.agentId, { model, reasoningEffort });
+    await this.ensureProvider(this.agentId, { model, reasoningEffort }, true);
     return true;
   }
 
@@ -970,7 +982,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
       const advertised = await this.delegationCapabilities(item.execution);
       const merged = mergePendingSends([item], advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
       const { workIsolation, ...withoutIsolation } = merged.execution;
-      const execution = this.withSessionModel(lane.agentId,
+      let execution = this.withSessionModel(lane.agentId,
         advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation);
       const request = merged.text + (decisionAnswer ? "" : await this.laneContext(lane, execution))
         + (await this.backgroundWorkflowStatus([this.agentId!, ...this.lanes.filter(other => other.created).map(other => other.agentId)], execution));
@@ -982,17 +994,19 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         } catch (error) {
           // A restarted host does not know the session already exists; continue it instead of failing.
           if (!/agent_exists|already exists/i.test(errorMessage(error))) throw error;
-          await this.ensureProvider(lane.agentId, execution);
+          execution = await this.ensureProvider(lane.agentId, execution);
           accepted = await this.runtime.send(lane.agentId, request, execution, images);
         }
         lane.created = true;
       } else {
-        await this.ensureProvider(lane.agentId, execution);
+        execution = await this.ensureProvider(lane.agentId, execution);
         accepted = await this.runtime.send(lane.agentId, request, execution, images);
       }
       lane.runId = accepted.runId;
       if (execution.model) this.sessionProviders.set(lane.agentId, modelProvider(execution.model));
-      this.output.start(lane.agentId, accepted.runId, presentedRequest(item), item.execution.messageId ? [item.execution.messageId] : [], item.execution);
+      // The run is recorded with the model it started on (the owner's own), not the composer's.
+      this.output.start(lane.agentId, accepted.runId, presentedRequest(item), item.execution.messageId ? [item.execution.messageId] : [],
+        startedExecution(item.execution, execution));
       this.noteTopic(lane.agentId, "user", presentedRequest(item), accepted.runId);
       started = true;
       this.recordStarted(item.execution, lane.agentId, accepted.runId);
@@ -1004,7 +1018,9 @@ Answer the Human's message above on its own. If that message explicitly tells yo
       await this.pollUntilTerminal(lane.agentId, accepted.runId, { lane, execution: { inspectionOnly, businessMode, taskMode, agentModels, agentPermissions } });
     } catch (error) {
       if (this.options.semanticInference && started) lane.uncertain = true;
-      this.traceRoute(item.execution, { sessionStatus: "unknown", sessionError: errorMessage(error) });
+      // Before acceptance the chosen session never took the message: it failed and does not wait in that session
+      // (observed 2026-11-30, message 3758e2d1: A03's provider move failed and the owner window kept it as "대기 1").
+      this.traceRoute(item.execution, { sessionStatus: started ? "unknown" : "failed", sessionError: errorMessage(error) });
       if (lane.runId) this.output.uncertain(lane.runId);
       if (!started && item.execution.messageId) this.record(item.execution, { event: "failed", messageId: item.execution.messageId, agentId: lane.agentId, reason: errorMessage(error) });
       if (!started && item.onFailure) item.onFailure(error);
@@ -1400,7 +1416,9 @@ Answer the Human's message above on its own. If that message explicitly tells yo
       || this.options.semanticInference && this.semanticEligible(execution) && (this.agentId || this.busy)));
     const workflow = execution.businessMode && execution.businessMode !== "normal" ? { businessMode: execution.businessMode } : {};
     const skipped = !this.options.semanticInference ? "unavailable" : !this.agentId && !this.busy ? "first-message" : "fixed-target";
-    this.traceRoute(execution, routed ? { status: "waiting", request: text, ...workflow } : { status: "skipped", request: text, ...workflow, reason: skipped });
+    // A message sent again (the Human's retry) starts a new attempt: an earlier attempt's failure no longer describes it.
+    const attempt = { sessionStatus: undefined, sessionError: undefined, explanation: undefined };
+    this.traceRoute(execution, routed ? { status: "waiting", request: text, ...workflow, ...attempt } : { status: "skipped", request: text, ...workflow, ...attempt, reason: skipped });
     if (execution.messageId && this.options.routingRecord && this.distributed(execution)) {
       this.receivedAt.set(execution.messageId, Date.now());
       const addressedNumber = !execution.sessionTarget && !execution.newSession ? addressedSessionNumber(text) : undefined;
@@ -1560,11 +1578,11 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         const execution = advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation;
         const handoffIds = await this.recordHandoffInputs(next);
         this.primaryRequest = { text: next.map(presentedRequest).join("\n\n") };
-        await this.sendOne(merged.text, merged.attachments, execution, (preparationGuidance) => {
+        await this.sendOne(merged.text, merged.attachments, execution, (preparationGuidance, startedWith) => {
           started = true;
           this.primaryRequest = { text: this.primaryRequest?.text ?? "", runId: this.currentRunId };
           this.output.start(this.currentRunAgentId!, this.currentRunId!, this.primaryRequest.text,
-            next.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []), execution);
+            next.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []), startedExecution(execution, startedWith));
           this.noteTopic(this.currentRunAgentId!, "user", this.primaryRequest.text, this.currentRunId);
           for (const item of next) if (!item.execution.deliveryId) this.remember("human", item.text);
           for (const item of next) this.recordStarted(item.execution, this.currentRunAgentId!, this.currentRunId);
@@ -1579,8 +1597,10 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         if (!this.agentId) for (const ready of this.bindingWaiters) ready();
         if (this.currentRunId) this.output.uncertain(this.currentRunId);
         log.error("batch.failed", { agentId: this.agentId, size: next.length, started, attempted, runId: this.currentRunId, error: describeError(error) });
-        for (const item of next) this.traceRoute(item.execution, { sessionStatus: "unknown", sessionError: errorMessage(error) });
-        if (!started && !attempted && !next.some(item => item.execution.deliveryId && item.onFailure)) {
+        const retain = !started && !attempted && !next.some(item => item.execution.deliveryId && item.onFailure);
+        // A retained message waits for the next batch; one neither retained nor started failed before any run took it.
+        for (const item of next) this.traceRoute(item.execution, { sessionStatus: started || retain ? "unknown" : "failed", sessionError: errorMessage(error) });
+        if (retain) {
           // Discovery failure retains each original identity and completion promise.
           const retained = next.map(item => {
             if (item.resolve) return item;
@@ -1705,7 +1725,7 @@ Answer the Human's current question without cancelling these workflows. For task
     text: string,
     attachments: readonly AttachmentReference[],
     execution: ExecutionOptions,
-    onStarted: (preparationGuidance?: string) => void,
+    onStarted: (preparationGuidance?: string, startedWith?: ExecutionOptions) => void,
     handoffIds: readonly string[] = []
   ): Promise<void> {
     // Apply at dispatch so initial sends and decision continuations share the boundary.
@@ -1731,12 +1751,12 @@ Answer the Human's current question without cancelling these workflows. For task
     } else {
       await this.handoffAtBoundary();
       execution = this.withSessionModel(this.agentId, execution);
-      await this.ensureProvider(this.agentId, execution);
+      execution = await this.ensureProvider(this.agentId, execution);
       accepted = await this.runtime.send(this.agentId, request, execution, images);
     }
     this.currentRunId = accepted.runId;
     this.currentRunAgentId = accepted.agentId;
-    onStarted(accepted.preparationGuidance);
+    onStarted(accepted.preparationGuidance, execution);
     await this.flushCancellation();
     await this.pollUntilTerminal(this.currentRunAgentId, this.currentRunId);
     if (handoffIds.length && !this.pendingDecisionRunId && this.agentId && this.runtime.handoff) {
@@ -2105,6 +2125,16 @@ Answer the Human's current question without cancelling these workflows. For task
  * the runtime's notification (its JSON record and instructions), not the Human's words (observed 2026-10-18: it showed
  * in full as the running answer's request title), so it reads as a short label.
  */
+/**
+ * The settings a run is recorded with: the message's own, with the model and reasoning effort the run actually started
+ * on (an owner's own model, or none when the session runs on its stored model). Without them the message's stay.
+ */
+function startedExecution(execution: ExecutionOptions, startedWith: ExecutionOptions | undefined): ExecutionOptions {
+  if (!startedWith) return execution;
+  const { model: _model, reasoningEffort: _effort, ...rest } = execution;
+  return { ...rest, ...(startedWith.model ? { model: startedWith.model } : {}), ...(startedWith.reasoningEffort ? { reasoningEffort: startedWith.reasoningEffort } : {}) };
+}
+
 function presentedRequest(item: { readonly text: string; readonly execution: ExecutionOptions }): string {
   return item.execution.deliveryId ? localize("output.deliveryRequest") : item.text;
 }

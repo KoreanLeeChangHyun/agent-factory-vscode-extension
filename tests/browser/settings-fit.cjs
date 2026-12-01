@@ -91,11 +91,7 @@ async function checkSettingsFit(page) {
       });
       assert.deepEqual(clippedTabs, [], 'every category fits without clipping');
       if (size.width > 1000) assert.equal(await page.locator('.settings-tab-caption').first().evaluate(node => getComputedStyle(node).position), 'static', 'wide editors show the category names beside SVG icons');
-      const shortcuts = await page.locator('.control-home-shortcuts').boundingBox();
-      const shortcutCount = await page.locator('.control-home-shortcuts button:visible').count();
-      const columns = size.width > 1040 ? 7 : size.width > 600 ? 4 : size.width > 440 ? 3 : 2;
-      const shortcutRows = Math.ceil(shortcutCount / columns);
-      assert.ok(shortcuts.height <= shortcutRows * 34 + (shortcutRows - 1) * 6, 'panel launchers retain their compact responsive rows: ' + JSON.stringify({size, shortcuts, shortcutRows, shortcutCount, columns}));
+      assert.equal(await page.locator('.control-home-shortcuts').count(), 0, 'the screen launchers live in the conductor row, not in settings');
       if (tab === 'bot') {
         const editor = page.locator('#bot-prompt');
         await revealSetting(page, editor);

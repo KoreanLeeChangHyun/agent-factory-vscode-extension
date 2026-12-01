@@ -131,8 +131,10 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       }
       const id = key("message", chat.chatId, messageId), requests = [id];
       if (run) requestOfRun.set(run.runId, followed || id);
-      // A finished routing step only chose a session: without a run the request has not started.
-      const requestStatus = run ? observed(run.status, output.restored && !run.settled)
+      // A finished routing step only chose a session: without a run the request has not started. A session that never
+      // took it (sessionStatus "failed", or an older cached route with a session error) failed it; it waits nowhere.
+      const startFailed = !run && route && route.status !== "cancelled" && (route.sessionStatus === "failed" || route.restored && ["completed", "skipped"].includes(route.status) && Boolean(route.sessionError));
+      const requestStatus = run ? observed(run.status, output.restored && !run.settled) : startFailed ? "failed"
         : route && ["completed", "skipped"].includes(route.status) ? (route.restored ? "unknown" : "waiting") : observed(route?.status, route?.restored);
       const title = route?.request || run?.request || messageId;
       // Older cached internal deliveries have this explicit runtime marker. They are reports, never new user requests.
@@ -141,7 +143,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       const request = add({ id, kind: report ? "report" : "request", rank: 0, title, interviewAnswer, titleKey: report ? "conductorFlow.report" : undefined, status: requestStatus,
         chatId: chat.chatId, chatTitle: chat.title, sessionRole: chat.sessionRole, messageId, identity: messageId, requests, acknowledged: Boolean(chat.acknowledged?.[messageId]),
         model: run?.model, reasoningEffort: run?.reasoningEffort,
-        agentId: run?.agentId, runId: run?.runId, resultText: run?.text, outcome: run?.outcome, executionStatus: run ? observed(run.status, output.restored && !run.settled) : undefined, taskMode: run?.taskMode, routing: route && { status: observed(route.status, route.restored), agentId: route.agentId, selection: route.selection, explanation: route.explanation, reason: route.reason }, activity, activityPhase: activity ? run?.activity?.phase : undefined, activityEvent: activity && run?.activity && !run?.commentary ? run.activity : undefined, detail: activity || run?.commentary || route?.explanation,
+        agentId: run?.agentId, runId: run?.runId, resultText: run?.text, outcome: run?.outcome, executionStatus: run ? observed(run.status, output.restored && !run.settled) : undefined, taskMode: run?.taskMode, routing: route && { status: observed(route.status, route.restored), agentId: route.agentId, selection: route.selection, explanation: route.explanation, reason: route.reason }, activity, activityPhase: activity ? run?.activity?.phase : undefined, activityEvent: activity && run?.activity && !run?.commentary ? run.activity : undefined, detail: activity || run?.commentary || (startFailed ? route.sessionError || route.explanation : route?.explanation),
         sourceMessage: Boolean(route || run?.messageIds?.length), queryOrder: queryOrder++, queryAt: route?.observedAt || run?.startedAt, runStartedAt: runStart(run),
         updatedAt: newest(route?.observedAt, output?.observedAt, run?.updatedAt, run?.finishedAt, run?.startedAt) });
       const agentId = run?.agentId || route?.agentId;
@@ -216,7 +218,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
           workflowId: entry.id, taskId: task.id, progressKey: live?.progressKey, resultRecorded: run.result?.availability === "recorded" || Boolean(run.receipt) || live?.report === "present", resultText: run.result?.summary,
           startedAt: run.startedAt, finishedAt: run.finishedAt,
           // What the helper reported: its changed paths and own checks (Work), or its verdict (Verification).
-          changedPaths: run.receipt?.changedPaths?.length, checksRun: run.receipt?.checksRun, verdict: run.verification?.decision,
+          changedPaths: run.receipt?.changedPaths?.length, changedPathList: Array.isArray(run.receipt?.changedPaths) ? run.receipt.changedPaths : undefined, checksRun: run.receipt?.checksRun, verdict: run.verification?.decision,
           detail: live?.liveActivity?.title || live?.liveActivity?.text || run.result?.summary,
           updatedAt: live?.updatedAt || run.updatedAt || run.finishedAt || run.startedAt });
         connect(item.id, worker.id, "assigned", requests, worker.status);
@@ -446,7 +448,9 @@ globalThis.AgentFactoryWorkTree = function (view) {
   const chronological = items => [...items].sort((a, b) => {
     const started = (b.runStartedAt ? 1 : 0) - (a.runStartedAt ? 1 : 0);
     if (a.runStartedAt && b.runStartedAt) return a.runStartedAt - b.runStartedAt;
-    if (started) return -started;
+    // A query no run took yet (waiting, or failed before it started) follows the started ones, at the bottom where it was
+    // sent; placed first it fell out of the shown latest queries (observed 2026-11-30, message 3758e2d1).
+    if (started) return started;
     return a.chatId === b.chatId && Number.isInteger(a.queryOrder) && Number.isInteger(b.queryOrder)
       ? a.queryOrder - b.queryOrder : time(a.queryAt) && time(b.queryAt) ? time(a.queryAt) - time(b.queryAt) : 0;
   });

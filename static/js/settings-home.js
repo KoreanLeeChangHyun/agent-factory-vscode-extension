@@ -64,10 +64,6 @@ globalThis.AgentFactorySettingsHome = {
       const next = event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length;
       choose(visible[next].dataset.settingsTab, true);
     }, true);
-    root.addEventListener("click", event => {
-      const button = event.target.closest("button[data-control-open]");
-      if (button) vscode.postMessage({ type: "control.view.open", view: button.dataset.controlOpen });
-    });
     window.addEventListener("message", ({ data }) => {
       if (data.type === "control.center.project") { state.projectRoot = data.projectRoot; persist(); }
       home.receive(data);

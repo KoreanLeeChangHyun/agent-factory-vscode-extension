@@ -33,7 +33,11 @@ async function checkWorkQueries(page) {
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity), null, { timeout: 15000 });
   const sessions = () => tree.locator('[data-kind="conductor"]').evaluateAll(items => items.map(item => ({
     name: item.querySelector('.work-session-name').textContent, count: item.querySelector('.work-query-count').textContent,
-    queries: [...document.querySelectorAll('[data-kind="request"]')].filter(row => row.dataset.parentKey === item.dataset.treeKey).map(row => row.querySelector('.work-query-title').textContent) })));
+    // The query lines in view: every query is listed, and the owner's scroll area shows "세션당 질의 수" of them.
+    queries: [...document.querySelectorAll('[data-kind="request"]')].filter(row => row.dataset.parentKey === item.dataset.treeKey).filter(row => {
+      const area = row.closest('.work-owner-scroll')?.getBoundingClientRect(), box = row.getBoundingClientRect();
+      return area && box.height > 0 && box.top >= area.top - 0.5 && box.bottom <= area.bottom + 0.5;
+    }).map(row => row.querySelector('.work-query-title').textContent) })));
   assert.deepEqual(await sessions(), [
     { name: 'A01', count: '질의 2', queries: ['문서 질의 1', '문서 질의 2'] },
     { name: 'A02', count: '질의 7', queries: ['화면 질의 3', '화면 질의 4', '화면 질의 5', '화면 질의 6', '화면 질의 7'] }
@@ -58,7 +62,7 @@ async function checkWorkQueries(page) {
   await emit({ type: 'control.flow.snapshot', chats: [ui, emptyDocs, solo] });
   assert.deepEqual((await sessions())[0].queries, []);
   assert.equal(await sessionSpacing(), ownerBox(0), 'An empty owner without helpers shows only its header and activity line');
-  assert.equal(await tree.locator('[data-kind="conductor"]').first().locator('xpath=..').locator('.work-activity-text').textContent(), '대기 중', 'An owner with nothing open is idle');
+  assert.equal(await tree.locator('[data-kind="conductor"]').first().locator('xpath=..').locator('.work-activity-text').textContent(), '', 'An owner with nothing open shows nothing (Human 2026-11-25, message 5f3279ce)');
   await emit({ type: 'control.flow.snapshot', chats: [ui, docs, solo] });
   assert.equal(await sessionSpacing(), ownerBox(2), 'Receiving queries adds their lines');
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
@@ -75,12 +79,12 @@ async function checkWorkQueries(page) {
       muted: getComputedStyle(query.querySelector('.work-query-meta')).color };
   });
   assert.equal(design.sessionHeight, 18); assert.equal(design.queryHeight, 18, 'Rows are compressed to 18px');
-  assert.equal(design.kind, '담당자'); assert.equal(design.model, '모델 6-astra');
+  assert.equal(design.kind, undefined, 'The header does not repeat "담당자" before the number (message 1e56f39c)'); assert.equal(design.model, '모델 6-astra · 높음', 'The header names the reasoning effort with the model (message fddd88f2)');
   // Name | number | model | count line up as columns although the model names differ in width (message 3fe51a43).
   const starts = await page.evaluate(() => [...document.querySelectorAll('[data-kind="conductor"] > .work-session-head')].map(head =>
-    ['.work-session-kind', '.work-session-name', '.work-run-model', '.work-query-count'].map(selector => Math.round(head.querySelector(selector).getBoundingClientRect().left * 2) / 2)));
+    ['.work-session-name', '.work-run-model', '.work-query-count'].map(selector => Math.round(head.querySelector(selector).getBoundingClientRect().left * 2) / 2)));
   assert.equal(starts.length, 2); assert.deepEqual(starts[0], starts[1], 'Header columns start at the same place in every session: ' + JSON.stringify(starts));
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.work-run-model')].map(model => model.textContent)), ['모델 opus-5.5', '모델 6-astra']);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.work-run-model')].map(model => model.textContent)), ['모델 opus-5.5 · 보통', '모델 6-astra · 높음']);
   // No tree: no guides, branch lines or indentation (Human 2026-11-13, "트리는 없애야하나?").
   assert.ok(design.guides.every(content => content === 'none'), 'No row draws a tree guide or branch line: ' + JSON.stringify(design.guides));
   // No box around an owner; its header's light band and the gap keep owners apart, without state colours (rule-ui-design).
@@ -194,6 +198,44 @@ async function checkWorkQueries(page) {
   assert.deepEqual((await sessions())[1].queries, ['화면 질의 6', '화면 질의 7'], 'The per-session count limits the shown queries');
   assert.equal((await sessions())[1].count, '질의 7', 'The header keeps the total query count');
   assert.equal(await sessionSpacing(), ownerBox(2), 'A full session needs no extra empty space');
+  // Older queries are scrolled to inside each owner, with no visible scrollbar (Human 2026-11-30, message b3bc1ad2).
+  const uiArea = tree.locator('[data-kind="conductor"]', { hasText: 'A02' }).locator('xpath=..').locator('.work-owner-scroll');
+  const areaState = () => uiArea.evaluate(area => ({ rows: area.querySelectorAll('[data-kind="request"]').length, height: area.clientHeight, full: area.scrollHeight,
+    top: area.scrollTop, bar: area.offsetWidth - area.clientWidth, width: getComputedStyle(area).scrollbarWidth, webkit: getComputedStyle(area, '::-webkit-scrollbar').display }));
+  assert.deepEqual(await areaState(), { rows: 7, height: 36, full: 126, top: 90, bar: 0, width: 'none', webkit: 'none' },
+    'Every query is listed, two lines show, the newest at the end, and no scrollbar takes room or shows');
+  await uiArea.hover(); await page.mouse.wheel(0, -1000);
+  await page.waitForFunction(() => document.querySelectorAll('.work-owner-scroll')[1]?.scrollTop === 0);
+  assert.deepEqual((await sessions())[1].queries, ['화면 질의 1', '화면 질의 2'], 'The wheel reaches the oldest queries inside the owner');
+  assert.deepEqual((await sessions())[0].queries, ['문서 질의 1', '문서 질의 2'], 'Another owner keeps its own place');
+  await emit({ type: 'control.flow.snapshot', chats: [ui, docs, solo] });
+  assert.equal((await areaState()).top, 0, 'A repaint leaves the reader at the older queries');
+  const more = conductor('chat-ui', '화면 작업', 'main-ui', Array.from({ length: 8 }, (_, index) => '화면 질의 ' + (index + 1)));
+  more.sessionNumbers = ui.sessionNumbers;
+  await emit({ type: 'control.flow.snapshot', chats: [more, docs, solo] });
+  assert.equal((await sessions())[1].count, '질의 8');
+  assert.deepEqual((await sessions())[1].queries, ['화면 질의 1', '화면 질의 2'], 'A new query does not take the place of a reader at older queries');
+  await page.mouse.wheel(0, 1000);
+  await page.waitForFunction(() => { const area = document.querySelectorAll('.work-owner-scroll')[1]; return area && area.scrollTop + area.clientHeight >= area.scrollHeight - 1; });
+  assert.deepEqual((await sessions())[1].queries, ['화면 질의 7', '화면 질의 8'], 'The wheel comes back to the newest queries');
+  const next = conductor('chat-ui', '화면 작업', 'main-ui', Array.from({ length: 9 }, (_, index) => '화면 질의 ' + (index + 1)));
+  next.sessionNumbers = ui.sessionNumbers;
+  await emit({ type: 'control.flow.snapshot', chats: [next, docs, solo] });
+  assert.deepEqual((await sessions())[1].queries, ['화면 질의 8', '화면 질의 9'], 'At the newest queries the owner follows a new one');
+  // The keyboard walks every query line; focus brings an older one into view.
+  const uiRows = uiArea.locator('[data-kind="request"]');
+  await uiRows.last().focus();
+  for (let step = 0; step < 8; step++) await page.keyboard.press('ArrowUp');
+  assert.ok(await uiRows.first().evaluate(row => document.activeElement === row), 'ArrowUp reaches the oldest query');
+  assert.equal((await sessions())[1].queries[0], '화면 질의 1', 'The focused oldest query is scrolled into view');
+  await uiRows.nth(4).focus(); for (let step = 0; step < 4; step++) await page.keyboard.press('ArrowDown');
+  assert.ok(await uiRows.last().evaluate(row => document.activeElement === row), 'ArrowDown reaches the newest query');
+  assert.equal((await sessions())[1].queries.at(-1), '화면 질의 9', 'The focused newest query is in view');
+  await page.screenshot({ path: path.join(out, 'work-queries-scroll.png') });
+  // Back to the seven-query fixture the rest of this check uses.
+  await emit({ type: 'control.flow.snapshot', chats: [docs, solo] });
+  await emit({ type: 'control.flow.snapshot', chats: [ui, docs, solo] });
+  assert.deepEqual((await sessions())[1].queries, ['화면 질의 6', '화면 질의 7'], 'A reopened owner shows its newest queries');
   const session = tree.locator('[data-kind="conductor"]').first();
   await session.focus(); await session.press('ArrowLeft');
   assert.equal(await session.getAttribute('aria-expanded'), 'false');
@@ -272,7 +314,7 @@ async function checkWorkQueries(page) {
   await replace(owner('chat-act', 'main-act', 'A03', [
     { request: '구현 질의', status: 'running', activity: { text: '담당자 영역 높이를 조정하고 있습니다' } },
     { request: '설계 질의', status: 'needs-human-decision', commentary: '설계안 두 가지 중 하나를 골라 주세요' }]));
-  assert.equal(await activityText('A03'), '입력 필요 · 설계안 두 가지 중 하나를 골라 주세요', 'A question on the latest query comes before running work');
+  assert.equal(await activityText('A03'), '확인 필요', 'A question on the latest query comes before running work');
   assert.equal(await designLine.getAttribute('data-state-tone'), 'input', 'The latest query keeps its question mark');
   assert.equal(await page.evaluate(() => document.querySelector('.work-activity-live')?.getAttribute('role')), 'status');
   assert.equal(await page.evaluate(() => document.querySelector('.work-tree').contains(document.querySelector('.work-activity-live'))), false, 'The status message stays outside the tree');
@@ -285,8 +327,8 @@ async function checkWorkQueries(page) {
   await replace(owner('chat-act', 'main-act', 'A03', [
     { request: '설계 질의', status: 'completed' },
     { request: '구현 질의', status: 'failed', commentary: '빌드가 실패했습니다' }]));
-  assert.equal(await activityText('A03'), '실패 · 빌드가 실패했습니다', 'A failed latest query comes before idling');
-  assert.match(await page.locator('.work-activity-live').textContent(), /^A03 · 실패 · 빌드가 실패했습니다$/m, 'The change is announced');
+  assert.equal(await activityText('A03'), '확인 필요', 'A failed latest query needs the Human\'s check');
+  assert.match(await page.locator('.work-activity-live').textContent(), /^A03 · 확인 필요$/m, 'The change is announced');
   // A running command, tool or edit reads as the chat's activity row: icon, verb and target, not the raw command
   // (Human 2026-11-14, "진행중일때 첨부한 이미지 처럼").
   for (const [activity, expected, kind] of [
@@ -328,10 +370,9 @@ async function checkWorkQueries(page) {
   await replace(owner('chat-act', 'main-act', 'A03', [{ request: '설계 질의', status: 'completed' }, { request: '구현 질의', status: 'running' }]));
   assert.equal(await activityText('A03'), '진행 중', 'Without recorded activity the line says only that the work runs');
   await replace(owner('chat-act', 'main-act', 'A03', [{ request: '설계 질의', status: 'completed' }, { request: '구현 질의', status: 'mystery' }]));
-  assert.equal(await activityText('A03'), '상태 확인 불가', 'An unreadable state is said, not guessed');
+  assert.equal(await activityText('A03'), '', 'An unreadable state shows nothing');
   await replace(owner('chat-act', 'main-act', 'A03', [{ request: '설계 질의', status: 'completed' }, { request: '구현 질의', status: 'completed' }]));
-  assert.equal(await activityText('A03'), '대기 중', 'An owner whose queries ended is idle');
-  assert.equal(await activityLine('A03').getAttribute('data-linked'), null, 'An idle line opens nothing');
+  assert.equal(await activityText('A03'), '답변함', 'An owner whose last query changed nothing answered');
 
   // Leading call marks are left out of the owner's query lines only (Human 2026-11-13, "'@A2' 이런식으로 보내는거 … 안보여
   // 주는게"): every mark at the start goes, a mark inside the sentence stays, and a message of marks only stays as sent.
@@ -353,7 +394,7 @@ async function checkWorkQueries(page) {
     { request: attached('@A03', [image('a.png')]), status: 'needs-human-decision' }]));
   const attachmentLines = await ownerArea('A03').locator('[data-kind="request"] .work-query-title').evaluateAll(items => items.map(item => [item.textContent, item.title.includes('첨부 참조:')]));
   assert.deepEqual(attachmentLines, [['이거 봐 [이미지 2] [파일 1]', true], ['[이미지 1]', true]], 'Attachments are named shortly; the tooltip keeps them as sent');
-  assert.equal(await activityText('A03'), '입력 필요 · [이미지 1]', 'The activity line names the attachment shortly too');
+  assert.equal(await activityText('A03'), '확인 필요', 'A query waiting for the Human reads as needing a check');
 
   // More working helpers than query lines: the last helper line counts the rest, "+N명" (Human 2026-11-14).
   await toolbar.locator('[data-flow-focus="session-question-limit"]').fill('2');
@@ -407,11 +448,21 @@ async function checkWorkQueries(page) {
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
   await ownerArea('A04').screenshot({ path: path.join(out, 'work-queries-outcomes.png') });
   // The idle line says what the owner did last, in the chat's activity words, on that one line (message a2b2dde5).
-  assert.equal(await activityText('A04'), '대기 중 · 수정함 · 검사 통과 · 파일 1개', 'The idle line names the last outcome');
+  assert.equal(await activityText('A04'), '수정함 · 파일 1개', 'The ended line names the changed files');
   await replace(owner('chat-out', 'main-out', 'A04', [{ request: '설명 질의', status: 'completed', outcome: { changedPaths: [], checks: 'not-run' } }]));
-  assert.equal(await activityText('A04'), '대기 중 · 답변함');
+  assert.equal(await activityText('A04'), '답변함');
+  // Documents written read apart from files changed (Human 2026-11-25, message abe7ac6e).
+  await replace(owner('chat-out', 'main-out', 'A04', [{ request: '문서 질의', status: 'completed', outcome: { changedPaths: ['docs/refined/analysis/none-a/SKILL.md', 'docs/skills/rule-x-y/SKILL.md'], checks: 'not-run' } }]));
+  assert.equal(await activityText('A04'), '작성함 · 문서 2개', 'Only documents written');
+  // Every document lives under docs/ (message 0633fc3a): Markdown elsewhere is a file.
+  await replace(owner('chat-out', 'main-out', 'A04', [{ request: '안내 질의', status: 'completed', outcome: { changedPaths: ['README.md'], checks: 'not-run' } }]));
+  assert.equal(await activityText('A04'), '수정함 · 파일 1개', 'A README outside docs/ is a file');
+  await replace(owner('chat-out', 'main-out', 'A04', [{ request: '섞인 질의', status: 'completed', outcome: { changedPaths: ['src/a.ts', 'docs/original/none-b/SKILL.md', 'docs/artifact/media/shot__v1.png', 'docs/artifact/evidence/c.zip'], checks: 'passed' } }]));
+  assert.equal(await activityText('A04'), '수정함 · 파일 1개 · 작성함 · 문서 1개 · 만듦 · 산출물 2개', 'Files, documents and artifacts told apart');
+  await replace(owner('chat-out', 'main-out', 'A04', [{ request: '캡처 질의', status: 'completed', outcome: { changedPaths: ['docs/artifact/media/only.png'], checks: 'not-run' } }]));
+  assert.equal(await activityText('A04'), '만듦 · 산출물 1개', 'A capture alone is an artifact, not a document');
   await replace(owner('chat-out', 'main-out', 'A04', [{ request: '예전 질의', status: 'completed' }]));
-  assert.equal(await activityText('A04'), '대기 중', 'A record without the report stays plain idle');
+  assert.equal(await activityText('A04'), '답변함', 'A record without a file report reads as answered');
   assert.equal(await ownerArea('A04').locator('.work-owner-status').count(), 0, 'A resting owner uses only its activity line, without a duplicate header label');
 
   // A query whose owner answered while helpers still work only waits for them (Human 2026-11-15, "화면 이상하다"): a still
@@ -456,7 +507,7 @@ async function checkWorkQueries(page) {
   await replace(waitingChat('completed'));
   await emit(helpersOf('chat-act-run0', ['h-1', '화면 수정', 1], ['h-2', '자료 조사', 2]));
   await waitRow.locator('.work-query-helpers').waitFor();
-  assert.equal(await activityText('A03'), '수행 중 · → A03-1, A03-2', 'A waiting owner names the helpers it waits for');
+  assert.equal(await activityText('A03'), '진행 중 · → A03-1, A03-2', 'A waiting owner names the helpers it waits for');
   assert.equal(await ownerArea('A03').locator('[data-kind="request"][data-state-tone="running"]').count(), 0, 'Nothing spins when the owner itself has nothing running');
   assert.equal(await ownerArea('A03').locator('[data-kind="activity"]').getAttribute('data-helper-wait'), '', 'The line that waits for helpers takes their colour too');
   // A helper asking for input or waiting keeps its own mark, not the working dots.
@@ -480,14 +531,32 @@ async function checkWorkQueries(page) {
   assert.equal(await activityExtras('A03'), ' · 3분 · 대기 1', 'Time worked and the queued query follow the activity');
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
   await ownerArea('A03').screenshot({ path: path.join(out, 'work-queries-activity-extras.png') });
-  // Whether an owner works reads from its header tag (Human 2026-11-15, message 8af15088).
-  assert.equal(await ownerArea('A03').locator('.work-owner-status').textContent(), '작업 중');
+  // No state tag in the header (Human 2026-11-25, message 61be19b4); the area keeps its state and the activity line tells it.
+  assert.equal(await ownerArea('A03').locator('.work-owner-status').count(), 0, 'A working owner shows no header tag');
   assert.equal(await ownerArea('A03').getAttribute('data-owner-state'), 'working');
-  // The moving mark is on the activity line, not the header tag (Human 2026-11-15, message c885cc25).
-  assert.equal(await ownerArea('A03').locator('.work-owner-status .work-owner-beat, .work-owner-status i').count(), 0, 'The header tag does not move');
   assert.deepEqual(await activityLine('A03').locator('.work-activity-beat').evaluate(beat => beat.getAnimations().map(animation => animation.animationName)), ['work-owner-beat'], 'The activity line beats');
-  assert.notEqual(await ownerArea('A03').locator('.work-owner-status').evaluate(tag => getComputedStyle(tag).backgroundColor), 'rgba(0, 0, 0, 0)', 'A working owner has a filled tag');
   await tree.screenshot({ path: path.join(out, 'work-queries-owner-state.png') });
+  // A query the chosen owner never took has failed, not waiting (Human 2026-11-30, message 3758e2d1, "@A04 안고치냐"): A03's
+  // provider move failed before any run, and the owner line said "지정한 세션으로 보냈습니다 · 대기 1".
+  const neverTaken = (queries, failedIndex) => {
+    const chat = owner('chat-act', 'main-act', 'A03', queries);
+    chat.outputs[0].runs = chat.outputs[0].runs.filter((_, index) => index !== failedIndex);
+    Object.assign(chat.routes[failedIndex], { explanation: '지정한 세션으로 보냈습니다.', sessionStatus: 'failed', sessionError: 'codex executable was not found' });
+    return chat;
+  };
+  await replace(neverTaken([{ request: '설계 질의', status: 'completed' }, { request: '인터뷰 답변', status: 'waiting' }], 1));
+  const failedRow = ownerArea('A03').locator('[data-kind="request"]').last();
+  await page.waitForFunction(() => [...document.querySelectorAll('.work-owner')].some(area => area.querySelector('.work-session-name')?.textContent === 'A03'
+    && [...area.querySelectorAll('[data-kind="request"]')].some(row => row.dataset.stateTone === 'failed')));
+  assert.equal(await failedRow.getAttribute('data-state-tone'), 'failed', 'The query the session never took is failed, at the bottom where it was sent');
+  assert.doesNotMatch(await activityLine('A03').textContent(), /대기|보냈습니다/, 'The owner line neither waits for it nor says it was sent');
+  await ownerArea('A03').screenshot({ path: path.join(out, 'work-queries-start-failed.png') });
+  // Behind running work it is not counted as waiting either.
+  await replace(neverTaken([{ request: '설계 질의', status: 'completed' }, { request: '구현 질의', status: 'running', activity: { text: '담당자 칸을 고치고 있습니다' } },
+    { request: '다음 질의', status: 'waiting' }], 2));
+  await page.waitForFunction(() => [...document.querySelectorAll('.work-owner')].some(area => area.querySelector('.work-session-name')?.textContent === 'A03'
+    && [...area.querySelectorAll('[data-kind="request"]')].some(row => row.dataset.stateTone === 'failed')));
+  assert.doesNotMatch(await activityLine('A03').textContent(), /대기/, 'A failed query is not "대기"');
   // A query sent without the router (an interview answer, a mention) has no route; it still takes its place by when its
   // run started, so the newest query stays at the bottom (Human 2026-11-15, message 5a5380ec: "6번은 왜 3번째에").
   const unrouted = owner('chat-ord', 'main-ord', 'A07', [{ request: '첫 질의', status: 'completed' }, { request: '인터뷰 답', status: 'completed' },

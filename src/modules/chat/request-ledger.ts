@@ -1,5 +1,5 @@
 import type { ProjectTaskEntry } from "../../protocol/messages";
-import type { ConversationFlow, FlowRoute, SettledRun } from "./message-flow";
+import { startFailed, type ConversationFlow, type FlowRoute, type SettledRun } from "./message-flow";
 
 /**
  * Where one Human request stands. The host computes it once and posts the same records to the conductor screen and
@@ -11,7 +11,7 @@ import type { ConversationFlow, FlowRoute, SettledRun } from "./message-flow";
  * - running: the conductor run for it is executing;
  * - needs-human-decision: a run asks the Human; only the Human's answer continues it;
  * - waiting-internal: delegated work is running, or finished and waiting for the conductor's report;
- * - failed / cancelled: the request's latest run ended so;
+ * - failed / cancelled: the request's latest run ended so, or it failed before any run took it;
  * - result-check: an answer or report was delivered; the Human checks that it was really done;
  * - completed: the Human confirmed the delivered result (an answer or a finished performer alone never completes it);
  * - unconfirmed: a cached observation without enough evidence to say more.
@@ -19,7 +19,7 @@ import type { ConversationFlow, FlowRoute, SettledRun } from "./message-flow";
 export type RequestStage = "not-started" | "interviewing" | "planning" | "running" | "needs-human-decision" | "waiting-internal" | "failed" | "cancelled"
   | "result-check" | "completed" | "unconfirmed";
 export type NextActor = "user" | "router" | "output" | "conductor" | "performer" | "none" | "unknown";
-export type RequestReason = "routing" | "queued" | "no-run-recorded" | "routing-failed" | "insufficient-evidence"
+export type RequestReason = "routing" | "queued" | "no-run-recorded" | "routing-failed" | "start-failed" | "insufficient-evidence"
   | "answer-pending-start" | "correction-pending-start" | "conductor-running" | "decision" | "performer-decision"
   | "performer-running" | "performer-queued" | "awaiting-report" | "report-running" | "report-failed" | "run-failed"
   | "answer-delivered" | "result-reported" | "confirmed" | "cancelled" | "output-queued" | "output-processing"
@@ -253,6 +253,8 @@ function stageOf(request: { corrections: TrackedCorrection[]; reports: ChatRun[]
   if (!latestRun) {
     if (route?.status === "failed") return { stage: "failed", next: "user", reason: "routing-failed", ...(route.explanation ? { detail: route.explanation } : {}) };
     if (route?.status === "cancelled") return { stage: "cancelled", next: "none", reason: "cancelled" };
+    // The chosen session never took it: it failed there and waits nowhere until the Human sends it again.
+    if (startFailed(route)) return { stage: "failed", next: "user", reason: "start-failed", ...(route!.sessionError ? { detail: route!.sessionError } : {}) };
     // The runtime was read and holds no run: this message never started and nothing will start it by itself.
     if (route?.runtimeCheck === "absent") return { stage: "not-started", next: "user", reason: "no-run-recorded" };
     if (route?.restored) return { stage: "unconfirmed", next: "unknown", reason: "insufficient-evidence" };

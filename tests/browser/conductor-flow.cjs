@@ -616,7 +616,7 @@ async function checkFlowControlTheme(page, _board) {
           '--vscode-terminal-background': light ? '#fafafa' : '#181818', '--vscode-foreground': light ? '#333333' : '#cccccc',
           '--vscode-editor-foreground': light ? '#333333' : '#cccccc', '--vscode-panel-border': light ? '#cccccc' : '#454545' })) root.style.setProperty(key, value);
       }, mode);
-      await page.mouse.move(1, 1); await page.locator('#control-flow-view').focus();
+      await page.mouse.move(1, 1); await page.evaluate(() => document.activeElement?.blur());
       await settleTransitions(page);
       const inputStyle = await palette(select), buttonStyle = await palette(refresh);
       assert.equal(buttonStyle.background, 'rgba(0, 0, 0, 0)', 'Refresh remains a quiet icon action');

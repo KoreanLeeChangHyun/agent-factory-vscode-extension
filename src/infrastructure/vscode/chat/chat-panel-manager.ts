@@ -50,6 +50,7 @@ import {
   createDraftChatState,
   restoreChatState,
   PERFORMER_CHAT_TITLE,
+  readReasoning,
   type ChatPanelState,
   type CapturedAgentRun,
   type ComposerPreferences,
@@ -1153,7 +1154,7 @@ export class ChatPanelManager implements vscode.Disposable {
    * The model one owner session runs its next queries on (Human 2026-11-18, messages fa92db87 and f5f79959; first decided
    * 2026-11-09, message 9cc70399), or the model of the Expert (work) or Worker (workLight) helpers that owner starts (Human
    * 2026-11-18, message 85bae0d8). Only that owner changes; a turn already running keeps its settings. Without a model the
-   * part follows the composer (the owner) or the chat's delegated settings (a helper) again. The choice is kept in the
+   * part keeps the model it last ran with (the owner) or the chat's delegated settings (a helper) again. The choice is kept in the
    * chat's state, so it survives reopening the chat, a restart and closing and reopening the owner.
    */
   private async setOwnerModel(managed: ManagedPanel, agentId: string, role: "owner" | OwnerHelperRole, model: string | undefined,
@@ -1198,22 +1199,65 @@ export class ChatPanelManager implements vscode.Disposable {
    */
   private ownerSessionModel(managed: ManagedPanel, agentId: string): SessionModel | undefined {
     const chosen = managed.state.sessionModels?.[agentId];
-    if (!chosen) return undefined;
-    const unusable = (model: string): string | undefined => {
-      const provider = modelProvider(model);
-      if (!provider || !isProviderDetected(provider)) return "undetected";
-      return this.exhaustedProviders().has(provider) ? "exhausted" : undefined;
-    };
-    let usable: SessionModel = chosen;
+    const conductor = this.flowSessionRole(managed.state) === "conductor";
+    let usable: SessionModel = chosen ?? {};
     for (const role of ["owner", "work", "workLight"] as const) {
       const model = role === "owner" ? usable.model : usable.helpers?.[role]?.model;
-      const reason = model ? unusable(model) : undefined;
+      const reason = model ? this.ownerModelUnusable(model) : undefined;
       if (!reason) continue;
+      // A conductor chat's owner never moves to another model by itself (Human 2026-11-30): it keeps the model and says so.
+      if (role === "owner" && conductor) { void this.noticeOwnerModelUnusable(managed, agentId, model!, reason); continue; }
       void this.resetOwnerModel(managed, agentId, role, reason);
       if (role === "owner") { const { model: _model, reasoningEffort: _effort, ...rest } = usable; usable = rest; }
       else { const { [role]: _dropped, ...helpers } = usable.helpers ?? {}; usable = { ...usable, helpers }; }
     }
+    usable = this.withRecordedOwnerModel(managed, agentId, usable);
     return usable.model || Object.keys(usable.helpers ?? {}).length ? usable : undefined;
+  }
+
+  /** Why a provider cannot run this model now (not detected, or its usage limit ran out); undefined when it can. */
+  private ownerModelUnusable(model: string): string | undefined {
+    const provider = modelProvider(model);
+    if (!provider || !isProviderDetected(provider)) return "undetected";
+    return this.exhaustedProviders().has(provider) ? "exhausted" : undefined;
+  }
+
+  /**
+   * A conductor chat's composer chooses the Conductor only (Human 2026-11-30: "지휘자만 선택하게 바꾸고 세션의 모델은 다르게
+   * 설정이 되야"). An owner session without its own model keeps the model it last ran with, as its header shows, so a
+   * message, a mention, a follow-up or a restored chat never moves it to the composer's model or provider. A session with
+   * no recorded run yet starts on the composer's model. A recorded model whose provider cannot run now is kept as well
+   * (Human 2026-11-30: no move to another model without the Human's change), and the chat says so once.
+   */
+  private withRecordedOwnerModel(managed: ManagedPanel, agentId: string, chosen: SessionModel): SessionModel {
+    const root = managed.state.projectRoot;
+    if (chosen.model || !root || this.flowSessionRole(managed.state) !== "conductor") return chosen;
+    const recorded = this.controlCenterWindows().sessionModel(root, managed.state.panelId, agentId);
+    if (!recorded?.model) return chosen;
+    const reason = this.ownerModelUnusable(recorded.model);
+    if (reason) void this.noticeOwnerModelUnusable(managed, agentId, recorded.model, reason);
+    const reasoningEffort = readReasoning(recorded.reasoningEffort);
+    return { ...chosen, model: recorded.model, ...(reasoningEffort ? { reasoningEffort } : {}) };
+  }
+
+  /** Owners already told that their model cannot run now, by chat: "agentId model reason". */
+  private readonly ownerModelNotices = new WeakMap<ManagedPanel, Set<string>>();
+
+  /**
+   * An owner whose model cannot run now keeps it: the chat says once that it stays and how to change it, instead of
+   * moving the owner to another model (Human 2026-11-30). Told again only when the model or the reason changes.
+   */
+  private async noticeOwnerModelUnusable(managed: ManagedPanel, agentId: string, model: string, reason: string): Promise<void> {
+    const told = this.ownerModelNotices.get(managed) ?? new Set<string>();
+    this.ownerModelNotices.set(managed, told);
+    const key = [agentId, model, reason].join(" ");
+    if (told.has(key)) return;
+    for (const value of [...told]) if (value.startsWith(agentId + " ")) told.delete(value);
+    told.add(key);
+    hostLog.info("session.model.unusable.kept", { panelId: managed.state.panelId, agentId, model, reason });
+    const root = managed.state.projectRoot;
+    const name = (root ? this.controlCenterWindows().sessionIdentity(root, managed.state.panelId, agentId)?.number : undefined) ?? agentId;
+    await this.post(managed.panel, { type: "host.notice", level: "warning", text: localize("work.owner.model.unusable", name, model) });
   }
 
   private async resetOwnerModel(managed: ManagedPanel, agentId: string, role: "owner" | OwnerHelperRole, reason: string): Promise<void> {
@@ -3140,6 +3184,8 @@ export class ChatPanelManager implements vscode.Disposable {
         await this.withdrawQueued(managed, message);
         return;
       case "session.migrate":
+        // A conductor chat's composer chooses the Conductor only; its owners move only by their own model menu.
+        if (this.flowSessionRole(managed.state) === "conductor") { hostLog.info("session.migrate.ignored", { panelId: managed.state.panelId, reason: "conductor-composer" }); return; }
         await this.migrateNow(managed, message.model, message.reasoningEffort);
         return;
       case "queue.resume":

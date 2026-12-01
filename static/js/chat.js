@@ -71,6 +71,16 @@
   // The host renders the welcome art for the chat's role, so a new soloist never flashes the Conductor's art.
   const initialChatRole = emptyState.dataset.role === "performer" ? "performer" : "conductor";
   const chatShell = document.querySelector(".chat-shell");
+  // A Main chat opens the screens and settings from its top row; the settings document and owner chats embedded in
+  // another screen keep their own frames, and performer chats have no row.
+  const panelBar = document.getElementById("conductor-panel-bar");
+  const embeddedChat = Boolean(document.getElementById("work-chat-bootstrap"));
+  panelBar.addEventListener("click", event => {
+    const screen = event.target.closest("button[data-control-open]");
+    if (screen) { vscode.postMessage({ type: "control.view.open", view: screen.dataset.controlOpen }); return; }
+    const settings = event.target.closest("button[data-home-settings]");
+    if (settings) vscode.postMessage({ type: "control.home.settings", section: settings.dataset.homeSettings });
+  });
   // The role last told to the host for the tab icon; told only after host.initialize supplies the capabilities.
   let hostInitialized = false, reportedChatRole;
   const prompt = document.getElementById("prompt");
@@ -3802,6 +3812,7 @@
     modelButton.parentElement.hidden = false;
     fastModeSetting.hidden = !chatAgentSettings.sessionSupports("fast", performing);
     fastModeButton.hidden = !chatAgentSettings.sessionSupports("fast", performing);
+    panelBar.hidden = settingsHome || embeddedChat || state.role !== "main";
     orchestrateModeButton.hidden = state.role !== "main" || typeof state.conductorChat === "boolean";
     orchestrateModeButton.disabled = !orchestrateAvailable();
     // The button names the current mode, Conductor or Single; a click switches to the other.
@@ -3838,15 +3849,21 @@
     fastModeValue.textContent = sessionFast ? t("ui.on") : t("ui.off");
     // On the [전체] tab the chip shows the conductor's model, the one that receives the message there; elsewhere the
     // settings the session runs the message with.
-    const sessionModel = allTab ? chatAgentSettings.effectiveAgentValue("router", "model") : chatAgentSettings.sessionAgentValue("model", performing);
-    const sessionReasoning = allTab ? chatAgentSettings.effectiveAgentValue("router", "reasoningEffort") : chatAgentSettings.sessionAgentValue("reasoningEffort", performing);
+    // A conductor chat's composer chooses the Conductor only (Human 2026-11-30): its chip always names the Conductor's
+    // model, never an owner's, which each owner keeps and the owner window shows.
+    const conductorComposer = state.role === "main" && state.conductorChat === true;
+    const routerChip = allTab || conductorComposer;
+    const sessionModel = routerChip ? chatAgentSettings.effectiveAgentValue("router", "model") : chatAgentSettings.sessionAgentValue("model", performing);
+    const sessionReasoning = routerChip ? chatAgentSettings.effectiveAgentValue("router", "reasoningEffort") : chatAgentSettings.sessionAgentValue("reasoningEffort", performing);
     // The Astra starfield (restored from dea8805): shown only while the chip's model is an Astra model.
     promptSurface.classList.toggle("is-astra", /(?:^|[-/])astra(?:$|-)/i.test(sessionModel));
     const selectedRun = state.role !== "main" ? state.capturedRun || {} : undefined;
-    const modelText = selectedRun ? (selectedRun.model || t("flow.model.unavailable")) : (sessionModel ? chatAgentSettings.modelOptionLabel(sessionModel) : t("ui.default")) + " · " + reasoningDisplayLabel(sessionReasoning);
+    const modelText = selectedRun ? (selectedRun.model || t("flow.model.unavailable")) : (conductorComposer ? t("ui.role.router") + " · " : "")
+      + (sessionModel ? chatAgentSettings.modelOptionLabel(sessionModel) : t("ui.default")) + " · " + reasoningDisplayLabel(sessionReasoning);
     if (modelLabel.textContent !== modelText) modelLabel.textContent = modelText;
     modelButton.title = selectedRun ? t("ui.captured.run.model") + " · " + (selectedRun.runId || "—") + " · " + (selectedRun.model || t("flow.model.unavailable"))
-      : allTab ? t("ui.role.router") + " · " + t("ui.models.and.reasoning") : t("ui.models.and.reasoning");
+      : conductorComposer ? t("ui.role.router") + " · " + t("ui.models.and.reasoning") + "\n" + t("ui.conductor.ownerModels")
+        : allTab ? t("ui.role.router") + " · " + t("ui.models.and.reasoning") : t("ui.models.and.reasoning");
     modelButton.setAttribute("aria-label", modelButton.title);
     updateComposerControls();
     chatStatusBar.renderStatusBar();

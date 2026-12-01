@@ -459,6 +459,8 @@ test("composer shows only supported controls across draft and bound sessions", a
     chatUserShell: { shellActive: () => false, setShellMode() {}, shellPlaceholder: () => undefined },
     state: { role: 'main', businessMode: 'normal', taskMode: 'work', capabilities: { submit: { model: true }, send: {} }, model: 'gpt-6-astra', reasoning: 'medium', fastMode: true, goalMode: true },
     modelButton: button(), reasoningButton: button(), fastModeSetting: button(), fastModeButton: button(), fastModeValue: {}, orchestrateModeButton: button(), workIsolationButton: button(), goalModeButton: button(), workLoopButton: button(),
+    // The screen row above a Main chat (Human 2026-11-30); the settings document and embedded owner chats never show it.
+    panelBar: button(), settingsHome: false, embeddedChat: false,
     orchestrateAvailable: () => true, enterAction: () => context.state.orchestrateMode === false ? "direct" : "orchestrate", singleSettings: () => context.state.orchestrateMode === false, conducting: () => context.state.orchestrateMode !== false,
     taskModeNames: { work: "Work" }, businessModeNames: { normal: "Normal" }, businessModeButton: button(),
     executionModeButton: button(), executionModeLabel: {}, modelLabel: {}, reasoningLabel: {}, openSettingId: undefined,
@@ -468,6 +470,7 @@ test("composer shows only supported controls across draft and bound sessions", a
     roleReports: [], vscode: { postMessage(message) { if (message.type === 'chat.role') context.roleReports.push(message.role); } }
   };
   runInNewContext(functions + iconFunction + clearControl + '\nupdateModeControls();', context);
+  assert.equal(context.panelBar.hidden, false, 'a Main chat shows the screen row');
   assert.deepEqual(context.roleReports, ['conductor']);
   assert.equal(clearButton.disabled, false);
   assert.equal(statusRenders, 1);
@@ -501,12 +504,13 @@ test("composer shows only supported controls across draft and bound sessions", a
   Object.assign(context, { target: () => tab && !tab.startsWith('+') ? tab : undefined, newSession: () => tab === '+new', room: () => tab === '+room' });
   Object.assign(context.state, { conductorChat: true, agentModels: { router: { model: 'gpt-6.1-terra', reasoningEffort: 'low' } }, sessionWorkIsolation: { 'owner-two': true } });
   runInNewContext('updateModeControls();', context);
-  assert.match(context.modelLabel.textContent, /^gpt-6\.1-terra · /);
+  // The composer chooses the Conductor only (Human 2026-11-30): its chip names the Conductor's model on every tab.
+  assert.match(context.modelLabel.textContent, /^Conductor · gpt-6\.1-terra · /);
   assert.match(context.modelButton.title, /^Conductor · /);
   assert.equal(context.workIsolationButton.hidden, true);
   tab = 'owner-two';
   runInNewContext('updateModeControls();', context);
-  assert.match(context.modelLabel.textContent, /^gpt-6-astra · /);
+  assert.match(context.modelLabel.textContent, /^Conductor · gpt-6\.1-terra · /, 'An owner tab never shows the composer\'s owner model as that owner\'s');
   assert.equal(context.workIsolationButton.hidden, false);
   assert.equal(context.workIsolationButton.attributes['aria-pressed'], 'true');
   tab = 'owner-three';
@@ -523,6 +527,7 @@ test("composer shows only supported controls across draft and bound sessions", a
   runInNewContext('updateModeControls();', context);
   assert.equal(context.orchestrateModeButton.hidden, true);
   assert.equal(context.workIsolationButton.hidden, true);
+  assert.equal(context.panelBar.hidden, true, 'a performer chat shows no screen row');
   assert.equal(clearButton.hidden, false);
 });
 

@@ -186,7 +186,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     const sessionState = run ? run.conflicts?.length ? "conflict" : run.status
       : ["failed", "cancelled"].includes(route?.status) ? "not-started" : route?.sessionStatus || (rejected || route?.restored || route?.status === "unknown" ? "unknown" : "waiting");
     const shown = run?.text ? run.final ? "original" : "streaming"
-      : sessionState === "not-started" ? "not-started" : sessionState === "unknown" ? "unknown" : "waiting";
+      : ["not-started", "failed"].includes(sessionState) ? "not-started" : sessionState === "unknown" ? "unknown" : "waiting";
     // No Output (editor) stage: the role was removed on 2026-11-09 and answers show as their sessions wrote them.
     const stages = [["router", route?.status || "unknown"], ["session", sessionState], ["output", shown]];
     for (const [index, [name, value]] of stages.entries()) {

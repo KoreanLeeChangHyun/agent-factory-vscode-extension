@@ -46,6 +46,17 @@ export interface ConversationFlow {
  * message; it is evidence that the message never started, not a reason to start it.
  */
 export type FlowRoute = MessageRoute & { readonly restored?: boolean; readonly runtimeCheck?: "absent"; readonly checkedAt?: string };
+
+/**
+ * The chosen session never took this message: its delivery failed before any run accepted it (for example a failed
+ * provider move), so it neither runs nor waits there. Records written before `sessionStatus: "failed"` existed say so
+ * by a session error on a cached, routed message (observed 2026-11-30, message 3758e2d1: A03 kept it as "대기 1").
+ * Only meaningful for a message no run carries.
+ */
+export function startFailed(route: FlowRoute | undefined): boolean {
+  if (!route || route.status === "cancelled") return false;
+  return route.sessionStatus === "failed" || Boolean(route.restored && ["completed", "skipped"].includes(route.status) && route.sessionError);
+}
 /** An output with the host time it was recorded; restored outputs come from the saved snapshot. */
 export type FlowOutput = ChatOutput & { readonly restored?: boolean; readonly observedAt?: string };
 
@@ -158,6 +169,19 @@ export class MessageFlowStore {
   public sessionStarted(chatId: string, agentId: string): boolean {
     const chat = this.chats.get(chatId);
     return Boolean(chat && (chat.routes.some(route => route.agentId === agentId) || chat.outputs.some(output => output.runs.some(run => run.agentId === agentId))));
+  }
+
+  /**
+   * The model this session last started a run with, as the owner window shows it: the latest recorded run of the session
+   * that names a model. Runtime run IDs carry their start time, so a later-recorded older run does not replace it.
+   */
+  public sessionModel(chatId: string, agentId: string): RunExecution | undefined {
+    let latest: PresentedRun | undefined;
+    for (const output of this.chats.get(chatId)?.outputs ?? []) for (const run of output.runs) {
+      if (run.agentId !== agentId || !run.model) continue;
+      if (!latest || (/^run-\d{8}T/.test(run.runId) && /^run-\d{8}T/.test(latest.runId) ? run.runId > latest.runId : true)) latest = run;
+    }
+    return latest ? { model: latest.model, ...(latest.reasoningEffort ? { reasoningEffort: latest.reasoningEffort } : {}) } : undefined;
   }
 
   public sessionNumber(chatId: string, agentId: string): string | undefined {
@@ -374,11 +398,14 @@ export class MessageFlowStore {
     return true;
   }
 
-  /** Only a terminal, unassigned query with no execution can be removed from this UI history. */
+  /**
+   * Only a query with no execution that ended before running can be removed from this UI history: an unassigned one
+   * whose routing failed or was cancelled, or one whose chosen session never took it.
+   */
   public pending(chatId: string, messageId: string): FlowRoute | undefined {
     const chat = this.chats.get(chatId);
     if (!chat || chat.dismissed?.[messageId] || chat.outputs.some(output => output.runs.some(run => (run.messageIds ?? []).includes(messageId)))) return undefined;
-    return chat.routes.find(route => route.messageId === messageId && !route.agentId && ["failed", "cancelled"].includes(route.status));
+    return chat.routes.find(route => route.messageId === messageId && (!route.agentId && ["failed", "cancelled"].includes(route.status) || startFailed(route)));
   }
 
   public dismissPending(chatId: string, messageId: string): boolean {

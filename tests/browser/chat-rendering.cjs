@@ -150,6 +150,7 @@ const scenarios = [
   ['--fast-settings-only', page => checkFastSetting(page), true],
   ['--agent-models-only', page => checkAgentModels(page), true],
   ['--semantic-settings-only', page => require('./agent-models.cjs').checkSemanticSettings(page), true],
+  ['--conductor-composer-models-only', page => require('./conductor-composer-models.cjs').checkConductorComposerModels(page), true],
   ['--reasoning-slider-only', page => checkReasoningSlider(page), true],
   ['--factory-rendering-only', page => checkFactoryRendering(page), true],
   ['--image-composer-only', page => checkImageComposer(page), true],

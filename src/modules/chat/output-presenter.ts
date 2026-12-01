@@ -20,7 +20,11 @@ export interface MessageRoute {
   readonly explanation?: string;
   readonly request?: string;
   readonly interviewAnswer?: ExecutionOptions["interviewAnswer"];
-  readonly sessionStatus?: "unknown";
+  /**
+   * unknown: the session's state after an error is not known (it may have started, or the message waits to be sent again);
+   * failed: the chosen session never took the message, its delivery failed before any run accepted it.
+   */
+  readonly sessionStatus?: "unknown" | "failed";
   readonly sessionError?: string;
   /**
    * The run this message follows, recorded only on paths that deliver it there: an answer to that run's open decision,

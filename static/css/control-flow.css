@@ -184,7 +184,7 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 .work-state { color: var(--flow-state-color); white-space: nowrap; font-size: 11px; }
 .work-row-action { border: 0; padding: 2px 4px; border-radius: 2px; background: transparent; color: var(--vscode-textLink-foreground); cursor: pointer; font-size: 11px; line-height: 17px; white-space: nowrap; }
 .work-row-action:hover { background: var(--vscode-toolbar-hoverBackground); }
-.work-group { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 6px; background: color-mix(in srgb, var(--flow-conductor) 9%, var(--vscode-editor-background)); border-bottom: 1px solid var(--vscode-panel-border); font-size: 12px; }
+.work-group { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 6px; background: var(--af-chat-background); border-bottom: 1px solid var(--vscode-panel-border); font-size: 12px; }
 .work-fold { flex: none; width: 20px; border: 0; background: transparent; padding: 0; color: var(--vscode-descriptionForeground); cursor: pointer; }
 .work-inline-slot { min-width: 0; flex: none; }
 .work-inline-slot[hidden] { display: none; }
@@ -255,6 +255,11 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 .work-query-status { display: flex; align-items: center; padding-inline-start: calc(var(--work-level) * var(--work-indent)); }
 .work-query-text { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .work-query-text .work-query-title { flex: 1; }
+/* Each query line leads with the chat's ">" mark for the Human's messages, so a line reads as a query (Human 2026-11-26,
+   message 982b6348). It belongs to the title, so the activity line still starts where the title does. */
+.work-tree.work-queries [data-kind="request"] .work-query-title::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; background: var(--vscode-descriptionForeground);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m9 5 7 7-7 7' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m9 5 7 7-7 7' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
 /* Context left, one design for owners and helpers and the same colours as the chat status bar's context meter
    (static/css/chat/status.css .context-token-meter): green, yellow below 30% left, red below 10% left. The percent text
    stays muted until the window runs low. */
@@ -333,7 +338,14 @@ button.work-helper-count:hover:not(:disabled) { background: var(--vscode-list-ho
 .work-tree.work-queries { --work-indent: 0px; gap: 4px; }
 .work-tree.work-queries .work-session::before, .work-tree.work-queries .work-session::after { content: none; }
 .work-tree.work-queries .work-owner { flex: none; min-width: 0; }
-.work-tree.work-queries .work-owner > .work-group { border-bottom-color: transparent; border-radius: 2px; }
+.work-tree.work-queries .work-owner > .work-group {
+  /* Agent Factory Blue, shared visually with the app icon. */
+  background: #2485e7;
+  color: #080e14;
+  --vscode-descriptionForeground: #080e14;
+  border-bottom-color: transparent;
+  border-radius: 2px;
+}
 /* The body: query lines on the left, the helpers at work on the right, apart by a faint line (Human 2026-11-14). The helper
    column is as wide as its longest line and no wider than 40% (Human 2026-11-15, "보조자 칸 폭 줄이기"); without a working
    helper there is no column or line and the queries use the full width. */
@@ -342,6 +354,11 @@ button.work-helper-count:hover:not(:disabled) { background: var(--vscode-list-ho
 /* No reserved empty lines: an owner is as tall as what it shows (Human 2026-11-14, "불필요한 여백 없애고"). An owner with
    no query and no working helper shows only its header and activity line. */
 .work-tree.work-queries .work-owner-queries { min-width: 0; }
+/* The query lines scroll inside their owner, "세션당 질의 수" lines tall, with no visible scrollbar (Human 2026-11-30,
+   message b3bc1ad2); wheel, touch and keyboard focus still move through the older queries. */
+.work-tree.work-queries .work-owner-scroll { max-height: calc(var(--work-query-rows, 5) * var(--work-row-height)); overflow-x: hidden; overflow-y: auto;
+  scrollbar-width: none; scrollbar-gutter: auto; }
+.work-tree.work-queries .work-owner-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .work-tree.work-queries .work-owner-body:has(> .work-owner-queries:empty):has(> .work-owner-helpers:empty) { display: none; }
 .work-tree.work-queries .work-owner-helpers { min-width: 14rem; border-inline-start: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent); }
 .work-tree.work-queries .work-helper-text { display: flex; color: var(--vscode-foreground); cursor: inherit; }
@@ -596,6 +613,3 @@ html[data-af-hidden="true"] .work-tree.work-queries .work-activity-beat { animat
 .work-owner-model-menu .agent-model-row { grid-template-columns: 124px minmax(0, 1.35fr) minmax(84px, 1fr); }
 .work-owner-model-note, .work-owner-model-empty { padding: 6px 4px 0; color: var(--vscode-descriptionForeground); font-size: 11px; }
 .work-owner-model-empty { padding: 5px 9px; }
-.work-tree.work-queries .work-session-head > button.work-owner-model .work-owner-helper-mark { display: inline-block; white-space: pre; color: var(--vscode-descriptionForeground); text-decoration: none; }
-.work-tree.work-queries .work-session-head > button.work-owner-model .work-owner-helper-mark[data-own="true"] { color: inherit; }
-.work-tree.work-queries .work-session-head > button.work-owner-model:has(.work-owner-helper-mark) { max-width: 460px; }

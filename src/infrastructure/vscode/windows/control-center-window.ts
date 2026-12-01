@@ -322,6 +322,11 @@ export class ControlCenterWindows implements vscode.Disposable {
     return number || role ? { ...(number ? { number } : {}), ...(role ? { role } : {}) } : undefined;
   }
 
+  /** The model and reasoning effort this owner session last started a run with, the one its header shows. */
+  public sessionModel(root: string, chatId: string, agentId: string): { readonly model?: string; readonly reasoningEffort?: string } | undefined {
+    return this.flowStore(root).sessionModel(chatId, agentId);
+  }
+
   public sessionClosed(root: string, chatId: string, agentId: string): boolean {
     return this.flowStore(root).sessionClosed(chatId, agentId);
   }

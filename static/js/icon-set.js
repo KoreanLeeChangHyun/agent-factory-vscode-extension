@@ -26,6 +26,9 @@
     verify: "M12 3 4 6.5V12c0 4.5 3.5 7.6 8 9 4.5-1.4 8-4.5 8-9V6.5L12 3ZM8.5 12l2.5 2.5 4.5-5",
     handoff: "M14 4H4v16h10M9 12h12m-4-4 4 4-4 4",
     settings: "M4 6h8M16 6h4M4 12h2M10 12h10M4 18h10M18 18h2M14 4v4M8 10v4M16 16v4",
+    // The settings tab as a whole: the gear at the end of the conductor's screen row (Human 2026-11-30). "settings" stays the
+    // General section inside it.
+    gear: "M10.3 5V2.6h3.4V5A7.2 7.2 0 0 1 15.7 5.8l1.7-1.6 2.4 2.4-1.6 1.7A7.2 7.2 0 0 1 19 10.3h2.4v3.4H19a7.2 7.2 0 0 1-.8 2l1.6 1.7-2.4 2.4-1.7-1.6a7.2 7.2 0 0 1-2 .8v2.4h-3.4V19a7.2 7.2 0 0 1-2-.8l-1.7 1.6-2.4-2.4 1.6-1.7a7.2 7.2 0 0 1-.8-2H2.6v-3.4H5a7.2 7.2 0 0 1 .8-2L4.2 6.6l2.4-2.4 1.7 1.6A7.2 7.2 0 0 1 10.3 5ZM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
     dashboard: "M4 18a8 8 0 1 1 16 0M12 18l3.5-4.5M4 21h16M11 18a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
     logs: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9l3 3-3 3M13 15h4",
     // A sticky note, so notes never look like documents.

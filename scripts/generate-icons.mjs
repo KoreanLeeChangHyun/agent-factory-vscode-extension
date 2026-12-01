@@ -12,7 +12,7 @@ const COLOURS = { light: "#424242", dark: "#c5c5c5" };
 
 /** Tab icon files: [file name without colour suffix, icon, colours]. */
 export const TAB_ICONS = [
-  ["control-home", "settings"], ["control-performers", "performers"], ["control-dashboard", "dashboard"],
+  ["control-home", "gear"], ["control-performers", "performers"], ["control-dashboard", "dashboard"],
   ["control-owners", "owner"], ["control-flow", "conductor"], ["control-logs", "logs"],
   ["control-docs", "docs"], ["control-notes", "notes"], ["control-tools", "tools"], ["control-connections", "connections"],
   ["control-secrets", "secrets"], ["tab-soloist", "soloist"]

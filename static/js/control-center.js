@@ -103,10 +103,6 @@
   const dashboardTools = dashboardSection.querySelector(".logs-toolbar");
   // The logs request field follows the dashboard tabs in the header row.
   for (const toolbar of [docsTools, dashboardTools, logTools]) if (toolbar) { toolbar.classList.add("control-tab-tools"); tools.insertBefore(toolbar, refreshButton); }
-  document.getElementById("control-launcher").addEventListener("click", event => {
-    const button = event.target.closest("button[data-control-open]");
-    if (button) vscode.postMessage({ type: "control.view.open", view: button.dataset.controlOpen });
-  });
   function applyView(view) {
     if (view === "performers") view = "flow";
     if (view === "logs") { view = "dashboard"; dashboard.selectTab("logs"); }

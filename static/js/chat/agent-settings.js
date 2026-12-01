@@ -830,7 +830,11 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     }
     const section = menu;
     menu.dataset.chatRole = state.role === "main" ? (conductor ? "conductor" : "direct") : state.role;
-    const chatRoles = conductor ? ROLE_GROUPS.flatMap(([, , members]) => members).filter(role => role !== "direct") : ["direct"];
+    // A conductor chat's composer chooses the Conductor only (Human 2026-11-30: "지휘자만 선택하게 바꾸고 세션의 모델은 다르게
+    // 설정이 되야"): each owner keeps its own model, set in the owner window's model menu, and helpers follow the settings.
+    // A chat the host has not marked (no conductorChat flag) keeps the former conductor-mode rows.
+    const chatRoles = state.conductorChat === true ? ["router"]
+      : conductor ? ROLE_GROUPS.flatMap(([, , members]) => members).filter(role => role !== "direct") : ["direct"];
     const roles = state.role === "main" ? chatRoles.map(role => [role, rowName(role)]) : [["main", state.role === "work" ? t("ui.work") : t("ui.verification.role")]];
     for (const [role, originalLabel] of roles) {
       const label = host.conductorUI?.roleLabel?.(role) || originalLabel;
@@ -879,6 +883,13 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       }
       section.append(row);
 
+    }
+    // Owners keep their own models (Human 2026-11-30): the Conductor row says it sets the Conductor only.
+    if (state.role === "main" && state.conductorChat === true) {
+      const note = document.createElement("div");
+      note.className = "agent-settings-note";
+      note.textContent = t("ui.conductor.ownerModels");
+      section.append(note);
     }
     menu.append(presetNode("agent-preset-content"));
     restoreFocus();
