@@ -22,8 +22,9 @@
  * tech-insider.org (Claude 5.5 pricing), apidog.com (Gemini 4 Argon vs 3.8 Flash),
  * mindstudio.ai/blog/ai-model-routing-frontier-vs-cheap-models-agent-stack.
  */
-import type { AgentModelSetting } from "../../../common/types/agent-models";
-import type { AgentDefaults } from "../../../core/config/agent-settings";
+import type { AgentModelSetting } from "../../../../common/types/agent-models";
+import type { AgentDefaults } from "../../../../core/config/agent-settings";
+import { modelProvider } from "../../../../modules/composer-settings/index";
 
 export const MAESTRO_SET_ID = "factory-maestro";
 export const MAESTRO_SET_NAME = "Maestro";
@@ -65,9 +66,8 @@ export const MAESTRO_CANDIDATES: Readonly<Record<MaestroRole, readonly Candidate
     c("gpt-6.1-sol", "high"), c("claude-sonnet-5-5", "high"), ag("claude-sonnet-5-5-high"), c("gemini-3.8-flash", "high")]
 };
 
-export function modelProvider(model: string): "codex" | "claude" | "antigravity" {
-  return model.startsWith("claude-") ? "claude" : model.startsWith("gemini-") || model.startsWith("antigravity/") ? "antigravity" : "codex";
-}
+/** The plugin catalog's model→provider rule, kept in one place (`composer-settings`). */
+export { modelProvider };
 
 /** Who made the model, whichever CLI runs it: Antigravity's Claude is still Anthropic's. */
 export function modelVendor(model: string): "anthropic" | "openai" | "google" | "other" {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { importTypeScript } from "../support/import-typescript.mjs";
 import test from "node:test";
 
-const { parseModelAliases, modelAliasReader } = await importTypeScript("src/infrastructure/agent-factory/providers/model-aliases.ts");
+const { parseModelAliases, modelAliasReader } = await importTypeScript("src/infrastructure/agent-factory/providers/models/model-aliases.ts");
 
 test("model aliases keep only bounded string entries", () => {
   assert.deepEqual(parseModelAliases({ version: 1, aliases: { "gpt-6-luna": " 6-luna ", empty: " ", number: 3, long: "x".repeat(33) } }), { "gpt-6-luna": "6-luna" });

@@ -1,22 +1,22 @@
 /** Provider domain of the main chat: Codex, Claude and Antigravity CLI status shared across panels. */
 import type { ClientMessageOf, ManagedPanel, PostMessage, RuntimeConnection } from "./managed-panel";
 import type { HostMessage } from "../../../protocol/messages";
+import type { AgentModelSetting } from "../../../common/types/agent-models";
 import { PROVIDER_LABELS, type FactorySoftwareId } from "../../../common/types/provider";
 import { ProviderAuthentication } from "../settings/provider-authentication";
-import { type ProviderId, isProviderDetected, providerStatuses } from "../../agent-factory/providers/provider-detection";
-import { installProviderCliVersion } from "../../agent-factory/providers/provider-cli-installer";
+import { type ProviderId, isProviderDetected, providerStatuses } from "../../agent-factory/providers/setup/detection";
+import { installProviderCliVersion } from "../../agent-factory/providers/setup/cli-installer";
 import { localize } from "../../../common/localization";
 import { pluginUpdateMode, providerVersions, redetectProviders, refreshProviderVersions, savePluginUpdateMode, saveProviderPath, updateProviderPlugins, configuredFactoryPaths, effectiveFactoryPaths, saveFactoryPath, configuredDevelopmentPluginRoot } from "../settings/provider-settings";
 import { expectsToolServer, locateAgentFactoryExec, pluginRootOf, providerPluginRoot } from "../../agent-factory/plugin/plugin-locator";
 import { developmentPluginRoot, runtimeExecOverride } from "../../agent-factory/plugin/development-plugin";
-import { readProviderModels } from "../../agent-factory/providers/model-catalog";
-import { providerFallbackModels } from "../../../modules/chat/provider-switch";
-import { readProviderVersionCatalog } from "../../agent-factory/providers/provider-version-catalog";
-import { pythonAvailable, readFactoryDependencies, setupLaunch, SETUP_TARGETS, type SetupTarget } from "../../agent-factory/providers/provider-setup";
-import { installManagedSoftware, managedSoftwareComplete, managedToolsRoot } from "../../agent-factory/providers/managed-tools";
+import { readProviderModels } from "../../agent-factory/providers/models/model-catalog";
+import { readProviderVersionCatalog } from "../../agent-factory/providers/setup/version-catalog";
+import { pythonAvailable, readFactoryDependencies, setupLaunch, SETUP_TARGETS, type SetupTarget } from "../../agent-factory/providers/setup/setup";
+import { installManagedSoftware, managedSoftwareComplete, managedToolsRoot } from "../../agent-factory/providers/setup/managed-tools";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { configureFactorySoftware, defaultPythonCommand } from "../../agent-factory/providers/process-environment";
+import { configureFactorySoftware, defaultPythonCommand } from "../../agent-factory/providers/setup/process-environment";
 import * as vscode from "vscode";
 
 export interface ProviderHubHost {
@@ -26,7 +26,12 @@ export interface ProviderHubHost {
   readonly broadcast: (message: HostMessage) => Promise<void>;
   readonly connectPanelRuntime: (managed: ManagedPanel) => Promise<RuntimeConnection>;
   readonly effectiveModel: (managed: ManagedPanel) => string | undefined;
-  readonly exhaustedProviders?: () => ReadonlySet<string>;
+  /**
+   * The plugin's fallback for each role when each provider is used up, shown beside the model menu, and the role whose
+   * settings an unset role takes (unit E5).
+   */
+  readonly fallbacks?: (managed: ManagedPanel) => Promise<{ readonly fallbacks: Readonly<Record<string, Readonly<Record<string, AgentModelSetting>>>>;
+    readonly roleFallback?: Readonly<Record<string, string>> }>;
 }
 
 /** Provider CLIs shared by every chat: detection, plugin updates, CLI installs, sign-in state and the model list. */
@@ -442,7 +447,7 @@ export class ProviderHub implements vscode.Disposable {
   public async sendModelList(managed: ManagedPanel): Promise<void> {
     // Undetected providers contribute no models; with none detected the picker is empty.
     const models = await this.providerModels();
-    if (models !== undefined) await this.host.post(managed.panel, { type: "models.list", models, fallbacks: providerFallbackModels(models, this.host.exhaustedProviders?.()),
+    if (models !== undefined) await this.host.post(managed.panel, { type: "models.list", models, ...await this.host.fallbacks?.(managed).catch(() => ({ fallbacks: {} })) ?? { fallbacks: {} },
       fastProviders: await this.fastProviders(managed) });
   }
 

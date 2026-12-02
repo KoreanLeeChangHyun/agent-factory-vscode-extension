@@ -4,7 +4,7 @@ import { DELEGATED_MODEL_ROLES } from "../../../common/types/agent-models";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { localize } from "../../../common/localization";
-import { runtimeEnvironment } from "../providers/process-environment";
+import { runtimeEnvironment } from "../providers/setup/process-environment";
 import { spawn } from "node:child_process";
 
 export function executionPolicyArguments(mode: ExecutionMode = "cli-default"): string[] {

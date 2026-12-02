@@ -18,7 +18,7 @@ async function load(path, overrides = {}) {
   return module.exports;
 }
 test('attachment batches retain every file and deduplicate identities past the former 100-file boundary', async () => {
-  const source = await readFile('static/js/chat/attachments.js', 'utf8');
+  const source = await readFile('static/js/chat/composer-settings/attachments.js', 'utf8');
   const section = source.slice(source.indexOf('  function addAttachments('), source.indexOf('  async function addDroppedData('));
   const context = { state: { attachments: [] }, imageUploads: new Map(), vscode: { postMessage() { assert.fail('no files need cleanup'); } },
     URL: { revokeObjectURL() {} }, renderAttachments() {}, updateSendButton() {}, persist() {} };

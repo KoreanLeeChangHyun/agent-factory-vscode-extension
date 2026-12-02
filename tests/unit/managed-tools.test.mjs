@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const managed = await importTypeScript("src/infrastructure/agent-factory/providers/managed-tools.ts");
+const managed = await importTypeScript("src/infrastructure/agent-factory/providers/setup/managed-tools.ts");
 
 test("Agent Factory's software has one recommended place per platform under its home", () => {
   assert.equal(managed.managedToolsRoot("/home/u"), "/home/u/.agent-factory/tools");
@@ -33,7 +33,7 @@ test("the install verifies the pinned micromamba, creates the environment and cl
   };
   // Pretend the pinned binary is already present, so the run steps can be observed without the network.
   await mkdir(join(root, "bin"), { recursive: true });
-  const pinned = (await readFile(new URL("../../src/infrastructure/agent-factory/providers/managed-tools.ts", import.meta.url), "utf8")).match(/"linux-x64": \{ asset: "[^"]+", sha256: "([0-9a-f]{64})"/)[1];
+  const pinned = (await readFile(new URL("../../src/infrastructure/agent-factory/providers/setup/managed-tools.ts", import.meta.url), "utf8")).match(/"linux-x64": \{ asset: "[^"]+", sha256: "([0-9a-f]{64})"/)[1];
   assert.notEqual(pinned, fakeAssets["linux-x64"]);
   await writeFile(join(root, "bin", "micromamba"), binary);
   await assert.rejects(managed.installManagedSoftware({ root, platform: "linux", arch: "x64", download: async () => binary, run }), /checksum mismatch/,

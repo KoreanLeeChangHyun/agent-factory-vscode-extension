@@ -105,20 +105,17 @@
 /* A running install keeps its button at full contrast: a turning ring beside the text and a bar sweeping along its bottom edge. */
 .status-settings .provider-settings button.provider-progress { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 7px; }
 .status-settings .provider-settings button.provider-progress:disabled { opacity: 1; cursor: progress; }
-.provider-spinner { flex: none; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;
-  border: 2px solid color-mix(in srgb, currentColor 22%, transparent); border-top-color: var(--af-loading-color);
-  animation: provider-spin calc(.8s * var(--af-motion-scale, 1)) linear infinite; }
+/* The turning ring is the shared spinner (static/css/base/components/spinner.css); its arc keeps the install sweep colour. */
+.provider-progress > .af-spinner { border-top-color: var(--af-loading-color); }
 .provider-progress::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; pointer-events: none;
   background: linear-gradient(90deg, transparent, var(--af-loading-color), transparent) no-repeat; background-size: 40% 100%; background-position: -40% 0;
   animation: af-loading-sweep calc(1.2s * var(--af-motion-scale, 1)) linear infinite; }
-@keyframes provider-spin { to { transform: rotate(360deg); } }
-html[data-af-hidden="true"] :is(.provider-spinner, .provider-progress::after) { animation-play-state: paused; }
+html[data-af-hidden="true"] .provider-progress::after { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .provider-spinner { animation: none; border-color: var(--af-loading-color); border-right-color: transparent; }
   .provider-progress::after { animation: none; background: var(--af-loading-color); }
 }
 @media (forced-colors: active) {
-  .provider-spinner { border-color: GrayText; border-top-color: Highlight; }
+  .provider-progress > .af-spinner { border-top-color: Highlight; }
   .provider-progress::after { background: Highlight; }
 }
 /* A newer release is a quiet link-coloured mark at the card's right edge, not another bordered button. */

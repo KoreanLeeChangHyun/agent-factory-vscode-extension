@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { localize } from "../../../common/localization";
 import { PluginDependencyError, runProcess, semanticBase, sharePluginPreparation, type ProcessRunner } from "./plugin-dependency";
-import { antigravityExecutable } from "../providers/process-environment";
+import { antigravityExecutable } from "../providers/setup/process-environment";
 
 const PLUGIN_NAME = "agent-factory";
 const OFFICIAL_REPOSITORY = "https://github.com/KoreanLeeChangHyun/agent-factory-antigravity-plugin";

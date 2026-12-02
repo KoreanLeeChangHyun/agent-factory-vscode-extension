@@ -45,8 +45,10 @@ test("performer and resolver controls are validated privately and never carry mo
 
 test("the Resolver is its own role-set row with no fallback and no supplied preset model", async () => {
   // Human request 2026-10-13: a Resolver tier above Expert; its model stays a Human selection.
-  const { AGENT_ROLES, AGENT_ROLE_FALLBACK, mergeAgentSettings } = await importTypeScript("src/core/config/agent-settings.ts");
-  const { factoryAgentPresets } = await importTypeScript("src/infrastructure/agent-factory/providers/provider-defaults.ts");
+  const { AGENT_ROLES, mergeAgentSettings } = await importTypeScript("src/core/config/agent-settings.ts");
+  const { pluginSwitch } = await import("../support/plugin-switch.mjs");
+  const AGENT_ROLE_FALLBACK = pluginSwitch().roleFallback;
+  const { factoryAgentPresets } = await importTypeScript("src/infrastructure/agent-factory/providers/setup/defaults.ts");
   const { DELEGATED_MODEL_ROLES, parseAgentFastModes } = await importTypeScript("src/common/types/agent-models.ts");
   assert.ok(AGENT_ROLES.includes("resolver"));
   assert.equal(AGENT_ROLE_FALLBACK.resolver, undefined);
@@ -57,7 +59,7 @@ test("the Resolver is its own role-set row with no fallback and no supplied pres
   assert.deepEqual(mergeAgentSettings({ resolver: { model: "claude-fable-5-1", reasoningEffort: "high" } }).resolver,
     { model: "claude-fable-5-1", reasoningEffort: "high" });
   assert.deepEqual(parseAgentFastModes({ resolver: { "gpt-6-astra": true } }), { resolver: { "gpt-6-astra": true } });
-  const settings = readFileSync(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
+  const settings = readFileSync(new URL("../../static/js/chat/composer-settings/agent-settings.js", import.meta.url), "utf8");
   // The set editor lists every role, Conductor-side first, then performers including the Resolver (Human request 2026-10-18).
   // The performer (direct) mode row sits beside the Conductor (Human request 2026-10-19).
   assert.match(settings, /\["conductor", "\w+", \["router", "main", "direct"\]\]/);
@@ -202,7 +204,7 @@ test("Resolver defaults follow the set's provider and never override an explicit
   assert.doesNotMatch(guidance, /claude-fable-5-1/, "Main is never told to dispatch the Resolver");
   const host = readFileSync(new URL("../../src/infrastructure/vscode/chat/conductor-queue-bridge.ts", import.meta.url), "utf8");
   assert.match(host, /action: "configure-chat-resolver"/);
-  const settings = readFileSync(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
+  const settings = readFileSync(new URL("../../static/js/chat/composer-settings/agent-settings.js", import.meta.url), "utf8");
   // Roles are listed under Conductor and Performer headings (Human request 2026-10-18). The Resolver row is hidden for
   // now (Human, 2026-11-10: "해결사는 일단 필요없고"); its saved setting and default stay.
   // Helpers in working order (Human 2026-11-10, messages b85a1870, f8809aaa): explore, fix, build, docs, image, verify.

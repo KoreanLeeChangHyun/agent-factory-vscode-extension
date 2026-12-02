@@ -2223,7 +2223,7 @@ test('pending actions reject stale assignments, accepted sends, wrong projects a
   await f.act('missing', 'remove');
   assert.equal(f.sent.length, 0);
   assert.equal(f.replies.filter(item => item.type === 'work.pending.result' && item.error).length, 8);
-  assert.equal(f.outbox.get('accepted').phase, 'accepted');
+  assert.equal(f.outbox.get('accepted'), undefined, 'an accepted send left the outbox and is never retried (unit E11)');
   assert.equal(f.store.snapshot()[0].routes.length, 4);
 });
 
@@ -2284,8 +2284,7 @@ test("legacy Webview-only input that no Main session accepted returns to the que
   assert.deepEqual(f.sent[0].attachments, rows[1].attachments);
   assert.deepEqual([f.sent[0].executionMode, f.sent[0].executionModeExplicit], ["workspace-write", true]);
   assert.deepEqual([f.sent[1].executionMode, f.sent[1].executionModeExplicit], ["cli-default", false], "no permission snapshot inherits the session instead of today's default");
-  assert.equal(f.outbox.get("legacy-a").phase, "accepted");
-  assert.equal(f.outbox.get("legacy-a").acceptedAgentId, "main-other");
+  assert.equal(f.outbox.get("legacy-a"), undefined, "an accepted input leaves the outbox (unit E11)");
   assert.ok(["legacy-b", "legacy-c"].every(id => f.outbox.get(id).phase === "queued" && f.outbox.get(id).scope.agentId === "main-fixture"));
   f.posted.length = 0;
   await f.manager.chatQueue.reconcile(f.managed, ids, false, rows);
@@ -2308,7 +2307,7 @@ test("input an earlier host stored as failed without a reason is verified and di
   assert.deepEqual(f.posted.map(message => [message.type, message.id, message.retryable]), [["chat.pending", "stale", undefined], ["chat.started", "stale-accepted", undefined], ["chat.rejected", "broken", true]]);
   assert.deepEqual(f.sent.map(item => [item.id, item.executionMode, item.executionModeExplicit]), [["stale", "danger-full-access", true]], "stored settings drive the automatic dispatch");
   assert.equal(f.outbox.get("stale").receivedAt, receivedAt, "the original receipt time survives the return to the queue");
-  assert.equal(f.outbox.get("stale-accepted").started.submission.runId, "run-accepted");
+  assert.equal(f.outbox.get("stale-accepted"), undefined, "an accepted input leaves the outbox (unit E11)");
   assert.deepEqual(f.outbox.get("broken").failure, failure);
   await f.manager.chatQueue.reconcile(f.managed, ["broken"], true);
   assert.deepEqual(f.sent.map(item => item.id), ["stale", "broken"], "an explicit retry resends the classified failure under its identity");

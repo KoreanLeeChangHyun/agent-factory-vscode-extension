@@ -2,7 +2,7 @@
 import type { AccountLimits } from "../../agent-factory/runtime/agent-client";
 import type { AccountUsage } from "../../../protocol/messages";
 import type { ManagedPanel, PostMessage } from "./managed-panel";
-import { readAntigravityUsage } from "../../agent-factory/providers/antigravity-usage";
+import { readAntigravityUsage } from "../../agent-factory/providers/accounts/antigravity-usage";
 import { diagnostics, describeError, startTimer } from "../../../common/diagnostics";
 import * as vscode from "vscode";
 
@@ -18,7 +18,9 @@ export class AccountUsageStore {
   public constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly panels: () => Iterable<ManagedPanel>,
-    private readonly post: PostMessage
+    private readonly post: PostMessage,
+    /** Sends newly recorded windows to the plugin, which keeps account usage and decides the provider switch (unit E5). */
+    private readonly report?: (accounts: Readonly<Record<string, AccountUsage>>) => void
   ) {}
 
   public accountUsage(): Readonly<Record<string, AccountUsage>> {
@@ -31,6 +33,7 @@ export class AccountUsageStore {
     const accounts = this.accountUsage();
     const next = { ...accounts, [provider]: { ...accounts[provider], ...windows, reportedAt: Date.now() } };
     await this.context.globalState.update(ACCOUNT_USAGE_KEY, next);
+    this.report?.({ [provider]: next[provider]! });
     for (const panel of this.panels()) {
       if (!panel.disposed) void this.post(panel.panel, { type: "usage.accounts", accounts: next });
     }

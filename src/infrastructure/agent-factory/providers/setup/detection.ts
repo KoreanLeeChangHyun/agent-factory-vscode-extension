@@ -2,7 +2,7 @@ import {
   configureAntigravityCli, configureClaudeCli, configureCodexCli, probeTerminalPath, resolveProviderCli,
   type CodexCliResolutionOptions, type CodexCliSelection, type CodexCliSource, type ProviderCommand
 } from "./process-environment";
-import { PROVIDER_IDS, PLUGIN_UPDATE_MODES, type PluginUpdateMode, type ProviderId } from "../../../common/types/provider";
+import { PROVIDER_IDS, PLUGIN_UPDATE_MODES, type PluginUpdateMode, type ProviderId } from "../../../../common/types/provider";
 
 export { PROVIDER_IDS, PLUGIN_UPDATE_MODES, type PluginUpdateMode, type ProviderId };
 

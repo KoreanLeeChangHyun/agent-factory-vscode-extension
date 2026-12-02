@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importTypeScript } from '../support/import-typescript.mjs';
-const {readLocalTokenHistory}=await importTypeScript('src/infrastructure/agent-factory/providers/provider-token-history.ts');
-const {defaultPythonCommand}=await importTypeScript('src/infrastructure/agent-factory/providers/process-environment.ts');
+const {readLocalTokenHistory}=await importTypeScript('src/infrastructure/agent-factory/providers/accounts/token-history.ts');
+const {defaultPythonCommand}=await importTypeScript('src/infrastructure/agent-factory/providers/setup/process-environment.ts');
 const execute=promisify(execFile),script=fileURLToPath(new URL('../../static/provider-token-history.py',import.meta.url));
 async function fixture(t,extension) {
   const file=join(tmpdir(),'af-token-history-'+randomUUID()+extension);

@@ -11,6 +11,7 @@ import { build } from "esbuild";
 import { importTypeScript } from "../support/import-typescript.mjs";
 import { readChatSource } from "../support/chat-source.mjs";
 import { eventsHeader, publishRunEvents, screenRootOf } from "../support/screen-events.mjs";
+import { withLedger } from "../support/queue-ledger.mjs";
 
 const runtimeTestHome = await mkdtemp(join(tmpdir(), "af-extension-home-"));
 process.env.AGENT_FACTORY_HOME = runtimeTestHome;
@@ -352,7 +353,7 @@ test("event snapshots preserve cursor replay, partial appends and replacement", 
 });
 
 test("model catalog discovers new models and tolerates unavailable caches", async function (t) {
-  const { readCodexModels } = await importTypeScript("src/infrastructure/agent-factory/providers/model-catalog.ts");
+  const { readCodexModels } = await importTypeScript("src/infrastructure/agent-factory/providers/models/model-catalog.ts");
   const root = await mkdtemp(join(tmpdir(), "agent-factory-models-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const cache = join(root, "models_cache.json");
@@ -1224,7 +1225,7 @@ test("session controller batches concurrent sends in order without dropping atta
     async result() { return { status: "completed", text: "done" }; },
     async cancel() {}
   };
-  const controller = new ChatSessionController(runtime, {
+  const controller = new ChatSessionController(withLedger(runtime), {
     onBound() {},
     onRunningChanged(value) { running.push(value); },
     onQueueChanged(count) { queueCounts.push(count); },
@@ -1251,7 +1252,8 @@ test("session controller batches concurrent sends in order without dropping atta
   assert.deepEqual(JSON.parse(calls[1][1].split("첨부 참조:\n")[1].split("\n")[0]),
     [{ kind: "file", name: "queued.md", uri: "file:///tmp/queued.md" }]);
   assert.match(calls[1][1], /대기 메시지 2 시작 ---\nthird/);
-  assert.deepEqual(calls[1][2], { ...secondExecution, businessMode: "normal" });
+  // The batch leaves under the plugin ledger's dispatch identity (unit E11).
+  assert.deepEqual(calls[1][2], { ...secondExecution, businessMode: "normal", composerDispatchId: "dispatch-queue-1" });
   assert.deepEqual(queueCounts, [1, 2, 0]);
   assert.deepEqual(running, [true, false]);
   assert.deepEqual(errors, []);
@@ -1751,13 +1753,13 @@ test("reconnect with no active run hands racing input to the pending batch exact
   const discovery = new Promise(resolve => { resolveDiscovery = resolve; });
   let discoveries = 0;
   const sent = [], queueCounts = [];
-  const controller = new ChatSessionController({
+  const controller = new ChatSessionController(withLedger({
     activeRun() { discoveries += 1; return discovery; },
     async send(agentId, message) { sent.push(message); return { agentId, runId: `run-${sent.length}` }; },
     async updates(_agentId, _runId, cursor) { return { cursor, updates: [] }; },
     async status() { return { status: "completed" }; },
     async result() { return { status: "completed", text: "done" }; }
-  }, {
+  }), {
     onBound() {}, onRunningChanged() {}, onAssistantText() {}, onProgress() {}, onActivity() {}, onError() {},
     onQueueChanged(count) { queueCounts.push(count); }
   }, "main-race", { pollIntervalMs: 0, maxPolls: 1 });
@@ -2355,7 +2357,7 @@ print(json.dumps(state))
 test("runtime launch forwards the current CLI filename for new and existing sessions", async (t) => {
   const output = await build({
     stdin: {
-      contents: 'export { AgentFactoryClient } from "./src/infrastructure/agent-factory/runtime/agent-client"; export { configureCodexCli } from "./src/infrastructure/agent-factory/providers/process-environment";',
+      contents: 'export { AgentFactoryClient } from "./src/infrastructure/agent-factory/runtime/agent-client"; export { configureCodexCli } from "./src/infrastructure/agent-factory/providers/setup/process-environment";',
       resolveDir: new URL("../../", import.meta.url).pathname,
       loader: "ts"
     },

@@ -26,8 +26,9 @@ async function revealSetting(page, target) {
 }
 
 async function checkSettingsFit(page) {
-  const { importTypeScript } = await import('../support/import-typescript.mjs');
-  const { providerFallbackModels } = await importTypeScript('src/modules/chat/provider-switch.ts');
+  // The fallback preview is the plugin's (unit E5): the switch state settings.py reports for these models.
+  const { pluginSwitch, usedUp } = await import('../support/plugin-switch.mjs');
+  const providerFallbackModels = (available, exhausted = new Set()) => pluginSwitch({ accounts: usedUp([...exhausted]), available }).state.fallbacks;
   const emit = async data => {
     await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { setupLaunch, readFactoryDependencies, findFactoryExecutable } = await importTypeScript("src/infrastructure/agent-factory/providers/provider-setup.ts");
+const { setupLaunch, readFactoryDependencies, findFactoryExecutable } = await importTypeScript("src/infrastructure/agent-factory/providers/setup/setup.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
 
 test("one visible terminal runs each vendor's own installer in a fixed order and waits before closing", () => {

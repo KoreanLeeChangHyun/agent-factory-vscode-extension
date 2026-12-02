@@ -194,7 +194,7 @@ test('a removed waiting message and a failed routing are recorded with their rea
   controller.topics.set('main-chat', [{ role: 'user', text: '빌드' }]);
   void controller.send('취소할 메시지', [], { taskMode: 'orchestrate', messageId: 'm-removed' });
   await until(() => release);
-  assert.equal(controller.removeQueued('m-removed'), true);
+  assert.equal(await controller.removeQueued('m-removed'), true);
   release({ agentId: 'main-chat', reason: '', newSession: false, continuation: true, unmatchedTarget: '' });
   assert.deepEqual(records.filter(record => record.event === 'cancelled').map(record => record.reason), ['removed']);
   const failing = chat({ semanticInference: async () => { throw new Error('router broke'); } });

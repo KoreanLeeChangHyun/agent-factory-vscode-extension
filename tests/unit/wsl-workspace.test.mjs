@@ -22,7 +22,7 @@ async function load(file, mock) {
     } }] : [] });
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
 }
-const { discoverWslWorkspace } = await load('infrastructure/agent-factory/providers/wsl-discovery.ts');
+const { discoverWslWorkspace } = await load('infrastructure/agent-factory/providers/setup/wsl-discovery.ts');
 
 test('WSL discovery decodes UTF-16, skips failed distributions and passes paths as opaque arguments', async () => {
   const calls = [];

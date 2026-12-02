@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 
 const context = {};
-runInNewContext(await readFile(new URL('../../static/js/chat/attachments.js', import.meta.url), 'utf8'), context);
+runInNewContext(await readFile(new URL('../../static/js/chat/composer-settings/attachments.js', import.meta.url), 'utf8'), context);
 const { clipboardImages } = context.AgentFactoryChat.attachments({});
 const file = (name, type = '', size = 10) => ({ name, type, size });
 const item = (value, type = value.type) => ({ kind: 'file', type, getAsFile: () => value });

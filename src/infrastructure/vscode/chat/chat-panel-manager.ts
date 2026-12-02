@@ -5,9 +5,9 @@ import type * as WorkChatTypes from "../../../protocol/work-chat";
 import type * as MessagesTypes from "../../../protocol/messages";
 import { isControlSettingsMessage } from "../../../protocol/control-settings";
 import { normalizeGeneralSettings, shouldNotify, type GeneralSettings, type NotificationKind } from "../../../common/types/general-settings";
-import { modelAliasReader } from "../../agent-factory/providers/model-aliases";
+import { modelAliasReader } from "../../agent-factory/providers/models/model-aliases";
 import type { AgentDefaults } from "../../../core/config/agent-settings";
-import { directProfileModel, effectiveResolver, semanticProfileModels } from "../../../core/config/agent-settings";
+import { AGENT_ROLES, directProfileModel, effectiveResolver, semanticProfileModels } from "../../../core/config/agent-settings";
 import { docsAuditDue, parseDocsAuditSchedule, type DocsAuditSchedule, type DocsAuditRecord } from "../../../common/types/docs-audit";
 import { BOT_DEFAULT_PROMPTS, resolveBotPrompt } from "../../../modules/chat/bot-prompts";
 import { localCompanionAvailable } from "../../../modules/chat/bot-build-policy";
@@ -70,11 +70,11 @@ import { providerMigrationMessage } from "../../../modules/chat/provider-migrati
 import { parseClientMessage } from "../../../protocol/validator";
 import type { ChatTemplateRenderer } from "./chat-template-renderer";
 import type { AgentRuntimeClient, ChildAgentSession } from "../../agent-factory/runtime/agent-client";
-import { modelSelectionCatalog } from "../../agent-factory/providers/model-catalog";
-import { isProviderDetected } from "../../agent-factory/providers/provider-detection";
-import { MAESTRO_SET_ID, maestroForProvider } from "../../agent-factory/providers/maestro-selection";
-import type { AgentModels, AgentModelSetting } from "../../../common/types/agent-models";
-import { exhaustedProviders, fallbackModel, switchRoleModels, type ProviderSwitch } from "../../../modules/chat/provider-switch";
+import { modelSelectionCatalog } from "../../agent-factory/providers/models/model-catalog";
+import { isProviderDetected } from "../../agent-factory/providers/setup/detection";
+import { MAESTRO_SET_ID, maestroForProvider } from "../../agent-factory/providers/models/maestro-selection";
+import type { AgentModels } from "../../../common/types/agent-models";
+import { ComposerSettings, switchNotice, type RoleDefaults, type SwitchedSend } from "../../../modules/composer-settings/index";
 import { ChatSessionController, isInternalMainSession } from "../../../modules/chat/session-controller";
 import { ChatSemanticSessions } from "../../codex/semantic-sessions";
 import { semanticExecution } from "../../../modules/chat/semantic-dialogue";
@@ -157,6 +157,8 @@ export class ChatPanelManager implements vscode.Disposable {
   /** The one desktop bot on the user's PC; chats link to it from their webviews. */
   public readonly desktopBot: DesktopBotHost;
   private readonly usage: AccountUsageStore;
+  /** The plugin's composer settings and provider switch (refactoring unit E5). */
+  private readonly composerSettings: ComposerSettings;
   private readonly conductor: ConductorQueueBridge;
   private readonly providers: ProviderHub;
   private readonly testEnvironment: TestEnvironmentHub;
@@ -682,93 +684,34 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   /** The chat test bridge's narrow access: chat list, opening, posting, delivering and activity. */
-  /** Providers the development test bridge marks as used up, to exercise the automatic switch without spending quota. */
-  private readonly simulatedExhausted = new Set<string>();
-  private availableModelsCache?: { readonly at: number; readonly ids: readonly string[] };
-
-  /** Providers whose usage limit ran out now (Human decision 2026-10-18, message 73404444: switch automatically). */
-  private exhaustedProviders(): Set<string> {
-    const exhausted = exhaustedProviders(this.usage.accountUsage());
-    for (const provider of this.simulatedExhausted) exhausted.add(provider);
-    return exhausted;
-  }
-
-  private async availableModels(): Promise<readonly string[]> {
-    if (this.availableModelsCache && Date.now() - this.availableModelsCache.at < 60_000) return this.availableModelsCache.ids;
-    const ids = (await modelSelectionCatalog().catch(() => undefined))?.candidates.map(candidate => candidate.id) ?? [];
-    this.availableModelsCache = { at: Date.now(), ids };
-    return ids;
-  }
-
-  /**
-   * One send's models after the automatic provider switch: every role, the conductor included, whose provider's usage
-   * limit ran out takes the same role's model on a provider with quota left. Undefined when nothing switches.
-   */
+  /** One send's models after the plugin's automatic provider switch (unit E5), announcing a changed switch in the chat. */
   private async providerSwitch(managed: ManagedPanel, current: { readonly model?: string; readonly reasoningEffort?: string;
-    readonly fast?: boolean; readonly agentModels?: AgentModels }): Promise<{ model?: string; reasoningEffort?: AgentModelSetting["reasoningEffort"]; fast?: boolean; agentModels: AgentModels; switches: readonly ProviderSwitch[] } | undefined> {
-    const exhausted = this.exhaustedProviders();
-    if (!exhausted.size) { await this.announceProviderSwitch(managed, []); return undefined; }
-    const main = current.model ? { model: current.model, ...(current.reasoningEffort ? { reasoningEffort: current.reasoningEffort as AgentModelSetting["reasoningEffort"] } : {}),
-      ...(current.fast !== undefined ? { fast: current.fast } : {}) } : undefined;
-    const roles: Record<string, AgentModelSetting | undefined> = { ...(current.agentModels ?? {}), ...(main ? { main } : {}) };
-    const available = await this.availableModels();
-    // The notice describes the chat's whole role set, whichever roles this send carries: a report delivery carries only
-    // the conductor and otherwise read as a new switch or a return (observed 2026-10-18 in provider-switch).
-    const { state } = managed;
-    const chatRoles: Record<string, AgentModelSetting | undefined> = { ...(state.agentModels ?? {}),
-      ...(state.model ? { main: { model: state.model, ...(state.reasoning ? { reasoningEffort: state.reasoning as AgentModelSetting["reasoningEffort"] } : {}) } } : {}) };
-    await this.announceProviderSwitch(managed, switchRoleModels(chatRoles, exhausted, available).switches);
-    const { models, switches } = switchRoleModels(roles, exhausted, available);
-    if (!switches.length) return undefined;
-    const { main: switched, ...agentModels } = models;
-    return { model: switched?.model, reasoningEffort: switched?.reasoningEffort, fast: switched?.fast, agentModels: agentModels as AgentModels, switches };
-  }
-
-  /** Each change of the switch is told once in the chat: which provider ran out and what each role uses now. */
-  private async announceProviderSwitch(managed: ManagedPanel, switches: readonly ProviderSwitch[]): Promise<void> {
-    const signature = JSON.stringify(switches.map(item => [item.role, item.to]));
-    const previous = managed.providerSwitchSignature ?? "[]";
-    if (previous === signature) return;
-    managed.providerSwitchSignature = signature;
-    hostLog.info("provider.switch", { panelId: managed.state.panelId, switches });
-    const text = switches.length
-      ? localize("provider.switched", [...new Set(switches.map(item => item.provider))].join(", "),
-        switches.map(item => `${localize("ui.role." + item.role)} ${item.from} → ${item.to}`).join(", "))
-      : localize("provider.switch.restored");
-    await this.post(managed.panel, { type: "host.notice", level: "info", text });
-  }
-
-  /**
-   * A task stopped because its provider's usage limit ran out continues on another provider in a new session of the
-   * same role, at most twice per task (Human decision 2026-10-18). True when the task was moved and nothing is reported.
-   */
-  private async quotaHandoff(managed: ManagedPanel, flow: Record<string, unknown>): Promise<boolean> {
-    const error = flow.controlPlaneError as { code?: unknown } | undefined;
-    if (error?.code !== "rate_limit_exceeded" || typeof flow.loopId !== "string" || typeof flow.statePath !== "string") return false;
-    const handoffs = (Array.isArray(flow.handoffs) ? flow.handoffs : []) as { trigger?: string; toProvider?: string; fromProvider?: string }[];
-    if (handoffs.filter(item => item.trigger === "quota").length >= 2) return false;
-    const owner = flow.statePath.split(/[\\/]/).at(-4);
-    const connection = await this.connectPanelRuntime(managed);
-    if (!owner || !connection.available || !connection.client.handoffWorker) return false;
-    const workflow = flow.workflow as { index?: number; tasks?: { title?: string; workAgentId?: string }[] } | undefined;
-    const task = workflow?.tasks?.[workflow.index ?? 0];
-    const worker = task?.workAgentId ?? (typeof flow.workAgentId === "string" ? flow.workAgentId : owner);
-    const failed = (await connection.client.capabilities(worker, undefined).catch(() => undefined))?.send.sessionProvider;
-    const exhausted = this.exhaustedProviders();
-    if (failed) exhausted.add(failed);
-    const role = typeof flow.workProfile === "string" ? flow.workProfile : "work";
-    const target = fallbackModel(role, exhausted, await this.availableModels())?.model;
-    if (!target || (failed && modelProvider(target) === failed)) return false;
-    try {
-      await connection.client.handoffWorker(owner, flow.loopId, target, `${failed ?? "provider"} usage limit ran out`,
-        "Human decision 2026-10-18, message 73404444: switch providers automatically when quota runs out", "quota");
-    } catch (cause) {
-      hostLog.warn("provider.handoff.failed", { loopId: flow.loopId, error: describeError(cause) });
-      return false;
+    readonly fast?: boolean; readonly agentModels?: AgentModels }): Promise<SwitchedSend | undefined> {
+    const { chat, send } = await this.composerSettings.sendSwitch(managed.state.projectRoot, managed.state, current);
+    const notice = switchNotice(managed.providerSwitchSignature, chat);
+    if (notice) {
+      managed.providerSwitchSignature = notice.signature;
+      hostLog.info("provider.switch", { panelId: managed.state.panelId, switches: chat });
+      await this.post(managed.panel, { type: "host.notice", level: "info", text: notice.text });
     }
-    hostLog.info("provider.handoff", { loopId: flow.loopId, from: failed, to: target });
-    await this.post(managed.panel, { type: "host.notice", level: "info", text: localize("provider.handoff.quota", task?.title ?? flow.loopId, failed ?? "provider", target) });
-    return true;
+    return send;
+  }
+
+  /** A project of an open chat: account windows are kept per runtime home, so any connected project takes them. */
+  private anyProjectRoot(): string | undefined {
+    for (const panel of this.panels.values()) if (!panel.disposed && panel.state.projectRoot) return panel.state.projectRoot;
+    return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  }
+
+  /** A task stopped by its provider's usage limit continues on the plugin's fallback (unit E5); true when it moved. */
+  private async quotaHandoff(managed: ManagedPanel, flow: Record<string, unknown>): Promise<boolean> {
+    const connection = await this.connectPanelRuntime(managed);
+    const client = connection.available ? connection.client : undefined;
+    const text = await this.composerSettings.quotaHandoff(managed.state.projectRoot, flow, client?.handoffWorker ? {
+      sessionProvider: async agentId => (await client.capabilities(agentId, undefined)).send.sessionProvider,
+      handoffWorker: (...args) => client.handoffWorker!(...args) } : undefined);
+    if (text) await this.post(managed.panel, { type: "host.notice", level: "info", text });
+    return text !== undefined;
   }
 
   public debugHost(): DebugBridgeHost {
@@ -822,10 +765,9 @@ export class ChatPanelManager implements vscode.Disposable {
         return managed.disposed === true;
       },
       simulateExhausted: (providers: readonly string[]) => {
-        this.simulatedExhausted.clear();
-        for (const provider of providers) this.simulatedExhausted.add(provider);
-        hostLog.info("provider.quota.simulated", { providers: [...this.simulatedExhausted] });
-        return [...this.simulatedExhausted];
+        const simulated = this.composerSettings.simulate(providers);
+        hostLog.info("provider.quota.simulated", { providers: simulated });
+        return simulated;
       },
       controlCenter: async (panelId: string, view: string, interactive = false) => {
         const state = (await this.sidebarAgents()).map(agent => agent.state).find(candidate => candidate.panelId === panelId);
@@ -1105,6 +1047,7 @@ export class ChatPanelManager implements vscode.Disposable {
     managed.state = { ...managed.state, sessionModels: Object.keys(sessionModels).length ? sessionModels : undefined };
     await this.rememberAgent(managed.state);
     const root = managed.state.projectRoot;
+    void this.composerSettings.push(root, `sessions.${agentId}`, { sessions: { [agentId]: next.model || next.helpers ? next : null } });
     if (root) this.controlCenterWindows().ownersChanged(root);
   }
 
@@ -1119,7 +1062,7 @@ export class ChatPanelManager implements vscode.Disposable {
     let usable: SessionModel = chosen ?? {};
     for (const role of ["owner", "work", "workLight"] as const) {
       const model = role === "owner" ? usable.model : usable.helpers?.[role]?.model;
-      const reason = model ? this.ownerModelUnusable(model) : undefined;
+      const reason = model ? this.ownerModelUnusable(model, managed.state.projectRoot) : undefined;
       if (!reason) continue;
       // A conductor chat's owner never moves to another model by itself (Human 2026-11-30): it keeps the model and says so.
       if (role === "owner" && conductor) { void this.noticeOwnerModelUnusable(managed, agentId, model!, reason); continue; }
@@ -1132,10 +1075,10 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   /** Why a provider cannot run this model now (not detected, or its usage limit ran out); undefined when it can. */
-  private ownerModelUnusable(model: string): string | undefined {
+  private ownerModelUnusable(model: string, root: string | undefined): string | undefined {
     const provider = modelProvider(model);
     if (!provider || !isProviderDetected(provider)) return "undetected";
-    return this.exhaustedProviders().has(provider) ? "exhausted" : undefined;
+    return this.composerSettings.exhausted(root).has(provider) ? "exhausted" : undefined;
   }
 
   /**
@@ -1150,7 +1093,7 @@ export class ChatPanelManager implements vscode.Disposable {
     if (chosen.model || !root || this.flowSessionRole(managed.state) !== "conductor") return chosen;
     const recorded = this.controlCenterWindows().sessionModel(root, managed.state.panelId, agentId);
     if (!recorded?.model) return chosen;
-    const reason = this.ownerModelUnusable(recorded.model);
+    const reason = this.ownerModelUnusable(recorded.model, managed.state.projectRoot);
     if (reason) void this.noticeOwnerModelUnusable(managed, agentId, recorded.model, reason);
     const reasoningEffort = readReasoning(recorded.reasoningEffort);
     return { ...chosen, model: recorded.model, ...(reasoningEffort ? { reasoningEffort } : {}) };
@@ -1764,7 +1707,7 @@ export class ChatPanelManager implements vscode.Disposable {
           await outbox!.enqueue(entry.request, entry.executionMode, entry.executionModeExplicit, entry.scope);
         }
         await this.chatQueue.reconcile(managed, [request.messageId], true);
-        if (!managed.pendingMessageIds?.has(request.messageId) && !outbox?.get(request.messageId)?.started) {
+        if (!managed.pendingMessageIds?.has(request.messageId) && !managed.startedMessages?.some(event => event.id === request.messageId)) {
           throw new Error(outbox?.get(request.messageId)?.failure?.message || localize("work.pending.retryFailed"));
         }
       } else {
@@ -1879,11 +1822,28 @@ export class ChatPanelManager implements vscode.Disposable {
     this.bots = new ChatBots(context, () => this.configurationPanels(), post);
     this.desktopBot = new DesktopBotHost(context, panels, post,
       (event, detail) => hostLog.info(event, detail));
-    this.usage = new AccountUsageStore(context, () => this.configurationPanels(), post);
+    this.composerSettings = new ComposerSettings({
+      command: async projectRoot => {
+        const connection = await this.connectRuntime(projectRoot).catch(() => undefined);
+        return connection?.available && connection.client.settingsCommand ? args => connection.client.settingsCommand!(args) : undefined;
+      },
+      catalog: () => modelSelectionCatalog(),
+      former: projectRoot => ({ roleDefaults: readAgentDefaults(this.context.globalState, this.context.workspaceState).project as RoleDefaults,
+        sessionModels: Object.assign({}, ...this.savedAgents().filter(state => state.projectRoot === projectRoot).map(state => state.sessionModels ?? {})),
+        workIsolation: this.workIsolation(), sessionWorkIsolation: this.sessionWorkIsolation(), accountUsage: this.usage.accountUsage() }),
+      log: (event, fields) => hostLog.info(event, fields)
+    });
+    this.usage = new AccountUsageStore(context, () => this.configurationPanels(), post,
+      accounts => void this.composerSettings.recordAccounts(this.anyProjectRoot(), accounts));
     this.conductor = new ConductorQueueBridge({ panels, post, runtime: projectRoot => this.controlCenterRuntime(projectRoot),
       defaultExecutionMode: () => this.defaultExecutionMode(), workIsolation: () => this.workIsolation() });
     this.providers = new ProviderHub({ context, panels: () => this.configurationPanels(), post, broadcast: async message => { await this.broadcast(message); await Promise.all([...this.settingsPanels.values()].map(target => this.post(target.panel, message))); },
-      connectPanelRuntime: managed => this.connectPanelRuntime(managed), effectiveModel: managed => this.effectiveModel(managed), exhaustedProviders: () => this.exhaustedProviders() });
+      connectPanelRuntime: managed => this.connectPanelRuntime(managed), effectiveModel: managed => this.effectiveModel(managed),
+      fallbacks: async managed => {
+        const fallbacks = (await this.composerSettings.switchState(managed.state.projectRoot)).fallbacks;
+        const roleFallback = await this.composerSettings.roleFallback(managed.state.projectRoot);
+        return { fallbacks, ...(roleFallback ? { roleFallback } : {}) };
+      } });
     this.testEnvironment = new TestEnvironmentHub({ post, runtime: managed => this.connectPanelRuntime(managed) });
     this.docsGitOffer = new DocsGitOffer(context.globalState, (event, detail) => hostLog.info(event, detail));
     const listener = vscode.workspace.onDidChangeConfiguration?.(event => {
@@ -2898,6 +2858,9 @@ export class ChatPanelManager implements vscode.Disposable {
         if (message.agentId) {
           await this.context.workspaceState?.update(SESSION_WORK_ISOLATION_KEY, { ...this.sessionWorkIsolation(), [message.agentId]: message.value });
         } else await this.context.workspaceState?.update(WORK_ISOLATION_KEY, message.value);
+        // The plugin applies the project's Work isolation to Main sends that captured none (K30).
+        void this.composerSettings.push(managed.state.projectRoot, "execution", { execution: { workIsolation: this.workIsolation(),
+          sessionWorkIsolation: this.sessionWorkIsolation() } });
         for (const panel of this.panels.values()) {
           if (panel !== managed && !panel.disposed) {
             await this.post(panel.panel, { type: "workIsolation.updated", value: message.value, ...(message.agentId ? { agentId: message.agentId } : {}) });
@@ -3972,6 +3935,8 @@ ${CHILD_REPORT_GUIDANCE}`;
     if (managed.disposed) return;
     await ensureAgentPresets(this.context.globalState, this.context.workspaceState, managed.state.panelId, this.agentSettingsFromState(managed.state));
     await this.post(managed.panel, { type: "agent.defaults", settings: readAgentDefaults(this.context.globalState, this.context.workspaceState, managed.state.panelId) });
+    void this.composerSettings.pushRoleDefaults(managed.state.projectRoot ?? this.anyProjectRoot(),
+      readAgentDefaults(this.context.globalState, this.context.workspaceState).project as RoleDefaults, AGENT_ROLES);
     if (this.settingsPanels.has(managed.panel)) return;
     const model = this.effectiveModel(managed);
     const connection = await this.connectPanelRuntime(managed);

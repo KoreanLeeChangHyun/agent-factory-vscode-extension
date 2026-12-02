@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const adapter = await importTypeScript("src/infrastructure/agent-factory/providers/provider-authentication.ts");
+const adapter = await importTypeScript("src/infrastructure/agent-factory/providers/accounts/authentication.ts");
 const { ProviderAuthentication } = await importTypeScript("src/infrastructure/vscode/settings/provider-authentication.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
 

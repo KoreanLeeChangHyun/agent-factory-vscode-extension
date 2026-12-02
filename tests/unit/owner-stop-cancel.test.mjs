@@ -68,8 +68,8 @@ test('a query cancelled while it waits for its owner never runs, and the next wa
   owner.followUps.push(queued('잘못 보낸 질의', 'm-wrong', resolved), queued('다음 질의', 'm-next', resolved));
   controller.lanes.push(owner);
   assert.equal(controller.queueLength, 2);
-  assert.equal(controller.removeQueued('m-wrong'), true);
-  assert.equal(controller.removeQueued('m-wrong'), false, 'A query is cancelled once');
+  assert.equal(await controller.removeQueued('m-wrong'), true);
+  assert.equal(await controller.removeQueued('m-wrong'), false, 'A query is cancelled once');
   assert.deepEqual(resolved, ['m-wrong'], 'The cancelled send settles instead of hanging');
   assert.equal(controller.queueLength, 1);
   assert.equal(routes.at(-1).messageId, 'm-wrong');
@@ -90,7 +90,7 @@ test('a query waiting for the distributor is cancelled before it is assigned', a
   const resolved = [];
   const abort = new AbortController();
   controller.routedSends.push({ item: queued('분배 대기 질의', 'm-routed', resolved), abort }, { item: queued('남는 질의', 'm-keep', resolved), abort: new AbortController() });
-  assert.equal(controller.removeQueued('m-routed'), true);
+  assert.equal(await controller.removeQueued('m-routed'), true);
   assert.equal(abort.signal.aborted, true);
   assert.deepEqual(resolved, ['m-routed']);
   assert.deepEqual(controller.routedSends.map(value => value.item.execution.messageId), ['m-keep'], 'The other waiting query stays');
@@ -98,7 +98,7 @@ test('a query waiting for the distributor is cancelled before it is assigned', a
 });
 
 for (const stage of ['routed', 'assigned', 'ordinary', 'follow-up']) {
-  test(`withdrawing from ${stage} preserves callback order and the remaining queues`, () => {
+  test(`withdrawing from ${stage} preserves callback order and the remaining queues`, async () => {
     const events = [];
     const controller = new ChatSessionController({}, {
       onRoute: route => events.push([route.status, route.messageId]),
@@ -118,9 +118,9 @@ for (const stage of ['routed', 'assigned', 'ordinary', 'follow-up']) {
       abort.signal.addEventListener('abort', () => events.push(['abort', id, controller.queueLength]));
       queue.push(routing ? { item, abort, target } : item);
     }
-    assert.equal(controller.removeQueued('withdraw'), true);
-    assert.equal(controller.removeQueued('withdraw'), false);
-    assert.equal(controller.removeQueued('unknown'), false);
+    assert.equal(await controller.removeQueued('withdraw'), true);
+    assert.equal(await controller.removeQueued('withdraw'), false);
+    assert.equal(await controller.removeQueued('unknown'), false);
     const routeEvents = [['cancelled', 'withdraw'], ['cancelled', 'removed', target]];
     const resolved = ['resolve', 'withdraw'];
     assert.deepEqual(events, routing

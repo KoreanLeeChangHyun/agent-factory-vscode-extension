@@ -1,9 +1,9 @@
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ProviderAccountUsage } from "../../../protocol/messages";
-import { runProcess, type ProcessRunner } from "../plugin/plugin-dependency";
-import { defaultPythonCommand } from "./process-environment";
+import type { ProviderAccountUsage } from "../../../../protocol/messages";
+import { runProcess, type ProcessRunner } from "../../plugin/plugin-dependency";
+import { defaultPythonCommand } from "../setup/process-environment";
 
 type History = NonNullable<ProviderAccountUsage["history"]>;
 type Provider = "claude" | "antigravity";

@@ -247,9 +247,36 @@ const cycleMembers = cycle => new Set(cycle.split(" <-> "));
 export const MOVES = {
   "src/infrastructure/agent-factory/runtime/run-events.ts": "src/infrastructure/agent-factory/runtime/runs/run-events.ts",
   "src/infrastructure/agent-factory/runtime/observed-run-cache.ts": "src/infrastructure/agent-factory/runtime/runs/observed-run-cache.ts",
+  // D12 (unit E5): the composer settings scripts into static/js/chat/composer-settings/.
+  "static/js/chat/agent-settings.js": "static/js/chat/composer-settings/agent-settings.js",
+  "static/js/chat/providers.js": "static/js/chat/composer-settings/providers.js",
+  // D8 (unit E5): providers/ into setup/, accounts/ and models/.
+  "src/infrastructure/agent-factory/providers/provider-cli-installer.ts": "src/infrastructure/agent-factory/providers/setup/cli-installer.ts",
+  "src/infrastructure/agent-factory/providers/provider-detection.ts": "src/infrastructure/agent-factory/providers/setup/detection.ts",
+  "src/infrastructure/agent-factory/providers/provider-setup.ts": "src/infrastructure/agent-factory/providers/setup/setup.ts",
+  "src/infrastructure/agent-factory/providers/provider-defaults.ts": "src/infrastructure/agent-factory/providers/setup/defaults.ts",
+  "src/infrastructure/agent-factory/providers/provider-version-catalog.ts": "src/infrastructure/agent-factory/providers/setup/version-catalog.ts",
+  "src/infrastructure/agent-factory/providers/wsl-discovery.ts": "src/infrastructure/agent-factory/providers/setup/wsl-discovery.ts",
+  "src/infrastructure/agent-factory/providers/process-environment.ts": "src/infrastructure/agent-factory/providers/setup/process-environment.ts",
+  "src/infrastructure/agent-factory/providers/managed-tools.ts": "src/infrastructure/agent-factory/providers/setup/managed-tools.ts",
+  "src/infrastructure/agent-factory/providers/provider-authentication.ts": "src/infrastructure/agent-factory/providers/accounts/authentication.ts",
+  "src/infrastructure/agent-factory/providers/provider-account-usage.ts": "src/infrastructure/agent-factory/providers/accounts/account-usage.ts",
+  "src/infrastructure/agent-factory/providers/provider-token-history.ts": "src/infrastructure/agent-factory/providers/accounts/token-history.ts",
+  "src/infrastructure/agent-factory/providers/antigravity-usage.ts": "src/infrastructure/agent-factory/providers/accounts/antigravity-usage.ts",
+  "src/infrastructure/agent-factory/providers/model-aliases.ts": "src/infrastructure/agent-factory/providers/models/model-aliases.ts",
+  "src/infrastructure/agent-factory/providers/model-catalog.ts": "src/infrastructure/agent-factory/providers/models/model-catalog.ts",
+  "src/infrastructure/agent-factory/providers/maestro-selection.ts": "src/infrastructure/agent-factory/providers/models/maestro-selection.ts",
 };
 export function movedCycle(cycle) {
   return [...cycleMembers(cycle)].map(member => MOVES[member] ?? member).sort().join(" <-> ");
+}
+/** Recorded size ceilings with moved files at their new paths. */
+export function movedCeilings(ceilings) {
+  return ceilings && Object.fromEntries(Object.entries(ceilings).map(([file, ceiling]) => [MOVES[file] ?? file, ceiling]));
+}
+/** A recorded import violation with its moved files at their new paths (the same debt, not a new entry). */
+export function movedImport(entry) {
+  return entry.split(" -> ").map(member => MOVES[member] ?? member).join(" -> ");
 }
 export function narrowedCycles(current, recorded) {
   return (current ?? []).filter(cycle => !(recorded ?? []).includes(cycle)).filter(cycle => (recorded ?? []).some(outer => {
@@ -258,7 +285,8 @@ export function narrowedCycles(current, recorded) {
   }));
 }
 export function compare(current, recordedBaseline) {
-  const baseline = { ...recordedBaseline, cycles: (recordedBaseline.cycles ?? []).map(movedCycle) };
+  const baseline = { ...recordedBaseline, cycles: (recordedBaseline.cycles ?? []).map(movedCycle),
+    imports: (recordedBaseline.imports ?? []).map(movedImport), sizes: movedCeilings(recordedBaseline.sizes) };
   const errors = [], notes = [];
   for (const key of LISTS) {
     const recorded = new Set(baseline[key] ?? []);
@@ -306,6 +334,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
     if (process.argv.includes("--update")) {
       if (baseline.cycles) baseline.cycles = baseline.cycles.map(movedCycle);
+      if (baseline.imports) baseline.imports = baseline.imports.map(movedImport);
+      if (baseline.sizes) baseline.sizes = movedCeilings(baseline.sizes);
       const keep = Object.fromEntries(LISTS.map(key => [key, [...(baseline[key] ?? []).filter(item => current[key].includes(item)),
         ...(key === "cycles" ? narrowedCycles(current[key], baseline[key]) : [])].sort()]));
       // A category this baseline has never recorded is recorded once as found (a new check starts from today's debt).

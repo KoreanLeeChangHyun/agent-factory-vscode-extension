@@ -7,7 +7,7 @@ const script = await readChatSource();
 const submitSource = script.slice(script.indexOf('  function submit('), script.indexOf('  return { submit,'))
   // The chat.js action helpers submit() calls (enterAction, singleSettings, workIsolationActive, ...).
   + script.slice(script.indexOf('  function startDocsAudit('), script.indexOf('  function cancelRun('))
-  // submit() lives in chat/composer.js and resolves delegated model settings through these helpers.
+  // submit() lives in chat/queue/composer.js and resolves delegated model settings through these helpers.
   + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function createAgentSettingControl('))
   + script.slice(script.indexOf('  function agentFastMode('), script.indexOf('  function modelVendor('));
 const actions = ['work', 'plan', 'verification', 'plan-work', 'work-verification', 'plan-work-verification'];

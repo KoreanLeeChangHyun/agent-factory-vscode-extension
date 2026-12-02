@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { claudeExecutable, codexExecutable, runtimeEnvironment } from "../agent-factory/providers/process-environment";
+import { claudeExecutable, codexExecutable, runtimeEnvironment } from "../agent-factory/providers/setup/process-environment";
 
 export type BotMood = "calm" | "curious" | "cheerful" | "focused";
 export type BotContext = "working" | "completed" | "failed" | "idle";

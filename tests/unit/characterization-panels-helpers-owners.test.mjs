@@ -69,14 +69,18 @@ test("E9 owners: a message addresses one owner only by number with a particle or
   }
 });
 
-test("E5 composer settings: a provider counts as used up at 95% until its window resets", async () => {
-  const { exhaustedProviders, QUOTA_EXHAUSTED_PERCENT } = await importTypeScript("src/modules/chat/provider-switch.ts");
-  const now = Date.parse("2026-12-01T00:00:00Z");
-  assert.equal(QUOTA_EXHAUSTED_PERCENT, 95);
-  const exhausted = exhaustedProviders({
-    codex: { reportedAt: now, fiveHourUsedPercent: 95, fiveHourResetsAt: now / 1000 + 60 },
-    claude: { reportedAt: now, weeklyUsedPercent: 94.9 },
-    antigravity: { reportedAt: now - 6 * 3600_000, fiveHourUsedPercent: 100 }
-  }, now);
-  assert.deepEqual([...exhausted], ["codex"], "under 95% is usable; a report older than its window has refilled");
+test("E5 composer settings: the composer takes used-up providers and fallbacks from the plugin's catalog snapshot", async () => {
+  // A fake catalog snapshot (the plugin's fixed screen example): codex's weekly window is at 97%. The plugin judges it
+  // used up (95%) and names each role's fallback; the composer looks them up and holds no switch rule of its own.
+  const { readFile } = await import("node:fs/promises");
+  const { readSettingsView, switchedRoles, quotaHandoffModel } = await importTypeScript("src/modules/composer-settings/index.ts");
+  const snapshot = JSON.parse(await readFile(new URL("../../../plugin/tests/contracts/screen_examples/catalog.json", import.meta.url), "utf8"));
+  const view = readSettingsView(snapshot);
+  assert.equal(view.providerSwitch.quotaExhaustedPercent, 95);
+  assert.deepEqual(view.providerSwitch.exhaustedProviders, ["codex"]);
+  assert.equal(view.accountUsage.codex.weeklyUsedPercent, 97);
+  const { models, switches } = switchedRoles({ main: { model: "gpt-6-astra", reasoningEffort: "medium" }, work: { model: "claude-opus-5-5" } }, view.providerSwitch);
+  assert.deepEqual([models.main.model, models.work.model], ["claude-opus-5-5", "claude-opus-5-5"]);
+  assert.deepEqual(switches.map(item => `${item.role}:${item.from}->${item.to}`), ["main:gpt-6-astra->claude-opus-5-5"]);
+  assert.equal(quotaHandoffModel(view.providerSwitch, "verification", "codex", 0), "claude-opus-5-5");
 });

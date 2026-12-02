@@ -1,6 +1,6 @@
 import { localize } from "../../../common/localization";
 import { PluginDependencyError, parseCliJson, runProcess, semanticBase, sharePluginPreparation, type ProcessRunner } from "./plugin-dependency";
-import { claudeExecutable } from "../providers/process-environment";
+import { claudeExecutable } from "../providers/setup/process-environment";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 

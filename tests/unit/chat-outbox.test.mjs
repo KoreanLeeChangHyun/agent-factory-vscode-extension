@@ -116,7 +116,7 @@ test("submit agent-exists fallback persists send intent before transport", async
   const wrapped = outbox.wrap(runtime);
   await assert.rejects(wrapped.submit("main", "text", { messageId: "a" }), /agent_exists/);
   await wrapped.send("main", "text", { messageId: "a" });
-  assert.equal(outbox.get("a").started.submission.runId, "run-fallback");
+  assert.equal(outbox.get("a"), undefined, "a send a run accepted leaves the outbox (unit E11)");
 });
 
 test("prepared envelope survives restart without regenerating volatile preparation context", async () => {
@@ -191,7 +191,7 @@ test("screen masking survives protocol and outbox restore without changing model
 });
 
 // Human request 2026-11-09: an unconfirmed send can be cleared without resending or cancelling it.
-test("dismissing an unconfirmed send closes its record but never an accepted one", async () => {
+test("dismissing an unconfirmed send closes its record; an accepted send has left the outbox", async () => {
   const disk = storage(), outbox = new ChatOutbox(disk, "queue");
   await outbox.enqueue(request("a"), "workspace-write", true);
   await outbox.enqueue(request("b"), "workspace-write", true);
@@ -205,10 +205,20 @@ test("dismissing an unconfirmed send closes its record but never an accepted one
   assert.equal(dismissed.dispatch.args[2].composerDispatchId, key, "the dispatch identity is kept for inspection");
   assert.ok(dismissed.dismissedAt);
   await assert.rejects(outbox.wrap(runtime).send("main-lane", "exact", { messageId: "a" }), /withdrawn/, "a dismissed send is never dispatched again");
-  await outbox.started({ type: "chat.started", id: "b", text: "message b", attachments: [], submission: { runId: "run-b" } }, "main-lane");
-  assert.equal(await outbox.dismiss("b"), false, "an accepted send keeps its record");
-  assert.equal(outbox.get("b").phase, "accepted");
+  await outbox.started({ type: "chat.started", id: "b", text: "message b", attachments: [], submission: { runId: "run-b" } });
+  assert.equal(outbox.get("b"), undefined, "the outbox keeps only sends no run confirmed (unit E11)");
   assert.equal(await outbox.dismiss("missing"), true, "a send with no host record has nothing to close");
+});
+
+test("records an older host kept for accepted sends are dropped from the outbox", async () => {
+  const disk = storage();
+  await disk.update("queue", { old: { ...{ request: request("old"), executionMode: "workspace-write", executionModeExplicit: true, receivedAt: "2026-11-01T00:00:00.000Z" },
+    phase: "accepted", acceptedAgentId: "main-a", started: { type: "chat.started", id: "old", text: "old", attachments: [], submission: { runId: "run-old" } } } });
+  const outbox = new ChatOutbox(disk, "queue");
+  assert.deepEqual(Object.keys(outbox.entries()), []);
+  assert.equal(await outbox.dismiss("old"), false, "an accepted send is never closed as unconfirmed");
+  await outbox.enqueue(request("new"), "workspace-write", true);
+  assert.deepEqual(Object.keys(disk.get("queue", {})), ["new"], "the next write leaves only unconfirmed sends");
 });
 
 // Proposal numbers were removed (Human 2026-11-19, message f95610ed): a Main message that names an old "#12-2" or carries

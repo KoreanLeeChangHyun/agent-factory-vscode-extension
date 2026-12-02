@@ -1,4 +1,4 @@
-import type { ProviderId, ProviderStatus } from "./provider-detection";
+import type { ProviderId, ProviderStatus } from "./detection";
 
 export interface ProviderVersionCatalog {
   readonly factory: readonly string[];

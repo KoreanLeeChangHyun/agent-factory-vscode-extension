@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import { open, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify, TextDecoder } from "node:util";
-import { runtimeEnvironment } from "../providers/process-environment";
-import { modelSelectionCatalog } from "../providers/model-catalog";
+import { runtimeEnvironment } from "../providers/setup/process-environment";
+import { modelSelectionCatalog } from "../providers/models/model-catalog";
 
 const execute = promisify(execFile);
 export const PREPARATION_START = "Managed submission preparation; system context, not Human text";

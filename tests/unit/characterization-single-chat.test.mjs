@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { importTypeScript } from "../support/import-typescript.mjs";
+import { withLedger } from "../support/queue-ledger.mjs";
 
 // Characterization of the single-chat migration units (refactoring phase 1, 2026-12-01) at their public entry points:
 // E1 chat queue, E2 decisions and interviews, E3 chat runs. Each test states the behaviour the move must keep;
@@ -34,22 +35,23 @@ function harness({ firstStatus = "completed", decisionKind } = {}) {
       return firstStatus === "needs-human-decision" && sent.length === 1 ? { runId: "first", canApprove: decisionKind === "approval" } : undefined;
     }
   };
-  const controller = new ChatSessionController(runtime, events({ onQueueChanged: count => queueCounts.push(count), onRunningChanged: value => running.push(value) }),
+  // Since unit E11 the waiting inputs are the plugin queue ledger's (a stand-in with the plugin's rules here).
+  const controller = new ChatSessionController(withLedger(runtime), events({ onQueueChanged: count => queueCounts.push(count), onRunningChanged: value => running.push(value) }),
     "main-existing", { pollIntervalMs: 0 });
-  return { controller, release, sent, cancelled, queueCounts, running };
+  return { controller, release, sent, cancelled, queueCounts, running, ledger: runtime.queueLedger };
 }
 
 test("E1 queue: sends during a run wait in order, withdrawal removes exactly one, the rest leave as one batch", async () => {
-  const { controller, release, sent, queueCounts } = harness();
+  const { controller, release, sent, queueCounts, ledger } = harness();
   const first = controller.send("first", [], {});
   await tick();
   const kept = controller.send("kept", [], { messageId: "m-kept" });
   const withdrawn = controller.send("withdrawn", [], { messageId: "m-withdrawn" });
   const last = controller.send("last", [], { messageId: "m-last" });
   assert.equal(controller.queueLength, 3);
-  assert.equal(controller.removeQueued("m-withdrawn"), true);
-  assert.equal(controller.removeQueued("m-withdrawn"), false, "a second withdrawal finds nothing");
-  assert.equal(controller.removeQueued("m-unknown"), false);
+  assert.equal(await controller.removeQueued("m-withdrawn"), true);
+  assert.equal(await controller.removeQueued("m-withdrawn"), false, "a second withdrawal finds nothing");
+  assert.equal(await controller.removeQueued("m-unknown"), false);
   assert.equal(controller.queueLength, 2);
   await withdrawn;
   release.resolve();
@@ -59,6 +61,10 @@ test("E1 queue: sends during a run wait in order, withdrawal removes exactly one
   assert.match(sent[1], /last/);
   assert.doesNotMatch(sent[1], /withdrawn/);
   assert.equal(queueCounts.at(-1), 0);
+  // The ledger keeps the record: the withdrawn input is withdrawn, the batch went under one dispatch identity.
+  const records = Object.fromEntries(ledger.items.map(item => [item.messageId, item]));
+  assert.equal(records["m-withdrawn"].status, "withdrawn");
+  assert.equal(records["m-kept"].dispatchId, records["m-last"].dispatchId);
 });
 
 test("E1 protocol: chat.send and the queue messages keep their names and required fields", () => {

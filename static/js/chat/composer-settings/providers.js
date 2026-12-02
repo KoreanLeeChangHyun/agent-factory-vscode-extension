@@ -33,9 +33,7 @@ globalThis.AgentFactoryChat.providers = function (host) {
 
   // A pressed install button shows that its install is running instead of only turning grey.
   function showProgress(button, key) {
-    const spinner = document.createElement("span");
-    spinner.className = "provider-spinner";
-    spinner.setAttribute("aria-hidden", "true");
+    const spinner = globalThis.AgentFactoryComponents.spinner();
     const label = document.createElement("span");
     label.textContent = t(key);
     button.classList.add("provider-progress");

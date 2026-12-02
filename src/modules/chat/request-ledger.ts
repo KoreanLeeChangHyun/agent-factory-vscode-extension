@@ -255,7 +255,8 @@ function stageOf(request: { corrections: TrackedCorrection[]; reports: ChatRun[]
     if (route?.status === "failed") return { stage: "failed", next: "user", reason: "routing-failed", ...(route.explanation ? { detail: route.explanation } : {}) };
     if (route?.status === "cancelled") return { stage: "cancelled", next: "none", reason: "cancelled" };
     // The chosen session never took it: it failed there and waits nowhere until the Human sends it again.
-    if (startFailed(route)) return { stage: "failed", next: "user", reason: "start-failed", ...(route!.sessionError ? { detail: route!.sessionError } : {}) };
+    const failure = startFailed(route) ? route!.startFailure!.message || route!.sessionError : undefined;
+    if (startFailed(route)) return { stage: "failed", next: "user", reason: "start-failed", ...(failure ? { detail: failure } : {}) };
     // The runtime was read and holds no run: this message never started and nothing will start it by itself.
     if (route?.runtimeCheck === "absent") return { stage: "not-started", next: "user", reason: "no-run-recorded" };
     if (route?.restored) return { stage: "unconfirmed", next: "unknown", reason: "insufficient-evidence" };

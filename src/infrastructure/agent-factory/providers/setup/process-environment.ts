@@ -3,7 +3,7 @@ import { access, readdir, readFile, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
-import type { FactorySoftwarePaths } from "../../../common/types/provider";
+import type { FactorySoftwarePaths } from "../../../../common/types/provider";
 
 export type CodexCliSource = "configured" | "path" | "shell" | "nvm" | "local";
 

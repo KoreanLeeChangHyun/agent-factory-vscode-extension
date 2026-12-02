@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const output = await build({
   stdin: { contents: `export { ProviderHub } from './src/infrastructure/vscode/chat/provider-hub';
     export { AgentFactoryClient } from './src/infrastructure/agent-factory/runtime/agent-client';
-    export { configureFactorySoftware, defaultPythonCommand } from './src/infrastructure/agent-factory/providers/process-environment';`,
+    export { configureFactorySoftware, defaultPythonCommand } from './src/infrastructure/agent-factory/providers/setup/process-environment';`,
     resolveDir: new URL("../../", import.meta.url).pathname, loader: "ts" },
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"]
 });

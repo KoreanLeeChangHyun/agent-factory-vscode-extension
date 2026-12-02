@@ -3,6 +3,7 @@ import { localize, type LocalizedMessage } from "../../common/localization";
 import { runStatus } from "../../common/run-status";
 import type { ActivityDetails, MessageSubmission } from "../../protocol/messages";
 import { SessionDecisions, type DecisionApproval, type DecisionExecution } from "../decisions/index";
+import { failedStart } from "../chat-queue/index";
 import { followRun, presentEndedRun } from "../chat-runs/index";
 import { randomUUID } from "node:crypto";
 import type { AttachmentReference } from "../../common/types/attachment";
@@ -19,8 +20,7 @@ const log = diagnostics("controller");
 export { withAttachmentReferences, runtimeImages } from "./pending-sends";
 export { delegatedModelGuidance, orchestratorGuidance, orchestratorModeGuidance, taskWorkspaceGuidance, workIsolationUnavailableGuidance } from "./delegation-guidance";
 import type { ExecutionOptions, NativeGoal, GoalAction, AccountLimits } from "../../common/types/agent-runtime";
-import { modelProvider } from "../../infrastructure/agent-factory/providers/maestro-selection";
-
+import { modelProvider } from "../composer-settings/index";
 
 export interface SessionControllerEvents {
   readonly onRoute?: (route: MessageRoute) => void;
@@ -993,7 +993,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
       if (this.options.semanticInference && started) lane.uncertain = true;
       // Before acceptance the chosen session never took the message: it failed and does not wait in that session
       // (observed 2026-11-30, message 3758e2d1: A03's provider move failed and the owner window kept it as "대기 1").
-      this.traceRoute(item.execution, { sessionStatus: started ? "unknown" : "failed", sessionError: errorMessage(error) });
+      this.traceRoute(item.execution, started ? { sessionStatus: "unknown", sessionError: errorMessage(error) } : failedStart(error));
       if (lane.runId) this.output.uncertain(lane.runId);
       if (!started && item.execution.messageId) this.record(item.execution, { event: "failed", messageId: item.execution.messageId, agentId: lane.agentId, reason: errorMessage(error) });
       if (!started && item.onFailure) item.onFailure(error);
@@ -1084,7 +1084,6 @@ Answer the Human's message above on its own. If that message explicitly tells yo
   }
 
   public get runId(): string | undefined { return this.currentRunId; }
-
 
   /** The running request the Human sees: the primary session's, else the other session that is working. */
   private runningLane(): ConcurrentLane | undefined {
@@ -1307,7 +1306,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     const workflow = execution.businessMode && execution.businessMode !== "normal" ? { businessMode: execution.businessMode } : {};
     const skipped = !this.options.semanticInference ? "unavailable" : !this.agentId && !this.busy ? "first-message" : "fixed-target";
     // A message sent again (the Human's retry) starts a new attempt: an earlier attempt's failure no longer describes it.
-    const attempt = { sessionStatus: undefined, sessionError: undefined, explanation: undefined };
+    const attempt = { sessionStatus: undefined, sessionError: undefined, startFailure: undefined, explanation: undefined };
     this.traceRoute(execution, routed ? { status: "waiting", request: text, ...workflow, ...attempt } : { status: "skipped", request: text, ...workflow, ...attempt, reason: skipped });
     if (execution.messageId && this.options.routingRecord && this.distributed(execution)) {
       this.receivedAt.set(execution.messageId, Date.now());
@@ -1317,9 +1316,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         ...(execution.newSession ? { newSession: true } : {}), ...(execution.mentionGroup?.length ? { mentions: execution.mentionGroup } : {}),
         ...(addressedNumber ? { addressedNumber } : {}) });
     }
-    if (routed) {
-      return this.sendRouted({ text, attachments, execution, onStarted, onFailure });
-    }
+    if (routed) return this.sendRouted({ text, attachments, execution, onStarted, onFailure });
     // The owner window hides this chat's first owner: a new message of the Human never falls through to it. Its own work
     // (an answer to its question, a background report, a Verification result, Main's own message, its provider move) still does.
     const ownWork = Boolean(execution.intentAnswer || execution.deliveryId || execution.verifiedWorkRunId || execution.actor === "main" || execution.ownerWork);
@@ -1373,14 +1370,16 @@ Answer the Human's message above on its own. If that message explicitly tells yo
   }
 
   /** One batch of the primary queue as one run of the primary session. */
-  protected async dispatchBatch(next: PendingSend[], started: () => void): Promise<void> {
+  protected async dispatchBatch(next: PendingSend[], started: () => void, dispatchId?: string): Promise<void> {
     const advertised = await this.delegationCapabilities(next[0]!.execution);
     const owner = this.agentId;
     const merged = mergePendingSends(owner ? next.map(item => ({ ...item, execution: this.withSessionHelpers(owner, item.execution) })) : next, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
     if (next.length > 1) this.events.onProgress(localize("ui.submitting.0.queued.messages.as.one.request.task.mode.model.and.reasoning.use.the.first.message.settings.permissions.use.their.common.allowed.scope", next.length));
     // An older runtime rejects the unknown flag; the guidance then reports the limitation instead.
     const { workIsolation, ...withoutIsolation } = merged.execution;
-    const execution = advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation;
+    // A ledger batch is sent under the ledger's dispatch identity, so the plugin sees which run took it.
+    const execution = { ...(advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation),
+      ...(dispatchId ? { composerDispatchId: dispatchId } : {}) };
     const handoffIds = await this.recordHandoffInputs(next);
     this.primaryRequest = { text: next.map(presentedRequest).join("\n\n") };
     await this.sendOne(merged.text, merged.attachments, execution, (preparationGuidance, startedWith) => {
@@ -1501,6 +1500,7 @@ Answer the Human's current question without cancelling these workflows. For task
       await this.handoffAtBoundary();
       execution = this.withSessionModel(this.agentId, execution);
       execution = await this.ensureProvider(this.agentId, execution);
+      this.dispatchHandedOver = true;
       accepted = await this.runtime.send(this.agentId, request, execution, images);
     }
     this.currentRunId = accepted.runId;
@@ -1672,8 +1672,6 @@ function startedExecution(execution: ExecutionOptions, startedWith: ExecutionOpt
 function presentedRequest(item: { readonly text: string; readonly execution: ExecutionOptions }): string {
   return item.execution.deliveryId ? localize("output.deliveryRequest") : item.text;
 }
-
-
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
 
-const {codexWindows,codexHistory,claudeWindows,createAccountUsageReader,readAccountIdentity} = await importTypeScript('src/infrastructure/agent-factory/providers/provider-account-usage.ts');
+const {codexWindows,codexHistory,claudeWindows,createAccountUsageReader,readAccountIdentity} = await importTypeScript('src/infrastructure/agent-factory/providers/accounts/account-usage.ts');
 const {parseClientMessage} = await importTypeScript('src/protocol/validator.ts');
 
 test('quota windows follow actual durations and preserve independent model buckets', () => {

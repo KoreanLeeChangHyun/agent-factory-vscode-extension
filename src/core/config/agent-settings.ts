@@ -6,8 +6,7 @@ import { parseAgentFastModes, parseModelFastModes, SEMANTIC_MODEL_ROLES, type Ag
 // resolver (Resolver) is a tier above Expert for the conductor queue; it has no fallback, so an unset row means the
 // Human must still select its model. It is not a delegated Main profile and never enters a chat's agentModels.
 export const AGENT_ROLES = ["main", "direct", ...SEMANTIC_MODEL_ROLES, "work", "workLight", "verification", "explore", "scribe", "designer", "resolver"] as const;
-/** Each optional Work profile's fallback when its own setting is empty. */
-export const AGENT_ROLE_FALLBACK: Partial<Record<typeof AGENT_ROLES[number], typeof AGENT_ROLES[number]>> = { workLight: "work", explore: "workLight", scribe: "workLight" };
+// Each optional Work profile's fallback when its own setting is empty is the plugin's (catalog roleFallback, unit E5).
 export type AgentRole = typeof AGENT_ROLES[number];
 /** Roles every complete settings set and preset must contain; older sets omit workLight. */
 export const REQUIRED_AGENT_ROLES = ["main", "work", "verification"] as const;

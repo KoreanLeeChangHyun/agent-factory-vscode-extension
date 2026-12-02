@@ -7,7 +7,7 @@ import { ArchifyHostCondition, ArchifyProblemReport, archifyProblems } from "./a
 import { showPanelLoading, withPageLoader } from "../webview-loading";
 import { locateAgentFactoryExec } from "../../agent-factory/plugin/plugin-locator";
 import { developmentPluginRoot, runtimeExecOverride } from "../../agent-factory/plugin/development-plugin";
-import { defaultPythonCommand, runtimeEnvironment } from "../../agent-factory/providers/process-environment";
+import { defaultPythonCommand, runtimeEnvironment } from "../../agent-factory/providers/setup/process-environment";
 import { configuredDevelopmentPluginRoot, effectiveFactoryPaths } from "../settings/provider-settings";
 
 export const ARCHIFY_VIEW_TYPE = "agentFactory.archify";

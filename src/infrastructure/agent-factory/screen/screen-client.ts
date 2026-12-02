@@ -12,8 +12,8 @@
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { SCREEN_SCHEMA_VERSIONS, type AgentDecisionFields, type AgentHistoryFields, type AgentRunFields, type AgentRunSummary, type EventsHeader,
-  type HistoryConversation, type HistorySnapshot, type ScreenEvent } from "../../../common/types/screen-snapshot";
+import { SCREEN_SCHEMA_VERSIONS, type AgentDecisionFields, type AgentHistoryFields, type AgentQueueFields, type AgentRunFields, type AgentRunSummary,
+  type EventsHeader, type HistoryConversation, type HistorySnapshot, type ScreenEvent, type ScreenQueueItem } from "../../../common/types/screen-snapshot";
 import type { DecisionVerdict } from "../../../common/types/decision";
 import { isMissingFile, readManagedBytes } from "../runtime/managed-files";
 
@@ -31,7 +31,7 @@ export interface HistoryPageRequest {
 }
 
 /** The agent snapshot fields this client reads. */
-type AgentSnapshot = AgentHistoryFields & AgentDecisionFields & AgentRunFields;
+type AgentSnapshot = AgentHistoryFields & AgentDecisionFields & AgentRunFields & AgentQueueFields;
 
 /** The events of a run after a `seq`, and the header naming the run (undefined until the snapshot exists). */
 export interface RunEvents {
@@ -150,6 +150,17 @@ export class ScreenClient {
     // An active run whose snapshot nobody rewrote for its whole `freshUntil`: let the plugin read the run's liveness.
     const fresh = typeof shown.freshUntil === "string" ? Date.parse(shown.freshUntil) : undefined;
     return found.judgement?.active && fresh !== undefined && !(fresh >= this.now()) ? undefined : found;
+  }
+
+  /**
+   * The agent's inputs the queue ledger lists (unit E11): waiting, being sent, or failed before a run took them. Read
+   * from the current agent snapshot (the ledger marks it changed at each write); none when the agent has no snapshot.
+   */
+  public async queue(agentId: string): Promise<readonly ScreenQueueItem[]> {
+    let shown: AgentSnapshot | undefined;
+    try { shown = await this.refreshedAgent(agentId, () => true); }
+    catch (error) { if ((error as { code?: unknown }).code === "agent_not_found") return []; throw error; }
+    return Array.isArray(shown?.queue?.items) ? shown.queue.items : [];
   }
 
   /**

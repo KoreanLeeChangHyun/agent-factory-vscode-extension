@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { readAntigravityUsage } = await importTypeScript("src/infrastructure/agent-factory/providers/antigravity-usage.ts");
-const { readAntigravityQuotaWindows } = await importTypeScript("src/infrastructure/agent-factory/providers/antigravity-usage.ts");
+const { readAntigravityUsage } = await importTypeScript("src/infrastructure/agent-factory/providers/accounts/antigravity-usage.ts");
+const { readAntigravityQuotaWindows } = await importTypeScript("src/infrastructure/agent-factory/providers/accounts/antigravity-usage.ts");
 
 // Recorded from `agy --output-format json -p=/usage` (agy 1.2.13, Google AI Pro).
 const RECORDED = { conversation_id: "", status: "SUCCESS", command: { name: "usage", data: { groups: [

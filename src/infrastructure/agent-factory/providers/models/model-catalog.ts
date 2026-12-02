@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { antigravityExecutable, claudeExecutable, runtimeEnvironment } from "./process-environment";
+import { antigravityExecutable, claudeExecutable, runtimeEnvironment } from "../setup/process-environment";
 
 
 const CLAUDE_PROBE_TTL_MS = 60_000;

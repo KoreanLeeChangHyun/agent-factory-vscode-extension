@@ -49,14 +49,22 @@ export interface ConversationFlow {
 export type FlowRoute = MessageRoute & { readonly restored?: boolean; readonly runtimeCheck?: "absent"; readonly checkedAt?: string };
 
 /**
- * The chosen session never took this message: its delivery failed before any run accepted it (for example a failed
- * provider move), so it neither runs nor waits there. Records written before `sessionStatus: "failed"` existed say so
- * by a session error on a cached, routed message (observed 2026-11-30, message 3758e2d1: A03 kept it as "대기 1").
- * Only meaningful for a message no run carries.
+ * The start failure recorded for this message (unit E11: the queue ledger's record, `startFailure`): the chosen session
+ * never took it (for example a failed provider move), so it neither runs nor waits there. Only meaningful for a message
+ * no run carries; a cancelled message is cancelled.
  */
 export function startFailed(route: FlowRoute | undefined): boolean {
-  if (!route || route.status === "cancelled") return false;
-  return route.sessionStatus === "failed" || Boolean(route.restored && ["completed", "skipped"].includes(route.status) && route.sessionError);
+  return Boolean(route?.startFailure) && route?.status !== "cancelled";
+}
+
+/**
+ * A route saved before unit E11 carries no `startFailure`; it said so by `sessionStatus: "failed"`, or, before that
+ * existed, by a session error on a cached, routed message (observed 2026-11-30, message 3758e2d1: A03 kept it as
+ * "대기 1"). Read once when the saved flow is loaded.
+ */
+function savedRoute(route: FlowRoute): FlowRoute {
+  const failed = !route.startFailure && (route.sessionStatus === "failed" || ["completed", "skipped"].includes(route.status) && Boolean(route.sessionError));
+  return { ...route, restored: true, ...(failed ? { startFailure: { code: "start_failed", ...(route.sessionError ? { message: route.sessionError } : {}) } } : {}) };
 }
 /** An output with the host time it was recorded; restored outputs come from the saved snapshot. */
 export type FlowOutput = ChatOutput & { readonly restored?: boolean; readonly observedAt?: string };
@@ -92,7 +100,7 @@ export class MessageFlowStore {
   public constructor(saved: readonly ConversationFlow[] = []) {
     for (const chat of saved) {
       if (!chat || typeof chat.chatId !== "string" || !Array.isArray(chat.routes) || !Array.isArray(chat.outputs)) continue;
-      this.chats.set(chat.chatId, { ...chat, routes: chat.routes.map(route => ({ ...route, restored: true })),
+      this.chats.set(chat.chatId, { ...chat, routes: chat.routes.map(savedRoute),
         outputs: chat.outputs.map(output => ({ ...output, restored: true })) });
       for (const value of [...Object.values(chat.sessionNumbers ?? {}), ...Object.values(chat.formerConductorNumbers ?? {})]) {
         const match = /^([AS])(\d+)$/.exec(String(value)), prefix = match?.[1] as "A" | "S" | undefined;

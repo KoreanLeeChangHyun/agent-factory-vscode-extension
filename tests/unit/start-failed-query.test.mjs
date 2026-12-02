@@ -64,7 +64,9 @@ test('a pinned query whose provider move fails before any run records a failed s
   const route = latestRoute(routes, 'm-a03');
   assert.ok(route.explanation, 'The pinned choice keeps its explanation ("지정한 세션으로 보냈습니다.")');
   assert.deepEqual([route.status, route.agentId, route.sessionStatus, route.sessionError],
-    ['completed', 'main-chat-c2', 'failed', MIGRATE_ERROR], 'The router chose A03; A03 never took it');
+    ['completed', 'main-chat-c2', undefined, MIGRATE_ERROR], 'The router chose A03; A03 never took it');
+  // Unit E11: one start failure record (the queue ledger's code and message) that every screen shows as it is.
+  assert.deepEqual(route.startFailure, { code: 'dispatch_failed', message: MIGRATE_ERROR });
   assert.deepEqual(records.filter(record => ['started', 'failed'].includes(record.event)).map(record => [record.event, record.agentId, record.reason]),
     [['failed', 'main-chat-c2', MIGRATE_ERROR]]);
   assert.equal(controller.queueLength, 0, 'Nothing waits in the controller');
@@ -90,9 +92,9 @@ test('a retry after the failure is a new attempt: it waits normally, then runs, 
   const moved = new Promise(resolve => { release = resolve; });
   migrateWith(async () => { await moved; });
   void controller.send('인터뷰 답변', [], { taskMode: 'orchestrate', sessionTarget: 'main-chat-c2', messageId: 'm-a03' });
-  await until(() => latestRoute(routes, 'm-a03').status === 'completed' && !latestRoute(routes, 'm-a03').sessionStatus);
+  await until(() => latestRoute(routes, 'm-a03').status === 'completed' && !latestRoute(routes, 'm-a03').startFailure);
   const waiting = latestRoute(routes, 'm-a03');
-  assert.deepEqual([waiting.sessionStatus, waiting.sessionError], [undefined, undefined], 'The earlier failure no longer describes it');
+  assert.deepEqual([waiting.sessionStatus, waiting.sessionError, waiting.startFailure], [undefined, undefined, undefined], 'The earlier failure no longer describes it');
   assert.ok(waiting.explanation);
   const [tracked] = trackRequests({ flows: flowOf(routes).snapshot() });
   assert.deepEqual([tracked.stage, tracked.reason], ['not-started', 'queued'], 'While it is being delivered it waits normally');
@@ -103,6 +105,10 @@ test('a retry after the failure is a new attempt: it waits normally, then runs, 
 });
 
 test('an older saved route of such a failure reloads as failed, also after the runtime confirmed no run', () => {
+  // A route saved by an E11 host carries the ledger's record and reloads unchanged.
+  const recorded = { messageId: 'm-new', producer: 'chat', revision: 1, observedAt: '2026-12-03T00:00:00.000Z', status: 'completed', agentId: 'main-chat-c2',
+    request: '질의', startFailure: { code: 'provider_move_failed', message: MIGRATE_ERROR } };
+  assert.deepEqual(new MessageFlowStore([{ chatId: 'chat', title: 'A03', routes: [recorded], outputs: [] }]).snapshot()[0].routes[0].startFailure, recorded.startFailure);
   // Written before sessionStatus "failed" existed: a completed routing with a session error and no run.
   const legacy = { messageId: 'm-old', producer: 'chat', revision: 3, observedAt: '2026-11-30T16:42:55.711Z', status: 'completed', agentId: 'main-chat-c2',
     request: '인터뷰 답변', explanation: '지정한 세션으로 보냈습니다.', sessionStatus: 'unknown', sessionError: MIGRATE_ERROR };
@@ -110,6 +116,7 @@ test('an older saved route of such a failure reloads as failed, also after the r
   const reloaded = store.snapshot()[0].routes[0];
   assert.equal(reloaded.restored, true);
   assert.equal(startFailed(reloaded), true);
+  assert.deepEqual(reloaded.startFailure, { code: 'start_failed', message: MIGRATE_ERROR }, 'Read once as the start failure record');
   let [tracked] = trackRequests({ flows: store.snapshot() });
   assert.deepEqual([tracked.stage, tracked.reason, tracked.detail], ['failed', 'start-failed', MIGRATE_ERROR]);
   assert.equal(store.markAbsent('chat', 'm-old'), true);

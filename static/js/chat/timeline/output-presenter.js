@@ -184,7 +184,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     const summary = document.createElement("summary");
     summary.setAttribute("aria-label", t("messageFlow.details"));
     const sessionState = run ? run.conflicts?.length ? "conflict" : run.status
-      : globalThis.AgentFactoryRunStatus.unsuccessful.includes(route?.status) ? "not-started" : route?.sessionStatus || (rejected || route?.restored || route?.status === "unknown" ? "unknown" : "waiting");
+      : globalThis.AgentFactoryRunStatus.unsuccessful.includes(route?.status) ? "not-started" : route?.startFailure ? "failed" : route?.sessionStatus || (rejected || route?.restored || route?.status === "unknown" ? "unknown" : "waiting");
     const shown = run?.text ? run.final ? "original" : "streaming"
       : ["not-started", "failed"].includes(sessionState) ? "not-started" : sessionState === "unknown" ? "unknown" : "waiting";
     // No Output (editor) stage: the role was removed on 2026-11-09 and answers show as their sessions wrote them.
@@ -220,7 +220,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     fact("reason", route?.explanation || (route?.reason ? t("messageFlow.reason." + route.reason) : t("messageFlow.unrecorded")));
     fact("sessionModel", run?.model || t("messageFlow.unrecorded"));
     fact("observed", route?.observedAt);
-    fact("sessionError", !run || run.status === "unknown" ? route?.sessionError : undefined);
+    fact("sessionError", !run || run.status === "unknown" ? route?.startFailure?.message || route?.sessionError : undefined);
     details.append(facts);
     if (run && output) {
       const source = document.createElement("button");

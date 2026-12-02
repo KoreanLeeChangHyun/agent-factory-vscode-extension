@@ -9,14 +9,14 @@ import { developmentPluginRoot } from "../../agent-factory/plugin/development-pl
 import {
   canInstallSpecificPluginVersion, detectProviders, pluginVersionIsCurrent, PROVIDER_IDS, PROVIDER_PATH_SETTINGS, providerStatuses,
   type ProviderId, type ProviderPaths, type ProviderStatus, type PluginUpdateMode
-} from "../../agent-factory/providers/provider-detection";
+} from "../../agent-factory/providers/setup/detection";
 import { initializeAgentDefaults, refreshMaestroSet } from "./agent-settings-store";
-import { readProviderModels } from "../../agent-factory/providers/model-catalog";
+import { readProviderModels } from "../../agent-factory/providers/models/model-catalog";
 import { basename, isAbsolute, join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { FACTORY_SOFTWARE_IDS, type FactorySoftwareId, type FactorySoftwarePaths } from "../../../common/types/provider";
-import { probeVersionOutput } from "../../agent-factory/providers/provider-setup";
-import { existingManagedSoftware } from "../../agent-factory/providers/managed-tools";
+import { probeVersionOutput } from "../../agent-factory/providers/setup/setup";
+import { existingManagedSoftware } from "../../agent-factory/providers/setup/managed-tools";
 
 const SECTION = "agentFactory.mainChat";
 

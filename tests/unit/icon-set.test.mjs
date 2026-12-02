@@ -10,7 +10,7 @@ const { paths, roles } = createRequire(import.meta.url)(new URL("static/js/icon-
 
 test("every role icon names an icon of the shared set", function () {
   for (const [role, icon] of Object.entries(roles)) assert.ok(paths[icon], `${role} → ${icon}`);
-  const settings = read("static/js/chat/agent-settings.js");
+  const settings = read("static/js/chat/composer-settings/agent-settings.js");
   assert.match(settings, /AgentFactoryIcons/);
   assert.doesNotMatch(settings, /verification: "M/, "agent settings draws no role icon of its own");
 });
@@ -54,5 +54,5 @@ test("the conductor row and the settings header draw the shared icons", function
   }
   assert.match(read("static/js/settings-home.js"), /AgentFactoryIcons\.paths/);
   assert.match(read("static/js/settings-home.js"), /tools: shared\.tools/, "the settings tools tab keeps the tools icon");
-  assert.match(read("templates/chat.html"), /\/icon-set\.js"><\/script>[\s\S]*\/chat\/agent-settings\.js/);
+  assert.match(read("templates/chat.html"), /\/icon-set\.js"><\/script>[\s\S]*\/chat\/composer-settings\/agent-settings\.js/);
 });

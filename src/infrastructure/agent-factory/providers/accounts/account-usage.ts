@@ -3,12 +3,12 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AccountQuotaWindow, ProviderAccountUsage } from "../../../protocol/messages";
-import { diagnostics, startTimer, type Diagnostics } from "../../../common/diagnostics";
-import { codexExecutable, claudeExecutable, antigravityExecutable, runtimeEnvironment } from "./process-environment";
+import type { AccountQuotaWindow, ProviderAccountUsage } from "../../../../protocol/messages";
+import { diagnostics, startTimer, type Diagnostics } from "../../../../common/diagnostics";
+import { codexExecutable, claudeExecutable, antigravityExecutable, runtimeEnvironment } from "../setup/process-environment";
 import { readAntigravityQuotaWindows } from "./antigravity-usage";
-import { cliInvocation, runAuthProbe } from "./provider-authentication";
-import { readLocalTokenHistory } from "./provider-token-history";
+import { cliInvocation, runAuthProbe } from "./authentication";
+import { readLocalTokenHistory } from "./token-history";
 
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;

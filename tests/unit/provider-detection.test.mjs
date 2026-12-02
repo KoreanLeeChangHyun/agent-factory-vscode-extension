@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-const detection = await importTypeScript("src/infrastructure/agent-factory/providers/provider-detection.ts");
-const { providerCliInstallMethod } = await importTypeScript("src/infrastructure/agent-factory/providers/provider-cli-installer.ts");
-const { readProviderVersionCatalog, sortedVersions } = await importTypeScript("src/infrastructure/agent-factory/providers/provider-version-catalog.ts");
+const detection = await importTypeScript("src/infrastructure/agent-factory/providers/setup/detection.ts");
+const { providerCliInstallMethod } = await importTypeScript("src/infrastructure/agent-factory/providers/setup/cli-installer.ts");
+const { readProviderVersionCatalog, sortedVersions } = await importTypeScript("src/infrastructure/agent-factory/providers/setup/version-catalog.ts");
 
 test("version choices come from release catalogs and respect detected providers", async () => {
   assert.deepEqual(sortedVersions(["1.0.9", "1.0.21", "1.0.9", "1.0.22-alpha.1"]), ["1.0.21", "1.0.9"]);

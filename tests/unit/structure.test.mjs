@@ -409,6 +409,8 @@ test("every chat feature module is loaded before chat.js and installed once", as
   // A shared model script loads before chat.js too but installs no feature: the activity model the timeline's rows, the
   // conductor board and the owner window read (globalThis.agentFactoryActivityRows, split off at unit E4).
   const sharedModels = ["timeline/activity-model.js"];
+  // The model menu order (unit E5 moved it beside the composer settings) is a shared helper, not a feature.
+  const helpers = ["composer-settings/model-order.js"];
   const modules = (await readdir(new URL("../../static/js/chat/", import.meta.url), { recursive: true })).map(name => String(name).split("\\").join("/"))
     .filter(name => name.endsWith(".js") && !centerModules.includes(name));
   assert.ok(modules.length > 0);
@@ -416,6 +418,7 @@ test("every chat feature module is loaded before chat.js and installed once", as
   for (const name of modules) {
     const tagIndex = template.indexOf(`src="{{chatModuleBaseUri}}/chat/${name}"`);
     assert.ok(tagIndex > 0 && tagIndex < chatIndex, name + " must load before chat.js");
+    if (helpers.includes(name)) continue;
     if (sharedModels.includes(name)) {
       assert.ok(tagIndex < template.indexOf(`src="{{chatModuleBaseUri}}/chat/${name.replace("-model.js", "-rows.js")}"`), name + " loads before its rows");
       continue;

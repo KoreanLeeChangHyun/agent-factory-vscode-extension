@@ -95,8 +95,8 @@ async function checkProviderVersions(page) {
   assert.equal(await install.getAttribute('aria-busy'), 'true');
   await emit({ type: 'providers.status', busy: true, errors: {}, providers, versions: installed });
   assert.equal(await install.isVisible(), true);
-  assert.equal(await install.locator('.provider-spinner').count(), 1);
-  assert.equal(await install.locator('.provider-spinner').evaluate(el => getComputedStyle(el).animationName), 'provider-spin');
+  assert.equal(await install.locator('.af-spinner').count(), 1, 'The install shows the shared spinner');
+  assert.equal(await install.locator('.af-spinner').evaluate(el => getComputedStyle(el).animationName), 'af-spin');
   assert.equal(await install.evaluate(el => getComputedStyle(el, '::after').animationName), 'af-loading-sweep');
   assert.equal(await install.evaluate(el => getComputedStyle(el).opacity), '1', 'A running install is not shown as a dim disabled button');
   await install.screenshot({ path: path.join(evidence, 'cli-installing-button.png') });

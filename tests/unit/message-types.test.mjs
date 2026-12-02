@@ -118,9 +118,9 @@ const dynamicSends = {
   // The configuration-only API forwards the already-checked call sites below through canPost.
   'static/js/chat.js message': [],
   // composer.js submit and sendEditedMessage: `message` holds id, text and settings and no `type`, so the spread cannot rename the request.
-  'static/js/chat/composer.js { type: "chat.send", ...message }': ["chat.send"],
+  'static/js/chat/queue/composer.js { type: "chat.send", ...message }': ["chat.send"],
   // providers.js startInstall: its three callers pass literal provider update or CLI install requests.
-  'static/js/chat/providers.js message': ["providers.update", "providers.cli.install"],
+  'static/js/chat/composer-settings/providers.js message': ["providers.update", "providers.cli.install"],
   // bot.js saveBotPrompt: botPromptPending is assigned { requestId, prompt, character } on the preceding lines.
   'static/js/chat/bot.js { type: "bot.prompt.save", ...botPromptPending }': ["bot.prompt.save"],
   // work-units.js: the click handlers of a loop over ["create", "merge", "refresh"].

@@ -205,7 +205,7 @@ async function checkAgentPresets(page) {
   assert.ok(!await surfaces.chat.evaluate(()=>window.saved.model),'Opening settings does not invent a model for an unconfigured project');
   await page.keyboard.press('Escape');
   const {importTypeScript}=await import('../support/import-typescript.mjs');
-  const {factoryAgentPresets}=await importTypeScript('src/infrastructure/agent-factory/providers/provider-defaults.ts');
+  const {factoryAgentPresets}=await importTypeScript('src/infrastructure/agent-factory/providers/setup/defaults.ts');
   const supplied=factoryAgentPresets();
   await initialize('supplied-preview',supplied[0].settings.main.model,{reasoning:supplied[0].settings.main.reasoningEffort,agentModels:{work:supplied[0].settings.work,workLight:supplied[0].settings.workLight,verification:supplied[0].settings.verification}});
   await emit({type:'models.list',models:[...new Set(supplied.flatMap(set=>Object.values(set.settings).map(value=>value.model).filter(Boolean)))]});

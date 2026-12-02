@@ -286,13 +286,13 @@ test("provider settings preserves CLI provenance and distinguishes an unreadable
         "claude-plugin-dependency": "export async function ensureAgentFactoryClaudePlugin() {} export async function readInstalledClaudePluginVersion() { return '1.0.2'; }",
         "antigravity-plugin-dependency": "export async function ensureAgentFactoryAntigravityPlugin() {} export async function installedAntigravityPluginVersion() { return '1.0.1'; }",
         "development-plugin": "export function developmentPluginRoot() {}",
-        "provider-detection": `export const PROVIDER_IDS = ['codex', 'claude', 'antigravity']; export const PROVIDER_PATH_SETTINGS = {};
+        "detection": `export const PROVIDER_IDS = ['codex', 'claude', 'antigravity']; export const PROVIDER_PATH_SETTINGS = {};
           export function providerStatuses() { return PROVIDER_IDS.map(id => ({ id, detected: true, path: id })); }
           export function pluginVersionIsCurrent(installed, required) { return installed?.split('+')[0] === required.split('+')[0]; }
           export function canInstallSpecificPluginVersion() {} export function detectProviders() {}`,
         "agent-settings-store": "export function initializeAgentDefaults() {} export function refreshMaestroSet() {}",
         "model-catalog": "export function readProviderModels() {}",
-        "provider-setup": "export function probeVersionOutput() {}",
+        "setup": "export function probeVersionOutput() {}",
         "managed-tools": "export function existingManagedSoftware() {}"
       };
       build.onResolve({ filter: /.*/ }, args => {

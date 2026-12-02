@@ -120,7 +120,7 @@ test("the runtime client reads history and earlier conversations through the scr
   const fixture = await screenFixture(t);
   const client = new AgentFactoryClient("/unused/exec.py", "/unused");
   client.screenRoot = fixture.ports.root;
-  client.screenProcess = fixture.ports.run;
+  client.pluginProcess = (_script, args) => fixture.ports.run(args);
   const source = { ...snapshot({ agentId: "main-source", entries: [entry("run-0", { agentId: "main-source" })],
     conversation: { id: "conv-source", current: "conv-other" }, page: { before: "run-0b", limit: 100, next: null, total: 2 } }) };
   fixture.setPages([snapshot({ entries: [entry("run-1")], fork: { agentId: "main-source", runId: "run-0", available: true, conversationId: "conv-source", before: "run-0b" },

@@ -1,6 +1,6 @@
-import { runProcess, type ProcessRunner } from "../plugin/plugin-dependency";
-import type { AccountLimits } from "../runtime/agent-client";
-import type { AccountQuotaWindow } from "../../../protocol/messages";
+import { runProcess, type ProcessRunner } from "../../plugin/plugin-dependency";
+import type { AccountLimits } from "../../runtime/agent-client";
+import type { AccountQuotaWindow } from "../../../../protocol/messages";
 
 const USAGE_TIMEOUT_MS = 20_000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;

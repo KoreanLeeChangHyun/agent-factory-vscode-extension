@@ -131,9 +131,9 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       }
       const id = key("message", chat.chatId, messageId), requests = [id];
       if (run) requestOfRun.set(run.runId, followed || id);
-      // A finished routing step only chose a session: without a run the request has not started. A session that never
-      // took it (sessionStatus "failed", or an older cached route with a session error) failed it; it waits nowhere.
-      const startFailed = !run && route && route.status !== "cancelled" && (route.sessionStatus === "failed" || route.restored && ["completed", "skipped"].includes(route.status) && Boolean(route.sessionError));
+      // A finished routing step only chose a session: without a run the request has not started. The start failure the
+      // queue ledger recorded (route.startFailure, unit E11) says the session never took it; it waits nowhere.
+      const startFailed = !run && route && route.status !== "cancelled" && Boolean(route.startFailure);
       const requestStatus = run ? observed(run.status, output.restored && !run.settled) : startFailed ? "failed"
         : route && ["completed", "skipped"].includes(route.status) ? (route.restored ? "unknown" : "waiting") : observed(route?.status, route?.restored);
       const title = route?.request || run?.request || messageId;
@@ -143,7 +143,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       const request = add({ id, kind: report ? "report" : "request", rank: 0, title, interviewAnswer, titleKey: report ? "conductorFlow.report" : undefined, status: requestStatus,
         chatId: chat.chatId, chatTitle: chat.title, sessionRole: chat.sessionRole, messageId, identity: messageId, requests, acknowledged: Boolean(chat.acknowledged?.[messageId]),
         model: run?.model, reasoningEffort: run?.reasoningEffort,
-        agentId: run?.agentId, runId: run?.runId, resultText: run?.text, outcome: run?.outcome, executionStatus: run ? observed(run.status, output.restored && !run.settled) : undefined, taskMode: run?.taskMode, routing: route && { status: observed(route.status, route.restored), agentId: route.agentId, selection: route.selection, explanation: route.explanation, reason: route.reason }, activity, activityPhase: activity ? run?.activity?.phase : undefined, activityEvent: activity && run?.activity && !run?.commentary ? run.activity : undefined, detail: activity || run?.commentary || (startFailed ? route.sessionError || route.explanation : route?.explanation),
+        agentId: run?.agentId, runId: run?.runId, resultText: run?.text, outcome: run?.outcome, executionStatus: run ? observed(run.status, output.restored && !run.settled) : undefined, taskMode: run?.taskMode, routing: route && { status: observed(route.status, route.restored), agentId: route.agentId, selection: route.selection, explanation: route.explanation, reason: route.reason }, activity, activityPhase: activity ? run?.activity?.phase : undefined, activityEvent: activity && run?.activity && !run?.commentary ? run.activity : undefined, detail: activity || run?.commentary || (startFailed ? route.startFailure.message || route.sessionError || route.explanation : route?.explanation),
         sourceMessage: Boolean(route || run?.messageIds?.length), queryOrder: queryOrder++, queryAt: route?.observedAt || run?.startedAt, runStartedAt: runStart(run),
         updatedAt: newest(route?.observedAt, output?.observedAt, run?.updatedAt, run?.finishedAt, run?.startedAt) });
       const agentId = run?.agentId || route?.agentId;

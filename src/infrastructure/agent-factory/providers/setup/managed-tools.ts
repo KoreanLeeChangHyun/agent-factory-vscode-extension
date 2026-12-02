@@ -5,7 +5,7 @@ import { appendFile, chmod, mkdir, open, readFile, rename, rm, stat, writeFile }
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { rootCertificates } from "node:tls";
-import type { FactorySoftwarePaths } from "../../../common/types/provider";
+import type { FactorySoftwarePaths } from "../../../../common/types/provider";
 
 /**
  * Agent Factory keeps the software its runtime uses in one recommended place under the user's home, installed

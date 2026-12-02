@@ -21,11 +21,16 @@ export interface MessageRoute {
   readonly request?: string;
   readonly interviewAnswer?: ExecutionOptions["interviewAnswer"];
   /**
-   * unknown: the session's state after an error is not known (it may have started, or the message waits to be sent again);
-   * failed: the chosen session never took the message, its delivery failed before any run accepted it.
+   * unknown: the session's state after an error is not known (it may have started, or the message waits to be sent again).
+   * `failed` is only in routes saved before unit E11; the store reads them as `startFailure`.
    */
   readonly sessionStatus?: "unknown" | "failed";
   readonly sessionError?: string;
+  /**
+   * The start failure the queue ledger recorded (unit E11; plugin `conductor_queue.py start-failed`, the same code and
+   * message): the chosen session never took the message, so it waits nowhere. Screens show this record as it is.
+   */
+  readonly startFailure?: { readonly code: string; readonly message?: string };
   /**
    * The run this message follows, recorded only on paths that deliver it there: an answer to that run's open decision,
    * or "Continue current request" behind that running run. Request tracking attaches the message to that request.

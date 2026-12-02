@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { selectMaestroModels, maestroForProvider, MAESTRO_CANDIDATES, modelProvider, modelVendor } = await importTypeScript("src/infrastructure/agent-factory/providers/maestro-selection.ts");
+const { selectMaestroModels, maestroForProvider, MAESTRO_CANDIDATES, modelProvider, modelVendor } = await importTypeScript("src/infrastructure/agent-factory/providers/models/maestro-selection.ts");
 const all = ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "gemini-4-argon", "gemini-3.8-flash"];
 const pick = settings => Object.fromEntries(Object.entries(settings).map(([role, value]) => [role, value.model ? `${value.model}${value.reasoningEffort ? ":" + value.reasoningEffort : ""}` : "-"]));
 
@@ -112,4 +112,11 @@ test("in a provider-bound chat Maestro moves only the chat's own role onto that 
   assert.equal(maestroForProvider(selected, "main", "codex", all, current), selected, "already on the bound provider");
   assert.deepEqual(maestroForProvider(selected, "main", "antigravity", catalogs.antigravity, current).main.model, "antigravity/claude-opus-5-5-medium");
   assert.deepEqual(maestroForProvider(selected, "main", "claude", ["gpt-6-astra"], current).main, current, "no candidate keeps the current model");
+});
+
+test("the Maestro preset ranks the same candidates as the plugin's fallback table (one table, unit E5)", async () => {
+  // Maestro is a supplied set (decision Q2: sets stay extension input templates) and the plugin's automatic switch picks
+  // from the same researched ranking (adapters/catalog.py FALLBACK_CANDIDATES). They may not drift apart.
+  const { pluginSwitch } = await import("../support/plugin-switch.mjs");
+  assert.deepEqual(JSON.parse(JSON.stringify(MAESTRO_CANDIDATES)), pluginSwitch().fallbackCandidates);
 });

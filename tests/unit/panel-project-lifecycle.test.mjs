@@ -548,7 +548,7 @@ test("legacy restoration checks acceptance across Main sessions, requeues confir
   assert.ok(view.panel.notices.some(item => item.type === "chat.started" && item.id === "accepted" && item.submission.runId === "run-original"));
   assert.deepEqual(sends, [{ id: "missing", text: "missing", mode: "cli-default", explicit: false }], "a confirmed-unsent input returns to the queue and inherits the session policy");
   assert.ok(view.panel.notices.some(item => item.type === "chat.pending" && item.id === "missing"));
-  assert.equal(f.manager.chatQueue.outbox(view).get("accepted").acceptedAgentId, "main-other");
+  assert.equal(f.manager.chatQueue.outbox(view).get("accepted"), undefined, "an accepted input leaves the outbox (unit E11)");
   offline = true;
   await f.manager.chatQueue.reconcile(view, ["unknown"], false, [{ ...requests[0], id: "unknown" }]);
   assert.equal(f.manager.chatQueue.outbox(view).get("unknown"), undefined);

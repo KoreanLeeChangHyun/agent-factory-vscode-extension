@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { runtimeEnvironment } from "../providers/process-environment";
+import { runtimeEnvironment } from "../providers/setup/process-environment";
 
 // One owner per installed runtime and Extension Host. Its stdin closes on host
 // exit, causing the runtime to stop all retained, independently contained workers.

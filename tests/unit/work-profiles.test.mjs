@@ -427,8 +427,11 @@ test("the Work isolation toggle maps to the runtime flag and validates on the pr
 test("Explorer and Scribe have their own model settings, falling back to the Worker", async () => {
   // Human request 2026-10-06: dedicated Explorer/Scribe model settings.
   const { parseAgentModels, parseAgentFastModes } = await importTypeScript("src/common/types/agent-models.ts");
-  const { AGENT_ROLES, AGENT_ROLE_FALLBACK } = await importTypeScript("src/core/config/agent-settings.ts");
-  const { factoryAgentPresets } = await importTypeScript("src/infrastructure/agent-factory/providers/provider-defaults.ts");
+  const { AGENT_ROLES } = await importTypeScript("src/core/config/agent-settings.ts");
+  // The role fallback table is the plugin's (catalog roleFallback, unit E5); the host sends it with the model list.
+  const { pluginSwitch } = await import("../support/plugin-switch.mjs");
+  const AGENT_ROLE_FALLBACK = pluginSwitch().roleFallback;
+  const { factoryAgentPresets } = await importTypeScript("src/infrastructure/agent-factory/providers/setup/defaults.ts");
   const models = { explore: { model: "claude-haiku-4-5-20251001", reasoningEffort: "low" }, scribe: { model: "claude-sonnet-5-5" } };
   assert.deepEqual(parseAgentModels(models), models);
   assert.deepEqual(parseAgentFastModes({ explore: { "gpt-6-luna": true } }), { explore: { "gpt-6-luna": true } });
@@ -445,6 +448,7 @@ test("Explorer and Scribe have their own model settings, falling back to the Wor
   const context = { state: { role: "main", agentModels: { work: { model: "gpt-expert", reasoningEffort: "high" }, workLight: { model: "gpt-worker", reasoningEffort: "low" }, scribe: { reasoningEffort: "medium" } } },
     agentFastMode: () => false, modelRoute: () => "claude", fastCapable: () => false };
   runInNewContext(section, context);
+  runInNewContext(`ROLE_FALLBACK = ${JSON.stringify(AGENT_ROLE_FALLBACK)};`, context);
   const delegated = runInNewContext("effectiveDelegatedModels()", context);
   assert.deepEqual([delegated.explore.model, delegated.explore.reasoningEffort], ["gpt-worker", "low"]);
   assert.deepEqual([delegated.scribe.model, delegated.scribe.reasoningEffort], ["gpt-worker", "medium"]);
@@ -591,7 +595,7 @@ test("Claude's Fast switch appears only on fast-mode Opus models of an account t
   // an account that turned them on; Codex keeps its Fast tier.
   const { readFile } = await import("node:fs/promises");
   const vm = await import("node:vm");
-  const source = await readFile(new URL("../../static/js/chat/agent-settings.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../static/js/chat/composer-settings/agent-settings.js", import.meta.url), "utf8");
   const start = source.indexOf("  let fastProviders;");
   const end = source.indexOf("  function modelVendor(", start);
   const context = vm.createContext({});

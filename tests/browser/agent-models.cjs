@@ -92,7 +92,8 @@ async function checkAgentModels(page) {
   const emit = value => surfaces.emit(page, value);
   const capability = { model: true, reasoning: true, fast: true, taskModes: ['direct', 'work', 'work-verification'] };
   await emit({ type: 'host.initialize', panelId: 'roles', role: 'main', title: 'Main', model: 'main-model', reasoning: 'medium', fastMode: false, agentModels: { work: { model: 'work-model', reasoningEffort: 'medium', fast: false }, verification: { model: 'verify-model', reasoningEffort: 'high', fast: true } }, agentPermissions: { main: 'bypass', work: 'bypass', verification: 'danger-full-access' }, runtimeAvailable: true, capabilities: { submit: capability, send: capability } });
-  await emit({ type: 'models.list', models: ['main-model', 'work-model', 'verify-model'] });
+  // The host sends the plugin's role fallback table with the model list (unit E5).
+  await emit({ type: 'models.list', models: ['main-model', 'work-model', 'verify-model'], roleFallback: { workLight: 'work', explore: 'workLight', scribe: 'workLight' } });
   await emit({ type: 'agent.defaults', settings: { global: {}, project: {}, projectAvailable: true } });
   assert.equal(await page.locator('#reasoning-button').isVisible(), false);
   await page.locator('#model-button').click();

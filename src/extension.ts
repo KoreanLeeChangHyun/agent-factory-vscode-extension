@@ -7,11 +7,11 @@ import { ensureAgentFactoryClaudePlugin } from "./infrastructure/agent-factory/p
 import { ensureAgentFactoryAntigravityPlugin } from "./infrastructure/agent-factory/plugin/antigravity-plugin-dependency";
 import { developmentPluginRoot, runtimeExecOverride, validateDevelopmentPlugin } from "./infrastructure/agent-factory/plugin/development-plugin";
 import { locateAgentFactoryExec } from "./infrastructure/agent-factory/plugin/plugin-locator";
-import { detectProviders } from "./infrastructure/agent-factory/providers/provider-detection";
+import { detectProviders } from "./infrastructure/agent-factory/providers/setup/detection";
 import { configuredDevelopmentPluginRoot, configuredProviderPaths } from "./infrastructure/vscode/settings/provider-settings";
 import { openWslWorkspace } from "./infrastructure/vscode/work-units/wsl-workspace";
 import { bindAgentSetStorage, initializeAgentDefaults, refreshMaestroSet } from "./infrastructure/vscode/settings/agent-settings-store";
-import { readProviderModels } from "./infrastructure/agent-factory/providers/model-catalog";
+import { readProviderModels } from "./infrastructure/agent-factory/providers/models/model-catalog";
 import { describeError, diagnostics } from "./common/diagnostics";
 
 export interface ProviderAvailability {

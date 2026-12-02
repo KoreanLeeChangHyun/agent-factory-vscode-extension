@@ -141,7 +141,8 @@ test('durable events restore image results and unfinished generations in both re
   // History reads the plugin's history snapshot (refactoring unit E4); the plugin reads the run's images by the same
   // rules (plugin runtime/screen/images.py). The timeline shows them as given.
   const screen = join(dirname(agentsRoot(root)), 'screen');
-  client.screenProcess = async args => {
+  client.pluginProcess = async (script, args) => {
+    assert.equal(script, 'screen.py');
     assert.deepEqual(args, ['history', '--agent', 'main-images', '--conversation', 'current', '--all']);
     const path = join(screen, 'history', 'main-images', 'b'.repeat(24), 'page.json');
     await mkdir(join(screen, 'history', 'main-images', 'b'.repeat(24)), { recursive: true });

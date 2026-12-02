@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
-const environmentModule = await importTypeScript('src/infrastructure/agent-factory/providers/process-environment.ts');
+const environmentModule = await importTypeScript('src/infrastructure/agent-factory/providers/setup/process-environment.ts');
 const { defaultPythonCommand, codexExecutable, configureCodexCli, resolveProviderCli, runtimeEnvironment, claudeExecutable, configureClaudeCli } = environmentModule;
 
 test("selected software directories reach child processes and automatic mode removes the overrides", () => {

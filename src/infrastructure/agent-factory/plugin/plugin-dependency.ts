@@ -1,7 +1,7 @@
 import { localize } from "../../../common/localization";
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
-import { codexExecutable, runtimeEnvironment } from "../providers/process-environment";
+import { codexExecutable, runtimeEnvironment } from "../providers/setup/process-environment";
 
 const LIST_INSTALLED_ARGUMENTS = ["plugin", "list", "--json"] as const;
 const LIST_AVAILABLE_ARGUMENTS = ["plugin", "list", "--available", "--json"] as const;

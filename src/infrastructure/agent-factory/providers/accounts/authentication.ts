@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import type { ProviderAuthMethod, ProviderAuthStatus, ProviderId } from "../../../common/types/provider";
-import { runtimeEnvironment } from "./process-environment";
+import type { ProviderAuthMethod, ProviderAuthStatus, ProviderId } from "../../../../common/types/provider";
+import { runtimeEnvironment } from "../setup/process-environment";
 
 /**
  * Each provider CLI's own authentication commands, taken from its installed help:

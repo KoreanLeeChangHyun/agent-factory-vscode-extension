@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { access, constants, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, win32 } from "node:path";
-import { SETUP_TARGETS, type FactoryDependencyId, type FactoryDependencyStatus, type FactorySoftwarePaths, type ProviderId, type SetupTarget } from "../../../common/types/provider";
-import { cliInvocation } from "./provider-authentication";
+import { SETUP_TARGETS, type FactoryDependencyId, type FactoryDependencyStatus, type FactorySoftwarePaths, type ProviderId, type SetupTarget } from "../../../../common/types/provider";
+import { cliInvocation } from "../accounts/authentication";
 import { defaultPythonCommand, runtimeEnvironment } from "./process-environment";
 
 export { SETUP_TARGETS, type SetupTarget };

@@ -500,7 +500,7 @@ test('supplied sets saved before the Designer row take it in place without a cus
   // Human request 2026-10-21, message c1c85ffb: adding the Designer row must not turn an untouched supplied set custom.
   const f=await fixture();
   const {importTypeScript}=await import('../support/import-typescript.mjs');
-  const {factoryAgentPresets}=await importTypeScript('src/infrastructure/agent-factory/providers/provider-defaults.ts');
+  const {factoryAgentPresets}=await importTypeScript('src/infrastructure/agent-factory/providers/setup/defaults.ts');
   const current=factoryAgentPresets();
   const sets=current.map(set=>{const {designer:_designer,...settings}=set.settings;return {id:set.id,name:set.name,settings};});
   await f.global.update('agentFactory.agentSets.v3',{factoryVersion:1,sets,projectDefaults:{'/project':'factory-codex'},migratedProjects:['/project']});

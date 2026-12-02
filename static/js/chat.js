@@ -1445,7 +1445,7 @@
         break;
       case "models.list":
         if (Array.isArray(message.models)) {
-          chatAgentSettings.setFallbackModels(message.fallbacks);
+          chatAgentSettings.setFallbackModels(message.fallbacks, message.roleFallback);
           chatAgentSettings.setFastProviders(message.fastProviders);
           chatBot.botModelOptions = message.models.filter(model => /^(gpt-|codex-|claude-)[A-Za-z0-9._-]+$/.test(model));
           chatBot.renderBotModels();

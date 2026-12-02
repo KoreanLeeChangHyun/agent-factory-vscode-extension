@@ -3,6 +3,7 @@ import { runUiInNewContext as runInNewContext } from '../support/ui-localization
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
 import { readChatSource } from "../support/chat-source.mjs";
+import { withLedger } from '../support/queue-ledger.mjs';
 
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -29,14 +30,14 @@ function events(extra = {}) {
   return { onBound() {}, onRunningChanged() {}, onAssistantText() {}, onProgress() {}, onActivity() {}, onUsage() {}, onError() {}, ...extra };
 }
 function runtime(extra = {}) {
-  return {
+  return withLedger({
     async activeRun() {},
     async send(agentId, text) { return { agentId, runId: text }; },
     async updates() { return { cursor: 0, updates: [] }; },
     async status() { return { status: 'completed' }; },
     async result() { return { status: 'completed', text: 'done' }; },
     ...extra
-  };
+  });
 }
 
 test('inference occupancy reaches the experiment callback separately from display usage', async () => {
@@ -1261,9 +1262,10 @@ test('a waiting queued message can be withdrawn before dispatch without touching
   const second = controller.send('second', [], { messageId: 'm2' });
   const third = controller.send('third', [], { messageId: 'm3' });
   assert.equal(controller.queueLength, 2);
-  assert.equal(controller.removeQueued('m2'), true);
-  assert.equal(controller.removeQueued('m2'), false, 'a message is withdrawn once');
-  assert.equal(controller.removeQueued('m1'), false, 'the running message is not in the queue');
+  // The plugin ledger judges the withdrawal (unit E11).
+  assert.equal(await controller.removeQueued('m2'), true);
+  assert.equal(await controller.removeQueued('m2'), false, 'a message is withdrawn once');
+  assert.equal(await controller.removeQueued('m1'), false, 'the running message is not in the queue');
   assert.equal(controller.queueLength, 1);
   await second; // The withdrawn send settles instead of hanging.
   terminal.resolve();

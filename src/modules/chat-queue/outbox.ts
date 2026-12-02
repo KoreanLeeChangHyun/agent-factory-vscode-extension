@@ -1,4 +1,8 @@
-/** Durable composer inputs. A dispatch intent must reach storage before the runtime. */
+/**
+ * Durable composer inputs that no run has confirmed yet (unit E11): received, being dispatched, failed before a run
+ * took them, or withdrawn. A dispatch intent reaches storage before the runtime; a send a run accepted leaves the
+ * outbox (the plugin's run and queue ledger records keep it). Entries an older host kept as accepted are dropped.
+ */
 import { randomUUID } from "node:crypto";
 import type { ClientMessage, HostMessage } from "../../protocol/messages";
 import type { ExecutionMode, ExecutionOptions } from "../../common/types/agent-runtime";
@@ -20,7 +24,7 @@ export interface OutboxEntry {
   executionModeExplicit: boolean;
   receivedAt: string;
   scope?: { agentId?: string; conversationId?: string };
-  phase: "queued" | "dispatching" | "accepted" | "failed" | "removed";
+  phase: "queued" | "dispatching" | "failed" | "removed";
   /** Set when the Human cleared a send whose acceptance could not be confirmed; its dispatch record is kept. */
   dismissedAt?: string;
   dispatch?: Dispatch;
@@ -38,12 +42,20 @@ export function unclassifiedFailure(entry: OutboxEntry | undefined): entry is Ou
   return entry?.phase === "failed" && !entry.failure && !entry.dispatch && !entry.started;
 }
 
+/** An entry an older host kept after a run accepted it. */
+function confirmed(entry: OutboxEntry | undefined): boolean {
+  return Boolean(entry?.started) || (entry?.phase as string | undefined) === "accepted";
+}
+
 export class ChatOutbox {
   private writing: Promise<void> = Promise.resolve();
-  private readonly recovering = new Map<string, Promise<Started | undefined>>();
+  private readonly recovering = new Map<string, Promise<Started[]>>();
   constructor(private readonly storage: QueueStorage, private readonly key: string) {}
 
-  entries(): Record<string, OutboxEntry> { return this.storage.get(this.key, {}); }
+  entries(): Record<string, OutboxEntry> {
+    const stored = this.storage.get<Record<string, OutboxEntry>>(this.key, {});
+    return Object.fromEntries(Object.entries(stored).filter(([, entry]) => !confirmed(entry)));
+  }
   get(id: string): OutboxEntry | undefined { return this.entries()[id]; }
 
   private update(change: (entries: Record<string, OutboxEntry>) => void): Promise<void> {
@@ -86,37 +98,37 @@ export class ChatOutbox {
    * was already accepted stays accepted, and the dispatch identity is kept for later inspection.
    */
   async dismiss(id: string): Promise<boolean> {
+    // An older host's record of an accepted send is not an unconfirmed one to close.
+    if (confirmed(this.storage.get<Record<string, OutboxEntry>>(this.key, {})[id])) return false;
     let dismissed = false;
     await this.update(entries => {
       const entry = entries[id];
       if (!entry) { dismissed = true; return; }
-      if (entry.started || entry.phase === "accepted") return;
+      if (confirmed(entry)) return;
       entries[id] = { ...entry, phase: "removed", dismissedAt: new Date().toISOString() };
       dismissed = true;
     });
     return dismissed;
   }
-  async started(event: Started, acceptedAgentId?: string): Promise<void> {
-    await this.update(entries => {
-      if (entries[event.id]) entries[event.id] = { ...entries[event.id]!, phase: "accepted", started: event, dispatch: undefined,
-        acceptedAgentId: acceptedAgentId ?? entries[event.id]!.acceptedAgentId };
-    });
+  /** A run accepted the input: it leaves the outbox. */
+  async started(event: Started): Promise<void> {
+    await this.update(entries => { delete entries[event.id]; });
   }
 
-  private async accept(dispatch: Dispatch, runId: string, guidance?: string): Promise<void> {
+  /** A run accepted the dispatch: its inputs leave the outbox; the acceptance is returned for the view. */
+  private async accept(dispatch: Dispatch, runId: string, guidance?: string): Promise<Started[]> {
+    const accepted: Started[] = [];
     await this.update(entries => {
       for (const id of dispatch.ids) {
-        const entry = entries[id];
-        if (!entry) continue;
-        const request = entry.request;
-        entry.phase = "accepted";
-        entry.acceptedAgentId = dispatch.args[0];
-        entry.dispatch = undefined;
-        entry.started = { type: "chat.started", id, text: request.text, attachments: request.attachments,
+        const request = entries[id]?.request;
+        if (!request) continue;
+        accepted.push({ type: "chat.started", id, text: request.text, attachments: request.attachments,
           submission: { taskMode: request.execution.taskMode ?? "direct", businessMode: request.execution.businessMode ?? "normal",
-            goal: request.execution.goal, runId, acceptedAt: new Date().toISOString(), ...(guidance ? { guidance } : {}) } };
+            goal: request.execution.goal, runId, acceptedAt: new Date().toISOString(), ...(guidance ? { guidance } : {}) } });
+        delete entries[id];
       }
     });
+    return accepted;
   }
 
   /** Preserve real runtime methods' receiver; intercept only composer dispatches. */
@@ -129,7 +141,6 @@ export class ChatOutbox {
         if (!ids.length) return target[property](...args);
         const prior = this.get(ids[0]!)!;
         if (prior.phase === "removed") throw new Error("Composer request was withdrawn");
-        if (prior.started?.submission?.runId && prior.acceptedAgentId) return { agentId: prior.acceptedAgentId, runId: prior.started.submission.runId };
         // submit may explicitly reject agent_exists; the controller then sends to that same
         // session. Keep the durable identity across this fallback, including its new method.
         const options: ExecutionOptions = { ...execution, composerDispatchId: prior.dispatch?.args[2].composerDispatchId ?? `dispatch-${randomUUID()}` };
@@ -158,13 +169,11 @@ export class ChatOutbox {
 
   /** Query first. An explicit retry reuses the exact target and dispatch identity. */
   recover(id: string, runtime: ComposerRuntime, retry = false): Promise<Started | undefined> {
-    const entry = this.get(id);
-    if (entry?.started) return Promise.resolve(entry.started);
-    const dispatch = entry?.dispatch;
+    const dispatch = this.get(id)?.dispatch;
     if (!dispatch) return Promise.resolve(undefined);
     const key = dispatch.args[2].composerDispatchId!;
     const prior = this.recovering.get(key);
-    if (prior) return prior.then(() => this.get(id)?.started);
+    if (prior) return prior.then(accepted => accepted.find(event => event.id === id));
     const operation = (async () => {
       if (!runtime.dispatchAcceptance) throw new Error("Runtime cannot reconcile dispatch identities");
       let accepted = await runtime.dispatchAcceptance(dispatch.args[0], key);
@@ -174,11 +183,10 @@ export class ChatOutbox {
           accepted = await runtime.dispatchPreparedComposer(dispatch.prepared);
         } else accepted = await runtime[dispatch.method](...dispatch.args);
       }
-      if (accepted) await this.accept(dispatch, accepted.runId, accepted.preparationGuidance);
-      return this.get(id)?.started;
+      return accepted ? await this.accept(dispatch, accepted.runId, accepted.preparationGuidance) : [];
     })();
     this.recovering.set(key, operation);
     void operation.finally(() => this.recovering.delete(key)).catch(() => undefined);
-    return operation;
+    return operation.then(accepted => accepted.find(event => event.id === id));
   }
 }

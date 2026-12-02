@@ -8,7 +8,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 const read = name => readFile(new URL('../../' + name, import.meta.url), 'utf8');
 
 test('shim path scanning preserves paths and handles long malformed tokens without retries', async () => {
-  const source = await read('src/infrastructure/agent-factory/providers/process-environment.ts');
+  const source = await read('src/infrastructure/agent-factory/providers/setup/process-environment.ts');
   const start = source.indexOf('function* shimScriptPaths(');
   const code = ts.transpile(source.slice(start, source.indexOf('\n/**', start)), { target: ts.ScriptTarget.ES2022 });
   const paths = runInNewContext(code + ';shimScriptPaths');

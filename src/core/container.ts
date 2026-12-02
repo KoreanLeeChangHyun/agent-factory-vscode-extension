@@ -8,7 +8,7 @@ import { AgentFactoryClient } from "../infrastructure/agent-factory/runtime/agen
 import { StaleLoopSweeper } from "../infrastructure/agent-factory/runtime/stale-loop-sweeper";
 import { AsyncCache } from "../common/async-cache";
 import { developmentPluginRoot, runtimeExecOverride } from "../infrastructure/agent-factory/plugin/development-plugin";
-import { configureFactorySoftware, defaultPythonCommand } from "../infrastructure/agent-factory/providers/process-environment";
+import { configureFactorySoftware, defaultPythonCommand } from "../infrastructure/agent-factory/providers/setup/process-environment";
 import { affectsProviderPaths, affectsPluginUpdateMode, configuredDevelopmentPluginRoot, affectsFactoryPaths, effectiveFactoryPaths } from "../infrastructure/vscode/settings/provider-settings";
 
 type RuntimeConnection = { readonly available: true; readonly client: AgentFactoryClient; readonly projectRoot: string } | { readonly available: false; readonly diagnostic: string };

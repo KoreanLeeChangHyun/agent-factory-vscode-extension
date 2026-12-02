@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { localize } from "../../../common/localization";
-import { discoverWslWorkspace } from "../../agent-factory/providers/wsl-discovery";
+import { discoverWslWorkspace } from "../../agent-factory/providers/setup/wsl-discovery";
 
 /** Native Windows fallback only. Opening a remote URI moves all runtime ownership into WSL. */
 export async function openWslWorkspace(

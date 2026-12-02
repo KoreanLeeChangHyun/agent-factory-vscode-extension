@@ -1,6 +1,6 @@
-import { AGENT_ROLES, mergeAgentSettings, type AgentDefaults } from "../../../core/config/agent-settings";
-import type { AgentModelSetting } from "../../../common/types/agent-models";
-import { MAESTRO_SET_ID, MAESTRO_SET_NAME, maestroFallbackSettings } from "./maestro-selection";
+import { AGENT_ROLES, mergeAgentSettings, type AgentDefaults } from "../../../../core/config/agent-settings";
+import type { AgentModelSetting } from "../../../../common/types/agent-models";
+import { MAESTRO_SET_ID, MAESTRO_SET_NAME, maestroFallbackSettings } from "../models/maestro-selection";
 
 /** Supplied sets removed by the Human (2026-10-17, message f5e66b85); libraries drop them on upgrade. */
 export const RETIRED_FACTORY_SET_IDS = ["factory-mixed", "factory-super"] as const;

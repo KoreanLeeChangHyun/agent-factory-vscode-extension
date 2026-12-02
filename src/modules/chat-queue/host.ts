@@ -9,7 +9,9 @@ import type { AttachmentReference } from "../../common/types/attachment";
 import type { ExecutionOptions } from "../../common/types/agent-runtime";
 import type { ChatRejectionReason, ClientMessage, HostMessage, MessageSubmission } from "../../protocol/messages";
 import { ChatOutbox, unclassifiedFailure, type ComposerRequest, type OutboxFailure } from "./outbox";
-import type { ChatQueuePorts, QueuePanel } from "./ports";
+import type { ChatQueuePorts, LedgerListed, QueuePanel, QueueRuntimeConnection } from "./ports";
+
+type QueueClient = Extract<QueueRuntimeConnection, { available: true }>["client"];
 
 // The queue's host records keep the panel manager's diagnostics scope.
 const hostLog = diagnostics("host.chat");
@@ -179,7 +181,7 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
     cancelled = false): Promise<boolean> {
     const outbox = this.outbox(managed);
     await outbox?.remove(message.id);
-    let removed = managed.controller?.removeQueued(message.id) === true || outbox?.get(message.id)?.phase === "removed";
+    let removed = (await managed.controller?.removeQueued(message.id)) === true || outbox?.get(message.id)?.phase === "removed";
     // An unconfirmed send is cleared only when this host is not sending it now and has not seen it start.
     if (!removed && message.dismiss && !managed.pendingMessageIds?.has(message.id) && !managed.startedMessages?.some(event => event.id === message.id)) {
       removed = outbox ? await outbox.dismiss(message.id) : true;
@@ -201,6 +203,19 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
     if (!await this.withdraw(managed, { id: messageId }, true)) throw new Error(localize("work.query.cancel.unavailable"));
   }
 
+  /** The inputs among `ids` the queue ledger lists for the panel's session; none when it cannot be read. */
+  private async listed(managed: TPanel, runtime: () => Promise<QueueClient>, ids: readonly string[]): Promise<Map<string, LedgerListed>> {
+    const agentId = managed.state.agentId;
+    if (!agentId || !ids.length) return new Map();
+    try {
+      const items = await (await runtime()).queueView?.(agentId) ?? [];
+      return new Map(items.filter(item => item.messageId && ids.includes(item.messageId)).map(item => [item.messageId!, item]));
+    } catch (error) {
+      hostLog.warn("queue.ledger.view.failed", { panelId: managed.state.panelId, error: describeError(error) });
+      return new Map();
+    }
+  }
+
   public async reconcile(managed: TPanel, ids: readonly string[], retry = false, snapshots: readonly ComposerRequest[] = []): Promise<void> {
     // Serialize recovery without waiting on chatSendPreparation: client.ready already owns it.
     if (managed.queueReconciliation) { await managed.queueReconciliation; return; }
@@ -217,14 +232,24 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
       // dispatching it: both need the acceptance record checked before anything else happens.
       const missing = snapshots.filter(item => ids.includes(item.id) && !outbox?.get(item.id) && !known(item.id));
       const unclassified = outbox ? [...new Set(ids)].filter(id => unclassifiedFailure(outbox.get(id)) && !known(id)) : [];
-      const candidates = [...missing.map(item => item.id), ...unclassified.filter(id => !missing.some(item => item.id === id))];
+      // The queue ledger's record answers for an input it lists (unit E11, agent snapshot `queue`): it waits there, or its
+      // start failed. Only an input the ledger does not list needs a search through the runs.
+      const listed = await this.listed(managed, runtime, [...missing.map(item => item.id), ...unclassified]);
+      for (const [id, item] of listed) if (item.status === "failed" && outbox) {
+        const stored = outbox.get(id), request = stored?.request ?? missing.find(entry => entry.id === id)!;
+        await outbox.enqueue(request, stored?.executionMode ?? "cli-default", stored?.executionModeExplicit ?? false, stored?.scope);
+        await outbox.fail(id, { kind: "dispatch", at: new Date().toISOString(), message: item.error?.message || item.error?.code || "start failed" });
+      }
+      const candidates = [...missing.map(item => item.id), ...unclassified.filter(id => !missing.some(item => item.id === id))]
+        .filter(id => listed.get(id)?.status !== "failed");
       const unverified = new Set<string>();
       if (candidates.length && outbox) {
         try {
           const client = await runtime();
           if (!client.messageAcceptances) throw new Error("Runtime cannot reconcile legacy message identities");
           // Routing may have placed the input on another Main session of this project: search every Main session.
-          const accepted = await client.messageAcceptances(candidates);
+          const searched = candidates.filter(id => !listed.has(id));
+          const accepted = searched.length ? await client.messageAcceptances(searched) : {};
           const linked: string[] = [], requeued: string[] = [];
           for (const id of candidates) {
             const stored = outbox.get(id);
@@ -239,8 +264,12 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
               stored?.scope ?? { agentId: managed.state.agentId, conversationId: managed.state.conversationId });
             const prior = accepted[id];
             if (prior) {
-              await outbox.started({ type: "chat.started", id, text: request.text, attachments: request.attachments,
-                submission: { taskMode: request.execution.taskMode ?? "direct", businessMode: request.execution.businessMode ?? "normal", goal: request.execution.goal, runId: prior.runId } }, prior.agentId);
+              // A run took it: it leaves the outbox, and this host remembers the acceptance for the view.
+              const event: Extract<HostMessage, { type: "chat.started" }> = { type: "chat.started", id, text: request.text, attachments: request.attachments,
+                submission: { taskMode: request.execution.taskMode ?? "direct", businessMode: request.execution.businessMode ?? "normal", goal: request.execution.goal, runId: prior.runId } };
+              await outbox.started(event);
+              (managed.startedMessages ??= []).push(event);
+              if (!managed.state.agentId) await this.ports.bindAgent(managed, prior.agentId);
               linked.push(id);
             } else requeued.push(id);
           }
@@ -260,10 +289,8 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
           await this.ports.post(managed, { type: "chat.rejected", id, reason: "other-session" });
           continue;
         }
-        const started = managed.startedMessages?.find(item => item.id === id) ?? outbox?.get(id)?.started;
+        const started = managed.startedMessages?.find(item => item.id === id);
         if (started) {
-          const acceptedAgentId = outbox?.get(id)?.acceptedAgentId;
-          if (!managed.state.agentId && acceptedAgentId) await this.ports.bindAgent(managed, acceptedAgentId);
           await this.ports.post(managed, started);
           continue;
         }
@@ -274,6 +301,7 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
           if (entry?.phase === "dispatching") {
             const event = await outbox!.recover(id, await runtime(), true);
             if (event) {
+              (managed.startedMessages ??= []).push(event);
               if (!managed.state.agentId && entry.dispatch) await this.ports.bindAgent(managed, entry.dispatch.args[0]);
               await this.ports.post(managed, event);
               await this.ports.reconnectController(managed);

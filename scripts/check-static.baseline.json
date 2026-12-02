@@ -5,7 +5,6 @@
   "static/css/base/motion.css @keyframes orbit-spin",
   "static/css/base/motion.css @keyframes run-status-dot-breathe",
   "static/css/base/motion.css @keyframes soft-pulse",
-  "static/css/chat/settings.css @keyframes provider-spin",
   "static/css/chat/welcome.css @keyframes af-command-return",
   "static/css/chat/welcome.css @keyframes af-galaxy-spin",
   "static/css/chat/welcome.css @keyframes af-solo-arcs",

@@ -106,6 +106,20 @@ export interface AgentRunFields extends ScreenHeader {
   readonly activeRun?: { readonly runId: string } | null;
 }
 
+/** One input of the agent snapshot's `queue` (plugin queue ledger, units P10 and E11): waiting, being sent or failed. */
+export interface ScreenQueueItem {
+  readonly id: string;
+  readonly messageId?: string | null;
+  readonly status: "queued" | "dispatching" | "failed";
+  readonly dispatchId?: string | null;
+  readonly error?: { readonly code: string; readonly message?: string };
+}
+
+/** The agent snapshot's `queue`, present while the ledger lists an input of the agent. */
+export interface AgentQueueFields extends ScreenHeader {
+  readonly queue?: { readonly revision: number; readonly hold?: string | null; readonly items: readonly ScreenQueueItem[] };
+}
+
 /** The first line of a run's `events` snapshot. */
 export interface EventsHeader extends ScreenHeader {
   readonly kind: "events";

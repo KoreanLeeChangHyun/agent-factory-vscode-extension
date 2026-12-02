@@ -6,15 +6,15 @@
  * (`canApprove`). The session keeps the verdict it read last, shows it (`onDecision`) and forwards the Human's input: a
  * one-click approval or the queued messages as the answer, each sent as the session's next message.
  *
- * Two things stay here until their units: the queue holds messages behind an open decision (P10 moves the hold to the
- * plugin's queue ledger, E11 shows it), and irreversible operations quoted in the proposal never get one-click approval
- * (`approval.ts`; the Human names them in a reply).
+ * The plugin's queue ledger holds the waiting messages behind an open decision (P10) and gives them as its answer
+ * (`take --answer`, E11). Irreversible operations quoted in the proposal never get one-click approval (`approval.ts`;
+ * the Human names them in a reply).
  */
 import { diagnostics } from "../../common/diagnostics";
 import type { ExecutionOptions } from "../../common/types/agent-runtime";
 import type { DecisionApproval, DecisionVerdict } from "../../common/types/decision";
 import type { MessageSubmission } from "../../protocol/messages";
-import { PrimaryQueue, type QueueEvents, type QueueRuntime, type QueuedMessage } from "../chat-queue/index";
+import { LedgerQueue, type QueueEvents, type QueueRuntime, type QueuedMessage } from "../chat-queue/index";
 import { approvalMessage, describeDecisionApproval } from "./approval";
 
 // Decisions write under the controller's diagnostics scope, as they did inside the controller.
@@ -58,7 +58,7 @@ export interface EndedDecisionRun<TLane extends DecisionLane> {
   readonly lane?: { readonly lane: TLane; readonly execution: ExecutionOptions };
 }
 
-export abstract class SessionDecisions<TItem extends QueuedMessage, TLane extends DecisionLane> extends PrimaryQueue<TItem> {
+export abstract class SessionDecisions<TItem extends QueuedMessage, TLane extends DecisionLane> extends LedgerQueue<TItem> {
   protected pendingDecisionRunId: string | undefined;
   private pendingDecisionCanApprove = false;
   private pendingDecisionApproval: DecisionApproval | undefined;
@@ -154,11 +154,10 @@ export abstract class SessionDecisions<TItem extends QueuedMessage, TLane extend
   public answerDecisionWithQueued(): boolean {
     log.info("decision.answer-with-queued", { agentId: this.agentId, pendingDecisionRunId: this.pendingDecisionRunId, busy: this.busy, queued: this.queuedSends.length });
     if (!this.pendingDecisionRunId || this.busy || this.goalControlPending || !this.queuedSends.length) return false;
-    const batch = this.queuedSends.splice(0);
-    this.events.onQueueChanged?.(this.queueLength);
-    for (const item of batch) this.traceFollow(item.execution, this.pendingDecisionRunId, "answer");
-    const first = batch[0]!;
-    void this.sendAndDrainQueue(first.text, first.attachments, { ...first.execution, actor: "human" }, false, first.onStarted, batch);
+    for (const item of this.queuedSends) this.traceFollow(item.execution, this.pendingDecisionRunId, "answer");
+    const first = this.queuedSends[0]!;
+    // The ledger gives every waiting message as the answer, in one batch (`take --answer`).
+    void this.sendAndDrainQueue(first.text, first.attachments, { ...first.execution, actor: "human" }, false, first.onStarted, [], true);
     return true;
   }
 

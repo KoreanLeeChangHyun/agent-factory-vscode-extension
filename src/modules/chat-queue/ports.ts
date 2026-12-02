@@ -5,6 +5,7 @@
 import type { AttachmentReference } from "../../common/types/attachment";
 import type { ExecutionMode, ExecutionOptions } from "../../common/types/agent-runtime";
 import type { ClientMessage, HostMessage, MessageSubmission } from "../../protocol/messages";
+import type { QueueLedger } from "./ledger";
 
 /** One message waiting for, or taken into, a dispatch of a chat session. */
 export interface QueuedMessage {
@@ -25,9 +26,12 @@ export interface QueueLane<TItem extends QueuedMessage> {
   readonly followUps: TItem[];
 }
 
-/** The runtime capability the queue uses before a dispatch: the session's run that is still active. */
+/** The runtime capabilities the queue uses: the session's run that is still active, and the plugin's queue ledger. */
 export interface QueueRuntime {
   activeRun?(agentId: string): Promise<{ readonly agentId: string; readonly runId: string } | undefined>;
+  /** The plugin queue ledger (unit P10), or the command that reaches it; a runtime without either sends each input alone. */
+  readonly queueLedger?: QueueLedger;
+  queueCommand?(args: readonly string[]): Promise<{ readonly exitCode: number | null; readonly stdout: string; readonly stderr: string }>;
 }
 
 export interface QueueEvents {
@@ -45,8 +49,9 @@ export interface QueueOptions {
 /** The part of a message's route the queue reports: withdrawn, or its session's state after a failed dispatch. */
 export interface QueueRouteChange {
   readonly status?: "cancelled";
-  readonly sessionStatus?: "unknown" | "failed";
+  readonly sessionStatus?: "unknown";
   readonly sessionError?: string;
+  readonly startFailure?: { readonly code: string; readonly message?: string };
 }
 
 /** The distributor record lines the queue writes. */
@@ -99,7 +104,7 @@ export interface ComposerRuntime {
 export interface QueuePanelController {
   readonly running: boolean;
   readonly queueLength: number;
-  removeQueued(messageId: string): boolean;
+  removeQueued(messageId: string): Promise<boolean>;
   reconnect(): Promise<boolean>;
   send(text: string, attachments: readonly AttachmentReference[], execution: ExecutionOptions,
     onStarted?: (submission: MessageSubmission) => void, onFailure?: (error: unknown) => void): Promise<void>;
@@ -129,8 +134,17 @@ export interface QueuePanel {
 export type QueueRuntimeConnection =
   | { readonly available: true; readonly client: ComposerRuntime & {
     /** Accepted runs of these message identities on any Main session of the project. */
-    messageAcceptances?(ids: readonly string[], mainAgentId?: string): Promise<Record<string, DispatchAcceptance>> } }
+    messageAcceptances?(ids: readonly string[], mainAgentId?: string): Promise<Record<string, DispatchAcceptance>>;
+    /** The inputs the queue ledger lists for an agent (agent snapshot `queue`): waiting, being sent, or failed to start. */
+    queueView?(agentId: string): Promise<readonly LedgerListed[]> } }
   | { readonly available: false; readonly diagnostic: string };
+
+/** An input as the agent snapshot's `queue` lists it. */
+export interface LedgerListed {
+  readonly messageId?: string | null;
+  readonly status: "queued" | "dispatching" | "failed";
+  readonly error?: { readonly code: string; readonly message?: string };
+}
 
 /** What the panel adapter supplies to the queue host. */
 export interface ChatQueuePorts<TPanel extends QueuePanel> {

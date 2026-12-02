@@ -1,8 +1,8 @@
 import type * as vscode from "vscode";
 import { PROVIDER_IDS, type ProviderAuthStatus, type ProviderId } from "../../../common/types/provider";
-import { hasLoginCommand, loginTerminalLaunch, probeProviderAuth, type AuthProbe } from "../../agent-factory/providers/provider-authentication";
-import { runtimeEnvironment } from "../../agent-factory/providers/process-environment";
-import type { ProviderStatus } from "../../agent-factory/providers/provider-detection";
+import { hasLoginCommand, loginTerminalLaunch, probeProviderAuth, type AuthProbe } from "../../agent-factory/providers/accounts/authentication";
+import { runtimeEnvironment } from "../../agent-factory/providers/setup/process-environment";
+import type { ProviderStatus } from "../../agent-factory/providers/setup/detection";
 
 export interface ProviderAuthSnapshot {
   readonly auth: Partial<Readonly<Record<ProviderId, ProviderAuthStatus>>>;

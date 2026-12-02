@@ -26,9 +26,9 @@ import type * as PromptShortcutStoreTypes from "../infrastructure/vscode/setting
 import type * as ConductorQueueClientTypes from "../infrastructure/agent-factory/projects/conductor-queue-client";
 import type * as ChatStateTypes from "../modules/chat/chat-state";
 import type * as CliThemeTypes from "../infrastructure/agent-factory/providers/cli-theme";
-import type * as ProviderDetectionTypes from "../infrastructure/agent-factory/providers/provider-detection";
+import type * as ProviderDetectionTypes from "../infrastructure/agent-factory/providers/setup/detection";
 import type * as ProviderSettingsTypes from "../infrastructure/vscode/settings/provider-settings";
-import type * as ProviderVersionCatalogTypes from "../infrastructure/agent-factory/providers/provider-version-catalog";
+import type * as ProviderVersionCatalogTypes from "../infrastructure/agent-factory/providers/setup/version-catalog";
 import type * as ProviderAuthenticationTypes from "../infrastructure/vscode/settings/provider-authentication";
 import type * as AgentClientTypes from "../infrastructure/agent-factory/runtime/agent-client";
 import type * as DecisionApprovalTypes from "../common/types/decision";
@@ -788,7 +788,7 @@ export type HostMessage =
   | { readonly type: "docsAudit.due" }
   | { readonly type: "capabilities.updated"; readonly capabilities: { readonly submit: AgentRuntimeTypes.ExecutionCapabilities; readonly send: AgentRuntimeTypes.ExecutionCapabilities } }
   | { readonly type: "models.list"; readonly models: readonly string[];
-      readonly fallbacks?: Readonly<Record<string, Readonly<Record<string, AgentModelsTypes.AgentModelSetting>>>>;
+      readonly fallbacks?: Readonly<Record<string, Readonly<Record<string, AgentModelsTypes.AgentModelSetting>>>>; readonly roleFallback?: Readonly<Record<string, string>>;
       /** Providers whose account can run Fast now; Claude's fast mode needs usage credits (Human decision 2026-11-10). */
       readonly fastProviders?: readonly string[] }
   | {

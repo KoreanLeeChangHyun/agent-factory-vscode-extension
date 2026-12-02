@@ -42,7 +42,7 @@ import type { DecisionVerdict } from "../../../common/types/decision";
 import { ScreenClient } from "../screen/screen-client";
 import { parseWorkProfile, type WorkProfile } from "../../../common/types/agent-models";
 import { constants as fsConstants, type Dirent } from "node:fs";
-import { antigravityExecutable, claudeExecutable, codexExecutable, defaultPythonCommand, runtimeEnvironment, runtimePythonCommand } from "../providers/process-environment";
+import { antigravityExecutable, claudeExecutable, codexExecutable, defaultPythonCommand, runtimeEnvironment, runtimePythonCommand } from "../providers/setup/process-environment";
 import { sudoHandoffEnvironment } from "../../vscode/chat/sudo-broker";
 import { secretHandoffEnvironment, secretHandoffKeys } from "../../vscode/chat/secret-broker";
 import { noteHandoffEnvironment } from "../../vscode/chat/note-broker";
@@ -77,7 +77,7 @@ import { MANAGED_ID, parsePlanProgress, readAcceptance, readLoopOutput, readReco
 import { type ProcessOutput, executionArguments, executionPolicyArguments, expectedRuntimeHome, runBoundedProcess } from "./runtime-process";
 import { TEAM_PAGE_LENGTH, teamFailure, teamHistoryTasks, teamWorkers } from "../projects/team-presentation";
 import { accountLimits, findSessionRollout, imageOf, progressUpdates, readLatestTokenCount, readNativeGoal, readResetsAt, readTokenCount, readUsedPercent, screenEventUpdates, truncate, usageWindow } from "./runs/run-events";
-import type { ScreenEvent } from "../../../common/types/screen-snapshot";
+import type { ScreenEvent, ScreenQueueItem } from "../../../common/types/screen-snapshot";
 import type { GeneratedImage } from "../../../common/types/generated-image";
 import { checkManagedComponents, isMissingFile, readManagedBytes, realProjectRoot } from "./managed-files";
 import { projectSupervision, projectTaskCommands, projectTaskEntry, projectTaskRun, resultHighlight, resultSummaryLine } from "../projects/project-tasks";
@@ -205,6 +205,7 @@ export interface AgentRuntimeClient {
   sendWorkerCommand?(agentId: string, text: string, commandId: string, expected?: WorkerCommandTarget): Promise<WorkerCommandResult>;
   stopWorkerTask?(agentId: string, loopId: string, workflowId: string, taskId: string): Promise<Record<string, unknown>>;
   handoffWorker?(agentId: string, loopId: string, toModel: string, reason: string, reference: string, trigger?: "human" | "quota"): Promise<Record<string, unknown>>;
+  settingsCommand?(args: readonly string[]): Promise<{ readonly exitCode: number | null; readonly stdout: string; readonly stderr: string }>;
   /**
    * Move an idle Main conversation to a model on another provider (Human request 2026-11-09, message 9cc70399). The same
    * agent continues; its next run starts a new provider session that first reads the recorded conversation.
@@ -267,7 +268,11 @@ export class AgentFactoryClient implements AgentRuntimeClient {
   private readonly workflowSnapshots = new Map<string, { readonly signature: string; readonly observedAt: number; readonly state: Record<string, unknown>; readonly snapshot: Record<string, unknown> }>();
   private locationPromise?: Promise<{ home: string; projectId: string; agentsRoot: string }>;
   /** Screen snapshot reads (refactoring unit E4); the ports are called when used, so tests can replace them. */
-  private readonly screen = new ScreenClient({ run: args => this.screenProcess(args), root: () => this.screenRoot() }, () => this.now());
+  private readonly screen = new ScreenClient({ run: args => this.pluginProcess("screen.py", args), root: () => this.screenRoot() }, () => this.now());
+  /** Plugin commands and an agent's ledger inputs: the queue ledger (E11, `chat-queue`) and settings (E5, `composer-settings`). */
+  public queueCommand(args: readonly string[]) { return this.pluginProcess("conductor_queue.py", args); }
+  public queueView(agentId: string): Promise<readonly ScreenQueueItem[]> { return this.screen.queue(agentId); }
+  public settingsCommand(args: readonly string[]) { return this.pluginProcess("settings.py", args); }
 
   private async location(): Promise<{ home: string; projectId: string; agentsRoot: string }> {
     if (!this.locationPromise) {
@@ -990,18 +995,16 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return page;
   }
 
-  /** Runs `screen.py` with this project's runtime binding. */
-  private async screenProcess(args: readonly string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
-    const location = await this.location();
-    return runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), "screen.py"), ...args,
-      "--project-root", this.projectRoot, "--runtime-home", location.home, "--project-id", location.projectId], COMMAND_TIMEOUT_MS,
-      MAX_PROCESS_OUTPUT_BYTES, pluginRuntimeEnvironment(this.developmentRoot));
+  /** Runs a plugin script (`screen.py`, `conductor_queue.py`) with this project's runtime binding. */
+  private async pluginProcess(script: string, args: readonly string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+    const { home, projectId } = await this.location();
+    return runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), script), ...args, "--project-root", this.projectRoot,
+      "--runtime-home", home, "--project-id", projectId], COMMAND_TIMEOUT_MS, MAX_PROCESS_OUTPUT_BYTES, pluginRuntimeEnvironment(this.developmentRoot));
   }
 
   /** The project's screen snapshot directory. */
   private async screenRoot(): Promise<string> {
-    const location = await this.location();
-    return join(location.home, "projects", location.projectId, "screen");
+    return join(await this.runtimeRoot(), "screen");
   }
 
   /**
@@ -1236,7 +1239,6 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       ...(images.length ? { images } : {})
     };
   }
-
 
   public async cancel(agentId: string, runId: string): Promise<void> {
     await this.command([
@@ -2040,14 +2042,12 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     if (!loop || runStatus.closed.includes(String(loop.state.status))) {
       throw Object.assign(new Error("This worker has no running or stopped task in that loop"), { code: "worker_handoff_scope" });
     }
-    // A new session ID for the receiving side; the earlier session and its records stay unchanged.
-    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-    const toAgent = `work-handoff-${stamp}-${randomUUID().slice(0, 8)}`;
-    // A quota stop moves the task on the conductor's own authority (Human decision 2026-10-18, message 73404444).
-    const quota = trigger === "quota";
+    // A new session ID for the receiving side; the earlier session and its records stay unchanged. A quota stop moves the
+    // task on the conductor's own authority (Human decision 2026-10-18, message 73404444).
+    const toAgent = `work-handoff-${new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}-${randomUUID().slice(0, 8)}`;
     const result = await this.controlLoopCommand(agentId, loopId, loop.state, "handoff", [
-      ...(quota ? ["--actor", "main", "--trigger", "quota"] : ["--actor", "human"]), "--authorization-reference", reference,
-      "--decision-evidence", quota ? "The provider's usage limit ran out; automatic provider switch" : "Human selected Provider handoff in the control center",
+      ...(trigger === "quota" ? ["--actor", "main", "--trigger", "quota"] : ["--actor", "human"]), "--authorization-reference", reference,
+      "--decision-evidence", trigger === "quota" ? "The provider's usage limit ran out; automatic provider switch" : "Human selected Provider handoff in the control center",
       "--to-agent", toAgent, "--to-model", toModel, "--reason", reason]);
     this.projectTaskCache.deleteWhere(() => true);
     return readRecordOrUndefined(result.handoff) ?? { toAgentId: toAgent, toModel };

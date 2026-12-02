@@ -30,8 +30,8 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   function agentSettingRole(role) {
     return role === "main" ? state.role || "main" : role;
   }
-  // Optional Work profiles start from another role's settings until they have their own.
-  const ROLE_FALLBACK = { workLight: "work", explore: "workLight", scribe: "workLight" };
+  // Optional Work profiles start from another role's settings until they have their own: the plugin's table (unit E5).
+  let ROLE_FALLBACK = {};
   // The Designer makes images, so it has no fallback and takes only OpenAI or Google models (Human request 2026-10-21,
   // message c1c85ffb): Anthropic models have no image generator.
   const DELEGATED_ROLES = ["work", "workLight", "verification", "explore", "scribe", "designer"];
@@ -530,7 +530,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   }
 
   let fallbackModels;
-  function setFallbackModels(models) { fallbackModels = models; }
+  function setFallbackModels(models, roleFallback) { fallbackModels = models; if (roleFallback && typeof roleFallback === "object") ROLE_FALLBACK = { ...roleFallback }; }
   function createFallbackModel(role, primary) {
     const cell = document.createElement("span");
     cell.className = "agent-fallback-model"; cell.dataset.agentRole = role;

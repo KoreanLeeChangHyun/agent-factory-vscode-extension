@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importTypeScript } from '../support/import-typescript.mjs';
 
-const { readProviderModels, readClaudeModels, antigravityModels, modelSelectionCatalog } = await importTypeScript('src/infrastructure/agent-factory/providers/model-catalog.ts');
+const { readProviderModels, readClaudeModels, antigravityModels, modelSelectionCatalog } = await importTypeScript('src/infrastructure/agent-factory/providers/models/model-catalog.ts');
 
 test('selection evidence keeps exact IDs, constraints, unknown facts and recoverable detail revisions', async t => {
   const root = await mkdtemp(join(tmpdir(), 'af-model-evidence-'));

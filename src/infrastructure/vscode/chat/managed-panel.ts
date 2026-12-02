@@ -1,4 +1,5 @@
 /** The per-panel chat state the panel manager and its domain collaborators share. */
+import { modelProvider as providerOfModel } from "../../../modules/composer-settings/index";
 import type { AgentRuntimeClient } from "../../agent-factory/runtime/agent-client";
 import { type BotContext, LunaBot } from "../../codex/luna-bot";
 import type { ChatPanelState } from "../../../modules/chat-panels/index";
@@ -13,9 +14,7 @@ export type RuntimeConnection =
   | { readonly available: false; readonly diagnostic: string };
 
 export function modelProvider(model: string | undefined): "codex" | "claude" | "antigravity" | undefined {
-  if (!model) return undefined;
-  if (model.startsWith("antigravity/") || model.startsWith("gemini-")) return "antigravity";
-  return model.startsWith("claude-") ? "claude" : "codex";
+  return model ? providerOfModel(model) : undefined;
 }
 
 export interface ManagedPanel {

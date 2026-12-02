@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-import { defaultPythonCommand, runtimeEnvironment } from "../../agent-factory/providers/process-environment";
+import { defaultPythonCommand, runtimeEnvironment } from "../../agent-factory/providers/setup/process-environment";
 
 /** The steps `release.py apply` announces, in order. */
 export const DEVELOPER_APPLY_STAGES = ["package", "plugin", "install"] as const;
