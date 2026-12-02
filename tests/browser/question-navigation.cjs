@@ -71,9 +71,11 @@ async function checkQuestionNavigation(page) {
   const search = page.locator('#question-search');
   await search.fill('mEsSaGe 998');
   assert.equal(await page.locator('#question-list mark').first().innerText(), 'Message 998');
-  assert.match(await page.locator('.question-search-count').innerText(), /1.*500/);
+  // Searching also covers answers and drawn helper boxes (quick jump, single-uiux G1); each row names its scope.
+  assert.equal(await page.locator('.question-search-count').innerText(), '1 matches · messages 1 · answers 0 · helpers 0');
   assert.equal(await items.count(), 1, 'Search spans all loaded question pages');
-  assert.equal(await items.first().textContent(), 'Message 998');
+  assert.equal(await items.first().locator('.question-item-text').textContent(), 'Message 998');
+  assert.equal(await items.first().locator('.jump-scope').textContent(), 'Message');
   for (const size of [{ width: 465, height: 556 }, { width: 721, height: 402 }]) {
     await page.setViewportSize(size);
     await page.waitForFunction(() => {
@@ -92,7 +94,8 @@ async function checkQuestionNavigation(page) {
   await page.locator('#question-button').click();
   await search.fill('<no matching question>');
   assert.equal(await items.count(), 0);
-  assert.match(await page.locator('#question-list').innerText(), /No matching loaded messages/);
+  assert.match(await page.locator('#question-list .question-empty').innerText(), /No message, answer or helper matches “<no matching question>”\./);
+  assert.equal(await page.locator('#question-list .question-empty .af-empty-action').textContent(), 'Clear search');
   await search.fill('');
   assert.equal(await items.count(), 100);
   await page.keyboard.press('Escape');
@@ -143,7 +146,7 @@ async function checkQuestionNavigation(page) {
   await page.locator('#question-button').click();
   await search.fill('한글'.normalize('NFD'));
   assert.equal(await items.count(), 1);
-  assert.equal(await items.first().textContent(), '한글 질문');
+  assert.equal(await items.first().locator('.question-item-text').textContent(), '한글 질문');
   await search.fill('보고서');
   assert.equal(await items.count(), 1);
   assert.match(await items.first().textContent(), /보고서.md/);

@@ -162,7 +162,7 @@ async function checkBotTalk(page) {
   await require('./settings-fit.cjs').openRecoveryPreferences(page, 'keyboard');
   await page.locator('#settings-tab-keyboard').click();
   assert.equal(await page.locator('#bot-talk-shortcut-row').isVisible(), true);
-  for (const [action, keys] of [['botMenu', 'Alt+Shift+B'], ['botPet', 'Alt+Shift+J']]) {
+  for (const [action, keys] of [['botMenu', 'Alt+Shift+B'], ['botPet', 'Alt+Shift+P']]) {
     await page.locator('[data-shortcut-action="' + action + '"] .shortcut-change').click();
     await page.keyboard.press(keys);
     await page.keyboard.press('Enter');
@@ -177,7 +177,7 @@ async function checkBotTalk(page) {
   await prompt.focus();
   const interactions = () => page.evaluate(() => window.sentMessages.filter(m => m.type === 'bot.interact').length);
   const gestureBefore = await interactions();
-  await page.keyboard.press('Alt+Shift+J');
+  await page.keyboard.press('Alt+Shift+P');
   assert.ok(await interactions() > gestureBefore || await bot.getAttribute('data-gesture') === 'shy', 'Pet shortcut runs the bot action');
   assert.equal(await prompt.evaluate(el => document.activeElement === el), true, 'Action shortcuts keep composer focus');
   await require('./settings-fit.cjs').openRecoveryPreferences(page, 'keyboard');

@@ -1817,7 +1817,8 @@
           if (ended.size && state.timeline.some(stale)) state.timeline = state.timeline.map(item => stale(item) ? { ...item, phase: "completed" } : item);
           if (state.running && message.output.runs.some(run => run.text)) {
             state.chatFeedback = message.output.runs.some(run => !run.final && run.text) ? "streaming" : "response";
-          }
+          } else if (state.running && globalThis.AgentFactoryRunStatus.chatFeedback.beforeOutput.includes(state.chatFeedback) &&
+            message.output.runs.some(run => run.commentary || run.activity)) state.chatFeedback = undefined; // The run has started to work.
           for (const run of message.output.runs) {
             const flows = chatTaskFlow.extractTaskFlows(run.text).flows;
             if (flows.length) {
@@ -2231,6 +2232,8 @@
 
 
   function renderRunStatus() {
+    // The status bar's status item tells the same run state as this line (single-chat package C).
+    chatStatusBar.renderStatusBar();
     // The conversation surface belongs to Router and Output. Managed sessions have their own control-center views.
     const orchestrating = conducting();
     document.getElementById("agent-progress").dataset.glyph = orchestrating ? "conductor" : "single";
@@ -2248,7 +2251,8 @@
     // A run waiting for the user's answer shows no progress line: the answer itself asks (Human 2026-11-13, "이런 상태는 없애자").
     document.getElementById("agent-progress").hidden = (!state.running && !phase) || phase === "decision" || Boolean(state.pendingDecisionRunId);
     document.getElementById("agent-progress").dataset.feedback = phase || "";
-    runElapsed.hidden = !state.running || phase === "checking";
+    // The elapsed time shows once: the status bar's elapsed item, when chosen, already counts it.
+    runElapsed.hidden = !state.running || phase === "checking" || Boolean(statusBar.querySelector('[data-item-id="elapsed"]'));
     const progressing = state.running && state.runExecutionStatus === "running" &&
       (!phase || ["awaiting", "waiting", "streaming", "response"].includes(phase)) && !state.pendingDecisionRunId && !state.cancellationRequested;
     document.querySelector(".composer").classList.toggle("is-progressing", progressing);
@@ -2285,14 +2289,7 @@
       runStatusLabel.textContent = t("feedback.queueBehind");
     }
     runElapsed.textContent = formatElapsed(elapsed);
-    const elapsedItem = statusBar.querySelector('[data-item-id="elapsed"]');
-    if (elapsedItem) {
-      // Replace only the text node so the item's leading icon survives each tick.
-      const label = chatStatusBar.statusLabel("elapsed");
-      const text = [...elapsedItem.childNodes].find(node => node.nodeType === Node.TEXT_NODE);
-      if (text) text.nodeValue = label; else elapsedItem.append(label);
-      elapsedItem.setAttribute("aria-label", label + t("ui.move.with.alt.left.right"));
-    }
+    chatStatusBar.tickElapsed();
     chatStatusBar.refreshStatusPreview();
     if (!elapsedTimerId && !document.hidden) {
       elapsedTimerId = window.setInterval(renderRunStatus, 1000);

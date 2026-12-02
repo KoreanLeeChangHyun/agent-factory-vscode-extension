@@ -24,6 +24,9 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
     { id: "openContracts", group: "history", fallback: "Alt+Shift+K", history: "task-history", historyTab: "contracts", label: () => t("contracts.title") },
     { id: "openTaskHistory", group: "history", fallback: "Alt+Shift+T", history: "task-history", historyTab: "tasks", label: () => t("flow.history") },
     { id: "openConversationHistory", group: "history", fallback: "Alt+Shift+H", questionTab: "history", label: () => t("ui.conversation.history") },
+    // Quick jump (Orca pattern 4, single-uiux G1): the sent-message list with its search focused. Orca's Cmd/Ctrl+J and
+    // Ctrl+Shift+J are VS Code's panel and search-details keys; Alt+Shift+J has no VS Code default and no chat action.
+    { id: "quickJump", group: "history", fallback: "Alt+Shift+J", questionTab: "questions", search: true, label: () => t("ui.shortcuts.quick.jump") },
     { id: "botMenu", group: "bot", bot: true, fallback: "Alt+Shift+B", label: () => t("ui.shortcuts.bot.menu", botDisplayName()) },
     { id: "botFeed", group: "bot", bot: true, fallback: "Alt+Shift+1", button: '[data-bot-action="feed"]', label: () => t("bot.feed") },
     { id: "botPlay", group: "bot", bot: true, fallback: "Alt+Shift+2", button: '[data-bot-action="play"]', label: () => t("bot.play") },
@@ -52,13 +55,16 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
   // Version 1 stored "" for actions that had no default yet; give them one.
   const shortcutDefaultsVersion = 2;
   const legacyEmpty = saved?.shortcutDefaultsVersion !== shortcutDefaultsVersion;
+  // An action added after the bindings were saved takes its default only when no saved binding already uses that key.
+  const savedKeys = new Set(Object.values(saved?.shortcuts || {}).filter(value => typeof value === "string" && value));
   for (const action of shortcutActions) {
     let value = saved?.shortcuts?.[action.id];
     if (legacyEmpty && value === "" && !Object.values(saved?.shortcuts || {}).includes(action.fallback)) value = action.fallback;
     if (Object.hasOwn(legacyShortcuts, value)) value = legacyShortcuts[value];
     const valid = typeof value === "string" && (value ? !shortcutProblem(action, value) : !action.required) &&
       !(value && Object.values(shortcuts).includes(value));
-    shortcuts[action.id] = valid ? value : action.fallback;
+    const added = saved?.shortcuts && !Object.hasOwn(saved.shortcuts, action.id) && !action.required && savedKeys.has(action.fallback);
+    shortcuts[action.id] = valid ? value : added ? "" : action.fallback;
   }
   if (new Set(Object.values(shortcuts).filter(Boolean)).size !== Object.values(shortcuts).filter(Boolean).length) {
     for (const action of shortcutActions) shortcuts[action.id] = action.fallback;
@@ -218,7 +224,7 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
     }
     if (action.questionTab) {
       if (host.state.role !== "main") return;
-      host.chatNavigation.openQuestionMenu(action.questionTab);
+      host.chatNavigation.openQuestionMenu(action.questionTab, { search: action.search === true });
       return;
     }
     if (action.id === "botMenu") { factoryBot.click(); return; }

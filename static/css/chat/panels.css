@@ -294,3 +294,7 @@
 .question-search-count { padding: 2px 0 6px; }
 .question-item:has(.question-match-source) { display: flex; flex-direction: column; align-items: stretch; }
 .question-item mark { color: inherit; background: var(--vscode-editor-findMatchHighlightBackground, #875d1466); }
+/* Quick jump (single-uiux G1): while searching, each row names its scope (message, answer, helper) before its words. */
+.question-item-line { display: flex; align-items: center; gap: var(--af-space-2); min-width: 0; }
+.question-item-line .question-item-text { flex: 1 1 auto; min-width: 0; }
+.question-list > .question-empty { padding: var(--af-space-2) 10px; }

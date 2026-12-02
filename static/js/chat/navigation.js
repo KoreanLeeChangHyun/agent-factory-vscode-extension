@@ -25,9 +25,51 @@ globalThis.AgentFactoryChat.navigation = function (host) {
   questionSearch.addEventListener("keydown", event => {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      questionList.querySelector("[data-question-id]")?.focus();
+      questionList.querySelector("[data-jump-key]")?.focus();
+    }
+    // Quick jump (Orca pattern 4, single-uiux G1): Enter goes to the first result, as the palette's top row.
+    if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      const first = questionList.querySelector("[data-jump-key]");
+      if (!first) return;
+      event.preventDefault();
+      first.click();
     }
   });
+
+  // The timeline's first screen tells a conversation still loading from a first conversation (Orca pattern 9,
+  // single-uiux G1). host.initialize names the agent whose history the host restores when the runtime is available;
+  // that agent's conversation.history, or the host's restore failure, ends the wait. Only the single chat's hero shows it.
+  let historyWait;
+  const emptyGuide = document.createElement("div");
+  emptyGuide.className = "empty-guide";
+  emptyGuide.dataset.roleOnly = "performer";
+  document.getElementById("empty-state")?.append(emptyGuide);
+  window.addEventListener("message", event => {
+    const message = event.data;
+    if (!message || typeof message !== "object") return;
+    if (message.type === "host.initialize") historyWait = message.agentId && message.runtimeAvailable !== false ? message.agentId : undefined;
+    else if (message.type === "conversation.history" && !message.session && message.agentId === historyWait) historyWait = undefined;
+    else if (message.type === "host.notice" && message.level === "error" && /conversation history/i.test(String(message.text || ""))) historyWait = undefined;
+    else return;
+    // After the chat's own handler has applied the same message (its language, its timeline).
+    setTimeout(() => {
+      renderEmptyGuide();
+      if (!questionMenu.hidden) renderQuestionList();
+    }, 0);
+  });
+
+  function renderEmptyGuide() {
+    const loading = historyWait !== undefined;
+    const key = loading ? "loading" : "first";
+    if (emptyGuide.dataset.state === key && emptyGuide.dataset.locale === uiLocale()) return;
+    emptyGuide.dataset.state = key;
+    emptyGuide.dataset.locale = uiLocale();
+    emptyGuide.replaceChildren(loading
+      ? globalThis.AgentFactoryLoading.indicator(t("ui.empty.conversation.loading"))
+      : globalThis.AgentFactoryComponents.emptyState(t("ui.empty.conversation.first"), undefined,
+        { label: t("ui.empty.write.first"), onClick: () => prompt.focus() }));
+  }
+  renderEmptyGuide();
 
   function openSessionMenu() {
     closeSettingMenu(false);
@@ -97,22 +139,122 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     });
   }
 
-  function openQuestionMenu(tabName = "questions") {
+  // The quick-jump shortcut opens this list with its search focused and returns focus where it was on Escape.
+  let returnFocus;
+  function openQuestionMenu(tabName = "questions", options = {}) {
+    const focused = document.activeElement;
     closeSettingMenu(false);
     closeSessionMenu(false);
     renderQuestionList();
     questionMenu.hidden = false;
     questionButton.setAttribute("aria-expanded", "true");
-    selectQuestionTab(tabName);
+    selectQuestionTab(tabName, !options.search);
     positionQuestionMenu();
+    returnFocus = undefined;
+    if (options.search && tabName === "questions") {
+      if (focused && focused !== document.body && !questionMenu.contains(focused)) returnFocus = focused;
+      questionSearch.focus();
+      questionSearch.select();
+    }
   }
 
   function closeQuestionMenu(restoreFocus) {
     questionMenu.hidden = true;
     questionButton.setAttribute("aria-expanded", "false");
+    const back = returnFocus;
+    returnFocus = undefined;
     if (restoreFocus) {
-      questionButton.focus();
+      if (back?.isConnected && !back.closest("[hidden], [inert]")) back.focus();
+      else questionButton.focus();
     }
+  }
+
+  // Quick jump (Orca pattern 4, single-uiux G1) widens the sent-message list instead of opening a second palette: with
+  // words typed it also finds answers and the helper boxes drawn in the timeline, each row naming its scope.
+  const answerWords = new WeakMap();
+  function fold(text) { return String(text ?? "").normalize("NFC").toLocaleLowerCase(uiLocale()); }
+  function messageWords(question) {
+    return [host.displayUserText?.(question) ?? question.text ?? "", ...(question.attachments || []).map(attachment => attachment.name || "")].join("\n");
+  }
+  // An answer's readable words: no interview markers, markdown marks or link targets.
+  function answerText(event) {
+    const cached = answerWords.get(event);
+    if (cached?.source === event.text) return cached.text;
+    const text = String(event.text || "").replace(/<\/?agent-factory-[^>]*>/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/[`*_#>|~]+/g, " ").replace(/\s+/g, " ").trim().normalize("NFC");
+    answerWords.set(event, { source: event.text, text });
+    return text;
+  }
+  // A long answer shows the words around its first match.
+  function snippet(text, query) {
+    let start = Math.max(0, fold(text).indexOf(query) - 30);
+    if (start && /[\uDC00-\uDFFF]/.test(text[start])) start++;
+    return (start ? "…" : "") + text.slice(start, start + 160);
+  }
+  // Only the helper boxes the timeline has drawn (their list and reading stay with unit E7).
+  function helperEntries(positions) {
+    const seen = new Set();
+    return [...document.querySelectorAll("#timeline .helper-row[data-row-key]")].flatMap(row => {
+      const rowKey = row.dataset.rowKey;
+      if (seen.has(rowKey)) return [];
+      seen.add(rowKey);
+      const head = row.querySelector(".helper-head");
+      const label = (head?.getAttribute("aria-label") || head?.textContent || "").replace(/\s+/g, " ").trim();
+      const ownerId = row.closest(".message")?.dataset.id;
+      const position = positions.get(ownerId);
+      return [{ kind: "helper", key: "helper:" + rowKey, rowKey, ownerId, label, words: label + "\n" + (row.dataset.helperAgent || ""), order: (position ?? Number.MAX_SAFE_INTEGER) + 0.5 }];
+    });
+  }
+  function jumpEntries(index, query) {
+    const messages = index.questions.map(event => ({ kind: "message", key: "message:" + event.id, id: event.id, event, order: index.positions.get(event.id) ?? 0 }));
+    if (!query) return messages;
+    const answers = state.timeline.filter(event => event.type === "assistant" && event.phase !== "commentary" && typeof event.text === "string" && event.text.trim())
+      .map(event => ({ kind: "answer", key: "answer:" + event.id, id: event.id, event, label: answerText(event), order: index.positions.get(event.id) ?? 0 }))
+      .filter(entry => fold(entry.label).includes(query));
+    return [
+      ...messages.filter(entry => fold(messageWords(entry.event)).includes(query)),
+      ...answers,
+      ...helperEntries(index.positions).filter(entry => fold(entry.words).includes(query))
+    ].sort((a, b) => a.order - b.order);
+  }
+  // Match by grapheme so case folding and composed Korean never split a displayed character.
+  function markMatches(text, display, query) {
+    text.replaceChildren();
+    if (!query) { text.textContent = display; return; }
+    const segments = Array.from(new Intl.Segmenter(uiLocale(), { granularity: "grapheme" }).segment(display));
+    const folded = segments.map(part => part.segment.toLocaleLowerCase(uiLocale()));
+    const haystack = folded.join("");
+    const ranges = [];
+    for (let offset = 0, match; (match = haystack.indexOf(query, offset)) !== -1; offset = match + query.length) ranges.push([match, match + query.length]);
+    let offset = 0;
+    for (let i = 0; i < segments.length; i++) {
+      const end = offset + folded[i].length;
+      const marked = ranges.some(([start, finish]) => offset < finish && end > start);
+      const last = text.lastChild;
+      if (marked && last?.nodeName === "MARK") last.textContent += segments[i].segment;
+      else if (marked) { const mark = document.createElement("mark"); mark.textContent = segments[i].segment; text.append(mark); }
+      else text.append(document.createTextNode(segments[i].segment));
+      offset = end;
+    }
+  }
+  // The row's first line: its scope while searching, then its words.
+  function itemLine(item, kind, query) {
+    let line = item.querySelector(".question-item-line");
+    if (!line) {
+      line = document.createElement("span");
+      line.className = "question-item-line";
+      const text = document.createElement("span");
+      text.className = "question-item-text";
+      line.append(text);
+      item.prepend(line);
+    }
+    const text = line.querySelector(".question-item-text");
+    line.replaceChildren(...(query ? [globalThis.AgentFactoryComponents.badge(t("ui.jump.scope." + kind), { className: "jump-scope" })] : []), text);
+    return text;
+  }
+  function emptyAction(label, run) {
+    // The list is replaced before the outside-click handler sees the click.
+    return { label: t(label), onClick: event => { event.stopPropagation(); run(); } };
   }
 
   function renderQuestionList() {
@@ -124,17 +266,20 @@ globalThis.AgentFactoryChat.navigation = function (host) {
       host.questionListKey = undefined;
       host.questionElements.clear();
     }
-    questionSearch.placeholder = t("ui.questions.search.loaded");
-    questionSearch.setAttribute("aria-label", t("ui.questions.search.loaded"));
-    const query = questionSearch.value.trim().normalize("NFC").toLocaleLowerCase(uiLocale());
-    const questions = query ? index.questions.filter(question =>
-      [host.displayUserText?.(question) ?? question.text ?? "", ...(question.attachments || []).map(attachment => attachment.name || "")]
-        .join("\n").normalize("NFC").toLocaleLowerCase(uiLocale()).includes(query)) : index.questions;
-    searchCount.textContent = t("ui.questions.matches", questions.length, index.questions.length);
+    questionSearch.placeholder = t("ui.jump.search");
+    questionSearch.setAttribute("aria-label", t("ui.jump.search"));
+    const typed = questionSearch.value.trim();
+    const query = fold(typed);
+    const entries = jumpEntries(index, query);
+    const counts = { message: 0, answer: 0, helper: 0 };
+    for (const entry of entries) counts[entry.kind]++;
+    searchCount.textContent = query ? t("ui.jump.matches", entries.length, counts.message, counts.answer, counts.helper)
+      : index.questions.length ? t("ui.questions.matches", entries.length, index.questions.length) : "";
     const pageSize = 100;
-    host.questionPageStart = Math.min(host.questionPageStart, Math.max(0, Math.floor((questions.length - 1) / pageSize) * pageSize));
-    const visible = questions.slice(host.questionPageStart, host.questionPageStart + pageSize);
-    const key = [index.id, query, host.questionPageStart, questions.length, uiLocale(), ...visible.map(event => [eventVersion(event), host.secureMessage?.(event)])].join(":");
+    host.questionPageStart = Math.min(host.questionPageStart, Math.max(0, Math.floor((entries.length - 1) / pageSize) * pageSize));
+    const visible = entries.slice(host.questionPageStart, host.questionPageStart + pageSize);
+    const key = [index.id, query, host.questionPageStart, entries.length, uiLocale(), historyWait !== undefined, ...visible.map(entry =>
+      entry.kind === "helper" ? entry.key + entry.label : [entry.key, eventVersion(entry.event), entry.kind === "message" ? host.secureMessage?.(entry.event) : ""])].join(":");
     if (host.questionListKey === key) return;
     host.questionListKey = key;
     const fragment = document.createDocumentFragment();
@@ -152,27 +297,42 @@ globalThis.AgentFactoryChat.navigation = function (host) {
         event.stopPropagation();
         host.questionPageStart += offset;
         renderQuestionList();
-        questionList.querySelector("[data-question-id]")?.focus();
+        questionList.querySelector("[data-jump-key]")?.focus();
       });
       button.addEventListener("keydown", handleQuestionListKeydown);
       fragment.append(button);
     }
-    if (questions.length > pageSize) pageButton("previous", "ui.history.previous", host.questionPageStart > 0, -pageSize);
-    visible.forEach(function (question) {
+    if (entries.length > pageSize) pageButton("previous", "ui.history.previous", host.questionPageStart > 0, -pageSize);
+    visible.forEach(function (entry) {
+      if (entry.kind !== "message") {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "question-item";
+        Object.assign(item.dataset, { jumpKey: entry.key, jumpKind: entry.kind });
+        markMatches(itemLine(item, entry.kind, query), entry.kind === "answer" ? snippet(entry.label, query) : entry.label, query);
+        item.addEventListener("click", function () {
+          closeQuestionMenu(false);
+          if (entry.kind === "answer") jumpToEntry(entry.id);
+          else jumpToHelper(entry);
+        });
+        item.addEventListener("keydown", handleQuestionListKeydown);
+        const row = document.createElement("div");
+        row.className = "question-row";
+        row.append(item);
+        fragment.append(row);
+        return;
+      }
+      const question = entry.event;
       retained.add(question.id);
       let item = host.questionElements.get(question.id);
       if (!item) {
         item = document.createElement("button");
         item.type = "button";
         item.className = "question-item";
-        item.dataset.questionId = question.id;
-
-        const text = document.createElement("span");
-        text.className = "question-item-text";
-        item.append(text);
+        Object.assign(item.dataset, { questionId: question.id, jumpKey: entry.key, jumpKind: "message" });
         item.addEventListener("click", function () {
           closeQuestionMenu(false);
-          jumpToQuestion(question.id);
+          jumpToEntry(question.id);
         });
         item.addEventListener("keydown", handleQuestionListKeydown);
         const row = document.createElement("div");
@@ -199,30 +359,9 @@ globalThis.AgentFactoryChat.navigation = function (host) {
       copy.disabled = typeof question.text !== "string" || !question.text.length;
       const attachmentNames = (Array.isArray(question.attachments) ? question.attachments : [])
         .map(function (attachment) { return attachment.name; }).filter(Boolean);
-      const matchingAttachments = query ? attachmentNames.filter(name => name.normalize("NFC").toLocaleLowerCase(uiLocale()).includes(query)) : [];
+      const matchingAttachments = query ? attachmentNames.filter(name => fold(name).includes(query)) : [];
       const label = (host.displayUserText?.(question) ?? question.text)?.trim() || (attachmentNames.length ? t("ui.attachments.c53076") + attachmentNames.join(", ") : t("ui.message.with.attachments"));
-      const text = item.firstElementChild;
-      text.replaceChildren();
-      const display = label.normalize("NFC");
-      if (!query) text.textContent = display;
-      else {
-        // Match by grapheme so case folding and composed Korean never split a displayed character.
-        const segments = Array.from(new Intl.Segmenter(uiLocale(), { granularity: "grapheme" }).segment(display));
-        const folded = segments.map(part => part.segment.toLocaleLowerCase(uiLocale()));
-        const haystack = folded.join("");
-        const ranges = [];
-        if (query) for (let offset = 0, match; (match = haystack.indexOf(query, offset)) !== -1; offset = match + query.length) ranges.push([match, match + query.length]);
-        let offset = 0;
-        for (let i = 0; i < segments.length; i++) {
-          const end = offset + folded[i].length;
-          const marked = ranges.some(([start, finish]) => offset < finish && end > start);
-          const last = text.lastChild;
-          if (marked && last?.nodeName === "MARK") last.textContent += segments[i].segment;
-          else if (marked) { const mark = document.createElement("mark"); mark.textContent = segments[i].segment; text.append(mark); }
-          else text.append(document.createTextNode(segments[i].segment));
-          offset = end;
-        }
-      }
+      markMatches(itemLine(item, "message", query), label.normalize("NFC"), query);
       item.querySelector(".question-match-source")?.remove();
       if (matchingAttachments.length) {
         const source = document.createElement("span");
@@ -232,8 +371,22 @@ globalThis.AgentFactoryChat.navigation = function (host) {
       }
       fragment.append(item.parentElement);
     });
-    if (questions.length > pageSize) pageButton("next", "ui.history.next", host.questionPageStart + pageSize < questions.length, pageSize);
-    if (!questions.length) fragment.append(sessionEmpty(t(query ? "ui.questions.no.matches" : "ui.no.user.questions.yet")));
+    if (entries.length > pageSize) pageButton("next", "ui.history.next", host.questionPageStart + pageSize < entries.length, pageSize);
+    // An empty list says which empty it is and the next step (Orca pattern 9, single-uiux G1).
+    if (!entries.length) {
+      const components = globalThis.AgentFactoryComponents;
+      if (query) fragment.append(components.emptyState(t("ui.jump.no.matches", typed), "question-empty", emptyAction("ui.empty.clear.search", () => {
+        questionSearch.value = "";
+        host.questionPageStart = 0;
+        renderQuestionList();
+        questionSearch.focus();
+      })));
+      else if (historyWait !== undefined) fragment.append(globalThis.AgentFactoryLoading.indicator(t("ui.empty.conversation.loading"), "question-empty"));
+      else fragment.append(components.emptyState(t("ui.no.user.questions.yet"), "question-empty", emptyAction("ui.empty.write.first", () => {
+        closeQuestionMenu(false);
+        prompt.focus();
+      })));
+    }
     questionList.replaceChildren(fragment);
     for (const id of host.questionElements.keys()) if (!retained.has(id)) host.questionElements.delete(id);
   }
@@ -251,12 +404,15 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     const index = items.indexOf(event.currentTarget);
     const offset = event.key === "ArrowDown" ? 1 : -1;
     event.preventDefault();
+    // Up from the first result returns to the search, as in a palette.
+    if (!copy && index === 0 && offset < 0) { questionSearch.focus(); return; }
     items[(index + offset + items.length) % items.length]?.focus();
   }
 
-  function jumpToQuestion(id) {
+  // A sent message or an answer: the page window moves to it when it is not drawn.
+  function jumpToEntry(id) {
     const position = indexedTimeline().positions.get(id);
-    if (position === undefined || state.timeline[position].type !== "user") return;
+    if (position === undefined || !["user", "assistant"].includes(state.timeline[position].type)) return;
     cancelAnimationFrame(host.autoScrollFrame);
     host.followLatest = false;
     if (!host.messageElements.has(id)) {
@@ -267,12 +423,29 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     const target = host.messageElements.get(id);
     if (!target) return;
     updateAutoScrollControl();
-    target.scrollIntoView({ block: "center" });
+    // A long answer starts at its top; a short one sits in the middle.
+    const timeline = target.closest(".timeline") || document.getElementById("timeline");
+    target.scrollIntoView({ block: timeline && target.offsetHeight > timeline.clientHeight * 0.8 ? "start" : "center" });
+    if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
     target.focus({ preventScroll: true });
     target.classList.add("message-jump-target");
     window.setTimeout(function () {
       target.classList.remove("message-jump-target");
     }, 1200);
+  }
+
+  // A helper box drawn in the timeline; its owner's message is drawn first when the box went out of the page window.
+  function jumpToHelper(entry) {
+    const find = () => [...document.querySelectorAll("#timeline .helper-row")].find(row => row.dataset.rowKey === entry.rowKey);
+    let row = find();
+    if (!row && entry.ownerId) { jumpToEntry(entry.ownerId); row = find(); }
+    if (!row) return;
+    cancelAnimationFrame(host.autoScrollFrame);
+    host.followLatest = false;
+    updateAutoScrollControl();
+    row.scrollIntoView({ block: "center" });
+    if (!row.hasAttribute("tabindex")) row.tabIndex = -1;
+    row.focus({ preventScroll: true });
   }
 
   function renderSessionList() {

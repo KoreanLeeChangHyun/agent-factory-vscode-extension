@@ -369,3 +369,8 @@
 @media (prefers-reduced-motion: reduce) {
   .empty-state .role-signals { display: none; }
 }
+
+/* Under the single chat's role flow: still loading this conversation, or nothing yet with the first step
+   (Orca pattern 9, single-uiux G1). */
+.empty-state .empty-guide { margin-top: 14px; font-size: 12px; }
+.empty-state .empty-guide :is(.af-empty, .af-loading) { justify-content: center; padding: 0; }

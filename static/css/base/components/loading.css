@@ -38,6 +38,10 @@
 /* Nothing to show yet: one quiet line where the list would be. */
 .af-empty { margin: 0; padding: var(--af-space-3) 0; color: var(--af-muted); font-size: 12px; line-height: 18px; }
 .af-empty[hidden] { display: none; }
+/* The next step, when the empty state names one: a quiet action on the same line, wrapping below on narrow views. */
+.af-empty:has(> .af-empty-action) { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--af-space-2); row-gap: var(--af-space-1); }
+.af-empty-text { min-width: 0; overflow-wrap: anywhere; }
+.af-empty-action { flex: none; }
 
 /* Refresh keeps the current content and sweeps a thin bar along the top of the region's scrolling box.
    A background stays at the visible top of a scroll container and never shifts grid or flex layouts. */
