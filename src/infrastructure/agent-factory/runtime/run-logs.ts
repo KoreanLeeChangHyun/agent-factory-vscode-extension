@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { checkManagedComponents, isMissingFile, readManagedBytes } from "./managed-files";
 import { MANAGED_ID } from "./runtime-records";
 import { fileStep, providerStep, traceStep, wireStep, type LogStep } from "./run-log-steps";
-import { historyPresentation } from "./history-presentation";
+import { historyPresentation } from "../../../modules/timeline";
 import { resultHighlight, resultSummaryLine } from "../projects/project-tasks";
 import { readUsageAnalysis } from "./usage-analysis";
 

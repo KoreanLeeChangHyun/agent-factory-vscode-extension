@@ -1,10 +1,9 @@
-import { OWNER_MENTION_MARKER, OWNER_RESERVATION_MARKER } from "../../../modules/chat/owner-mentions";
-import { PROVIDER_MIGRATION_MARKER } from "../../../modules/chat/provider-migration";
-import type { MessageSubmission } from "../../../protocol/messages";
-import type { TaskMode } from "./agent-client";
-import { USER_SHELL_CONTEXT_END, USER_SHELL_CONTEXT_START, isUserShellContextBody } from "../../../modules/chat/user-shell-context";
+import type { TaskMode } from "../../../common/types/agent-runtime";
 import { CHILD_REPORT_READ_GUIDANCE, WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_GUIDANCE, WORKFLOW_REPORT_GUIDANCE, WORKFLOW_DECISION_GUIDANCE,
-  RELAY_ONLY_CHILD_REPORT_GUIDANCE, RELAY_ONLY_WORKFLOW_REPORT_GUIDANCE, FOLLOW_THROUGH_CHILD_REPORT_GUIDANCE, EXPERT_HELPER_CHILD_REPORT_GUIDANCE } from "./workflow-notification";
+  RELAY_ONLY_CHILD_REPORT_GUIDANCE, RELAY_ONLY_WORKFLOW_REPORT_GUIDANCE, FOLLOW_THROUGH_CHILD_REPORT_GUIDANCE, EXPERT_HELPER_CHILD_REPORT_GUIDANCE,
+  OWNER_MENTION_MARKER, OWNER_RESERVATION_MARKER, PROVIDER_MIGRATION_MARKER, USER_SHELL_CONTEXT_END, USER_SHELL_CONTEXT_START,
+  isUserShellContextBody } from "../../../common/request-envelope";
+import type { HistorySubmission as MessageSubmission } from "../ports";
 
 /**
  * Every opening the session controller's laneContext records: an internal session answering beside another one, or one

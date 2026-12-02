@@ -256,7 +256,7 @@ async function main() {
       let source = fs.readFileSync(target);
       if (url.pathname === '/static/js/chat.js' && (process.argv.includes('--chat-performance-only') || process.argv.includes('--conversation-scale-only') || process.argv.includes('--ui-ux-safety-only'))) {
         if (process.env.CHAT_PERFORMANCE_BASELINE) source = fs.readFileSync(process.env.CHAT_PERFORMANCE_BASELINE);
-        source = Buffer.from(source.toString().replace(/\}\)\(\);\s*$/, 'window.performanceChat = { state, persistNow, renderTimeline, indexedTimeline, messageElements, messageViewStates, pendingPreviews };\n})();'));
+        source = Buffer.from(source.toString().replace(/\}\)\(\);\s*$/, 'window.performanceChat = { state, persistNow: chatPersistence.persistNow, renderTimeline: chatTimeline.renderTimeline, indexedTimeline: chatTimeline.indexedTimeline, messageElements: chatTimeline.messageElements, messageViewStates: chatTimeline.messageViewStates, pendingPreviews: chatTimeline.pendingPreviews };\n})();'));
       }
       response.end(source);
     } else response.writeHead(404).end();
@@ -382,7 +382,7 @@ async function main() {
     }
     if (process.argv.includes(inlineScenarios.historyGuidance)) {
       const { build } = require('esbuild');
-      const compiled = await build({ entryPoints: [path.join(root, 'src/infrastructure/agent-factory/runtime/history-presentation.ts')], bundle: true, write: false, platform: 'node', format: 'esm' });
+      const compiled = await build({ entryPoints: [path.join(root, 'src/modules/timeline/index.ts')], bundle: true, write: false, platform: 'node', format: 'esm' });
       const { historyPresentation } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
       const guidance = '\n\n[Orchestrator mode]\nThis is ordinary conversation in orchestrator mode, not a Human-selected workflow.\nRecorded internal instructions.\n[End orchestrator mode]';
       const human = '원문 [Orchestrator mode] · 직접 입력한 Maestro\n\n```text\n[Orchestrator mode]\n사용자 인용 코드\n[End orchestrator mode]\n```\n첨부 설명: image.png';

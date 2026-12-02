@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { importTypeScript } from '../support/import-typescript.mjs';
 
 const { ChatOutputPresenter } = await importTypeScript('src/modules/chat/output-presenter.ts');
-const source = await readFile(new URL('../../static/js/chat/output-presenter.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../../static/js/chat/timeline/output-presenter.js', import.meta.url), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test('controller publishes tool observations to the output consumed by the conductor screen', async () => {

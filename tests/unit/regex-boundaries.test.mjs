@@ -29,7 +29,7 @@ test('shim path scanning preserves paths and handles long malformed tokens witho
 
 test('malformed long fences remain literal and do not block request parsing', async () => {
   const { requestFields } = await importTypeScript('src/infrastructure/agent-factory/runtime/request-presentation.ts');
-  const { historyPresentation } = await importTypeScript('src/infrastructure/agent-factory/runtime/history-presentation.ts');
+  const { historyPresentation } = await importTypeScript('src/modules/timeline/index.ts');
   const input = '`'.repeat(200_000) + '\r!\nOriginal request';
   runInNewContext('result = requestFields("## Goal" + String.fromCharCode(10) + input)', { requestFields, input }, { timeout: 1000 });
   const context = { historyPresentation, input };

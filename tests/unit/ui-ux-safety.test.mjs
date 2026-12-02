@@ -137,7 +137,8 @@ test('hidden control views stop polling and visible views resume without duplica
 });
 
 test('expensive streaming previews coalesce new fragments and a full render can flush the latest text', async () => {
-  const source = await readFile('static/js/chat.js', 'utf8');
+  // Previews are timeline entries (chat/timeline/entries.js, moved from chat.js at unit E4).
+  const source = await readFile('static/js/chat/timeline/entries.js', 'utf8');
   const code = source.slice(source.indexOf('  function schedulePreviewRender('), source.indexOf('  // Parse the whole document'));
   let clock = 0, pendingTimer, frame;
   const item = { id: 'stream', text: 'one' }, painted = [];
@@ -193,7 +194,8 @@ test('child status shares an incremental projection, retains actions beyond 400 
 });
 
 test('draft persistence reuses all accepted identities without revisiting historical route properties', async t => {
-  const script = await readFile('static/js/chat.js', 'utf8');
+  // Saving moved to chat/timeline/persistence.js (unit E4).
+  const script = await readFile('static/js/chat/timeline/persistence.js', 'utf8');
   const helper = script.slice(script.indexOf('  function persistenceMetadata('), script.indexOf('  // Select the existing restoration window'));
   let visits = 0;
   const ids = Array.from({ length: 20000 }, (_, i) => 'message-' + i);

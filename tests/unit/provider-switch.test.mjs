@@ -147,7 +147,7 @@ test("the switch notice follows the chat's whole role set, not the roles one sen
 test("restored history hides the context of a session that took the chat over after a usage limit", async () => {
   // Observed 2026-10-18: after a host restart, the turns of the session that continued on claude showed every guidance
   // block and the raw work report as user messages, because only the "answering while" opening was recognized.
-  const { historyPresentation } = await importTypeScript("src/infrastructure/agent-factory/runtime/history-presentation.ts");
+  const { historyPresentation } = await importTypeScript("src/modules/timeline/index.ts");
   // The recorded preparation envelope, as conversation-history.test.mjs records it.
   const preparation = '\n\n[Managed submission preparation; system context, not Human text]\n' +
     JSON.stringify({ schemaVersion: 1, kind: 'managed-submission-preparation', git: { collectedAt: '2026-09-19T00:00:00Z', availability: 'available', changes: [{ status: '??', path: 'new\nfile' }] }, instructions: [] }) +
@@ -226,7 +226,7 @@ test("an idle primary moves at once when the Human picks another provider, and a
 });
 
 test("the background reading turn of a moved session is not shown as the Human's message", async () => {
-  const { historyPresentation } = await importTypeScript("src/infrastructure/agent-factory/runtime/history-presentation.ts");
+  const { historyPresentation } = await importTypeScript("src/modules/timeline/index.ts");
   const { providerMigrationMessage } = await importTypeScript("src/modules/chat/provider-migration.ts");
   const presented = historyPresentation(providerMigrationMessage("gpt-6-astra"), "direct", false);
   assert.equal(presented.text, "");

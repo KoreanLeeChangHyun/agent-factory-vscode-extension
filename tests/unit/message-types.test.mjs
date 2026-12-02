@@ -15,7 +15,7 @@ const panelManagerPath = "src/infrastructure/vscode/chat/chat-panel-manager.ts";
 const contractPanelPath = "src/infrastructure/vscode/windows/contract-panel.ts";
 
 /** The chat webview: chat.js and its feature modules. Its requests go through parseClientMessage. */
-const isChatSource = path => ["static/js/chat.js", "static/js/control-home.js", "static/js/settings-home.js"].includes(path) || /^static\/js\/chat\/[^/]+\.js$/.test(path);
+const isChatSource = path => ["static/js/chat.js", "static/js/control-home.js", "static/js/settings-home.js"].includes(path) || /^static\/js\/chat\/(?:[^/]+\/)?[^/]+\.js$/.test(path);
 /** The contract panel is a second webview whose host reads its requests without parseClientMessage. */
 const contractSource = "static/js/contracts.js";
 const secretManagerSource = "static/js/secret-manager.js";

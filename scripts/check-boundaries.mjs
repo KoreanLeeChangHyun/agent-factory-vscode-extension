@@ -1,11 +1,15 @@
 // Mechanical check of the extension's module boundaries (docs/skills/design-workspace-architecture, "의존 규칙").
 //
 //   node scripts/check-boundaries.mjs            fail on any violation that is not in the recorded baseline
-//   node scripts/check-boundaries.mjs --update   only remove fixed entries and lower ceilings; never adds a violation
+//   node scripts/check-boundaries.mjs --update   only remove fixed entries, narrow shrunk cycles and lower ceilings; never adds a violation
 //   node scripts/check-boundaries.mjs --init     record today's violations as the baseline (refactoring phase 1 only)
 //
 // The baseline is a ratchet: a violation that is not recorded fails, a recorded one that no longer exists also fails
 // until --update removes it, and a recorded oversized file may shrink but never grow.
+//
+// The layout part enforces the directory hierarchy ("디렉터리 계층과 새 코드의 위치"): code files only under known roots
+// and depths, no prefixed-sibling file groups, no crowded directories, and a public entry in every feature folder.
+// Recorded prefix groups and crowded directories are ceilings like file sizes.
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +22,28 @@ export const SIZE_LIMIT = 800;
 const STATUSES = ["completed", "failed", "cancelled", "needs-human-decision", "runtime-error"];
 /** The vocabulary's homes: the host module and the webview script loaded from it (target of migration unit E0). */
 const STATUS_HOMES = new Set(["src/common/run-status.ts", "static/js/rules/run-status.js"]);
+/** Code files one directory may hold (entry files excluded) before it must split into sub-feature folders. */
+export const DIRECTORY_LIMIT = 12;
+/** Sibling code files sharing a name prefix (`queue-a.ts`, `queue-b.ts`, `queue-c.ts`) that must become a folder. */
+export const PREFIX_GROUP = 3;
+const NAME = "[a-z0-9]+(?:-[a-z0-9]+)*";
+/** Where code files may live: the target tree's roots, with folder names in kebab case and the allowed depth. */
+const KNOWN_ROOTS = [
+  /^src\/extension\.ts$/,
+  new RegExp(`^src/(?:core|common|protocol)/(?:${NAME}/)?[^/]+$`),
+  /^src\/webview\/[^/]+$/,
+  new RegExp(`^src/modules/${NAME}/(?:${NAME}/)?[^/]+$`),
+  new RegExp(`^src/infrastructure/${NAME}/(?:${NAME}/){0,2}[^/]+$`),
+  new RegExp(`^static/js/(?:rules/|boot/|shared/|(?:chat|control)/(?:${NAME}/)?|viewers/${NAME}/)?[^/]+$`),
+  new RegExp(`^static/css/(?:base/|(?:chat|control)/(?:${NAME}/)?|viewers/${NAME}/)?[^/]+$`),
+  /^templates\/[^/]+$/,
+  /^scripts\/[^/]+$/,
+  /^tests\/(?:unit|browser|integration|benchmarks|support|fixtures)\/[^/]+$/,
+];
+const CODE = [".ts", ".js", ".mjs", ".cjs", ".css", ".html", ".py"];
+/** Roots whose folders hold product code; prefix groups and crowding are judged here (tests and scripts stay flat). */
+const PRODUCT_ROOTS = ["src", "static/js", "static/css"];
+const ENTRY_FILES = new Set(["index.ts"]);
 
 const posix = path => path.split(sep).join("/");
 function walk(directory, suffixes, skip = () => false) {
@@ -114,14 +140,60 @@ export function inspect() {
     }
   }
   // A webview feature script reaches another feature only through what chat.js hands it (its host object).
-  for (const file of scripts.filter(path => path.startsWith("static/js/chat/"))) {
+  // The scripts of one feature folder (static/js/chat/<feature>/) share the objects any of them defines.
+  const chatScripts = scripts.filter(path => path.startsWith("static/js/chat/"));
+  const unitOf = file => /^static\/js\/chat\/[^/]+\//.test(file) ? file.split("/").slice(0, 4).join("/") : file;
+  const defined = new Map();
+  for (const file of chatScripts) {
     const text = stripComments(readFileSync(join(root, file), "utf8"));
-    const own = new Set([...text.matchAll(/AgentFactoryChat\.([A-Za-z]+)\s*=(?!=)/g)].map(match => match[1]));
+    const names = defined.get(unitOf(file)) ?? new Set();
+    for (const match of text.matchAll(/AgentFactoryChat\.([A-Za-z]+)\s*=(?!=)/g)) names.add(match[1]);
+    defined.set(unitOf(file), names);
+  }
+  for (const file of chatScripts) {
+    const text = stripComments(readFileSync(join(root, file), "utf8"));
+    const own = defined.get(unitOf(file));
     for (const name of new Set([...text.matchAll(/AgentFactoryChat\.([A-Za-z]+)/g)].map(match => match[1]))) {
       if (!own.has(name)) crossScripts.push(`${file} -> AgentFactoryChat.${name}`);
     }
   }
-  return { imports: imports.sort(), cycles: cycles.sort(), statusSets: statusSets.sort(), crossScripts: crossScripts.sort(), sizes };
+  return { imports: imports.sort(), cycles: cycles.sort(), statusSets: statusSets.sort(), crossScripts: crossScripts.sort(), sizes,
+    ...inspectLayout([...["src", "static/js", "static/css", "templates", "scripts", "tests"]
+      .flatMap(directory => walk(join(root, directory), CODE, path => path.startsWith("static/vendor") || path.includes("node_modules")))
+      .map(path => posix(relative(root, path)))]) };
+}
+
+/** Whether a repository-relative code file lies under a known root at an allowed depth. */
+export function knownPlace(file) {
+  return KNOWN_ROOTS.some(pattern => pattern.test(file));
+}
+
+/**
+ * Layout findings of a list of repository-relative code files: files outside the known roots, feature folders without
+ * their public entry, and (in product roots) prefixed-sibling groups and crowded directories with their file counts.
+ */
+export function inspectLayout(files) {
+  const strayFiles = files.filter(file => !knownPlace(file)).sort();
+  const byDirectory = new Map();
+  for (const file of files) {
+    const directory = file.slice(0, file.lastIndexOf("/"));
+    if (!byDirectory.has(directory)) byDirectory.set(directory, []);
+    byDirectory.get(directory).push(file.slice(directory.length + 1));
+  }
+  const prefixGroups = {}, crowdedDirs = {}, missingEntries = [];
+  for (const [directory, names] of [...byDirectory].sort(([a], [b]) => a.localeCompare(b))) {
+    if (/^src\/modules\/[^/]+$/.test(directory) && !names.includes("index.ts")) missingEntries.push(directory);
+    if (!PRODUCT_ROOTS.some(product => directory === product || directory.startsWith(`${product}/`))) continue;
+    const code = names.filter(name => !ENTRY_FILES.has(name));
+    if (code.length > DIRECTORY_LIMIT) crowdedDirs[directory] = code.length;
+    const prefixes = new Map();
+    for (const name of code) {
+      const stem = name.replace(/\.[^.]+$/, ""), head = stem.split("-")[0];
+      if (head !== stem) prefixes.set(head, (prefixes.get(head) ?? 0) + 1);
+    }
+    for (const [head, count] of prefixes) if (count >= PREFIX_GROUP) prefixGroups[`${directory}/${head}-*`] = count;
+  }
+  return { strayFiles, missingEntries, prefixGroups, crowdedDirs };
 }
 
 function findCycles(graph) {
@@ -144,23 +216,54 @@ function findCycles(graph) {
   return found;
 }
 
-const LISTS = ["imports", "cycles", "statusSets", "crossScripts"];
+const LISTS = ["imports", "cycles", "statusSets", "crossScripts", "strayFiles", "missingEntries"];
+/** Recorded counts that may only fall: file lines, prefixed-sibling group sizes and crowded directory sizes. */
+const CEILINGS = {
+  sizes: { what: "oversized file", unit: "lines", limit: `limit ${SIZE_LIMIT}` },
+  prefixGroups: { what: "prefixed-sibling group (make it a folder)", unit: "files", limit: `groups start at ${PREFIX_GROUP}` },
+  crowdedDirs: { what: "crowded directory (split into sub-feature folders)", unit: "code files", limit: `limit ${DIRECTORY_LIMIT}` },
+};
+/**
+ * A cycle that lost members is the recorded one shrinking, as a file below its ceiling is: moving a member out of a
+ * recorded cycle changes its text, but no new dependency loop was made. Strict subsets of a recorded cycle are allowed
+ * and `--update` narrows the record to them; a cycle with any member not in a recorded one is new.
+ */
+const cycleMembers = cycle => new Set(cycle.split(" <-> "));
+export function narrowedCycles(current, recorded) {
+  return (current ?? []).filter(cycle => !(recorded ?? []).includes(cycle)).filter(cycle => (recorded ?? []).some(outer => {
+    const members = cycleMembers(outer), inner = cycleMembers(cycle);
+    return inner.size < members.size && [...inner].every(member => members.has(member));
+  }));
+}
 export function compare(current, baseline) {
   const errors = [], notes = [];
   for (const key of LISTS) {
     const recorded = new Set(baseline[key] ?? []);
-    for (const item of current[key]) if (!recorded.has(item)) errors.push(`new ${key} violation: ${item}`);
-    const present = new Set(current[key]);
-    for (const item of recorded) if (!present.has(item)) errors.push(`fixed ${key} entry still recorded (run --update): ${item}`);
+    const narrowed = key === "cycles" ? narrowedCycles(current[key], baseline[key]) : [];
+    for (const item of current[key] ?? []) {
+      if (narrowed.includes(item)) notes.push(`cycle shrank to ${cycleMembers(item).size} files (--update narrows the record): ${item}`);
+      else if (!recorded.has(item)) errors.push(`new ${key} violation: ${item}`);
+    }
+    const present = new Set(current[key] ?? []);
+    for (const item of recorded) {
+      if (present.has(item)) continue;
+      const shrunk = narrowed.some(cycle => [...cycleMembers(cycle)].every(member => cycleMembers(item).has(member)));
+      if (!shrunk) errors.push(`fixed ${key} entry still recorded (run --update): ${item}`);
+    }
   }
-  for (const [file, lines] of Object.entries(current.sizes)) {
-    const ceiling = baseline.sizes?.[file];
-    if (ceiling === undefined) errors.push(`new oversized file: ${file} has ${lines} lines (limit ${SIZE_LIMIT})`);
-    else if (lines > ceiling) errors.push(`oversized file grew: ${file} has ${lines} lines (recorded ceiling ${ceiling})`);
-    else if (lines < ceiling) notes.push(`${file} shrank to ${lines} lines (ceiling ${ceiling}; --update lowers it)`);
-  }
-  for (const file of Object.keys(baseline.sizes ?? {})) {
-    if (!(file in current.sizes)) errors.push(`file is within the limit or gone; remove its ceiling (run --update): ${file}`);
+  for (const [key, { what, unit, limit }] of Object.entries(CEILINGS)) {
+    const found = current[key] ?? {}, ceilings = baseline[key] ?? {};
+    for (const [item, count] of Object.entries(found)) {
+      const ceiling = ceilings[item];
+      if (ceiling === undefined) errors.push(`new ${what}: ${item} has ${count} ${unit} (${limit})`);
+      else if (count > ceiling) errors.push(`${what} grew: ${item} has ${count} ${unit} (recorded ceiling ${ceiling})`);
+      else if (count < ceiling) notes.push(`${item} shrank to ${count} ${unit} (ceiling ${ceiling}; --update lowers it)`);
+    }
+    for (const item of Object.keys(ceilings)) {
+      if (!(item in found)) errors.push(key === "sizes"
+        ? `file is within the limit or gone; remove its ceiling (run --update): ${item}`
+        : `${key} entry is within the limit or gone; remove its ceiling (run --update): ${item}`);
+    }
   }
   return { errors, notes };
 }
@@ -175,20 +278,23 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const current = inspect();
   if (process.argv.includes("--init")) {
     write(current);
-    console.log(`recorded ${LISTS.map(key => `${current[key].length} ${key}`).join(", ")}, ${Object.keys(current.sizes).length} size ceilings`);
+    console.log(`recorded ${LISTS.map(key => `${current[key].length} ${key}`).join(", ")}, ${Object.keys(CEILINGS).map(key => `${Object.keys(current[key]).length} ${key}`).join(", ")}`);
   } else {
     const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
     if (process.argv.includes("--update")) {
-      const keep = Object.fromEntries(LISTS.map(key => [key, (baseline[key] ?? []).filter(item => current[key].includes(item))]));
-      const sizes = Object.fromEntries(Object.entries(baseline.sizes ?? {}).filter(([file]) => file in current.sizes)
-        .map(([file, ceiling]) => [file, Math.min(ceiling, current.sizes[file])]));
-      write({ ...keep, sizes });
+      const keep = Object.fromEntries(LISTS.map(key => [key, [...(baseline[key] ?? []).filter(item => current[key].includes(item)),
+        ...(key === "cycles" ? narrowedCycles(current[key], baseline[key]) : [])].sort()]));
+      const ceilings = Object.fromEntries(Object.keys(CEILINGS).map(key => [key, Object.fromEntries(
+        Object.entries(baseline[key] ?? {}).filter(([item]) => item in current[key])
+          .map(([item, ceiling]) => [item, Math.min(ceiling, current[key][item])]))]));
+      write({ ...keep, ...ceilings });
     }
     const { errors, notes } = compare(current, process.argv.includes("--update") ? JSON.parse(readFileSync(baselinePath, "utf8")) : baseline);
     for (const note of notes) console.log(`note: ${note}`);
     for (const error of errors) console.error(`boundary: ${error}`);
     const recorded = LISTS.map(key => `${(baseline[key] ?? []).length} ${key}`).join(", ");
-    console.log(errors.length ? `${errors.length} boundary violations` : `boundaries ok (recorded debt: ${recorded}, ${Object.keys(baseline.sizes ?? {}).length} size ceilings)`);
+    const ceilings = Object.keys(CEILINGS).map(key => `${Object.keys(baseline[key] ?? {}).length} ${key}`).join(", ");
+    console.log(errors.length ? `${errors.length} boundary violations` : `boundaries ok (recorded debt: ${recorded}, ceilings: ${ceilings})`);
     process.exitCode = errors.length ? 1 : 0;
   }
 }

@@ -10,7 +10,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 const { NoteBroker, noteHandoffEnvironment } = await importTypeScript('src/infrastructure/vscode/chat/note-broker.ts');
 const { NoteStore } = await importTypeScript('src/infrastructure/vscode/settings/note-store.ts');
 const { NoteAttachmentStore } = await importTypeScript('src/infrastructure/vscode/attachments/note-attachment-store.ts');
-const { historyPresentation, sharedNotesGuidance, secureValuesGuidance } = await importTypeScript('src/infrastructure/agent-factory/runtime/history-presentation.ts');
+const { historyPresentation, sharedNotesGuidance, secureValuesGuidance } = await importTypeScript('src/modules/timeline/index.ts');
 const execute = promisify(execFile);
 const helper = resolve('static/note-read.py');
 function memory() {

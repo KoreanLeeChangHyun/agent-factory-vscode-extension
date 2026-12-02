@@ -4,7 +4,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 
 const { withBusinessMode, BUSINESS_MODES } = await importTypeScript('src/common/types/business-mode.ts');
 const { withContractExecutionGuidance } = await importTypeScript('src/modules/chat/task-selection.ts');
-const { historyPresentation } = await importTypeScript('src/infrastructure/agent-factory/runtime/history-presentation.ts');
+const { historyPresentation } = await importTypeScript('src/modules/timeline/index.ts');
 
 test('planning starts a conversation listening phase and preserves its guidance on restore', () => {
   const request = 'I will describe the product';

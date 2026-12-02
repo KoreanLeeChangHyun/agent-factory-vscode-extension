@@ -20,8 +20,10 @@ async function checkQueryActions(page) {
   const { ChatPanelManager } = await load('src/infrastructure/vscode/chat/chat-panel-manager.ts');
   const data = new Map(), store = { get: key => data.get(key), async update(key, value) { data.set(key, value); } };
   const controller = new ControlCenterWindows({}, async () => [], async () => {}, undefined, store);
+  const { ChatPanelsHost } = await load('src/modules/chat-panels/index.ts');
   const manager = Object.create(ChatPanelManager.prototype);
-  Object.assign(manager, { context: { workspaceState: store }, panels: new Map(), deletedPanels: new Set(), deletedAgentIds: new Set(), deletingPanels: new Set() });
+  const chatPanels = new ChatPanelsHost({ store: () => store, workspaceRoots: () => [], panels: () => manager.panels.values() });
+  Object.assign(manager, { context: { workspaceState: store }, panels: new Map(), chatPanels, deletedPanels: chatPanels.chats.deletedPanels, deletingPanels: chatPanels.chats.deletingPanels });
   const emit = (target, data) => target.evaluate(data => {
     window.dispatchEvent(new MessageEvent('message', { data }));
     return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));

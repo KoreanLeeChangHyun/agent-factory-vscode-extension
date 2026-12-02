@@ -1,7 +1,7 @@
 import { localize } from "../../../common/localization";
 import * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
-import type { ChatPanelManager, SidebarAgent } from "../chat/chat-panel-manager";
+import type { SidebarAgent, SidebarPanels } from "../../../modules/chat-panels/index";
 import { hostDialogs } from "./host-dialog";
 
 type ArchivedAgent = Pick<SidebarAgent["state"], "panelId" | "agentId" | "title">;
@@ -48,7 +48,7 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly view: vscode.TreeView<Node>;
 
-  public constructor(private readonly context: vscode.ExtensionContext, private readonly panels: ChatPanelManager) {
+  public constructor(private readonly context: vscode.ExtensionContext, private readonly panels: SidebarPanels) {
     const archived = context.workspaceState.get<ArchivedAgent[]>(ARCHIVE_STORAGE);
     this.archived = Array.isArray(archived) ? archived.filter(entry =>
       typeof entry?.panelId === "string" && typeof entry.title === "string" &&

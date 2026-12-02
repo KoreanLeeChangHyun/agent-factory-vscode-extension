@@ -141,21 +141,35 @@ test("conversation history restores ordered durable messages and honors reset bo
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-history-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const agentRoot = join(agentsRoot(root), "main-history");
+  // History comes from the plugin's history screen snapshot (refactoring unit E4): the real screen.py reads these runs.
+  const execPath = new URL("../../../plugin/scripts/exec.py", import.meta.url).pathname;
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  // Its own private runtime home: the plugin refuses the shared test home that other tests create without private modes.
+  const home = await mkdtemp(join(tmpdir(), "af-history-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const binding = JSON.parse((await promisify(execFile)("python3", [execPath, "init", "--project-root", root, "--runtime-home", home])).stdout);
+  const agentRoot = join(binding.agentsRoot, "main-history");
+  // The test edits run files itself, so it leaves the change mark every runtime state write leaves (screen/.changes):
+  // the client reads current snapshots as they are and asks the plugin only for an agent with a pending change.
+  const changes = join(dirname(binding.agentsRoot), "screen", ".changes");
+  const changed = async () => { await mkdir(changes, { recursive: true, mode: 0o700 }); await writeFile(join(changes, "agent.main-history"), ""); };
   await mkdir(agentRoot, { recursive: true });
   const sessionPath = join(agentRoot, "session.json");
-  await writeFile(sessionPath, JSON.stringify({ agentId: "main-history" }));
+  await writeFile(sessionPath, JSON.stringify({ agentId: "main-history" })); await changed();
   async function run(id, fields = {}) {
     const directory = join(agentRoot, "runs", id);
     await mkdir(directory, { recursive: true });
     await writeFile(join(directory, "state.json"), JSON.stringify({ agentId: "main-history", runId: id, status: "completed", ...fields }));
     await writeFile(join(directory, "request.md"), `question ${id}`);
     await writeFile(join(directory, "result.md"), `answer ${id}`);
+    await changed();
   }
   await run("run-002");
   await run("run-001");
   await run("run-003", { status: "running" });
-  const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
+  const client = new AgentFactoryClient(execPath, root);
+  client.location = async () => binding;
   assert.deepEqual((await client.history("main-history")).messages.map(item => item.text), [
     "question run-001", "answer run-001", "question run-002", "answer run-002"
   ]);
@@ -171,13 +185,13 @@ test("conversation history restores ordered durable messages and honors reset bo
   assert.deepEqual(older.messages.map(item => item.runId), ["run-001", "run-001"]);
   await assert.rejects(client.history("main-history", { limit: 0 }));
   await assert.rejects(client.history("main-history", { limit: 10, before: "../escape" }));
-  await writeFile(sessionPath, JSON.stringify({ agentId: "main-history", conversationId: "conversation-new" }));
+  await writeFile(sessionPath, JSON.stringify({ agentId: "main-history", conversationId: "conversation-new" })); await changed();
   assert.deepEqual((await client.history("main-history")).messages, []);
   await run("run-004", { conversationId: "conversation-new" });
   const question = { id: "interview-1-of-1", current: 1, total: 1, text: "Choose a route", yesNo: false,
     options: [{ value: "safe", label: "Safe", pros: "Lower risk", cons: "Slower" },
       { value: "fast", label: "Fast", pros: "Quicker", cons: "Higher risk" }], recommendedValue: "safe" };
-  await writeFile(join(agentRoot, "runs/run-004/events.jsonl"), JSON.stringify({ type: "interview.question", question }) + "\n");
+  await writeFile(join(agentRoot, "runs/run-004/events.jsonl"), JSON.stringify({ type: "interview.question", question }) + "\n"); await changed();
   const restored = await client.history("main-history");
   assert.equal(restored.conversationId, "conversation-new");
   // Runs from before the reset outnumber the page, yet the current conversation has no earlier page.
@@ -190,7 +204,7 @@ test("conversation history restores ordered durable messages and honors reset bo
   const earlier = await client.history("main-history", { limit: 1, before: newest.nextBefore });
   assert.equal(earlier.nextBefore, undefined);
   assert.deepEqual([...new Set(earlier.messages.map(item => item.runId))], ["run-004"], "the earlier page holds this conversation's own message");
-  await rm(join(agentRoot, "runs", "run-005"), { recursive: true });
+  await rm(join(agentRoot, "runs", "run-005"), { recursive: true }); await changed();
   assert.equal(restored.messages.length, 3);
   assert.deepEqual(restored.messages.map(item => item.type), ["user", "interview", "assistant"]);
   assert.deepEqual(restored.messages[1].question, question);
@@ -207,7 +221,7 @@ test("conversation history restores ordered durable messages and honors reset bo
   const envelope = parts => parts.map((part, index) => `--- 대기 메시지 ${index + 1} 시작 ---\n${part}\n--- 대기 메시지 ${index + 1} 끝 ---`).join('\n\n');
   const request = envelope(originals.map(text => text + guidance));
   const requestPath = join(agentRoot, 'runs/run-004/request.md');
-  await writeFile(requestPath, request);
+  await writeFile(requestPath, request); await changed();
   const presented = await client.history('main-history');
   assert.equal(presented.messages[0].text, envelope(originals));
   assert.equal(presented.messages[0].capturedRequest, request);
@@ -220,7 +234,7 @@ test("conversation history restores ordered durable messages and honors reset bo
     '\nPreserve accepted workflows.\n[End background workflow status]';
   for (const text of ['docs 커밋좀', '초안 검토 범위만 승인합니다.\n되돌릴 수 없는 작업은 포함하지 않습니다.']) {
     const raw = text + prettyStatus;
-    await writeFile(requestPath, raw);
+    await writeFile(requestPath, raw); await changed();
     const history = await client.history('main-history');
     assert.equal(history.messages[0].text, text);
     assert.equal(history.messages[0].submission.guidance, prettyStatus);
@@ -232,7 +246,7 @@ test("conversation history restores ordered durable messages and honors reset bo
   assert.equal(await readFile(join(agentRoot, "runs/run-001/result.md"), "utf8"), "answer run-001");
   // History paths are derived from the bound run, never supplied by state contents.
   await rm(join(agentRoot, "runs/run-004/request.md"));
-  await symlink(join(agentRoot, "runs/run-001/result.md"), join(agentRoot, "runs/run-004/request.md"));
+  await symlink(join(agentRoot, "runs/run-001/result.md"), join(agentRoot, "runs/run-004/request.md")); await changed();
   await assert.rejects(client.history("main-history"));
 });
 
@@ -570,10 +584,9 @@ test("chat panel restoration preserves composer settings and context usage", asy
 
 test("webview persistence carries weekly usage through chat state restoration", async function () {
   const script = await readChatSource();
-  const persist = script.slice(
-    script.indexOf("  function persist("),
-    script.indexOf("  function safeCount(value)")
-  );
+  // Saving moved to chat/timeline/persistence.js (refactoring unit E4); its functions end at the feature's return.
+  const persistStart = script.indexOf("  function persist(");
+  const persist = script.slice(persistStart, script.indexOf("\n  return { persist", persistStart));
   let serialized;
   runInNewContext("let persistenceScheduled = false; let persistenceTimer, persistenceStartedAt, lastPersistedState; const metadataSnapshots = new WeakMap(); const immutableSnapshots = new WeakSet();\n" + persist + "\npersist(false); persist(false);", {
     setTimeout,

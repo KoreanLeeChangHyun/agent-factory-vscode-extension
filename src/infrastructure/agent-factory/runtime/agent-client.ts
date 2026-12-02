@@ -36,7 +36,9 @@ import { randomUUID } from "node:crypto";
 import { ObservedRunCache } from "./observed-run-cache";
 import { localize } from "../../../common/localization";
 import { submissionContext } from "./submission-context";
-import { historyPresentation, secureValuesGuidance, sharedNotesGuidance } from "./history-presentation";
+import { endsCurrentConversation, historyPage, historyPresentation, savedConversations, secureValuesGuidance, sharedNotesGuidance } from "../../../modules/timeline";
+import type { HistoryFork } from "../../../common/types/screen-snapshot";
+import { ScreenClient } from "../screen/screen-client";
 import { parseWorkProfile, type WorkProfile } from "../../../common/types/agent-models";
 import { constants as fsConstants, type Dirent } from "node:fs";
 import { antigravityExecutable, claudeExecutable, codexExecutable, defaultPythonCommand, runtimeEnvironment, runtimePythonCommand } from "../providers/process-environment";
@@ -50,7 +52,6 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { AsyncCache } from "../../../common/async-cache";
 import { runStatus } from "../../../common/run-status";
-import { parseInterviewQuestion } from "../../../common/types/business-mode";
 import type { ProjectTaskEntry, TeamHistory, TeamActivity, TeamMemberProfile, TeamRoomEntry, TeamRoomEntryKind, TeamRoomSummary, TeamRoster, TeamStatusRow, TeamWorker } from "../../../protocol/messages";
 import type { RequestView, ToolCatalogEntry } from "../../../protocol/messages";
 import { readToolCatalog } from "../plugin/tool-catalog";
@@ -264,6 +265,8 @@ export class AgentFactoryClient implements AgentRuntimeClient {
   private runStateSnapshotBytes = 0;
   private readonly workflowSnapshots = new Map<string, { readonly signature: string; readonly observedAt: number; readonly state: Record<string, unknown>; readonly snapshot: Record<string, unknown> }>();
   private locationPromise?: Promise<{ home: string; projectId: string; agentsRoot: string }>;
+  /** Screen snapshot reads (refactoring unit E4); the ports are called when used, so tests can replace them. */
+  private readonly screen = new ScreenClient({ run: args => this.screenProcess(args), root: () => this.screenRoot() });
 
   private async location(): Promise<{ home: string; projectId: string; agentsRoot: string }> {
     if (!this.locationPromise) {
@@ -929,32 +932,10 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return latest?.status === "needs-human-decision" ? { runId: latest.runId } : undefined;
   }
 
+  /** The agent's earlier conversations, from the plugin's `history` screen snapshot (refactoring unit E4). */
   public async conversations(agentId: string): Promise<readonly SavedConversation[]> {
-    const sessionPath = await this.managedPath(agentId, "session.json");
-    const session = readRecord(JSON.parse((await readManagedBytes(sessionPath, 256 * 1024)).toString("utf8")), "history session");
-    if (session.agentId !== agentId) throw new Error("Invalid conversation history binding.");
-    const current = session.conversationId ?? null;
-    const groups = new Map<string | null, SavedConversation>();
-    const runsPath = await this.managedPath(agentId, "runs");
-    const entries = await this.managedDirectoryEntries(runsPath).catch(error => {
-      if (isMissingFile(error)) return [];
-      throw error;
-    });
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.isSymbolicLink() || !MANAGED_ID.test(entry.name)) continue;
-      const path = await this.managedPath(agentId, "runs", entry.name, "state.json");
-      let state: Record<string, unknown>;
-      try { state = readRecord(JSON.parse((await readManagedBytes(path, 256 * 1024)).toString("utf8")), "history run"); }
-      catch (error) { if (isMissingFile(error)) continue; throw error; }
-      if (state.agentId !== agentId || state.runId !== entry.name) throw new Error("Invalid conversation history run binding.");
-      const id = typeof state.conversationId === "string" ? state.conversationId : null;
-      if (id === current || (id !== null && !MANAGED_ID.test(id))) continue;
-      if (!runStatus.settled.includes(String(state.status))) continue;
-      const startedAt = typeof state.acceptedAt === "string" ? state.acceptedAt : entry.name;
-      const previous = groups.get(id);
-      groups.set(id, { conversationId: id, startedAt: previous && previous.startedAt < startedAt ? previous.startedAt : startedAt, runCount: (previous?.runCount ?? 0) + 1 });
-    }
-    return [...groups.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    if (!MANAGED_ID.test(agentId)) throw new Error("Invalid conversation history binding.");
+    return savedConversations({ conversations: await this.screen.conversations(agentId) });
   }
 
   /**
@@ -1009,16 +990,12 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
   }
 
   /** The source conversation of a fork up to its fork run, each message naming the agent that holds it. */
-  private async forkedHistory(fork: Record<string, unknown>, depth: number): Promise<ConversationHistory["messages"]> {
+  private async forkedHistory(fork: HistoryFork, depth: number): Promise<ConversationHistory["messages"]> {
     const source = fork.agentId, runId = fork.runId;
-    if (typeof source !== "string" || !MANAGED_ID.test(source) || typeof runId !== "string" || !MANAGED_ID.test(runId) || depth > 4) return [];
+    if (!MANAGED_ID.test(source) || !MANAGED_ID.test(runId) || depth > 4) return [];
     try {
-      const state = readRecord(JSON.parse((await readManagedBytes(await this.managedPath(source, "runs", runId, "state.json"), 256 * 1024)).toString("utf8")), "fork run");
-      const runs = await this.managedDirectoryEntries(await this.managedPath(source, "runs"));
-      const before = runs.filter(entry => entry.isDirectory() && MANAGED_ID.test(entry.name) && entry.name > runId)
-        .map(entry => entry.name).sort()[0];
-      const conversationId = typeof state.conversationId === "string" ? state.conversationId : null;
-      const page = await this.history(source, { limit: 100, conversationId, ...(before ? { before } : {}) }, depth + 1);
+      if (!fork.available) throw new Error("The fork source run is not readable.");
+      const page = await this.history(source, { limit: 100, conversationId: fork.conversationId ?? null, ...(fork.before ? { before: fork.before } : {}) }, depth + 1);
       return page.messages.map(message => ({ ...message, agentId: message.agentId ?? source }));
     } catch (error) {
       log.warn("history.fork-source-unavailable", { agentId: source, runId, error: describeError(error) });
@@ -1026,83 +1003,37 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     }
   }
 
+  /**
+   * One page of an agent's conversation (refactoring unit E4): the plugin's `history` screen snapshot selects the
+   * conversation's finished runs and reads their records; the timeline module turns them into messages. Without
+   * options, the whole current conversation.
+   */
   public async history(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }, depth = 0): Promise<ConversationHistory> {
     if (options && (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100 ||
         (options.before !== undefined && !MANAGED_ID.test(options.before)))) throw new Error("Invalid history page");
     if (options?.conversationId != null && !MANAGED_ID.test(options.conversationId)) throw new Error("Invalid conversation ID");
-    const sessionPath = await this.managedPath(agentId, "session.json");
-    const readSession = async () => readRecord(JSON.parse((await readManagedBytes(sessionPath, 256 * 1024)).toString("utf8")), "history session");
-    const session = await readSession();
-    if (session.agentId !== agentId) throw new Error("Invalid conversation history binding.");
-    const currentConversationId = typeof session.conversationId === "string" ? session.conversationId : undefined;
-    const conversationId = options?.conversationId !== undefined ? options.conversationId ?? undefined : currentConversationId;
-    const runsPath = await this.managedPath(agentId, "runs");
-    const entries = await this.managedDirectoryEntries(runsPath).catch(error => {
-      if (isMissingFile(error)) return [];
-      throw error;
-    });
-    const messages: ConversationHistory["messages"][number][] = [];
-    const ordered = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && MANAGED_ID.test(entry.name) &&
-      (!options?.before || entry.name < options.before)).sort((a, b) => a.name.localeCompare(b.name));
-    // Pages count only finished runs of the selected conversation, current or archived. Runs from before a
-    // conversation reset are not part of it, so they never make an empty "load earlier messages" page.
-    const selected = [];
-    if (options) {
-      for (const entry of ordered) {
-        const path = await this.managedPath(agentId, "runs", entry.name, "state.json");
-        let state: Record<string, unknown>;
-        try { state = readRecord(JSON.parse((await readManagedBytes(path, 256 * 1024)).toString("utf8")), "history run"); }
-        catch (error) { if (isMissingFile(error)) continue; throw error; }
-        if (state.agentId !== agentId || state.runId !== entry.name) throw new Error("Invalid conversation history run binding.");
-        if ((state.conversationId ?? undefined) === conversationId && runStatus.settled.includes(String(state.status))) selected.push(entry);
-      }
-    } else selected.push(...ordered);
-    const page = options ? selected.slice(-options.limit) : selected;
-    const nextBefore = options && page.length < selected.length ? page[0]?.name : undefined;
-    for (const entry of page) {
-      const statePath = await this.managedPath(agentId, "runs", entry.name, "state.json");
-      let state: Record<string, unknown>;
-      try { state = readRecord(JSON.parse((await readManagedBytes(statePath, 256 * 1024)).toString("utf8")), "history run"); }
-      catch (error) { if (isMissingFile(error)) continue; throw error; }
-      if (state.agentId !== agentId || state.runId !== entry.name) throw new Error("Invalid conversation history run binding.");
-      if ((state.conversationId ?? undefined) !== conversationId) continue;
-      // The controller replays active-run events separately after history is restored.
-      if (!runStatus.settled.includes(String(state.status))) continue;
-      const requestPath = await this.managedPath(agentId, "runs", entry.name, "request.md");
-      const request = (await readManagedBytes(requestPath, 8 * 1024 * 1024)).toString("utf8");
-
-      const taskMode = TASK_MODES.includes(state.taskMode as TaskMode) ? state.taskMode as TaskMode : "direct";
-      const options = readRecordOrUndefined(state.executionOptions);
-      messages.push({ type: "user", id: `history-user-${entry.name}`, runId: entry.name,
-        ...historyPresentation(request, taskMode, options?.goalMode === true) });
-      if (runStatus.settled.includes(String(state.status))) {
-        const eventsPath = await this.managedPath(agentId, "runs", entry.name, "events.jsonl");
-        try {
-          const rawEvents = (await readManagedBytes(eventsPath, MAX_EVENTS_BYTES)).toString("utf8");
-          for (const [index, line] of rawEvents.split("\n").entries()) {
-            if (!line.trim()) continue;
-            const event = readRecordOrUndefined(JSON.parse(line));
-            const question = event?.type === "interview.question" ? parseInterviewQuestion(event.question) : undefined;
-            if (question) messages.push({ type: "interview", id: `history-interview-${entry.name}-${index}`,
-              runId: entry.name, text: question.text, question });
-          }
-        } catch (error) { if (!isMissingFile(error)) throw error; }
-        const resultPath = await this.managedPath(agentId, "runs", entry.name, "result.md");
-        let response = "";
-        try { response = await this.readManagedResult(resultPath, agentId, entry.name); }
-        catch (error) { if (!isMissingFile(error)) throw error; }
-
-        const images = await this.readGeneratedImages(agentId, entry.name);
-        if (response || images.length) messages.push({ type: "assistant", id: `history-assistant-${entry.name}`, runId: entry.name, text: response, phase: "final", ...(images.length ? { images } : {}) });
-      }
-    }
-    if (((await readSession()).conversationId ?? undefined) !== currentConversationId) {
-      throw new Error("The conversation changed while history was loading. Reopen the conversation.");
-    }
+    if (!MANAGED_ID.test(agentId)) throw new Error("Invalid conversation history binding.");
+    const conversation = options?.conversationId === undefined ? "current" : options.conversationId ?? "none";
+    const snapshot = await this.screen.history(agentId, { conversation, ...(options?.before ? { before: options.before } : {}),
+      ...(options ? { limit: options.limit } : {}) });
+    const page = historyPage(snapshot);
     // A forked conversation starts with its source conversation up to the fork point, once its own runs are all shown.
-    const fork = readRecordOrUndefined(session.forkFrom);
-    if (fork && !nextBefore && conversationId === currentConversationId) messages.unshift(...await this.forkedHistory(fork, depth));
-    return { conversationId, messages, ...(nextBefore ? { nextBefore } : {}) };
+    if (snapshot.fork && endsCurrentConversation(snapshot)) return { ...page, messages: [...await this.forkedHistory(snapshot.fork, depth), ...page.messages] };
+    return page;
+  }
+
+  /** Runs `screen.py` with this project's runtime binding. */
+  private async screenProcess(args: readonly string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+    const location = await this.location();
+    return runBoundedProcess(this.pythonCommand, [join(dirname(this.execPath), "screen.py"), ...args,
+      "--project-root", this.projectRoot, "--runtime-home", location.home, "--project-id", location.projectId], COMMAND_TIMEOUT_MS,
+      MAX_PROCESS_OUTPUT_BYTES, pluginRuntimeEnvironment(this.developmentRoot));
+  }
+
+  /** The project's screen snapshot directory. */
+  private async screenRoot(): Promise<string> {
+    const location = await this.location();
+    return join(location.home, "projects", location.projectId, "screen");
   }
 
   public async updates(agentId: string, runId: string, cursor: number): Promise<RunUpdates> {

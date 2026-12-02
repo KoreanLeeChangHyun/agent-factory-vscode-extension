@@ -1,0 +1,76 @@
+/**
+ * Plugin screen snapshots the extension reads (docs/skills/design-plugin-extension-boundary, "화면 스냅숏 계약";
+ * plugin runtime/contracts/screen.py). Only the plugin writes them; the screen client reads them and features draw them.
+ * Unit E4 reads the `history` kind and the agent snapshot's history fields; unit E3 adds the rest of the agent and the
+ * events kinds.
+ */
+import type { GeneratedImage } from "./generated-image";
+
+/** The schema version of each kind this extension draws. A reader also accepts the version just before it. */
+export const SCREEN_SCHEMA_VERSIONS = { agent: 1, history: 1 } as const;
+
+/** The common header of every snapshot. */
+export interface ScreenHeader {
+  readonly kind: string;
+  readonly schemaVersion: number;
+  readonly revision: number;
+  readonly generatedAt: string;
+  readonly freshUntil: string | null;
+  readonly pluginVersion: string | null;
+  readonly projectId: string;
+}
+
+/** One finished run of a history page, with what the timeline shows of it. */
+export interface HistoryEntry {
+  readonly runId: string;
+  readonly agentId?: string;
+  readonly status?: string;
+  readonly acceptedAt?: string;
+  readonly taskMode?: string;
+  readonly conversationId?: string | null;
+  readonly goalMode?: boolean;
+  readonly request: string | null;
+  readonly result: string | null;
+  /** Each `interview.question` event of the run with its line in the run's event log. */
+  readonly interviewQuestions?: readonly { readonly line: number; readonly question: unknown }[];
+  readonly images?: readonly GeneratedImage[];
+}
+
+/** One earlier conversation of an agent: its first run time and finished run count. */
+export interface HistoryConversation {
+  readonly conversationId: string | null;
+  readonly startedAt: string;
+  readonly runCount: number;
+}
+
+/** The run a forked conversation starts from, and the source page (conversation, `before`) that ends at it. */
+export interface HistoryFork {
+  readonly agentId: string;
+  readonly runId: string;
+  readonly available: boolean;
+  readonly conversationId?: string | null;
+  readonly before?: string | null;
+}
+
+/** What the timeline reads of an agent snapshot (unit E4): the history basis its pages are kept under, and the earlier
+ * conversations. */
+export interface AgentHistoryFields extends ScreenHeader {
+  readonly kind: "agent";
+  readonly agentId: string;
+  readonly historyBasis?: string;
+  readonly conversations?: readonly HistoryConversation[];
+}
+
+/** One page of an agent's conversation, newest run first. */
+export interface HistorySnapshot extends ScreenHeader {
+  readonly kind: "history";
+  readonly agentId: string;
+  readonly entries: readonly HistoryEntry[];
+  readonly page: { readonly before: string | null; readonly limit: number | null; readonly next: string | null; readonly total: number };
+  /** The selected and the current conversation; null for a page of every run. */
+  readonly conversation?: { readonly id: string | null; readonly current: string | null } | null;
+  readonly conversations?: readonly HistoryConversation[];
+  readonly fork?: HistoryFork | null;
+  /** The agent's history basis the page was written under (conversation pages). */
+  readonly basis?: string;
+}

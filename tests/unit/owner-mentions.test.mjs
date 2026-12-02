@@ -5,7 +5,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 // Owners calling each other (Human 2026-11-10, message 7ad508f1): an idle owner another owner names is started once,
 // within limits, the way chat platforms and agent frameworks bound bot-to-bot replies.
 const { OwnerMentionWaker, ownerMentionMessage, OWNER_MENTION_MARKER } = await importTypeScript('src/modules/chat/owner-mentions.ts');
-const { historyPresentation } = await importTypeScript('src/infrastructure/agent-factory/runtime/history-presentation.ts');
+const { historyPresentation } = await importTypeScript('src/modules/timeline/index.ts');
 
 const owners = new Set(['main-a', 'main-a-c1', 'main-a-c2']);
 let sequence = 0;

@@ -12,7 +12,7 @@ const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts
 const { UserShellRunner, UserShellOutputBuffer, userShellInvocation, USER_SHELL_HEAD_LIMIT, USER_SHELL_TAIL_LIMIT } =
   await importTypeScript('src/infrastructure/vscode/chat/user-shell.ts');
 const { userShellContext } = await importTypeScript('src/modules/chat/user-shell-context.ts');
-const { historyPresentation } = await importTypeScript('src/infrastructure/agent-factory/runtime/history-presentation.ts');
+const { historyPresentation } = await importTypeScript('src/modules/timeline/index.ts');
 
 const execution = { fast: false, goal: false };
 const record = { command: 'ls -la', cwd: '/work', exitCode: 0, output: 'a\nb\n', truncated: false };

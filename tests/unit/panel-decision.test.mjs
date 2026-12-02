@@ -2375,13 +2375,13 @@ test("session catalogs list only chats with their own window, never internal con
   const storage = new Map([["agentFactory.sidebarAgents", [{ panelId: "saved-internal", title: "Main Agent", role: "main", agentId: `${primary}-c1` }]]]);
   const context = { workspaceState: { get(key) { return storage.get(key); }, async update(key, value) { storage.set(key, value); } } };
   const manager = new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: true, client: { async listSessions() { return listed; } } }));
-  manager.savedAgents = () => storage.get("agentFactory.sidebarAgents");
+  manager.chatPanels.chats.savedAgents = () => storage.get("agentFactory.sidebarAgents");
   const catalog = (await manager.sidebarAgents()).map(agent => agent.state.agentId).sort();
   assert.deepEqual(catalog, [primary, "main-named", "main-plain-c"].sort(), "internal sessions, including those of a deleted primary, stay hidden");
   const posted = [];
   const managed = { state: { panelId: "picker", role: "main", agentId: primary }, panel: { webview: { async postMessage(message) { posted.push(message); } } } };
   manager.connectPanelRuntime = async () => ({ available: true, client: { async listSessions() { return listed; } } });
-  await manager.sendSessionList(managed);
+  await manager.chatPanels.sendSessionList(managed);
   assert.deepEqual(posted.at(-1).sessions.map(session => session.agentId).sort(), [primary, "main-named", "main-plain-c"].sort());
   const { isInternalMainSession } = await importTypeScript("src/modules/chat/session-controller.ts");
   assert.equal(isInternalMainSession(`${primary}-c1`), true);
@@ -2432,15 +2432,15 @@ test("a reopened chat restores the turns of every Main session of the chat, in r
   };
   const client = { async chatSessionIds(primary) { return [primary, primary + "-c1"]; }, async history(agentId) { return histories[agentId]; } };
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: false }));
-  const merged = await manager.chatHistory(client, "main-one");
+  const merged = await manager.timeline.chatHistory(client, "main-one");
   assert.equal(merged.conversationId, "conversation-one", "the chat keeps its primary conversation");
   assert.deepEqual([...merged.messages].map(message => message.text), ["first", "answer first", "second", "answer second", "third", "answer third"]);
   // Each restored message names the session it came from, so the chat's session tabs can show it (2026-11-08).
   assert.deepEqual([...merged.messages].map(message => message.agentId), ["main-one", "main-one", "main-one-c1", "main-one-c1", "main-one", "main-one"]);
   assert.equal(merged.nextBefore, "run-20261018T010000000000Z-aaaa0001", "older turns of any session load on the next page");
   delete histories["main-one-c1"].nextBefore;
-  assert.equal((await manager.chatHistory(client, "main-one")).nextBefore, undefined);
-  const single = await manager.chatHistory({ history: client.history }, "main-one");
+  assert.equal((await manager.timeline.chatHistory(client, "main-one")).nextBefore, undefined);
+  const single = await manager.timeline.chatHistory({ history: client.history }, "main-one");
   assert.deepEqual(JSON.parse(JSON.stringify(single)), { ...histories["main-one"], messages: histories["main-one"].messages.map(message => ({ ...message, agentId: "main-one" })) },
     "a runtime without internal sessions keeps its page and names the primary session");
 });

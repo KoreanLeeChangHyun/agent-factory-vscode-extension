@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { AgentSidebar } from "../infrastructure/vscode/windows/agent-sidebar";
 import { createContainer } from "./container";
-import { ChatPanelSerializer } from "../infrastructure/vscode/chat/chat-panel-serializer";
+import { ChatPanelSerializer } from "../infrastructure/vscode/chat/panels/serializer";
 import { LoadingAnimationGallery } from "../infrastructure/vscode/windows/loading-animation-gallery";
 import { SECRET_MANAGER_COMMAND } from "../infrastructure/vscode/windows/secret-manager";
 import { ArchifyEditor } from "../infrastructure/vscode/windows/archify-editor";

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 // Bold that ends in punctuation and is followed by a Korean particle renders as bold; English rules are unchanged.
-const script = readFileSync(new URL("../../static/js/chat/markdown.js", import.meta.url), "utf8");
+const script = readFileSync(new URL("../../static/js/chat/timeline/markdown.js", import.meta.url), "utf8");
 const body = script.slice(script.indexOf("  function markdownCjkEmphasis("), script.indexOf("  function markdownSafeMarkup("));
 const plugin = new Function(body + "; return markdownCjkEmphasis;")();
 const markdownit = createRequire(import.meta.url)("markdown-it");

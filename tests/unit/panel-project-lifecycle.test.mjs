@@ -366,7 +366,7 @@ test("session list and selection remain within the panel's project after workspa
   f.manager.restoreConversationHistory = async () => {};
   f.manager.reconnectController = async () => {};
   target.controller.dispose = () => {};
-  await f.manager.sendSessionList(target);
+  await f.manager.chatPanels.sendSessionList(target);
   await f.manager.selectSession(target, "selected");
   assert.equal(foreign.panel.reveals, 0);
   assert.equal(target.state.agentId, "selected");

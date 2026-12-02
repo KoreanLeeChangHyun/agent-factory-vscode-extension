@@ -12,12 +12,12 @@
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/appearance.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/work-documents.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/controls.css" />
-    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/markdown.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/markdown.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/panels.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/status.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/task-flow.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/composer.css" />
-    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/timeline.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/welcome.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/settings.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/bot.css" />
@@ -566,8 +566,9 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/focus-modality.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/loading-state.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-documents.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activities.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/activity-rows.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/activities.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/activity-model.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/activity-rows.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/model-order.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/agent-settings.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/general-settings.js"></script>
@@ -576,15 +577,19 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/evidence.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/bot.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/desktop-bot.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/output-presenter.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/output-presenter.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/pipeline-status.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor-queue.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor-ui.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/history.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/panels/history.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/image-converter.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/input-history.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/interview.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/markdown.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/markdown.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/persistence.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/scroll-follow.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/entries.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/timeline.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/navigation.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/composer.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/pending-queue.js"></script>
@@ -606,7 +611,7 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/task-flow.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/terminal.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/user-shell.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/session-tabs.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/panels/session-tabs.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/session-mentions.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/owner-room.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/request-tracker.js"></script>

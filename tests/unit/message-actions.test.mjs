@@ -86,7 +86,9 @@ test('stop request gives synchronous feedback, stays running, and coalesces repe
     renderRunStatus() { events.push('render'); },
     renderStatusBar() {},
   };
-  const cancel = script.slice(script.indexOf('  function cancelRun('), script.indexOf('  function isDuplicateCancellation('));
+  // cancelRun ends where chat.js's next function starts (the timeline helpers after it moved to chat/timeline/, unit E4).
+  const cancelStart = script.indexOf('  function cancelRun(');
+  const cancel = script.slice(cancelStart, script.indexOf('\n  function ', cancelStart + 1));
   runInNewContext(cancel + ';cancelRun();cancelRun();', context);
   assert.deepEqual(events, ['run.cancel', 'render']);
   assert.equal(context.state.running, true);

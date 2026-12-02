@@ -1,5 +1,5 @@
 /** Delivery bookkeeping for terminal workflow results shown once per chat or project. */
-import type { ChatPanelState } from "../../../modules/chat/chat-state";
+import type { ChatPanelState } from "../../../modules/chat-panels/index";
 import * as vscode from "vscode";
 
 /** Once-only delivery of terminal workflow results, claimed per owner and acknowledged durably per project. */

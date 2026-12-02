@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
-import { allowed, compare, zoneOf } from "../../scripts/check-boundaries.mjs";
+import { allowed, compare, inspectLayout, knownPlace, zoneOf } from "../../scripts/check-boundaries.mjs";
 import { readChatSourceSync } from "../support/chat-source.mjs";
 
 // Characterization of the contracts every migration unit must keep (refactoring phase 1, 2026-12-01): webview↔host
@@ -94,4 +94,35 @@ test("boundary ratchet: new violations and grown files fail; fixed entries must 
   assert.deepEqual(compare({ ...empty }, { ...empty, imports: ["a -> b"] }).errors, ["fixed imports entry still recorded (run --update): a -> b"]);
   assert.deepEqual(compare({ ...empty, sizes: { f: 900 } }, { ...empty, sizes: { f: 850 } }).errors, ["oversized file grew: f has 900 lines (recorded ceiling 850)"]);
   assert.deepEqual(compare({ ...empty, sizes: { f: 820 } }, { ...empty, sizes: { f: 850 } }).errors, []);
+});
+
+test("layout rules: known roots and depths, prefixed-sibling groups, crowded directories, feature entries", () => {
+  assert.equal(knownPlace("src/modules/chat-panels/tabs/order.ts"), true);
+  assert.equal(knownPlace("src/modules/chat-panels/tabs/deep/order.ts"), false);
+  assert.equal(knownPlace("src/modules/ChatPanels/host.ts"), false);
+  assert.equal(knownPlace("src/helpers/x.ts"), false);
+  assert.equal(knownPlace("src/infrastructure/vscode/chat/panels/tabs.ts"), true);
+  assert.equal(knownPlace("static/js/chat/panels/session-tabs.js"), true);
+  assert.equal(knownPlace("static/js/chat/panels/tabs/x.js"), false);
+  assert.equal(knownPlace("static/js/control/docs/list.js"), true);
+  assert.equal(knownPlace("static/js/viewers/archify/viewer.js"), true);
+  assert.equal(knownPlace("static/js/shared/localization.js"), true);
+  assert.equal(knownPlace("static/js/misc/a.js"), false);
+  assert.equal(knownPlace("static/css/base/theme.css"), true);
+  assert.equal(knownPlace("tests/unit/chat-panels/a.test.mjs"), false);
+  const many = Array.from({ length: 13 }, (_, i) => `src/modules/big/f${i}.ts`);
+  const found = inspectLayout(["src/modules/chat-queue/index.ts", "src/modules/chat-queue/queue-a.ts", "src/modules/chat-queue/queue-b.ts",
+    "src/modules/chat-queue/queue-c.ts", "src/modules/bare/host.ts", "tests/unit/queue-a.test.mjs", "tests/unit/queue-b.test.mjs",
+    "tests/unit/queue-c.test.mjs", "src/stray.ts", ...many]);
+  assert.deepEqual(found.strayFiles, ["src/stray.ts"]);
+  assert.deepEqual(found.missingEntries, ["src/modules/bare", "src/modules/big"]);
+  assert.deepEqual(found.prefixGroups, { "src/modules/chat-queue/queue-*": 3 });
+  assert.deepEqual(found.crowdedDirs, { "src/modules/big": 13 });
+  const empty = { imports: [], cycles: [], statusSets: [], crossScripts: [], sizes: {} };
+  assert.deepEqual(compare({ ...empty, prefixGroups: { "d/q-*": 3 } }, { ...empty }).errors,
+    ["new prefixed-sibling group (make it a folder): d/q-* has 3 files (groups start at 3)"]);
+  assert.deepEqual(compare({ ...empty, crowdedDirs: { d: 14 } }, { ...empty, crowdedDirs: { d: 13 } }).errors,
+    ["crowded directory (split into sub-feature folders) grew: d has 14 code files (recorded ceiling 13)"]);
+  assert.deepEqual(compare({ ...empty }, { ...empty, crowdedDirs: { d: 13 } }).errors,
+    ["crowdedDirs entry is within the limit or gone; remove its ceiling (run --update): d"]);
 });

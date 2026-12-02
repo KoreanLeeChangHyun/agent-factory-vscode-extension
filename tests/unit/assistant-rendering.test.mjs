@@ -4,7 +4,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 
 // The chat and the control center's performer results share this helper from the Markdown module.
-const script = readFileSync(new URL("../../static/js/chat/markdown.js", import.meta.url), "utf8");
+const script = readFileSync(new URL("../../static/js/chat/timeline/markdown.js", import.meta.url), "utf8");
 const helper = script.slice(script.indexOf("  function stripProposalMarks("), script.indexOf("  /** An answer's body"));
 const context = {};
 vm.runInNewContext(helper, context);

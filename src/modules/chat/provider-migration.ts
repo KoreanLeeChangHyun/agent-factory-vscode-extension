@@ -1,8 +1,9 @@
+import { PROVIDER_MIGRATION_MARKER } from "../../common/request-envelope";
 /**
  * The background turn that lets a session moved to another provider read its recorded conversation right away
  * (Human request 2026-11-10, message 171d5b20). The chat shows the session's answer, not this request.
  */
-export const PROVIDER_MIGRATION_MARKER = "[Provider move — not a new Human request]";
+export { PROVIDER_MIGRATION_MARKER };
 
 export function providerMigrationMessage(model: string): string {
   return `${PROVIDER_MIGRATION_MARKER}

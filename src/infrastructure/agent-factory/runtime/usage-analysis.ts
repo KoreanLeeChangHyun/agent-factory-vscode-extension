@@ -2,7 +2,7 @@ import { lstat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { LogIssue, LogRun, UsageRunAnalysis, UsageResource } from "../../../protocol/messages";
 import { checkManagedComponents, isMissingFile, readManagedBytes } from "./managed-files";
-import { historyPresentation } from "./history-presentation";
+import { historyPresentation } from "../../../modules/timeline";
 import { summarizeCommand, summarizeReadActivity } from "./run-events";
 
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};

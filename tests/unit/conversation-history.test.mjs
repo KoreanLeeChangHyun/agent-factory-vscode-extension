@@ -7,7 +7,7 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 
 const notificationContext = await importTypeScript("src/infrastructure/agent-factory/runtime/workflow-notification.ts");
 
-const compiled = await build({ entryPoints: [new URL("../../src/infrastructure/agent-factory/runtime/history-presentation.ts", import.meta.url).pathname],
+const compiled = await build({ entryPoints: [new URL("../../src/modules/timeline/index.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "esm" });
 const { historyPresentation, secureValuesGuidance } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString("base64")}`);
 const model = '\n\n[Delegated agent model settings for this request]\n{"work":{"model":"gpt-5.6-sol"}}\nHistorical model instructions.\n[End delegated agent model settings]';

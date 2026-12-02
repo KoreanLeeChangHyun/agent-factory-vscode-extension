@@ -288,7 +288,8 @@ test("running state appears above the composer in the accessible progress dock",
 
 test("runtime status stays in the loader while concrete activity updates the timeline", function () {
   assert.match(chatScript, /case "run\.progress":[\s\S]*state\.runProgress = message\.text/);
-  assert.match(chatScript, /case "run\.activity":[\s\S]*upsertActivity\(message\.id, message\.category, message\.phase, message\.text, message\.diff, message\.title, message\.output, activityDetails\(message\)\)/);
+  // The timeline helpers are reached through the timeline feature instance (chat/timeline/timeline.js, unit E4).
+  assert.match(chatScript, /case "run\.activity":[\s\S]*chatTimeline\.upsertActivity\(message\.id, message\.category, message\.phase, message\.text, message\.diff, message\.title, message\.output, chatTimeline\.activityDetails\(message\)\)/);
   assert.match(chatScript, /indexedTimeline\(\)\.activities\.get\(id\)/);
   assert.match(chatStyles, /\.message-activity/);
   assert.match(chatScript, /runStatusLabel\.textContent = state\.cancellationRequested \? t\("ui\.cancellation\.requested"\) : localizedText\(state\.runProgress, state\.runProgressLocalization\) \|\| t\("ui\.working"\)/);
@@ -326,7 +327,7 @@ test("recognized read commands use concise activity labels instead of Bash text"
 });
 
 test("adjacent reads of the same skill or run document collapse into one activity", function () {
-  assert.match(chatScript, /timeline: collapseAdjacentReads\(collapseCancellationNotices\(Array\.isArray\(saved\?\.timeline\)/);
+  assert.match(chatScript, /timeline: chatTimeline\.collapseAdjacentReads\(chatTimeline\.collapseCancellationNotices\(Array\.isArray\(saved\?\.timeline\)/);
   assert.match(chatScript, /normalizeSavedReadActivity\(savedEvent\)/);
   assert.match(chatScript, /event\?\.title === "Read run request"/);
   assert.match(chatScript, /return \{ \.\.\.event, title: "Read run result" \}/);
@@ -404,13 +405,22 @@ test("every chat feature module is loaded before chat.js and installed once", as
   const controlCenter = await readFile(new URL("../../templates/control-center.html", import.meta.url), "utf8");
   const centerModules = ["maestro.js", "notes.js"];
   for (const name of centerModules) assert.ok(controlCenter.includes(`src="{{chatModuleBaseUri}}/chat/${name}"`), name + " is loaded by the control center");
-  const modules = (await readdir(new URL("../../static/js/chat/", import.meta.url))).filter(name => name.endsWith(".js") && !centerModules.includes(name));
+  // A feature folder (chat/<feature>/, e.g. chat/panels/) holds scripts of one feature; each still defines its own object.
+  // A shared model script loads before chat.js too but installs no feature: the activity model the timeline's rows, the
+  // conductor board and the owner window read (globalThis.agentFactoryActivityRows, split off at unit E4).
+  const sharedModels = ["timeline/activity-model.js"];
+  const modules = (await readdir(new URL("../../static/js/chat/", import.meta.url), { recursive: true })).map(name => String(name).split("\\").join("/"))
+    .filter(name => name.endsWith(".js") && !centerModules.includes(name));
   assert.ok(modules.length > 0);
   const chatIndex = template.indexOf('src="{{scriptUri}}"');
   for (const name of modules) {
     const tagIndex = template.indexOf(`src="{{chatModuleBaseUri}}/chat/${name}"`);
     assert.ok(tagIndex > 0 && tagIndex < chatIndex, name + " must load before chat.js");
-    const feature = name.slice(0, -3).replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
+    if (sharedModels.includes(name)) {
+      assert.ok(tagIndex < template.indexOf(`src="{{chatModuleBaseUri}}/chat/${name.replace("-model.js", "-rows.js")}"`), name + " loads before its rows");
+      continue;
+    }
+    const feature = name.split("/").at(-1).slice(0, -3).replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
     assert.equal(chatScript.split(`globalThis.AgentFactoryChat.${feature} = function (host)`).length, 2, name + " defines its feature");
     assert.equal(chatScript.split(`globalThis.AgentFactoryChat.${feature}({`).length, 2, name + " is installed once");
   }
@@ -418,7 +428,9 @@ test("every chat feature module is loaded before chat.js and installed once", as
 });
 
 test("every chat feature stylesheet is linked after chat.css", async function () {
-  const sheets = (await readdir(new URL("../../static/css/chat/", import.meta.url))).filter(name => name.endsWith(".css") && name !== "maestro.css");
+  // A feature folder (chat/<feature>/, e.g. chat/timeline/) holds stylesheets of one feature.
+  const sheets = (await readdir(new URL("../../static/css/chat/", import.meta.url), { recursive: true })).map(name => String(name).split("\\").join("/"))
+    .filter(name => name.endsWith(".css") && name !== "maestro.css");
   assert.ok(sheets.length > 0);
   const baseIndex = template.indexOf('href="{{styleUri}}"');
   for (const name of sheets) {

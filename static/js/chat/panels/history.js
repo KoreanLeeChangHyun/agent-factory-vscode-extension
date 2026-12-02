@@ -245,8 +245,18 @@ globalThis.AgentFactoryChat.history = function (host) {
     list.style.bottom = up ? window.innerHeight - bounds.top + 4 + "px" : "auto";
   }
 
+  /** The project's Main sessions for the session menu (`sessions.list`); entries without an agent ID are dropped. */
+  function receiveSessions(message) {
+    const { state } = host;
+    state.sessionsLoading = false;
+    state.sessions = Array.isArray(message.sessions) ? message.sessions.filter(function (session) {
+      return session && typeof session.agentId === "string" && session.agentId;
+    }) : [];
+    host.renderSessionList();
+  }
+
   return {
     taskHistory, selectHistoryTab, positionTaskHistory, showConversationList, showSavedConversation,
-    conversationList
+    conversationList, receiveSessions
   };
 };

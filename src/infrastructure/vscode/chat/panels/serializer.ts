@@ -1,8 +1,8 @@
 import type * as vscode from "vscode";
-import type { ChatPanelManager } from "./chat-panel-manager";
+import type { PanelReviver } from "../../../../modules/chat-panels/index";
 
 export class ChatPanelSerializer implements vscode.WebviewPanelSerializer {
-  public constructor(private readonly panels: ChatPanelManager) {}
+  public constructor(private readonly panels: PanelReviver<vscode.WebviewPanel>) {}
 
   public async deserializeWebviewPanel(
     panel: vscode.WebviewPanel,

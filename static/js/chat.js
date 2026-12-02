@@ -16,20 +16,11 @@
   globalThis.AgentFactoryPerfMonitor?.(message => vscode.postMessage(message), () => settingsHome ? "settings" : "chat:" + state.role + (state.orchestrateMode ? ":conductor" : ""));
   globalThis.AgentFactoryChat.generalSettings({ vscode });
   let conversationClearing = false;
-  let persistenceScheduled = false;
-  let persistenceTimer;
-  let persistenceStartedAt;
-  let lastPersistedState;
-  const metadataSnapshots = new WeakMap();
-  const immutableSnapshots = new WeakSet();
+  // Saving the webview state (chat/timeline/persistence.js); the instance is made once `state` exists.
+  const persist = (...args) => chatPersistence.persist(...args);
   let composerLayoutFrame;
-  let timelineRenderFrame;
-  let previewFrame;
-  let previewTimer;
-  let previewRenderAfter = 0;
-  const pendingPreviews = new Set();
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) scheduleTimelineRender();
+    if (!document.hidden) chatTimeline.scheduleTimelineRender();
     else persist();
   });
 
@@ -52,7 +43,7 @@
   function reasoningDisplayLabel(value) { return value ? uiLocale() === "en" ? value : t("ui." + value) : t("ui.default"); }
 
   const chatSyntax = globalThis.AgentFactoryChat.syntax({
-    createActivityPhase, t, renderTimeline,
+    createActivityPhase: (...args) => chatTimeline.createActivityPhase(...args), t, renderTimeline: (...args) => chatTimeline.renderTimeline(...args),
     get state() { return state; }
   });
   const chatMarkdown = globalThis.AgentFactoryChat.markdown({
@@ -62,7 +53,7 @@
   const timeline = document.getElementById("timeline");
   const jumpToBottom = document.getElementById("jump-to-bottom");
   const chatTerminal = globalThis.AgentFactoryChat.terminal({
-    t, createActivityPhase, timeline, chatSyntax
+    t, createActivityPhase: (...args) => chatTimeline.createActivityPhase(...args), timeline, chatSyntax
   });
   const chatActivityRows = globalThis.AgentFactoryChat.activityRows({
     t, timeline, chatTerminal, chatSyntax, chatMarkdown, isRunning: () => state.running
@@ -195,6 +186,55 @@
   function botDisplayName() {
     return t(state.companionAvailable ? "bot.name.lumi" : "bot.name.factory");
   }
+  // The conversation timeline (chat/timeline/timeline.js); collapseCancellationNotices and collapseAdjacentReads restore `state`.
+  const chatTimeline = globalThis.AgentFactoryChat.timeline({
+    vscode,
+    persist,
+    uiLocale,
+    t,
+    localizedText,
+    assistantDisplayText,
+    chatSyntax,
+    chatMarkdown,
+    timeline,
+    chatTerminal,
+    chatActivityRows,
+    emptyState,
+    readerOwnsScroll: (...args) => chatScrollFollow.readerOwnsScroll(...args),
+    followingLatest: (...args) => chatScrollFollow.followingLatest(...args),
+    captureAnchor: (...args) => chatScrollFollow.captureAnchor(...args),
+    keepAnchor: (...args) => chatScrollFollow.keepAnchor(...args),
+    updateAutoScrollControl: (...args) => chatScrollFollow.updateAutoScrollControl(...args),
+    renderRunStatus,
+    updateSendButton,
+    updateRunControls,
+    updateModeControls,
+    createModeIcon,
+    createId,
+    get state() { return state; },
+    get chatNavigation() { return chatNavigation; },
+    get chatStatusBar() { return chatStatusBar; },
+    get chatTaskFlow() { return chatTaskFlow; },
+    get sizedMessages() { return chatScrollFollow.sizedMessages; },
+    get messageSizes() { return chatScrollFollow.messageSizes; },
+    get chatAttachments() { return chatAttachments; },
+    get chatSecureInput() { return chatSecureInput; },
+    get chatPendingQueue() { return chatPendingQueue; },
+    get chatActivities() { return chatActivities; },
+    get chatInterview() { return chatInterview; },
+    get chatSessionTabs() { return chatSessionTabs; },
+    get chatSessionMentions() { return chatSessionMentions; },
+    get chatUserShell() { return chatUserShell; },
+    get chatOutputPresenter() { return chatOutputPresenter; },
+    get chatConductorUi() { return chatConductorUi; },
+    get chatComposer() { return chatComposer; },
+    get followLatest() { return followLatest; }, set followLatest(value) { followLatest = value; },
+    get selectionRenderPending() { return selectionRenderPending; }, set selectionRenderPending(value) { selectionRenderPending = value; },
+    get transcriptPointerId() { return transcriptPointerId; }, set transcriptPointerId(value) { transcriptPointerId = value; },
+    get autoScrollFrame() { return autoScrollFrame; }, set autoScrollFrame(value) { autoScrollFrame = value; },
+    get readerAnchor() { return readerAnchor; }, set readerAnchor(value) { readerAnchor = value; },
+    get timelineEndId() { return timelineEndId; }, set timelineEndId(value) { timelineEndId = value; }
+  });
   const state = {
     secureMessageIds: saved?.secureMessageIds || [],
     guidanceExpanded: Array.isArray(saved?.guidanceExpanded) ? saved.guidanceExpanded.filter(id => typeof id === "string") : [],
@@ -242,7 +282,7 @@
       target: typeof saved?.conductorView?.target === "string" ? saved.conductorView.target : "",
       collapsed: { ...saved?.conductorView?.collapsed }, answers: { ...saved?.conductorView?.answers }
     },
-    timeline: collapseAdjacentReads(collapseCancellationNotices(Array.isArray(saved?.timeline) ? saved.timeline : [])),
+    timeline: chatTimeline.collapseAdjacentReads(chatTimeline.collapseCancellationNotices(Array.isArray(saved?.timeline) ? saved.timeline : [])),
     statusItems: normalizeStatusItems(saved?.statusItems),
     shellMode: saved?.shellMode === true || undefined,
     performerStatusItems: Array.isArray(saved?.performerStatusItems) ? normalizeStatusItems(saved.performerStatusItems) : undefined,
@@ -299,6 +339,11 @@
       totalCalled: Number.isInteger(saved?.workUnits?.totalCalled) ? saved.workUnits.totalCalled : 0
     }
   };
+  const chatPersistence = globalThis.AgentFactoryChat.persistence({
+    vscode, state, settingsHome, saved, chatShortcuts,
+    get chatTaskFlow() { return chatTaskFlow; },
+    get legacyNoteDraft() { return legacyNoteDraft; }
+  });
   const chatBot = globalThis.AgentFactoryChat.bot({
     state, vscode, factoryBot, uiLocale, botDisplayName, persist, t, prompt, chatShortcuts
   });
@@ -315,14 +360,11 @@
   let selectionRenderPending = false;
   let transcriptPointerId;
   let autoScrollFrame;
-  let timelineViewportHeight;
-  let timelineScrollTop = 0;
-  let timelineScrollHeight = 0;
   const chatNavigation = globalThis.AgentFactoryChat.navigation({
-    displayUserText, secureMessage,
+    displayUserText: chatTimeline.displayUserText, secureMessage: chatTimeline.secureMessage,
     closeSettingMenu, sessionMenu, state, vscode, prompt, questionMenu, questionButton,
-    promptSurface, questionTabs, historyEmpty, matchesShortcut: chatShortcuts.matchesShortcut, shortcuts: chatShortcuts.shortcuts, indexedTimeline, uiLocale,
-    eventVersion, t, questionList, createModeIcon, renderTimeline, updateAutoScrollControl,
+    promptSurface, questionTabs, historyEmpty, matchesShortcut: chatShortcuts.matchesShortcut, shortcuts: chatShortcuts.shortcuts, indexedTimeline: chatTimeline.indexedTimeline, uiLocale,
+    eventVersion: chatTimeline.eventVersion, t, questionList, createModeIcon, renderTimeline: chatTimeline.renderTimeline, updateAutoScrollControl: (...args) => chatScrollFollow.updateAutoScrollControl(...args),
     sessionList,
     get chatHistory() { return chatHistory; },
     get questionSourceId() { return questionSourceId; },
@@ -335,7 +377,7 @@
     get autoScrollFrame() { return autoScrollFrame; },
     get followLatest() { return followLatest; },
     set followLatest(value) { followLatest = value; },
-    get messageElements() { return messageElements; },
+    get messageElements() { return chatTimeline.messageElements; },
     get timelineEndId() { return timelineEndId; },
     set timelineEndId(value) { timelineEndId = value; }
   });
@@ -369,7 +411,7 @@
     if (target) vscode.postMessage({ type: "control.center.open", workflowId: target.dataset.maestroWorkflow, taskId: target.dataset.maestroTask });
   });
   const chatTaskFlow = globalThis.AgentFactoryChat.taskFlow({
-    indexedTimeline, state, t, vscode,
+    indexedTimeline: chatTimeline.indexedTimeline, state, t, vscode,
     persist, childAgentStatusLabel: chatAgents.childAgentStatusLabel
   });
   let contractListMessage;
@@ -400,64 +442,38 @@
     }
     chatHistory.positionTaskHistory();
   }
-  const messageRenderKeys = new WeakMap();
-  const eventVersions = new WeakMap();
-  const managedCommandCache = new WeakMap();
-  let nextEventVersion = 0;
   const statusElements = new Map();
   const statusRenderKeys = new WeakMap();
-  const timelineIndexes = new WeakMap();
-  let nextTimelineIndex = 0;
   let questionSourceId;
   let questionPageStart = 0;
   let questionListKey;
   const pendingQueueRows = new Map();
   const questionElements = new Map();
-  const messageElements = new Map();
   // What the reader sees stays still while not following (Human 2026-11-14 and 2026-11-15, messages fbd228ab and 7c37101b:
   // "자동 스크롤 껐는데 자동으로 스크롤이 된다", "지휘자 스크롤이 진짜 이상한데"). The anchor is the first message starting in
   // view (in page order), else the one across its top. Messages render at their real height only when scrolled near
   // (content-visibility, 120px until then), the 200-message page drops older messages, and a conductor answer is placed in
   // the middle of the conversation; each moved what the reader sees, since the timeline opts out of browser anchoring.
   let readerAnchor;
-  // The conductor chat leaves the transcript's position to the reader and the browser's own scroll anchoring: no following
-  // and no anchor correction (Human 2026-11-15: "지휘자에 대해서 스크롤 조작 스크립트를 전부 제거 하면 안되나?"). Only the
-  // reader's own actions move it there (the jump button, revealing a query from the work view, page buttons).
-  function readerOwnsScroll() { return state.role === "main" && state.conductorChat === true; }
-  function followingLatest() { return state.autoScroll && followLatest && !readerOwnsScroll(); }
-  function captureAnchor() {
-    const top = timeline.getBoundingClientRect().top;
-    let across;
-    for (const node of timeline.children) {
-      if (!node.classList.contains("message")) continue;
-      const box = node.getBoundingClientRect();
-      if (box.top >= top - 1) return { element: node, offset: box.top - top, scrollTop: timeline.scrollTop };
-      if (!across && box.bottom > top + 1) across = { element: node, offset: box.top - top, scrollTop: timeline.scrollTop };
-    }
-    return across;
-  }
-  function keepAnchor(anchor) {
-    if (!anchor?.element.isConnected) return;
-    const shift = anchor.element.getBoundingClientRect().top - timeline.getBoundingClientRect().top - anchor.offset;
-    if (Math.abs(shift) < 1) return;
-    timeline.scrollTop += shift;
-    // The correction is not the reader scrolling; the scroll handler must not read it as leaving or reaching the bottom.
-    timelineScrollTop = timeline.scrollTop; timelineScrollHeight = timeline.scrollHeight;
-  }
-  const sizedMessages = new WeakSet();
-  const messageSizes = new ResizeObserver(() => {
-    if (readerOwnsScroll() || (state.autoScroll && followLatest)) return;
-    // A position moved since the anchor was taken (a question opened with scrollIntoView, a jump) is where the reader now
-    // is: sizes can settle there before the scroll event retakes the anchor, and correcting to the old anchor pulled the
-    // view back (reproduced 2026-11-15, conversation-scale question navigation).
-    if (!hasTranscriptSelection() && readerAnchor && Math.abs(timeline.scrollTop - readerAnchor.scrollTop) < 1) keepAnchor(readerAnchor);
-    readerAnchor = captureAnchor();
+  // Following the latest message (chat/timeline/scroll-follow.js); the timeline renders with it.
+  const chatScrollFollow = globalThis.AgentFactoryChat.scrollFollow({
+    persist,
+    t,
+    timeline,
+    jumpToBottom,
+    prompt,
+    autoScrollButton,
+    autoScrollState,
+    chatTimeline,
+    state,
+    get followLatest() { return followLatest; }, set followLatest(value) { followLatest = value; },
+    get readerAnchor() { return readerAnchor; }, set readerAnchor(value) { readerAnchor = value; },
+    get autoScrollFrame() { return autoScrollFrame; }, set autoScrollFrame(value) { autoScrollFrame = value; }
   });
-  const messageViewStates = new Map();
   let timelineEndId;
 
   const chatAttachments = globalThis.AgentFactoryChat.attachments({
-    vscode, attachmentList, state, t, updateSendButton, persist, appendNotice, createId,
+    vscode, attachmentList, state, t, updateSendButton, persist, appendNotice: chatTimeline.appendNotice, createId,
     get chatImageConverter() { return chatImageConverter; }
   });
   const chatSecureInput = globalThis.AgentFactoryChat.secureInput({
@@ -469,7 +485,7 @@
     onDraftChanged: function () { resizePrompt(); updateComposerControls(); persist(); }
   });
   const chatInputHistory = globalThis.AgentFactoryChat.inputHistory({
-    prompt, state, t, secureMessage, questions: () => indexedTimeline().questions, visibleText: text => chatUserShell.shellVisibleText(text),
+    prompt, state, t, secureMessage: chatTimeline.secureMessage, questions: () => chatTimeline.indexedTimeline().questions, visibleText: text => chatUserShell.shellVisibleText(text),
     onDraftChanged: function () { state.draft = prompt.value; inputFeedback.hidden = true; resizePrompt(); updateComposerControls(); persist(false, 150); }
   });
   const chatPendingQueue = globalThis.AgentFactoryChat.pendingQueue({
@@ -478,8 +494,8 @@
     sessionLabel: agentId => chatSessionTabs.label(agentId),
     renderFlow: (...args) => chatOutputPresenter.renderFlow(...args),
     flowKey: (...args) => chatOutputPresenter.flowKey(...args),
-    state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution,
-    hasComposerContent, renderSubmission, prompt, renderAll, resizePrompt, persist,
+    state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution: chatTimeline.submissionFromExecution,
+    hasComposerContent, renderSubmission: chatTimeline.renderSubmission, prompt, renderAll: chatTimeline.renderAll, resizePrompt, persist,
     restoreEvidence: context => chatEvidence.restore(context),
     timeline, emptyState, createModeIcon,
     renderUserText: (content, text) => chatSecureInput.renderUserText(content, text),
@@ -495,7 +511,7 @@
   const submit = Object.defineProperty((...args) => chatComposer.submit(...args), "resendTo", {
     get: () => chatComposer.submit.resendTo, set: value => { chatComposer.submit.resendTo = value; } });
   const chatInterview = globalThis.AgentFactoryChat.interview({
-    indexedTimeline, state, submit, renderAll, persist, dock: document.getElementById("interview-dock"), toggle: document.getElementById("interview-button"),
+    indexedTimeline: chatTimeline.indexedTimeline, state, submit, renderAll: chatTimeline.renderAll, persist, dock: document.getElementById("interview-dock"), toggle: document.getElementById("interview-button"),
     sessionLabel: agentId => chatSessionTabs.label?.(agentId), t, focusPrompt: () => prompt.focus(),
     // The [전체] tab and the tab of the session conducting the interview show it; other tabs do not (Human 2026-11-11).
     tabShows: owner => !chatSessionTabs.room?.() && !chatSessionTabs.newSession?.() && (!chatSessionTabs.target?.() || chatSessionTabs.target?.() === owner),
@@ -527,7 +543,7 @@
     if (index < 0) return false;
     timelineEndId = index + 100 < projected.length ? projected[index + 100].id : undefined;
     followLatest = false;
-    renderTimeline();
+    chatTimeline.renderTimeline();
     const element = [...timeline.querySelectorAll(".message")].find(node => node.dataset.id === projected[index].id);
     if (!element) return false;
     // From the work tab's helper count: show that helper's box below the owner's message.
@@ -549,8 +565,16 @@
     setTimeout(() => element.classList.remove("request-revealed"), 2400);
     return true;
   }
-  const chatSessionTabs = globalThis.AgentFactoryChat.sessionTabs({ state, t, persist, scheduleTimelineRender, onChange: () => { updateModeControls(); syncOwnerRoom(); chatInterview.renderInterviewDock?.(); },
-    vscode, models: () => settingOptions.model, modelLabel: model => chatAgentSettings.modelOptionLabel(model) });
+  const chatSessionTabs = globalThis.AgentFactoryChat.sessionTabs({ state, t, persist, scheduleTimelineRender: chatTimeline.scheduleTimelineRender, onChange: () => { updateModeControls(); syncOwnerRoom(); chatInterview.renderInterviewDock?.(); },
+    vscode, models: () => settingOptions.model, modelLabel: model => chatAgentSettings.modelOptionLabel(model),
+    // A reset binding starts the view over: the Goal, the timeline window, message views and scroll-follow are chat.js's.
+    resetConversationView: () => {
+      nativeGoal = null; goalError = undefined; timelineEndId = undefined;
+      chatTimeline.messageViewStates.clear(); followLatest = true;
+      chatTimeline.renderTimeline();
+    },
+    bound: () => { updateModeControls(); chatNavigation.closeSessionMenu(false); renderRunStatus(); persist(); },
+    renamed: () => { chatStatusBar.renderStatusBar(); persist(); } });
   // "@A03" in the composer names the session a message goes to, on every tab of a conductor chat (Human 2026-11-10,
   // messages 416c3716 and 11765da7: "@2" did nothing on a session tab).
   const chatSessionMentions = globalThis.AgentFactoryChat.sessionMentions({ t, prompt, menu: document.getElementById("session-mention-menu"),
@@ -565,7 +589,7 @@
     onDraftChanged: function () { state.draft = prompt.value; resizePrompt(); updateComposerControls(); persist(); } });
   // "!" at the start of the composer: shell mode, run by the extension host without a model (Human 2026-11-15).
   const chatUserShell = globalThis.AgentFactoryChat.userShell({ t, vscode, prompt, composer: document.querySelector(".composer"), state, createId,
-    persist: (...args) => persist(...args), scheduleTimelineRender: () => scheduleTimelineRender(), terminal: () => chatTerminal,
+    persist: (...args) => persist(...args), scheduleTimelineRender: () => chatTimeline.scheduleTimelineRender(), terminal: () => chatTerminal,
     menuOpen: () => chatPromptShortcuts.open || chatSessionMentions.open || chatSecureKeyPicker.open,
     isSend: event => chatShortcuts.matchesShortcut(event, chatShortcuts.shortcuts.send) || (chatShortcuts.shortcuts.send === "Enter" && chatShortcuts.shortcutFromEvent(event) === "Enter"),
     isComposing: event => chatShortcuts.shortcutComposing(event),
@@ -613,24 +637,24 @@
   const chatOutputPresenter = globalThis.AgentFactoryChat.outputPresenter({
     state, t, vscode, sessionName: agentId => chatSessionTabs.label?.(agentId), sessionDetail: agentId => chatSessionTabs.detail?.(agentId),
     sessionChoices: agentId => chatSessionTabs.choices?.(agentId), resendTo: (messageId, agentId) => chatComposer.resendToSession(messageId, agentId),
-    revealOutput: id => { timelineEndId = id; renderTimeline(); },
-    renderAssistant: (content, event) => event.streaming ? renderPreviewMarkdown(content, event.text, event) : renderAssistantContent(content, event)
+    revealOutput: id => { timelineEndId = id; chatTimeline.renderTimeline(); },
+    renderAssistant: (content, event) => event.streaming ? chatTimeline.renderPreviewMarkdown(content, event.text, event) : chatTimeline.renderAssistantContent(content, event)
   });
   const chatPipelineStatus = globalThis.AgentFactoryChat.pipelineStatus({ state, t, formatElapsed });
   const chatConductorQueue = globalThis.AgentFactoryChat.conductorQueue({
-    state, t, vscode, renderAll, persist,
+    state, t, vscode, renderAll: chatTimeline.renderAll, persist,
     // An explicit change of direction reuses the composer draft; it is never inferred from an ordinary message.
     draft: {
       read: () => prompt.value,
       clear: () => { state.draft = ""; prompt.value = ""; resizePrompt(); persist(); },
       explain: text => { inputFeedback.textContent = text; inputFeedback.hidden = false; prompt.focus(); }
     },
-    renderAssistant: (content, event) => event.streaming ? renderPreviewMarkdown(content, event.text, event) : renderAssistantContent(content, event)
+    renderAssistant: (content, event) => event.streaming ? chatTimeline.renderPreviewMarkdown(content, event.text, event) : chatTimeline.renderAssistantContent(content, event)
   });
   const chatConductorUi = globalThis.AgentFactoryChat.conductorUi({
-    state, timeline, vscode, persist, renderAll, uiLocale, t, queue: chatConductorQueue,
+    state, timeline, vscode, persist, renderAll: chatTimeline.renderAll, uiLocale, t, queue: chatConductorQueue,
     models: () => ({ main: chatAgentSettings.effectiveAgentValue("main", "model"), work: chatAgentSettings.effectiveAgentValue("work", "model") }),
-    renderQuestion: (content, event) => renderAssistantContent(content, event),
+    renderQuestion: (content, event) => chatTimeline.renderAssistantContent(content, event),
     submitAnswer: text => chatComposer.submit("direct", "normal", false, text)
   });
   const chatAgentSettings = globalThis.AgentFactoryChat.agentSettings({
@@ -648,16 +672,17 @@
     state, t, vscode, prompt, inputFeedback,
     chatSessionTabs, chatSessionMentions, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
     chatAgentSettings, chatSecureInput,
-    taskModeNames, enterAction, currentCapabilities, singleSettings, workIsolationActive, appendNotice, secureMessage,
-    createId, saveComposerSettings, renderAll, resizePrompt, persist,
+    taskModeNames, enterAction, currentCapabilities, singleSettings, workIsolationActive, appendNotice: chatTimeline.appendNotice, secureMessage: chatTimeline.secureMessage,
+    createId, saveComposerSettings, renderAll: chatTimeline.renderAll, resizePrompt, persist,
     get conversationClearing() { return conversationClearing; },
     get followLatest() { return followLatest; },
     set followLatest(value) { followLatest = value; }
   });
+  chatTimeline.connect();
   globalThis.AgentFactoryI18n.apply(document, uiLocale());
   document.documentElement.lang = uiLocale();
   prompt.value = state.draft;
-  renderAll();
+  chatTimeline.renderAll();
   resizePrompt();
   // Answers still shown unfinished may have ended while the host was away; the host checks and presents them.
   const unfinishedRuns = state.timeline.flatMap(item => (item.presentation?.runs || [])
@@ -680,7 +705,7 @@
     if (nextThemeClass === syntaxThemeClass) return;
     syntaxThemeClass = nextThemeClass;
     chatSyntax.syntaxRevision += 1;
-    renderTimeline();
+    chatTimeline.renderTimeline();
   }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
   document.addEventListener("pointermove", chatBot.maybeGlanceAtPointer, { passive: true });
@@ -792,10 +817,11 @@
   let legacyNoteDraft = saved?.noteDraft || null;
 
   const chatHistory = globalThis.AgentFactoryChat.history({
-    displayUserText,
+    displayUserText: chatTimeline.displayUserText,
     renderImages: (content, run) => chatOutputPresenter.renderImages(content, run),
     handleSettingMenuKeydown, vscode, questionButton, t, closeQuestionMenu: chatNavigation.closeQuestionMenu,
-    renderAssistantMarkdown: chatMarkdown.renderAssistantMarkdown, assistantDisplayText, historyEmpty
+    renderAssistantMarkdown: chatMarkdown.renderAssistantMarkdown, assistantDisplayText, historyEmpty,
+    state, renderSessionList: () => chatNavigation.renderSessionList()
   });
 
   function historyEmpty(key) {
@@ -1009,161 +1035,10 @@
     }
   });
 
-  function updateJumpToBottom() {
-    const hidden = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop <= 24;
-    if (jumpToBottom.hidden !== hidden) jumpToBottom.hidden = hidden;
-    if (hidden) countNewMessages(0);
-  }
-  // While the reader is away from the bottom, newly added timeline entries are counted on the jump button.
-  let unseenMessages = 0;
-  // Re-rendering moves existing entries; only an entry never seen before counts as new.
-  const seenMessages = new WeakSet();
-  // A streamed or changed message is re-rendered as a new element; the conductor count goes by message id.
-  const seenMessageIds = new Set();
-  function countNewMessages(value) {
-    if (!value) for (const node of timeline.querySelectorAll(":scope > .message")) { seenMessages.add(node); if (node.dataset.id) seenMessageIds.add(node.dataset.id); }
-    if (value === unseenMessages) return;
-    unseenMessages = value;
-    jumpToBottom.dataset.count = value ? String(value) : "";
-    const name = value ? t("ui.new.messages.jump", value) : t("ui.jump.to.latest.message");
-    jumpToBottom.setAttribute("aria-label", name);
-    jumpToBottom.title = name;
-  }
-  new MutationObserver(function (records) {
-    // Entries that arrive while the timeline still follows the latest one are read in place, not unseen.
-    // Without following (the conductor chat), entries placed below the visible area are unseen even when the reader was at
-    // the bottom.
-    if (readerOwnsScroll()) {
-      const bottom = timeline.getBoundingClientRect().bottom;
-      let below = 0;
-      for (const record of records) for (const node of record.addedNodes) {
-        if (node.nodeType !== 1 || !node.classList?.contains("message") || seenMessages.has(node) || seenMessageIds.has(node.dataset.id)) continue;
-        seenMessages.add(node);
-        if (node.dataset.id) seenMessageIds.add(node.dataset.id);
-        // The same 24px as the jump button's notion of the bottom: an entry starting in the bottom padding is not yet read.
-        if (node.getBoundingClientRect().top >= bottom - 24) below++;
-      }
-      if (below) countNewMessages(unseenMessages + below);
-      return;
-    }
-    if (jumpToBottom.hidden || followingLatest()) { for (const record of records) for (const node of record.addedNodes) if (node.nodeType === 1) seenMessages.add(node); return; }
-    let added = 0;
-    for (const record of records) for (const node of record.addedNodes) {
-      if (node.nodeType !== 1 || !node.classList?.contains("message") || seenMessages.has(node)) continue;
-      seenMessages.add(node);
-      added++;
-    }
-    if (added) countNewMessages(unseenMessages + added);
-  }).observe(timeline, { childList: true });
+  chatScrollFollow.start();
 
-  jumpToBottom.addEventListener("click", function () {
-    followLatest = true;
-    updateAutoScrollControl();
-    timeline.scrollTop = timeline.scrollHeight;
-    prompt.focus({ preventScroll: true });
-    updateJumpToBottom();
-  });
-  function pauseFollowingLatest() {
-    cancelAnimationFrame(autoScrollFrame);
-    followLatest = false;
-    updateAutoScrollControl();
-    // Count only what arrives after the reader starts reading upward. Without following (the conductor chat), messages
-    // already counted below the reader are still unread.
-    if (!readerOwnsScroll()) countNewMessages(0);
-  }
 
-  let submissionRevealPending = false;
-  function revealSubmittedMessage() {
-    submissionRevealPending = true;
-    timeline.scrollTop = timeline.scrollHeight;
-    timelineScrollTop = timeline.scrollTop;
-    timelineScrollHeight = timeline.scrollHeight;
-    // Content visibility replaces estimated heights over subsequent paints. Correct only
-    // this submission's short layout settling period, and respect any reader pause.
-    let frames = 4;
-    function settleSubmission() {
-      if (followLatest && !hasTranscriptSelection() && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop > 1) {
-        timeline.scrollTop = timeline.scrollHeight;
-      }
-      if (--frames > 0) requestAnimationFrame(settleSubmission);
-      else submissionRevealPending = false;
-    }
-    requestAnimationFrame(settleSubmission);
-  }
-  // Upward input pauses before the browser applies it, so a pending render cannot pull the reader down.
-  timeline.addEventListener("wheel", function (event) {
-    if (event.deltaY < 0 && timeline.scrollTop > 0) pauseFollowingLatest();
-  }, { passive: true });
-  timeline.addEventListener("keydown", function (event) {
-    if (event.target.closest("input, textarea, select, [contenteditable]")) return;
-    if (["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.key === " " && event.shiftKey)) pauseFollowingLatest();
-  });
-  timeline.addEventListener("scroll", function () {
-    const top = timeline.scrollTop;
-    const viewportHeight = timeline.clientHeight;
-    const contentHeight = timeline.scrollHeight;
-    const distance = contentHeight - viewportHeight - top;
-    if (hasTranscriptSelection()) {
-      // A queued scroll event at the bottom must not undo the reader's selection pause.
-      followLatest = false;
-    } else if (top < timelineScrollTop && distance > 1 && !(submissionRevealPending && contentHeight !== timelineScrollHeight)) {
-      // Only moving up away from the bottom is a reader leaving it (scrollbar drag, find); clamping keeps the bottom.
-      followLatest = false;
-    } else if (distance <= 24 && timelineViewportHeight === viewportHeight && (followLatest || (top > timelineScrollTop && contentHeight === timelineScrollHeight))) {
-      // Returning to the bottom resumes following. A layout change can emit this before ResizeObserver runs.
-      followLatest = true;
-    }
-    // Content that grew below an unmoved position is not a reader leaving the bottom: the follow intent stays as it was.
-    // Deciding it from the distance alone paused following on the first streamed chunk (reproduced 2026-11-08).
-    timelineScrollTop = top;
-    timelineScrollHeight = contentHeight;
-    readerAnchor = readerOwnsScroll() ? undefined : captureAnchor();
-    updateAutoScrollControl();
-    const hidden = distance <= 24;
-    if (jumpToBottom.hidden !== hidden) jumpToBottom.hidden = hidden;
-    if (hidden) countNewMessages(0);
-  }, { passive: true });
-  timeline.addEventListener("toggle", updateJumpToBottom, true);
-  timeline.addEventListener("load", updateJumpToBottom, true);
-  timelineViewportHeight = timeline.clientHeight;
-  new ResizeObserver(function () {
-    timelineViewportHeight = timeline.clientHeight;
-    if (followingLatest() && !hasTranscriptSelection()) timeline.scrollTop = timeline.scrollHeight;
-    updateAutoScrollControl();
-    updateJumpToBottom();
-  }).observe(timeline);
-  // Entries also grow without a render (highlighting, images, opened rows); following keeps the bottom for them too.
-  const timelineContentObserver = new ResizeObserver(function () {
-    if (followingLatest() && !hasTranscriptSelection() && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop > 1) timeline.scrollTop = timeline.scrollHeight;
-    updateJumpToBottom();
-  });
-  for (const child of timeline.children) timelineContentObserver.observe(child);
-  let jumpToBottomFrame;
-  new MutationObserver(function (records) {
-    for (const record of records) {
-      if (record.target !== timeline) continue;
-      for (const node of record.addedNodes) if (node.nodeType === 1) timelineContentObserver.observe(node);
-      for (const node of record.removedNodes) if (node.nodeType === 1) timelineContentObserver.unobserve(node);
-    }
-    // Reading the scroll position forces a layout of the whole timeline; streaming and highlighting
-    // mutate it many times per frame, so measure once in the next frame instead of after every batch.
-    if (jumpToBottomFrame === undefined) jumpToBottomFrame = requestAnimationFrame(function () {
-      jumpToBottomFrame = undefined;
-      updateJumpToBottom();
-    });
-  }).observe(timeline, { childList: true, subtree: true, characterData: true });
-  updateJumpToBottom();
 
-  autoScrollButton.addEventListener("click", function () {
-    state.autoScroll = !state.autoScroll;
-    cancelAnimationFrame(autoScrollFrame);
-    if (state.autoScroll) {
-      followLatest = true;
-      timeline.scrollTop = timeline.scrollHeight;
-    }
-    updateAutoScrollControl();
-    persist();
-  });
 
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
@@ -1245,20 +1120,20 @@
   function finishTranscriptPointer(event) {
     if (transcriptPointerId === undefined || event.type !== "blur" && event.pointerId !== transcriptPointerId) return;
     transcriptPointerId = undefined;
-    if (selectionRenderPending) scheduleTimelineRender();
+    if (selectionRenderPending) chatTimeline.scheduleTimelineRender();
   }
   window.addEventListener("pointerup", finishTranscriptPointer, true);
   window.addEventListener("pointercancel", finishTranscriptPointer, true);
   window.addEventListener("blur", finishTranscriptPointer);
 
   document.addEventListener("selectionchange", function () {
-    if (hasTranscriptSelection()) {
+    if (chatTimeline.hasTranscriptSelection()) {
       followLatest = false;
       cancelAnimationFrame(autoScrollFrame);
-      updateAutoScrollControl();
+      chatScrollFollow.updateAutoScrollControl();
     } else if (selectionRenderPending) {
       selectionRenderPending = false;
-      scheduleTimelineRender();
+      chatTimeline.scheduleTimelineRender();
     }
   });
 
@@ -1426,7 +1301,7 @@
         if (message.resetConversation === true || conversationBoundaryChanged) resetConversationState();
         state.conversationId = incomingConversationId ?? (sessionBoundaryChanged ? undefined : state.conversationId);
         state.capabilities = message.capabilities;
-        if (currentCapabilities().diagnostic) appendNotice("warning", currentCapabilities().diagnostic);
+        if (currentCapabilities().diagnostic) chatTimeline.appendNotice("warning", currentCapabilities().diagnostic);
         state.running = message.running === true;
         if (state.chatFeedback === "checking") state.chatFeedback = state.running ? "waiting" : "ready";
         else if (state.running && (message.resetConversation === true || conversationBoundaryChanged || !state.chatFeedback)) state.chatFeedback = "waiting";
@@ -1480,7 +1355,7 @@
         updateModeControls();
         vscode.postMessage({ type: "providers.request" });
         if (state.agentId && state.role === "main") vscode.postMessage({ type: "goal.control", action: "get" });
-        renderTimeline();
+        chatTimeline.renderTimeline();
         chatStatusBar.renderStatusBar();
         chatStatusBar.renderStatusCatalog();
         updateRunControls();
@@ -1607,7 +1482,7 @@
               });
             }
           }
-          renderTimeline();
+          chatTimeline.renderTimeline();
           persist();
         }
         break;
@@ -1656,7 +1531,7 @@
           chatStatusBar.renderStatusBar();
           chatBot.botOutcome = "failed"; chatBot.renderFactoryBot();
         }
-        appendNotice(message.level, message.text, message.localization?.text);
+        chatTimeline.appendNotice(message.level, message.text, message.localization?.text);
         // A failure before the first data replaces the loading screen with the chat's own error notice.
         if (message.level === "error") globalThis.AgentFactoryPageLoader?.ready();
         break;
@@ -1670,52 +1545,10 @@
         }
         break;
       case "chat.renamed":
-        if (typeof message.title === "string" && message.title) {
-          state.title = message.title;
-          document.title = message.title;
-          chatStatusBar.renderStatusBar();
-          persist();
-        }
+        chatSessionTabs.renamed(message);
         break;
       case "session.bound":
-        if (typeof message.agentId === "string" && message.agentId) {
-          state.agentId = message.agentId;
-          if (message.reset === true) {
-            state.chatFeedback = "checking";
-            state.runExecutionStatus = undefined;
-            state.runProgress = "";
-            state.runProgressLocalization = undefined;
-            state.runStartedAt = undefined;
-            state.historyFeedback = undefined;
-            state.historyPageOperation = undefined;
-            state.historyPageError = undefined;
-            state.conversationId = message.conversationId;
-            state.contextUsedTokens = undefined;
-            state.contextWindowTokens = undefined;
-            state.weeklyUsedPercent = undefined;
-            state.fiveHourUsedPercent = undefined;
-            state.weeklyResetsAt = undefined;
-            state.fiveHourResetsAt = undefined;
-            state.workUnitsKnown = false;
-            nativeGoal = null;
-            goalError = undefined;
-            state.pendingDecisionRunId = undefined;
-            state.decisionSubmitting = false;
-            state.historyNextBefore = undefined;
-            timelineEndId = undefined;
-            messageViewStates.clear();
-            state.guidanceExpanded = [];
-            state.timeline = [];
-            state.messageRoutes = {};
-            state.taskFlows = [];
-            followLatest = true;
-            renderTimeline();
-          }
-          updateModeControls();
-          chatNavigation.closeSessionMenu(false);
-          renderRunStatus();
-          persist();
-        }
+        chatSessionTabs.bind(message);
         break;
       case "conversation.clearing":
         setConversationClearing(message.busy === true);
@@ -1731,7 +1564,7 @@
             const { sessionProvider, ...send } = state.capabilities.send;
             state.capabilities = { ...state.capabilities, send };
           }
-          renderAll();
+          chatTimeline.renderAll();
           persist();
         }
         break;
@@ -1757,7 +1590,7 @@
         if (message.agentId === state.agentId) state.conversationId = message.conversationId;
         state.historyNextBefore = undefined;
         state.pendingDecisionRunId = undefined;
-        renderAll(); persist();
+        chatTimeline.renderAll(); persist();
         break;
       }
       case "notes.draft.accepted":
@@ -1893,7 +1726,7 @@
             followLatest = false;
           }
           state.historyBrowsing = false;
-          scheduleTimelineRender();
+          chatTimeline.scheduleTimelineRender();
           updateModeControls();
           persist(false);
           chatRequestTracker.historyLoaded();
@@ -1903,18 +1736,14 @@
         chatNavigation.openSessionMenu();
         break;
       case "sessions.list":
-        state.sessionsLoading = false;
-        state.sessions = Array.isArray(message.sessions) ? message.sessions.filter(function (session) {
-          return session && typeof session.agentId === "string" && session.agentId;
-        }) : [];
-        chatNavigation.renderSessionList();
+        chatHistory.receiveSessions(message);
         break;
       case "task.stop.result":
         chatTaskFlow.finishTaskStop(message);
         break;
       case "task.delete.result":
         chatTaskFlow.finishTaskDelete(message);
-        scheduleTimelineRender();
+        chatTimeline.scheduleTimelineRender();
         break;
       case "agents.list":
         state.workUnitsKnown = Array.isArray(message.agents);
@@ -1937,7 +1766,7 @@
         state.workUnits = chatAgents.summarizeChildAgents(state.childAgents);
         chatAgents.renderAgentsList();
         renderRunStatus();
-        scheduleTimelineRender();
+        chatTimeline.scheduleTimelineRender();
         chatStatusBar.renderStatusBar();
         persist(false);
         break;
@@ -1950,14 +1779,14 @@
         state.decisionSubmitting = false;
         renderRunStatus();
         chatPendingQueue.renderPendingQueue();
-        scheduleTimelineRender();
+        chatTimeline.scheduleTimelineRender();
         chatStatusBar.renderStatusBar();
         updateConversationClearControl();
         break;
       case "chat.human-decision":
         if (typeof message.text === "string" && message.text) {
           state.timeline.push({ type: "user", id: createId(), text: message.text, submission: message.submission });
-          scheduleTimelineRender();
+          chatTimeline.scheduleTimelineRender();
           persist(false);
         }
         break;
@@ -1970,7 +1799,7 @@
           const entry = { type: "interview", id: identity, runId: message.runId, text: message.question.text, question: message.question };
           if (existing) Object.assign(existing, entry);
           else state.timeline.push(entry);
-          scheduleTimelineRender();
+          chatTimeline.scheduleTimelineRender();
           persist(false);
         }
         break;
@@ -2010,7 +1839,7 @@
           chatPendingQueue.renderPendingQueue();
           renderRunStatus();
           chatStatusBar.renderStatusBar();
-          scheduleTimelineRender();
+          chatTimeline.scheduleTimelineRender();
           persist(false);
         }
         break;
@@ -2031,7 +1860,7 @@
               state.taskFlows = [...snapshots.values()].slice(-100);
             }
           }
-          scheduleTimelineRender();
+          chatTimeline.scheduleTimelineRender();
           chatPendingQueue.renderPendingQueue();
           renderRunStatus();
           chatStatusBar.renderStatusBar();
@@ -2047,7 +1876,7 @@
             return entry.type === "assistant" && !entry.streaming && entry.runId === message.runId && entry.text === message.text &&
               entry.phase === (message.phase === "commentary" ? "commentary" : "final");
           })) break;
-          if (isDuplicateCancellation(state.timeline.at(-1), { ...message, type: "assistant" })) break;
+          if (chatTimeline.isDuplicateCancellation(state.timeline.at(-1), { ...message, type: "assistant" })) break;
           const incomingFlows = chatTaskFlow.extractTaskFlows(message.text).flows;
           if (incomingFlows.length) {
             const snapshots = new Map(chatTaskFlow.currentTaskFlows().map(flow => [flow.id, flow]));
@@ -2056,11 +1885,11 @@
           }
           const complete = { type: "assistant", id: createId(), text: message.text, localization: message.localization?.text, runId: message.runId, phase: message.phase === "commentary" ? "commentary" : "final" };
           if (state.running && !globalThis.AgentFactoryRunStatus.terminal.includes(state.runExecutionStatus)) state.chatFeedback = complete.phase === "final" ? "response" : "streaming";
-          const preview = liveAssistantPreview(complete);
+          const preview = chatTimeline.liveAssistantPreview(complete);
           if (preview >= 0) state.timeline.splice(preview, 1, complete);
-          else insertForRun(complete, complete.runId);
-          if (complete.phase === "final") dropLivePreviews(complete.runId);
-          scheduleTimelineRender();
+          else chatTimeline.insertForRun(complete, complete.runId);
+          if (complete.phase === "final") chatTimeline.dropLivePreviews(complete.runId);
+          chatTimeline.scheduleTimelineRender();
           renderRunStatus();
           persist(false);
         }
@@ -2073,16 +1902,16 @@
             renderRunStatus();
           }
           const key = message.runId + "\u0000" + message.stream + "\u0000" + message.id;
-          const index = indexedTimeline();
+          const index = chatTimeline.indexedTimeline();
           const candidate = index.streams.get(key);
           const entry = candidate && state.timeline[candidate.position] === candidate.event && candidate.event.streaming ? candidate.event : undefined;
           if (candidate && !entry) index.streams.delete(key);
           if (entry) {
             entry.text += message.text;
-            schedulePreviewRender(entry);
+            chatTimeline.schedulePreviewRender(entry);
           } else {
-            insertForRun({ type: "assistant", id: createId(), text: message.text, runId: message.runId, phase: message.stream, streaming: true, streamKey: key }, message.runId);
-            scheduleTimelineRender();
+            chatTimeline.insertForRun({ type: "assistant", id: createId(), text: message.text, runId: message.runId, phase: message.stream, streaming: true, streamKey: key }, message.runId);
+            chatTimeline.scheduleTimelineRender();
           }
         }
         break;
@@ -2197,10 +2026,10 @@
           state.runStartedAt = Date.now();
         } else if (!state.running) {
           state.runStartedAt = undefined;
-          dropLivePreviews();
+          chatTimeline.dropLivePreviews();
         }
         updateRunControls();
-        scheduleTimelineRender();
+        chatTimeline.scheduleTimelineRender();
         chatStatusBar.renderStatusBar();
         persist(false);
         break;
@@ -2288,7 +2117,7 @@
             text: message.text || message.attachments.map(function (item) { return t("ui.attachments.c53076") + item.name; }).join("\n"),
             secureInput: message.secureInput === true || pending?.secureInput === true,
             submittedAt: pending?.submittedAt,
-            submission: message.submission || submissionFromExecution(pending?.execution),
+            submission: message.submission || chatTimeline.submissionFromExecution(pending?.execution),
             attachments: pending ? pending.attachments : message.attachments });
           state.pendingDecisionRunId = undefined;
           state.decisionSubmitting = false;
@@ -2302,14 +2131,14 @@
         if (acknowledged && message.submission) acknowledged.submission = message.submission;
         state.startedMessageIds = [...new Set([...(state.startedMessageIds || []), message.id])];
         chatOutputPresenter.anchorMessage(message.id);
-        renderAll();
+        chatTimeline.renderAll();
         if (openSettingId === "model") chatAgentSettings.renderModelSettings(modelMenu, true);
         // Acceptance inserts the submitted request after the initial send scroll. With automatic scrolling ON, reveal
         // that request once; OFF, the view stays where the reader left it (Human 2026-11-14).
-        if (revealSubmission && state.autoScroll && !readerOwnsScroll()) {
-          revealSubmittedMessage();
-          updateAutoScrollControl();
-          updateJumpToBottom();
+        if (revealSubmission && state.autoScroll && !chatScrollFollow.readerOwnsScroll()) {
+          chatScrollFollow.revealSubmittedMessage();
+          chatScrollFollow.updateAutoScrollControl();
+          chatScrollFollow.updateJumpToBottom();
         }
         persist(false);
         break;
@@ -2350,7 +2179,7 @@
           ["command", "file", "tool"].includes(message.category) &&
           globalThis.AgentFactoryRunStatus.eventPhases.includes(message.phase)
         ) {
-          upsertActivity(message.id, message.category, message.phase, message.text, message.diff, message.title, message.output, activityDetails(message));
+          chatTimeline.upsertActivity(message.id, message.category, message.phase, message.text, message.diff, message.title, message.output, chatTimeline.activityDetails(message));
           persist(false);
         }
         break;
@@ -2432,915 +2261,8 @@
     chatStatusBar.renderStatusBar();
   }
 
-  function isDuplicateCancellation(previous, current) {
-    // Older hosts emitted both an error notice and a final cancellation summary.
-    return previous?.type === "notice" && previous.level === "error" &&
-      current?.type === "assistant" && current.phase !== "commentary" &&
-      current.text?.trim() === "The run was cancelled." &&
-      previous.text?.split("\n")[0].trim() === "The run was cancelled." &&
-      (!previous.runId || !current.runId || previous.runId === current.runId);
-  }
 
-  function collapseCancellationNotices(events) {
-    const retained = [];
-    for (const event of events) {
-      if (!isDuplicateCancellation(retained.at(-1), event)) retained.push(event);
-    }
-    return retained;
-  }
 
-  function appendNotice(level, text, localization = globalThis.AgentFactoryI18n.describe(text)) {
-    if (typeof text !== "string" || !text) {
-      return;
-    }
-    if (level === "error") chatTaskFlow.releaseWorkflowDecisions();
-    state.timeline.push({ type: "notice", id: createId(), level, text, localization });
-    renderTimeline();
-    persist();
-  }
-
-  function indexedTimeline() {
-    let index = timelineIndexes.get(state.timeline);
-    if (!index || index.length > state.timeline.length) {
-      index = { id: ++nextTimelineIndex, length: 0, activities: new Map(), positions: new Map(), streams: new Map(), questions: [], latestTurn: undefined, flows: new Map(), flowRevision: 0 };
-      timelineIndexes.set(state.timeline, index);
-    }
-    // Existing entries keep their type/turn identity; ingestion replaces the array
-    // for history merges and resets. Append-only updates visit only the new tail.
-    for (; index.length < state.timeline.length; index.length++) {
-      const event = state.timeline[index.length];
-      const type = event.type;
-      if (!index.positions.has(event.id)) index.positions.set(event.id, index.length);
-      if (event.streaming && event.streamKey) index.streams.set(event.streamKey, { event, position: index.length });
-      if (type === "user" && event.submission?.backgroundContinuation === true && event.text === "") continue;
-      if (type === "assistant") {
-        const text = event.text || "";
-        let parsed = chatTaskFlow.taskFlowParseCache.get(event);
-        if (!parsed || parsed.text !== text) {
-          parsed = { text, flows: chatTaskFlow.extractTaskFlows(text).flows };
-          chatTaskFlow.taskFlowParseCache.set(event, parsed);
-        }
-        for (const flow of parsed.flows) {
-          index.flows.set(flow.id, flow);
-          index.flowRevision++;
-        }
-      }
-      if (type === "activity" && !index.activities.has(event.id)) index.activities.set(event.id, event);
-      if (type === "user") index.questions.push(event);
-      if (type === "user" || (type === "assistant" && event.phase !== "commentary")) index.latestTurn = event;
-    }
-    return index;
-  }
-
-  // A complete message supersedes the latest matching preview. Goal turns share
-  // a run: never move a later result into an older turn's final position.
-  /**
-   * Several sessions write into one chat. A run's rows (activity, commentary, previews) belong to the turn of the
-   * message that started the run: when that turn is not the latest, they go inside it, before its answer block,
-   * instead of after another message. -1 means the end of the timeline.
-   */
-  function turnInsertPosition(runId) {
-    if (!runId) return -1;
-    const timeline = state.timeline;
-    let anchor = -1;
-    for (let index = timeline.length - 1; index >= 0 && anchor < 0; index--) {
-      if (timeline[index].type === "user" && timeline[index].submission?.runId === runId) anchor = index;
-    }
-    // A background report has no message of its own: its rows go above its own answer block.
-    if (anchor < 0) return timeline.findIndex(item => item.presentation?.runs?.some(run => run.runId === runId));
-    let end = anchor + 1;
-    while (end < timeline.length && timeline[end].type !== "user") end++;
-    while (end > anchor + 1 && timeline[end - 1].presentation) end--;
-    return end === timeline.length ? -1 : end;
-  }
-
-  function insertForRun(entry, runId) {
-    const position = turnInsertPosition(runId);
-    if (position < 0) state.timeline.push(entry);
-    else state.timeline = [...state.timeline.slice(0, position), entry, ...state.timeline.slice(position)];
-  }
-
-  function liveAssistantPreview(complete) {
-    const normalize = function (text) { return String(text || "").replace(/\s+/g, " ").trim(); };
-    const full = normalize(complete.text);
-    if (!complete.runId) return -1;
-    for (let index = state.timeline.length - 1; index >= 0; index--) {
-      const entry = state.timeline[index];
-      if (!entry.streaming || entry.runId !== complete.runId || entry.phase !== complete.phase) continue;
-      const partial = normalize(entry.text);
-      if (partial && full.startsWith(partial)) {
-        timelineIndexes.get(state.timeline)?.streams.delete(entry.streamKey);
-        return index;
-      }
-      if (complete.phase === "final") return -1;
-    }
-    return -1;
-  }
-
-  // Growing previews re-render only their own content once per frame instead of the whole timeline.
-  function schedulePreviewRender(entry) {
-    // Visibility restoration renders current timeline text; hidden previews do
-    // not need a second queue retaining superseded message objects.
-    if (document.hidden) return;
-    pendingPreviews.add(entry);
-    if (previewFrame !== undefined || previewTimer !== undefined) return;
-    const delay = previewRenderAfter - performance.now();
-    if (delay > 0) {
-      previewTimer = setTimeout(function () {
-        previewTimer = undefined;
-        schedulePreviewRender(entry);
-      }, delay);
-      return;
-    }
-    previewFrame = requestAnimationFrame(function () {
-      previewFrame = undefined;
-      if (document.hidden) return;
-      if (hasTranscriptSelection()) { selectionRenderPending = true; return; }
-      const started = performance.now();
-      let rendered = false;
-      for (const item of pendingPreviews) {
-        const element = messageElements.get(item.id);
-        const key = element && messageRenderKeys.get(element);
-        const content = element && element.querySelector(":scope > .message-content");
-        if (!content || !key || state.timeline[indexedTimeline().positions.get(item.id)] !== item) {
-          scheduleTimelineRender();
-          continue;
-        }
-        renderPreviewMarkdown(content, item.text, item);
-        key[0] = eventVersion(item);
-        rendered = true;
-      }
-      pendingPreviews.clear();
-      if (rendered && followingLatest()) timeline.scrollTop = timeline.scrollHeight;
-      // Coalesce more fragments when full Markdown parsing is expensive. Final messages still render immediately.
-      const finished = performance.now();
-      previewRenderAfter = finished + Math.min(250, (finished - started) * 4);
-    });
-  }
-
-  // Parse the whole document in every path: later reference definitions and
-  // list/fence continuations can change blocks that appeared complete earlier.
-  function renderAssistantContent(content, event) {
-    const taskContent = chatTaskFlow.extractTaskFlows(assistantDisplayText(localizedText(event.text, event.localization)));
-    // A streaming answer is rebuilt on each update; reuse its unchanged parts. The final render consumes the pool.
-    const reuseKey = event.runId && event.phase !== "commentary" ? (event.outputParentId || event.id || "") + ":" + event.runId : undefined;
-    chatMarkdown.renderAssistantText(content, taskContent.text, event.phase, reuseKey ? { reuseKey, keepReusable: Boolean(event.streaming) } : undefined);
-    for (const flow of taskContent.flows) content.append(chatTaskFlow.createTaskFlow(flow));
-    chatInterview.renderInterviewChoices(content, event);
-    // Read the latest event on every render, including streaming updates. Only the
-    // user-visible answer is copied; transport envelopes are unwrapped above.
-    content.querySelector(":scope > .answer-copy-rail")?.remove();
-    const copyText = assistantDisplayText(localizedText(event.text, event.localization));
-    content.classList.toggle("answer-copy-host", Boolean(copyText?.trim()));
-    if (copyText?.trim()) {
-      const rail = document.createElement("div");
-      rail.className = "answer-copy-rail";
-      const copy = document.createElement("button");
-      copy.type = "button";
-      copy.className = "answer-copy setting-button";
-      copy.title = t("ui.copy.answer");
-      copy.setAttribute("aria-label", t("ui.copy.answer"));
-      copy.append(createModeIcon("M9 9h12v12H9z M6 15H3V3h12v3", "message-copy-icon"));
-      copy.addEventListener("click", () => vscode.postMessage({ type: "message.copy", text: copyText }));
-      rail.append(copy);
-      // A finished answer can continue in a new chat from this point (contract WC-cli-feature-parity F04).
-      const forkable = Boolean(event.runId) && event.phase === "final" && !event.streaming;
-      content.classList.toggle("answer-fork-host", forkable);
-      if (forkable) {
-        const fork = document.createElement("button");
-        fork.type = "button";
-        fork.className = "answer-fork setting-button";
-        fork.title = t("chat.fork.action");
-        fork.setAttribute("aria-label", t("chat.fork.action"));
-        fork.append(createModeIcon("M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9c0 6-12 3-12 9", "message-copy-icon"));
-        fork.addEventListener("click", () => vscode.postMessage({ type: "chat.fork", runId: event.runId, ...(event.agentId ? { agentId: event.agentId } : {}) }));
-        // The copy action keeps its place at the right edge; the fork action sits just left of it.
-        rail.insertBefore(fork, copy);
-      }
-      content.insertBefore(rail, content.firstChild);
-    }
-    // Beside a first line of text the button shares that line at the answer's top-right (Human choice 2026-10-23,
-    // reported again 2026-11-09 as a lone row); above a table, code block or report card it keeps its own row so they
-    // keep the full width.
-    content.querySelectorAll(".answer-copy-clear").forEach(element => element.classList.remove("answer-copy-clear"));
-    let firstBlock = content.querySelector(":scope > .answer-copy-rail")?.nextElementSibling;
-    while (firstBlock?.tagName === "DIV" && !firstBlock.className && firstBlock.firstElementChild) firstBlock = firstBlock.firstElementChild;
-    const inlineCopy = Boolean(firstBlock && /^(P|H[1-6]|UL|OL|BLOCKQUOTE)$/.test(firstBlock.tagName));
-    content.classList.toggle("answer-copy-inline", inlineCopy);
-    if (inlineCopy) firstBlock.classList.add("answer-copy-clear");
-
-    if (!event.streaming && event.runId && event.runId === state.pendingDecisionRunId && event.phase !== "commentary") {
-      chatActivities.renderDecisionActions(content);
-    }
-  }
-
-  function renderPreviewMarkdown(container, text, entry) {
-    renderAssistantContent(container, entry || { text, streaming: true });
-  }
-
-  function dropLivePreviews(runId) {
-    const before = state.timeline.length;
-    state.timeline = state.timeline.filter(function (entry) { return !entry.streaming || (runId !== undefined && entry.runId !== runId); });
-    if (state.timeline.length !== before) scheduleTimelineRender();
-  }
-
-  // Optional row fields from the host; anything malformed is dropped, never guessed.
-  function activityDetails(message) {
-    const details = {};
-    if (["read", "search", "list", "run", "test", "git", "edit", "web", "page", "tool", "think", "skill"].includes(message.kind)) details.kind = message.kind;
-    for (const [key, limit] of [["target", 500], ["scope", 500], ["error", 2000], ["summary", 16384]]) {
-      if (typeof message[key] === "string" && message[key] && message[key].length <= limit) details[key] = message[key];
-    }
-    for (const key of ["lineStart", "lineEnd", "durationMs"]) {
-      if (Number.isSafeInteger(message[key]) && message[key] >= 0) details[key] = message[key];
-    }
-    if (Number.isSafeInteger(message.exitCode) && message.exitCode !== 0) details.exitCode = message.exitCode;
-    return details;
-  }
-
-  function upsertActivity(id, category, phase, text, diff, title, output, details = {}) {
-    let existing = indexedTimeline().activities.get(id);
-    // Activity IDs are "<runId>:<item>"; the run decides which message's turn the row belongs to.
-    const runId = /^run-[^:]+(?=:)/.exec(id)?.[0];
-    const position = existing ? -1 : turnInsertPosition(runId);
-    if (!existing) {
-      const previous = state.timeline[(position < 0 ? state.timeline.length : position) - 1];
-      const incoming = { type: "activity", category, title };
-      if (sameReadActivity(previous, incoming)) {
-        existing = previous;
-      }
-    }
-    const now = Date.now();
-    if (existing) {
-      existing.category = category;
-      existing.phase = phase;
-      existing.text = text;
-      existing.diff = diff;
-      existing.title = title;
-      existing.output = output;
-      for (const key of ["kind", "target", "scope", "error", "summary", "lineStart", "lineEnd", "durationMs", "exitCode"]) {
-        if (Object.hasOwn(details, key)) existing[key] = details[key];
-        else if (phase !== "started") delete existing[key];
-      }
-      // Receipt times give providers without durations an approximate elapsed time.
-      if (phase !== "started" && existing.completedAt === undefined) existing.completedAt = now;
-    } else {
-      const entry = { type: "activity", id, category, phase, text, diff, title, output, ...details,
-        ...(phase === "started" ? { startedAt: now } : { completedAt: now }) };
-      if (position < 0) state.timeline.push(entry);
-      else state.timeline = [...state.timeline.slice(0, position), entry, ...state.timeline.slice(position)];
-    }
-    scheduleTimelineRender();
-  }
-
-  function collapseAdjacentReads(events) {
-    const collapsed = [];
-    for (const savedEvent of events) {
-      const event = normalizeSavedReadActivity(savedEvent);
-      if (event?.title === "Read run request" || event?.title === "실행 요청 읽기") continue;
-      const previous = collapsed[collapsed.length - 1];
-      if (sameReadActivity(previous, event)) {
-        collapsed[collapsed.length - 1] = { ...event, id: previous.id };
-      } else {
-        collapsed.push(event);
-      }
-    }
-    return collapsed;
-  }
-
-  function normalizeSavedReadActivity(event) {
-    if (event?.type !== "activity" || event.category !== "command" || event.title) return event;
-    const text = event.text || "";
-    if (!/\b(?:cat|head|tail|sed|awk)\b/.test(text)) return event;
-    const runDocument = text.match(/\.agent-factory\/agent\/[^/\s'\"]+\/runs\/[^/\s'\"]+\/(request|result)\.md\b/);
-    if (runDocument?.[1] === "request") return { ...event, title: "Read run request" };
-    if (runDocument?.[1] === "result") return { ...event, title: "Read run result" };
-    return event;
-  }
-
-  function sameReadActivity(left, right) {
-    return left?.type === "activity" &&
-      right?.type === "activity" &&
-      left.category === "command" &&
-      right.category === "command" &&
-      typeof left.title === "string" &&
-      typeof right.title === "string" &&
-      isReadActivityTitle(left.title) &&
-      (left.title === right.title ||
-        chatTerminal.readActivityDisplayTitle(left.title, "completed") === chatTerminal.readActivityDisplayTitle(right.title, "completed"));
-  }
-
-  function isReadActivityTitle(title) {
-    return title.startsWith("Read Skill · ") ||
-      title === "Read run result" ||
-      title.startsWith("Skill 읽기 · ") || title === "실행 결과 읽기";
-  }
-
-  function secureMessage(event) {
-    return event.secureInput === true || state.secureMessageIds.includes(event.id);
-  }
-  function displayUserText(event) {
-    return secureMessage(event) ? t("secureInput.masked") : chatUserShell.shellVisibleText(event.text);
-  }
-  function renderSecureInput() {
-    chatSecureInput.renderReferences();
-    // One key button: attach a secure key; its menu's "관리" opens the key window (Human 2026-11-13, message 466963ca).
-  }
-  function renderAll() {
-    renderSecureInput();
-    updateAutoScrollControl();
-    chatPendingQueue.renderPendingQueue();
-    renderTimeline();
-    chatAttachments.renderAttachments();
-    renderRunStatus();
-    chatStatusBar.renderStatusBar();
-    updateSendButton();
-    updateRunControls();
-    updateModeControls();
-    chatConductorUi.render?.();
-    chatNavigation.updateQuestionControl();
-  }
-
-  // Event fields are replaced at ingestion, including attachments and submission.
-  // Keep shallow snapshots so large text/output strings are never serialized to compare them.
-  function eventVersion(event) {
-    const cached = eventVersions.get(event);
-    const keys = Object.keys(event);
-    if (cached && keys.length === Object.keys(cached.snapshot).length &&
-        keys.every(key => event[key] === cached.snapshot[key])) return cached.version;
-    const version = ++nextEventVersion;
-    eventVersions.set(event, { snapshot: { ...event }, version });
-    return version;
-  }
-
-  // A helper is named after the owner session that started it: A04-1 is A04's first helper (Human 2026-11-10, proposal
-  // "보조자 호출 표시"). The owner and number come from the loop's own record; the host numbers them for every screen.
-  function helperIdentity(managed, view) {
-    const loop = (state.workflows || []).find(flow => flow.loopId === managed.runId && flow.workAgentId === managed.agentId);
-    const owner = typeof loop?.parentAgentId === "string" ? loop.parentAgentId : undefined;
-    const number = owner ? state.helperNumbers?.[owner]?.[managed.agentId] : undefined;
-    const ownerNumber = owner ? chatSessionTabs.label?.(owner) : undefined;
-    const name = !Number.isSafeInteger(number) ? t("helper.unnumbered") : ownerNumber ? ownerNumber + "-" + number : t("helper.numbered", number);
-    const profile = loop?.workflow?.tasks?.[0]?.workProfile || view?.details?.current?.workProfile;
-    const kindKey = "helper.kind." + (profile || "work");
-    return { name, kind: t(kindKey) === kindKey ? "" : t(kindKey), role: profile || "work" };
-  }
-
-  // Helpers an owner run started, found from the loops' own records (parentRunId) rather than the command text: an owner
-  // may start several helpers in one shell command, with IDs built by the shell (observed 2026-11-10, A03 `for x in a b`).
-  // Each loop goes to the command of that run whose text or output names its helper, else to the run's last loop.py start.
-  function helperStarts(events, managedByEvent) {
-    const byEvent = new Map(), shown = new Set();
-    for (const group of new Set(managedByEvent.values())) if (group.managed.kind === "loop" && group.managed.runId) shown.add(group.managed.runId);
-    const runOf = event => /^run-[^:]+(?=:)/.exec(event.id || "")?.[0];
-    const commands = events.filter(event => event.type === "activity" && event.category === "command" && !managedByEvent.has(event.id) && runOf(event));
-    if (!commands.length) return byEvent;
-    const runs = new Set(commands.map(runOf));
-    const loops = (state.workflows || []).filter(flow => runs.has(flow.parentRunId) && typeof flow.workAgentId === "string" && typeof flow.loopId === "string" && !shown.has(flow.loopId))
-      .sort((a, b) => String(a.dispatchedAt || "").localeCompare(String(b.dispatchedAt || "")) || a.workAgentId.localeCompare(b.workAgentId));
-    for (const flow of loops) {
-      const own = commands.filter(event => runOf(event) === flow.parentRunId);
-      const names = event => [event.text, event.output].some(text => typeof text === "string" && text.includes(flow.workAgentId));
-      const event = own.find(names) || own.filter(event => /loop\.py[\s\S]*\bstart\b/.test(event.text || "") && !/--help\b/.test(event.text || "")).at(-1);
-      if (!event) continue;
-      if (!byEvent.has(event.id)) byEvent.set(event.id, []);
-      byEvent.get(event.id).push({ kind: "loop", agentId: flow.workAgentId, runId: flow.loopId, action: "start", observedStatus: flow.status,
-        ...(typeof flow.workflow?.title === "string" ? { title: flow.workflow.title } : {}) });
-    }
-    return byEvent;
-  }
-
-  function managedActivities(events = state.timeline) {
-    const groups = new Map(), byEvent = new Map();
-    const roles = JSON.stringify(state.childAgents.map(agent => [agent.agentId, agent.role]));
-    for (const event of events) {
-      if (event.type !== "activity" || event.category !== "command") continue;
-      let cached = managedCommandCache.get(event);
-      if (!cached || cached.text !== event.text || cached.output !== event.output || cached.roles !== roles) {
-        cached = { text: event.text, output: event.output, roles,
-          managed: globalThis.agentFactoryExecutionReferences?.managedCommand(event.text, event.output, state.childAgents) };
-        managedCommandCache.set(event, cached);
-      }
-      const managed = cached.managed;
-      if (!managed) continue;
-      const key = managed.kind + ":" + managed.agentId;
-      let group = groups.get(key);
-      if (!group || (group.managed.runId && managed.runId && group.managed.runId !== managed.runId) || ["submit", "send", "start", "resume"].includes(managed.action)) {
-        group = { managed, events: [] };
-        groups.set(key, group);
-      } else {
-        group.managed = { ...group.managed, ...managed, role: managed.role || group.managed.role, runId: managed.runId || group.managed.runId, observedStatus: managed.observedStatus || group.managed.observedStatus, title: managed.title || group.managed.title };
-      }
-      group.events.push(event);
-      byEvent.set(event.id, group);
-    }
-    return byEvent;
-  }
-
-  function submissionFromExecution(execution) {
-    if (!execution) return undefined;
-    return { taskMode: execution.taskMode, businessMode: execution.businessMode, goal: execution.goal === true };
-  }
-
-  function renderSubmission(content, submission) {
-    if (!submission || typeof submission !== "object") return;
-    const actions = { work: t("ui.work"), plan: t("ui.plan"), verification: t("ui.verification"), "plan-work": t("ui.plan.work.f294a9"), "work-verification": t("ui.work.verification.6a0009"), "plan-work-verification": t("ui.plan.work.verification.d02a66") };
-    const workflows = { contract: t("ui.contract"), interview: t("ui.interview"), planning: t("ui.planning"), design: t("ui.design"), migration: t("ui.migration"), lessons: t("ui.lessons"), pipeline: t("ui.pipeline") };
-    const labels = [Object.hasOwn(workflows, submission.businessMode) ? workflows[submission.businessMode] : undefined, Object.hasOwn(actions, submission.taskMode) ? actions[submission.taskMode] : undefined, submission.goal === true ? t("ui.goal") : undefined].filter(Boolean);
-    if (submission.backgroundContinuation === true) labels.unshift(t("ui.background.continuation.label"));
-    if (labels.length) {
-      const metadata = document.createElement("div");
-      metadata.className = "message-submission";
-      metadata.setAttribute("aria-label", t("ui.submission.method"));
-      for (const label of labels) {
-        const badge = document.createElement("span");
-        badge.textContent = label;
-        metadata.append(badge);
-      }
-      content.prepend(metadata);
-    }
-    // Captured guidance remains in submission records; conversation displays Human text only.
-  }
-
-  function hasTranscriptSelection() {
-    if (transcriptPointerId !== undefined) return true;
-    const selection = window.getSelection();
-    return Boolean(selection && !selection.isCollapsed &&
-      (timeline.contains(selection.anchorNode) || timeline.contains(selection.focusNode)));
-  }
-
-  function scheduleTimelineRender() {
-    if (timelineRenderFrame !== undefined || document.hidden) return;
-    timelineRenderFrame = requestAnimationFrame(function () {
-      timelineRenderFrame = undefined;
-      renderTimeline();
-    });
-  }
-
-  function renderTimeline() {
-    cancelAnimationFrame(timelineRenderFrame);
-    timelineRenderFrame = undefined;
-    if (document.hidden) return;
-    chatInterview.renderInterviewDock();
-    if (state.timeline.length && hasTranscriptSelection()) { selectionRenderPending = true; return; }
-    selectionRenderPending = false;
-    const renderStartedAt = performance.now();
-    chatConductorUi.prepareTimeline?.();
-    cancelAnimationFrame(previewFrame);
-    previewFrame = undefined;
-    clearTimeout(previewTimer);
-    previewTimer = undefined;
-    previewRenderAfter = 0;
-    pendingPreviews.clear();
-    cancelAnimationFrame(autoScrollFrame);
-    const shouldFollowLatest = followingLatest();
-    const correctsPosition = !shouldFollowLatest && !readerOwnsScroll();
-    // A reader not following keeps what they see: the first message in view stays at its offset when older messages leave
-    // the 200-message page or change above it (Human 2026-11-14, message fbd228ab: "자동 스크롤 껐는데 자동으로 스크롤이 된다").
-    const readingAnchor = correctsPosition ? captureAnchor() : undefined;
-    const existingMessages = messageElements;
-    const projectedTimelineAll = (chatConductorUi.events?.(state.timeline) || state.timeline).filter(event => chatOutputPresenter.visible?.(event) !== false);
-    // A conductor session tab shows only that session's conversation (Human 2026-11-08, "지휘자 세션 탭").
-    const projectedTimeline = chatSessionTabs.filter?.(projectedTimelineAll) || projectedTimelineAll;
-    const endIndex = timelineEndId ? projectedTimeline.findIndex(item => item.id === timelineEndId) + 1 : projectedTimeline.length;
-    const end = endIndex > 0 ? endIndex : projectedTimeline.length;
-    const start = Math.max(0, end - 200);
-    const pageEvents = projectedTimeline.slice(start, end);
-    const visibleEvents = chatOutputPresenter.groupRelatedTimeline?.(pageEvents, projectedTimeline) || pageEvents;
-    const retainedIds = new Set();
-    // A message leaving the page keeps its view state for when it returns.
-    const retireMessage = (id, element) => {
-      messageViewStates.set(id, {
-        rows: chatActivityRows.expandedKeys(element),
-        expanded: element.querySelector(".bash-command-toggle")?.getAttribute("aria-expanded") === "true",
-        details: Array.from(element.querySelectorAll("details")).map((details, index) => ({ key: details.dataset.disclosureKey || details.className + ":" + index, open: details.open, hidden: details.hidden, loaded: chatTerminal.lazyCommandOutputs.has(details) && Boolean(details.querySelector("pre")) })),
-        scroll: Array.from(element.querySelectorAll("pre")).map(pre => ({ top: pre.scrollTop, left: pre.scrollLeft }))
-      });
-      element.remove(); messageElements.delete(id);
-    };
-    // Messages that left the page go first, so the ones that stay are never detached and re-inserted around them: moving
-    // every message after a dropped older one made the browser lose the message it anchors the reader's view to.
-    const pageIds = new Set(visibleEvents.map(event => event.id));
-    for (const [id, element] of existingMessages) if (!pageIds.has(id)) retireMessage(id, element);
-    // A conductor view that mounts afresh (opening the chat, another session tab or conversation) opens at its latest
-    // message once; after that only the reader moves it.
-    const opensView = readerOwnsScroll() && existingMessages.size === 0 && pageIds.size > 0;
-    let previousMessage = emptyState;
-    const displayStates = messageViewStates;
-    let focusedControl;
-    emptyState.hidden = state.timeline.length > 0 || projectedTimeline.length > 0;
-    let historyStatus = timeline.querySelector(".history-feedback");
-    if (!historyStatus) {
-      historyStatus = document.createElement("p");
-      historyStatus.className = "history-feedback";
-      historyStatus.setAttribute("role", "status");
-      historyStatus.setAttribute("aria-live", "polite");
-    }
-    let older = timeline.querySelector(".history-older");
-    if (!older) {
-      older = document.createElement("button");
-      older.type = "button";
-      older.className = "history-older";
-      older.addEventListener("click", function () {
-        // A session tab loads that session's own older pages; [전체] loads the chat's (Human 2026-11-08).
-        const sessionPage = chatSessionTabs.olderRequest?.();
-        if (sessionPage !== null && (sessionPage || state.historyNextBefore) && !state.historyFeedback?.pending) {
-          state.historyFeedback = { pending: true, agentId: state.agentId, conversationId: state.conversationId };
-          older.disabled = true;
-          older.setAttribute("aria-busy", "true");
-          older.textContent = t("ui.conversation.loading");
-          historyStatus.textContent = t("feedback.history.waiting");
-          historyStatus.hidden = false;
-          state.historyBrowsing = true;
-          vscode.postMessage({ type: "history.request", before: sessionPage ? sessionPage.before : state.historyNextBefore, session: sessionPage?.session });
-        }
-      });
-      timeline.prepend(older);
-    }
-    if (!historyStatus.isConnected) older.after(historyStatus);
-    older.disabled = state.historyFeedback?.pending === true;
-    older.setAttribute("aria-busy", String(older.disabled));
-    older.textContent = t(older.disabled ? "ui.conversation.loading" : "ui.history.older");
-    const sessionPage = chatSessionTabs.olderRequest?.();
-    older.hidden = sessionPage === undefined ? !state.historyNextBefore : sessionPage === null;
-    historyStatus.hidden = !state.historyFeedback && !state.historyPageOperation && !state.historyPageError;
-    const historyLabel = state.historyPageOperation ? t("feedback.history.rendering")
-      : state.historyPageError ? t("feedback.history.renderfailed")
-      : state.historyFeedback?.pending ? t("feedback.history.waiting")
-      : state.historyFeedback?.phase === "page" ? t("feedback.history.page", start + 1, end, state.timeline.length)
-      : state.historyFeedback?.phase === "received" ? t("feedback.history.received", state.historyFeedback.count)
-      : state.historyFeedback?.phase === "unchanged" ? t("feedback.history.unchanged") : "";
-    if (historyStatus.textContent !== historyLabel) historyStatus.textContent = historyLabel;
-    if (state.historyPageError) historyStatus.title = state.historyPageError;
-    else historyStatus.removeAttribute("title");
-    let pages = timeline.querySelector(".history-pages");
-    if (!pages) { pages = document.createElement("nav"); pages.className = "history-pages"; timeline.prepend(pages); }
-    const pageKey = [start, end, projectedTimeline.length, uiLocale()].join(":");
-    if (pages.dataset.renderKey !== pageKey) {
-      pages.dataset.renderKey = pageKey;
-      pages.replaceChildren();
-      for (const [label, enabled, target] of [["ui.history.previous", start > 0, start], ["ui.history.next", end < projectedTimeline.length, Math.min(projectedTimeline.length, end + 200)]]) {
-        const button = document.createElement("button"); button.type = "button"; button.textContent = t(label); button.disabled = !enabled;
-        button.addEventListener("click", function () {
-          if (state.historyPageOperation) return;
-          const nextEndId = target === projectedTimeline.length ? undefined : projectedTimeline[target - 1]?.id;
-          const operation = { agentId: state.agentId, conversationId: state.conversationId };
-          state.historyPageOperation = operation;
-          state.historyPageError = undefined;
-          const previousEndId = timelineEndId;
-          const previousButtons = Array.from(pages.children);
-          const previousMessages = Array.from(timeline.querySelectorAll(".message"));
-          const previousPageKey = pages.dataset.renderKey;
-          const previousHistoryFeedback = state.historyFeedback;
-          const focused = document.activeElement === button;
-          const disabled = Array.from(pages.children, control => control.disabled);
-          for (const control of pages.children) control.disabled = true;
-          historyStatus.hidden = false;
-          historyStatus.textContent = t("feedback.history.rendering");
-          followLatest = false;
-          // Yield a paint for local display feedback before rebuilding the page.
-          requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-              if (state.historyPageOperation !== operation || state.agentId !== operation.agentId || state.conversationId !== operation.conversationId) return;
-              state.historyPageOperation = undefined;
-              timelineEndId = nextEndId;
-              if (!state.historyFeedback?.pending) state.historyFeedback = { phase: "page" };
-              try {
-                renderTimeline();
-                timeline.scrollTop = 0;
-              } catch (error) {
-                timelineEndId = previousEndId;
-                state.historyFeedback = previousHistoryFeedback;
-                state.historyPageError = error instanceof Error ? error.message : String(error);
-                for (const node of timeline.querySelectorAll(".message")) {
-                  if (!previousMessages.includes(node)) node.remove();
-                }
-                let previousNode = emptyState;
-                for (const node of previousMessages) { previousNode.after(node); previousNode = node; }
-                pages.replaceChildren(...previousButtons);
-                pages.dataset.renderKey = previousPageKey;
-                historyStatus.hidden = false;
-                historyStatus.textContent = t("feedback.history.renderfailed");
-                historyStatus.title = state.historyPageError;
-                Array.from(pages.children).forEach((control, index) => { control.disabled = disabled[index]; });
-              }
-              if (focused && (document.activeElement === button || document.activeElement === document.body)) {
-                const controls = Array.from(pages.children);
-                const replacement = controls.find(control => control.textContent === button.textContent && !control.disabled) || controls.find(control => !control.disabled);
-                replacement?.focus({ preventScroll: true });
-              }
-            });
-          });
-        });
-        pages.append(button);
-      }
-      pages.hidden = projectedTimeline.length <= 200;
-      pages.setAttribute("aria-label", t("ui.history.pages"));
-    }
-    Array.from(pages.children).forEach(function (button, index) {
-      const disabled = Boolean(state.historyPageOperation) || (index === 0 ? start === 0 : end >= projectedTimeline.length);
-      if (button.disabled !== disabled) button.disabled = disabled;
-    });
-    const managedByEvent = managedActivities(visibleEvents);
-    const helpersByEvent = helperStarts(visibleEvents, managedByEvent);
-    const assistantContext = JSON.stringify([state.role, state.childAgents.map(agent => [agent.agentId, agent.role])]);
-    const commandContexts = new Map(state.childAgents.map(agent => [agent.agentId, JSON.stringify(agent)]));
-    let previousSession;
-    // Only a few messages arriving in an open view fade in (motion.css [data-af-enter]); opening, paging and re-rendering never do.
-    const arrivals = existingMessages.size && !timelineEndId ? visibleEvents.filter(event => !existingMessages.has(event.id) && !messageViewStates.has(event.id)).length : 0;
-    for (const event of visibleEvents) {
-      if (event.type === "user" && event.submission?.backgroundContinuation === true && event.text === "") continue;
-      const session = event.type === "user" ? chatOutputPresenter.sessionFor?.(event) : undefined;
-      const sessionContinuation = Boolean(session && session === previousSession);
-      if (event.type === "user") previousSession = session;
-      const managedGroup = managedByEvent.get(event.id);
-      if (managedGroup && managedGroup.events[0] !== event) continue;
-      const managedView = managedGroup && globalThis.agentFactoryExecutionReferences.managedView(managedGroup.managed, state.childAgents, state.workflows);
-      const startedHelpers = (helpersByEvent.get(event.id) || []).map(managed => {
-        const view = globalThis.agentFactoryExecutionReferences.managedView(managed, state.childAgents, state.workflows);
-        return { managed, view, identity: helperIdentity(managed, view) };
-      });
-      retainedIds.add(event.id);
-      const existing = existingMessages.get(event.id);
-      const threadInfo = chatOutputPresenter.threadInfo?.(event);
-      const renderKey = [secureMessage(event), eventVersion(event), chatSyntax.syntaxRevision, uiLocale(), sessionContinuation, threadInfo?.kind, threadInfo?.rootId,
-        event.images ? JSON.stringify(event.images) : null,
-        event.presentation ? JSON.stringify([event.presentation, state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
-        chatConductorUi.key?.(event),
-        event.type === "user" ? chatOutputPresenter.flowKey(event.id, event.submission?.runId) : null,
-        event.type === "user" ? JSON.stringify([chatSessionTabs.detail?.(state.messageRoutes[event.id]?.agentId), chatSessionTabs.choices?.(state.messageRoutes[event.id]?.agentId)?.map(choice => choice.number)]) : null,
-        event.type === "assistant" ? assistantContext : null,
-        event.type === "assistant" || event.type === "interview" ? chatInterview.canAnswerInterview(event) : null,
-        event.type === "interview" && Array.isArray(event.question?.options) ? chatInterview.interviewDecision(event) : null,
-        event.type === "assistant" && event.runId === state.pendingDecisionRunId && event.runId
-          ? JSON.stringify([state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
-        managedGroup ? state.role + ":" + (commandContexts.get(managedGroup.managed.agentId) || "") : null,
-        managedGroup ? JSON.stringify([managedGroup.managed, managedGroup.events.map(eventVersion)]) : null,
-        managedGroup ? JSON.stringify(managedView) : null,
-        managedGroup?.managed.kind === "loop" ? JSON.stringify(helperIdentity(managedGroup.managed, managedView)) : null,
-        startedHelpers.length ? JSON.stringify(startedHelpers) : null,
-        event.type === "activity" && event.phase === "started" ? state.running : null];
-      const previousKey = existing && messageRenderKeys.get(existing);
-      if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
-        if (previousMessage.nextElementSibling !== existing) previousMessage.after(existing);
-        previousMessage = existing;
-        continue;
-      }
-      if (existing) {
-        const element = existing;
-        const controls = Array.from(element.querySelectorAll(".act-row, .bash-command-toggle, summary, .execution-reference button, .managed-agent-open"));
-        const focusIndex = controls.indexOf(document.activeElement);
-        if (focusIndex >= 0) focusedControl = { id: element.dataset.id, index: focusIndex };
-        displayStates.set(element.dataset.id, {
-          rows: chatActivityRows.expandedKeys(element),
-          expanded: element.querySelector(".bash-command-toggle")?.getAttribute("aria-expanded") === "true",
-          details: Array.from(element.querySelectorAll("details")).map(function (details, index) { return { key: details.dataset.disclosureKey || details.className + ":" + index, open: details.open, hidden: details.hidden, loaded: chatTerminal.lazyCommandOutputs.has(details) && Boolean(details.querySelector("pre")) }; }),
-          scroll: Array.from(element.querySelectorAll("pre")).map(function (pre) { return { top: pre.scrollTop, left: pre.scrollLeft }; })
-        });
-      }
-      const message = document.createElement("article");
-      message.className = "message message-" + (event.type === "interview" ? "assistant" : event.type);
-      message.dataset.id = event.id;
-      if (!existing && arrivals && arrivals <= 3 && event.type !== "user" && !messageViewStates.has(event.id)) {
-        message.dataset.afEnter = "";
-        message.addEventListener("animationend", animation => { if (animation.target === message) delete message.dataset.afEnter; });
-      }
-      if (threadInfo) {
-        message.classList.add(threadInfo.kind === "root" ? "message-thread-root" : "message-thread-reply");
-        message.dataset.threadRoot = threadInfo.rootId;
-        message.setAttribute("aria-label", threadInfo.kind === "reply" ? t("messageFlow.relatedTurn") : t("messageFlow.relatedGroup"));
-      }
-      if (sessionContinuation) message.classList.add("message-session-continuation");
-      const compaction = event.type === "activity" && event.category === "tool" &&
-        ["Context compaction", "컨텍스트 압축", t("ui.context.compaction")].includes(event.title);
-      // Managed agent runs keep their cards; every other action, Factory utilities included, is one tracking row.
-      const activityRow = event.type === "activity" && !compaction && !managedGroup && !startedHelpers.length;
-      if (event.type === "assistant" || event.type === "interview") {
-        message.classList.add(event.phase === "commentary" ? "message-commentary" : "message-final");
-      }
-      if (event.type === "user") {
-        message.tabIndex = -1;
-        if (!secureMessage(event) && typeof event.text === "string" && event.text.length) {
-          const copy = document.createElement("button");
-          copy.type = "button";
-          copy.className = "message-copy setting-button";
-          copy.append(createModeIcon("M9 9h12v12H9z M6 15H3V3h12v3", "message-copy-icon"));
-          copy.title = t("ui.copy.question");
-          copy.setAttribute("aria-label", t("ui.copy.question"));
-          copy.addEventListener("click", function () {
-            vscode.postMessage({ type: "message.copy", text: chatUserShell.shellVisibleText(event.text) });
-          });
-          message.append(copy);
-          if (state.role === "main" && (event.runId || event.submission?.runId)) {
-            const edit = document.createElement("button"); edit.type = "button";
-            edit.className = "message-edit setting-button";
-            edit.title = t("chat.edit.action"); edit.setAttribute("aria-label", t("chat.edit.action"));
-            edit.append(createModeIcon("m4 16 12-12 4 4-12 12H4v-4z M13 7l4 4", "message-copy-icon"));
-            edit.addEventListener("click", () => chatComposer.openMessageEditor(message, event));
-            message.append(edit);
-          }
-        }
-      }
-      if (event.type === "activity") {
-        message.classList.add(activityRow ? "message-activity-row" : "message-activity-" + (event.category || "tool"));
-        message.dataset.category = event.category || "tool";
-        message.dataset.phase = event.phase || "started";
-      }
-      if (event.type === "user") {
-        const marker = document.createElement("span");
-        marker.classList.add("transcript-marker");
-        marker.setAttribute("aria-hidden", "true");
-        marker.append(createModeIcon("m9 5 7 7-7 7", "submission-chevron"));
-        message.append(marker);
-      }
-      const content = document.createElement("div");
-      content.className = "message-content";
-      if (compaction) {
-        message.classList.add("message-compaction");
-        content.setAttribute("role", "status");
-        content.setAttribute("aria-live", "polite");
-        const indicator = document.createElement("span");
-        indicator.className = "compaction-indicator";
-        indicator.setAttribute("aria-hidden", "true");
-        indicator.textContent = event.phase === "completed" ? "✓" : event.phase === "failed" ? "!" : "";
-        const label = document.createElement("span");
-        label.textContent = event.text;
-        content.append(indicator, label);
-      } else if (event.type === "notice") {
-        message.dataset.level = event.level || "info";
-        const mark = document.createElement("span");
-        mark.className = "notice-mark";
-        mark.textContent = event.level === "error" || event.level === "cancelled" ? "×" : event.level === "warning" ? "!" : "i";
-        const text = document.createElement("span");
-        text.textContent = localizedText(event.text, event.localization);
-        content.append(mark, text);
-      } else if (event.presentation) {
-        chatOutputPresenter.render(content, event);
-        message.hidden = !content.hasChildNodes();
-      } else if (event.type === "assistant" && event.streaming) {
-        renderPreviewMarkdown(content, event.text, event);
-      } else if (event.type === "interview") {
-        chatInterview.renderStructuredInterview(content, event);
-      } else if (event.type === "conductor") {
-        chatConductorUi.renderEntry(content, event);
-      } else if (event.type === "assistant") {
-        renderAssistantContent(content, event);
-        if (event.images?.length) chatOutputPresenter.renderImages(content, { ...event, final: true });
-      } else if (activityRow) {
-        message.dataset.kind = event.kind || "";
-        chatActivityRows.render(content, event);
-      } else if (event.type === "activity" && startedHelpers.length) {
-        // The command that started several helpers shows those helpers, one line each, in their dispatch order.
-        message.classList.replace("message-activity-" + (event.category || "tool"), "message-activity-row");
-        message.classList.add("message-helper");
-        for (const helper of startedHelpers) chatActivities.renderHelper(content, helper.managed, helper.view, helper.identity);
-      } else if (event.type === "activity" && managedGroup?.managed.kind === "loop") {
-        // A helper the owner started is one folded line, like the reasoning line (Human 2026-11-10, "보조자 호출 표시").
-        message.classList.replace("message-activity-" + (event.category || "tool"), "message-activity-row");
-        message.classList.add("message-helper");
-        chatActivities.renderHelper(content, managedGroup.managed, managedView, helperIdentity(managedGroup.managed, managedView));
-      } else if (event.type === "activity" && managedGroup) {
-        message.classList.add("message-activity-agent");
-        chatActivities.renderManagedAgent(content, managedGroup.managed, managedGroup.events, managedView);
-      } else if (event.type === "shell") {
-        chatUserShell.renderShell(content, event, message);
-      } else if (event.type === "user") {
-        chatSecureInput.renderUserText(content, displayUserText(event));
-        if (state.role === "main" && !secureMessage(event)) chatSessionMentions.highlight?.(content);
-      } else {
-        content.textContent = event.text;
-      }
-      if (event.type === "user") {
-        renderSubmission(content, event.submission);
-        // Cancelled from the owner window before it ran (Human 2026-11-17): kept in place, muted, with its state.
-        if (event.cancelled === true) {
-          message.classList.add("message-cancelled");
-          const status = document.createElement("span");
-          status.className = "message-cancelled-status"; status.setAttribute("role", "status");
-          status.textContent = t("chat.message.cancelled");
-          content.append(status);
-        }
-        // A conductor chat distributes its direct messages too, so they carry the assignment (Human decision 2026-11-10).
-        if (event.submission?.taskMode !== "direct" || state.conductorChat === true) {
-          chatOutputPresenter.renderFlow(content, event.id, event.submission?.runId);
-          chatOutputPresenter.renderAssignment(content, event.id);
-        }
-      }
-      if (event.type === "user" && Array.isArray(event.attachments)) chatAttachments.renderHistoryAttachments(content, event.attachments);
-      message.append(content);
-      const display = displayStates.get(event.id);
-      if (display) {
-        // Reopen rows first so the raw output inside them can restore its own disclosure state.
-        chatActivityRows.restoreExpanded(message, display.rows);
-        const toggle = message.querySelector(".bash-command-toggle");
-        const command = message.querySelector(".bash-command-text");
-        if (toggle && command && display.expanded) chatTerminal.setCommandExpanded(command, toggle, true);
-        message.querySelectorAll("details").forEach(function (details, index) {
-          const key = details.dataset.disclosureKey || details.className + ":" + index;
-          const previous = display.details.find(function (item) { return item.key === key; });
-          if (previous) {
-            details.open = previous.open;
-            details.hidden = previous.hidden && !previous.open;
-            if (previous.open || previous.loaded) chatTerminal.lazyCommandOutputs.get(details)?.();
-          }
-        });
-      }
-      // Build the replacement at its final disclosure height before touching live DOM.
-      // Unchanged messages stay mounted, so OFF needs no scrollTop restoration.
-      if (existing) existing.replaceWith(message);
-      else previousMessage.after(message);
-      if (previousMessage.nextElementSibling !== message) previousMessage.after(message);
-      previousMessage = message;
-      messageRenderKeys.set(message, renderKey);
-      messageElements.set(event.id, message);
-      if (display) {
-        message.querySelectorAll("pre").forEach(function (pre, index) {
-          if (display.scroll[index]) {
-            pre.scrollTop = display.scroll[index].top;
-            pre.scrollLeft = display.scroll[index].left;
-          }
-        });
-      }
-      if (focusedControl?.id === event.id) {
-        const control = message.querySelectorAll(".act-row, .bash-command-toggle, summary, .execution-reference button, .managed-agent-open")[focusedControl.index];
-        if (control) {
-          if (control.classList.contains("bash-command-toggle")) control.hidden = false;
-          control.focus({ preventScroll: true });
-        }
-      }
-    }
-    for (const [id, element] of existingMessages) if (!retainedIds.has(id)) retireMessage(id, element);
-    while (messageViewStates.size > 2000) messageViewStates.delete(messageViewStates.keys().next().value);
-    chatPendingQueue.renderPendingTranscript();
-    chatNavigation.updateQuestionControl();
-    timeline.setAttribute("aria-busy", String(state.running));
-    chatConductorUi.finishTimeline?.();
-    const durationMs = Math.round(performance.now() - renderStartedAt);
-    if (durationMs >= 50) vscode.postMessage({ type: "client.log", level: "warn", event: "timeline.render.slow",
-      detail: JSON.stringify({ durationMs, total: state.timeline.length, projected: projectedTimeline.length,
-        mounted: messageElements.size, role: state.role, conductor: state.orchestrateMode }) });
-    for (const node of timeline.children) if (node.classList.contains("message") && !sizedMessages.has(node)) { sizedMessages.add(node); messageSizes.observe(node); }
-    keepAnchor(readingAnchor);
-    if (opensView && existingMessages.size) timeline.scrollTop = timeline.scrollHeight;
-    readerAnchor = correctsPosition ? captureAnchor() : undefined;
-    if (shouldFollowLatest) {
-      autoScrollFrame = requestAnimationFrame(function () {
-        // Recheck both the preference and reading position before following.
-        if (followingLatest() && !hasTranscriptSelection()) timeline.scrollTop = timeline.scrollHeight;
-      });
-    }
-  }
-
-  function updateAutoScrollControl() {
-    // The conductor chat has no automatic scrolling to switch, so its toggle is not shown; its transcript uses browser anchoring.
-    const readerOwned = readerOwnsScroll();
-    if (autoScrollButton.hidden !== readerOwned) autoScrollButton.hidden = readerOwned;
-    if (timeline.classList.contains("reader-scroll") !== readerOwned) timeline.classList.toggle("reader-scroll", readerOwned);
-    const following = followingLatest();
-    const status = following ? t("ui.following.latest.messages") : t("ui.paused.jump.to.the.bottom.to.resume");
-    const label = state.autoScroll
-      ? t("ui.auto.scroll.on") + status + t("ui.click.to.turn.off")
-      : t("ui.auto.scroll.off.click.to.jump.to.the.latest.content.and.turn.on");
-    // Scroll and resize can repeat the same state; retain its existing DOM.
-    if (autoScrollButton.title !== label) autoScrollButton.title = label;
-    if (autoScrollButton.getAttribute("aria-label") !== label) autoScrollButton.setAttribute("aria-label", label);
-    const pressed = String(state.autoScroll);
-    if (autoScrollButton.getAttribute("aria-pressed") !== pressed) autoScrollButton.setAttribute("aria-pressed", pressed);
-    autoScrollState.toggleAttribute("hidden", !state.autoScroll);
-    if (autoScrollState.getAttribute("aria-label") !== status) autoScrollState.setAttribute("aria-label", status);
-    const displayState = following ? "following" : "paused";
-    if (autoScrollState.dataset.state !== displayState) autoScrollState.dataset.state = displayState;
-    const path = autoScrollState.querySelector("path");
-    const shape = following ? "m6 5 6 6 6-6m-12 8 6 6 6-6" : "M8 5v14M16 5v14";
-    if (path.getAttribute("d") !== shape) path.setAttribute("d", shape);
-  }
-
-  function createTranscriptDot() {
-    const dot = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    dot.setAttribute("viewBox", "0 0 16 24");
-    dot.setAttribute("focusable", "false");
-    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    circle.setAttribute("cx", "4");
-    circle.setAttribute("cy", "12");
-    circle.setAttribute("r", "2");
-    circle.setAttribute("fill", "currentColor");
-    dot.append(circle);
-    return dot;
-  }
-
-  function createActivityPhase(phaseValue) {
-    const phase = createTranscriptDot();
-    phase.setAttribute("class", "message-phase message-phase-" + (phaseValue || "started"));
-    phase.setAttribute("role", "img");
-    phase.setAttribute("aria-label", activityPhaseAccessibleLabel(phaseValue));
-    return phase;
-  }
-
-  function activityPhaseAccessibleLabel(phase) {
-    if (phase === "completed") return t("ui.succeeded");
-    if (phase === "failed") return t("ui.failed.09fef5");
-    return t("ui.in.progress");
-  }
 
   function renderRunStatus() {
     // The conversation surface belongs to Router and Output. Managed sessions have their own control-center views.
@@ -3727,7 +2649,7 @@
 
   const chatTestEnvironment = globalThis.AgentFactoryChat.testEnvironment({ vscode, t });
   const chatProviders = globalThis.AgentFactoryChat.providers({
-    appendNotice, t, vscode,
+    appendNotice: chatTimeline.appendNotice, t, vscode,
     canRepair: () => !settingsHome && state.role === "main" && state.runtimeAvailable === true && Boolean(state.capabilities),
     requestRepair(text) {
       chatStatusBar.closeStatusSettings();
@@ -3770,7 +2692,7 @@
     state.historyPageError = undefined;
     state.historyNextBefore = undefined;
     timelineEndId = undefined;
-    messageViewStates.clear();
+    chatTimeline.messageViewStates.clear();
     state.guidanceExpanded = [];
     state.timeline = [];
     state.messageRoutes = {};
@@ -3878,152 +2800,6 @@
     prompt.style.height = "auto";
     prompt.style.height = Math.min(prompt.scrollHeight, 280) + "px";
     if (timeline.scrollTop !== top) timeline.scrollTop = top;
-  }
-
-  function persist(immediate = true, delay = 50) {
-    clearTimeout(persistenceTimer);
-    if (immediate) {
-      persistenceTimer = undefined;
-      persistenceStartedAt = undefined;
-      persistenceScheduled = false;
-      persistNow();
-      return;
-    }
-    // Save after a quiet interval, but bound continuous typing/output to one second.
-    if (!persistenceScheduled) persistenceStartedAt = Date.now();
-    persistenceScheduled = true;
-    persistenceTimer = setTimeout(function () {
-      persistenceTimer = undefined;
-      persistenceStartedAt = undefined;
-      if (!persistenceScheduled) return;
-      persistenceScheduled = false;
-      persistNow();
-    }, Math.max(0, Math.min(delay, 1000 - (Date.now() - persistenceStartedAt))));
-  }
-
-  // Retain an immutable JSON-shaped snapshot. Compare scalar values rather than
-  // serializing long message bodies just to detect redundant setState calls.
-  // These collections are replaced on accepted-message/route updates. Draft-only
-  // changes reuse their immutable snapshots without walking all historical IDs.
-  function persistenceMetadata(value) {
-    if (value === null || typeof value !== "object") return value;
-    let snapshot = metadataSnapshots.get(value);
-    if (!snapshot) {
-      snapshot = persistenceSnapshot(value);
-      metadataSnapshots.set(value, snapshot);
-      immutableSnapshots.add(snapshot);
-    }
-    return snapshot;
-  }
-  function persistenceSnapshot(value, previous) {
-    if (value === null || typeof value !== "object") return value;
-    if (immutableSnapshots.has(value)) return value;
-    const keys = Object.keys(value);
-    const compatible = previous !== null && typeof previous === "object" && Array.isArray(value) === Array.isArray(previous);
-    let unchanged = compatible && keys.length === Object.keys(previous).length;
-    const snapshot = Array.isArray(value) ? [] : Object.create(null);
-    for (const key of keys) {
-      snapshot[key] = persistenceSnapshot(value[key], compatible && Object.hasOwn(previous, key) ? previous[key] : undefined);
-      if (!compatible || !Object.hasOwn(previous, key) || snapshot[key] !== previous[key]) unchanged = false;
-    }
-    return unchanged ? previous : snapshot;
-  }
-
-  // Select the existing restoration window from the tail. Full history stays in
-  // state.timeline and the runtime; do not scan it for every draft/status save.
-  function persistedTimeline() {
-    const events = [];
-    for (let index = state.timeline.length - 1; index >= 0 && events.length < 200; index--) {
-      const event = state.timeline[index];
-      if (!event.streaming) events.push(event);
-    }
-    return events.reverse();
-  }
-
-  function persistNow() {
-    const next = persistenceSnapshot({
-      ...(settingsHome ? { controlView: "home", projectRoot: state.projectRoot ?? saved?.projectRoot, homeSettingsSection: state.homeSettingsSection ?? saved?.homeSettingsSection } : {}),
-      shortcuts: { ...chatShortcuts.shortcuts },
-      shortcutDefaultsVersion: chatShortcuts.shortcutDefaultsVersion,
-      startedMessageIds: persistenceMetadata(state.startedMessageIds),
-      guidanceExpanded: state.guidanceExpanded,
-      secureMessageIds: state.secureMessageIds,
-      pendingRequests: state.pendingRequests,
-      messageRoutes: persistenceMetadata(state.messageRoutes),
-      recoveredRequest: state.recoveredRequest,
-      conductorView: state.conductorView,
-      notesScope: saved?.notesScope,
-      noteDraft: legacyNoteDraft,
-      shellMode: state.shellMode,
-      panelId: state.panelId,
-      agentId: state.agentId,
-      conversationId: state.conversationId,
-      historyNextBefore: state.historyNextBefore,
-      title: state.title,
-      role: state.role,
-      verifiedWorkRunId: state.verifiedWorkRunId,
-      draft: state.draft,
-      evidenceSelections: state.evidenceSelections,
-      secureKeyReferences: state.secureKeyReferences,
-      autoScroll: state.autoScroll,
-      orchestrateMode: state.orchestrateMode,
-      maestroMode: state.maestroMode,
-      uiLanguage: state.uiLanguage,
-      settingsTabOrder: state.settingsTabOrder,
-      botVisible: state.botVisible,
-      botPosition: state.botPosition,
-      botAnimations: state.botAnimations,
-      botCare: state.botCare,
-      attachments: state.attachments.filter(function (attachment) {
-        return !attachment.pending && !attachment.previewUri?.startsWith("blob:");
-      }).map(function (attachment) {
-        if (attachment.kind !== "image") return attachment;
-        const { previewUri, ...persisted } = attachment;
-        return persisted;
-      }),
-      taskFlows: chatTaskFlow.currentTaskFlows().slice(-100),
-      timeline: persistedTimeline().map(function (event) {
-        if (!Array.isArray(event.attachments)) return event;
-        return {
-          ...event,
-          attachments: event.attachments.map(function (attachment) {
-            if (attachment.kind !== "image") return attachment;
-            const { previewUri, pending, ...persisted } = attachment;
-            return persisted;
-          })
-        };
-      }),
-      statusItems: state.statusItems,
-      performerStatusItems: state.performerStatusItems,
-      projectName: state.projectName,
-      runtimeAvailable: state.runtimeAvailable,
-      running: state.running,
-      agentModels: state.agentModels,
-      agentFastModes: state.agentFastModes,
-      model: state.model,
-      capturedRun: state.capturedRun,
-      reasoning: state.reasoning,
-      agentSettingsVersion: state.agentSettingsVersion,
-      agentSettingsScope: state.agentSettingsScope,
-      agentSettingsSet: state.agentSettingsSet,
-      fastMode: state.fastMode,
-      contextUsedTokens: state.contextUsedTokens,
-      contextWindowTokens: state.contextWindowTokens,
-      weeklyUsedPercent: state.weeklyUsedPercent,
-      fiveHourUsedPercent: state.fiveHourUsedPercent,
-      weeklyResetsAt: state.weeklyResetsAt,
-      fiveHourResetsAt: state.fiveHourResetsAt,
-      runExecutionStatus: state.runExecutionStatus,
-      runProgress: state.runProgress,
-      runProgressLocalization: state.runProgressLocalization,
-      runStartedAt: state.runStartedAt,
-      workUnits: state.workUnits,
-      childAgents: state.childAgents,
-      workflows: state.workflows
-    }, lastPersistedState);
-    if (next === lastPersistedState) return;
-    vscode.setState(next);
-    lastPersistedState = next;
   }
 
   function safeCount(value) {
@@ -4190,7 +2966,7 @@
     globalThis.AgentFactoryI18n.apply(document, uiLocale());
     chatShortcuts.renderShortcuts();
     inputFeedback.textContent = localizedText(inputFeedback.textContent, feedback);
-    renderAll();
+    chatTimeline.renderAll();
     chatStatusBar.renderStatusCatalog();
     chatAgentSettings.renderModelSettings(settingsHome ? document.getElementById("global-agent-settings") : modelMenu, false, settingsHome);
     chatAgentSettings.renderGeneralSettings();

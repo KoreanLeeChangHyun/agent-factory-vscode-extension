@@ -59,7 +59,7 @@ async function checkConversationHistory(page) {
   const path = require('node:path');
   const vm = require('node:vm');
   const root = path.resolve(__dirname, '../..');
-  const compiled = await require('esbuild').build({ stdin: { contents: "export { historyPresentation } from './history-presentation'; export * from './workflow-notification';",
+  const compiled = await require('esbuild').build({ stdin: { contents: "export { historyPresentation } from '../../../modules/timeline'; export * from './workflow-notification';",
     resolveDir: path.join(root, 'src/infrastructure/agent-factory/runtime') },
     bundle: true, write: false, platform: 'node', format: 'cjs' });
   const bundledModule = { exports: {} };

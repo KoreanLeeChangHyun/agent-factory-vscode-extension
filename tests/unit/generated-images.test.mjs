@@ -113,6 +113,20 @@ test('durable events restore image results and unfinished generations in both re
   client.command = async () => ({ run: { status: 'completed', resultPath: join(runRoot, 'result.md') } });
   const result = await client.result('main-images', 'run-images');
   assert.deepEqual(result.images.map(image => image.phase), ['ready', 'failed']);
+  // History reads the plugin's history snapshot (refactoring unit E4); the plugin reads the run's images by the same
+  // rules (plugin runtime/screen/images.py, checked against this module by tests/compat). The timeline shows them as given.
+  const screen = join(root, 'screen');
+  client.screenRoot = async () => screen;
+  client.screenProcess = async args => {
+    assert.deepEqual(args, ['history', '--agent', 'main-images', '--conversation', 'current', '--all']);
+    const path = join(screen, 'history', 'main-images', 'b'.repeat(24), 'page.json');
+    await mkdir(join(screen, 'history', 'main-images', 'b'.repeat(24)), { recursive: true });
+    await writeFile(path, JSON.stringify({ kind: 'history', schemaVersion: 1, revision: 1, generatedAt: '2026-12-01T09:00:00.000Z', freshUntil: null,
+      pluginVersion: '1.0.32', projectId: 'project-0123456789abcdef0123456789abcdef', agentId: 'main-images',
+      entries: [{ runId: 'run-images', status: 'completed', request: 'Draw images', result: 'Done', images: result.images, interviewQuestions: [] }],
+      page: { before: null, limit: null, next: null, total: 1 }, conversation: { id: null, current: null }, conversations: [], fork: null }));
+    return { exitCode: 0, stdout: JSON.stringify({ schemaVersion: 1, kind: 'screen-history', path, revision: 1 }), stderr: '' };
+  };
   const history = await client.history('main-images');
   assert.deepEqual(history.messages.find(message => message.type === 'assistant').images, result.images);
 });

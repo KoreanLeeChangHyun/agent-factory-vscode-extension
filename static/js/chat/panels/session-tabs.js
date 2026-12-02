@@ -76,5 +76,47 @@ globalThis.AgentFactoryChat.sessionTabs = function (host) {
   }
   /** The chat's numbered sessions, for mentions and naming room participants. */
   function list() { return sessions; }
-  return { receive, filter, filterPending, target, room, showRoom, list, label, detail, olderRequest, historyReceived, showEvent, newSession, hint, choices, added };
+  /**
+   * The host bound the chat to its Main session (`session.bound`). A reset starts the conversation over: its run,
+   * history paging, usage, decision and timeline state are cleared before the view is drawn again.
+   */
+  function bind(message) {
+    if (typeof message.agentId !== "string" || !message.agentId) return;
+    state.agentId = message.agentId;
+    if (message.reset === true) {
+      state.chatFeedback = "checking";
+      state.runExecutionStatus = undefined;
+      state.runProgress = "";
+      state.runProgressLocalization = undefined;
+      state.runStartedAt = undefined;
+      state.historyFeedback = undefined;
+      state.historyPageOperation = undefined;
+      state.historyPageError = undefined;
+      state.conversationId = message.conversationId;
+      state.contextUsedTokens = undefined;
+      state.contextWindowTokens = undefined;
+      state.weeklyUsedPercent = undefined;
+      state.fiveHourUsedPercent = undefined;
+      state.weeklyResetsAt = undefined;
+      state.fiveHourResetsAt = undefined;
+      state.workUnitsKnown = false;
+      state.pendingDecisionRunId = undefined;
+      state.decisionSubmitting = false;
+      state.historyNextBefore = undefined;
+      state.guidanceExpanded = [];
+      state.timeline = [];
+      state.messageRoutes = {};
+      state.taskFlows = [];
+      host.resetConversationView?.();
+    }
+    host.bound?.();
+  }
+  /** The chat's tab title changed (`chat.renamed`). */
+  function renamed(message) {
+    if (typeof message.title !== "string" || !message.title) return;
+    state.title = message.title;
+    document.title = message.title;
+    host.renamed?.();
+  }
+  return { receive, filter, filterPending, target, room, showRoom, list, label, detail, olderRequest, historyReceived, showEvent, newSession, hint, choices, added, bind, renamed };
 };

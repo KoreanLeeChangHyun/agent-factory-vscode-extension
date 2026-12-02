@@ -1,5 +1,5 @@
 import type { RequestView } from "../../../protocol/messages";
-import { historyPresentation } from "./history-presentation";
+import { historyPresentation } from "../../../modules/timeline";
 
 function trimBlankLines(text: string): string {
   const value = text.replace(/^(?:[ \t]*\r?\n)+/, "");

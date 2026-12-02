@@ -12,7 +12,9 @@ let chatSource;
 /** chat.js followed by its feature modules, for checks that inspect or slice chat source text. */
 export function readChatSourceSync() {
   if (chatSource !== undefined) return chatSource;
-  const modules = readdirSync(new URL("chat/", directory)).filter(name => name.endsWith(".js")).sort().map(name => "chat/" + name);
+  // Feature folders (chat/<feature>/, e.g. chat/panels/) hold the scripts of one feature.
+  const modules = readdirSync(new URL("chat/", directory), { recursive: true }).map(name => String(name).split("\\").join("/"))
+    .filter(name => name.endsWith(".js")).sort().map(name => "chat/" + name);
   chatSource = ["chat.js", ...modules].map(name => readFileSync(new URL(name, directory), "utf8")).join("\n");
   return chatSource;
 }
@@ -20,7 +22,8 @@ export function readChatSourceSync() {
 /** chat.css followed by its feature stylesheets in the order the template loads them. */
 export function readChatStylesSync() {
   const template = readFileSync(new URL("../../templates/chat.html", import.meta.url), "utf8");
-  const names = [...template.matchAll(/href="\{\{chatStyleBaseUri\}\}\/(chat\/[a-z-]+\.css)"/g)].map(match => match[1]);
+  // Feature folders (chat/<feature>/, e.g. chat/timeline/) hold the stylesheets of one feature.
+  const names = [...template.matchAll(/href="\{\{chatStyleBaseUri\}\}\/(chat\/(?:[a-z-]+\/)?[a-z-]+\.css)"/g)].map(match => match[1]);
   const readStyle = url => {
     const source = readFileSync(url, "utf8");
     const imports = [...source.matchAll(/@import\s+url\(["']([^"']+)["']\)\s*;/g)];

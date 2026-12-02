@@ -1,7 +1,7 @@
 /** The per-panel chat state the panel manager and its domain collaborators share. */
 import type { AgentRuntimeClient } from "../../agent-factory/runtime/agent-client";
 import { type BotContext, LunaBot } from "../../codex/luna-bot";
-import type { ChatPanelState } from "../../../modules/chat/chat-state";
+import type { ChatPanelState } from "../../../modules/chat-panels/index";
 import { ChatSessionController } from "../../../modules/chat/session-controller";
 import type { ClientMessage, HostMessage } from "../../../protocol/messages";
 import type { DeployTarget } from "../../github/deploy-workflows";

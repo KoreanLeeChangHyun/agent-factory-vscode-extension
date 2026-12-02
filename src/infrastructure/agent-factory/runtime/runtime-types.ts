@@ -136,24 +136,8 @@ export interface MainAgentSession {
   readonly model?: string;
 }
 
-export interface ConversationHistory {
-  readonly conversationId?: string;
-  readonly nextBefore?: string;
-  readonly messages: readonly {
-    readonly type: "user" | "assistant" | "interview";
-    readonly secureInput?: boolean;
-    readonly id: string;
-    readonly runId: string;
-    readonly text: string;
-    readonly question?: BusinessModeTypes.InterviewQuestion;
-    readonly phase?: "final";
-    readonly submission?: MessagesTypes.MessageSubmission;
-    readonly capturedRequest?: string;
-    readonly images?: readonly GeneratedImageTypes.GeneratedImage[];
-    /** The chat's Main session that holds this message, set by the host when it merges the chat's sessions. */
-    readonly agentId?: string;
-  }[];
-}
+/** One page of restored conversation; the timeline module owns its shape (refactoring unit E4). */
+export type { ConversationHistory } from "../../../modules/timeline";
 
 export interface ChildAgentSession {
   /** Exact run evidence, separate from workflow completion. */

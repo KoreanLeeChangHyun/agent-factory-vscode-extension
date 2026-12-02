@@ -28,7 +28,7 @@ import { runStatus } from "../../../common/run-status";
 import { conductorQueueIngress, taskExecution } from "../../../modules/chat/task-selection";
 import { helperNumbers, workflowHelperCalls } from "../../../modules/chat/helper-numbers";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
 import { DocumentLibrary } from "../windows/document-library";
 import { ArchifyEditor, pluginScriptsDirectory } from "../windows/archify-editor";
 import { readCliTheme } from "../../agent-factory/providers/cli-theme";
@@ -47,23 +47,28 @@ import * as vscode from "vscode";
 import type { StatusItemId } from "../../../core/config/types";
 import { resolvePerformerStatusItems } from "../../../core/config/resolver";
 import type { AttachmentReference } from "../../../common/types/attachment";
+import { TimelineHost } from "../../../modules/timeline";
 import {
+  ChatPanelsHost,
   createDraftChatState,
   restoreChatState,
-  PERFORMER_CHAT_TITLE,
   readReasoning,
+  LAST_CHAT_KEY,
+  DELETED_PANELS_KEY,
   type ChatPanelState,
   type CapturedAgentRun,
   type ComposerPreferences,
   type OwnerHelperRole,
-  type SessionModel
-} from "../../../modules/chat/chat-state";
+  type SessionModel,
+  type SidebarAgent
+} from "../../../modules/chat-panels/index";
+import { ChatPanelTabs } from "./panels/tabs";
 import type { HostMessage, VariablesSection } from "../../../protocol/messages";
 import { DISPATCH_ID, type ExecutionOptions } from "../../../common/types/agent-runtime";
 import { providerMigrationMessage } from "../../../modules/chat/provider-migration";
 import { parseClientMessage } from "../../../protocol/validator";
 import type { ChatTemplateRenderer } from "./chat-template-renderer";
-import type { AgentRuntimeClient, ChildAgentSession, ConversationHistory } from "../../agent-factory/runtime/agent-client";
+import type { AgentRuntimeClient, ChildAgentSession } from "../../agent-factory/runtime/agent-client";
 import { modelSelectionCatalog } from "../../agent-factory/providers/model-catalog";
 import { isProviderDetected } from "../../agent-factory/providers/provider-detection";
 import { MAESTRO_SET_ID, maestroForProvider } from "../../agent-factory/providers/maestro-selection";
@@ -103,13 +108,11 @@ import { everyoneMentionMessage, OwnerMentionWaker, ownerMentionMessage, ownerRe
 export { deployStatusRetryable } from "./chat-deploy";
 
 const GENERAL_SETTINGS_KEY = "agentFactory.general.v1";
-const LAST_CHAT_KEY = "agentFactory.mainChat.lastPanel";
 /** Per project (workspaceState): the panel ID of the project's one conductor chat. */
 const CONDUCTOR_CHATS_KEY = "agentFactory.mainChat.conductorChats";
 const CONDUCTOR_ENABLED_KEY = "agentFactory.mainChat.conductorEnabled";
 /** Closing the last chat is a layout choice, distinct from shutting down the extension host. */
 const LAST_CHAT_CLOSED_KEY = "agentFactory.mainChat.lastChatClosed";
-const DELETED_PANELS_KEY = "agentFactory.mainChat.deletedPanels";
 const COMPOSER_PREFERENCES_KEY = "agentFactory.mainChat.composerPreferences";
 // Per project (workspaceState): the Human's Work isolation toggle, off by default.
 const WORK_ISOLATION_KEY = "agentFactory.mainChat.workIsolation";
@@ -123,12 +126,7 @@ const DOCS_AUDIT_CHECK_MS = 60 * 1000;
 const AGENT_REFRESH_INTERVAL_MS = 2_000;
 const AGENT_IDLE_VISIBLE_REFRESH_INTERVAL_MS = 5_000;
 const AGENT_IDLE_HIDDEN_REFRESH_INTERVAL_MS = 15_000;
-const SIDEBAR_AGENTS_KEY = "agentFactory.sidebar.agents";
-
-export interface SidebarAgent {
-  readonly state: ChatPanelState;
-  readonly running: boolean;
-}
+export type { SidebarAgent } from "../../../modules/chat-panels/index";
 
 /** The recorded identity of one terminal workflow report: the loop and the state it reported. */
 function workflowDeliveryIdentity(flow: Record<string, unknown>): string {
@@ -149,15 +147,8 @@ function workflowDeliveryEvent(value: string): string {
 }
 
 /** A history page whose messages name the Main session they came from. */
-function withSession(history: ConversationHistory, agentId: string): ConversationHistory {
-  // Messages inherited from a forked conversation keep the agent that holds them.
-  return { ...history, messages: history.messages.map(message => ({ ...message, agentId: message.agentId ?? agentId })) };
-}
-
 export class ChatPanelManager implements vscode.Disposable {
   private readonly openingChats = new Map<string, Promise<void>>();
-  private readonly chatTabPanels = new WeakMap<vscode.Tab, vscode.WebviewPanel>();
-  private readonly panelChatTabs = new WeakMap<vscode.WebviewPanel, vscode.Tab>();
   private readonly attachments: ChatAttachments;
   private readonly deploy: ChatDeploy;
   private readonly deliveries: TerminalDeliveries;
@@ -234,8 +225,6 @@ export class ChatPanelManager implements vscode.Disposable {
   private activePanelId: string | undefined;
   private tabIcons: TabIconSet | undefined;
   private tabIconPreparation: Promise<void> | undefined;
-  private readonly sidebarListeners = new Set<() => void>();
-  private sidebarAgentWrite: Promise<void> = Promise.resolve();
   private branchNoticeWrite: Promise<void> = Promise.resolve();
   private readonly agentRefreshes = new WeakMap<AgentRuntimeClient, Map<string, Promise<{
     readonly agents: readonly AgentClientTypes.ChildAgentSession[];
@@ -245,9 +234,40 @@ export class ChatPanelManager implements vscode.Disposable {
   private readonly workflowActionsPending = new Set<string>();
   private taskHistoryRevision = 0;
   private readonly projectHistoryRevisions = new Map<string, number>();
-  private readonly deletingPanels = new Set<string>();
-  private readonly deletedAgentIds = new Set<string>();
-  private readonly deletedPanels = new Set<string>();
+  /** The chat list, project bindings and chat deletion (modules/chat-panels); its ports read this manager when called. */
+  public readonly chatPanels = new ChatPanelsHost<ManagedPanel>({
+    store: () => this.context.workspaceState,
+    workspaceRoots: () => (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath),
+    panels: () => this.panels.values(),
+    connect: projectRoot => this.connectRuntime(projectRoot),
+    connectPanel: panel => this.connectPanelRuntime(panel),
+    running: panel => this.tabLoading(panel),
+    busy: panel => this.panelActivity(panel),
+    listed: state => !this.isConductorChat(state) || this.conductorEnabled(state.projectRoot),
+    internalSession: (agentId, known) => isInternalMainSession(agentId, known),
+    agentDeleted: (client, state) => { this.agentRefreshes.delete(client as AgentRuntimeClient); this.invalidateProjectHistory(state); },
+    projectTasksChanged: state => this.postProjectTasks(state),
+    // The replies are protocol HostMessage members of the same shape; the module does not import the protocol.
+    post: (panel, message) => this.post(panel.panel, message as HostMessage)
+  });
+  /** Conversation history pages of a chat across its sessions (modules/timeline); its ports read this manager when called. */
+  public readonly timeline = new TimelineHost<ManagedPanel>({
+    connect: async panel => {
+      const connection = await this.connectPanelRuntime(panel);
+      return connection.available ? { available: true, client: connection.client } : { available: false };
+    },
+    // The replies are protocol HostMessage members of the same shape; the module does not import the protocol.
+    post: (panel, message) => this.post(panel.panel, message as HostMessage)
+  });
+  private readonly deletingPanels = this.chatPanels.chats.deletingPanels;
+  private readonly deletedPanels = this.chatPanels.chats.deletedPanels;
+  private readonly tabs = new ChatPanelTabs({
+    viewType: () => this.viewType,
+    layoutViewTypes: () => [this.viewType, CONTROL_CENTER_VIEW_TYPE],
+    panels: () => this.panels.values(),
+    disposed: panel => this.disposedPanels.has(panel),
+    savedAgents: () => this.savedAgents()
+  });
   private readonly secretBroker = new SecretBroker(() => this.context.secrets, () => this.context.workspaceState,
     (names, executable) => hostLog.info("secret.use", { names, executable }));
   /** Composer shell mode: the Human's own commands, run by the host per chat panel. */
@@ -265,12 +285,11 @@ export class ChatPanelManager implements vscode.Disposable {
   });
 
   public onAgentsChanged(listener: () => void): vscode.Disposable {
-    this.sidebarListeners.add(listener);
-    return { dispose: () => { this.sidebarListeners.delete(listener); } };
+    return this.chatPanels.chats.onAgentsChanged(listener);
   }
 
   private notifyAgents(): void {
-    for (const listener of this.sidebarListeners) listener();
+    this.chatPanels.chats.notifyAgents();
   }
 
   private async connectPanelRuntime(managed: ManagedPanel): Promise<RuntimeConnection> {
@@ -280,56 +299,19 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   private restoreProjectBinding(state: ChatPanelState): ChatPanelState {
-    const saved = this.context.workspaceState?.get<string>(`agentFactory.panel.project.${state.panelId}`);
-    const known = typeof saved === "string" && isAbsolute(saved) && !saved.includes("\0") ? saved : undefined;
-    const projectRoot = known ?? state.projectRoot ?? this.savedAgents().find(entry => entry.panelId === state.panelId)?.projectRoot;
-    return projectRoot ? { ...state, projectRoot } : state;
-  }
-
-  private async rememberProjectBinding(state: ChatPanelState): Promise<void> {
-    if (state.projectRoot) await this.context.workspaceState?.update(`agentFactory.panel.project.${state.panelId}`, state.projectRoot);
-  }
-
-  private async recoverProjectBinding(state: ChatPanelState): Promise<ChatPanelState> {
-    state = this.restoreProjectBinding(state);
-    if (state.projectRoot) return state;
-    const agentId = (state.role ?? "main") === "main" ? state.agentId : state.capturedRun?.parentAgentId;
-    if (!agentId) return state;
-    const roots = [...new Set([...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath),
-      ...this.savedAgents().map(entry => entry.projectRoot).filter((root): root is string => Boolean(root))])];
-    if (roots.length < 2) return state;
-    const matches: { root: string; conversationId?: string }[] = [];
-    let unavailable = false;
-    for (const root of roots) {
-      try {
-        const connection = await this.connectRuntime(root);
-        if (!connection.available) { unavailable = true; continue; }
-        const session = (await connection.client.listSessions()).find(session => session.agentId === agentId);
-        if (session) matches.push({ root, conversationId: session.conversationId });
-      } catch { unavailable = true; }
-    }
-    // Old Webview snapshots have no root. Only recorded identity establishes
-    // their owner; folder order and an unavailable lookup cannot establish it.
-    const conversationMatches = (state.role ?? "main") === "main" && state.conversationId
-      ? matches.filter(match => match.conversationId === state.conversationId) : [];
-    const selected = conversationMatches.length === 1 ? conversationMatches[0] : matches.length === 1 ? matches[0] : undefined;
-    if (unavailable) throw new Error("Stored panel project could not be confirmed because a runtime lookup is unavailable");
-    if (selected) return { ...state, projectRoot: selected.root };
-    if (matches.length > 1) throw new Error("Stored panel project is ambiguous; its recorded identities match multiple workspace projects");
-    return state;
+    return this.chatPanels.binding.restore(state);
   }
 
   private sameProject(left: ChatPanelState, right: ChatPanelState): boolean {
-    const fallback = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    return (left.projectRoot ?? fallback) === (right.projectRoot ?? fallback);
+    return this.chatPanels.chats.sameProject(left, right);
   }
 
   private agentIdentity(state: ChatPanelState): string {
-    return state.projectRoot ? createHash("sha256").update(state.projectRoot).digest("hex").slice(0, 32) + "." + state.agentId : String(state.agentId);
+    return this.chatPanels.chats.agentIdentity(state);
   }
 
   private deliveryStorageKey(prefix: string, state: ChatPanelState): string {
-    return prefix + this.agentIdentity(state);
+    return this.chatPanels.chats.deliveryKey(prefix, state);
   }
 
   private historyRevision(state: ChatPanelState): number {
@@ -382,7 +364,7 @@ export class ChatPanelManager implements vscode.Disposable {
           const id = this.conductorPanelId(projectRoot);
           const saved = this.savedAgents().find(entry => entry.panelId === id);
           if (saved) {
-            const restored = this.restoredTabsOf(saved);
+            const restored = this.tabs.restoredTabsOf(saved);
             if (restored.length) await vscode.window.tabGroups.close(restored, true);
           }
           if (id) this.panels.get(id)?.panel.dispose();
@@ -645,147 +627,43 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   private savedAgents(): ChatPanelState[] {
-    const saved = this.context.workspaceState?.get<unknown>(SIDEBAR_AGENTS_KEY);
-    return Array.isArray(saved) ? saved.map(value => restoreChatState(value)) : [];
+    return this.chatPanels.chats.savedAgents();
   }
 
   private removedChat(state: ChatPanelState): boolean {
-    return this.deletedPanels.has(state.panelId) || Boolean(state.agentId && this.deletedAgentIds.has(this.agentIdentity(state))) ||
-      Boolean(this.context.workspaceState?.get<readonly string[]>(DELETED_PANELS_KEY)?.includes(state.panelId));
+    return this.chatPanels.chats.removedChat(state);
   }
 
-  /**
-   * Counts the ended tasks deleted with this chat, or undefined when the
-   * runtime predates the preview. A refusal is thrown before confirmation.
-   */
-  public async previewSidebarAgentDeletion(state: ChatPanelState): Promise<number | undefined> {
-    const owner = [...this.panels.values()].find(panel => panel.state.panelId === state.panelId);
-    const selected = owner?.state ?? this.savedAgents().find(entry => entry.panelId === state.panelId) ?? state;
-    if (!selected.agentId) return 0;
-    const connection = owner ? await this.connectPanelRuntime(owner) : await this.connectRuntime(selected.projectRoot);
-    if (!connection.available || !connection.client.previewAgentDeletion) return undefined;
-    try { return (await connection.client.previewAgentDeletion(selected.agentId)).tasks; }
-    catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === "invalid_arguments") return undefined;
-      throw error;
-    }
+  /** Work in flight that deleting or resetting the chat must not cut off. */
+  private panelActivity(panel: ManagedPanel): boolean {
+    return Boolean(this.tabLoading(panel) || panel.controller?.queueLength || panel.pendingMessageIds?.size ||
+      panel.controllerInitialization || panel.sessionTransition || panel.backgroundContinuation || panel.queueResumeInFlight);
   }
 
-  public async deleteSidebarAgent(state: ChatPanelState, options: { readonly withTasks?: boolean } = {}): Promise<readonly string[]> {
-    const matches = [...this.panels.values()].filter(panel => this.sameProject(panel.state, state) && (panel.state.panelId === state.panelId ||
-      Boolean(state.agentId && panel.state.agentId === state.agentId)));
-    const selected = matches.find(panel => panel.state.panelId === state.panelId)?.state ??
-      this.savedAgents().find(entry => entry.panelId === state.panelId) ?? state;
-    const ids = new Set([selected.panelId, ...matches.map(panel => panel.state.panelId),
-      ...this.savedAgents().filter(entry => this.sameProject(entry, selected) && selected.agentId && entry.agentId === selected.agentId).map(entry => entry.panelId)]);
-    if ([...ids].some(id => this.deletingPanels.has(id))) throw new Error(localize("ui.sidebar.delete.pending"));
-    if (matches.some(panel => this.tabLoading(panel) || panel.controller?.queueLength || panel.pendingMessageIds?.size ||
-        panel.controllerInitialization || panel.sessionTransition || panel.backgroundContinuation || panel.queueResumeInFlight)) {
-      throw new Error(localize("ui.sidebar.delete.busy"));
+  public previewSidebarAgentDeletion(state: ChatPanelState): Promise<number | undefined> {
+    return this.chatPanels.previewDeletion(state);
+  }
+
+  public deleteSidebarAgent(state: ChatPanelState, options: { readonly withTasks?: boolean } = {}): Promise<readonly string[]> {
+    return this.chatPanels.delete(state, options);
+  }
+
+  /** After a chat is deleted with its tasks, its project's open chats show the remaining tasks. */
+  private async postProjectTasks(selected: ChatPanelState): Promise<void> {
+    const connection = await this.connectRuntime(selected.projectRoot);
+    if (!connection.available || !connection.client.listProjectTasks) return;
+    const entries = await connection.client.listProjectTasks();
+    for (const panel of this.panels.values()) {
+      if (!panel.disposed && this.sameProject(panel.state, selected)) await this.post(panel.panel, { type: "project.tasks", entries });
     }
-    for (const id of ids) this.deletingPanels.add(id);
-    try {
-      if (selected.agentId) {
-        const owner = matches.find(panel => panel.state.panelId === selected.panelId);
-        const connection = owner ? await this.connectPanelRuntime(owner) : await this.connectRuntime(selected.projectRoot);
-        if (!connection.available || !connection.client.deleteAgent) throw new Error(localize("ui.sidebar.delete.unavailable"));
-        await connection.client.deleteAgent(selected.agentId, { withTasks: options.withTasks });
-        this.deletedAgentIds.add(this.agentIdentity(selected));
-        this.agentRefreshes.delete(connection.client);
-        this.invalidateProjectHistory(selected);
-      }
-      // UI markers prevent stale serialized drafts from reviving. The runtime
-      // records have already been physically deleted before this point.
-      for (const id of ids) this.deletedPanels.add(id);
-      for (const panel of [...this.panels.values()]) {
-        if (ids.has(panel.state.panelId) || (this.sameProject(panel.state, selected) && selected.agentId && (panel.state.agentId === selected.agentId ||
-            panel.state.capturedRun?.agentId === selected.agentId))) panel.panel.dispose();
-      }
-      const write = this.sidebarAgentWrite.then(async () => {
-        await this.context.workspaceState?.update(SIDEBAR_AGENTS_KEY, this.savedAgents().filter(entry =>
-          !ids.has(entry.panelId) && (!this.sameProject(entry, selected) || !selected.agentId || entry.agentId !== selected.agentId)));
-        const deleted = this.context.workspaceState?.get<readonly string[]>(DELETED_PANELS_KEY) ?? [];
-        await this.context.workspaceState?.update(DELETED_PANELS_KEY, [...new Set([...deleted, ...ids])]);
-        if (ids.has(this.context.workspaceState?.get<string>(LAST_CHAT_KEY) ?? "")) {
-          await this.context.workspaceState?.update(LAST_CHAT_KEY, undefined);
-        }
-        if (selected.agentId) {
-          for (const prefix of ["agentFactory.background.", "agentFactory.workflowResults."]) {
-            await this.context.workspaceState?.update(this.deliveryStorageKey(prefix, selected), undefined);
-          }
-        }
-      });
-      this.sidebarAgentWrite = write.catch(() => undefined);
-      await write;
-      this.notifyAgents();
-      if (selected.agentId) {
-        const connection = await this.connectRuntime(selected.projectRoot);
-        if (connection.available && connection.client.listProjectTasks) {
-          const entries = await connection.client.listProjectTasks();
-          for (const panel of this.panels.values()) {
-            if (!panel.disposed && this.sameProject(panel.state, selected)) await this.post(panel.panel, { type: "project.tasks", entries });
-          }
-        }
-      }
-      return [...ids];
-    } finally { for (const id of ids) this.deletingPanels.delete(id); }
   }
 
   private rememberAgent(state: ChatPanelState): Promise<void> {
-    if ((state.role ?? "main") !== "main") return Promise.resolve();
-    const snapshot = { ...state };
-    const write = this.sidebarAgentWrite.then(async () => {
-      if (this.removedChat(snapshot)) return;
-      // Opening or updating a chat must not move its sidebar entry to the end.
-      let replaced = false;
-      const saved = this.savedAgents().flatMap(entry => {
-        if (entry.panelId !== snapshot.panelId && (!this.sameProject(entry, snapshot) || !snapshot.agentId || entry.agentId !== snapshot.agentId)) return [entry];
-        if (replaced) return [];
-        replaced = true;
-        return [snapshot];
-      });
-      if (!replaced) saved.push(snapshot);
-      await this.context.workspaceState?.update(SIDEBAR_AGENTS_KEY, saved);
-    });
-    this.sidebarAgentWrite = write.catch(() => undefined);
-    void write.then(() => this.notifyAgents(), () => undefined);
-    return write;
+    return this.chatPanels.chats.rememberAgent(state);
   }
 
-  public async sidebarAgents(): Promise<SidebarAgent[]> {
-    await this.sidebarAgentWrite;
-    let states = this.savedAgents().filter(state => !this.removedChat(state));
-    const fallback = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    const roots = new Set([fallback, ...states.map(state => state.projectRoot ?? fallback),
-      ...[...this.panels.values()].filter(panel => !panel.disposed).map(panel => panel.state.projectRoot ?? fallback)]);
-    for (const projectRoot of roots) {
-      const project = { projectRoot } as ChatPanelState;
-      const connection = await this.connectRuntime(projectRoot);
-      if (!connection.available) continue;
-      const listed = await connection.client.listSessions();
-      const existing = new Set(listed.map(session => session.agentId));
-      // Internal sessions a chat creates for concurrent answers have no window of their own; only chats are listed.
-      const sessions = listed.filter(session => !isInternalMainSession(session.agentId, existing));
-      states = states.filter(state => !this.sameProject(state, project) || !state.agentId ||
-        (existing.has(state.agentId) && !isInternalMainSession(state.agentId, existing)));
-      for (const session of sessions) {
-        const state = { projectRoot, agentId: session.agentId } as ChatPanelState;
-        if (this.deletedAgentIds.has(this.agentIdentity(state))) continue;
-        if (!states.some(state => this.sameProject(state, project) && state.agentId === session.agentId)) {
-          states.push({ panelId: this.agentIdentity(state), title: session.agentId, role: "main", projectRoot, agentId: session.agentId, model: session.model });
-        }
-      }
-    }
-    for (const managed of this.panels.values()) {
-      if (managed.disposed || this.removedChat(managed.state)) continue;
-      if ((managed.state.role ?? "main") !== "main") continue;
-      const index = states.findIndex(state => state.panelId === managed.state.panelId ||
-        (this.sameProject(state, managed.state) && state.agentId && state.agentId === managed.state.agentId));
-      if (index >= 0) states[index] = managed.state;
-      else states.push(managed.state);
-    }
-    return states.filter(state => !this.isConductorChat(state) || this.conductorEnabled(state.projectRoot)).map(state => ({ state, running: [...this.panels.values()].some(panel =>
-      (panel.state.panelId === state.panelId || (this.sameProject(panel.state, state) && state.agentId && panel.state.agentId === state.agentId)) && this.tabLoading(panel)) }));
+  public sidebarAgents(): Promise<SidebarAgent[]> {
+    return this.chatPanels.sidebarAgents();
   }
 
   /** The chat test bridge's narrow access: chat list, opening, posting, delivering and activity. */
@@ -887,7 +765,7 @@ export class ChatPanelManager implements vscode.Disposable {
         // only tabs beyond one per same-titled chat are duplicates.
         const sharing = (title: string) => states.filter(state => state.title === title).length;
         return states.map(state => {
-          const tabs = this.chatTabs(state.title);
+          const tabs = this.tabs.chatTabs(state.title);
           return { panelId: state.panelId, title: state.title, ...(state.agentId ? { agentId: state.agentId } : {}), open: Boolean(open(state.panelId)),
             tabs: Math.max(0, tabs.length - (sharing(state.title) - 1)),
             tabPlaces: tabs.map(tab => `group ${tab.group.viewColumn} ${tab.isActive ? "shown" : "hidden"}`) };
@@ -969,28 +847,17 @@ export class ChatPanelManager implements vscode.Disposable {
     if (!connection.available || (await connection.client.listSessions()).length) {
       throw new Error("Delete the sandbox runtime conversations before resetting their UI records");
     }
-    await this.sidebarAgentWrite;
+    await this.chatPanels.chats.settled();
     const saved = this.savedAgents();
     const selected = saved.filter(state => state.projectRoot === root);
     const live = [...this.panels.values()].filter(panel => panel.state.projectRoot === root && !panel.disposed);
-    if (live.some(panel => this.tabLoading(panel) || panel.controller?.queueLength || panel.pendingMessageIds?.size ||
-        panel.controllerInitialization || panel.sessionTransition || panel.backgroundContinuation || panel.queueResumeInFlight)) {
+    if (live.some(panel => this.panelActivity(panel))) {
       throw new Error("The sandbox still has pending chat activity");
     }
     const ids = new Set([...selected, ...live.map(panel => panel.state)].map(state => state.panelId));
-    for (const id of ids) this.deletedPanels.add(id);
     const titles = new Set(selected.map(state => state.title).filter(title => !saved.some(state => state.projectRoot !== root && state.title === title)));
-    const tabs = [...titles].flatMap(title => this.chatTabs(title));
-    const write = this.sidebarAgentWrite.then(async () => {
-      await this.context.workspaceState.update(SIDEBAR_AGENTS_KEY, this.savedAgents().filter(state => state.projectRoot !== root));
-      await this.context.workspaceState.update(DELETED_PANELS_KEY, [...new Set([...(this.context.workspaceState.get<string[]>(DELETED_PANELS_KEY) ?? []), ...ids])]);
-      if (ids.has(this.context.workspaceState.get<string>(LAST_CHAT_KEY) ?? "")) await this.context.workspaceState.update(LAST_CHAT_KEY, undefined);
-      for (const state of selected) for (const prefix of ["agentFactory.background.", "agentFactory.workflowResults."]) {
-        await this.context.workspaceState.update(this.deliveryStorageKey(prefix, state), undefined);
-      }
-    });
-    this.sidebarAgentWrite = write.catch(() => undefined);
-    await write;
+    const tabs = [...titles].flatMap(title => this.tabs.chatTabs(title));
+    await this.chatPanels.chats.forgetProject(root, ids, selected);
     // Keep a new chat in the left group before closing its old tabs; otherwise closing the last tab removes the split.
     await this.createDraftChat(root, true, vscode.ViewColumn.One);
     for (const panel of live) panel.panel.dispose();
@@ -1007,7 +874,7 @@ export class ChatPanelManager implements vscode.Disposable {
     state = this.restoreProjectBinding(state);
     if (this.isConductorChat(state) && !this.conductorEnabled(state.projectRoot)) return;
     if (this.removedChat(state) || this.deletingPanels.has(state.panelId)) return;
-    state = await this.recoverProjectBinding(state);
+    state = await this.chatPanels.binding.recover(state);
     this.startupHandled = true;
     const key = JSON.stringify([state.projectRoot, state.agentId ?? state.panelId]);
     const pending = this.openingChats.get(key);
@@ -1027,7 +894,7 @@ export class ChatPanelManager implements vscode.Disposable {
       else if (!background) existing.panel.reveal(undefined, true);
       return;
     }
-    const restored = this.restoredTabsOf(state);
+    const restored = this.tabs.restoredTabsOf(state);
     if (restored.length) {
       const tab = restored.find(candidate => candidate.isActive) ?? restored[0]!;
       await restoreEditorTab(tab, () => Boolean(this.liveDuplicate(state)), background, () => this.disposed);
@@ -1037,9 +904,9 @@ export class ChatPanelManager implements vscode.Disposable {
     }
     // Soloist chats can share a title. Revive their original tabs and use the serialized identity to find this chat;
     // a title alone must never cause a different chat to be closed or a duplicate to be created.
-    for (const tab of this.chatTabs(state.title)) {
+    for (const tab of this.tabs.chatTabs(state.title)) {
       await restoreEditorTab(tab, () => {
-        const owner = this.chatTabPanels.get(tab);
+        const owner = this.tabs.owner(tab);
         return Boolean(owner && [...this.panels.values()].some(managed => !managed.disposed && managed.panel === owner));
       }, background, () => this.disposed);
       const revived = this.liveDuplicate(state);
@@ -1052,7 +919,7 @@ export class ChatPanelManager implements vscode.Disposable {
       background ? { viewColumn, preserveFocus: true } : viewColumn, this.webviewOptions(state.panelId));
     const savedBefore = this.savedAgents();
     await this.attach(panel, restoreChatState(state, this.newChatPreferences(state.role ?? "main")));
-    await this.closeRestoredDuplicates(state, savedBefore);
+    await this.tabs.closeRestoredDuplicates(state, savedBefore);
   }
 
   /**
@@ -2036,7 +1903,7 @@ export class ChatPanelManager implements vscode.Disposable {
     this.startupHandled = true;
     this.updateConductorContext();
     // VS Code owns the restored groups, tab order and selected editors. Startup preferences only fill an absent layout.
-    if (this.hasRestoredPanelLayout()) return;
+    if (this.tabs.hasRestoredLayout()) return;
     if (this.generalSettings().startup === "new") { await this.openDraft(); return; }
     if (this.context.workspaceState?.get<boolean>(LAST_CHAT_CLOSED_KEY)) return;
     const last = this.context.workspaceState?.get<string>(LAST_CHAT_KEY);
@@ -2123,64 +1990,6 @@ export class ChatPanelManager implements vscode.Disposable {
       }
     }
     return { pending, runs };
-  }
-
-  /** Editor tabs titled as this chat, live or restored-but-not-revived. */
-  private chatTabs(title: string): vscode.Tab[] {
-    if (["Main Agent", "수행자"].includes(title)) title = PERFORMER_CHAT_TITLE;
-    return (vscode.window.tabGroups?.all ?? []).flatMap(group => group.tabs).filter(tab => {
-      const viewType = (tab.input as { viewType?: unknown } | undefined)?.viewType;
-      return typeof viewType === "string" && viewType.endsWith(this.viewType)
-        && (tab.label === title || (title === PERFORMER_CHAT_TITLE && ["Main Agent", "수행자"].includes(tab.label)));
-    });
-  }
-
-  /** Capture a panel's native tab while it is selected. Tab and panel activation notifications arrive separately:
-   * a panel already bound to another surviving tab must never be mistaken for the newly selected tab. */
-  private rememberChatTab(panel: vscode.WebviewPanel, title?: string): void {
-    if (this.disposedPanels.has(panel) || !panel.active) return;
-    const previous = this.panelChatTabs.get(panel);
-    if (previous?.group.tabs.includes(previous)) return;
-    const tab = this.chatTabs(title ?? panel.title).find(candidate => candidate.isActive && candidate.group.viewColumn === panel.viewColumn);
-    if (!tab) return;
-    const owner = this.chatTabPanels.get(tab);
-    if (owner && !this.disposedPanels.has(owner)) return;
-    this.chatTabPanels.set(tab, panel);
-    this.panelChatTabs.set(panel, tab);
-  }
-
-  /** Includes both lazy restored tabs and panels whose serializer has already run. */
-  private hasRestoredPanelLayout(): boolean {
-    if ([...this.panels.values()].some(panel => !panel.disposed)) return true;
-    return (vscode.window.tabGroups?.all ?? []).some(group => group.tabs.some(tab => {
-      const type = (tab.input as { viewType?: unknown } | undefined)?.viewType;
-      return [this.viewType, CONTROL_CENTER_VIEW_TYPE].some(view => type === view || type === `mainThreadWebview-${view}`);
-    }));
-  }
-
-  /**
-   * Tabs VS Code restored for this chat that no live panel backs yet. Tabs carry only a title, so a title another saved
-   * chat shares, or more than one live panel with it, is ambiguous and yields none: nothing is closed or replaced then.
-   */
-  private restoredTabsOf(state: ChatPanelState, saved: readonly ChatPanelState[] = this.savedAgents()): vscode.Tab[] {
-    const title = restoreChatState(state).title;
-    if (!title || saved.filter(entry => entry.title === title).length > 1) return [];
-    const tabs = this.chatTabs(title);
-    const live = [...this.panels.values()].filter(panel => !panel.disposed && panel.panel.title === title);
-    if (live.length > 1 || tabs.length <= live.length) return [];
-    const own = live[0]?.panel;
-    if (!own) return tabs;
-    // The live panel's own tab is the one in its group with its active state; the others are stale.
-    return tabs.filter(tab => tab.group.viewColumn !== own.viewColumn || tab.isActive !== own.active);
-  }
-
-  /** After a chat is bound, close stale restored copies of it that are not shown; a shown copy revives and merges itself. */
-  /** `saved` is the sidebar list before binding: a conductor's fixed name must not hide that another chat shared its old one. */
-  private async closeRestoredDuplicates(state: ChatPanelState, saved?: readonly ChatPanelState[]): Promise<void> {
-    const stale = this.restoredTabsOf(state, saved).filter(tab => !tab.isActive);
-    if (!stale.length) return;
-    hostLog.info("tabs.duplicate.closed", { panelId: state.panelId, count: stale.length });
-    await vscode.window.tabGroups.close(stale, true);
   }
 
   /** A live panel already bound to the same chat: the same panel ID, or the same Agent in the same project. */
@@ -2283,9 +2092,9 @@ export class ChatPanelManager implements vscode.Disposable {
     // A restored tab shows the loading screen before its project binding, runtime connection and template read.
     showPanelLoading(panel);
     let state = this.restoreProjectBinding(restoreChatState(serializedState, this.newChatPreferences()));
-    this.rememberChatTab(panel, panel.title || state.title);
+    this.tabs.remember(panel, panel.title || state.title);
     if (this.removedChat(state)) { panel.dispose(); return; }
-    state = await this.recoverProjectBinding(state);
+    state = await this.chatPanels.binding.recover(state);
     if (this.isConductorChat(state) && !this.conductorEnabled(state.projectRoot)) { panel.dispose(); return; }
     const panelMatch = this.panels.get(state.panelId);
     const existing = (panelMatch && !panelMatch.disposed && this.sameProject(panelMatch.state, state) ? panelMatch : undefined) ?? [...this.panels.values()].find(candidate =>
@@ -2307,11 +2116,11 @@ export class ChatPanelManager implements vscode.Disposable {
     }
     const savedBefore = this.savedAgents();
     await this.attach(panel, state);
-    this.rememberChatTab(panel);
+    this.tabs.remember(panel);
     // A Main chat saved in performer mode shows its soloist icon until its view reports the current role.
     const revived = this.panels.get(state.panelId);
     if (revived && !revived.tabRole && (serializedState as { orchestrateMode?: unknown } | undefined)?.orchestrateMode === false) this.setTabRole(revived, "performer");
-    await this.closeRestoredDuplicates(state, savedBefore);
+    await this.tabs.closeRestoredDuplicates(state, savedBefore);
   }
 
   public async requestResume(): Promise<void> {
@@ -2436,7 +2245,7 @@ export class ChatPanelManager implements vscode.Disposable {
       // A demoted conductor's restored tab still carries the conductor's name.
       state = { ...state, title: DEMOTED_CONDUCTOR_TITLE };
     }
-    await this.rememberProjectBinding(state);
+    await this.chatPanels.binding.remember(state);
     if (this.context.globalState) await ensureAgentPresets(this.context.globalState, this.context.workspaceState, state.panelId, this.agentSettingsFromState(state));
     panel.title = state.title;
     panel.iconPath = this.tabIcon(idleTabIcon(state.role, conductor ? "conductor" : "performer"));
@@ -2487,7 +2296,7 @@ export class ChatPanelManager implements vscode.Disposable {
       return;
     }
     this.panels.set(state.panelId, managed);
-    this.rememberChatTab(panel);
+    this.tabs.remember(panel);
     if ((state.role ?? "main") === "main") void this.context.workspaceState?.update(LAST_CHAT_CLOSED_KEY, false);
     // The first chat of a project asks once how its docs/ tree joins Git.
     if ((state.role ?? "main") === "main" && state.projectRoot) {
@@ -2537,7 +2346,7 @@ export class ChatPanelManager implements vscode.Disposable {
       }),
       panel.onDidChangeViewState((event) => {
         if (event.webviewPanel.active) {
-          this.rememberChatTab(panel);
+          this.tabs.remember(panel);
           this.activePanelId = state.panelId;
           this.updateConductorContext();
           if ((managed.state.role ?? "main") === "main") void this.context.workspaceState?.update(LAST_CHAT_KEY, state.panelId);
@@ -2869,6 +2678,8 @@ export class ChatPanelManager implements vscode.Disposable {
 
     // Each feature's host handles its own messages; this shell only hands them over by name.
     if (this.chatQueue.handles(message)) { await this.chatQueue.handle(managed, message); return; }
+    if (this.chatPanels.handles(message)) { await this.chatPanels.handle(managed, message); return; }
+    if (this.timeline.handles(message)) { await this.timeline.handle(managed, message); return; }
     switch (message.type) {
       case "worktree.repositories": {
         const connection = await this.connectPanelRuntime(managed);
@@ -3162,9 +2973,6 @@ export class ChatPanelManager implements vscode.Disposable {
         await this.transitionConversation(managed);
         return;
       }
-      case "sessions.request":
-        await this.sendSessionList(managed);
-        return;
       case "models.request":
         await this.providers.sendModelList(managed);
         return;
@@ -3406,34 +3214,6 @@ export class ChatPanelManager implements vscode.Disposable {
         }
         return;
       }
-      case "conversations.request":
-      case "conversation.read": {
-        const agentId = managed.state.agentId;
-        try {
-          if (!agentId) {
-            if (message.type === "conversations.request") await this.post(managed.panel, { type: "conversations.list", conversations: [] });
-            return;
-          }
-          const connection = await this.connectPanelRuntime(managed);
-          if (!connection.available) throw new Error(connection.diagnostic);
-          if (message.type === "conversations.request") {
-            if (!connection.client.conversations) throw new Error("Conversation history is unavailable.");
-            const conversations = await connection.client.conversations(agentId);
-            if (managed.state.agentId === agentId) await this.post(managed.panel, { type: "conversations.list", conversations });
-          } else {
-            if (!connection.client.history) throw new Error("Conversation history is unavailable.");
-            const history = await connection.client.history(agentId, { limit: 50, conversationId: message.conversationId, before: message.before });
-            if (managed.state.agentId === agentId) await this.post(managed.panel, { type: "conversation.read.result", requestId: message.requestId, history });
-          }
-        } catch (error) {
-          if (managed.state.agentId !== agentId) return;
-          const detail = error instanceof Error ? error.message : String(error);
-          await this.post(managed.panel, message.type === "conversations.request"
-            ? { type: "conversations.list", conversations: [], error: detail }
-            : { type: "conversation.read.result", requestId: message.requestId, error: detail });
-        }
-        return;
-      }
       case "notes.folder.create":
       case "notes.folder.rename":
       case "notes.folder.move":
@@ -3534,11 +3314,6 @@ export class ChatPanelManager implements vscode.Disposable {
       case "session.compact":
         await this.compactOwnerSession(managed, message.agentId);
         return;
-      case "history.request": {
-        const connection = await this.connectPanelRuntime(managed);
-        if (connection.available) await this.restoreConversationHistory(managed, connection.client, message.before, message.session);
-        return;
-      }
       case "agents.request":
         await this.sendAgentList(managed);
         return;
@@ -3652,29 +3427,6 @@ export class ChatPanelManager implements vscode.Disposable {
     await vscode.workspace.getConfiguration("agentFactory.mainChat").update("executionMode", mode,
       vscode.ConfigurationTarget.Global);
     await this.post(managed.panel, { type: "execution.updated", mode });
-  }
-
-  private async sendSessionList(managed: ManagedPanel): Promise<void> {
-    const connection = await this.connectPanelRuntime(managed);
-    if (!connection.available) {
-      await this.post(managed.panel, { type: "sessions.list", sessions: [] });
-      await this.post(managed.panel, { type: "host.notice", level: "error", text: connection.diagnostic });
-      return;
-    }
-    try {
-      const listed = await connection.client.listSessions();
-      const known = new Set(listed.map(session => session.agentId));
-      const sessions = listed.filter(session => !isInternalMainSession(session.agentId, known) &&
-        !this.removedChat({ ...managed.state, agentId: session.agentId }));
-      await this.post(managed.panel, { type: "sessions.list", sessions });
-    } catch (error) {
-      await this.post(managed.panel, { type: "sessions.list", sessions: [] });
-      await this.post(managed.panel, {
-        type: "host.notice",
-        level: "error",
-        text: error instanceof Error ? error.message : String(error)
-      });
-    }
   }
 
   private async broadcast(message: HostMessage): Promise<void> {
@@ -4582,7 +4334,7 @@ ${CHILD_REPORT_GUIDANCE}`;
       }
       if (!managed.state.projectRoot && connection.projectRoot) {
         managed.state = { ...managed.state, projectRoot: connection.projectRoot };
-        await this.rememberProjectBinding(managed.state);
+        await this.chatPanels.binding.remember(managed.state);
         await this.rememberAgent(managed.state);
         if (managed.disposed) return;
       }
@@ -5056,65 +4808,9 @@ ${CHILD_REPORT_GUIDANCE}`;
     }
   }
 
+  /** Conversation history restore and its pages live in modules/timeline; the manager keeps this name for its callers. */
   private async restoreConversationHistory(managed: ManagedPanel, client: AgentClientTypes.AgentRuntimeClient, before?: string, session?: string): Promise<void> {
-    const agentId = managed.state.agentId;
-    if (!agentId || !client.history) return;
-    try {
-      // A session tab pages through exactly one Main session of this chat (Human 2026-11-08, "지휘자 세션 탭").
-      if (session && !(await client.chatSessionIds?.(agentId).catch(() => [agentId]) ?? [agentId]).includes(session)) return;
-      const history = session ? await this.sessionHistory(client, session, before, managed.state.conversationId, managed.state.sessionConversations?.[session])
-        : await this.chatHistory(client, agentId, before, managed.state.sessionConversations);
-      if (managed.disposed || managed.state.agentId !== agentId ||
-          history.conversationId !== managed.state.conversationId) return;
-      await this.post(managed.panel, { type: "conversation.history", agentId, history, ...(session ? { session } : {}) });
-    } catch (error) {
-      if (managed.disposed || managed.state.agentId !== agentId) return;
-      await this.post(managed.panel, { type: "host.notice", level: "error",
-        text: `Unable to restore conversation history: ${error instanceof Error ? error.message : String(error)}` });
-    }
-  }
-
-  /**
-   * One page of the chat's finished runs across its primary and internal sessions, in run order. Internal sessions
-   * answer the same chat, so a chat reopened without its cached view still shows their answers (observed 2026-10-18:
-   * after a restart only the primary session's turns came back).
-   */
-  private async chatHistory(client: AgentRuntimeClient, agentId: string, before?: string, earlier?: ChatPanelState["sessionConversations"]): Promise<ConversationHistory> {
-    const limit = 50, page = { limit, ...(before ? { before } : {}) };
-    // Each message keeps the session it came from, so the chat's session tabs can show it (Human 2026-11-08).
-    const primary = withSession(await client.history!(agentId, page), agentId);
-    const sessionIds = await client.chatSessionIds?.(agentId).catch(() => [agentId]) ?? [agentId];
-    // A session reset alone started a new conversation; the chat's timeline still shows what it said before.
-    const archived = (id: string) => (earlier?.[id] ?? []).map(conversationId =>
-      client.history!(id, { ...page, conversationId }).then(part => withSession(part, id)).catch(() => undefined));
-    if (sessionIds.length < 2 && !earlier?.[agentId]?.length) return primary;
-    const internal = await Promise.all([...archived(agentId), ...sessionIds.filter(id => id !== agentId).flatMap(id =>
-      [client.history!(id, page).then(part => withSession(part, id)).catch(() => undefined), ...archived(id)])]);
-    const parts = [primary, ...internal.filter((part): part is ConversationHistory => Boolean(part))];
-    // Run identities sort by creation time across sessions.
-    const runs = [...new Set(parts.flatMap(part => part.messages.map(message => message.runId)))].sort();
-    const kept = new Set(runs.slice(-limit));
-    const more = runs.length > kept.size || parts.some(part => part.nextBefore);
-    const messages = parts.flatMap(part => part.messages).filter(message => kept.has(message.runId))
-      .sort((left, right) => left.runId.localeCompare(right.runId));
-    const nextBefore = more ? [...kept][0] : undefined;
-    return { ...(primary.conversationId ? { conversationId: primary.conversationId } : {}), messages, ...(nextBefore ? { nextBefore } : {}) };
-  }
-
-  /** One page of a single Main session of this chat, under the chat's conversation, for that session's tab. */
-  private async sessionHistory(client: AgentRuntimeClient, session: string, before: string | undefined, conversationId: string | undefined, earlier: readonly string[] = []): Promise<ConversationHistory> {
-    const limit = 50, page = { limit, ...(before ? { before } : {}) };
-    const part = withSession(await client.history!(session, page), session);
-    if (!earlier.length) return { ...(conversationId ? { conversationId } : {}), messages: part.messages, ...(part.nextBefore ? { nextBefore: part.nextBefore } : {}) };
-    // The session's conversations before its own resets, newest page across all of them.
-    const parts = [part, ...(await Promise.all(earlier.map(id => client.history!(session, { ...page, conversationId: id }).then(value => withSession(value, session)).catch(() => undefined))))
-      .filter((value): value is ConversationHistory => Boolean(value))];
-    const runs = [...new Set(parts.flatMap(value => value.messages.map(message => message.runId)))].sort();
-    const kept = new Set(runs.slice(-limit));
-    const more = runs.length > kept.size || parts.some(value => value.nextBefore);
-    const messages = parts.flatMap(value => value.messages).filter(message => kept.has(message.runId)).sort((left, right) => left.runId.localeCompare(right.runId));
-    const nextBefore = more ? [...kept][0] : undefined;
-    return { ...(conversationId ? { conversationId } : {}), messages, ...(nextBefore ? { nextBefore } : {}) };
+    return this.timeline.restore(managed, client, before, session);
   }
 
   /** The recorded failed routing of this chat's input, if its routing failed. */

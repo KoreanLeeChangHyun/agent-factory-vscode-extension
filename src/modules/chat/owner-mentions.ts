@@ -1,3 +1,4 @@
+import { OWNER_MENTION_MARKER, OWNER_RESERVATION_MARKER } from "../../common/request-envelope";
 /**
  * Owners calling each other (Human 2026-11-10, message 7ad508f1, after web research on chat-app mentions and agent
  * loops): an idle owner of a conductor chat that another owner names (`@A02` in the owners' room) or messages directly
@@ -7,8 +8,7 @@
  * tab is marked until it runs again.
  */
 
-/** The first line of the message that starts a named owner; the chat shows its answer, never this text. */
-export const OWNER_MENTION_MARKER = "[Owner mention — not a new Human request]";
+export { OWNER_MENTION_MARKER };
 
 export const OWNER_MENTION_LIMITS = { perHumanMessage: 3, perPair: 5, pairWindowMs: 10 * 60_000 } as const;
 
@@ -118,7 +118,7 @@ The user just sent this message with "@전체" to every open owner of this condu
  * conductor/reservations.py): the chat starts the owner once at the reserved time, or lets it go when the chat was
  * closed for more than a day past it.
  */
-export const OWNER_RESERVATION_MARKER = "[Owner reservation — not a new Human request]";
+export { OWNER_RESERVATION_MARKER };
 export const RESERVATION_LATE_LIMIT_MS = 24 * 60 * 60_000;
 
 export interface OwnerReservation {
