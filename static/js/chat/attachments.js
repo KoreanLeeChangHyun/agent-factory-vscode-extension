@@ -80,6 +80,9 @@ globalThis.AgentFactoryChat.attachments = function (host) {
       name.textContent = attachment.name;
       if (attachment.kind === "image" && attachment.previewUri) {
         chip.classList.add("is-loading");
+        // The common spinner in its large size over the image while the preview loads (unit E12).
+        const loading = globalThis.AgentFactoryComponents.spinner({ size: "large" });
+        loading.classList.add("attachment-loading");
         const preview = document.createElement("img");
         preview.className = "attachment-preview";
         preview.src = attachment.previewUri;
@@ -95,12 +98,14 @@ globalThis.AgentFactoryChat.attachments = function (host) {
         }
         preview.addEventListener("load", function () {
           chip.classList.remove("is-loading");
+          loading.remove();
         });
         preview.addEventListener("error", function () {
           chip.classList.remove("is-loading");
+          loading.remove();
           chip.classList.add("preview-failed");
         });
-        chip.append(preview);
+        chip.append(preview, loading);
       }
       const remove = document.createElement("button");
       remove.className = "attachment-remove";
@@ -131,11 +136,23 @@ globalThis.AgentFactoryChat.attachments = function (host) {
     }
   }
 
+  // A restored message's image that this chat staged asks once for its preview; the host finds it by identity and
+  // answers with attachments.restored (another chat's image is refused and stays a named chip).
+  const previewRequests = new Set();
+  function requestHistoryPreviews(attachments) {
+    const wanted = attachments.filter(item => item?.kind === "image" && !item.previewUri && typeof item.uri === "string" &&
+      item.uri.includes("/chat-images/") && typeof item.id === "string" && !previewRequests.has(item.id)).slice(0, 100);
+    for (const item of wanted) previewRequests.add(item.id);
+    if (wanted.length) vscode.postMessage({ type: "attachments.restore", attachments: wanted.map(item => ({ id: item.id, name: item.name, target: "history" })) });
+  }
+
   function renderHistoryAttachments(container, attachments) {
+    requestHistoryPreviews(attachments);
     const gallery = document.createElement("div");
     gallery.className = "history-attachments";
     for (const attachment of attachments) {
-      if (attachment.kind !== "image") {
+      // An image whose preview is unavailable (another chat staged it, or it was removed) is named like a file.
+      if (attachment.kind !== "image" || !attachment.previewUri) {
         const reference = document.createElement("div");
         reference.className = "attachment-chip history-reference";
         reference.title = attachment.uri || attachment.name;
@@ -146,19 +163,17 @@ globalThis.AgentFactoryChat.attachments = function (host) {
         gallery.append(reference);
         continue;
       }
-      const item = document.createElement(attachment.previewUri ? "button" : "div");
+      const item = document.createElement("button");
       item.className = "history-attachment";
       item.title = attachment.name;
       bindAttachmentConversion(item, attachment);
-      if (attachment.previewUri) {
-        item.type = "button";
-        item.setAttribute("aria-label", t("attachment.open", attachment.name));
-        item.addEventListener("click", function () { vscode.postMessage({ type: "attachment.open", id: attachment.id }); });
-        const preview = document.createElement("img");
-        preview.src = attachment.previewUri;
-        preview.alt = attachment.name;
-        item.append(preview);
-      }
+      item.type = "button";
+      item.setAttribute("aria-label", t("attachment.open", attachment.name));
+      item.addEventListener("click", function () { vscode.postMessage({ type: "attachment.open", id: attachment.id }); });
+      const preview = document.createElement("img");
+      preview.src = attachment.previewUri;
+      preview.alt = attachment.name;
+      item.append(preview);
       const name = document.createElement("span");
       name.textContent = attachment.name;
       item.append(name);

@@ -1,0 +1,70 @@
+/* Loading and empty states for chat, settings and control center views (unit E12; moved from static/css/loading.css).
+   "Loading now" is a status line: a pulsing active status dot with shimmering text. Grey skeleton rows keep a list's
+   shape before its first data, a thin top bar sweeps while existing content refreshes, and an empty state says plainly
+   that there is nothing yet. Reduced motion and hidden views stop every animation.
+   JS: static/js/loading-state.js (AgentFactoryLoading) and static/js/shared/components/empty-state.js. */
+:root {
+  --af-loading-color: var(--af-tone-active);
+  --af-loading-text: var(--af-muted, #969696);
+  --af-skeleton-base: color-mix(in srgb, var(--af-foreground, #cccccc) 9%, transparent);
+  --af-skeleton-shine: color-mix(in srgb, var(--af-foreground, #cccccc) 18%, transparent);
+}
+
+.af-loading {
+  display: flex; align-items: center; gap: var(--af-status-gap); min-width: 0; margin: 0; padding: 6px 0;
+  color: var(--af-loading-text); font-size: inherit; line-height: 1.4;
+}
+.af-loading[hidden] { display: none; }
+.af-loading-text {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: var(--af-loading-text);
+  background: linear-gradient(90deg, var(--af-loading-text) 40%, color-mix(in srgb, var(--af-foreground, #cccccc) 85%, transparent) 50%, var(--af-loading-text) 60%);
+  background-size: 260% 100%;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+
+.af-skeleton { display: grid; gap: var(--af-space-2); padding: 6px 0; }
+.af-skeleton[hidden] { display: none; }
+.af-skeleton-row { display: flex; align-items: center; gap: var(--af-space-2); min-width: 0; }
+.af-skeleton-bar {
+  display: block; height: 10px; border-radius: var(--af-control-radius-small); min-width: 24px;
+  background: linear-gradient(90deg, var(--af-skeleton-base) 30%, var(--af-skeleton-shine) 50%, var(--af-skeleton-base) 70%);
+  background-size: 300% 100%;
+}
+.af-skeleton-bar.is-icon { flex: 0 0 14px; width: 14px; height: 14px; border-radius: 50%; }
+.af-skeleton-bar.is-title { flex: 1 1 auto; max-width: 46%; }
+.af-skeleton-bar.is-meta { flex: 0 1 auto; width: 22%; max-width: 120px; }
+
+/* Nothing to show yet: one quiet line where the list would be. */
+.af-empty { margin: 0; padding: var(--af-space-3) 0; color: var(--af-muted); font-size: 12px; line-height: 18px; }
+.af-empty[hidden] { display: none; }
+
+/* Refresh keeps the current content and sweeps a thin bar along the top of the region's scrolling box.
+   A background stays at the visible top of a scroll container and never shifts grid or flex layouts. */
+[data-af-refresh-bar="true"] {
+  background-image: linear-gradient(90deg, transparent, var(--af-loading-color), transparent);
+  background-size: 40% 2px; background-repeat: no-repeat; background-position: -40% 0;
+}
+
+@keyframes af-loading-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes af-loading-sweep { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
+.af-loading-text { animation: af-loading-shimmer calc(2.4s * var(--af-motion-scale, 1)) linear infinite; }
+.af-skeleton-bar { animation: af-loading-shimmer calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
+[data-af-refresh-bar="true"] { animation: af-loading-sweep calc(1.2s * var(--af-motion-scale, 1)) linear infinite; }
+
+/* Hidden views keep no animation running; returning resumes where they were. */
+html[data-af-hidden="true"] :is(.af-loading-text, .af-skeleton-bar),
+html[data-af-hidden="true"] [data-af-refresh-bar="true"] { animation-play-state: paused; }
+
+@media (prefers-reduced-motion: reduce) {
+  .af-loading-text, .af-skeleton-bar, [data-af-refresh-bar="true"] { animation: none; }
+  .af-loading-text { background: none; -webkit-text-fill-color: currentColor; }
+  [data-af-refresh-bar="true"] { background-image: linear-gradient(var(--af-loading-color), var(--af-loading-color)); background-size: 100% 2px; background-position: 0 0; }
+}
+
+@media (forced-colors: active) {
+  .af-loading-text { background: none; -webkit-text-fill-color: CanvasText; }
+  .af-skeleton-bar { background: GrayText; }
+  [data-af-refresh-bar="true"] { background-image: linear-gradient(Highlight, Highlight); background-size: 100% 2px; }
+}

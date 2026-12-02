@@ -1,0 +1,17 @@
+/* Badges: a short count, state or mark beside a title (unit E12). Chips are larger removable items and keep their own
+   feature styles until a later unit needs one here. JS: static/js/shared/components/badge.js. */
+.af-badge {
+  display: inline-flex; flex: none; align-items: center; gap: var(--af-space-1);
+  box-sizing: border-box; min-height: var(--af-badge-height); padding: 0 6px;
+  border-radius: 999px; color: var(--af-muted); background: var(--af-hover-background);
+  font-size: var(--af-badge-font-size); font-weight: 400; line-height: 16px; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.af-badge[data-tone] { color: color-mix(in srgb, var(--af-badge-tone) 70%, var(--af-foreground));
+  background: color-mix(in srgb, var(--af-badge-tone) 14%, transparent); }
+.af-badge[data-tone="active"] { --af-badge-tone: var(--af-tone-active); }
+.af-badge[data-tone="success"] { --af-badge-tone: var(--af-tone-success); }
+.af-badge[data-tone="attention"] { --af-badge-tone: var(--af-tone-attention); }
+.af-badge[data-tone="error"] { --af-badge-tone: var(--af-tone-error); }
+.af-badge[data-tone="neutral"] { --af-badge-tone: var(--af-tone-neutral); }
+@media (forced-colors: active) { .af-badge { border: 1px solid CanvasText; } }

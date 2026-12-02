@@ -2,7 +2,7 @@
 // 되는거 기본은 전부 없음", "포커싱 됐다가 사라짐"). Text fields match :focus-visible even when clicked, and focus moved by a
 // script (opening a query from the work view, restoring a row after a repaint) has no pointer event in this document, so
 // CSS alone cannot tell. Each focus records how it arrived on the root: "keyboard" only right after a navigation key in
-// this document, "pointer" otherwise; components.css hides the ring for "pointer". The chat composer keeps its own frame.
+// this document, "pointer" otherwise; base/skins.css hides the ring for "pointer". The chat composer keeps its own frame.
 (function () {
   "use strict";
   const root = document.documentElement;

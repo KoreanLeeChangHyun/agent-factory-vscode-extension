@@ -1,4 +1,4 @@
-@import url("./elements.css");
+@import url("./base/elements.css");
 
 :root {
   --background: var(--vscode-editor-background, #181818);

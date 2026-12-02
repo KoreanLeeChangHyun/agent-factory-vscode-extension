@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { describeDecisionApproval, decisionRequest, irreversibleOperations, approvalMessage } = await importTypeScript("src/modules/chat/decision-approval.ts");
+const { describeDecisionApproval, decisionRequest, irreversibleOperations, approvalMessage } = await importTypeScript("src/modules/decisions/index.ts");
 
 test("approval target is the response's last decision request, quoted verbatim", () => {
   assert.equal(decisionRequest("변경 요약입니다.\n\n- 문서 2개를 갱신했습니다.\n\n이 범위로 구현을 진행할까요?"), "이 범위로 구현을 진행할까요?");
@@ -82,7 +82,9 @@ test("controller sends the approval target and refuses one-click approval of irr
     async send(agentId, text) { sent.push(text); return { agentId, runId: "reply-run" }; },
     async updates() { return { cursor: 0, updates: [] }; },
     async status() { return { status: "needs-human-decision" }; },
-    async result() { return { status: "needs-human-decision", text: resultText, decisionKind: "approval" }; }
+    async result() { return { status: "needs-human-decision", text: resultText, decisionKind: "approval" }; },
+    // The plugin's verdict (agent snapshot openDecision): an approval decision the next message answers (unit E2).
+    async pendingDecision() { return { runId: "proposal-run", canApprove: true }; }
   };
   const events = {
     onBound() {}, onRunningChanged() {}, onProgress() {}, onActivity() {}, onUsage() {}, onAssistantText() {}, onError() {},

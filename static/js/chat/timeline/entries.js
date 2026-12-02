@@ -181,7 +181,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
       rail.className = "answer-copy-rail";
       const copy = document.createElement("button");
       copy.type = "button";
-      copy.className = "answer-copy setting-button";
+      copy.className = "answer-copy af-icon-button";
       copy.title = t("ui.copy.answer");
       copy.setAttribute("aria-label", t("ui.copy.answer"));
       copy.append(createModeIcon("M9 9h12v12H9z M6 15H3V3h12v3", "message-copy-icon"));
@@ -193,7 +193,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
       if (forkable) {
         const fork = document.createElement("button");
         fork.type = "button";
-        fork.className = "answer-fork setting-button";
+        fork.className = "answer-fork af-icon-button";
         fork.title = t("chat.fork.action");
         fork.setAttribute("aria-label", t("chat.fork.action"));
         fork.append(createModeIcon("M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9c0 6-12 3-12 9", "message-copy-icon"));

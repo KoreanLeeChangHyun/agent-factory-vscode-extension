@@ -380,18 +380,14 @@ button.act-row { cursor: pointer; }
 .act-mark.is-running + .act-icon,
 .act-row-wrap[data-phase="failed"] .act-icon { visibility: hidden; }
 .act-row-wrap[data-phase="failed"] .act-mark { color: var(--af-cli-failure); font-weight: 700; }
-.act-mark.is-running::before {
-  content: "";
-  display: inline-block;
-  width: 0.6em;
-  height: 0.6em;
-  border: 1.5px solid var(--af-cli-link);
-  border-right-color: transparent;
-  border-radius: 50%;
-  vertical-align: -0.05em; }
-@media (prefers-reduced-motion: reduce) {
-  .act-mark.is-running::before { border-right-color: var(--af-cli-link); }
-}
+/* A running row shows the common spinner (activity-rows.js, unit E12) in the link colour of its verb. A mark drawn
+   without it (timeline/activities.js, converted when its owner unit moves it) draws the same spinner from the tokens. */
+.act-mark.is-running { color: var(--af-cli-link); }
+.act-mark .af-spinner { vertical-align: -0.1em; }
+.act-mark.is-running:not(:has(.af-spinner))::before {
+  content: ""; display: inline-block; box-sizing: border-box; width: var(--af-spinner-size); height: var(--af-spinner-size);
+  border: var(--af-spinner-stroke) solid color-mix(in srgb, currentColor 22%, transparent); border-top-color: currentColor;
+  border-radius: 50%; vertical-align: -0.1em; animation: af-spin var(--af-spin-period) linear infinite; }
 
 .act-icon {
   position: absolute;
@@ -504,23 +500,20 @@ button.act-row { cursor: pointer; }
 .message.message-activity.message-compaction > .message-content {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--af-status-gap);
   padding-left: 0;
   font-size: 12px;
   line-height: 20px; }
 
+/* The status icon box: the common spinner while compacting (timeline.js), then ✓ or !. */
 .compaction-indicator {
-  box-sizing: border-box;
-  flex: 0 0 12px;
-  width: 12px;
-  height: 12px;
-  line-height: 12px;
-  text-align: center; }
-
-.message-compaction[data-phase="started"] .compaction-indicator {
-  border: 1.5px solid var(--af-muted);
-  border-right-color: transparent;
-  border-radius: 50%; }
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 var(--af-status-icon-size);
+  width: var(--af-status-icon-size);
+  height: var(--af-status-icon-size);
+  line-height: var(--af-status-icon-size);
+  color: var(--af-muted); }
 
 .message-notice[data-level="warning"] {
   --notice-color: var(--vscode-editorWarning-foreground, #cca700); }
@@ -742,9 +735,11 @@ button.act-row { cursor: pointer; }
   color: color-mix(in srgb, var(--af-card-accent) 70%, var(--af-foreground));
   white-space: normal;
   overflow-wrap: anywhere; }
+/* The status dot's size and pulse (base/components/status-dot.css); the card draws it until timeline/activities.js
+   builds the component itself (its owner unit). */
 .managed-agent-status::before {
-  width: 6px;
-  height: 6px;
+  width: var(--af-status-dot-size);
+  height: var(--af-status-dot-size);
   flex: none;
   border-radius: 50%;
   background: var(--af-card-accent);
@@ -952,19 +947,20 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
   place-items: center;
   place-content: center;
   gap: 0;
-  width: 26px;
-  height: 26px;
+  /* The icon button size and icon of the common component (unit E12), so question and answer actions line up. */
+  width: var(--af-icon-button-size);
+  height: var(--af-icon-button-size);
   min-width: 0;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--af-control-radius-small);
   color: var(--af-muted);
   background: color-mix(in srgb, currentColor 7%, transparent);
   cursor: pointer; }
-.message-user .message-guidance summary { right: 36px; }
+.message-user .message-guidance summary { right: calc(6px + var(--af-icon-button-size) + var(--af-space-1)); }
 .message-user .message-copy svg,
 .message-user .message-guidance summary svg {
-  display: block;width: 15px;height: 15px; }
+  display: block;width: var(--af-icon-size-small);height: var(--af-icon-size-small); }
 .message-user .message-copy:hover,
 .message-user .message-guidance summary:hover,
 .message-user .message-guidance[open] summary {
@@ -1025,10 +1021,9 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
 .answer-copy-host { min-width: 0; }
 /* The answer's copy button sits 6px inside the right edge, on the same line as the question card's copy button above
    it (Human request 2026-11-09). */
-.answer-copy-rail { display: flex; justify-content: flex-end; width: 100%; min-height: 26px; margin: 0 0 4px; padding-right: 6px; box-sizing: border-box; }
-.answer-copy.setting-button, .answer-fork.setting-button { display: grid; place-items: center; place-content: center; gap: 0; width: 26px; height: 26px; min-width: 0; padding: 0; margin: 0; color: var(--af-muted); }
-.answer-copy svg, .answer-fork svg { display: block; width: 15px; height: 15px; }
-.answer-copy:hover, .answer-fork:hover { color: var(--af-foreground); background: var(--af-hover-background); }
+.answer-copy-rail { display: flex; justify-content: flex-end; width: 100%; min-height: var(--af-icon-button-size); margin: 0 0 4px; padding-right: 6px; box-sizing: border-box; }
+/* Copy and fork are common icon buttons (af-icon-button, unit E12). */
+.answer-copy svg, .answer-fork svg { display: block; }
 /* Beside a first line of text the copy button shares that line; the line keeps clear of it. */
 .answer-copy-host.answer-copy-inline { position: relative; }
 .answer-copy-inline > .answer-copy-rail { position: absolute; top: -3px; right: 6px; z-index: 1; width: auto; min-height: 0; margin: 0; padding: 0; }
@@ -1051,39 +1046,13 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
   right: 6px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--af-space-2);
   height: 26px;
   font-family: var(--vscode-font-family);
   white-space: nowrap; }
-.pending-transcript-status .pending-request-feedback { display: inline; }
-.pending-transcript-status .pending-request-feedback[data-busy="true"]::before {
-  content: "";
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin-right: 5px;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  vertical-align: -1px;
-  animation: pending-request-spin 1s linear infinite;
-}
-@keyframes pending-request-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .pending-transcript-status .pending-request-feedback[data-busy="true"]::before { animation: none; }
-}
-.pending-transcript-status .pending-queue-actions { display: inline-flex; gap: 4px; }
-.pending-transcript-status button {
-  height: 22px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: 4px;
-  color: var(--af-button-foreground);
-  background: var(--af-button-background);
-  font: inherit;
-  font-size: 12px; }
-.pending-transcript-status button:disabled { opacity: var(--af-disabled-opacity); }
-.pending-transcript-status button:focus-visible { --af-focus-offset: 1px; }
+/* The state is the common status line with its spinner, and the actions are small common buttons (unit E12). */
+.pending-transcript-status .pending-request-feedback { display: inline-flex; }
+.pending-transcript-status .pending-queue-actions { display: inline-flex; gap: var(--af-space-1); }
 @media (max-width: 480px) {
   .message-pending { padding-right: 6px; }
   .message-pending .pending-transcript-status { position: static; justify-content: flex-end; margin-top: 4px; }
@@ -1140,3 +1109,5 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
 .secure-key-trail { display: flex; margin-top: 4px; gap: 4px; flex-wrap: wrap; }
 .secure-key-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; color: var(--af-foreground); background: color-mix(in srgb, var(--vscode-textLink-foreground) 12%, transparent); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; line-height: 18px; }
 .secure-key-chip svg { flex: none; width: 12px; height: 12px; fill: none; stroke: var(--vscode-textLink-foreground); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* The conversation's announcements for screen readers only (templates/chat.html #timeline-announcer). */
+.timeline-announcer { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }

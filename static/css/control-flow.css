@@ -613,3 +613,37 @@ html[data-af-hidden="true"] .work-tree.work-queries .work-activity-beat { animat
 .work-owner-model-menu .agent-model-row { grid-template-columns: 124px minmax(0, 1.35fr) minmax(84px, 1fr); }
 .work-owner-model-note, .work-owner-model-empty { padding: 6px 4px 0; color: var(--vscode-descriptionForeground); font-size: 11px; }
 .work-owner-model-empty { padding: 5px 9px; }
+
+/* Request stage activity dots (moved from static/css/loading.css by unit E12). */
+/* A readable activity cue beside the small routing glyph and live request state.
+   The fixed box keeps every frame the same size; only the three dots move. */
+.flow-request-stage[data-stage="running"]::after {
+  content: "";
+  display: inline-block;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 10px;
+  margin-inline-start: 4px;
+  vertical-align: middle;
+  background-image: radial-gradient(circle, currentColor 1.4px, transparent 1.6px),
+    radial-gradient(circle, currentColor 1.4px, transparent 1.6px),
+    radial-gradient(circle, currentColor 1.4px, transparent 1.6px);
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  background-position: 0 5px, 5px 5px, 10px 5px;
+  animation: af-status-dots calc(1.2s * var(--af-motion-scale, 1)) ease-in-out infinite;
+}
+@keyframes af-status-dots {
+  0%, 60%, 100% { background-position: 0 5px, 5px 5px, 10px 5px; }
+  15% { background-position: 0 1px, 5px 5px, 10px 5px; }
+  30% { background-position: 0 5px, 5px 1px, 10px 5px; }
+  45% { background-position: 0 5px, 5px 5px, 10px 1px; }
+}
+html[data-af-hidden="true"] .flow-request-stage::after,
+html[data-af-hidden="true"] .flow-node-state-dot { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .flow-request-stage[data-stage="running"]::after { animation: none; }
+}
+@media (forced-colors: active) {
+  .flow-request-stage[data-stage="running"]::after { forced-color-adjust: none; color: CanvasText; }
+}

@@ -2985,6 +2985,7 @@
     "en": "Conversation",
     "ko": "대화"
   },
+  "ui.timeline.announce.answer": {"en": "New answer: {0}", "ko": "새 답변: {0}"},
   "ui.compose.message": {
     "en": "Compose message",
     "ko": "메시지 작성"

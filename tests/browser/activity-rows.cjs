@@ -158,11 +158,12 @@ async function checkActivityRows(page) {
   await emit({ type: 'run.state', running: true });
   await emit({ type: 'run.activity', id: 'rows-running', category: 'command', phase: 'started', text: 'node tests/browser/chat-rendering.cjs' });
   assert.equal(await row('rows-running').locator('.act-verb').textContent(), 'Testing');
-  const spinner = row('rows-running').locator('.act-mark.is-running');
+  // The running mark holds the common spinner (unit E12).
+  const spinner = row('rows-running').locator('.act-mark.is-running .af-spinner');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  assert.equal(await spinner.evaluate(element => getComputedStyle(element, '::before').animationName), 'act-spin');
+  assert.equal(await spinner.evaluate(element => getComputedStyle(element).animationName), 'af-spin');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await spinner.evaluate(element => getComputedStyle(element, '::before').animationName), 'none');
+  assert.equal(await spinner.evaluate(element => getComputedStyle(element).animationName), 'none');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   assert.match(await row('rows-running').locator('.act-elapsed').textContent(), /^\d+s$/);
 

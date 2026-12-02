@@ -9,14 +9,24 @@ import type { HistorySnapshot } from "../../../common/types/screen-snapshot";
 import type { ConversationHistory, HistoryMessage } from "../ports";
 import { historyPresentation } from "./presentation";
 
+/**
+ * An image the chat staged keeps the identity of its staged file (`chat-images/<panel>/<xx>/<id>.<ext>`), so the chat
+ * that staged it can show its preview again; any other attachment is named after its run and place.
+ */
+function attachmentId(uri: string | undefined, runId: string, index: number): string {
+  const staged = /\/chat-images\/[^/]+\/[^/]{2}\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.(?:png|jpe?g|gif|webp)$/i.exec(uri ?? "");
+  return staged?.[1] ?? `${runId}-attachment-${index + 1}`;
+}
+
 /** One page of messages: each run's request, its interview questions, then its answer with generated images. */
 export function historyMessages(snapshot: HistorySnapshot): ConversationHistory["messages"] {
   const messages: HistoryMessage[] = [];
   for (const entry of [...snapshot.entries].reverse()) {
     const runId = entry.runId;
     const taskMode = TASK_MODES.includes(entry.taskMode as TaskMode) ? entry.taskMode as TaskMode : "direct";
-    messages.push({ type: "user", id: `history-user-${runId}`, runId,
-      ...historyPresentation(entry.request ?? "", taskMode, entry.goalMode === true) });
+    const { attachments, ...presentation } = historyPresentation(entry.request ?? "", taskMode, entry.goalMode === true);
+    messages.push({ type: "user", id: `history-user-${runId}`, runId, ...presentation,
+      ...(attachments?.length ? { attachments: attachments.map((attachment, index) => ({ ...attachment, id: attachmentId(attachment.uri, runId, index) })) } : {}) });
     for (const { line, question: raw } of entry.interviewQuestions ?? []) {
       const question = parseInterviewQuestion(raw);
       if (question) messages.push({ type: "interview", id: `history-interview-${runId}-${line}`, runId, text: question.text, question });

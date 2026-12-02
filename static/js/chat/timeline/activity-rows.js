@@ -184,7 +184,10 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     const running = row.phase === "started" && host.isRunning();
     const mark = span("act-mark", row.phase === "failed" ? "!" : "");
     mark.setAttribute("aria-hidden", "true");
-    if (running) mark.classList.add("is-running");
+    if (running) {
+      mark.classList.add("is-running");
+      mark.append(globalThis.AgentFactoryComponents.spinner());
+    }
     button.append(mark, icon(row.kind), span("act-verb", verb(row)));
     if (row.target || row.scope || row.argument) appendTarget(button, row);
     const meta = span("act-meta");

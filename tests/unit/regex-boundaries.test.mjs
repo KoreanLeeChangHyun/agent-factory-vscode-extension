@@ -55,8 +55,8 @@ test('heading, topic, interview and YAML whitespace boundaries preserve matching
   const cases = [
     ['src/infrastructure/agent-factory/runtime/request-presentation.ts', '/^ {0,3}(#{1,6})', /^ {0,3}(#{1,6})\s+(.+)$/, '#'],
     ['src/infrastructure/github/deploy-workflows.ts', '/^("[^', /^("[^"]+"\s*|'[^']+'\s*|[^:\s][^:]*):(?:\s+(.*))?$/, 'Title:'],
-    ['static/js/chat/interview.js', '/^(?:#{1,6}', /^(?:#{1,6}\s*)?(?:[*_]+\s*)?(?:질문|Question)\s*\[(\d+)\s*\/\s*(\d+)(?:\s*,[^\]\n]+)?\]\s*:\s*[*_]*\s*(.*)$/i, 'Question [1/1]:'],
-    ['static/js/chat/interview.js', '/^[*_]*(?:권고|Recommendation)', /^[*_]*(?:권고|Recommendation)\s*:[*_]*\s*(.*)$/i, 'Recommendation:']
+    ['static/js/chat/decisions/interview.js', '/^(?:#{1,6}', /^(?:#{1,6}\s*)?(?:[*_]+\s*)?(?:질문|Question)\s*\[(\d+)\s*\/\s*(\d+)(?:\s*,[^\]\n]+)?\]\s*:\s*[*_]*\s*(.*)$/i, 'Question [1/1]:'],
+    ['static/js/chat/decisions/interview.js', '/^[*_]*(?:권고|Recommendation)', /^[*_]*(?:권고|Recommendation)\s*:[*_]*\s*(.*)$/i, 'Recommendation:']
   ];
   for (const [file, prefix, old, heading] of cases) {
     const source = await read(file), ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);

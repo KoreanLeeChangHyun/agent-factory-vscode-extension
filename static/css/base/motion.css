@@ -54,7 +54,7 @@ details[open]::details-content {
 
 .utility-button { transition: color var(--af-motion-short) var(--af-ease-standard), background-color var(--af-motion-short) var(--af-ease-standard), border-color var(--af-motion-short) var(--af-ease-standard); }
 
-#conversation-clear-button[aria-busy="true"] svg { animation: compaction-spin calc(900ms * var(--af-motion-scale)) linear infinite; }
+#conversation-clear-button[aria-busy="true"] svg { animation: af-spin var(--af-spin-period) linear infinite; }
 
 .context-token-meter-fill { transition: width var(--af-motion-short) var(--af-ease-standard); }
 
@@ -133,11 +133,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 .agent-progress:not(.is-progressing) .run-status-label { animation: none; }
 
-.attachment-image.is-loading::after { animation: attachment-spin calc(0.8s * var(--af-motion-scale)) linear infinite; }
-
-@keyframes attachment-spin {
-  to { transform: rotate(360deg); }
-}
 
 .composer { transition: border-color var(--af-motion-short) var(--af-ease-standard); }
 
@@ -190,26 +185,11 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 
 .bash-command-toggle svg { transition: transform var(--af-motion-short) var(--af-ease-standard); }
 
-.act-mark.is-running::before { animation: act-spin calc(0.9s * var(--af-motion-scale)) linear infinite; }
-
-@keyframes act-spin { to { transform: rotate(360deg); } }
-
 @media (prefers-reduced-motion: reduce) {
-.act-mark.is-running::before { animation: none; }
-}
-
-.message-compaction[data-phase="started"] .compaction-indicator { animation: compaction-spin calc(900ms * var(--af-motion-scale)) linear infinite; }
-
-@keyframes compaction-spin { to { transform: rotate(360deg); } }
-
-@media (prefers-reduced-motion: reduce) {
-.message-compaction .compaction-indicator,
   #conversation-clear-button[aria-busy="true"] svg { animation: none !important; }
 }
 
-.managed-agent-card:is([data-status="running"], [data-status="active"], [data-status="starting"]) .managed-agent-status::before { animation: managed-agent-pulse calc(1.4s * var(--af-motion-scale)) ease-in-out infinite; }
-
-@keyframes managed-agent-pulse { 50% { opacity: 0.3; } }
+.managed-agent-card:is([data-status="running"], [data-status="active"], [data-status="starting"]) .managed-agent-status::before { animation: af-status-pulse var(--af-pulse-period) ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
 .managed-agent-card .managed-agent-status::before { animation: none !important; }

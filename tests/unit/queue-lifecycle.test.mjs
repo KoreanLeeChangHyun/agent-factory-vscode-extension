@@ -164,7 +164,9 @@ test('decision-required pauses batching until an explicit answer is accepted', a
   const controller = new ChatSessionController(runtime({
     async send(agentId, text) { sent.push(text); return { agentId, runId: text.startsWith('proposal') ? 'proposal' : 'next' }; },
     async status(_agentId, runId) { if (runId === 'proposal') await terminal.promise; return { status: 'completed' }; },
-    async result(_agentId, runId) { return { status: runId === 'proposal' ? 'needs-human-decision' : 'completed', text: 'result', decisionKind: runId === 'proposal' ? 'approval' : undefined }; }
+    async result(_agentId, runId) { return { status: runId === 'proposal' ? 'needs-human-decision' : 'completed', text: 'result', decisionKind: runId === 'proposal' ? 'approval' : undefined }; },
+    // The plugin's verdict (agent snapshot openDecision, unit E2): the approval decision is open.
+    async pendingDecision() { return { runId: 'proposal', canApprove: true }; }
   }), events(), 'main-existing', { pollIntervalMs: 0 });
   const first = controller.send('proposal', [], { taskMode: 'work' });
   await tick();
@@ -884,7 +886,9 @@ test('inspection decision continuation retains its captured settings over curren
     },
     async result(_agentId, runId) {
       return { status: runId === 'inspection' ? 'needs-human-decision' : 'completed', text: 'Approve inspection proposal', decisionKind: runId === 'inspection' ? 'approval' : undefined };
-    }
+    },
+    // The plugin's verdict (agent snapshot openDecision, unit E2): the approval decision is open.
+    async pendingDecision() { return { runId: 'inspection', canApprove: true }; }
   }), events(), 'main-existing', { pollIntervalMs: 0 });
   const original = { taskMode: 'direct', inspectionOnly: true, businessMode: 'design',
     agentModels: { work: { model: 'captured-worker' } }, agentPermissions: { work: 'workspace-write' } };

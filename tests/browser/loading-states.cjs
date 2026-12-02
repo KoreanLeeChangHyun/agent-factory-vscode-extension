@@ -248,9 +248,9 @@ async function statusFlow(browser, theme, width, results, { verify = true, tag =
   if (verify) {
     const context = JSON.stringify(states);
     assert.equal(states.hold.flow, 'hold', 'before the run is observed running nothing is shown as assigned ' + context);
-    assert.ok(states.hold.glyphAnimations.includes('af-loading-breathe') && !states.hold.glyphAnimations.some(name => name.startsWith('af-flow-dispatch')), context);
+    assert.ok(states.hold.glyphAnimations.includes('af-status-pulse') && !states.hold.glyphAnimations.some(name => name.startsWith('af-flow-dispatch')), context);
     assert.equal(states.dispatch.flow, 'single', context);
-    assert.ok(states.dispatch.glyphAnimations.includes('af-single-orbit'), 'single execution has one rotating arc ' + context);
+    assert.ok(states.dispatch.glyphAnimations.includes('af-spin'), 'single execution has one rotating arc ' + context);
     assert.ok(!states.dispatch.glyphAnimations.some(name => name.startsWith('af-flow-')), 'single execution never animates conductor lanes ' + context);
     assert.equal(states.behind.label, '앞 메시지 처리 중', context);
     const g = states.geometry;
@@ -263,7 +263,7 @@ async function statusFlow(browser, theme, width, results, { verify = true, tag =
     assert.match(states.behind.elapsed, /^\d+초$/, context);
     assert.ok(parseInt(states.behindLater.elapsed, 10) > parseInt(states.behind.elapsed, 10), 'elapsed time keeps counting ' + context);
     assert.notEqual(states.ended.flow, 'single', 'an ended run stops orbiting ' + context);
-    assert.ok(!states.ended.glyphAnimations.includes('af-single-orbit'), context);
+    assert.ok(!states.ended.glyphAnimations.includes('af-spin'), context);
     assert.equal(states.ended.glyphAnimations.filter(name => name.startsWith('af-flow-dispatch')).length, 0, context);
     assert.deepEqual(states.reduced.glyphAnimations, [], 'reduced motion keeps a still glyph ' + context);
     assert.deepEqual(states.reduced.queueAnimations, [], 'reduced motion keeps the queue still ' + context);

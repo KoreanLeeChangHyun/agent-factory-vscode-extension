@@ -95,7 +95,9 @@ test('structured option click sends stable answer and binding; ordinary reply ca
   const event = { id: 'question-one', type: 'interview', question };
   const state = { timeline: [event], runtimeAvailable: true, running: false, pendingRequests: [] };
   const context = vm.createContext({ document: { createElement: node, getElementById: () => null } });
-  vm.runInContext(readFileSync(new URL('../../static/js/chat/interview.js', import.meta.url), 'utf8'), context);
+  // The page loads the common components before the feature scripts (templates/chat.html).
+  vm.runInContext(readFileSync(new URL('../../static/js/shared/components/button.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(readFileSync(new URL('../../static/js/chat/decisions/interview.js', import.meta.url), 'utf8'), context);
   const dock = node('section');
   const api = context.AgentFactoryChat.interview({ state, dock,
     indexedTimeline: () => ({ positions: new Map([[event.id, 0]]) }),

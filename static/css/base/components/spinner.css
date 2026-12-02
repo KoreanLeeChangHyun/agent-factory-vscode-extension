@@ -1,0 +1,16 @@
+/* The one spinner: a faint track with a turning arc in the status icon box (unit E12). It replaces the per-screen rings
+   (activity rows, context compaction, waiting messages, image attachments). Colour follows the text it stands beside.
+   JS: static/js/shared/components/spinner.js. */
+.af-spinner {
+  display: inline-block; flex: none; box-sizing: border-box; vertical-align: middle;
+  width: var(--af-spinner-size); height: var(--af-spinner-size);
+  border: var(--af-spinner-stroke) solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor; border-radius: 50%;
+  animation: af-spin var(--af-spin-period) linear infinite;
+}
+.af-spinner--large { --af-spinner-size: var(--af-spinner-size-large); border-width: 2px; }
+@keyframes af-spin { to { transform: rotate(360deg); } }
+html[data-af-hidden="true"] .af-spinner { animation-play-state: paused; }
+/* Reduced motion keeps the arc still: the track and arc still read as "in progress". */
+@media (prefers-reduced-motion: reduce) { .af-spinner { animation: none; } }
+@media (forced-colors: active) { .af-spinner { forced-color-adjust: none; border-color: GrayText; border-top-color: CanvasText; } }

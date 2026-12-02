@@ -77,7 +77,6 @@
   "src/protocol/messages.ts -> src/infrastructure/vscode/windows/host-dialog.ts",
   "src/protocol/messages.ts -> src/modules/chat/chat-state.ts",
   "src/protocol/messages.ts -> src/modules/chat/companion.ts",
-  "src/protocol/messages.ts -> src/modules/chat/decision-approval.ts",
   "src/protocol/messages.ts -> src/modules/chat/desktop-bot.ts",
   "src/protocol/messages.ts -> src/modules/chat/message-flow.ts",
   "src/protocol/messages.ts -> src/modules/chat/output-presenter.ts",
@@ -105,13 +104,13 @@
   "src/modules/settings"
  ],
  "sizes": {
-  "src/infrastructure/agent-factory/runtime/agent-client.ts": 2842,
-  "src/infrastructure/vscode/chat/chat-panel-manager.ts": 5149,
+  "src/infrastructure/agent-factory/runtime/agent-client.ts": 2828,
+  "src/infrastructure/vscode/chat/chat-panel-manager.ts": 5114,
   "src/infrastructure/vscode/windows/control-center-window.ts": 1792,
-  "src/modules/chat/session-controller.ts": 1937,
+  "src/modules/chat/session-controller.ts": 1843,
   "src/protocol/messages.ts": 1026,
   "src/protocol/validator.ts": 1099,
-  "static/js/chat.js": 2983,
+  "static/js/chat.js": 2949,
   "static/js/chat/agent-settings.js": 1025,
   "static/js/chat/maestro.js": 1998,
   "static/js/chat/notes.js": 1115,
@@ -135,10 +134,10 @@
   "src/infrastructure/agent-factory/providers": 16,
   "src/infrastructure/agent-factory/runtime": 20,
   "src/infrastructure/vscode/chat": 23,
-  "src/modules/chat": 24,
-  "static/css": 26,
+  "src/modules/chat": 23,
+  "static/css": 21,
   "static/js": 42,
-  "static/js/chat": 36
+  "static/js/chat": 35
  },
  "note": "Recorded debt of refactoring phase 1 (2026-12-01). Entries may only be removed; see docs/skills/design-workspace-architecture."
 }

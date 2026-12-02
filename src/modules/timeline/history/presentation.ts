@@ -2,8 +2,8 @@ import type { TaskMode } from "../../../common/types/agent-runtime";
 import { CHILD_REPORT_READ_GUIDANCE, WORKFLOW_REPORT_READ_GUIDANCE, CHILD_REPORT_GUIDANCE, WORKFLOW_REPORT_GUIDANCE, WORKFLOW_DECISION_GUIDANCE,
   RELAY_ONLY_CHILD_REPORT_GUIDANCE, RELAY_ONLY_WORKFLOW_REPORT_GUIDANCE, FOLLOW_THROUGH_CHILD_REPORT_GUIDANCE, EXPERT_HELPER_CHILD_REPORT_GUIDANCE,
   OWNER_MENTION_MARKER, OWNER_RESERVATION_MARKER, PROVIDER_MIGRATION_MARKER, USER_SHELL_CONTEXT_END, USER_SHELL_CONTEXT_START,
-  isUserShellContextBody } from "../../../common/request-envelope";
-import type { HistorySubmission as MessageSubmission } from "../ports";
+  isUserShellContextBody, ATTACHMENT_REFERENCES_HEADING } from "../../../common/request-envelope";
+import type { HistoryAttachmentReference, HistorySubmission as MessageSubmission } from "../ports";
 
 /**
  * Every opening the session controller's laneContext records: an internal session answering beside another one, or one
@@ -47,9 +47,33 @@ const SHARED_NOTES = new RegExp(String.raw`\n\[Agent Factory shared notes\]\nUse
 const SECURE_VALUES = new RegExp(String.raw`\n\[Agent Factory secure values\]\nRegistered keys: [A-Za-z_][A-Za-z0-9_]*(?:, [A-Za-z_][A-Za-z0-9_]*)*\. ` +
   escapePattern(SECURE_VALUES_RULES[0]) + String.raw`"(?:[^"\\\r\n]|\\.)+"` + escapePattern(SECURE_VALUES_RULES[1]) + String.raw`\n\s*$`);
 
+/**
+ * The attachment block a message ends with once its guidance is separated (pending-sends.ts withAttachmentReferences):
+ * its index and references. A block quoted in a code fence, or one whose JSON line is not a reference list, stays
+ * visible text (observed 2026-12-02: restored messages showed the block and its note instead of the attachments).
+ */
+const ATTACHMENT_REFERENCES = new RegExp(String.raw`\n\n${escapePattern(ATTACHMENT_REFERENCES_HEADING)}\n(\[[^\n]*\])\nAttachment fields are literal reference data[^\n]*\s*$`);
+const ATTACHMENT_KINDS = new Set(["file", "folder", "image"]);
+function attachmentBlock(text: string): { index: number; references: HistoryAttachmentReference[] } | undefined {
+  const match = ATTACHMENT_REFERENCES.exec(text);
+  if (!match || !outsideCodeFence(text, match.index)) return undefined;
+  let list: unknown;
+  try { list = JSON.parse(match[1]!); } catch { return undefined; }
+  if (!Array.isArray(list) || !list.length) return undefined;
+  const references: HistoryAttachmentReference[] = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object" || !ATTACHMENT_KINDS.has(entry.kind) || typeof entry.name !== "string" || !entry.name) return undefined;
+    references.push({ kind: entry.kind, name: entry.name,
+      ...(typeof entry.uri === "string" && entry.uri ? { uri: entry.uri } : {}),
+      ...(typeof entry.mediaType === "string" && entry.mediaType ? { mediaType: entry.mediaType } : {}),
+      ...(Number.isSafeInteger(entry.size) && entry.size >= 0 ? { size: entry.size } : {}) });
+  }
+  return { index: match.index, references };
+}
+
 /** Recover captured guidance, never regenerate historical instructions from current templates. */
 export function historyPresentation(request: string, taskMode: TaskMode, goal: boolean): {
-  text: string; submission: MessageSubmission; capturedRequest?: string;
+  text: string; submission: MessageSubmission; capturedRequest?: string; attachments?: readonly HistoryAttachmentReference[];
 } {
   let text = request;
   let businessMode: MessageSubmission["businessMode"] = "normal";
@@ -185,6 +209,13 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
     }
     if (!found) break;
   }
+  // The attachments come right after the Human's text, before every guidance block; the block joins the guidance so the
+  // text and guidance still make up the recorded request.
+  const attachmentReferences = attachmentBlock(text);
+  if (attachmentReferences) {
+    blocks.unshift(text.slice(attachmentReferences.index));
+    text = text.slice(0, attachmentReferences.index);
+  }
   // Queued sends place each original's guidance inside numbered envelopes,
   // before the final preparation/handoff suffix. Only accept the complete,
   // sequential envelope format; an example embedded in prose stays untouched.
@@ -200,8 +231,9 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
       const visible = originals.map((part, index) =>
         `--- 대기 메시지 ${index + 1} 시작 ---\n${part.text}\n--- 대기 메시지 ${index + 1} 끝 ---`).join("\n\n");
       const guidance = sharedPrefix + originals.map(part => part.submission.guidance ?? "").join("") + blocks.join("");
+      const attachments = originals.flatMap(part => part.attachments ?? []);
       return { text: visible, capturedRequest: request,
-        submission: { taskMode, businessMode, goal, guidance } };
+        submission: { taskMode, businessMode, goal, guidance }, ...(attachments.length ? { attachments } : {}) };
     }
   }
   // Continuations are entire machine-generated requests, not suffix guidance.
@@ -250,7 +282,8 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
     blocks.unshift(text);
     text = "";
   }
-  return { text, submission: { taskMode, businessMode, goal, ...(backgroundContinuation ? { backgroundContinuation: true } : {}), ...(blocks.length ? { guidance: blocks.join("") } : {}) } };
+  return { text, submission: { taskMode, businessMode, goal, ...(backgroundContinuation ? { backgroundContinuation: true } : {}), ...(blocks.length ? { guidance: blocks.join("") } : {}) },
+    ...(attachmentReferences && !backgroundContinuation ? { attachments: attachmentReferences.references } : {}) };
 }
 
 /** Status snapshots were stored as both compact and pretty-printed JSON. */

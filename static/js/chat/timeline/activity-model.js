@@ -31,14 +31,25 @@
     think: "M8 2a4 4 0 0 1 3 7v2H5V9a4 4 0 0 1 3-7z M6 14h4"
   });
 
+  // An unquoted redirection at the start of a word: `2>/dev/null`, `> out`, `2>&1`. It and its target are not
+  // arguments (observed 2026-12-02: `grep -ril x . 2>/dev/null` showed its scope as "., null").
+  const REDIRECTION = /^(?:\d+|&)?(?:>>|>\||<<-?|<<<|<>|>|<)(&(?:\d+|-))?/;
+
   function shellWords(line) {
     const words = [];
-    let word = "", quote = "", started = false;
+    let word = "", quote = "", started = false, redirected = false;
+    const finish = () => {
+      if ((started || word) && !redirected) words.push(word);
+      else if (started || word) redirected = false;
+      word = "";
+      started = false;
+    };
     for (let index = 0; index < line.length; index++) {
       const character = line[index];
       if (quote) {
         if (character === quote) quote = "";
-        else if (character === "\\" && quote === "\"" && index + 1 < line.length) word += line[++index];
+        // Inside double quotes a backslash escapes only $ ` " \ and a newline; elsewhere it stays (`"a\b"` keeps `\b`).
+        else if (character === "\\" && quote === "\"" && index + 1 < line.length && "$`\"\\\n".includes(line[index + 1])) word += line[++index];
         else word += character;
       } else if (character === "'" || character === "\"") {
         quote = character;
@@ -47,25 +58,47 @@
         word += line[++index];
         started = true;
       } else if (/\s/.test(character)) {
-        if (started || word) words.push(word);
-        word = "";
-        started = false;
+        finish();
+      } else if (!started && !word && REDIRECTION.test(line.slice(index))) {
+        const operator = REDIRECTION.exec(line.slice(index));
+        index += operator[0].length - 1;
+        // `2>&1` names no target; any other operator's target is the next word.
+        if (!operator[1]) redirected = true;
       } else {
         word += character;
         started = true;
       }
     }
-    if (started || word) words.push(word);
+    finish();
     return words;
   }
 
-  // First shell segment that does work: leading `cd dir &&`, env assignments and wrappers are skipped.
+  // Leading setup that does no work of its own: `cd dir`, variable assignments and `export NAME=value`, each ended by
+  // `&&`, `;` or the end of the line.
+  const VALUE = String.raw`(?:"[^"]*"|'[^']*'|[^\s;&|"']+)`;
+  const SETUP = new RegExp(String.raw`^(?:cd\s+${VALUE}|(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=${VALUE}?(?:\s+[A-Za-z_][A-Za-z0-9_]*=${VALUE}?)*)\s*(?:&&|;|$)\s*`);
+
+  /**
+   * A command as one short line: the user's home as `~`, and an installed plugin's cache directory or an installed
+   * editor extension's directory as its name (observed 2026-12-02: rows showed
+   * `P=/home/<user>/.codex/plugins/cache/<marketplace>/<plugin>/<version>; …`). The row's tooltip and opened detail keep
+   * the command as run.
+   */
+  function shortCommand(text) {
+    const segment = String.raw`[^/\s"'\`;|&]+`;
+    return String(text || "")
+      .replace(new RegExp(String.raw`(?:/home/${segment}|/Users/${segment}|~)/\.(${segment})/plugins/cache/${segment}/(${segment})/${segment}`, "g"), "~/.$1/…/$2")
+      .replace(new RegExp(String.raw`(?:/home/${segment}|/Users/${segment}|~)/\.(vscode${segment}?)/extensions/[^/\s"'\`;|&.]+\.(${segment}?)-\d[^/\s"'\`;|&]*`, "g"), "~/.$1/…/$2")
+      .replace(new RegExp(String.raw`(^|[\s=:"'(])(?:/home|/Users)/${segment}(?=/|$|[\s"';)])`, "g"), "$1~");
+  }
+
+  // First shell segment that does work: leading `cd dir &&`, assignments and wrappers are skipped.
   function commandSegment(line) {
     let rest = line.trim();
     for (;;) {
-      const cd = /^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:&&|;)\s*/.exec(rest);
-      if (!cd) break;
-      rest = rest.slice(cd[0].length);
+      const setup = rest ? SETUP.exec(rest) : null;
+      if (!setup || !setup[0]) break;
+      rest = rest.slice(setup[0].length);
     }
     const end = rest.search(/(?:\s(?:&&|\|\||\||;)\s)|(?:\s(?:&&|\|\||\|)$)/);
     const segment = end >= 0 ? rest.slice(0, end) : rest;
@@ -107,9 +140,13 @@
   function classifyCommand(text) {
     const source = String(text || "");
     const lines = source.split("\n");
-    const firstLine = lines[0].trim();
-    const { display, words } = commandSegment(firstLine);
-    const runTarget = display + (lines.length > 1 && lines.slice(1).some(line => line.trim()) ? " …" : "");
+    // A line that only changes directory or sets variables leads to the line that does the work.
+    let lineIndex = 0;
+    while (lineIndex < lines.length - 1 && !commandSegment(lines[lineIndex]).display) lineIndex++;
+    const firstLine = lines[lineIndex].trim();
+    const segment = commandSegment(firstLine);
+    const words = segment.words, display = segment.display || firstLine;
+    const runTarget = shortCommand(display) + (lines.slice(lineIndex + 1).some(line => line.trim()) ? " …" : "");
     const name = (words[0] || "").split("/").pop();
     const args = positional(words);
     if (/<<-?\s*['"]?\w+/.test(firstLine)) return { kind: "run", target: runTarget };
@@ -381,5 +418,5 @@
     return { kind: row.kind, phase: row.phase, text, full };
   }
 
-  globalThis.agentFactoryActivityRows = Object.freeze({ shellWords, classifyCommand, splitDiff, pageTarget, errorLine, describe, splitPaths, shortPaths, durationText, headline, ICONS });
+  globalThis.agentFactoryActivityRows = Object.freeze({ shellWords, shortCommand, classifyCommand, splitDiff, pageTarget, errorLine, describe, splitPaths, shortPaths, durationText, headline, ICONS });
 })();

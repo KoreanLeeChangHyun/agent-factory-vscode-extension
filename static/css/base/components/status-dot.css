@@ -1,0 +1,17 @@
+/* Status dot: one small round mark in a run status tone; an active dot pulses (unit E12). It sits centred in the
+   status icon box so a dot, a spinner or a glyph keep the label at the same place.
+   JS: static/js/shared/components/status-dot.js (tone from static/js/rules/run-status.js). */
+.af-status-dot {
+  display: inline-block; flex: none; box-sizing: border-box;
+  width: var(--af-status-dot-size); height: var(--af-status-dot-size);
+  border-radius: 50%; background: var(--af-status-dot-color, var(--af-tone-neutral));
+}
+.af-status-dot[data-tone="active"] { --af-status-dot-color: var(--af-tone-active); }
+.af-status-dot[data-tone="success"] { --af-status-dot-color: var(--af-tone-success); }
+.af-status-dot[data-tone="attention"] { --af-status-dot-color: var(--af-tone-attention); }
+.af-status-dot[data-tone="error"] { --af-status-dot-color: var(--af-tone-error); }
+.af-status-dot[data-pulse="true"] { animation: af-status-pulse var(--af-pulse-period) ease-in-out infinite; }
+@keyframes af-status-pulse { 0%, 100% { opacity: .45; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+html[data-af-hidden="true"] .af-status-dot { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .af-status-dot { animation: none; } }
+@media (forced-colors: active) { .af-status-dot { forced-color-adjust: none; background: CanvasText; } .af-status-dot[data-tone="active"] { background: Highlight; } }

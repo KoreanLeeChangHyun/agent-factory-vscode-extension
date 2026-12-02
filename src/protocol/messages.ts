@@ -31,7 +31,7 @@ import type * as ProviderSettingsTypes from "../infrastructure/vscode/settings/p
 import type * as ProviderVersionCatalogTypes from "../infrastructure/agent-factory/providers/provider-version-catalog";
 import type * as ProviderAuthenticationTypes from "../infrastructure/vscode/settings/provider-authentication";
 import type * as AgentClientTypes from "../infrastructure/agent-factory/runtime/agent-client";
-import type * as DecisionApprovalTypes from "../modules/chat/decision-approval";
+import type * as DecisionApprovalTypes from "../common/types/decision";
 import type * as OutputPresenterTypes from "../modules/chat/output-presenter";
 import type * as MessageFlowTypes from "../modules/chat/message-flow";
 import type * as RequestLedgerTypes from "../modules/chat/request-ledger";

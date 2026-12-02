@@ -34,6 +34,28 @@ test("shell commands classify into read, search, list, git, test and run with th
   assert.equal(classify("sed -i 's/a/b/' file").kind, "run");
 });
 
+test("redirections are not paths, and a command row shows one short line of the work it does", () => {
+  // Observed 2026-12-02: `2>/dev/null` became the search scope "null", and `"orca\b"` lost its backslash.
+  assert.deepEqual(classify("cd /repo; grep -rIil \"orca\\b\\|오르카\" --exclude-dir=.git . 2>/dev/null | head -20; ls docs"),
+    { kind: "search", target: "orca\\b\\|오르카", scope: "." });
+  assert.deepEqual(classify("ls -la src 2>&1 > /tmp/out.txt"), { kind: "list", target: "src" });
+  assert.deepEqual(classify("grep \">\" file"), { kind: "search", target: ">", scope: "file" });
+  // Leading `cd` and assignment-only setup lead to the command; the home is `~` and a plugin cache keeps its plugin name.
+  const plugin = "/home/u/.codex/plugins/cache/agent-factory-candidate/agent-factory/1.0.32-dev.20261202130817";
+  assert.deepEqual(classify(`cd /home/u/repo; P=${plugin}; python3 $P/scripts/loop.py start --help 2>&1 | tail`),
+    { kind: "run", target: "python3 $P/scripts/loop.py start --help 2>&1 | tail" });
+  assert.deepEqual(classify("R=/home/u/.agent-factory/runs/run-1\ncat > $R/brief.md <<'EOF'\nTitle\nEOF"), { kind: "run", target: "cat > $R/brief.md <<'EOF' …" });
+  assert.deepEqual(classify(`python3 ${plugin}/scripts/exec.py status --root /Users/me/work`),
+    { kind: "run", target: "python3 ~/.codex/…/agent-factory/scripts/exec.py status --root ~/work" });
+  assert.deepEqual(classify('python3 "/home/u/.vscode-server/extensions/agent-factory.agent-factory-main-chat-1.0.32/static/note-read.py" list'),
+    { kind: "run", target: 'python3 "~/.vscode-server/…/agent-factory-main-chat/static/note-read.py" list' });
+  assert.deepEqual(classify("cd /x"), { kind: "run", target: "cd /x" });
+  // The tooltip keeps the command as run.
+  const [row] = describe({ type: "activity", category: "command", phase: "completed", text: `P=${plugin}; python3 $P/scripts/loop.py status` });
+  assert.equal(row.target, "python3 $P/scripts/loop.py status");
+  assert.ok(rows.headline({ category: "command", phase: "completed", text: `P=${plugin}; python3 $P/scripts/loop.py status` }, key => key).full.includes(plugin));
+});
+
 test("diffs split into one row per file with their own counts", () => {
   const diff = ["diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1 +1,2 @@", "-x", "+y", "+z",
     "diff --git a/b.css b/b.css", "--- a/b.css", "+++ b/b.css", "@@ -1 +1 @@", "-p", "+q"].join("\n");

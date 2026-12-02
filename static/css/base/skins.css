@@ -1,6 +1,7 @@
-/* Reusable component skins. Existing class aliases allow incremental markup
-   migration; new UI can use af-tab, af-icon-button, af-card and af-menu directly.
-   Size, placement, flow, visibility and task state belong to the feature. */
+/* Shared skins of the older class names: focus policy, tabs, cards, menus and icon strokes. The common components
+   (af-button, af-icon-button, af-badge, af-status-dot, af-spinner, af-status-line, af-loading) live in components/<name>.css.
+   The button aliases below keep screens that have not moved yet; each later E unit replaces its own with the component
+   (component ratchet in scripts/check-static.mjs). Size, placement, flow, visibility and task state belong to the feature. */
 
 /* One keyboard focus policy, including controls whose feature styles reset
    outlines. The offset may be inset for clipped rows and small toolbars. */
@@ -17,20 +18,17 @@
 :where(button, input, select, textarea):disabled,
 :where(button, [role="button"])[aria-disabled="true"] { opacity: var(--af-disabled-opacity); cursor: default; }
 
-.af-button, .maestro-button {
+.maestro-button {
   color: var(--af-button-foreground); background: var(--af-button-background);
   border: 1px solid var(--af-button-border); border-radius: var(--af-control-radius); cursor: pointer;
 }
-:is(.af-button, .maestro-button):hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-button-hover); }
-.af-button--primary, .maestro-button.is-primary {
-  color: var(--af-primary-foreground); background: var(--af-primary-background); border-color: transparent;
-}
-:is(.af-button--primary, .maestro-button.is-primary):hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-primary-hover); }
+.maestro-button:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-button-hover); }
+.maestro-button.is-primary { color: var(--af-primary-foreground); background: var(--af-primary-background); border-color: transparent; }
+.maestro-button.is-primary:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-primary-hover); }
 .maestro-button.maestro-danger { color: var(--vscode-errorForeground, #f85149); }
-/* One compact action size for toolbars and settings rows (Human request 2026-10-28, message 84fbb1ae): document
-   actions, domain management and status bar settings share it instead of feature-sized buttons. */
-:is(.af-button, .maestro-button).af-button--small, .docs-actions .maestro-button {
-  min-height: 24px; padding: 2px 10px; font: inherit; font-size: 12px; font-weight: 400; line-height: 18px; border-radius: 4px;
+.maestro-button.af-button--small, .docs-actions .maestro-button {
+  min-height: var(--af-button-height-small); padding: 2px 10px; font: inherit; font-size: 12px; font-weight: 400; line-height: 18px;
+  border-radius: var(--af-control-radius-small);
 }
 
 [role="tab"], .model-vendor-tab,

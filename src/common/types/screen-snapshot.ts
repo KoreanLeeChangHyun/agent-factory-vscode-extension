@@ -1,8 +1,8 @@
 /**
  * Plugin screen snapshots the extension reads (docs/skills/design-plugin-extension-boundary, "화면 스냅숏 계약";
  * plugin runtime/contracts/screen.py). Only the plugin writes them; the screen client reads them and features draw them.
- * Unit E4 reads the `history` kind and the agent snapshot's history fields; unit E3 adds the rest of the agent and the
- * events kinds.
+ * Unit E4 reads the `history` kind and the agent snapshot's history fields, unit E2 its open decision; unit E3 adds the
+ * rest of the agent and the events kinds.
  */
 import type { GeneratedImage } from "./generated-image";
 
@@ -59,6 +59,30 @@ export interface AgentHistoryFields extends ScreenHeader {
   readonly agentId: string;
   readonly historyBasis?: string;
   readonly conversations?: readonly HistoryConversation[];
+}
+
+/** An allowed action, or a blocked one with the command's error code as its reason (plugin contracts/actions.py). */
+export interface ActionVerdict {
+  readonly allowed: boolean;
+  readonly reason?: string;
+  /** canAnswer of a decision: the agent's next message (`send`) or the task loop holding the run (`loop`). */
+  readonly via?: "send" | "loop";
+}
+
+/** The agent's most recent open decision (plugin runs/actions.py `decision_entry`, unit P9). */
+export interface OpenDecision {
+  readonly runId: string;
+  readonly role?: string;
+  readonly decisionKind?: string | null;
+  readonly heldBy?: string | null;
+  readonly actions: { readonly canAnswer?: ActionVerdict; readonly canApprove?: ActionVerdict; readonly canCancel?: ActionVerdict };
+}
+
+/** What the decisions feature reads of an agent snapshot (unit E2). */
+export interface AgentDecisionFields extends ScreenHeader {
+  readonly kind: "agent";
+  readonly agentId: string;
+  readonly openDecision?: OpenDecision | null;
 }
 
 /** One page of an agent's conversation, newest run first. */

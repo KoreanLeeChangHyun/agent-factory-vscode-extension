@@ -64,10 +64,11 @@ async function checkQueueAssignment(page) {
   await post({ type: 'chat.route', route: route(unassigned, 2, 'running') });
   assert.match(await pendingRow(unassigned.id).locator('.pending-request-feedback').textContent(), /분배 중/);
   assert.equal(await pendingRow(unassigned.id).locator('[data-busy="true"]').count(), 1);
-  const spinner = pendingRow(unassigned.id).locator('[data-busy="true"]');
-  assert.equal(await spinner.evaluate(node => getComputedStyle(node, '::before').animationName), 'pending-request-spin');
+  // The common spinner (static/css/base/components/spinner.css, unit E12) turns while the message is being routed.
+  const spinner = pendingRow(unassigned.id).locator('[data-busy="true"] .af-spinner');
+  assert.equal(await spinner.evaluate(node => getComputedStyle(node).animationName), 'af-spin');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await spinner.evaluate(node => getComputedStyle(node, '::before').animationName), 'none');
+  assert.equal(await spinner.evaluate(node => getComputedStyle(node).animationName), 'none');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   for (const width of [795, 320]) {
     await page.setViewportSize({ width, height: 760 });

@@ -481,11 +481,14 @@ test("composer shows only supported controls across draft and bound sessions", a
     goalPanel: { querySelectorAll() { return []; } }, goalStatus: {}, nativeGoal: null, goalError: undefined,
     // The welcome art and the tab icon follow the role once the host has initialized the view.
     emptyState: { dataset: { role: 'conductor' }, querySelector() { return null; } }, chatShell: { dataset: {}, setAttribute() {} }, hostInitialized: true, reportedChatRole: undefined,
+    // The document is named after the role like the chat's label (timeline.js nameDocument).
+    chatTimeline: { nameDocument(label) { context.documentNames.push(label); return label; } }, documentNames: [],
     roleReports: [], vscode: { postMessage(message) { if (message.type === 'chat.role') context.roleReports.push(message.role); } }
   };
   runInNewContext(functions + iconFunction + clearControl + '\nupdateModeControls();', context);
   assert.equal(context.panelBar.hidden, false, 'a Main chat shows the screen row');
   assert.deepEqual(context.roleReports, ['conductor']);
+  assert.deepEqual(context.documentNames, ['ui.main.agent.chat']);
   assert.equal(clearButton.disabled, false);
   assert.equal(statusRenders, 1);
   assert.equal(context.modelButton.parentElement.hidden, false);
@@ -1510,13 +1513,15 @@ for (const taskMode of ["plan-work", "plan-work-verification"]) {
 test(`human decision approvals preserve ${taskMode}, are explicit, once-only and bound to the pending run`, async () => {
   const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
   const decisions = [], texts = [], sent = [], errors = [], human = [];
-  let nextStatus = "needs-human-decision";
+  let nextStatus = "needs-human-decision", latest;
   const runtime = {
-    async submit(agentId) { return { agentId, runId: "proposal-run" }; },
-    async send(agentId, text, execution) { sent.push({ text, execution }); return { agentId, runId: "reply-run" }; },
+    async submit(agentId) { latest = "proposal-run"; return { agentId, runId: latest }; },
+    async send(agentId, text, execution) { sent.push({ text, execution }); latest = "reply-run"; return { agentId, runId: latest }; },
     async updates() { return { cursor: 0, updates: [] }; },
     async status() { return { status: nextStatus }; },
-    async result() { return { status: nextStatus, text: "제안한 범위로 진행할까요?", decisionKind: nextStatus === "needs-human-decision" ? "approval" : undefined }; }
+    async result() { return { status: nextStatus, text: "제안한 범위로 진행할까요?", decisionKind: nextStatus === "needs-human-decision" ? "approval" : undefined }; },
+    // The plugin's verdict (agent snapshot openDecision, unit E2): the latest run's approval decision is open.
+    async pendingDecision() { return nextStatus === "needs-human-decision" ? { runId: latest, canApprove: true } : undefined; }
   };
   const events = {
     onBound() {}, onRunningChanged() {}, onProgress() {}, onActivity() {}, onUsage() {},
@@ -1655,16 +1660,39 @@ test("pending decision discovery uses the latest accepted run", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-decision-reconnect-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
-  const runDirectory = join(agentsRoot(root), "main-test", "runs");
+  // The plugin judges the open decision (agent screen snapshot openDecision, refactoring unit E2): the real screen.py
+  // reads these runs, in its own private runtime home as the conversation history check does.
+  const execPath = new URL("../../../plugin/scripts/exec.py", import.meta.url).pathname;
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const home = await mkdtemp(join(tmpdir(), "af-decision-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const binding = JSON.parse((await promisify(execFile)("python3", [execPath, "init", "--project-root", root, "--runtime-home", home])).stdout);
+  const agentRoot = join(binding.agentsRoot, "main-test");
+  // The test writes run files itself, so it leaves the change mark every runtime state write leaves (screen/.changes).
+  const changes = join(dirname(binding.agentsRoot), "screen", ".changes");
+  const write = async (path, value) => {
+    await writeFile(path, JSON.stringify(value));
+    await mkdir(changes, { recursive: true, mode: 0o700 }); await writeFile(join(changes, "agent.main-test"), "");
+  };
+  const runDirectory = join(agentRoot, "runs");
   await mkdir(join(runDirectory, "run-1"), { recursive: true });
   await mkdir(join(runDirectory, "run-2"), { recursive: true });
-  await writeFile(join(runDirectory, "run-1", "state.json"), JSON.stringify({ agentId: "main-test", runId: "run-1", status: "needs-human-decision", acceptedAt: "2026-09-30T10:00:00Z" }));
-  await writeFile(join(runDirectory, "run-2", "state.json"), JSON.stringify({ agentId: "main-test", runId: "run-2", status: "completed", acceptedAt: "2026-09-30T11:00:00Z" }));
-  assert.equal(await client.pendingDecision("main-test"), undefined);
-  await writeFile(join(runDirectory, "run-2", "state.json"), JSON.stringify({ agentId: "main-test", runId: "run-2", status: "needs-human-decision", acceptedAt: "2026-09-30T11:00:00Z" }));
-  assert.deepEqual(await client.pendingDecision("main-test"), { runId: "run-2" });
-  await writeFile(join(agentsRoot(root), "main-test", "session.json"), JSON.stringify({ conversationId: "conversation-reset" }));
+  await write(join(agentRoot, "session.json"), { agentId: "main-test", role: "main", conversationId: "conversation-one" });
+  const state = (runId, status, fields = {}) => ({ agentId: "main-test", runId, role: "main", status, conversationId: "conversation-one",
+    acceptedAt: runId === "run-1" ? "2026-09-30T10:00:00Z" : "2026-09-30T11:00:00Z", ...fields });
+  await write(join(runDirectory, "run-1", "state.json"), state("run-1", "needs-human-decision"));
+  await write(join(runDirectory, "run-2", "state.json"), state("run-2", "completed"));
+  const client = new AgentFactoryClient(execPath, root);
+  client.location = async () => binding;
+  assert.equal(await client.pendingDecision("main-test"), undefined, "a later run answered the earlier decision");
+  await write(join(runDirectory, "run-2", "state.json"), state("run-2", "needs-human-decision"));
+  assert.deepEqual(await client.pendingDecision("main-test"), { runId: "run-2", canApprove: false });
+  await write(join(runDirectory, "run-2", "state.json"), state("run-2", "needs-human-decision", { decisionKind: "approval" }));
+  assert.deepEqual(await client.pendingDecision("main-test"), { runId: "run-2", canApprove: true }, "an approval decision may be approved by one click");
+  // Read as it is while the snapshot is current: no change mark, no plugin call.
+  assert.deepEqual(await client.pendingDecision("main-test"), { runId: "run-2", canApprove: true });
+  await write(join(agentRoot, "session.json"), { agentId: "main-test", role: "main", conversationId: "conversation-reset" });
   assert.equal(await client.pendingDecision("main-test"), undefined, "reset does not restore an archived decision");
 });
 

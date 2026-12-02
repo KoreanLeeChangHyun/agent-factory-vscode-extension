@@ -1,0 +1,11 @@
+/* Status line: icon box, label one gap after it, then quieter meta values (unit E12). The icon box keeps one width
+   whether it holds a dot, a spinner, a glyph or nothing, so the label never moves when the state changes.
+   JS: static/js/shared/components/status-line.js. */
+.af-status-line { display: inline-flex; align-items: center; gap: var(--af-status-gap); min-width: 0; }
+.af-status-line-icon {
+  display: inline-grid; flex: none; place-items: center;
+  width: var(--af-status-icon-size); height: var(--af-status-icon-size);
+}
+.af-status-line-icon:empty { display: none; }
+.af-status-line-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-status-line-meta { flex: none; margin-inline-start: calc(var(--af-status-meta-gap) - var(--af-status-gap)); color: var(--af-muted); font-variant-numeric: tabular-nums; }

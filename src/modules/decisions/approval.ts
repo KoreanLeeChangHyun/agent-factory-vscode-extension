@@ -1,16 +1,12 @@
-import { localizeIn } from "../../common/localization";
-
 /**
- * Describes what the one-click approval button approves, using only text from the
- * pending response. Proposals that show irreversible operations are not approvable by
- * one click: the Human must name the operation in a direct reply.
+ * What a one-click approval approves (refactoring unit E2, moved from modules/chat/decision-approval.ts). Whether a
+ * decision may be approved at all is the plugin's `canApprove`; this reads the pending response's own text for the
+ * request sentence the approval quotes and the irreversible operations that keep one click from approving it.
  */
-export interface DecisionApproval {
-  /** The response's last decision-request sentence, quoted verbatim (whitespace collapsed). */
-  readonly request?: string;
-  /** Irreversible operations shown in the response, quoted verbatim. */
-  readonly irreversible: readonly string[];
-}
+import { localizeIn } from "../../common/localization";
+import type { DecisionApproval } from "../../common/types/decision";
+
+export type { DecisionApproval } from "../../common/types/decision";
 
 const MAX_REQUEST_LENGTH = 300;
 const MAX_OPERATION_LENGTH = 160;

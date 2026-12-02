@@ -1,5 +1,13 @@
+/* The shared base of every Webview stylesheet (refactoring unit E12, D11): tokens, legacy skins, the common components
+   (base/components/<name>.css; their DOM builders are static/js/shared/components/<name>.js) and shared motion. */
 @import url("./theme.css");
-@import url("./components.css");
+@import url("./skins.css");
+@import url("./components/button.css");
+@import url("./components/badge.css");
+@import url("./components/status-dot.css");
+@import url("./components/spinner.css");
+@import url("./components/status-line.css");
+@import url("./components/loading.css");
 @import url("./motion.css");
 
 /* Native HTML theme shared by every Webview entry stylesheet.

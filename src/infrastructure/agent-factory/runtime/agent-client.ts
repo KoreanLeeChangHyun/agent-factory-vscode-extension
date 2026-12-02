@@ -38,6 +38,7 @@ import { localize } from "../../../common/localization";
 import { submissionContext } from "./submission-context";
 import { endsCurrentConversation, historyPage, historyPresentation, savedConversations, secureValuesGuidance, sharedNotesGuidance } from "../../../modules/timeline";
 import type { HistoryFork } from "../../../common/types/screen-snapshot";
+import type { DecisionVerdict } from "../../../common/types/decision";
 import { ScreenClient } from "../screen/screen-client";
 import { parseWorkProfile, type WorkProfile } from "../../../common/types/agent-models";
 import { constants as fsConstants, type Dirent } from "node:fs";
@@ -170,7 +171,8 @@ export interface AgentRuntimeClient {
   result(agentId: string, runId: string): Promise<RunResult>;
   cancel(agentId: string, runId: string): Promise<void>;
   activeRun(agentId: string): Promise<RunAcceptance | undefined>;
-  pendingDecision?(agentId: string): Promise<{ readonly runId: string } | undefined>;
+  /** The agent's open decision as the plugin judges it (unit E2); undefined when the next message answers none. */
+  pendingDecision?(agentId: string): Promise<DecisionVerdict | undefined>;
   goal(agentId: string, action: GoalAction): Promise<{ readonly goal?: NativeGoal | null; readonly accepted?: RunAcceptance; readonly error?: string }>;
   resetConversation(agentId: string): Promise<{ readonly conversationId: string; readonly startedAt: string }>;
   /** Compacts an idle session's conversation now; it keeps its provider session and the gist of the conversation. */
@@ -907,29 +909,13 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return undefined;
   }
 
-  public async pendingDecision(agentId: string): Promise<{ readonly runId: string } | undefined> {
-    let conversationId: unknown;
-    try {
-      const sessionPath = await this.managedPath(agentId, "session.json");
-      conversationId = readRecord(JSON.parse((await readManagedBytes(sessionPath, 256 * 1024)).toString("utf8")), "decision session").conversationId;
-    } catch (error) { if (!isMissingFile(error)) throw error; }
-    const path = await this.managedPath(agentId, "runs");
-    let entries;
-    try { entries = await this.managedDirectoryEntries(path); }
-    catch (error) { if (isMissingFile(error)) return undefined; throw error; }
-    let latest: { readonly key: string; readonly runId: string; readonly status: string } | undefined;
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !MANAGED_ID.test(entry.name)) continue;
-      const statePath = await this.managedPath(agentId, "runs", entry.name, "state.json");
-      let state: Record<string, unknown> | undefined;
-      try { state = await this.cachedRunState(statePath); }
-      catch (error) { if (isMissingFile(error)) continue; throw error; }
-      if (state?.agentId !== agentId || state.runId !== entry.name || typeof state.status !== "string") continue;
-      if (state.conversationId !== conversationId) continue;
-      const key = typeof state.acceptedAt === "string" ? state.acceptedAt : entry.name;
-      if (!latest || key > latest.key) latest = { key, runId: entry.name, status: state.status };
-    }
-    return latest?.status === "needs-human-decision" ? { runId: latest.runId } : undefined;
+  /**
+   * The agent's open decision from the plugin's agent screen snapshot (`openDecision`, refactoring unit E2): the plugin
+   * judges whether a decision is still open (no later run, same conversation) and whether one click may approve it.
+   */
+  public async pendingDecision(agentId: string): Promise<DecisionVerdict | undefined> {
+    if (!MANAGED_ID.test(agentId)) throw new Error("Invalid decision binding.");
+    return this.screen.decision(agentId);
   }
 
   /** The agent's earlier conversations, from the plugin's `history` screen snapshot (refactoring unit E4). */

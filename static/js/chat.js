@@ -34,12 +34,6 @@
   function localizedText(value, descriptor) { return globalThis.AgentFactoryI18n.resolve(descriptor, uiLocale(), value); }
   function assistantDisplayText(value) { return chatMarkdown.assistantDisplayText(value); }
   // Host-derived approval target; only verbatim response text is shown.
-  function decisionApproval(value) {
-    if (!value || typeof value !== "object") return undefined;
-    const request = typeof value.request === "string" && value.request.trim() ? value.request.trim() : undefined;
-    const irreversible = Array.isArray(value.irreversible) ? value.irreversible.filter(item => typeof item === "string" && item.trim()) : [];
-    return request || irreversible.length ? { request, irreversible } : undefined;
-  }
   function reasoningDisplayLabel(value) { return value ? uiLocale() === "en" ? value : t("ui." + value) : t("ui.default"); }
 
   const chatSyntax = globalThis.AgentFactoryChat.syntax({
@@ -512,6 +506,9 @@
     get: () => chatComposer.submit.resendTo, set: value => { chatComposer.submit.resendTo = value; } });
   const chatInterview = globalThis.AgentFactoryChat.interview({
     indexedTimeline: chatTimeline.indexedTimeline, state, submit, renderAll: chatTimeline.renderAll, persist, dock: document.getElementById("interview-dock"), toggle: document.getElementById("interview-button"),
+    // The decision and interview messages from the host (unit E2) redraw these.
+    createId, renderRunStatus, updateConversationClearControl, renderPendingQueue: () => chatPendingQueue.renderPendingQueue(),
+    scheduleTimelineRender: () => chatTimeline.scheduleTimelineRender(), renderStatusBar: () => chatStatusBar.renderStatusBar(),
     sessionLabel: agentId => chatSessionTabs.label?.(agentId), t, focusPrompt: () => prompt.focus(),
     // The [전체] tab and the tab of the session conducting the interview show it; other tabs do not (Human 2026-11-11).
     tabShows: owner => !chatSessionTabs.room?.() && !chatSessionTabs.newSession?.() && (!chatSessionTabs.target?.() || chatSessionTabs.target?.() === owner),
@@ -1222,6 +1219,8 @@
     if (!message || typeof message.type !== "string") {
       return;
     }
+    // Each feature's script handles its own messages; this boot script hands them over by name.
+    if (chatInterview.receive(message)) return;
     switch (message.type) {
       case "agent.preset.field.result": {
         const status = chatAgentSettings.presetNode("agent-preset-status");
@@ -1769,39 +1768,6 @@
         chatTimeline.scheduleTimelineRender();
         chatStatusBar.renderStatusBar();
         persist(false);
-        break;
-      case "decision.pending":
-        state.pendingDecisionCanApprove = Boolean(message.runId) && message.canApprove === true;
-        state.pendingDecisionApproval = message.runId ? decisionApproval(message.approval) : undefined;
-        state.pendingDecisionRunId = typeof message.runId === "string" ? message.runId : undefined;
-        if (state.pendingDecisionRunId) state.chatFeedback = "decision";
-        else if (state.chatFeedback === "decision") state.chatFeedback = state.running ? "awaiting" : "ready";
-        state.decisionSubmitting = false;
-        renderRunStatus();
-        chatPendingQueue.renderPendingQueue();
-        chatTimeline.scheduleTimelineRender();
-        chatStatusBar.renderStatusBar();
-        updateConversationClearControl();
-        break;
-      case "chat.human-decision":
-        if (typeof message.text === "string" && message.text) {
-          state.timeline.push({ type: "user", id: createId(), text: message.text, submission: message.submission });
-          chatTimeline.scheduleTimelineRender();
-          persist(false);
-        }
-        break;
-      case "interview.question":
-        if (message.question && typeof message.question.id === "string" && typeof message.question.text === "string"
-            && Number.isSafeInteger(message.question.current) && Number.isSafeInteger(message.question.total)
-            && Array.isArray(message.question.options) && message.question.options.length >= 2 && message.question.options.length <= 3) {
-          const identity = "interview-" + (message.runId || "runtime") + "-" + message.question.id;
-          const existing = state.timeline.find(entry => entry.type === "interview" && entry.id === identity);
-          const entry = { type: "interview", id: identity, runId: message.runId, text: message.question.text, question: message.question };
-          if (existing) Object.assign(existing, entry);
-          else state.timeline.push(entry);
-          chatTimeline.scheduleTimelineRender();
-          persist(false);
-        }
         break;
       case "execution.updated":
         state.executionMode = message.mode;
@@ -2605,7 +2571,7 @@
     if (emptyState.dataset.role !== role || chatShell.dataset.i18nAriaLabel !== label) {
       emptyState.dataset.role = role;
       chatShell.dataset.i18nAriaLabel = label;
-      chatShell.setAttribute("aria-label", t(label));
+      chatShell.setAttribute("aria-label", chatTimeline.nameDocument(label));
     }
     const soloRole = state.role === "main" ? "direct" : "performer";
     for (const [selector, key, text] of [

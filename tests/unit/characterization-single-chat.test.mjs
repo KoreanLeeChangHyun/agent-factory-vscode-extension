@@ -3,18 +3,22 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import { importTypeScript } from "../support/import-typescript.mjs";
-import { expectedFailure } from "../support/expected-failure.mjs";
 
 // Characterization of the single-chat migration units (refactoring phase 1, 2026-12-01) at their public entry points:
 // E1 chat queue, E2 decisions and interviews, E3 chat runs. Each test states the behaviour the move must keep;
 // expectedFailure() marks a known defect whose correct behaviour is asserted until the unit that fixes it.
+// Since unit E2 the plugin judges a decision (agent snapshot `openDecision`); the harness runtime stands in for it.
 const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 const events = (extra = {}) => ({ onBound() {}, onRunningChanged() {}, onAssistantText() {}, onProgress() {}, onActivity() {}, onUsage() {}, onError() {}, ...extra });
 
-/** A runtime whose first run ("first") stays in flight until released and then ends with `firstStatus`. */
+/**
+ * A runtime whose first run ("first") stays in flight until released and then ends with `firstStatus`. A decision it
+ * ends in is open by the plugin's verdict (`pendingDecision`) until another run starts; one click may approve it when
+ * it asks for approval (plugin runs/actions.py `decision_verdicts`).
+ */
 function harness({ firstStatus = "completed", decisionKind } = {}) {
   const release = deferred(), sent = [], cancelled = [], queueCounts = [], running = [];
   const runtime = {
@@ -25,7 +29,10 @@ function harness({ firstStatus = "completed", decisionKind } = {}) {
     async result(_agentId, runId) {
       return runId === "first" ? { status: firstStatus, text: "result", ...(decisionKind ? { decisionKind } : {}) } : { status: "completed", text: "done" };
     },
-    async cancel(agentId, runId) { cancelled.push(runId); return { status: "cancelling", agentId, runId }; }
+    async cancel(agentId, runId) { cancelled.push(runId); return { status: "cancelling", agentId, runId }; },
+    async pendingDecision() {
+      return firstStatus === "needs-human-decision" && sent.length === 1 ? { runId: "first", canApprove: decisionKind === "approval" } : undefined;
+    }
   };
   const controller = new ChatSessionController(runtime, events({ onQueueChanged: count => queueCounts.push(count), onRunningChanged: value => running.push(value) }),
     "main-existing", { pollIntervalMs: 0 });
@@ -112,7 +119,7 @@ test("E3 runs: the running flag follows one run, stop targets that run and keeps
   assert.equal(running.at(-1), false);
 });
 
-// E2 webview gate: whether the interview's choice buttons are enabled (static/js/chat/interview.js canAnswerInterview).
+// E2 webview gate: whether the interview's choice buttons are enabled (static/js/chat/decisions/interview.js canAnswerInterview).
 function interviewGate(stateOverrides, eventOverrides = {}) {
   const question = { id: "scope", current: 1, total: 1, text: "Which scope?", yesNo: false,
     options: [{ value: "a", label: "A", pros: "", cons: "" }, { value: "b", label: "B", pros: "", cons: "" }] };
@@ -122,7 +129,7 @@ function interviewGate(stateOverrides, eventOverrides = {}) {
   const node = () => ({ children: [], dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, before() {}, append() {},
     replaceChildren() {}, setAttribute() {}, addEventListener() {} });
   const context = vm.createContext({ document: { createElement: node, getElementById: () => null } });
-  vm.runInContext(readFileSync(new URL("../../static/js/chat/interview.js", import.meta.url), "utf8"), context);
+  vm.runInContext(readFileSync(new URL("../../static/js/chat/decisions/interview.js", import.meta.url), "utf8"), context);
   const api = context.AgentFactoryChat.interview({ state, dock: node(), submit: () => true, renderAll() {}, persist() {},
     indexedTimeline: () => ({ positions: new Map(state.timeline.map((item, index) => [item.id, index])), latestTurn: event }) });
   return api.canAnswerInterview(event);
@@ -135,10 +142,9 @@ test("E2 interview gate: open when idle; closed while running, after an answer a
   assert.equal(interviewGate({}, { choiceAnswer: "a" }), false);
 });
 
-expectedFailure("E2 interview gate: messages queued behind the question leave its buttons usable",
-  "the host holds queued messages until the interview is answered (session-controller sendAndDrainQueue, pendingDecisionRunId) " +
-  "while interview.js disables the buttons whenever pendingRequests is not empty, so neither can proceed",
-  () => {
-    const waiting = { id: "m-later", text: "later", execution: {}, submittedAt: "2026-12-01T00:00:00Z" };
-    assert.equal(interviewGate({ pendingRequests: [waiting], pendingDecisionRunId: "first" }), true);
-  });
+// K1, fixed by unit E2: the host holds queued messages until the interview is answered, and the buttons follow the
+// plugin's verdict on the open decision (`decision.pending`), not the queue, so the answer can always go first.
+test("E2 interview gate: messages queued behind the question leave its buttons usable", () => {
+  const waiting = { id: "m-later", text: "later", execution: {}, submittedAt: "2026-12-01T00:00:00Z" };
+  assert.equal(interviewGate({ pendingRequests: [waiting], pendingDecisionRunId: "first" }), true);
+});

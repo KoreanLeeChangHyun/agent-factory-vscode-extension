@@ -2,13 +2,12 @@ import { addressedSessionNumber } from "./session-address";
 import { localize, describeLocalizedMessage, joinLocalizedMessages, type LocalizedMessage } from "../../common/localization";
 import { runStatus } from "../../common/run-status";
 import type { ActivityDetails, MessageSubmission } from "../../protocol/messages";
-import { approvalMessage, describeDecisionApproval, type DecisionApproval } from "./decision-approval";
+import { SessionDecisions, type DecisionApproval, type DecisionExecution } from "../decisions/index";
 import { randomUUID } from "node:crypto";
 import type { AttachmentReference } from "../../common/types/attachment";
 import type { AgentRuntimeClient, ContextObservation, HandoffStatus } from "../../infrastructure/agent-factory/runtime/agent-client";
 import type { ConversationCompaction } from "../../infrastructure/agent-factory/runtime/runtime-types";
 import { mergePendingSends, runtimeImages, type PendingSend } from "./pending-sends";
-import { PrimaryQueue } from "../chat-queue/index";
 import { diagnostics, describeError } from "../../common/diagnostics";
 import { ChatOutputPresenter, type ChatOutput, type MessageRoute, type PresentedRun } from "./output-presenter";
 import { selectSession, semanticExecution, type SemanticInference, type SessionSelection, type SessionTopic } from "./semantic-dialogue";
@@ -176,26 +175,11 @@ interface ConcurrentLane {
   switchedFrom?: string;
 }
 
-interface LaneDecision {
-  readonly lane: ConcurrentLane;
-  readonly runId: string;
-  readonly canApprove: boolean;
-  readonly approval?: DecisionApproval;
-  readonly execution: ExecutionOptions;
-}
-
 const RECENT_TURNS = 8;
 const RECENT_TURN_CHARS = 4000;
 
-type DecisionExecution = Pick<ExecutionOptions, "agentPermissions" | "agentModels" | "taskMode" | "businessMode" | "inspectionOnly">;
-
-export class ChatSessionController extends PrimaryQueue<PendingSend> {
+export class ChatSessionController extends SessionDecisions<PendingSend, ConcurrentLane> {
   protected agentId: string | undefined;
-  protected pendingDecisionRunId: string | undefined;
-  private pendingDecisionCanApprove = false;
-  private pendingDecisionApproval: DecisionApproval | undefined;
-  private submittedDecisionExecution?: DecisionExecution;
-  private pendingDecisionExecution?: DecisionExecution;
   private cancellationInFlight: { agentId: string; runId: string; promise: Promise<void> } | undefined;
   private terminalCancellationRefusal?: { agentId: string; runId: string };
   protected goalControlPending = false;
@@ -211,7 +195,6 @@ export class ChatSessionController extends PrimaryQueue<PendingSend> {
   protected readonly lanes: ConcurrentLane[] = [];
   /** Provider of each Main session of this chat, learned when it was created or read once from the runtime. */
   private readonly sessionProviders = new Map<string, string>();
-  private laneDecision: LaneDecision | undefined;
   /** Recent Human messages and final answers of this chat, oldest first (context for another session, not a record). */
   private readonly recentTurns: { readonly role: "human" | "assistant"; readonly text: string }[] = [];
   private readonly output: ChatOutputPresenter;
@@ -961,7 +944,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
   }
 
   /** Run one independent message on another session of this chat; the primary session keeps working undisturbed. */
-  private async runOnLane(lane: ConcurrentLane, item: Omit<PendingSend, "handoffId" | "handoffRecord">, decisionAnswer = false): Promise<void> {
+  protected async runOnLane(lane: ConcurrentLane, item: Omit<PendingSend, "handoffId" | "handoffRecord">, decisionAnswer = false): Promise<void> {
     lane.busy = true;
     lane.cancelRequested = false;
     this.emitRunning(this.busy);
@@ -1128,16 +1111,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     }
   }
 
-  /**
-   * Why a background report to this chat session must wait. An open Human decision holds only the session that asked
-   * it: the primary's question held every other session's reports (observed 2026-11-07, provider-switch scenario).
-   */
-  public reportBlockedReason(sessionAgentId?: string): string | undefined {
-    const internal = Boolean(sessionAgentId && sessionAgentId !== this.agentId);
-    return this.blockedReason(internal ? this.laneDecision?.lane.agentId === sessionAgentId : Boolean(this.pendingDecisionRunId));
-  }
-
-  private blockedReason(decision: boolean): string | undefined {
+  protected blockedReason(decision: boolean): string | undefined {
     if (this.worktreeInFlight) return localize("worktree.busy");
     if (this.conversationResetInFlight) return localize("ui.a.conversation.reset.is.already.processing");
     if (this.running || this.currentRunId) return localize("ui.finish.or.cancel.the.current.run.first");
@@ -1262,14 +1236,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
       }
       const pending = await this.runtime.pendingDecision?.(this.agentId);
       if (this.disposed) return false;
-      if (pending) {
-        this.pendingDecisionRunId = pending.runId;
-        this.pendingDecisionCanApprove = false;
-        this.pendingDecisionApproval = undefined;
-        this.events.onDecision?.(pending.runId, false);
-      } else if (this.pendingDecisionRunId) {
-        this.clearDecision();
-      }
+      this.restoreDecision(pending);
       this.releaseBusyAndDrainQueue();
       return this.lanes.some(lane => lane.busy);
     } catch (error) {
@@ -1556,53 +1523,6 @@ Answer the Human's current question without cancelling these workflows. For task
     this.cancelRequested = false;
   }
 
-  public approveDecision(runId: string, execution: ExecutionOptions, language?: "ko" | "en"): boolean {
-    const laneDecision = this.laneDecision;
-    if (laneDecision?.runId === runId) {
-      if (!laneDecision.canApprove || laneDecision.lane.busy) return false;
-      this.laneDecision = undefined;
-      this.events.onDecision?.(this.pendingDecisionRunId ?? null);
-      const text = approvalMessage(runId, laneDecision.approval?.request, language);
-      if (execution.messageId !== laneDecision.execution.messageId) this.traceFollow({ ...execution, taskMode: laneDecision.execution.taskMode }, runId, "answer");
-      void this.runOnLane(laneDecision.lane, { text, attachments: [], execution: { ...execution, ...laneDecision.execution, actor: "human" },
-        onStarted: submission => this.events.onHumanDecision?.(text, submission) }, true);
-      return true;
-    }
-    if (!this.pendingDecisionCanApprove || this.busy || this.goalControlPending || this.pendingDecisionRunId !== runId) return false;
-    const text = approvalMessage(runId, this.pendingDecisionApproval?.request, language);
-    const { taskMode, businessMode, inspectionOnly, agentModels, agentPermissions } = this.pendingDecisionExecution ?? {};
-    this.traceFollow({ ...execution, ...(taskMode ? { taskMode } : {}) }, runId, "answer");
-    void this.sendAndDrainQueue(text, [], { ...execution, agentModels, agentPermissions, inspectionOnly, ...(taskMode ? { taskMode } : {}), ...(businessMode ? { businessMode } : {}), actor: "human" }, true, (submission) => this.events.onHumanDecision?.(text, submission));
-    return true;
-  }
-
-  /**
-   * Send the messages already waiting in this chat's queue as the answer to the pending decision, in one batch.
-   * The Human chose them as the reply; nothing is cancelled and each message keeps its captured settings.
-   */
-  public answerDecisionWithQueued(): boolean {
-    log.info("decision.answer-with-queued", { agentId: this.agentId, pendingDecisionRunId: this.pendingDecisionRunId, busy: this.busy, queued: this.queuedSends.length });
-    if (!this.pendingDecisionRunId || this.busy || this.goalControlPending || !this.queuedSends.length) return false;
-    const batch = this.queuedSends.splice(0);
-    this.events.onQueueChanged?.(this.queueLength);
-    for (const item of batch) this.traceFollow(item.execution, this.pendingDecisionRunId, "answer");
-    const first = batch[0]!;
-    void this.sendAndDrainQueue(first.text, first.attachments, { ...first.execution, actor: "human" }, false, first.onStarted, batch);
-    return true;
-  }
-
-  protected clearDecision(): void {
-    if (this.pendingDecisionRunId) log.info("decision.cleared", { agentId: this.agentId, runId: this.pendingDecisionRunId });
-    this.pendingDecisionRunId = undefined;
-    this.pendingDecisionCanApprove = false;
-    this.pendingDecisionApproval = undefined;
-    this.pendingDecisionExecution = undefined;
-    // Another session's open decision stays visible when the primary one clears.
-    const lane = this.laneDecision;
-    if (lane) this.events.onDecision?.(lane.runId, lane.canApprove, lane.approval);
-    else this.events.onDecision?.(null);
-  }
-
   public async controlGoal(action: GoalAction): Promise<void> {
     if (this.worktreeInFlight) await this.worktreeInFlight;
     if (this.conversationResetInFlight) await this.conversationResetInFlight;
@@ -1874,23 +1794,9 @@ Answer the Human's current question without cancelling these workflows. For task
           }
           if (!presented) this.output.finish(runId, result.status, summary, describeLocalizedMessage(summary));
           if (result.status === "completed" && !cancelled() && result.text.trim()) this.remember("assistant", result.text);
-          if (!cancelled() && result.status === "needs-human-decision" && result.text.trim() && !diagnostic && !goalError && laneRun) {
-            const approval = result.decisionKind === "approval" ? describeDecisionApproval(result.text) : undefined;
-            const canApprove = approval !== undefined && approval.irreversible.length === 0;
-            this.laneDecision = { lane: laneRun.lane, runId, canApprove, approval, execution: { ...laneRun.execution, taskMode: status.taskMode ?? laneRun.execution.taskMode } };
-            if (approval) this.events.onDecision?.(runId, canApprove, approval);
-            else this.events.onDecision?.(runId, canApprove);
-          } else if (!cancelled() && result.status === "needs-human-decision" && result.text.trim() && !diagnostic && !goalError) {
-            log.info("decision.set", { agentId, runId, decisionKind: result.decisionKind, queued: this.queuedSends.length });
-            this.pendingDecisionRunId = runId;
-            // Irreversible operations are never approvable by one click; the Human names them in a reply.
-            const approval = result.decisionKind === "approval" ? describeDecisionApproval(result.text) : undefined;
-            this.pendingDecisionApproval = approval;
-            this.pendingDecisionCanApprove = approval !== undefined && approval.irreversible.length === 0;
-            this.pendingDecisionExecution = { ...this.submittedDecisionExecution,
-              taskMode: status.taskMode ?? this.submittedDecisionExecution?.taskMode };
-            if (approval) this.events.onDecision?.(runId, this.pendingDecisionCanApprove, approval);
-            else this.events.onDecision?.(runId, this.pendingDecisionCanApprove);
+          if (!cancelled() && result.status === "needs-human-decision" && result.text.trim() && !diagnostic && !goalError) {
+            // The plugin judges whether the decision is open and approvable (unit E2, modules/decisions).
+            await this.decisionEnded({ agentId, runId, text: result.text, taskMode: status.taskMode, ...(laneRun ? { lane: laneRun } : {}) });
           }
           this.runObservations.delete(observationKey);
           return;

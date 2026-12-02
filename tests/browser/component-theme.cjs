@@ -16,7 +16,7 @@ exports.checkComponentTheme = async function (page) {
         <button class="af-button" id="theme-button">Default</button><button class="maestro-button is-primary">Primary</button>
         <button class="af-button" id="theme-disabled" disabled>Disabled</button><button class="utility-button" id="theme-disabled-icon" disabled aria-label="Disabled action"></button>
         <button class="af-card" id="theme-card">Interactive card</button><div class="managed-agent-card">Static card</div>
-        <span class="act-mark is-running" id="theme-motion"></span>
+        <span class="af-spinner" id="theme-motion"></span>
         <input id="theme-input" aria-label="Field"><select id="theme-select" aria-label="Choice"><option>One</option></select>
         <input type="checkbox" id="theme-check" aria-label="Check"><a href="#component-fixture" id="theme-link">Link</a>`;
       document.body.append(fixture);
@@ -81,12 +81,13 @@ exports.checkComponentTheme = async function (page) {
       assert.equal(await page.locator(selector).evaluate(n => getComputedStyle(n).opacity), '0.3');
     }
     assert.equal(await page.locator('#theme-tab').evaluate(n => getComputedStyle(n).outlineOffset), '-2px');
-    const duration = () => page.locator('#theme-motion').evaluate(n => getComputedStyle(n, '::before').animationDuration);
-    assert.equal(await duration(), '0.9s');
+    // The common spinner (base/components/spinner.css) turns once a second, scaled by the motion setting.
+    const duration = () => page.locator('#theme-motion').evaluate(n => getComputedStyle(n).animationDuration);
+    assert.equal(await duration(), '1s');
     await page.evaluate(() => document.documentElement.style.setProperty('--af-motion-scale', '2'));
-    assert.equal(await duration(), '1.8s');
+    assert.equal(await duration(), '2s');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal(await page.locator('#theme-motion').evaluate(n => getComputedStyle(n, '::before').animationName), 'none');
+    assert.equal(await page.locator('#theme-motion').evaluate(n => getComputedStyle(n).animationName), 'none');
     assert.equal(await page.locator('#theme-icon').evaluate(n => getComputedStyle(n).transitionDuration), '0s');
     await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'active' });
     // A focus right after a navigation key is keyboard focus; a scripted focus alone is not (message ba3d65e0).

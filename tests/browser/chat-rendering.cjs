@@ -55,6 +55,7 @@ const scenarios = [
   ['--chat-performance-only', page => require('./chat-performance.cjs').checkChatPerformance(page), false],
   ['--conversation-scale-only', page => require('./conversation-scale.cjs').checkConversationScale(page), false],
   ['--component-theme-only', page => require('./component-theme.cjs').checkComponentTheme(page), false],
+  ['--component-gallery-only', page => require('./component-gallery.cjs').checkComponentGallery(page), true],
   ['--native-elements-only', page => require('./native-elements.cjs').checkNativeElements(page), false],
   ['--control-logs-only', page => require('./control-logs.cjs').checkControlLogs(page), false],
   ['--control-dashboard-only', page => require('./control-dashboard.cjs').checkControlDashboard(page), false],
@@ -816,8 +817,9 @@ async function main() {
         assert.equal(await card.locator('.message-heading').count(), 0, 'Compaction uses one status row without a duplicate heading');
         assert.equal(await card.locator('[role="status"]').textContent(), (phase === 'completed' ? '✓' : '') + text);
         assert.ok((await card.boundingBox()).height <= 24, 'Compaction occupies a single compact row');
-        const indicator = card.locator('.compaction-indicator');
-        assert.equal(await indicator.evaluate(el => getComputedStyle(el).animationName), phase === 'started' ? 'compaction-spin' : 'none');
+        // While compacting, the indicator box holds the common spinner (unit E12); afterwards it shows the outcome mark.
+        const indicator = card.locator(phase === 'started' ? '.compaction-indicator .af-spinner' : '.compaction-indicator');
+        assert.equal(await indicator.evaluate(el => getComputedStyle(el).animationName), phase === 'started' ? 'af-spin' : 'none');
         if (phase === 'started') {
           const before = await indicator.evaluate(el => getComputedStyle(el).transform);
           await page.waitForTimeout(150);

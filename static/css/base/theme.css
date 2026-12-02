@@ -58,6 +58,35 @@
   --af-ease-standard: cubic-bezier(.2, 0, 0, 1); /* decelerate: the default and every entrance */
   --af-ease-enter: var(--af-ease-standard);
   --af-ease-exit: cubic-bezier(.3, 0, 1, 1); /* accelerate: leaving */
+  /* Common components (refactoring unit E12; Human 2026-12-02, message 5823505f: "공통 컴포넌트를 만들어 놓고 재활용 하는
+     형태로 해야 디자인이 일관적으로 보임"). Screens size and space these displays through the tokens, never per screen. */
+  --af-space-1: 4px;
+  --af-space-2: 8px;
+  --af-space-3: 12px;
+  --af-control-radius-small: 4px;
+  /* A status line: one fixed icon box, then the label one gap after it, then quieter meta values. */
+  --af-status-icon-size: 12px;
+  --af-status-gap: var(--af-space-2);
+  --af-status-meta-gap: var(--af-space-1);
+  --af-status-dot-size: 6px;
+  /* The one spinner: a faint track with a turning arc, in the icon box. */
+  --af-spinner-size: var(--af-status-icon-size);
+  --af-spinner-size-large: 24px;
+  --af-spinner-stroke: 1.5px;
+  --af-spin-period: calc(1s * var(--af-motion-scale));
+  /* The running pulse of a status dot. */
+  --af-pulse-period: calc(1.6s * var(--af-motion-scale));
+  /* Status tones. Run statuses map to a tone through static/js/rules/run-status.js (shared/components/status-dot.js). */
+  --af-tone-neutral: var(--af-muted);
+  --af-tone-active: var(--vscode-progressBar-background, var(--af-accent));
+  --af-tone-success: var(--vscode-testing-iconPassed, var(--vscode-charts-green, #73c991));
+  --af-tone-attention: var(--vscode-editorWarning-foreground, #cca700);
+  --af-tone-error: var(--vscode-errorForeground, #f85149);
+  /* Buttons and badges. */
+  --af-button-height-small: 24px;
+  --af-icon-button-size: 24px;
+  --af-badge-height: 18px;
+  --af-badge-font-size: 11px;
 }
 @media (forced-colors: active) {
   :root {

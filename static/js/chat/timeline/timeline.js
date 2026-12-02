@@ -183,6 +183,41 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       (timeline.contains(selection.anchorNode) || timeline.contains(selection.focusNode)));
   }
 
+  // Screen readers hear a newly finished answer or an important notice; the conversation region itself is not live, so
+  // streamed changes, restored history and the chat as it opens are not read out (templates/chat.html #timeline-announcer).
+  let announcer, announcedIds, announceTimer;
+  function plainExcerpt(text) {
+    const plain = String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/[`*_#>|~[\]()]/g, " ").replace(/\s+/g, " ").trim();
+    return plain.length > 300 ? plain.slice(0, 300) + "…" : plain;
+  }
+  function announce(events) {
+    announcer ??= document.getElementById?.("timeline-announcer");
+    if (!announcer) return;
+    const candidates = events.filter(event => (event.type === "assistant" && !event.streaming && event.phase === "final" && event.text) ||
+      (event.type === "notice" && (event.level === "error" || event.level === "warning")));
+    if (!announcedIds || announcedIds.size > 4000) { announcedIds = new Set(candidates.map(event => event.id)); return; }
+    const fresh = candidates.filter(event => !announcedIds.has(event.id) && !String(event.id).startsWith("history-"));
+    for (const event of candidates) announcedIds.add(event.id);
+    const latest = fresh.at(-1);
+    if (!latest) return;
+    const text = latest.type === "notice" ? localizedText(latest.text, latest.localization)
+      : t("ui.timeline.announce.answer", plainExcerpt(assistantDisplayText(latest.text)));
+    // Clearing first lets the same words be announced again.
+    announcer.textContent = "";
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => { announcer.textContent = text; }, 50);
+  }
+
+  /**
+   * The document named after the chat's role, like the chat's own label ("단독자 채팅"), in the display language: the
+   * title keeps the key so a language change translates it again. Returns the label's text.
+   */
+  function nameDocument(label) {
+    const title = document.querySelector?.("title");
+    if (title) { title.dataset.i18n = label; title.textContent = t(label); }
+    return t(label);
+  }
+
   function scheduleTimelineRender() {
     if (timelineRenderFrame !== undefined || document.hidden) return;
     timelineRenderFrame = requestAnimationFrame(function () {
@@ -471,7 +506,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         const indicator = document.createElement("span");
         indicator.className = "compaction-indicator";
         indicator.setAttribute("aria-hidden", "true");
-        indicator.textContent = event.phase === "completed" ? "✓" : event.phase === "failed" ? "!" : "";
+        if (event.phase === "completed" || event.phase === "failed") indicator.textContent = event.phase === "completed" ? "✓" : "!";
+        else indicator.append(globalThis.AgentFactoryComponents.spinner());
         const label = document.createElement("span");
         label.textContent = event.text;
         content.append(indicator, label);
@@ -583,6 +619,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     chatPendingQueue.renderPendingTranscript();
     chatNavigation.updateQuestionControl();
     timeline.setAttribute("aria-busy", String(state.running));
+    announce(projectedTimeline);
     chatConductorUi.finishTimeline?.();
     const durationMs = Math.round(performance.now() - renderStartedAt);
     if (durationMs >= 50) vscode.postMessage({ type: "client.log", level: "warn", event: "timeline.render.slow",
@@ -627,6 +664,6 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     return t("ui.in.progress");
   }
 
-  return { connect, isDuplicateCancellation, collapseCancellationNotices, appendNotice, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, secureMessage, displayUserText, renderAll, eventVersion, submissionFromExecution, renderSubmission, hasTranscriptSelection, scheduleTimelineRender, renderTimeline, createActivityPhase,
+  return { connect, nameDocument, isDuplicateCancellation, collapseCancellationNotices, appendNotice, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, secureMessage, displayUserText, renderAll, eventVersion, submissionFromExecution, renderSubmission, hasTranscriptSelection, scheduleTimelineRender, renderTimeline, createActivityPhase,
     get messageElements() { return messageElements; }, get messageViewStates() { return messageViewStates; }, get pendingPreviews() { return entries.pendingPreviews; } };
 };

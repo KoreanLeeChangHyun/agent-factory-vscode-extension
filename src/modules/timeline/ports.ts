@@ -20,6 +20,18 @@ export interface HistorySubmission {
   readonly guidance?: string;
 }
 
+/** An attachment a restored user message was sent with, as its recorded reference block names it (no identity). */
+export interface HistoryAttachmentReference {
+  readonly kind: "file" | "folder" | "image";
+  readonly name: string;
+  readonly uri?: string;
+  readonly mediaType?: string;
+  readonly size?: number;
+}
+
+/** A restored message's attachment as the webview shows it; an image staged by this chat keeps its staged identity. */
+export interface HistoryAttachment extends HistoryAttachmentReference { readonly id: string }
+
 /** One restored timeline message. */
 export interface HistoryMessage {
   readonly type: "user" | "assistant" | "interview";
@@ -31,6 +43,7 @@ export interface HistoryMessage {
   readonly phase?: "final";
   readonly submission?: HistorySubmission;
   readonly capturedRequest?: string;
+  readonly attachments?: readonly HistoryAttachment[];
   readonly images?: readonly GeneratedImage[];
   /** The chat's Main session that holds this message, set by the host when it merges the chat's sessions. */
   readonly agentId?: string;

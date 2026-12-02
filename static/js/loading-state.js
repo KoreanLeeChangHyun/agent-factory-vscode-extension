@@ -1,12 +1,15 @@
-// Shared loading states for the chat and control center webviews (static/css/loading.css).
+// Shared loading states for the chat and control center webviews (static/css/base/components/loading.css).
 // indicator(): "loading now" with a live status; skeleton(): a list's shape before its first data;
 // refreshing(): keeps existing content and scroll while new data arrives. No progress is invented.
 globalThis.AgentFactoryLoading = (function () {
   "use strict";
 
+  // The dot is the status dot component (base/components/status-dot.css) in its active, pulsing tone.
   function parts(text) {
     const dot = document.createElement("span");
-    dot.className = "af-loading-dot";
+    dot.className = "af-status-dot";
+    dot.dataset.tone = "active";
+    dot.dataset.pulse = "true";
     dot.setAttribute("aria-hidden", "true");
     const label = document.createElement("span");
     label.className = "af-loading-text";

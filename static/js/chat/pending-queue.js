@@ -1,6 +1,7 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 globalThis.AgentFactoryChat.pendingQueue = function (host) {
   "use strict";
+  const components = globalThis.AgentFactoryComponents;
 
   const {
     state, t, pendingQueueRows, vscode, uiLocale,
@@ -197,10 +198,8 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     if (assigned) host.renderAssignment?.(content, item.id, false);
     const footer = document.createElement("div");
     footer.className = "pending-transcript-status";
-    const label = document.createElement("span");
-    label.className = "pending-request-feedback";
-    label.setAttribute("role", "status");
-    label.textContent = t(status);
+    // The common status line and spinner (static/js/shared/components, unit E12): the spinner shows while it is busy.
+    const label = components.statusLine({ icon: busy ? components.spinner() : null, label: t(status), className: "pending-request-feedback", role: "status" });
     label.dataset.busy = String(Boolean(busy));
     footer.append(label);
     if (withdrawable) {
@@ -210,20 +209,10 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       actions.className = "pending-queue-actions";
       actions.setAttribute("role", "group");
       actions.setAttribute("aria-label", t("queue.item.actions", name));
-      const edit = document.createElement("button");
-      edit.type = "button";
-      edit.dataset.queueEdit = item.id;
-      edit.textContent = t("queue.edit");
-      edit.setAttribute("aria-label", t("queue.edit.named", name));
-      edit.disabled = hasComposerContent() || removing.has(item.id);
-      edit.addEventListener("click", function () { withdraw(item.id, true); });
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.dataset.queueRemove = item.id;
-      remove.textContent = t("queue.remove");
-      remove.setAttribute("aria-label", t("queue.remove.named", name));
-      remove.disabled = removing.has(item.id);
-      remove.addEventListener("click", function () { withdraw(item.id, false); });
+      const edit = components.button({ label: t("queue.edit"), size: "small", ariaLabel: t("queue.edit.named", name), dataset: { queueEdit: item.id },
+        disabled: hasComposerContent() || removing.has(item.id), onClick: function () { withdraw(item.id, true); } });
+      const remove = components.button({ label: t("queue.remove"), size: "small", ariaLabel: t("queue.remove.named", name), dataset: { queueRemove: item.id },
+        disabled: removing.has(item.id), onClick: function () { withdraw(item.id, false); } });
       actions.append(edit, remove);
       footer.append(actions);
     }

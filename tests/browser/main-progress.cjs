@@ -21,7 +21,7 @@ async function checkMainProgress(page) {
   assert.equal((await observe()).orbit, 'none', 'Preparing never starts the running orbit');
   const idleBox = await progress.boundingBox();
   await post({ type: 'run.observed', status: 'running' });
-  assert.deepEqual(await observe(), { active: true, orbit: 'af-single-orbit', orbitVisible: true,
+  assert.deepEqual(await observe(), { active: true, orbit: 'af-spin', orbitVisible: true,
     label: 'run-status-text-scan' }, 'Observed execution animates the current single-session glyph');
   assert.equal((await progress.boundingBox()).height, idleBox.height, 'Motion preserves row height');
   await page.emulateMedia({ reducedMotion: 'reduce' });

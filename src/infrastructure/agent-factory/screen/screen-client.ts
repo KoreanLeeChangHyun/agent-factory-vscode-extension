@@ -1,7 +1,8 @@
 /**
  * Reads the plugin's screen snapshots (docs/skills/design-plugin-extension-boundary, "화면 스냅숏 계약"). The plugin
  * writes them under the project's runtime `screen/` directory; this is the only extension code that reads them.
- * Unit E4 reads conversation pages and the agent snapshot's history fields; unit E3 adds the agent and events kinds.
+ * Unit E4 reads conversation pages and the agent snapshot's history fields, unit E2 its open decision; unit E3 adds the
+ * agent and events kinds.
  *
  * A read takes the files as they are when the agent snapshot is current: present, of a version this extension draws,
  * within its `freshUntil`, and with no pending change mark (`.changes/agent.<id>`, left by every state write until the
@@ -11,7 +12,8 @@
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { SCREEN_SCHEMA_VERSIONS, type AgentHistoryFields, type HistoryConversation, type HistorySnapshot } from "../../../common/types/screen-snapshot";
+import { SCREEN_SCHEMA_VERSIONS, type AgentDecisionFields, type AgentHistoryFields, type HistoryConversation, type HistorySnapshot } from "../../../common/types/screen-snapshot";
+import type { DecisionVerdict } from "../../../common/types/decision";
 import { isMissingFile, readManagedBytes } from "../runtime/managed-files";
 
 /** What the client needs from its owner: run `screen.py` with the project binding, and the project's screen directory. */
@@ -27,6 +29,8 @@ export interface HistoryPageRequest {
   readonly limit?: number;
 }
 
+/** The agent snapshot fields this client reads. */
+type AgentSnapshot = AgentHistoryFields & AgentDecisionFields;
 type Compatibility = "current" | "previous" | "unsupported";
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -96,23 +100,42 @@ export class ScreenClient {
   /** The agent's earlier conversations, newest first, from the agent snapshot (brought up to date by `screen.py refresh`
    * when it is not current). */
   public async conversations(agentId: string): Promise<readonly HistoryConversation[]> {
-    let shown = await this.currentAgent(agentId);
-    if (!shown || !Array.isArray(shown.conversations)) {
-      const output = await this.queued(agentId, () => this.ports.run(["refresh", "--agent", agentId, "--force"]));
-      let result: Record<string, unknown> | undefined;
-      try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
-      if (output.exitCode !== 0 || result?.kind !== "screen-refresh") {
-        const error = record(result?.error);
-        throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid screen refresh response.");
-      }
-      shown = await this.currentAgent(agentId);
-    }
+    const shown = await this.refreshedAgent(agentId, document => Array.isArray(document.conversations));
     if (!shown || !Array.isArray(shown.conversations)) throw new Error("The agent's conversation list is not available. Try again.");
     return shown.conversations;
   }
 
+  /**
+   * The agent's open decision as the plugin judges it (unit E2): the run whose decision the agent's next message answers
+   * (`openDecision.actions.canAnswer` allowed `via: send`) and whether one click may approve it (`canApprove`). Undefined
+   * when no decision is open, or when the open one is answered elsewhere (a task loop, `via: loop`).
+   */
+  public async decision(agentId: string): Promise<DecisionVerdict | undefined> {
+    const shown = await this.refreshedAgent(agentId, document => "openDecision" in document);
+    if (!shown || !("openDecision" in shown)) throw new Error("The agent's open decision is not available. Try again.");
+    const open = record(shown.openDecision);
+    const actions = record(open?.actions);
+    const answer = record(actions?.canAnswer), approve = record(actions?.canApprove);
+    if (!open || typeof open.runId !== "string" || answer?.allowed !== true || answer.via !== "send") return undefined;
+    return { runId: open.runId, canApprove: approve?.allowed === true };
+  }
+
+  /** The current agent snapshot when it has the fields asked for; otherwise `screen.py refresh` writes it first. */
+  private async refreshedAgent(agentId: string, has: (document: AgentSnapshot) => boolean): Promise<AgentSnapshot | undefined> {
+    const shown = await this.currentAgent(agentId);
+    if (shown && has(shown)) return shown;
+    const output = await this.queued(agentId, () => this.ports.run(["refresh", "--agent", agentId, "--force"]));
+    let result: Record<string, unknown> | undefined;
+    try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
+    if (output.exitCode !== 0 || result?.kind !== "screen-refresh") {
+      const error = record(result?.error);
+      throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid screen refresh response.");
+    }
+    return this.currentAgent(agentId);
+  }
+
   /** The agent snapshot when it is current; undefined when it is missing, behind, past its freshUntil or of another version. */
-  private async currentAgent(agentId: string): Promise<AgentHistoryFields | undefined> {
+  private async currentAgent(agentId: string): Promise<AgentSnapshot | undefined> {
     const root = await this.ports.root();
     try {
       await lstat(join(root, ".changes", `agent.${agentId}`));
@@ -123,7 +146,7 @@ export class ScreenClient {
     if (!document || document.kind !== "agent" || document.agentId !== agentId || compatibility(document) === "unsupported") return undefined;
     const fresh = typeof document.freshUntil === "string" ? Date.parse(document.freshUntil) : undefined;
     if (fresh !== undefined && !(fresh >= this.now())) return undefined;
-    return document as unknown as AgentHistoryFields;
+    return document as unknown as AgentSnapshot;
   }
 
   /** A page already kept under the agent's current history basis, or undefined. */

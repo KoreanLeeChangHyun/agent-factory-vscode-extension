@@ -1,0 +1,28 @@
+/* Buttons: one secondary, primary and ghost action and one icon-only action (unit E12). Screens choose the variant and
+   their placement; colour, height, radius and hover come from here. JS: static/js/shared/components/button.js. */
+.af-button {
+  color: var(--af-button-foreground); background: var(--af-button-background);
+  border: 1px solid var(--af-button-border); border-radius: var(--af-control-radius); cursor: pointer;
+}
+.af-button:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-button-hover); }
+.af-button--primary { color: var(--af-primary-foreground); background: var(--af-primary-background); border-color: transparent; }
+.af-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-primary-hover); }
+/* A quiet action inside a row or a dock: no surface until hovered. */
+.af-button--ghost { color: var(--af-muted); background: transparent; border-color: transparent; }
+.af-button--ghost:hover:not(:disabled):not([aria-disabled="true"]) { color: var(--af-foreground); background-color: var(--af-hover-background); }
+/* One compact action size for toolbars, rows and docks (Human request 2026-10-28, message 84fbb1ae). */
+.af-button--small {
+  min-height: var(--af-button-height-small); padding: 2px 10px; font: inherit; font-size: 12px; font-weight: 400; line-height: 18px;
+  border-radius: var(--af-control-radius-small);
+}
+.af-button--ghost.af-button--small { padding: 2px var(--af-space-2); }
+
+.af-icon-button {
+  display: inline-grid; flex: none; place-items: center;
+  width: var(--af-icon-button-size); height: var(--af-icon-button-size); padding: 0;
+  color: var(--af-muted); background: transparent; border: 0; border-radius: var(--af-control-radius-small);
+  font: inherit; cursor: pointer; --af-focus-offset: -1px;
+}
+.af-icon-button:is(:hover, [aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) { color: var(--af-foreground); background-color: var(--af-hover-background); }
+.af-icon-button > svg { width: var(--af-icon-size-small); height: var(--af-icon-size-small); }
+:where(.af-button, .af-icon-button):disabled { cursor: default; }

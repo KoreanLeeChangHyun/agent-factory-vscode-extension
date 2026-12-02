@@ -36,7 +36,7 @@ async function main() {
       if (request.url === '/docs') {
         // The control center's Document viewer alone, as the control-center page mounts it.
         response.setHeader('Content-Type', 'text/html');
-        response.end(`<!doctype html><html><head><link rel="stylesheet" href="/static/css/theme.css"><link rel="stylesheet" href="/static/css/control-docs.css">
+        response.end(`<!doctype html><html><head><link rel="stylesheet" href="/static/css/base/theme.css"><link rel="stylesheet" href="/static/css/control-docs.css">
           <link rel="stylesheet" href="/theme.css"><style>body{margin:0}#root{height:440px}#root>.docs-toolbar{display:none}</style></head>
           <body class="vscode-light"><div id="root" class="control-docs"></div>
           <script src="/static/vendor/markdown-it.min.js"></script><script src="/static/js/localization.js"></script><script src="/static/js/loading-state.js"></script><script src="/static/js/archify-svg.js"></script><script src="/static/js/control-docs.js"></script>

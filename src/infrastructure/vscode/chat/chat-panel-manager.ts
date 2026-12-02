@@ -48,6 +48,7 @@ import type { StatusItemId } from "../../../core/config/types";
 import { resolvePerformerStatusItems } from "../../../core/config/resolver";
 import type { AttachmentReference } from "../../../common/types/attachment";
 import { TimelineHost } from "../../../modules/timeline";
+import { DecisionsHost } from "../../../modules/decisions/index";
 import {
   ChatPanelsHost,
   createDraftChatState,
@@ -231,7 +232,6 @@ export class ChatPanelManager implements vscode.Disposable {
     readonly workflows: readonly Record<string, unknown>[] | undefined;
   }>>>();
   private readonly taskDeletesPending = new Set<string>();
-  private readonly workflowActionsPending = new Set<string>();
   private taskHistoryRevision = 0;
   private readonly projectHistoryRevisions = new Map<string, number>();
   /** The chat list, project bindings and chat deletion (modules/chat-panels); its ports read this manager when called. */
@@ -258,6 +258,21 @@ export class ChatPanelManager implements vscode.Disposable {
     },
     // The replies are protocol HostMessage members of the same shape; the module does not import the protocol.
     post: (panel, message) => this.post(panel.panel, message as HostMessage)
+  });
+  /** The Human's answers and approvals of decisions (modules/decisions); its ports read this manager when called. */
+  public readonly decisions = new DecisionsHost<ManagedPanel, AgentRuntimeClient>({
+    post: (panel, message) => this.post(panel.panel, message as HostMessage),
+    approvalExecution: managed => ({
+      ...((managed.state.role ?? "main") === "main" && (!managed.state.agentId || managed.executionModeExplicit) ? { executionMode: managed.executionMode ?? this.defaultExecutionMode() } : {}),
+      ...(managed.state.verifiedWorkRunId ? { verifiedWorkRunId: managed.state.verifiedWorkRunId } : {})
+    }),
+    connect: async panel => {
+      const connection = await this.connectPanelRuntime(panel);
+      return connection.available ? { available: true, client: connection.client } : { available: false };
+    },
+    childSessions: (client, agentId) => this.chatChildSessions(client, agentId),
+    historyRevision: panel => this.historyRevision(panel.state),
+    identity: panel => this.agentIdentity(panel.state)
   });
   private readonly deletingPanels = this.chatPanels.chats.deletingPanels;
   private readonly deletedPanels = this.chatPanels.chats.deletedPanels;
@@ -2680,6 +2695,7 @@ export class ChatPanelManager implements vscode.Disposable {
     if (this.chatQueue.handles(message)) { await this.chatQueue.handle(managed, message); return; }
     if (this.chatPanels.handles(message)) { await this.chatPanels.handle(managed, message); return; }
     if (this.timeline.handles(message)) { await this.timeline.handle(managed, message); return; }
+    if (this.decisions.handles(message)) { await this.decisions.handle(managed, message); return; }
     switch (message.type) {
       case "worktree.repositories": {
         const connection = await this.connectPanelRuntime(managed);
@@ -2803,15 +2819,6 @@ export class ChatPanelManager implements vscode.Disposable {
         await this.chatQueue.accept(managed, message);
         return;
       }
-      case "decision.approve":
-        if (!managed.controller?.approveDecision(message.runId, {
-          ...((managed.state.role ?? "main") === "main" && (!managed.state.agentId || managed.executionModeExplicit) ? { executionMode: managed.executionMode ?? this.defaultExecutionMode() } : {}),
-          ...(managed.state.verifiedWorkRunId ? { verifiedWorkRunId: managed.state.verifiedWorkRunId } : {})
-        }, message.language)) {
-          await this.post(managed.panel, { type: "decision.pending", runId: null });
-          await this.post(managed.panel, { type: "host.notice", level: "warning", text: localize("ui.this.request.has.already.been.answered.or.has.expired.reply.directly.in.the.current.conversation") });
-        }
-        return;
       case "agent.preset.field": {
         try {
           await updateAgentPresetField(this.context.globalState, this.context.workspaceState, managed.state.panelId, message.scope, message.name, message.role, message.field, message.value);
@@ -2951,11 +2958,6 @@ export class ChatPanelManager implements vscode.Disposable {
         if (this.flowSessionRole(managed.state) === "conductor") { hostLog.info("session.migrate.ignored", { panelId: managed.state.panelId, reason: "conductor-composer" }); return; }
         await this.migrateNow(managed, message.model, message.reasoningEffort);
         return;
-      case "queue.answer":
-        if (!managed.controller?.answerDecisionWithQueued()) {
-          await this.post(managed.panel, { type: "host.notice", level: "warning", text: localize("ui.queue.answer.unavailable") });
-        }
-        return;
       case "run.cancel":
         if (!managed.controller) {
           await this.post(managed.panel, { type: "run.state", running: false });
@@ -3062,43 +3064,6 @@ export class ChatPanelManager implements vscode.Disposable {
           if (!current()) return;
           await this.post(managed.panel, { type: "task.stop.result", workflowId: message.workflowId, taskId: message.taskId, error: String(error) });
         } finally { this.taskStopsPending.delete(key); }
-        return;
-      }
-      // These actions share one asynchronous conversation boundary and replay guard.
-      case "workflow.close":
-      case "workflow.answer":
-      case "workflow.decision": {
-        // Reaches the runtime only from a Human's click in this Main chat; no Agent output produces this message.
-        if (!managed.state.agentId || (managed.state.role ?? "main") !== "main") return;
-        const agentId = managed.state.agentId, conversationId = managed.state.conversationId;
-        const revision = this.historyRevision(managed.state), projectRoot = managed.state.projectRoot;
-        const current = () => !managed.disposed && !managed.sessionTransition && managed.state.agentId === agentId &&
-          managed.state.conversationId === conversationId && managed.state.projectRoot === projectRoot && revision === this.historyRevision(managed.state);
-        const key = JSON.stringify([this.agentIdentity(managed.state), message]);
-        if (this.workflowActionsPending.has(key)) return;
-        this.workflowActionsPending.add(key);
-        try {
-          const connection = await this.connectPanelRuntime(managed);
-          if (!current()) return;
-          let snapshot: Record<string, unknown>;
-          if (message.type === "workflow.close") {
-            if (!connection.available || !connection.client.closeWorkflow) throw new Error("Workflow closure is unavailable in this runtime");
-            snapshot = await connection.client.closeWorkflow(agentId, message.workAgentId, message.loopId);
-          } else if (message.type === "workflow.answer") {
-            if (!connection.available || !connection.client.answerWorkflow) throw new Error("Workflow answers are unavailable in this runtime");
-            snapshot = await connection.client.answerWorkflow(agentId, message.workAgentId, message.loopId, message.decisionId, message.questionHash, message.answer);
-          } else {
-            if (!connection.available || !connection.client.decideRevisionLimit) throw new Error("Revision-limit decisions are unavailable in this runtime");
-            snapshot = await connection.client.decideRevisionLimit(agentId, message.workAgentId, message.loopId, message.decision);
-          }
-          if (!current()) return;
-          const agents = await this.chatChildSessions(connection.client, agentId);
-          if (!current()) return;
-          await this.post(managed.panel, { type: "agents.list", agents, workflows: [snapshot] });
-        } catch (error) {
-          if (!current()) return;
-          await this.post(managed.panel, { type: "host.notice", level: "error", text: String(error) });
-        } finally { this.workflowActionsPending.delete(key); }
         return;
       }
       case "contract.open": {
