@@ -15,8 +15,9 @@ globalThis.AgentFactoryChat.interview = function (host) {
   // The interview's own two-line reply box (Human 2026-11-15, message 8e5591d1): replies typed in the main composer
   // are ordinary messages and never answer the interview, so talking about something else cannot disturb it.
   // Ctrl+↑ in the composer moves here and Ctrl+↓ moves back.
-  let answerInput;
-  let answerInputQuestionId;
+  let answerInput, answerLabel, answerSend, answerRow, answerInputQuestionId;
+  let arrivalFocusId; // the question whose arrival may still move the focus to its choices
+  const QUESTION_TEXT_ID = "interview-dock-question-text";
   const parsedQuestions = new WeakMap();
   const STOP_ANSWERS = ["인터뷰를 여기서 중단하겠습니다.", "I will stop the interview here."];
 
@@ -161,8 +162,9 @@ globalThis.AgentFactoryChat.interview = function (host) {
     return /[가-힣]/.test(question.text + question.options.map(option => option.label + option.pros + option.cons).join(""));
   }
 
-  function questionHeading(question, korean) {
-    return (korean ? "질문" : "Question") + ` [${question.current}/${question.total}]: ` + question.text;
+  // A question's number as the box shows it ("질문 1/2"), in place of the "질문 [1/2]:" the agent writes (audit #8).
+  function questionMark(current, total, korean) {
+    return element("span", "af-badge interview-question-mark", (korean ? "질문 " : "Question ") + current + "/" + total);
   }
 
   function questionOf(event) {
@@ -223,7 +225,8 @@ globalThis.AgentFactoryChat.interview = function (host) {
       });
     }
     const visible = groups.filter(group => host.tabShows?.(interviewOwner(group)) ?? true);
-    picker.hidden = !visible.length;
+    // One interview is named by the box's title; the picker appears only with a choice to make (audit #11).
+    picker.hidden = visible.length < 2;
     const korean = !entries.length || isKorean(entries.at(-1).question);
     const pickerLabel = korean ? "인터뷰 선택" : "Select interview";
     picker.setAttribute("aria-label", pickerLabel);
@@ -231,12 +234,13 @@ globalThis.AgentFactoryChat.interview = function (host) {
     options[0].value = "";
     for (const group of visible) {
       const owner = interviewOwner(group);
-      // Before the host has sent the session numbers the label is the generic name, never the raw agent ID, which
-      // flashed in the box for a moment (Human report 2026-11-15, message 5c81787b).
-      const label = host.sessionLabel?.(owner) || (korean ? "인터뷰" : "Interview");
+      // Before the host has sent the session numbers no session is named, never the raw agent ID (message 5c81787b).
+      const session = host.sessionLabel?.(owner);
       const pending = group.filter(({ event, question }) => interviewDecision(event, question) === undefined).length;
-      const option = element("option", "", group[0].question.decisionRequired ? `${label} · ${group[0].question.text}`
-        : `${label} · #${interviewNumber(group[0])} · ${pending ? (korean ? "대기 " : "Pending ") + pending : (korean ? "다음 질문 대기" : "Awaiting next question")}`);
+      // "대기" names the message queue on this screen; the interview counts the questions still to answer (audit #12).
+      const option = element("option", "", group[0].question.decisionRequired ? `${session || (korean ? "인터뷰" : "Interview")} · ${group[0].question.text}`
+        : [session, (korean ? "인터뷰 #" : "Interview #") + interviewNumber(group[0]),
+          pending ? (korean ? `답할 질문 ${pending}개` : `${pending} to answer`) : (korean ? "다음 질문을 기다리는 중" : "Awaiting next question")].filter(Boolean).join(" · "));
       option.value = group[0].event.id;
       options.push(option);
     }
@@ -458,6 +462,8 @@ globalThis.AgentFactoryChat.interview = function (host) {
       event.choiceAnswer = value;
       renderAll();
       persist();
+      // The answered box closes or moves on; the keyboard continues in the composer instead of the page.
+      if (document.activeElement === document.body || document.activeElement?.isConnected === false) host.focusPrompt?.();
     }
   }
 
@@ -466,25 +472,19 @@ globalThis.AgentFactoryChat.interview = function (host) {
   function renderStructuredInterview(content, event) {
     const question = event.question;
     if (!question || !Array.isArray(question.options)) return;
-    const korean = isKorean(question);
+    const korean = isKorean(question), heading = element("p", "interview-record-question interview-question-heading"), decision = interviewDecision(event);
     content.classList.add("interview-record");
-    const heading = document.createElement("p");
-    heading.className = "interview-record-question";
-    heading.textContent = questionHeading(question, korean);
+    heading.append(questionMark(question.current, question.total, korean), question.text);
     content.append(heading);
-    const decision = interviewDecision(event);
-    if (decision) {
-      const line = document.createElement("p");
-      line.className = "interview-record-decision";
-      const label = document.createElement("strong");
-      label.textContent = korean ? "결정: " : "Decision: ";
-      line.append(label, decision);
-      content.append(line);
-    }
+    if (!decision) return;
+    const line = element("p", "interview-record-decision");
+    line.append(element("strong", "", korean ? "결정: " : "Decision: "), decision);
+    content.append(line);
   }
 
   // Badges and buttons of the dock are the common components (static/js/shared/components, unit E12); the dock's own
   // classes keep its layout and the selectors its checks use.
+  const components = globalThis.AgentFactoryComponents;
   function element(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -501,7 +501,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
     renderInterviewPicker(groups, entries);
     const last = entries.at(-1);
     const finished = finishedInterview(entries);
-    if (last && last.event.id !== latestSeenId) { latestSeenId = last.event.id; viewedId = undefined; }
+    if (last && last.event.id !== latestSeenId) { latestSeenId = last.event.id; viewedId = undefined; arrivalFocusId = last.event.id; }
     const index = Math.max(0, entries.findIndex(entry => entry.event.id === viewedId));
     const visible = !finished && !hiddenInterviews.has(entries[0]?.event.id) && (host.tabShows?.(interviewOwner(entries)) ?? true);
     const shown = !visible ? undefined : viewedId === undefined ? last : entries[index];
@@ -548,18 +548,11 @@ globalThis.AgentFactoryChat.interview = function (host) {
     if (!question.decisionRequired) fold.append(element("span", "af-badge interview-dock-progress", (korean ? "질문 " : "Question ") + question.current + "/" + question.total));
     fold.addEventListener("click", () => { folded = !folded; renderInterviewDock(); });
     const navigation = element("div", "interview-dock-navigation");
-    for (const [label, step, name] of [["<", -1, korean ? "이전 질문" : "Previous question"], [">", 1, korean ? "다음 질문" : "Next question"]]) {
-      const button = element("button", "af-icon-button interview-dock-step", label);
-      button.type = "button";
-      button.setAttribute("aria-label", name);
+    for (const [icon, step, ariaLabel] of [["<", -1, korean ? "이전 질문" : "Previous question"], [">", 1, korean ? "다음 질문" : "Next question"]]) {
       const target = entries[position + step];
-      button.disabled = !target;
-      button.addEventListener("click", () => {
-        if (!target) return;
-        viewedId = target === last ? undefined : target.event.id;
-        renderInterviewDock();
-      });
-      navigation.append(button);
+      navigation.append(components.iconButton({ icon, ariaLabel, className: "interview-dock-step", disabled: !target, onClick: () => {
+        if (target) { viewedId = target === last ? undefined : target.event.id; renderInterviewDock(); }
+      } }));
     }
     // Everything the box offers sits in the header: a typed decision, then skip and stop, then the arrows.
     if (decision !== undefined && !question.options.some(option => option.value === event.choiceAnswer || option.label === decision)) {
@@ -572,28 +565,21 @@ globalThis.AgentFactoryChat.interview = function (host) {
       for (const [name, value] of korean
         ? [["건너뛰기", "이 질문은 건너뛰겠습니다."], ["인터뷰 중단", STOP_ANSWERS[0]]]
         : [["Skip", "I will skip this question."], ["Stop interview", STOP_ANSWERS[1]]]) {
-        const button = element("button", globalThis.AgentFactoryComponents.buttonClass("ghost", "small") + " interview-dock-action", name);
-        button.type = "button";
-        button.disabled = !enabled;
-        button.addEventListener("click", () => answer(event, value));
-        actions.append(button);
+        actions.append(components.button({ label: name, variant: "ghost", size: "small", className: "interview-dock-action", disabled: !enabled, onClick: () => answer(event, value) }));
       }
     }
-    const close = element("button", "af-icon-button interview-dock-close", "×");
-    close.type = "button";
-    close.setAttribute("aria-label", korean ? "인터뷰 닫기" : "Close interview");
-    close.addEventListener("click", () => {
-      hiddenInterviews.add(entries[0].event.id);
-      renderInterviewDock();
-    });
+    const close = components.iconButton({ icon: "×", ariaLabel: korean ? "인터뷰 닫기" : "Close interview", className: "interview-dock-close",
+      onClick: () => { hiddenInterviews.add(entries[0].event.id); renderInterviewDock(); } });
     header.append(fold, picker, ...(actions.children.length ? [actions] : []), navigation, close);
     const questionText = question.decisionRequired ? decisionText(question, korean) : element("p", "interview-dock-question", question.text);
-    const reply = shown === last && decision === undefined ? replyBox(event, korean, enabled) : undefined;
+    questionText.id = QUESTION_TEXT_ID; // the choices and the reply input read it as their description
+    const reply = shown === last && decision === undefined ? replyBox(event, question, korean, enabled) : undefined;
     const focusedReply = reply && document.activeElement === answerInput;
     const selection = focusedReply ? [answerInput.selectionStart, answerInput.selectionEnd] : undefined;
     const place = (...children) => {
       dock.replaceChildren(...children, ...(reply ? [reply] : []));
       if (focusedReply) { answerInput.focus(); answerInput.setSelectionRange(...selection); }
+      focusArrivedQuestion(event, enabled && !folded);
     };
     if (folded || question.decisionRequired) { place(header, questionText); return; }
 
@@ -614,6 +600,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
       button.type = "button";
       button.dataset.answerValue = option.value;
       button.setAttribute("aria-label", `${optionIndex + 1}: ${option.label}`);
+      button.setAttribute("aria-describedby", QUESTION_TEXT_ID);
       button.disabled = !enabled;
       button.addEventListener("click", () => answer(event, option.value, optionIndex));
       choiceCell.append(button);
@@ -642,11 +629,12 @@ globalThis.AgentFactoryChat.interview = function (host) {
   }
 
   // The box's own reply input: two lines, Enter sends to the interviewing session as this question's answer,
-  // Shift+Enter adds a line and Ctrl+↓ returns to the main composer.
-  function replyBox(event, korean, enabled) {
+  // Shift+Enter adds a line and Ctrl+↓ returns to the main composer. A labelled row with its own send button keeps the
+  // answer's place apart from the main composer (single-chat audit #11).
+  function replyBox(event, question, korean, enabled) {
     if (!answerInput) {
-      answerInput = element("textarea", "interview-dock-input");
-      answerInput.rows = 2;
+      answerInput = Object.assign(element("textarea", "interview-dock-input"), { id: "interview-dock-input", rows: 2 });
+      answerInput.setAttribute("aria-describedby", QUESTION_TEXT_ID);
       answerInput.addEventListener("keydown", keyEvent => {
         if ((keyEvent.ctrlKey || keyEvent.metaKey) && keyEvent.key === "ArrowDown") {
           keyEvent.preventDefault();
@@ -655,18 +643,41 @@ globalThis.AgentFactoryChat.interview = function (host) {
         }
         if (keyEvent.key !== "Enter" || keyEvent.shiftKey || keyEvent.isComposing || keyEvent.keyCode === 229) return;
         keyEvent.preventDefault();
-        const text = answerInput.value.trim();
-        const current = interviewQuestions().at(-1)?.event;
-        if (!text || !current || !canAnswerInterview(current)) return;
-        answerInput.value = "";
-        answer(current, text);
+        sendReply();
       });
+      answerLabel = Object.assign(element("label", "interview-dock-reply-label"), { htmlFor: answerInput.id });
+      answerSend = components.button({ variant: "primary", size: "small", className: "interview-dock-send", onClick: sendReply });
+      answerRow = element("div", "interview-dock-reply");
+      answerRow.append(answerLabel, answerInput, answerSend);
     }
     if (answerInputQuestionId !== event.id) { answerInputQuestionId = event.id; answerInput.value = ""; }
-    answerInput.disabled = !enabled;
-    answerInput.placeholder = korean ? "인터뷰 답변 · Enter 보내기 · Ctrl+↓ 입력창" : "Interview reply · Enter send · Ctrl+↓ composer";
-    answerInput.setAttribute("aria-label", korean ? "인터뷰 답변" : "Interview reply");
-    return answerInput;
+    answerInput.disabled = answerSend.disabled = !enabled;
+    answerLabel.textContent = korean ? "답변" : "Answer";
+    answerInput.placeholder = (question.options.length ? (korean ? "번호를 고르거나 답을 직접 쓰세요" : "Pick a number or write your answer")
+      : (korean ? "답을 쓰세요" : "Write your answer")) + (korean ? " · Enter 보내기 · Ctrl+↓ 작성기" : " · Enter send · Ctrl+↓ composer");
+    answerSend.textContent = korean ? "보내기" : "Send";
+    answerSend.setAttribute("aria-label", korean ? "이 질문에 답 보내기" : "Send this answer");
+    return answerRow;
+  }
+  function sendReply() {
+    const text = answerInput.value.trim(), current = interviewQuestions().at(-1)?.event;
+    if (!text || !current || !canAnswerInterview(current)) return;
+    answerInput.value = "";
+    answer(current, text);
+  }
+
+  // A newly arrived question takes the focus unless something is being typed or a menu is open, so it is answered from
+  // the keyboard (audit #13: the focus fell to the page, about a hundred Tabs from a choice). Ctrl+↑ still reaches it.
+  const textEntry = node => Boolean(node?.isContentEditable || /^(?:TEXTAREA|INPUT)$/.test(node?.tagName || ""));
+  let lastTypedAt = 0;
+  globalThis.document?.addEventListener?.("keydown", keyEvent => { if (textEntry(keyEvent.target)) lastTypedAt = Date.now(); }, true);
+  function focusArrivedQuestion(event, ready) {
+    if (arrivalFocusId !== event.id || !ready) return;
+    arrivalFocusId = undefined;
+    const active = document.activeElement, typing = textEntry(active) && (String(active.value ?? active.textContent).trim() || Date.now() - lastTypedAt < 2000);
+    if (active && active !== document.body && !dock.contains?.(active) && (typing || active.closest?.('select, [role="dialog"], [role="menu"], [role="listbox"]'))) return;
+    const target = [...(dock.querySelectorAll?.(".interview-dock-option") || [])].find(button => !button.disabled);
+    (target || (dock.contains?.(answerInput) && !answerInput.disabled ? answerInput : undefined))?.focus({ preventScroll: true });
   }
 
   // Ctrl+↑ in the main composer moves to the open interview's reply box.
@@ -712,6 +723,24 @@ globalThis.AgentFactoryChat.interview = function (host) {
         }
       }
       // The question is answered in the box above the composer; the table stays as the record.
+    }
+    markQuestionHeadings(content);
+  }
+
+  // An answer's "질문 [1/2]: …" line is the interview's question heading: its "질문 [1/2]:" becomes the question mark the
+  // box shows, so a past question reads as a question instead of plain text (audit #8). Copying keeps the agent's text.
+  const HEADING_PREFIX = /^\s*(질문|Question)\s*\[(\d+)\s*\/\s*(\d+)(?:\s*,[^\]\n]+)?\](?:\s*\([^)\n]{1,30}\))?\s*:\s*/i;
+  function markQuestionHeadings(content) {
+    for (const block of content.querySelectorAll("p, h1, h2, h3, h4, h5, h6")) {
+      if (block.classList.contains("interview-question-heading") || block.closest("li, td, th, blockquote, pre")) continue;
+      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      let first = walker.nextNode();
+      while (first && !first.textContent.trim()) first = walker.nextNode();
+      const prefix = first && HEADING_PREFIX.exec(first.textContent);
+      if (!prefix || (first.textContent.length === prefix[0].length && !walker.nextNode())) continue;
+      first.textContent = first.textContent.slice(prefix[0].length);
+      block.classList.add("interview-question-heading");
+      block.prepend(questionMark(prefix[2], prefix[3], prefix[1] === "질문"));
     }
   }
 

@@ -48,7 +48,10 @@ async function checkInterviewChoices(page) {
   });
   assert.equal(areas.headerHasQuestion, false, 'The question is outside the header');
   assert.equal(await page.locator('.interview-dock-header .interview-dock-action').count(), 2, 'Skip and stop are in the header');
-  assert.equal(await page.locator('#interview-dock > :last-child').evaluate(node => node.className), 'interview-dock-input', 'Only the reply box is below the table');
+  // Single-chat audit #11: the answer's one place is a labelled row with its own send button below the table.
+  assert.equal(await page.locator('#interview-dock > :last-child').evaluate(node => node.className), 'interview-dock-reply', 'Only the reply row is below the table');
+  assert.deepEqual(await page.locator('.interview-dock-reply > *').evaluateAll(nodes => nodes.map(node => node.className.split(' ').at(-1))), ['interview-dock-reply-label', 'interview-dock-input', 'interview-dock-send']);
+  assert.equal(await page.getByLabel('답변', { exact: true }).evaluate(node => node.className), 'interview-dock-input');
   assert.equal(await page.locator('.interview-dock-input').getAttribute('rows'), '2');
   assert.ok(areas.questionTop >= areas.headerBottom, JSON.stringify(areas));
   assert.equal(await page.locator('.interview-dock-table tbody tr').nth(1).locator('.interview-dock-recommended').count(), 1);
@@ -119,7 +122,9 @@ async function checkInterviewChoices(page) {
   // Human report 2026-11-15 (message 5c81787b): before the session numbers arrive the picker never shows the raw agent ID.
   assert.equal((await page.locator('.interview-picker').textContent()).includes('interview ·'), false, await page.locator('.interview-picker').textContent());
   assert.equal(await page.locator('.message .interview-choice').count(), 0, 'The timeline keeps only the question line');
-  assert.equal(await page.locator('.interview-record-question').filter({ hasText: '질문 [1/1]: 어디에서 일하시겠습니까?' }).count(), 1);
+  // Single-chat audit #8: the record shows the box's question mark instead of the raw "질문 [1/1]:".
+  assert.equal(await page.locator('.interview-record-question').filter({ hasText: '어디에서 일하시겠습니까?' }).locator('.interview-question-mark').textContent(), '질문 1/1');
+  assert.equal(await page.locator('.interview-record-question').filter({ hasText: '질문 [1/1]:' }).count(), 0);
   assert.equal(await dock.locator('.interview-dock-progress').textContent(), '질문 1/1');
   assert.equal(await dock.locator('.interview-dock-option').count(), 2);
   assert.equal(await dock.locator('.interview-dock-table tbody tr').nth(1).locator('.interview-dock-recommended').textContent(), '권고');
@@ -248,7 +253,7 @@ async function checkInterviewChoices(page) {
   const longReply = '긴 답변에서도 인터뷰 제목과 진행 번호가 한 줄에 유지되어야 합니다. '.repeat(8);
   await page.locator('.interview-dock-input').fill(longReply);
   await page.locator('.interview-dock-input').press('Enter');
-  assert.match(await page.locator('.interview-picker option:checked').textContent(), /다음 질문 대기/);
+  assert.match(await page.locator('.interview-picker option:checked').textContent(), /다음 질문을 기다리는 중/);
   assert.equal(await page.locator('.interview-dock-decision').textContent(), '결정: ' + longReply.trim());
   for (const viewport of [{ width: 786, height: 556 }, { width: 465, height: 556 }, { width: 721, height: 402 }]) {
     await page.setViewportSize(viewport);
@@ -258,7 +263,10 @@ async function checkInterviewChoices(page) {
     assert.equal(titleMetrics.whiteSpace, 'nowrap');
     const titleBox = await page.locator('.interview-dock-title').boundingBox();
     const pickerBox = await page.locator('.interview-picker').boundingBox();
-    assert.ok(titleBox.y < pickerBox.y + pickerBox.height && pickerBox.y < titleBox.y + titleBox.height, 'Selector and title share the header row');
+    // Single-chat audit #11: the picker appears only with two or more interviews; one interview is named by the title.
+    const interviews = await page.locator('.interview-picker option').count() - 1;
+    assert.equal(Boolean(pickerBox), interviews >= 2, 'picker shown for ' + interviews + ' interviews');
+    if (pickerBox) assert.ok(titleBox.y < pickerBox.y + pickerBox.height && pickerBox.y < titleBox.y + titleBox.height, 'Selector and title share the header row');
     assert.ok(titleMetrics.height < titleMetrics.size * 2, JSON.stringify(titleMetrics));
     const closeBox = await page.locator('.interview-dock-close').boundingBox();
     assert.ok(closeBox && closeBox.x >= 0 && closeBox.x + closeBox.width <= viewport.width);

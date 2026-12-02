@@ -975,13 +975,13 @@
   "card.records": {"en":"Open evidence records", "ko":"근거 기록 열기"},
   "card.conductor": {"en":"Owner assessment", "ko":"담당자 판정"},
   "card.unrecorded": {"en":"Not recorded", "ko":"미기록"},
-  "ui.questions.search.loaded": {"en":"Search loaded questions", "ko":"불러온 질문 검색"},
-  "ui.questions.no.matches": {"en":"No matching loaded questions", "ko":"불러온 질문 중 검색 결과 없음"},
+  "ui.questions.search.loaded": {"en":"Search loaded messages", "ko":"불러온 메시지 검색"},
+  "ui.questions.no.matches": {"en":"No matching loaded messages", "ko":"불러온 메시지 중 검색 결과 없음"},
   "ui.agents.filter": {"en":"Performer filter", "ko":"보조자 필터"},
   "ui.agents.all": {"en":"All {0}", "ko":"전체 {0}"},
   "ui.agents.decisions": {"en":"Decision needed {0}", "ko":"결정 대기 {0}"},
   "ui.agents.failures": {"en":"Failed {0}", "ko":"실패 {0}"},
-  "ui.questions.matches": {"en":"{0} matches · {1} loaded questions", "ko":"검색 결과 {0}개 · 불러온 질문 {1}개"},
+  "ui.questions.matches": {"en":"{0} matches · {1} loaded messages", "ko":"검색 결과 {0}개 · 불러온 메시지 {1}개"},
   "ui.questions.attachmentMatch": {"en":"Attachment match: {0}", "ko":"첨부파일 일치: {0}"},
   "card.integration": {"en":"Integration", "ko":"통합 상태"},
   "card.remaining": {"en":"Remaining", "ko":"남은 작업"},
@@ -1935,7 +1935,7 @@
   "activity.factory.lessons.apply": {"en":"Record rule application", "ko":"규칙 적용 기록"},
   "ui.conversation.user": {"en":"You", "ko":"사용자"},
   "ui.conversation.history": {"en":"Conversation history", "ko":"대화 내역"},
-  "ui.user.questions.and.history": {"en":"User questions and conversation history", "ko":"사용자 질문 및 대화 내역"},
+  "ui.user.questions.and.history": {"en":"Sent messages and conversation history", "ko":"보낸 메시지 및 대화 내역"},
   "ui.conversation.lists": {"en":"Conversation lists", "ko":"대화 목록"},
   "ui.conversation.empty": {"en":"No conversation history.", "ko":"대화 내역이 없습니다."},
   "ui.task.history.empty": {"en":"No task history.", "ko":"작업 내역이 없습니다."},
@@ -2780,8 +2780,8 @@
     "ko": "현재 실행 중지"
   },
   "ui.user.questions": {
-    "en": "User questions",
-    "ko": "사용자 질문"
+    "en": "Sent messages",
+    "ko": "보낸 메시지"
   },
   "ui.jump.to.latest.message": {
     "en": "Jump to latest message",
@@ -3387,8 +3387,8 @@
     "ko": " · 첨부 제거"
   },
   "ui.no.user.questions.yet": {
-    "en": "No user questions yet.",
-    "ko": "아직 사용자 질문이 없습니다."
+    "en": "No sent messages yet.",
+    "ko": "아직 보낸 메시지가 없습니다."
   },
   "ui.message.with.attachments": {
     "en": "Message with attachments",
@@ -3403,8 +3403,8 @@
     "ko": "불러올 담당자 세션이 없습니다."
   },
   "ui.user.questions.2eec27": {
-    "en": "User questions (",
-    "ko": "사용자 질문 ("
+    "en": "Sent messages (",
+    "ko": "보낸 메시지 ("
   },
   "ui.getting.sleepy": {
     "en": "Getting sleepy",
@@ -4489,6 +4489,34 @@
     "en": "Update the Agent Factory plugin and Codex to versions that support the selected task mode.",
     "ko": "선택한 작업 모드를 지원하는 버전으로 Agent Factory 플러그인과 Codex를 업데이트하세요."
   },
+  "ui.notice.repeated": {
+    "en": "{0} times",
+    "ko": "{0}회"
+  },
+  "ui.notice.repeated.at": {
+    "en": "{0} times · last {1}",
+    "ko": "{0}회 · 마지막 {1}"
+  },
+  "ui.notice.provider": {
+    "en": "The provider",
+    "ko": "공급자"
+  },
+  "ui.notice.signin": {
+    "en": "{0} needs you to sign in again, so the run did not start. Sign in again under Settings > Providers, then send the message again.",
+    "ko": "{0} 로그인이 필요해 실행하지 못했습니다. 설정의 공급자에서 다시 로그인한 뒤 다시 보내 주세요."
+  },
+  "ui.notice.signin.command": {
+    "en": "{0} needs you to sign in again, so the run did not start. Sign in again in a terminal ({1}), then send the message again.",
+    "ko": "{0} 로그인이 필요해 실행하지 못했습니다. 터미널에서 다시 로그인({1})한 뒤 다시 보내 주세요."
+  },
+  "ui.notice.run.record.missing": {
+    "en": "A deleted run record ({0}, {1}) could not be read. Some helper status may not show; you can keep using this chat.",
+    "ko": "지워진 실행 기록({0}, {1})을 읽지 못했습니다. 보조자 상태가 일부 보이지 않을 수 있지만 대화는 계속하실 수 있습니다."
+  },
+  "ui.notice.file.missing": {
+    "en": "A file was not found: {0}",
+    "ko": "파일을 찾지 못했습니다: {0}"
+  },
   "ui.the.current.agent.factory.runtime.has.an.incompatible.0.image.transfer.contract": {
     "en": "The current Agent Factory runtime has an incompatible {0} image transfer contract. ",
     "ko": "현재 Agent Factory 런타임의 {0} 이미지 전송 계약이 호환되지 않습니다. "
@@ -4740,8 +4768,8 @@
     "ko": "대기 메시지 {0}개 · 목록 펼치기/접기"
   },
   "toolbar.questions": {
-    "en": "User questions ({0})",
-    "ko": "사용자 질문 ({0})"
+    "en": "Sent messages ({0})",
+    "ko": "보낸 메시지 ({0})"
   },
   "attachment.open": {
     "en": "{0} · Open original",

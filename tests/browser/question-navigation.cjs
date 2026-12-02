@@ -92,7 +92,7 @@ async function checkQuestionNavigation(page) {
   await page.locator('#question-button').click();
   await search.fill('<no matching question>');
   assert.equal(await items.count(), 0);
-  assert.match(await page.locator('#question-list').innerText(), /No matching loaded questions/);
+  assert.match(await page.locator('#question-list').innerText(), /No matching loaded messages/);
   await search.fill('');
   assert.equal(await items.count(), 100);
   await page.keyboard.press('Escape');

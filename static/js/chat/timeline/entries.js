@@ -5,7 +5,7 @@ globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 globalThis.AgentFactoryChat.entries = function (host) {
   "use strict";
 
-  const { vscode, persist, t, localizedText, assistantDisplayText, chatMarkdown, timeline, chatTerminal, followingLatest, createModeIcon, createId, pendingPreviews, messageRenderKeys, messageElements, eventVersion, hasTranscriptSelection, scheduleTimelineRender, renderTimeline } = host;
+  const { vscode, persist, t, localizedText, assistantDisplayText, chatMarkdown, timeline, chatTerminal, followingLatest, readerOwnsScroll, updateAutoScrollControl, createModeIcon, createId, pendingPreviews, messageRenderKeys, messageElements, eventVersion, hasTranscriptSelection, scheduleTimelineRender, renderTimeline } = host;
   let state, chatTaskFlow, chatActivities, chatInterview;
   function connect() {
     ({ state, chatTaskFlow, chatActivities, chatInterview } = host);
@@ -25,22 +25,83 @@ globalThis.AgentFactoryChat.entries = function (host) {
       (!previous.runId || !current.runId || previous.runId === current.runId);
   }
 
+  // Restoring also joins repeated notices saved by older versions, which stacked the same notice once per arrival
+  // (single-uiux audit #5, 2026-12-02: the same error three times in a row).
   function collapseCancellationNotices(events) {
     const retained = [];
     for (const event of events) {
-      if (!isDuplicateCancellation(retained.at(-1), event)) retained.push(event);
+      const previous = retained.at(-1);
+      if (isDuplicateCancellation(previous, event)) continue;
+      if (sameNotice(previous, event)) {
+        retained[retained.length - 1] = { ...previous, count: (previous.count || 1) + (event.count || 1), lastAt: event.lastAt ?? event.at ?? previous.lastAt };
+        continue;
+      }
+      retained.push(event);
     }
     return retained;
   }
 
+  function sameNotice(previous, current) {
+    return previous?.type === "notice" && current?.type === "notice" && previous.level === current.level && previous.text === current.text;
+  }
+
+  // A notice that repeats while only notices follow it is one line with its count and last time (single-uiux audit #5:
+  // a failing background delivery stacked the same error three times, with nothing to act on).
   function appendNotice(level, text, localization = globalThis.AgentFactoryI18n.describe(text)) {
     if (typeof text !== "string" || !text) {
       return;
     }
     if (level === "error") chatTaskFlow.releaseWorkflowDecisions();
-    state.timeline.push({ type: "notice", id: createId(), level, text, localization });
+    const now = Date.now();
+    let repeated;
+    for (let index = state.timeline.length - 1; index >= 0 && state.timeline[index].type === "notice"; index--) {
+      if (sameNotice(state.timeline[index], { type: "notice", level, text })) { repeated = state.timeline[index]; break; }
+    }
+    if (repeated) {
+      repeated.count = (repeated.count || 1) + 1;
+      repeated.lastAt = now;
+    } else {
+      state.timeline.push({ type: "notice", id: createId(), level, text, localization, at: now });
+    }
     renderTimeline();
     persist();
+    if (level === "error" && !repeated) revealNotice(state.timeline.at(-1));
+  }
+
+  // A new error is where the run stopped: the reader who scrolled up sees why instead of only "실행 실패" with an unseen
+  // count (single-uiux audit #4). Like the jump button, it returns to the latest entry and follows it again, so entries
+  // that settle afterwards keep it in view. A repeat, a selection, the conductor chat's reader-owned scrolling and
+  // automatic scrolling switched off leave the position alone.
+  function revealNotice(event) {
+    if (!event || !state.autoScroll || followingLatest() || readerOwnsScroll() || hasTranscriptSelection()) return;
+    // A notice outside the shown history page (the reader paging older history) is not rendered and stays unseen.
+    if (!messageElements.get(event.id)?.isConnected) return;
+    host.followLatest = true;
+    updateAutoScrollControl();
+    timeline.scrollTop = timeline.scrollHeight;
+  }
+
+  /**
+   * What a raw error notice means and what the user can do, for the errors whose cause is known (single-uiux audit #5,
+   * #12): a provider sign-in that ended, and a run record that was deleted. The raw text stays the notice's tooltip.
+   * Returns a localization descriptor, or undefined to show the notice as it came.
+   */
+  function noticeGuide(text) {
+    if (typeof text !== "string") return undefined;
+    if (/failed to authenticate|authentication (?:failed|required|expired)|not (?:logged|signed) in|(?:log ?in|sign in) again|login (?:expired|required)|(?:invalid|expired) (?:api key|oauth token|access token)/i.test(text)) {
+      const provider = text.match(/\b(claude|codex|antigravity|gemini)\b/i)?.[1];
+      const name = provider ? provider[0].toUpperCase() + provider.slice(1).toLowerCase() : "";
+      const command = text.match(/`((?:claude|codex|agy|gemini)\b[^`]*?\blog ?in\b[^`]*)`/i)?.[1];
+      return command ? { key: "ui.notice.signin.command", values: [name || t("ui.notice.provider"), command] }
+        : { key: "ui.notice.signin", values: [name || t("ui.notice.provider")] };
+    }
+    const missing = text.match(/\bENOENT\b[^']*'([^']+)'/);
+    if (missing) {
+      const run = missing[1].match(/\/runs\/run-(\d{4})(\d{2})(\d{2})T[^/]*?-([0-9a-f]{6,})(?:\/|$)/);
+      if (run) return { key: "ui.notice.run.record.missing", values: [run[1] + "-" + run[2] + "-" + run[3], run[4]] };
+      return { key: "ui.notice.file.missing", values: [missing[1].split("/").filter(Boolean).at(-1) || missing[1]] };
+    }
+    return undefined;
   }
 
   function indexedTimeline() {
@@ -330,6 +391,6 @@ globalThis.AgentFactoryChat.entries = function (host) {
     pendingPreviews.clear();
   }
 
-  return { connect, isDuplicateCancellation, collapseCancellationNotices, appendNotice, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, cancelScheduledPreviews,
+  return { connect, isDuplicateCancellation, collapseCancellationNotices, appendNotice, noticeGuide, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, cancelScheduledPreviews,
     get pendingPreviews() { return pendingPreviews; } };
 };

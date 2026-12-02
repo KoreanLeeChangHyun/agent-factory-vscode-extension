@@ -33,6 +33,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     timeline,
     chatTerminal,
     followingLatest,
+    readerOwnsScroll,
+    updateAutoScrollControl,
     createModeIcon,
     createId,
     pendingPreviews,
@@ -46,9 +48,10 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     get chatTaskFlow() { return chatTaskFlow; },
     get chatActivities() { return chatActivities; },
     get chatInterview() { return chatInterview; },
-    get selectionRenderPending() { return host.selectionRenderPending; }, set selectionRenderPending(value) { host.selectionRenderPending = value; }
+    get selectionRenderPending() { return host.selectionRenderPending; }, set selectionRenderPending(value) { host.selectionRenderPending = value; },
+    get followLatest() { return host.followLatest; }, set followLatest(value) { host.followLatest = value; }
   });
-  const { isDuplicateCancellation, collapseCancellationNotices, appendNotice, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, cancelScheduledPreviews } = entries;
+  const { isDuplicateCancellation, collapseCancellationNotices, appendNotice, noticeGuide, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, cancelScheduledPreviews } = entries;
 
   function secureMessage(event) {
     return event.secureInput === true || state.secureMessageIds.includes(event.id);
@@ -187,7 +190,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
   // streamed changes, restored history and the chat as it opens are not read out (templates/chat.html #timeline-announcer).
   let announcer, announcedIds, announceTimer;
   function plainExcerpt(text) {
-    const plain = String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/[`*_#>|~[\]()]/g, " ").replace(/\s+/g, " ").trim();
+    const plain = String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/<agent-factory-[\w-]+\b[^\n]*/g, " ").replace(/[`*_#>|~[\]()]/g, " ").replace(/\s+/g, " ").trim();
     return plain.length > 300 ? plain.slice(0, 300) + "…" : plain;
   }
   function announce(events) {
@@ -200,8 +203,12 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     for (const event of candidates) announcedIds.add(event.id);
     const latest = fresh.at(-1);
     if (!latest) return;
-    const text = latest.type === "notice" ? localizedText(latest.text, latest.localization)
-      : t("ui.timeline.announce.answer", plainExcerpt(assistantDisplayText(latest.text)));
+    const guide = latest.type === "notice" ? noticeGuide(latest.text) : undefined;
+    const excerpt = latest.type === "notice" ? "" : plainExcerpt(assistantDisplayText(latest.text));
+    // An answer that is only an interview marker is the question dock's to present, not words to read out here.
+    if (latest.type !== "notice" && !excerpt) return;
+    const text = guide ? t(guide.key, ...guide.values) : latest.type === "notice" ? localizedText(latest.text, latest.localization)
+      : t("ui.timeline.announce.answer", excerpt);
     // Clearing first lets the same words be announced again.
     announcer.textContent = "";
     clearTimeout(announceTimer);
@@ -517,8 +524,19 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         mark.className = "notice-mark";
         mark.textContent = event.level === "error" || event.level === "cancelled" ? "×" : event.level === "warning" ? "!" : "i";
         const text = document.createElement("span");
-        text.textContent = localizedText(event.text, event.localization);
+        text.className = "notice-text";
+        // A known cause reads as what happened and what to do; the words as they came stay in the tooltip.
+        const shown = localizedText(event.text, event.localization), guide = noticeGuide(event.text);
+        text.textContent = guide ? t(guide.key, ...guide.values) : shown;
+        if (guide) text.title = shown;
         content.append(mark, text);
+        if (event.count > 1) {
+          const repeat = document.createElement("span");
+          repeat.className = "notice-repeat";
+          const last = Number.isFinite(event.lastAt) ? new Date(event.lastAt).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" }) : "";
+          repeat.textContent = last ? t("ui.notice.repeated.at", event.count, last) : t("ui.notice.repeated", event.count);
+          content.append(repeat);
+        }
       } else if (event.presentation) {
         chatOutputPresenter.render(content, event);
         message.hidden = !content.hasChildNodes();

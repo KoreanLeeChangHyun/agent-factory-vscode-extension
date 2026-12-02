@@ -110,6 +110,7 @@ const scenarios = [
   ['--status-role-settings-only', page => checkStatusRoleSettings(page), true],
   ['--decision-approval-only', page => require('./decision-approval.cjs').checkDecisionApproval(page), true],
   ['--cancellation-notice-only', page => require('./cancellation-notice.cjs').checkCancellationNotice(page), true],
+  ['--repeated-notices-only', page => require('./cancellation-notice.cjs').checkRepeatedNotices(page), true],
   ['--factory-bot-only', page => checkFactoryBot(page), true],
   ['--bot-talk-only', page => require('./bot-talk.cjs').checkBotTalk(page), true],
   ['--bot-prompt-only', page => require('./bot-talk.cjs').checkBotPrompt(page), true],

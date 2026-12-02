@@ -757,6 +757,11 @@
 .interview-dock-input:focus { outline: none; border-color: var(--af-focus-color); }
 .interview-dock-input:disabled { opacity: var(--af-disabled-opacity); }
 .interview-dock-input::placeholder { color: var(--af-muted); }
+/* The answer's one place: a labelled row with its own send button, apart from the main composer (single-chat audit #11). */
+.interview-dock-reply { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+.interview-dock-reply-label { flex: none; align-self: center; color: var(--af-muted); font-size: 12px; font-weight: 600; }
+.interview-dock-reply .interview-dock-input { flex: 1 1 auto; width: auto; min-width: 0; }
+.interview-dock-send { flex: none; }
 .interview-dock-table th,
 .interview-dock-table td { padding: 4px 8px; border: 1px solid var(--af-border); text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
 .interview-dock-table th { color: var(--af-muted); font-weight: 600; white-space: nowrap; }

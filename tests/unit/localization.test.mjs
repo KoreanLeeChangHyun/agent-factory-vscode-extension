@@ -27,7 +27,7 @@ test('dynamic labels preserve filenames, commands, IDs and parameter-like source
   assert.equal(i18n.format('attachment.open', 'en', source), source + ' · Open original');
   assert.equal(i18n.format('status.runningAgents', 'ko', 2, 1), '작업 2 · 검증 1 진행 중');
   assert.equal(i18n.format('tools.count', 'ko', 3), '도구 3개');
-  assert.equal(i18n.format('toolbar.questions', 'ko', 4), '사용자 질문 (4)');
+  assert.equal(i18n.format('toolbar.questions', 'ko', 4), '보낸 메시지 (4)');
   const rendered = i18n.format('shortcuts.prompt.editNamed', 'en', source);
   const descriptor = i18n.describe(rendered);
   assert.equal(i18n.resolve(descriptor, 'ko', rendered), '단축어 ' + source + ' 수정');

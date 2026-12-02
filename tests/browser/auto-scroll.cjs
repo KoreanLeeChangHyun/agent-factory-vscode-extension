@@ -211,7 +211,14 @@ async function checkAutoScroll(page) {
     // The bot now retains a draggable viewport position. The jump control belongs to the transcript.
     const send = await page.locator('#send-button').boundingBox();
     assert.ok(Math.abs(send.x + send.width / 2 - (jump.x + jump.width / 2)) <= 1, 'Jump button is centered on the send-button column');
-    assert.ok(Math.abs(region.y + region.height - jump.y - jump.height - 12) <= 1, 'Jump button sits just above the composer');
+    assert.ok(Math.abs(region.y + region.height - jump.y - jump.height - 3) <= 1, 'Jump button sits just above the composer');
+    // The button sits on a plain band across the view's last lines, not on the conversation's words (single-uiux audit
+    // #17): the words beside it are hidden behind the band, not overlaid by the button.
+    const band = await page.locator('#jump-to-bottom').evaluate(button => {
+      const style = getComputedStyle(button);
+      return { shadow: style.boxShadow, clip: style.clipPath };
+    });
+    assert.ok(/ 0px 0px 0px \d{3,}(?:\.\d+)?px/.test(band.shadow) && band.clip.startsWith('inset('), JSON.stringify(band));
     assert.ok(jump.x >= 0 && jump.x + jump.width <= width && jump.y >= 0 && jump.y + jump.height <= 740, 'Jump control stays in the viewport');
   }
   // The button is opaque even when the theme's widget and hover colours carry alpha (Human 2026-11-14, message 47f7e971):
