@@ -10,6 +10,7 @@ import { runUiInNewContext as runInNewContext } from "../support/ui-localization
 import { build } from "esbuild";
 import { importTypeScript } from "../support/import-typescript.mjs";
 import { readChatSource } from "../support/chat-source.mjs";
+import { eventsHeader, publishRunEvents, screenRootOf } from "../support/screen-events.mjs";
 
 const runtimeTestHome = await mkdtemp(join(tmpdir(), "af-extension-home-"));
 process.env.AGENT_FACTORY_HOME = runtimeTestHome;
@@ -126,11 +127,12 @@ test("managed snapshots recover atomic replacement without accepting unsafe path
     assert.equal(closes, opens);
   }
   mode = 'regular'; remaining = 1; opens = closes = 0;
-  const directory = join(root, 'agents', 'main-one', 'runs', 'run-one');
-  await mkdir(directory, { recursive: true });
-  target = join(directory, 'events.jsonl');
-  await writeFile(target, '{}\n');
+  // The live display reads the run's events snapshot (unit E3); one replaced while it is read is refused, not mixed.
+  target = join(root, 'screen', 'events', 'main-one', 'run-one.jsonl');
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, JSON.stringify(eventsHeader('main-one', 'run-one')) + '\n');
   client.location = async () => ({ agentsRoot: join(root, 'agents') });
+  client.screenRoot = async () => join(root, 'screen');
   await assert.rejects(client.updates('main-one', 'run-one', 0), /replaced/i);
   assert.equal(opens, 1);
   assert.equal(closes, 1);
@@ -263,13 +265,19 @@ test("failed results expose provider errors and retain fallback diagnostics", as
   assert.deepEqual((await result()).error, error);
   const message = "Selected model is at capacity. Please try a different model.";
   const eventsPath = join(runRoot, "events.jsonl");
+  // The failure message comes from the run's events snapshot (unit E3), which the plugin writes from this log.
+  const snapshot = join(screenRootOf(agentsRoot(root)), "events", "main-test", "run-test.jsonl");
   for (const event of [{ type: "error", message }, { type: "turn.failed", error: { message } }]) {
+    await rm(snapshot, { force: true }); await rm(join(dirname(snapshot), ".run-test.cursor.json"), { force: true });
     await writeFile(eventsPath, "malformed\n" + JSON.stringify(event) + "\n");
+    publishRunEvents(agentsRoot(root), root, "main-test", "run-test");
     assert.deepEqual((await result()).error, { ...error, message });
   }
   await appendFile(eventsPath, JSON.stringify({ type: "turn.started" }) + "\n");
+  publishRunEvents(agentsRoot(root), root, "main-test", "run-test");
   assert.deepEqual((await result()).error, error);
   await appendFile(eventsPath, JSON.stringify({ type: "error", message }));
+  publishRunEvents(agentsRoot(root), root, "main-test", "run-test");
   assert.deepEqual((await result()).error, error);
   await appendFile(eventsPath, "\n");
   await writeFile(join(runRoot, "state.json"), JSON.stringify({ status: "completed" }));
@@ -319,24 +327,28 @@ test("event snapshots preserve cursor replay, partial appends and replacement", 
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), 'agent-factory-events-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const path = join(agentsRoot(root), 'main-test/runs/run-test/events.jsonl');
+  // The live display reads the run's events snapshot (unit E3): append-only, one `seq` per event; the cursor is a seq.
+  const path = join(screenRootOf(agentsRoot(root)), 'events', 'main-test', 'run-test.jsonl');
   await mkdir(dirname(path), { recursive: true });
-  const line = JSON.stringify({ type: 'turn.started' });
-  await writeFile(path, line + '\n');
+  const line = seq => JSON.stringify({ seq, type: 'turn', phase: 'started' });
+  await writeFile(path, JSON.stringify(eventsHeader('main-test', 'run-test')) + '\n' + line(1) + '\n');
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
   const first = await client.updates('main-test', 'run-test', 0);
   assert.equal(first.cursor, 1);
   assert.equal(first.updates.length, 1);
   assert.deepEqual(await client.updates('main-test', 'run-test', 0), first);
   assert.deepEqual(await client.updates('main-test', 'run-test', 1), { cursor: 1, updates: [] });
-  await appendFile(path, line);
+  await appendFile(path, line(2));
   assert.deepEqual(await client.updates('main-test', 'run-test', 1), { cursor: 1, updates: [] });
   await appendFile(path, '\n');
   assert.equal((await client.updates('main-test', 'run-test', 1)).updates.length, 1);
   await rm(path);
   assert.deepEqual(await client.updates('main-test', 'run-test', 2), { cursor: 2, updates: [] });
-  await writeFile(path, line + '\n');
+  await writeFile(path, JSON.stringify(eventsHeader('main-test', 'run-test')) + '\n' + line(1) + '\n');
   assert.deepEqual(await client.updates('main-test', 'run-test', 0), first);
+  // A snapshot of a version this extension cannot show is refused instead of guessed.
+  await writeFile(path, JSON.stringify(eventsHeader('main-test', 'run-test', { schemaVersion: 9 })) + '\n');
+  await assert.rejects(client.updates('main-test', 'run-test', 0), /schema version/);
 });
 
 test("model catalog discovers new models and tolerates unavailable caches", async function (t) {
@@ -812,7 +824,8 @@ test("runtime client invokes official commands and reads the bounded managed res
       rate_limits: { primary: { used_percent: 3, window_minutes: 10_080 } }
     }
   }) + "\n");
-  const client = new AgentFactoryClient(fakeExec, projectRoot, "python3", codexHome);
+  // One instant: the plugin's snapshot writes below take time, and the project list is shared within one second.
+  const client = new AgentFactoryClient(fakeExec, projectRoot, "python3", codexHome, undefined, () => 1_000_000);
 
   assert.deepEqual(await client.listSessions(), [
     { agentId: "main-newer", sessionId: "session-newer", updatedAt: "2026-09-01T09:00:00Z", model: "gpt-5.6-sol" },
@@ -830,7 +843,15 @@ test("runtime client invokes official commands and reads the bounded managed res
   });
   assert.deepEqual(await client.status("main-test", "run-fake"), { status: "completed" });
   const eventsPath = join(agentsRoot(projectRoot), "main-test/runs/run-fake/events.jsonl");
-  await writeFile(eventsPath, [
+  // The live display reads the run's events snapshot (unit E3); each scenario below replaces the run's log, so the
+  // plugin writes a new snapshot of it (an append continues the same snapshot).
+  const snapshot = join(screenRootOf(agentsRoot(projectRoot)), "events", "main-test", "run-fake.jsonl");
+  const writeEvents = async text => {
+    await rm(snapshot, { force: true }); await rm(join(dirname(snapshot), ".run-fake.cursor.json"), { force: true });
+    await writeFile(eventsPath, text);
+    publishRunEvents(agentsRoot(projectRoot), projectRoot, "main-test", "run-fake");
+  };
+  await writeEvents([
     JSON.stringify({ type: "turn.started" }),
     JSON.stringify({ type: "item.started", item: { id: "command-1", type: "command_execution", command: "/usr/bin/zsh -lc 'npm run check'" } }),
     JSON.stringify({ type: "item.completed", item: { id: "command-1", type: "command_execution", command: "/usr/bin/zsh -lc 'npm run check'", exit_code: 0 } }),
@@ -872,11 +893,12 @@ test("runtime client invokes official commands and reads the bounded managed res
     ]
   });
   await appendFile(eventsPath, '{"type":"turn.completed"');
+  publishRunEvents(agentsRoot(projectRoot), projectRoot, "main-test", "run-fake");
   assert.deepEqual(await client.updates("main-test", "run-fake", 10), {
     cursor: 10,
     updates: []
   });
-  await writeFile(eventsPath, [
+  await writeEvents([
     { id: "native-output", aggregatedOutput: "native result\n", exit_code: 0 },
     { id: "legacy-output", aggregated_output: "legacy error\n", exit_code: 1 },
     { id: "empty-output", aggregatedOutput: "", exit_code: 0 },
@@ -890,7 +912,7 @@ test("runtime client invokes official commands and reads the bounded managed res
   assert.equal(outputUpdates[3].output.length, 32768);
   assert.ok(outputUpdates[3].output.endsWith("…"));
   const commentary = "전체 진행 설명 ".repeat(100);
-  await writeFile(eventsPath, [
+  await writeEvents([
     { type: "item.started", item: { id: "web-1", type: "webSearch", action: { type: "search", queries: ["첫 검색", "second query"] } } },
     { type: "item.completed", item: { id: "web-1", type: "webSearch", action: { type: "search", queries: ["첫 검색", "second query"] } } },
     { type: "item.completed", item: { id: "web-2", type: "web_search", query: "legacy query" } },
@@ -909,7 +931,7 @@ test("runtime client invokes official commands and reads the bounded managed res
   assert.equal(webUpdates.at(-1).text, "Web search failed");
   for (const type of ["openPage", "open_page", undefined]) {
     const url = "https://dictionary.cambridge.org/us/dictionary/english/wave";
-    await writeFile(eventsPath, [
+    await writeEvents([
       { type: "item.started", item: { id: "open-1", type: "webSearch", action: { type, url } } },
       { type: "item.completed", item: { id: "open-1", type: "webSearch", action: { type, url } } },
       { type: "item.completed", item: { id: "open-2", type: "web_search", action: { type, url }, error: "unavailable" } },
@@ -925,7 +947,7 @@ test("runtime client invokes official commands and reads the bounded managed res
     assert.equal(updates[1].text, "Opening webpage");
     assert.equal(updates[5].text, "Failed to open webpage");
   }
-  await writeFile(eventsPath, [
+  await writeEvents([
     { type: "native.commentary", text: "   " },
     { type: "native.commentary", text: commentary },
     { type: "item.completed", item: { id: "reasoning", type: "reasoning", text: "private reasoning" } }
@@ -934,7 +956,7 @@ test("runtime client invokes official commands and reads the bounded managed res
   assert.deepEqual(commentaryUpdates.filter((update) => update.kind === "commentary"), [{ kind: "commentary", text: commentary }]);
   assert.equal(commentaryUpdates[1].text, "Working");
 
-  await writeFile(eventsPath, [
+  await writeEvents([
     { type: "native.delta", stream: "commentary", id: "msg:1", text: "Work" },
     { type: "native.delta", stream: "final", id: "toolu", text: "결과" },
     { type: "native.delta", stream: "reasoning", id: "x", text: "hidden" },
@@ -945,7 +967,7 @@ test("runtime client invokes official commands and reads the bounded managed res
     { kind: "delta", stream: "final", id: "toolu", text: "결과" }
   ]);
 
-  await writeFile(eventsPath, [
+  await writeEvents([
     { type: "item.started", item: { id: "compact-1", type: "contextCompaction" } },
     { type: "item.completed", item: { id: "compact-1", type: "contextCompaction" } }
   ].map(JSON.stringify).join("\n") + "\n");
@@ -957,7 +979,7 @@ test("runtime client invokes official commands and reads the bounded managed res
     { kind: "status", text: "Context compaction completed" }
   ]);
 
-  await writeFile(eventsPath, [
+  await writeEvents([
     { type: "item.completed", item: { id: "read-1", type: "command_execution", command: "/bin/zsh -lc 'nl -ba src/a.ts | sed -n 1,20p'", exit_code: 0, durationMs: 42,
       commandActions: [{ type: "read", command: "nl -ba src/a.ts", name: "a.ts", path: join(projectRoot, "src/a.ts") }] } },
     { type: "item.completed", item: { id: "search-1", type: "command_execution", command: "rg -n TODO src", exit_code: 1,
@@ -1039,6 +1061,9 @@ test("runtime client refreshes changed context usage during a turn and forces th
   await mkdir(dirname(rolloutPath), { recursive: true });
   await writeFile(join(runRoot, "state.json"), JSON.stringify({ sessionId: "session-live" }));
   await writeFile(eventsPath, JSON.stringify({ type: "turn.started" }) + "\n");
+  // The live display reads the runs' events snapshots (unit E3), which the plugin writes from these logs.
+  const publish = run => publishRunEvents(agentsRoot(projectRoot), projectRoot, "main-test", run);
+  publish("run-live");
   const tokenCount = (inputTokens, rate_limits) => JSON.stringify({
     type: "event_msg",
     payload: {
@@ -1092,6 +1117,7 @@ test("runtime client refreshes changed context usage during a turn and forces th
     primary: { used_percent: 140, window_minutes: 10_080 }
   }));
   await appendFile(eventsPath, JSON.stringify({ type: "turn.completed" }) + "\n");
+  publish("run-live");
   assert.deepEqual(await client.updates("main-test", "run-live", 1), {
     cursor: 2,
     updates: [
@@ -1109,6 +1135,7 @@ test("runtime client refreshes changed context usage during a turn and forces th
       weeklyResetsAt: 1_790_953_200, fiveHourResetsAt: 1_790_506_200 }
   }));
   await writeFile(join(claudeRunRoot, "events.jsonl"), JSON.stringify({ type: "turn.started" }) + "\n");
+  publish("run-claude");
   assert.deepEqual((await client.updates("main-test", "run-claude", 0)).updates.slice(-2), [
     { kind: "usage", usedTokens: 40_000, contextWindowTokens: 1_000_000, weeklyUsedPercent: 19, weeklyResetsAt: 1_790_953_200,
       fiveHourUsedPercent: 25, fiveHourResetsAt: 1_790_506_200 },
@@ -1122,6 +1149,7 @@ test("runtime client refreshes changed context usage during a turn and forces th
     provider: "claude", contextUsage: { fiveHourUsedPercent: 80, fiveHourResetsAt: 1_790_709_600 }
   }));
   await writeFile(join(limitsOnlyRoot, "events.jsonl"), JSON.stringify({ type: "turn.started" }) + "\n");
+  publish("run-claude-limits");
   assert.deepEqual((await client.updates("main-test", "run-claude-limits", 0)).updates.at(-1),
     { kind: "accountLimits", limits: { provider: "claude", fiveHourUsedPercent: 80, fiveHourResetsAt: 1_790_709_600 } });
   now += 1_000;
@@ -1341,6 +1369,7 @@ test("native Goal events expose status and usage without turning a turn end into
     { type: "goal.continuing" },
     { type: "goal.updated", goal: { ...goal, status: "paused" } }
   ].map(JSON.stringify).join("\n") + "\n");
+  publishRunEvents(agentsRoot(root), root, "main-exact", "run-one"); // The plugin's events snapshot (unit E3).
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
   const updates = await client.updates("main-exact", "run-one", 0);
   assert.deepEqual(updates.updates.filter(update => update.kind === "goal"), [
@@ -1429,6 +1458,7 @@ test("framed repeated pause warnings retain the following normal progress event"
     { type: "goal.error", message: "warning two" },
     { type: "turn.completed" }
   ].map(value => JSON.stringify(value) + "\n").join(""));
+  publishRunEvents(agentsRoot(root), root, "main-exact", "run-one"); // The plugin's events snapshot (unit E3).
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
   const result = await client.updates("main-exact", "run-one", 0);
   assert.equal(result.cursor, 3);
@@ -1448,7 +1478,10 @@ test("runtime reads reject symlink ancestors and arbitrary result paths", async 
   await mkdir(external);
   await writeFile(join(external, "result.md"), "outside");
   await assert.rejects(client.readManagedResult(join(external, "result.md"), "main-test", "run-fake"), /outside the expected scope/);
-  await symlink(external, join(agentsRoot(root), "main-test"), "dir");
+  // The live display reads screen snapshots (unit E3); a symlinked ancestor of one is refused as before.
+  await writeFile(join(external, "run-fake.jsonl"), JSON.stringify(eventsHeader("main-test", "run-fake")) + "\n");
+  await mkdir(join(screenRootOf(agentsRoot(root)), "events"), { recursive: true });
+  await symlink(external, join(screenRootOf(agentsRoot(root)), "events", "main-test"), "dir");
   await assert.rejects(client.updates("main-test", "run-fake", 0), /Unsafe/);
   await assert.rejects(readFile(join(root, ".agent-factory")), { code: "ENOENT" });
 });
@@ -1644,18 +1677,34 @@ test("active run discovery includes queued runs, skips terminal runs and validat
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-reconnect-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
-  assert.equal(await client.activeRun("main-test"), undefined);
-  for (const [runId, status, agentId] of [["run-1", "queued", "main-test"], ["run-2", "completed", "main-test"], ["run-3", "running", "different-agent"]]) {
-    const path = join(agentsRoot(root), "main-test", "runs", runId, "state.json");
+  // The plugin judges the active run (agent screen snapshot activeRun, units P9 and E3): the real screen.py reads these
+  // runs, in its own private runtime home as the pending decision check does.
+  const execPath = new URL("../../../plugin/scripts/exec.py", import.meta.url).pathname;
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const home = await mkdtemp(join(tmpdir(), "af-active-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const binding = JSON.parse((await promisify(execFile)("python3", [execPath, "init", "--project-root", root, "--runtime-home", home])).stdout);
+  const client = new AgentFactoryClient(execPath, root);
+  client.location = async () => binding;
+  assert.equal(await client.activeRun("main-test"), undefined, "an agent with no runs has none");
+  // The test writes run files itself, so it leaves the change mark every runtime state write leaves (screen/.changes).
+  const changes = join(dirname(binding.agentsRoot), "screen", ".changes");
+  const write = async (path, value) => {
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify({ runId, agentId, status }));
+    await writeFile(path, JSON.stringify(value));
+    await mkdir(changes, { recursive: true, mode: 0o700 }); await writeFile(join(changes, "agent.main-test"), "");
+  };
+  await write(join(binding.agentsRoot, "main-test", "session.json"), { agentId: "main-test", role: "main" });
+  // Which run is active is the plugin's judgement now; it skips a state naming another agent than its folder (run-3).
+  for (const [runId, status, agentId] of [["run-1", "queued", "main-test"], ["run-2", "completed", "main-test"], ["run-3", "running", "different-agent"]]) {
+    await write(join(binding.agentsRoot, "main-test", "runs", runId, "state.json"), { runId, agentId, status });
   }
   assert.deepEqual(await client.activeRun("main-test"), { agentId: "main-test", runId: "run-1" });
-  await writeFile(join(agentsRoot(root), "main-test/runs/run-1/state.json"), JSON.stringify({ agentId: "main-test", runId: "run-1", status: "cancelled" }));
+  await write(join(binding.agentsRoot, "main-test/runs/run-1/state.json"), { agentId: "main-test", runId: "run-1", status: "cancelled" });
   assert.equal(await client.activeRun("main-test"), undefined);
+  await assert.rejects(client.activeRun("../main-test"), /Invalid/);
 });
-
 test("pending decision discovery uses the latest accepted run", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-decision-reconnect-"));
@@ -2012,6 +2061,7 @@ test("internal result reads stay hidden while child, mixed and failed reads rema
     { id: 'failed', command: `cat '${own}'`, exit_code: 1 }
   ];
   await writeFile(join(runRoot, 'events.jsonl'), cases.map(item => JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', ...item } })).join('\n') + '\n');
+  publishRunEvents(agentsRoot(root), root, 'main-test', 'run-fake');
   const client = new AgentFactoryClient(new URL('../fixtures/fake-exec.py', import.meta.url).pathname, root);
   const { updates } = await client.updates('main-test', 'run-fake', 0);
   assert.deepEqual(updates.filter(update => update.kind === 'activity').map(update => update.id), ['child', 'mixed', 'failed']);
@@ -2331,17 +2381,21 @@ test("runtime launch forwards the current CLI filename for new and existing sess
 });
 
 
-test("incremental logs retain split UTF-8 tails and use bounded per-run buffers", async (t) => {
+test("incremental event snapshots retain split UTF-8 tails and use bounded per-run positions", async (t) => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-incremental-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
-  const path = join(agentsRoot(root), "main-test/runs/run-log/events.jsonl");
-  await mkdir(dirname(path), { recursive: true });
-  const first = JSON.stringify({ type: "turn.started" }) + "\n";
-  await writeFile(path, first.repeat(2000));
+  // The run's events snapshot (unit E3) grows by appends; each poll reads only its new byte tail.
+  const events = join(screenRootOf(agentsRoot(root)), "events", "main-test");
+  const path = join(events, "run-log.jsonl");
+  await mkdir(events, { recursive: true });
+  const line = seq => JSON.stringify({ seq, type: "turn", phase: "started" }) + "\n";
+  const header = runId => JSON.stringify(eventsHeader("main-test", runId)) + "\n";
+  await writeFile(path, header("run-log") + Array.from({ length: 2000 }, (_, index) => line(index + 1)).join(""));
   const initial = await client.updates("main-test", "run-log", 0);
-  const next = Buffer.from(JSON.stringify({ type: "native.commentary", text: "한글 완료" }) + "\n");
+  assert.equal(initial.cursor, 2000);
+  const next = Buffer.from(JSON.stringify({ seq: 2001, type: "commentary", text: "한글 완료" }) + "\n");
   const split = next.indexOf(Buffer.from("한")) + 1;
   await appendFile(path, next.subarray(0, split));
   const allocations = [];
@@ -2354,19 +2408,15 @@ test("incremental logs retain split UTF-8 tails and use bounded per-run buffers"
     assert.equal(result.cursor, 2001);
     assert.ok(result.updates.some(update => update.text === "한글 완료"));
   } finally { Buffer.alloc = allocate; }
-  assert.ok(Math.max(...allocations) < 4096, "append must not allocate or reread the full log");
-  for (let i = 0; i < 18; i++) {
-    const other = join(agentsRoot(root), `main-test/runs/run-${i}/events.jsonl`);
-    await mkdir(dirname(other), { recursive: true });
-    await writeFile(other, first);
+  assert.ok(Math.max(...allocations) < 4096, "append must not allocate or reread the full snapshot");
+  for (let i = 0; i < 70; i++) {
+    await writeFile(join(events, `run-${i}.jsonl`), header(`run-${i}`) + line(1));
     await client.updates("main-test", `run-${i}`, 0);
   }
-  assert.equal(client.eventSnapshots.size, 16);
-  await writeFile(path, first);
+  assert.equal(client.screen.positions.size, 64);
+  await writeFile(path, header("run-log") + line(1));
   assert.equal((await client.updates("main-test", "run-log", 0)).cursor, 1);
 });
-
-
 test("cached run discovery observes new runs and changed state", async (t) => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-run-cache-"));
@@ -2395,28 +2445,39 @@ test("cached run discovery observes new runs and changed state", async (t) => {
   assert.equal(parseClientMessage({ ...request, workAgentId: undefined }), undefined);
 });
 
-test("status snapshots avoid process starts until file changes or liveness expires", async t => {
+test("run status comes from the agent snapshot without a process; runs it does not show ask the plugin", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
-  const root = await mkdtemp(join(tmpdir(), "af-status-cache-"));
+  const root = await mkdtemp(join(tmpdir(), "af-status-snapshot-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const path = join(agentsRoot(root), "main-status", "runs", "run-one", "state.json");
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ status: "running" }));
-  const client = new AgentFactoryClient("/unused/exec.py", root);
+  let now = Date.parse("2026-12-03T09:00:00.000Z");
+  const client = new AgentFactoryClient("/unused/exec.py", root, "python3", undefined, undefined, () => now);
   client.location = async () => ({ agentsRoot: agentsRoot(root) });
+  client.screenRoot = async () => screenRootOf(agentsRoot(root));
   let calls = 0;
-  client.command = async () => { calls++; return { run: JSON.parse(await readFile(path, "utf8")) }; };
-  assert.equal((await client.status("main-status", "run-one")).status, "running");
-  await client.status("main-status", "run-one");
+  client.command = async () => { calls++; return { run: { status: "completed" } }; };
+  // Each run status transition is published to the agent snapshot when it happens (unit E3).
+  const path = join(screenRootOf(agentsRoot(root)), "agents", "main-status.json");
+  await mkdir(dirname(path), { recursive: true });
+  const write = (run, freshUntil = "2026-12-03T09:00:05.000Z") => writeFile(path, JSON.stringify({
+    kind: "agent", schemaVersion: 1, revision: 1, generatedAt: "2026-12-03T09:00:00.000Z", freshUntil, agentId: "main-status",
+    runs: run.judgement.active ? [run] : [], latestRun: run }));
+  await write({ runId: "run-one", status: "running", taskMode: "work", judgement: { active: true } });
+  // The plugin's judgement comes along: run tracking ends a run when the plugin says so (`ended`), not by a status list.
+  assert.deepEqual(await client.status("main-status", "run-one"), { status: "running", ended: false, taskMode: "work" });
+  assert.equal(calls, 0);
+  now += 1_000;
+  await write({ runId: "run-one", status: "completed", judgement: { active: false } }, null);
+  assert.deepEqual(await client.status("main-status", "run-one"), { status: "completed", ended: true });
+  assert.equal(calls, 0);
+  // A run the snapshot does not show, and an active run whose snapshot is past freshUntil, are read through the plugin.
+  now += 1_000;
+  assert.equal((await client.status("main-status", "run-older")).status, "completed");
   assert.equal(calls, 1);
-  await writeFile(path, JSON.stringify({ status: "completed" }));
-  assert.equal((await client.status("main-status", "run-one")).status, "completed");
+  await write({ runId: "run-two", status: "running", judgement: { active: true } });
+  now = Date.parse("2026-12-03T09:00:06.000Z");
+  assert.equal((await client.status("main-status", "run-two")).status, "completed");
   assert.equal(calls, 2);
-  const snapshot = [...client.statusSnapshots.values()][0]; snapshot.observedAt -= 1001;
-  await client.status("main-status", "run-one");
-  assert.equal(calls, 3);
 });
-
 test("structured child references work without parent logs or a project-wide list", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-child-index-"));

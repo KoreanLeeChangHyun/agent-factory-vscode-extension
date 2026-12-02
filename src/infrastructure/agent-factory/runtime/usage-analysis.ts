@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import type { LogIssue, LogRun, UsageRunAnalysis, UsageResource } from "../../../protocol/messages";
 import { checkManagedComponents, isMissingFile, readManagedBytes } from "./managed-files";
 import { historyPresentation } from "../../../modules/timeline";
-import { summarizeCommand, summarizeReadActivity } from "./run-events";
+import { summarizeCommand, summarizeReadActivity } from "./runs/run-events";
 
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string | undefined => typeof value === "string" ? value : undefined;

@@ -99,10 +99,10 @@ globalThis.AgentFactoryChat.interview = function (host) {
     const open = state.pendingDecisionRunId;
     return Boolean(open) && (event.runId ? event.runId === open : indexedTimeline().latestTurn === event);
   }
-  // A question that no open decision holds (its run ended without needing the Human) is answered by an ordinary message;
-  // its choices are offered while that message would be the next one the agent reads: nothing running, nothing waiting.
+  // A question no open decision holds is answered by an ordinary message: its choices open when nothing waits and no run
+  // goes on as the plugin reports it (unit E3: the agent snapshot's status of the followed run, `run.observed`).
   function nextMessageAnswers() {
-    return !state.running && !state.pendingRequests?.length;
+    return !(state.running && !globalThis.AgentFactoryRunStatus.settled.includes(state.runExecutionStatus)) && !state.pendingRequests?.length;
   }
   // The owner session an answer of a conductor chat came from: its own agent, the run's recorded owner, or the route of the
   // message it answers.

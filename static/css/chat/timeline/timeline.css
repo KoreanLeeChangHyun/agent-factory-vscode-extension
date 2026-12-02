@@ -380,14 +380,10 @@ button.act-row { cursor: pointer; }
 .act-mark.is-running + .act-icon,
 .act-row-wrap[data-phase="failed"] .act-icon { visibility: hidden; }
 .act-row-wrap[data-phase="failed"] .act-mark { color: var(--af-cli-failure); font-weight: 700; }
-/* A running row shows the common spinner (activity-rows.js, unit E12) in the link colour of its verb. A mark drawn
-   without it (timeline/activities.js, converted when its owner unit moves it) draws the same spinner from the tokens. */
+/* A running row shows the common spinner (activity-rows.js and the helper box of timeline/activities.js, units E12 and
+   E3) in the link colour of its verb. */
 .act-mark.is-running { color: var(--af-cli-link); }
 .act-mark .af-spinner { vertical-align: -0.1em; }
-.act-mark.is-running:not(:has(.af-spinner))::before {
-  content: ""; display: inline-block; box-sizing: border-box; width: var(--af-spinner-size); height: var(--af-spinner-size);
-  border: var(--af-spinner-stroke) solid color-mix(in srgb, currentColor 22%, transparent); border-top-color: currentColor;
-  border-radius: 50%; vertical-align: -0.1em; animation: af-spin var(--af-spin-period) linear infinite; }
 
 .act-icon {
   position: absolute;
@@ -527,6 +523,12 @@ button.act-row { cursor: pointer; }
 .notice-mark {
   color: var(--notice-color);
   font-weight: 700; }
+/* A repeated notice is one line; how often and when it last came sit after its words, quiet (single-uiux audit #5). */
+.notice-repeat {
+  flex: none;
+  color: var(--af-cli-muted);
+  font-size: 0.92em;
+  white-space: nowrap; }
 
 .message-notice:is([data-level="warning"], [data-level="cancelled"], [data-level="error"]) .message-content {
   color: color-mix(in srgb, var(--notice-color) 75%, var(--af-cli-foreground)); }
@@ -735,15 +737,7 @@ button.act-row { cursor: pointer; }
   color: color-mix(in srgb, var(--af-card-accent) 70%, var(--af-foreground));
   white-space: normal;
   overflow-wrap: anywhere; }
-/* The status dot's size and pulse (base/components/status-dot.css); the card draws it until timeline/activities.js
-   builds the component itself (its owner unit). */
-.managed-agent-status::before {
-  width: var(--af-status-dot-size);
-  height: var(--af-status-dot-size);
-  flex: none;
-  border-radius: 50%;
-  background: var(--af-card-accent);
-  content: ""; }
+/* The status mark is the common status dot (af-status-dot, unit E3), built by timeline/activities.js. */
 
 .managed-agent-progress { color: var(--af-muted); font-size: 12px; }
 .managed-agent-facts { margin: 8px 0; font-size: 12px; line-height: 1.6; min-width: 0; }
@@ -910,10 +904,10 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
 .owner-room-text .session-mention { border-radius: 3px; padding: 0 2px; background: color-mix(in srgb, var(--vscode-textLink-foreground, #4daafc) 14%, transparent); }
 .jump-to-bottom {
   position: absolute;
-  /* Right edge, centered on the composer's send-button column, just above the composer. */
+  /* Right edge, centered on the composer's send-button column, just above the composer on the band under it. */
   right: 28px;
-  bottom: 12px;
-  z-index: 1;
+  bottom: 3px;
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 36px;
@@ -926,7 +920,11 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
      showing through the button (Human 2026-11-14, message 47f7e971: "투명도 있는 거 좀 이상한거 같음"). */
   --jump-surface: var(--vscode-editorWidget-background, var(--af-chat-background));
   background: linear-gradient(var(--jump-surface), var(--jump-surface)), var(--vscode-editor-background, #1e1e1e);
-  box-shadow: 0 2px 8px #0004;
+  /* The button sits on a plain band across the view's last lines, not on the conversation's words (single-uiux audit #17:
+     its unseen count covered a helper box's right side). The band is only paint: nothing moves as the button comes and
+     goes, a pointer reaches the words through it, and it stops short of the scroll bar. */
+  box-shadow: 0 2px 8px #0004, 0 0 0 100vmax var(--af-chat-background, var(--vscode-editor-background, #1e1e1e));
+  clip-path: inset(-6px -18px -6px -100vmax);
   cursor: pointer; }
 .jump-to-bottom[hidden] { display: none; }
 .jump-to-bottom:hover { background: linear-gradient(var(--af-list-hover), var(--af-list-hover)), linear-gradient(var(--jump-surface), var(--jump-surface)), var(--vscode-editor-background, #1e1e1e); }
@@ -1072,6 +1070,8 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
 .interview-record p { margin: 0; }
 .interview-record-question { font-weight: 600; }
 .interview-record-decision { color: var(--af-muted); }
+/* An answer's "질문 [1/2]:" heading shows the interview's question mark instead of the raw prefix (single-chat audit #8). */
+.interview-question-heading .interview-question-mark { margin-right: 8px; vertical-align: 1px; font-weight: 600; }
 
 /* Editing keeps the original turn visible until the runtime accepts the rewind. */
 .message-edit { position: absolute; top: 4px; right: 36px; }

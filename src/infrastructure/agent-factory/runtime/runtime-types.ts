@@ -53,6 +53,8 @@ export interface RuntimeImageInput {
 }
 
 export interface RunStatus {
+  /** The plugin's judgement that the run no longer goes on (agent snapshot `judgement.active` false, unit E3). */
+  readonly ended?: boolean;
   readonly taskMode?: TaskMode;
   readonly error?: { readonly code: string; readonly message: string };
   readonly goalError?: string;

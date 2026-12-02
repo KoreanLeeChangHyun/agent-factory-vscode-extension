@@ -1,31 +1,58 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, writeFile, rm, symlink, mkdir, readdir } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, symlink, mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { importTypeScript } from '../support/import-typescript.mjs';
+import { publishRunEvents } from '../support/screen-events.mjs';
 
-const { generatedImages } = await importTypeScript('src/infrastructure/agent-factory/runtime/generated-images.ts');
-const { progressUpdates } = await importTypeScript('src/infrastructure/agent-factory/runtime/run-events.ts');
+const { imageOf } = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/run-events.ts');
 const { ChatOutputPresenter } = await importTypeScript('src/modules/chat/output-presenter.ts');
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
 const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
 const event = (item, type = 'item.completed') => ({ type, item: { id: 'image-one', type: 'imageGeneration', status: 'completed', ...item } });
-const parse = item => generatedImages(event(item), '/workspace', '/runtime/run/result.md');
+
+// Which provider events are images is the plugin's rule (runtime/screen/images.py, unit E3): the run's events snapshot
+// carries `image` events, and the live display shows them. These checks go through both, as a running run does.
+const home = await mkdtemp(join(tmpdir(), 'af-image-home-'));
+process.env.AGENT_FACTORY_HOME = home;
+test.after(() => rm(home, { recursive: true, force: true }));
+const agentsRoot = root => join(home, 'projects', 'project-' + createHash('sha256').update(root).digest('hex').slice(0, 32), 'agents');
+let runs = 0;
+
+/** The images a running run's display shows for these provider events, with `project` as the run's working directory. */
+async function shown(project, ...events) {
+  const runId = `run-image-${++runs}`;
+  const log = join(agentsRoot(project), 'main-images', 'runs', runId, 'events.jsonl');
+  await mkdir(dirname(log), { recursive: true });
+  await writeFile(log, events.map(value => JSON.stringify(value) + '\n').join(''));
+  publishRunEvents(agentsRoot(project), project, 'main-images', runId);
+  const client = new AgentFactoryClient(new URL('../fixtures/fake-exec.py', import.meta.url).pathname, project);
+  const { updates } = await client.updates('main-images', runId, 0);
+  return updates.filter(update => update.kind === 'generatedImage').map(update => update.image);
+}
+const workspace = await mkdtemp(join(tmpdir(), 'af-image-workspace-'));
+test.after(() => rm(workspace, { recursive: true, force: true }));
+const parse = item => shown(workspace, event(item));
 
 test('native image events preserve bytes and identity; empty and failed results are not completion', async () => {
   const [image] = await parse({ result: png });
   assert.equal(image.phase, 'ready');
   assert.equal(image.src, 'data:image/png;base64,' + png);
-  assert.match(image.digest, /^[a-f0-9]{64}$/);
-  assert.deepEqual(await progressUpdates(JSON.stringify(event({ result: png })), '/workspace', '/runtime/run/result.md'), [{ kind: 'generatedImage', image }]);
+  assert.equal(image.digest, createHash('sha256').update(Buffer.from(png, 'base64')).digest('hex'));
   for (const item of [{ result: '' }, { result: 'not an image' }, { result: png, status: 'failed' }]) {
     assert.deepEqual(await parse(item), [{ id: 'image-one', phase: 'failed' }]);
   }
-  assert.deepEqual(await generatedImages(event({}, 'item.started'), '/workspace', '/runtime/result.md'), [{ id: 'image-one', phase: 'generating' }]);
+  assert.deepEqual(await shown(workspace, event({}, 'item.started')), [{ id: 'image-one', phase: 'generating' }]);
   assert.deepEqual(await parse({ type: 'agent_message', text: 'Image generated and displayed' }), []);
+  // The display shows only an inline image data URL with its SHA-256 digest (the display acknowledgement names it).
+  assert.deepEqual(imageOf({ seq: 1, type: 'image', id: 'x', phase: 'ready', src: 'data:image/png;base64,' + png, digest: 'not-a-digest' }),
+    { id: 'x', phase: 'failed' });
+  assert.deepEqual(imageOf({ seq: 1, type: 'image', id: 'x', phase: 'ready', src: 'https://example.invalid/a.png', digest: image.digest }),
+    { id: 'x', phase: 'failed' });
 });
 
 test('MCP image generation keeps every image; read-image calls and error payloads are not successful generation', async () => {
@@ -44,7 +71,7 @@ test('savedPath loads generated files within output roots and rejects symlink es
   await writeFile(join(project, 'image.png'), Buffer.from(png, 'base64'));
   await writeFile(join(root, 'outside.png'), Buffer.from(png, 'base64'));
   await symlink(join(root, 'outside.png'), join(project, 'escape.png'));
-  const read = savedPath => generatedImages(event({ savedPath }), project, join(project, 'run/result.md'));
+  const read = savedPath => shown(project, event({ savedPath }));
   assert.equal((await read('image.png'))[0].phase, 'ready');
   assert.equal((await read('escape.png'))[0].phase, 'failed');
   assert.equal((await read('../outside.png'))[0].phase, 'failed');
@@ -100,23 +127,20 @@ test('terminal event scan fills polling gaps before final delivery; validated UI
 test('durable events restore image results and unfinished generations in both result and history', async t => {
   const root = await mkdtemp(join(tmpdir(), 'af-image-history-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const runRoot = join(root, 'runs', 'run-images');
+  const runRoot = join(agentsRoot(root), 'main-images', 'runs', 'run-images');
   await mkdir(runRoot, { recursive: true });
-  await writeFile(join(root, 'session.json'), JSON.stringify({ agentId: 'main-images' }));
   await writeFile(join(runRoot, 'state.json'), JSON.stringify({ agentId: 'main-images', runId: 'run-images', status: 'completed', workingDirectory: root }));
-  await writeFile(join(runRoot, 'request.md'), 'Draw images');
   await writeFile(join(runRoot, 'result.md'), 'Done');
   await writeFile(join(runRoot, 'events.jsonl'), [event({ result: png }), event({ id: 'interrupted' }, 'item.started')].map(JSON.stringify).join('\n') + '\n');
-  const client = new AgentFactoryClient('/unused', root);
-  client.managedPath = async (_agent, ...parts) => join(root, ...parts);
-  client.managedDirectoryEntries = path => readdir(path, { withFileTypes: true });
-  client.command = async () => ({ run: { status: 'completed', resultPath: join(runRoot, 'result.md') } });
+  publishRunEvents(agentsRoot(root), root, 'main-images', 'run-images');
+  const client = new AgentFactoryClient(new URL('../fixtures/fake-exec.py', import.meta.url).pathname, root);
+  const command = client.command.bind(client);
+  client.command = async args => args[0] === 'result' ? { run: { status: 'completed', resultPath: join(runRoot, 'result.md') } } : command(args);
   const result = await client.result('main-images', 'run-images');
   assert.deepEqual(result.images.map(image => image.phase), ['ready', 'failed']);
   // History reads the plugin's history snapshot (refactoring unit E4); the plugin reads the run's images by the same
-  // rules (plugin runtime/screen/images.py, checked against this module by tests/compat). The timeline shows them as given.
-  const screen = join(root, 'screen');
-  client.screenRoot = async () => screen;
+  // rules (plugin runtime/screen/images.py). The timeline shows them as given.
+  const screen = join(dirname(agentsRoot(root)), 'screen');
   client.screenProcess = async args => {
     assert.deepEqual(args, ['history', '--agent', 'main-images', '--conversation', 'current', '--all']);
     const path = join(screen, 'history', 'main-images', 'b'.repeat(24), 'page.json');

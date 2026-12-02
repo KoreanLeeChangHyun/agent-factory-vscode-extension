@@ -39,14 +39,22 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     fiveHour: clock, fiveHourRemaining: clock, fiveHourReset: clock,
     weekly: calendar, weeklyRemaining: calendar, weeklyReset: calendar
   };
-  function statusIcon(itemId) {
+  // The status item shows its state by shape as well as colour (Orca pattern O2); idle and running keep the pulse.
+  const RUN_STATE_ICONS = {
+    cancelling: [["path", "M5 5h6v6H5z"]],
+    decision: [["path", "M2.25 3.25h11.5v7.5H6.5l-3 2.5v-2.5H2.25z"], ["path", "M6.6 5.6a1.4 1.4 0 1 1 1.9 1.3c-.35.15-.5.4-.5.8M8 9.1v.1"]],
+    failed: [["circle", 8, 8, 6], ["path", "M8 4.75v3.75M8 10.85v.1"]],
+    offline: [["circle", 8, 8, 6], ["path", "M8 4.75v3.75M8 10.85v.1"]],
+    helpers: people
+  };
+  function statusIcon(itemId, shapes = STATUS_ICONS[itemId]) {
     const ns = "http://www.w3.org/2000/svg";
     const icon = document.createElementNS(ns, "svg");
     icon.setAttribute("viewBox", "0 0 16 16");
     icon.setAttribute("aria-hidden", "true");
     icon.setAttribute("focusable", "false");
     icon.classList.add("status-icon");
-    for (const [kind, ...values] of STATUS_ICONS[itemId] || []) {
+    for (const [kind, ...values] of shapes || []) {
       const shape = document.createElementNS(ns, kind);
       if (kind === "path") shape.setAttribute("d", values[0]);
       else { shape.setAttribute("cx", String(values[0])); shape.setAttribute("cy", String(values[1])); shape.setAttribute("r", String(values[2])); }
@@ -93,7 +101,9 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
         host.statusElements.set(itemId, item);
       }
       const label = statusLabel(itemId);
-      const renderKey = JSON.stringify([label, catalog[itemId], uiLocale(),
+      // The elapsed item rebuilds when it appears; tickElapsed changes its text each second.
+      const renderKey = JSON.stringify([itemId === "elapsed" ? statusItemAvailable(itemId) : label, catalog[itemId], uiLocale(),
+        itemId === "status" ? runState() : null,
         itemId === "runtime" ? state.runtimeAvailable : null,
         itemId === "agents" ? [state.role, state.workUnitsKnown, state.workUnits.activeUnits, state.workUnits.totalCalled, agentsMenu.hidden] : null,
         itemId === "context" ? [state.contextUsedTokens, state.contextWindowTokens] : null,
@@ -104,7 +114,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       if (host.statusRenderKeys.get(item) === renderKey) continue;
       host.statusRenderKeys.set(item, renderKey);
       item.className = "status-item";
-      for (const attr of ["role", "aria-haspopup", "aria-expanded", "data-active"]) item.removeAttribute(attr);
+      for (const attr of ["role", "aria-haspopup", "aria-expanded", "data-active", "data-state"]) item.removeAttribute(attr);
       if (itemId === "runtime" && !state.runtimeAvailable) {
         item.classList.add("runtime-offline");
       }
@@ -119,6 +129,11 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
         item.setAttribute("role", "button");
         item.setAttribute("aria-haspopup", "dialog");
         item.setAttribute("aria-expanded", String(!agentsMenu.hidden));
+      } else if (itemId === "status" && !host.conductorUI?.enabled) {
+        const run = runState();
+        item.dataset.state = run.state;
+        item.title = runStateTitle(run);
+        item.setAttribute("aria-description", item.title);
       } else if (itemId === "context" && state.contextUsedTokens !== undefined && state.contextWindowTokens > 0) {
         if (!host.conductorUI?.enabled) renderContextStatus(item);
       } else if (itemId === "fiveHourRemaining" || itemId === "weeklyRemaining") {
@@ -135,7 +150,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
         item.title = label; item.setAttribute("aria-description", label); item.removeAttribute("aria-expanded");
       }
       if (STATUS_ICONS[itemId]) {
-        const icon = statusIcon(itemId);
+        const icon = statusIcon(itemId, itemId === "status" && item.dataset.state ? RUN_STATE_ICONS[item.dataset.state] : undefined);
         // The Work-unit and offline runtime icons carry the activity colour the former dot did.
         if ((itemId === "agents" && state.role === "main") || (itemId === "runtime" && !state.runtimeAvailable)) icon.classList.add("status-indicator");
         item.prepend(icon);
@@ -482,7 +497,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     const limits = accountLimits();
     const labels = {
       agent: state.title,
-      status: state.cancellationRequested ? t("ui.cancellation.requested") : state.pendingDecisionRunId ? t("ui.awaiting.input") : state.running ? t("ui.running.73989d") : state.runtimeAvailable ? t("ui.idle") : t("ui.offline"),
+      status: runStateLabel(runState()),
       role: { main: t("ui.main"), work: t("ui.work"), verification: t("ui.verify") }[state.role],
       agents: main ? state.workUnitsKnown ? [t("status.agents", state.workUnits.workActive, state.workUnits.verificationActive),
         state.childAgents.some(agent => agent.status === "needs-human-decision") ? t("ui.agents.decisions", state.childAgents.filter(agent => agent.status === "needs-human-decision").length) : "",
@@ -517,8 +532,50 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     return labels[itemId] || itemId;
   }
 
+  function queuedCount() {
+    return Math.max(state.queueCount, (state.pendingRequests || []).length);
+  }
+  // The status item says one state, the first of rules/run-status.js chatStatus.order that holds, and adds the helpers
+  // still working and the queued messages unless their own items are shown (single-chat package C, 2026-12-03). The
+  // facts are the host's: the run's observed status (whose failure the progress line shows too), the pending decision
+  // and the helper agents of the plugin's screen snapshots.
+  const RUN_STATE_LABELS = { cancelling: "ui.cancellation.requested", decision: "ui.awaiting.input", running: "ui.running.73989d",
+    failed: "feedback.failed", offline: "ui.offline", helpers: "ui.status.helpers.working", idle: "ui.idle" };
+  const RUN_STATE_NOTES = { cancelling: "ui.cancellation.requested.note", running: "ui.status.note.running", failed: "ui.status.note.failed",
+    helpers: "ui.status.note.helpers" };
+  function runState() {
+    const helpers = state.workUnitsKnown ? safeCountOrUndefined(state.workUnits.activeUnits) ?? 0 : 0;
+    const holds = { cancelling: state.cancellationRequested, decision: Boolean(state.pendingDecisionRunId), running: state.running,
+      failed: !state.running && state.chatFeedback === "failed", offline: !state.runtimeAvailable, helpers: helpers > 0, idle: true };
+    const shown = activeStatusItems().filter(statusItemAvailable);
+    const run = { state: globalThis.AgentFactoryRunStatus.chatStatus.order.find(id => holds[id]),
+      helpers: shown.includes("agents") ? 0 : helpers, queued: shown.includes("queue") ? 0 : queuedCount() };
+    return run;
+  }
+  function runStateLabel(run) {
+    const parts = [t(RUN_STATE_LABELS[run.state], run.helpers)];
+    if (run.helpers > 0 && run.state !== "helpers") parts.push(t("ui.status.helpers", run.helpers));
+    if (run.queued > 0) parts.push(t("ui.status.queued", run.queued));
+    // Idle says nothing the counts beside it do not.
+    return (run.state === "idle" && parts.length > 1 ? parts.slice(1) : parts).join(" · ");
+  }
+  function runStateTitle(run) {
+    const note = RUN_STATE_NOTES[run.state];
+    return [statusCatalog().status[1], note && t(note, run.helpers), run.queued > 0 && t("ui.status.note.queued", run.queued)].filter(Boolean).join("\n");
+  }
+  // Each second of a run changes only the elapsed item's text, so its leading icon stays.
+  function tickElapsed() {
+    const elapsedItem = statusBar.querySelector('[data-item-id="elapsed"]');
+    if (!elapsedItem) return false;
+    const label = statusLabel("elapsed");
+    const text = [...elapsedItem.childNodes].find(node => node.nodeType === Node.TEXT_NODE);
+    if (text) text.nodeValue = label; else elapsedItem.append(label);
+    elapsedItem.setAttribute("aria-label", label + t("ui.move.with.alt.left.right"));
+    return true;
+  }
+
   return {
     renderStatusBar, closeStatusSettings, renderStatusCatalog, statusLabel, refreshStatusPreview,
-    setStatusItems
+    setStatusItems, tickElapsed
   };
 };

@@ -7,7 +7,7 @@
 import type { GeneratedImage } from "./generated-image";
 
 /** The schema version of each kind this extension draws. A reader also accepts the version just before it. */
-export const SCREEN_SCHEMA_VERSIONS = { agent: 1, history: 1 } as const;
+export const SCREEN_SCHEMA_VERSIONS = { agent: 1, history: 1, events: 1 } as const;
 
 /** The common header of every snapshot. */
 export interface ScreenHeader {
@@ -84,6 +84,40 @@ export interface AgentDecisionFields extends ScreenHeader {
   readonly agentId: string;
   readonly openDecision?: OpenDecision | null;
 }
+
+/** One run an agent snapshot shows (plugin screen/agent.py RUN_FIELDS and the judgement values, unit P8). */
+export interface AgentRunSummary {
+  readonly runId: string;
+  readonly agentId?: string;
+  readonly status: string;
+  readonly taskMode?: string;
+  readonly error?: { readonly code?: string; readonly message?: string } | null;
+  readonly goalError?: string | null;
+  readonly judgement?: { readonly active: boolean; readonly ended: boolean; readonly decisionOpen: boolean };
+}
+
+/** What run tracking reads of an agent snapshot (unit E3): the shown runs (active or with an open decision), the
+ * latest run, and the newest active run (unit P9). */
+export interface AgentRunFields extends ScreenHeader {
+  readonly kind: "agent";
+  readonly agentId: string;
+  readonly runs?: readonly AgentRunSummary[];
+  readonly latestRun?: AgentRunSummary | null;
+  readonly activeRun?: { readonly runId: string } | null;
+}
+
+/** The first line of a run's `events` snapshot. */
+export interface EventsHeader extends ScreenHeader {
+  readonly kind: "events";
+  readonly seq: 0;
+  readonly agentId: string;
+  readonly runId: string;
+  /** Present when the run worked outside the project (a work-unit worktree). */
+  readonly workingDirectory?: string;
+}
+
+/** One normalized display event of a run (plugin screen/events.py): facts, never wording. */
+export type ScreenEvent = { readonly seq: number; readonly type: string } & Readonly<Record<string, unknown>>;
 
 /** One page of an agent's conversation, newest run first. */
 export interface HistorySnapshot extends ScreenHeader {

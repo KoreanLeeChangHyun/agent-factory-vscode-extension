@@ -33,7 +33,7 @@ function commandSummary(arguments_: readonly string[]): Record<string, unknown> 
     dispatchId: value("--dispatch-id"), flags: arguments_.filter(part => part.startsWith("--")) };
 }
 import { randomUUID } from "node:crypto";
-import { ObservedRunCache } from "./observed-run-cache";
+import { ObservedRunCache } from "./runs/observed-run-cache";
 import { localize } from "../../../common/localization";
 import { submissionContext } from "./submission-context";
 import { endsCurrentConversation, historyPage, historyPresentation, savedConversations, secureValuesGuidance, sharedNotesGuidance } from "../../../modules/timeline";
@@ -76,15 +76,15 @@ import { type ChildAgentReference, childAgentReferencesFromCommand } from "./chi
 import { MANAGED_ID, parsePlanProgress, readAcceptance, readLoopOutput, readRecord, readRecordOrUndefined, readRunStatus, runDiagnostics, textOf } from "./runtime-records";
 import { type ProcessOutput, executionArguments, executionPolicyArguments, expectedRuntimeHome, runBoundedProcess } from "./runtime-process";
 import { TEAM_PAGE_LENGTH, teamFailure, teamHistoryTasks, teamWorkers } from "../projects/team-presentation";
-import { accountLimits, findSessionRollout, isTurnCompletedLine, progressUpdates, readLatestTokenCount, readNativeGoal, readResetsAt, readTokenCount, readUsedPercent, truncate, usageWindow } from "./run-events";
-import { generatedImages } from "./generated-images";
+import { accountLimits, findSessionRollout, imageOf, progressUpdates, readLatestTokenCount, readNativeGoal, readResetsAt, readTokenCount, readUsedPercent, screenEventUpdates, truncate, usageWindow } from "./runs/run-events";
+import type { ScreenEvent } from "../../../common/types/screen-snapshot";
 import type { GeneratedImage } from "../../../common/types/generated-image";
 import { checkManagedComponents, isMissingFile, readManagedBytes, realProjectRoot } from "./managed-files";
 import { projectSupervision, projectTaskCommands, projectTaskEntry, projectTaskRun, resultHighlight, resultSummaryLine } from "../projects/project-tasks";
 
 export { type ActivityDetails, type ChildAgentSession, type ContextObservation, type ConversationHistory, type HandoffStatus, type MainAgentSession, type PlanProgress, REVISION_LIMIT_EXTENSION, type RevisionLimitDecision, type RunAcceptance, type RunOutcome, type RunResult, type RunStatus, type RunUpdate, type RunUpdates, type RuntimeImageInput, type WorkerCommandResult, type WorkerCommandTarget } from "./runtime-types";
 export { executionPolicyArguments, expectedRuntimeHome, runBoundedProcess } from "./runtime-process";
-export { commandActionDetails, summarizeToolArguments, toolActivityDetails } from "./run-events";
+export { commandActionDetails, summarizeToolArguments, toolActivityDetails } from "./runs/run-events";
 export { resultHighlight, resultSummaryLine } from "../projects/project-tasks";
 export { readLoopOutput } from "./runtime-records";
 export { teamHistoryTasks, teamWorkers } from "../projects/team-presentation";
@@ -248,9 +248,8 @@ function runOutcome(value: unknown): RunOutcome | undefined {
 export class AgentFactoryClient implements AgentRuntimeClient {
   private readonly worktreeAgents = new Set<string>();
   private readonly capabilityCache = new AsyncCache<Awaited<ReturnType<AgentRuntimeClient["capabilities"]>>>(30_000);
-  private readonly statusSnapshots = new Map<string, { signature: string; observedAt: number; value: RunStatus }>();
   private readonly statusCache = new AsyncCache<RunStatus>(0, 64);
-  private readonly agentListCache = new AsyncCache<Record<string, unknown>>(1_000, 1);
+  private readonly agentListCache = new AsyncCache<Record<string, unknown>>(1_000, 1, () => this.now());
   private readonly childSessionCache = new AsyncCache<readonly ChildAgentSession[]>(0, 64);
   /** Referenced agent IDs the full list also lacked, until the given time; they no longer trigger a list per refresh. */
   private readonly absentSessions = new Map<string, number>();
@@ -268,7 +267,7 @@ export class AgentFactoryClient implements AgentRuntimeClient {
   private readonly workflowSnapshots = new Map<string, { readonly signature: string; readonly observedAt: number; readonly state: Record<string, unknown>; readonly snapshot: Record<string, unknown> }>();
   private locationPromise?: Promise<{ home: string; projectId: string; agentsRoot: string }>;
   /** Screen snapshot reads (refactoring unit E4); the ports are called when used, so tests can replace them. */
-  private readonly screen = new ScreenClient({ run: args => this.screenProcess(args), root: () => this.screenRoot() });
+  private readonly screen = new ScreenClient({ run: args => this.screenProcess(args), root: () => this.screenRoot() }, () => this.now());
 
   private async location(): Promise<{ home: string; projectId: string; agentsRoot: string }> {
     if (!this.locationPromise) {
@@ -859,17 +858,18 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     }
   }
 
+  /**
+   * A run's status as the agent screen snapshot shows it (unit E3); the plugin's `status` command for a run the snapshot
+   * does not show (a finished run that is no longer the latest), when there is no snapshot yet, and for an active run
+   * whose snapshot is past its `freshUntil` (nothing was published for a while: the command reads the run's liveness).
+   */
   private async readStatus(agentId: string, runId: string): Promise<RunStatus> {
-    const key = JSON.stringify([agentId, runId]);
-    const path = await this.managedPath(agentId, "runs", runId, "state.json");
-    const signatureOf = async () => {
-      try { const info = await lstat(path); return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`; }
-      catch (error) { if (isMissingFile(error)) return undefined; throw error; }
-    };
-    const signature = await signatureOf();
-    const cached = this.statusSnapshots.get(key);
-    // Refresh active liveness at least once per second even without state writes.
-    if (signature && cached?.signature === signature && Date.now() - cached.observedAt < 1000) return cached.value;
+    if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) throw new Error(localize("ui.invalid.agent.factory.managed.path"));
+    const shown = await this.screen.run(agentId, runId);
+    if (shown) {
+      return { status: shown.status, ...(shown.judgement ? { ended: shown.judgement.active !== true } : {}), ...runDiagnostics(shown as unknown as Record<string, unknown>),
+        ...(TASK_MODES.includes(shown.taskMode as TaskMode) ? { taskMode: shown.taskMode as TaskMode } : {}) };
+    }
     const document = await this.command([
       "status",
       "--project-root",
@@ -880,33 +880,15 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
       runId
     ]);
     const run = readRecord(document.run, "status run");
-    const value = { status: readRunStatus(document), ...runDiagnostics(run),
+    return { status: readRunStatus(document), ...runDiagnostics(run),
       ...(TASK_MODES.includes(run.taskMode as TaskMode) ? { taskMode: run.taskMode as TaskMode } : {}) };
-    if (signature && await signatureOf() === signature) {
-      this.statusSnapshots.delete(key);
-      this.statusSnapshots.set(key, { signature, observedAt: Date.now(), value });
-      while (this.statusSnapshots.size > 64) this.statusSnapshots.delete(this.statusSnapshots.keys().next().value!);
-    } else this.statusSnapshots.delete(key);
-    return value;
   }
 
+  /** The agent's newest active run, from the agent screen snapshot's `activeRun` (plugin judgement, units P9 and E3). */
   public async activeRun(agentId: string): Promise<RunAcceptance | undefined> {
-    const path = await this.managedPath(agentId, "runs");
-    let entries;
-    try { entries = await this.managedDirectoryEntries(path); }
-    catch (error) { if (isMissingFile(error)) return undefined; throw error; }
-    const active = new Set(["accepted", "queued", "starting", "running", "verifying", "cancelling"]);
-    for (const entry of entries.filter(entry => entry.isDirectory() && MANAGED_ID.test(entry.name))
-      .sort((a, b) => b.name.localeCompare(a.name))) {
-      const statePath = await this.managedPath(agentId, "runs", entry.name, "state.json");
-      let state: Record<string, unknown> | undefined;
-      try { state = await this.cachedRunState(statePath); }
-      catch (error) { if (isMissingFile(error)) continue; throw error; }
-      if (state?.agentId === agentId && state.runId === entry.name && typeof state.status === "string" && active.has(state.status)) {
-        return { agentId, runId: entry.name };
-      }
-    }
-    return undefined;
+    if (!MANAGED_ID.test(agentId)) throw new Error(localize("ui.invalid.agent.factory.managed.path"));
+    const runId = await this.screen.activeRun(agentId);
+    return runId && MANAGED_ID.test(runId) ? { agentId, runId } : undefined;
   }
 
   /**
@@ -1022,27 +1004,25 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     return join(location.home, "projects", location.projectId, "screen");
   }
 
+  /**
+   * A run's display updates after `cursor` (the last event `seq` shown), from the run's `events` screen snapshot (unit
+   * E3): the run worker appends its new events there as they arrive, so the live display opens no run file.
+   */
   public async updates(agentId: string, runId: string, cursor: number): Promise<RunUpdates> {
     if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId) || !Number.isInteger(cursor) || cursor < 0) {
       throw new Error(localize("ui.invalid.agent.factory.progress.event.request"));
     }
-    const path = await this.managedPath(agentId, "runs", runId, "events.jsonl");
-    const page = await this.readEventPage(path, cursor);
+    const page = await this.screen.events(agentId, runId, cursor);
     if (!page) return { cursor, updates: [] };
     const updates: RunUpdate[] = [];
-    const newLines = page.lines;
-    let runWorkingDirectory: unknown;
-    if (newLines.length) {
-      try { runWorkingDirectory = (await this.cachedRunState(join(dirname(path), "state.json")))?.workingDirectory; }
-      catch (error) { if (!isMissingFile(error)) throw error; }
-    }
-    for (const line of newLines) {
-      updates.push(...await progressUpdates(line, typeof runWorkingDirectory === "string" ? runWorkingDirectory : this.projectRoot, join(dirname(path), "result.md")));
-    }
-    const { usage, limits } = await this.readContextUsageUpdate(agentId, runId, newLines.some(isTurnCompletedLine));
+    const root = page.header.workingDirectory ?? this.projectRoot;
+    // The run's own result file: commands that only read it are the run finishing its answer, not an activity.
+    const ownResult = join((await this.location()).agentsRoot, agentId, "runs", runId, "result.md");
+    for (const event of page.events) updates.push(...await screenEventUpdates(event, root, ownResult));
+    const { usage, limits } = await this.readContextUsageUpdate(agentId, runId, page.events.some(event => event.type === "turn" && event.phase === "completed"));
     if (usage) updates.push({ kind: "usage", ...usage });
     if (limits) updates.push({ kind: "accountLimits", limits });
-    return { cursor: page.cursor, updates };
+    return { cursor: page.seq, updates };
   }
 
   private async readEventPage(path: string, cursor: number): Promise<{ lines: readonly string[]; cursor: number } | undefined> {
@@ -1239,11 +1219,14 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     }
     this.contextUsageSnapshots.delete(`${agentId}/${runId}`);
     let diagnostics = runDiagnostics(run);
+    // The run's display events (its `events` snapshot, written on request for a run no screen followed).
+    const shown = resultPath || (status === "failed" && diagnostics.error?.code === "codex_failed")
+      ? (await this.screen.events(agentId, runId, 0, true).catch(() => undefined))?.events ?? [] : [];
     if (status === "failed" && diagnostics.error?.code === "codex_failed") {
-      const message = await this.readFailureMessage(agentId, runId);
+      const message = failureMessage(shown);
       if (message) diagnostics = { ...diagnostics, error: { ...diagnostics.error, message } };
     }
-    const images = resultPath ? await this.readGeneratedImages(agentId, runId) : [];
+    const images = resultPath ? generatedImagesOf(shown) : [];
     return {
       ...diagnostics,
       status,
@@ -1254,48 +1237,6 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     };
   }
 
-  /** Rebuild artifacts from durable provider events, including final events beyond a live polling page. */
-  private async readGeneratedImages(agentId: string, runId: string): Promise<GeneratedImage[]> {
-    const images = new Map<string, GeneratedImage>();
-    const path = await this.managedPath(agentId, "runs", runId, "events.jsonl");
-    try {
-      const state = await this.cachedRunState(join(dirname(path), "state.json"));
-      const root = typeof state?.workingDirectory === "string" ? state.workingDirectory : this.projectRoot;
-      const content = (await readManagedBytes(path, MAX_EVENTS_BYTES)).toString("utf8");
-      for (const line of content.split("\n")) {
-        let event: Record<string, unknown> | undefined;
-        try { event = readRecordOrUndefined(JSON.parse(line)); } catch { continue; }
-        if (!event) continue;
-        for (const image of await generatedImages(event, root, join(dirname(path), "result.md"))) {
-          if (image.phase !== "generating" || !images.has(image.id)) images.set(image.id, image);
-        }
-      }
-    } catch (error) { if (!isMissingFile(error)) throw error; }
-    return [...images.values()].map(image => image.phase === "generating" ? { ...image, phase: "failed" } : image);
-  }
-
-  private async readFailureMessage(agentId: string, runId: string): Promise<string | undefined> {
-    try {
-      const path = await this.managedPath(agentId, "runs", runId, "events.jsonl");
-      const content = (await readManagedBytes(path, MAX_EVENTS_BYTES)).toString("utf8");
-      let message: string | undefined;
-      for (const line of content.split("\n").slice(0, -1)) {
-        let event: Record<string, unknown> | undefined;
-        try { event = readRecordOrUndefined(JSON.parse(line)); } catch { continue; }
-        if (!event) continue;
-        if (event.type === "thread.started" || event.type === "turn.started" || event.type === "turn.completed") {
-          message = undefined;
-        } else if (event.type === "error" || event.type === "turn.failed") {
-          const detail = event.type === "error" ? event.message : readRecordOrUndefined(event.error)?.message;
-          if (typeof detail === "string" && detail.trim()) message = detail.trim().slice(0, 4096);
-        }
-      }
-      return message;
-    } catch {
-      // The runtime diagnostic remains available when event details cannot be read.
-      return undefined;
-    }
-  }
 
   public async cancel(agentId: string, runId: string): Promise<void> {
     await this.command([
@@ -1398,7 +1339,6 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     this.workflowRefreshCache.deleteWhere(() => true);
     this.statusCache.deleteWhere(() => true);
     this.workflowSnapshots.clear();
-    this.statusSnapshots.clear();
     this.runStateSnapshots.clear();
     this.runStateSnapshotBytes = 0;
     this.directorySnapshots.clear();
@@ -2819,6 +2759,26 @@ When a command needs sudo and the Human has requested it, use python3 ${JSON.str
     }
     return (await readManagedBytes(resolvedPath, MAX_RESULT_BYTES)).toString("utf8");
   }
+}
+
+/** Every generated image of a finished run's display events in first-seen order; one never completed has failed. */
+function generatedImagesOf(events: readonly ScreenEvent[]): GeneratedImage[] {
+  const images = new Map<string, GeneratedImage>();
+  for (const event of events) {
+    const image = event.type === "image" ? imageOf(event) : undefined;
+    if (image && (image.phase !== "generating" || !images.has(image.id))) images.set(image.id, image);
+  }
+  return [...images.values()].map(image => image.phase === "generating" ? { ...image, phase: "failed" } : image);
+}
+
+/** The provider's last error of a failed run's last turn (a later turn start clears an earlier one). */
+function failureMessage(events: readonly ScreenEvent[]): string | undefined {
+  let message: string | undefined;
+  for (const event of events) {
+    if (event.type === "connected" || event.type === "turn") message = undefined;
+    else if (event.type === "error" && typeof event.message === "string" && event.message.trim()) message = event.message.trim().slice(0, 4096);
+  }
+  return message;
 }
 
 function imageSuffix(mediaType: RuntimeImageInput["mediaType"]): string {

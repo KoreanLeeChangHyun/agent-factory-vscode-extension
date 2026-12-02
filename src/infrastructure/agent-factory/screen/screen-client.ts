@@ -1,8 +1,8 @@
 /**
  * Reads the plugin's screen snapshots (docs/skills/design-plugin-extension-boundary, "화면 스냅숏 계약"). The plugin
  * writes them under the project's runtime `screen/` directory; this is the only extension code that reads them.
- * Unit E4 reads conversation pages and the agent snapshot's history fields, unit E2 its open decision; unit E3 adds the
- * agent and events kinds.
+ * Unit E4 reads conversation pages and the agent snapshot's history fields, unit E2 its open decision, unit E3 the
+ * agent snapshot's runs (status, active run) and the runs' `events` snapshots (the live display).
  *
  * A read takes the files as they are when the agent snapshot is current: present, of a version this extension draws,
  * within its `freshUntil`, and with no pending change mark (`.changes/agent.<id>`, left by every state write until the
@@ -12,7 +12,8 @@
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { SCREEN_SCHEMA_VERSIONS, type AgentDecisionFields, type AgentHistoryFields, type HistoryConversation, type HistorySnapshot } from "../../../common/types/screen-snapshot";
+import { SCREEN_SCHEMA_VERSIONS, type AgentDecisionFields, type AgentHistoryFields, type AgentRunFields, type AgentRunSummary, type EventsHeader,
+  type HistoryConversation, type HistorySnapshot, type ScreenEvent } from "../../../common/types/screen-snapshot";
 import type { DecisionVerdict } from "../../../common/types/decision";
 import { isMissingFile, readManagedBytes } from "../runtime/managed-files";
 
@@ -30,7 +31,20 @@ export interface HistoryPageRequest {
 }
 
 /** The agent snapshot fields this client reads. */
-type AgentSnapshot = AgentHistoryFields & AgentDecisionFields;
+type AgentSnapshot = AgentHistoryFields & AgentDecisionFields & AgentRunFields;
+
+/** The events of a run after a `seq`, and the header naming the run (undefined until the snapshot exists). */
+export interface RunEvents {
+  readonly header: EventsHeader;
+  readonly events: readonly ScreenEvent[];
+  /** The last `seq` read: the next read asks for the events after it. */
+  readonly seq: number;
+}
+
+/** An events snapshot is append-only; a line longer than this is not one the plugin writes. */
+const MAX_EVENTS_BYTES = 256 * 1024 * 1024;
+/** Where the last read of each followed events file ended, so the next read starts there (a read position, not state). */
+const POSITIONS = 64;
 type Compatibility = "current" | "previous" | "unsupported";
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -84,6 +98,7 @@ async function readJson(path: string): Promise<unknown> {
 export class ScreenClient {
   /** History pages the plugin writes for one agent: this window asks for them one at a time. */
   private readonly pending = new Map<string, Promise<unknown>>();
+  private readonly positions = new Map<string, { readonly identity: string; readonly offset: number; readonly seq: number; readonly header: EventsHeader }>();
 
   public constructor(private readonly ports: ScreenPorts, private readonly now: () => number = Date.now) {}
 
@@ -120,6 +135,96 @@ export class ScreenClient {
     return { runId: open.runId, canApprove: approve?.allowed === true };
   }
 
+  /**
+   * The run as the agent snapshot last showed it (unit E3), or undefined when the snapshot does not show it (neither
+   * active, with an open decision, nor the latest run) or is missing. Each run status transition is published when it
+   * happens (CLI commands at exit, the run worker at each transition), so a pending change mark (a progress write) does
+   * not leave a shown run's status behind, and a snapshot past its `freshUntil` still shows the last published status.
+   */
+  public async run(agentId: string, runId: string): Promise<AgentRunSummary | undefined> {
+    const shown = await this.shownAgent(agentId);
+    if (!shown) return undefined;
+    const found = [...(Array.isArray(shown.runs) ? shown.runs : []), ...(shown.latestRun ? [shown.latestRun] : [])]
+      .find(run => record(run)?.runId === runId);
+    if (!found || typeof found.status !== "string") return undefined;
+    // An active run whose snapshot nobody rewrote for its whole `freshUntil`: let the plugin read the run's liveness.
+    const fresh = typeof shown.freshUntil === "string" ? Date.parse(shown.freshUntil) : undefined;
+    return found.judgement?.active && fresh !== undefined && !(fresh >= this.now()) ? undefined : found;
+  }
+
+  /**
+   * The agent's newest active run (plugin `activeRun`, unit P9), read when a chat reconnects: from the current agent
+   * snapshot, brought up to date first by `screen.py refresh` when a state change is not published yet.
+   */
+  public async activeRun(agentId: string): Promise<string | undefined> {
+    let shown: AgentSnapshot | undefined;
+    try { shown = await this.refreshedAgent(agentId, document => "activeRun" in document); }
+    catch (error) { if ((error as { code?: unknown }).code === "agent_not_found") return undefined; throw error; } // No run yet.
+    if (!shown || !("activeRun" in shown)) throw new Error("The agent's active run is not available. Try again.");
+    const active = record(shown.activeRun);
+    return typeof active?.runId === "string" ? active.runId : undefined;
+  }
+
+  /**
+   * A run's display events after `after` (its `seq`), from the run's `events` snapshot. Undefined while the snapshot
+   * does not exist yet (the run worker or the next publish writes it); with `ensure`, `screen.py show --kind events`
+   * writes it first, for a run no screen followed.
+   */
+  public async events(agentId: string, runId: string, after: number, ensure = false): Promise<RunEvents | undefined> {
+    const path = join(await this.ports.root(), "events", agentId, `${runId}.jsonl`);
+    let info;
+    try { info = await lstat(path); }
+    catch (error) {
+      if (!isMissingFile(error)) throw error;
+      this.positions.delete(path);
+      if (!ensure) return undefined;
+      const output = await this.ports.run(["show", "--kind", "events", "--agent", agentId, "--run-id", runId, "--after", "0"]);
+      if (output.exitCode !== 0) return undefined;
+      return this.events(agentId, runId, after);
+    }
+    const identity = `${info.dev}:${info.ino}`;
+    const known = this.positions.get(path);
+    // Resume where the last read ended when it read up to this `seq` of the same file; otherwise read it from the start.
+    const resume = known && known.identity === identity && known.seq === after && info.size >= known.offset ? known : undefined;
+    if (resume && info.size === resume.offset) return { header: resume.header, events: [], seq: after };
+    const start = resume?.offset ?? 0;
+    const bytes = await readManagedBytes(path, MAX_EVENTS_BYTES, start, identity);
+    const end = bytes.lastIndexOf(10) + 1;
+    let header = resume?.header;
+    let seq = after;
+    const events: ScreenEvent[] = [];
+    for (const line of bytes.subarray(0, end).toString("utf8").split("\n")) {
+      if (!line.trim()) continue;
+      const value = record(JSON.parse(line));
+      if (!value || !Number.isSafeInteger(value.seq)) throw new Error("Invalid run events snapshot.");
+      if (value.seq === 0) {
+        if (value.kind !== "events" || value.agentId !== agentId || value.runId !== runId) throw new Error("Invalid run events snapshot.");
+        if (compatibility(value) === "unsupported") {
+          throw new Error("The run events snapshot has a schema version this extension cannot show. Update Agent Factory.");
+        }
+        header = value as unknown as EventsHeader;
+      } else if ((value.seq as number) > seq && typeof value.type === "string") {
+        events.push(value as ScreenEvent);
+        seq = value.seq as number;
+      }
+    }
+    if (!header) return undefined;
+    this.positions.delete(path);
+    this.positions.set(path, { identity, offset: start + end, seq, header });
+    while (this.positions.size > POSITIONS) this.positions.delete(this.positions.keys().next().value!);
+    return { header, events, seq };
+  }
+
+  /** The agent snapshot as last published: present and of a version this extension draws (change marks and
+   * `freshUntil` aside). */
+  private async shownAgent(agentId: string): Promise<AgentSnapshot | undefined> {
+    let document: Record<string, unknown> | undefined;
+    try { document = record(await readJson(join(await this.ports.root(), "agents", `${agentId}.json`))); }
+    catch (error) { if (isMissingFile(error)) return undefined; throw error; }
+    if (!document || document.kind !== "agent" || document.agentId !== agentId || compatibility(document) === "unsupported") return undefined;
+    return document as unknown as AgentSnapshot;
+  }
+
   /** The current agent snapshot when it has the fields asked for; otherwise `screen.py refresh` writes it first. */
   private async refreshedAgent(agentId: string, has: (document: AgentSnapshot) => boolean): Promise<AgentSnapshot | undefined> {
     const shown = await this.currentAgent(agentId);
@@ -129,7 +234,8 @@ export class ScreenClient {
     try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
     if (output.exitCode !== 0 || result?.kind !== "screen-refresh") {
       const error = record(result?.error);
-      throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid screen refresh response.");
+      throw Object.assign(new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid screen refresh response."),
+        typeof error?.code === "string" ? { code: error.code } : {});
     }
     return this.currentAgent(agentId);
   }

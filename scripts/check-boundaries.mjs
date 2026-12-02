@@ -101,13 +101,20 @@ function resolveImport(file, specifier) {
   return undefined;
 }
 
+/**
+ * Runtime record files the extension must not open (design-workspace-architecture, unit E3): a run's or agent's own
+ * records and task loops. The screen shows the plugin's snapshots instead; only the snapshot reader names them.
+ */
+const RUNTIME_RECORD = /(?<![\w.-])(?:state\.json|events\.jsonl|session\.json|request\.md|result\.md)(?![\w-])|["'`]loops["'`/]|\/loops\//g;
+const RECORD_READERS = new Set(["src/infrastructure/agent-factory/screen/screen-client.ts"]);
+
 function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, match => match.replace(/[^\n]/g, " ")).replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
 }
 
 /** Every finding of the current tree, as stable strings, plus file sizes above the limit. */
 export function inspect() {
-  const imports = [], cycles = [], statusSets = [], crossScripts = [], sizes = {};
+  const imports = [], cycles = [], statusSets = [], crossScripts = [], sizes = {}, runtimeRecords = {};
   const sources = walk(join(root, "src"), [".ts"]).map(path => posix(relative(root, path)));
   const graph = new Map();
   for (const file of sources) {
@@ -120,6 +127,8 @@ export function inspect() {
       if (!allowed(file, target)) imports.push(`${file} -> ${target}`);
     }
     graph.set(file, [...targets].filter(target => target.startsWith("src/")));
+    const records = RECORD_READERS.has(file) ? 0 : [...text.matchAll(RUNTIME_RECORD)].length;
+    if (records) runtimeRecords[file] = records;
   }
   cycles.push(...findCycles(graph));
   const scripts = walk(join(root, "static", "js"), [".js"], path => path.startsWith("static/js/vendor"))
@@ -157,7 +166,7 @@ export function inspect() {
       if (!own.has(name)) crossScripts.push(`${file} -> AgentFactoryChat.${name}`);
     }
   }
-  return { imports: imports.sort(), cycles: cycles.sort(), statusSets: statusSets.sort(), crossScripts: crossScripts.sort(), sizes,
+  return { imports: imports.sort(), cycles: cycles.sort(), statusSets: statusSets.sort(), crossScripts: crossScripts.sort(), sizes, runtimeRecords,
     ...inspectLayout([...["src", "static/js", "static/css", "templates", "scripts", "tests"]
       .flatMap(directory => walk(join(root, directory), CODE, path => path.startsWith("static/vendor") || path.includes("node_modules")))
       .map(path => posix(relative(root, path)))]) };
@@ -222,6 +231,8 @@ const CEILINGS = {
   sizes: { what: "oversized file", unit: "lines", limit: `limit ${SIZE_LIMIT}` },
   prefixGroups: { what: "prefixed-sibling group (make it a folder)", unit: "files", limit: `groups start at ${PREFIX_GROUP}` },
   crowdedDirs: { what: "crowded directory (split into sub-feature folders)", unit: "code files", limit: `limit ${DIRECTORY_LIMIT}` },
+  runtimeRecords: { what: "runtime record read (read the plugin's screen snapshot instead)", unit: "record names",
+    limit: "none outside screen-client.ts" },
 };
 /**
  * A cycle that lost members is the recorded one shrinking, as a file below its ceiling is: moving a member out of a
@@ -229,13 +240,25 @@ const CEILINGS = {
  * and `--update` narrows the record to them; a cycle with any member not in a recorded one is new.
  */
 const cycleMembers = cycle => new Set(cycle.split(" <-> "));
+/**
+ * Files a directory move renamed (docs/skills/design-workspace-architecture "남은 디렉터리 이동"). A recorded cycle
+ * keeps its members under their new paths: moving a file makes no new dependency loop.
+ */
+export const MOVES = {
+  "src/infrastructure/agent-factory/runtime/run-events.ts": "src/infrastructure/agent-factory/runtime/runs/run-events.ts",
+  "src/infrastructure/agent-factory/runtime/observed-run-cache.ts": "src/infrastructure/agent-factory/runtime/runs/observed-run-cache.ts",
+};
+export function movedCycle(cycle) {
+  return [...cycleMembers(cycle)].map(member => MOVES[member] ?? member).sort().join(" <-> ");
+}
 export function narrowedCycles(current, recorded) {
   return (current ?? []).filter(cycle => !(recorded ?? []).includes(cycle)).filter(cycle => (recorded ?? []).some(outer => {
     const members = cycleMembers(outer), inner = cycleMembers(cycle);
     return inner.size < members.size && [...inner].every(member => members.has(member));
   }));
 }
-export function compare(current, baseline) {
+export function compare(current, recordedBaseline) {
+  const baseline = { ...recordedBaseline, cycles: (recordedBaseline.cycles ?? []).map(movedCycle) };
   const errors = [], notes = [];
   for (const key of LISTS) {
     const recorded = new Set(baseline[key] ?? []);
@@ -282,9 +305,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   } else {
     const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
     if (process.argv.includes("--update")) {
+      if (baseline.cycles) baseline.cycles = baseline.cycles.map(movedCycle);
       const keep = Object.fromEntries(LISTS.map(key => [key, [...(baseline[key] ?? []).filter(item => current[key].includes(item)),
         ...(key === "cycles" ? narrowedCycles(current[key], baseline[key]) : [])].sort()]));
-      const ceilings = Object.fromEntries(Object.keys(CEILINGS).map(key => [key, Object.fromEntries(
+      // A category this baseline has never recorded is recorded once as found (a new check starts from today's debt).
+      const ceilings = Object.fromEntries(Object.keys(CEILINGS).map(key => [key, !(key in baseline) ? current[key] : Object.fromEntries(
         Object.entries(baseline[key] ?? {}).filter(([item]) => item in current[key])
           .map(([item, ceiling]) => [item, Math.min(ceiling, current[key][item])]))]));
       write({ ...keep, ...ceilings });

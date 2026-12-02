@@ -94,7 +94,7 @@
   "src/protocol/validator.ts -> src/modules/chat/user-shell-context.ts"
  ],
  "cycles": [
-  "src/infrastructure/agent-factory/plugin/tool-catalog.ts <-> src/infrastructure/agent-factory/projects/project-tasks.ts <-> src/infrastructure/agent-factory/projects/team-presentation.ts <-> src/infrastructure/agent-factory/runtime/agent-client.ts <-> src/infrastructure/agent-factory/runtime/child-agent-references.ts <-> src/infrastructure/agent-factory/runtime/project-sessions.ts <-> src/infrastructure/agent-factory/runtime/request-presentation.ts <-> src/infrastructure/agent-factory/runtime/run-events.ts <-> src/infrastructure/agent-factory/runtime/run-log-steps.ts <-> src/infrastructure/agent-factory/runtime/run-logs.ts <-> src/infrastructure/agent-factory/runtime/run-measurements.ts <-> src/infrastructure/agent-factory/runtime/runtime-records.ts <-> src/infrastructure/agent-factory/runtime/runtime-types.ts <-> src/infrastructure/agent-factory/runtime/usage-analysis.ts <-> src/modules/chat/request-ledger.ts <-> src/protocol/messages.ts"
+  "src/infrastructure/agent-factory/plugin/tool-catalog.ts <-> src/infrastructure/agent-factory/projects/project-tasks.ts <-> src/infrastructure/agent-factory/projects/team-presentation.ts <-> src/infrastructure/agent-factory/runtime/agent-client.ts <-> src/infrastructure/agent-factory/runtime/child-agent-references.ts <-> src/infrastructure/agent-factory/runtime/project-sessions.ts <-> src/infrastructure/agent-factory/runtime/request-presentation.ts <-> src/infrastructure/agent-factory/runtime/run-log-steps.ts <-> src/infrastructure/agent-factory/runtime/run-logs.ts <-> src/infrastructure/agent-factory/runtime/run-measurements.ts <-> src/infrastructure/agent-factory/runtime/runs/run-events.ts <-> src/infrastructure/agent-factory/runtime/runtime-records.ts <-> src/infrastructure/agent-factory/runtime/runtime-types.ts <-> src/infrastructure/agent-factory/runtime/usage-analysis.ts <-> src/modules/chat/request-ledger.ts <-> src/protocol/messages.ts"
  ],
  "statusSets": [],
  "crossScripts": [],
@@ -104,10 +104,10 @@
   "src/modules/settings"
  ],
  "sizes": {
-  "src/infrastructure/agent-factory/runtime/agent-client.ts": 2828,
+  "src/infrastructure/agent-factory/runtime/agent-client.ts": 2788,
   "src/infrastructure/vscode/chat/chat-panel-manager.ts": 5114,
   "src/infrastructure/vscode/windows/control-center-window.ts": 1792,
-  "src/modules/chat/session-controller.ts": 1843,
+  "src/modules/chat/session-controller.ts": 1680,
   "src/protocol/messages.ts": 1026,
   "src/protocol/validator.ts": 1099,
   "static/js/chat.js": 2949,
@@ -121,7 +121,7 @@
  "prefixGroups": {
   "src/common/types/agent-*": 3,
   "src/infrastructure/agent-factory/providers/provider-*": 8,
-  "src/infrastructure/agent-factory/runtime/run-*": 4,
+  "src/infrastructure/agent-factory/runtime/run-*": 3,
   "src/infrastructure/agent-factory/runtime/runtime-*": 3,
   "src/infrastructure/vscode/chat/chat-*": 5,
   "src/modules/chat/bot-*": 3,
@@ -132,12 +132,21 @@
  },
  "crowdedDirs": {
   "src/infrastructure/agent-factory/providers": 16,
-  "src/infrastructure/agent-factory/runtime": 20,
+  "src/infrastructure/agent-factory/runtime": 17,
   "src/infrastructure/vscode/chat": 23,
   "src/modules/chat": 23,
   "static/css": 21,
   "static/js": 42,
-  "static/js/chat": 35
+  "static/js/chat": 33
+ },
+ "runtimeRecords": {
+  "src/infrastructure/agent-factory/runtime/agent-client.ts": 60,
+  "src/infrastructure/agent-factory/runtime/run-log-steps.ts": 3,
+  "src/infrastructure/agent-factory/runtime/run-logs.ts": 17,
+  "src/infrastructure/agent-factory/runtime/usage-analysis.ts": 4,
+  "src/infrastructure/agent-factory/runtime/workflow-notification.ts": 1,
+  "src/infrastructure/vscode/windows/control-center-window.ts": 1,
+  "src/modules/chat/delegation-guidance.ts": 1
  },
  "note": "Recorded debt of refactoring phase 1 (2026-12-01). Entries may only be removed; see docs/skills/design-workspace-architecture."
 }

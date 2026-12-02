@@ -12,7 +12,7 @@ const { executionArguments } = await importTypeScript('src/infrastructure/agent-
 const { mergePendingSends } = await importTypeScript('src/modules/chat/pending-sends.ts');
 const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
-const { progressUpdates } = await importTypeScript('src/infrastructure/agent-factory/runtime/run-events.ts');
+const { progressUpdates } = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/run-events.ts');
 const intent = { agentId: 'main', requestId: 'request-one', questionId: 'audience', revision: 2 };
 const question = { id: 'audience', current: 1, total: 1, text: 'Who can use it?', yesNo: false, intent,
   options: [{ value: 'team', label: 'Team', pros: 'Private', cons: 'Restricted' },

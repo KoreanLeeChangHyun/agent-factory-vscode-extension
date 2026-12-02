@@ -51,6 +51,13 @@
 .runtime-offline .status-indicator { color: var(--vscode-editorWarning-foreground); }
 .work-unit-activity[data-active="true"] .status-indicator { color: var(--vscode-progressBar-background); }
 
+/* The status item's state colours only its icon; its shape changes too (chat/runs/status-bar.js RUN_STATE_ICONS). */
+.status-item[data-state="running"] .status-icon,
+.status-item[data-state="helpers"] .status-icon { color: var(--vscode-progressBar-background); }
+.status-item[data-state="decision"] .status-icon,
+.status-item[data-state="offline"] .status-icon { color: var(--vscode-editorWarning-foreground); }
+.status-item[data-state="failed"] .status-icon { color: var(--vscode-editorError-foreground); }
+
 .status-item.work-unit-activity {
   cursor: pointer; }
 

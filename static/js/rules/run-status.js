@@ -62,7 +62,20 @@
       /** Shown after a run; a newly observed running status replaces them. */
       afterRun: ["checking", "decision", "ready", "ended", "completed", "failed", "cancelled"],
       /** Kept when the run stops; any other feedback becomes "ended". */
-      kept: ["completed", "failed", "cancelled", "decision"]
+      kept: ["completed", "failed", "cancelled", "decision"],
+      /** Waiting for the run's first sign; an answer, commentary or activity of the run ends them. */
+      beforeOutput: ["awaiting", "waiting"]
+    },
+
+    // Chat status bar (chat/runs/status-bar.js): what its status item says. The run, helper and decision facts are the
+    // host's, read from the plugin's screen snapshots; these only name what the item shows.
+    chatStatus: {
+      /** States of the status item: the first that holds is shown. */
+      order: ["cancelling", "decision", "running", "failed", "offline", "helpers", "idle"],
+      /** States that ask for 사용자님's attention or an action. */
+      attention: ["decision", "failed", "offline"],
+      /** States of work in progress. */
+      working: ["running", "helpers"]
     },
 
     // Conductor board (maestro.js).

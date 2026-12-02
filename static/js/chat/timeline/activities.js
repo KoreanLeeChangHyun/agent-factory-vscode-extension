@@ -76,8 +76,10 @@ globalThis.AgentFactoryChat.activities = function (host) {
     label.title = fullTitle;
     const badge = document.createElement("span");
     badge.className = "managed-agent-status";
-    badge.textContent = status === "active" ? t("ui.in.progress") : status === "runtime-error" ? t("ui.runtime.error") : chatAgents.childAgentStatusLabel(status);
-    if (["work", "plan-work"].includes(view.taskMode) && status === "completed" && !view.details?.tasks?.length) badge.textContent += t("ui.no.separate.verification.requested");
+    // The common status dot (unit E3; base/components/status-dot.css) in the run status tone, beside the status text.
+    badge.append(globalThis.AgentFactoryComponents.statusDot({ status }),
+      (status === "active" ? t("ui.in.progress") : status === "runtime-error" ? t("ui.runtime.error") : chatAgents.childAgentStatusLabel(status))
+      + (["work", "plan-work"].includes(view.taskMode) && status === "completed" && !view.details?.tasks?.length ? t("ui.no.separate.verification.requested") : ""));
     heading.append(label, badge);
     const identity = document.createElement("div");
     identity.className = "managed-agent-identity";
@@ -324,7 +326,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
     const running = phase === "started" && !attention;
     const mark = element("span", attention ? "?" : phase === "failed" ? "!" : "", "act-mark");
     mark.setAttribute("aria-hidden", "true");
-    if (running) mark.classList.add("is-running");
+    if (running) { mark.classList.add("is-running"); mark.append(globalThis.AgentFactoryComponents.spinner()); }
     const name = [identity.name, identity.kind].filter(Boolean).join(" · ");
     const title = view.title || task?.title || "";
     const target = element("span", undefined, "act-target");

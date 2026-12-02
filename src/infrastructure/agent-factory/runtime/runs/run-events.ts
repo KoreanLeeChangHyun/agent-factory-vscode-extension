@@ -1,16 +1,23 @@
-/** Translation of runtime event lines into chat run updates, activity details and usage. */
-import type { AccountLimits, NativeGoal } from "../../../common/types/agent-runtime";
-import type { ActivityDetails, ContextUsage, RunUpdate } from "./runtime-types";
-import type { ActivityKind } from "../../../protocol/messages";
+/**
+ * Translation of a run's display events into chat run updates, activity details and usage. The live display reads the
+ * plugin's normalized `events` snapshot (`screenEventUpdates`, unit E3); helper sessions' activity rows still translate
+ * their run's own event lines (`progressUpdates`, until unit E7).
+ */
+import type { AccountLimits, NativeGoal } from "../../../../common/types/agent-runtime";
+import type { ActivityDetails, ContextUsage, RunUpdate } from "../runtime-types";
+import type { ActivityKind } from "../../../../protocol/messages";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { localize } from "../../../common/localization";
+import { localize } from "../../../../common/localization";
 import { open as openFile, readdir } from "node:fs/promises";
-import { parseInterviewQuestion } from "../../../common/types/business-mode";
-import { readRecord, readRecordOrUndefined } from "./runtime-records";
-import { runBoundedProcess } from "./runtime-process";
-import { shellCommandWords } from "./child-agent-references";
-import { generatedImages } from "./generated-images";
+import { parseInterviewQuestion } from "../../../../common/types/business-mode";
+import { readRecord, readRecordOrUndefined } from "../runtime-records";
+import { runBoundedProcess } from "../runtime-process";
+import { shellCommandWords } from "../child-agent-references";
+import type { ScreenEvent } from "../../../../common/types/screen-snapshot";
+import type { GeneratedImage } from "../../../../common/types/generated-image";
 
+/** Updates of one provider event line of a run's own log (helper sessions' activity rows). Generated images are
+ * shown from the `events` snapshot only, so an image item gives none here. */
 export async function progressUpdates(line: string, projectRoot: string, ownResultPath: string, withDiff = true): Promise<readonly RunUpdate[]> {
   let value: unknown;
   try {
@@ -19,9 +26,70 @@ export async function progressUpdates(line: string, projectRoot: string, ownResu
     return [];
   }
   const event = readRecordOrUndefined(value);
-  if (!event) return [];
-  const images = await generatedImages(event, projectRoot, ownResultPath);
-  if (images.length) return images.map(image => ({ kind: "generatedImage", image }));
+  if (!event || generationItem(event)) return [];
+  return eventUpdates(event, projectRoot, ownResultPath, withDiff);
+}
+
+/** Whether a provider event is an image-generation item (provider-owned generation, never user text or a read-image
+ * tool); the plugin turns those into `image` events (screen/images.py). */
+function generationItem(event: Record<string, unknown>): boolean {
+  if (event.type !== "item.started" && event.type !== "item.completed") return false;
+  const item = readRecordOrUndefined(event.item);
+  if (!item) return false;
+  if (["imageGeneration", "image_generation", "image_generation_call"].includes(String(item.type))) return true;
+  const tool = [item.server, item.tool].filter(value => typeof value === "string").join("/");
+  return item.type === "mcp_tool_call" && /(?:^|[\/_])(?:imagegen|image_gen|generate_image|image_generation)(?:$|[\/_])/.test(tool);
+}
+
+/** Activity fields the plugin renames when it normalizes an item (screen/events.py ITEM_FIELDS). */
+const ITEM_NAMES: Readonly<Record<string, string>> = { exitCode: "exit_code", output: "aggregatedOutput" };
+
+/**
+ * Updates of one normalized display event of a run's `events` snapshot (unit E3). Each event is the fact of the
+ * provider event it was normalized from, so it is worded by the same rules as before: the run's working directory and
+ * own result path decide which commands and file changes are the run's bookkeeping.
+ */
+export async function screenEventUpdates(event: ScreenEvent, projectRoot: string, ownResultPath: string): Promise<readonly RunUpdate[]> {
+  if (event.type === "image") {
+    const image = imageOf(event);
+    return image ? [{ kind: "generatedImage", image }] : [];
+  }
+  const provider = providerEvent(event);
+  return provider ? eventUpdates(provider, projectRoot, ownResultPath, true) : [];
+}
+
+/** A generated image of an `image` event; a malformed one shows as failed. */
+export function imageOf(event: ScreenEvent): GeneratedImage | undefined {
+  if (typeof event.id !== "string" || !event.id) return undefined;
+  if (event.phase === "ready" && typeof event.src === "string" && /^data:image\/(?:png|jpeg|gif|webp);base64,/.test(event.src)
+      && typeof event.digest === "string" && /^[a-f0-9]{64}$/.test(event.digest)) return { id: event.id, phase: "ready", src: event.src, digest: event.digest };
+  return { id: event.id, phase: event.phase === "generating" ? "generating" : "failed" };
+}
+
+function providerEvent(event: ScreenEvent): Record<string, unknown> | undefined {
+  switch (event.type) {
+    case "connected": return { type: "thread.started" };
+    case "turn": return event.phase === "started" || event.phase === "completed" ? { type: `turn.${event.phase}` } : undefined;
+    case "delta": return { type: "native.delta", stream: event.stream, id: event.id, text: event.text };
+    case "commentary": return { type: "native.commentary", text: event.text };
+    case "goal": return "error" in event ? { type: "goal.error", message: event.error } : { type: "goal.updated", goal: event.goal };
+    case "goalContinuing": return { type: "goal.continuing" };
+    case "interviewQuestion": return { type: "interview.question", question: event.question };
+    case "context": return { type: "provider.context", usedTokens: event.usedTokens, contextWindowTokens: event.contextWindowTokens,
+      observedAt: event.observedAt, estimated: event.estimated, source: event.source, session_id: event.sessionId,
+      turn_id: event.turnId, providerVersion: event.providerVersion };
+    case "activity": {
+      const item: Record<string, unknown> = { id: event.id, type: event.itemType };
+      for (const [key, value] of Object.entries(event)) {
+        if (!["seq", "type", "id", "itemType", "phase"].includes(key)) item[ITEM_NAMES[key] ?? key] = value;
+      }
+      return { type: event.phase === "started" ? "item.started" : "item.completed", item };
+    }
+    default: return undefined;
+  }
+}
+
+async function eventUpdates(event: Record<string, unknown>, projectRoot: string, ownResultPath: string, withDiff: boolean): Promise<readonly RunUpdate[]> {
   if (event.type === "provider.context") {
     return [{ kind: "contextObservation", observation: {
       usedTokens: readTokenCount(event.usedTokens) ?? null,
@@ -181,14 +249,6 @@ export function statusUpdate(text: string): RunUpdate {
 
 export function readTokenCount(value: unknown): number | undefined {
   return Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : undefined;
-}
-
-export function isTurnCompletedLine(line: string): boolean {
-  try {
-    return readRecordOrUndefined(JSON.parse(line))?.type === "turn.completed";
-  } catch {
-    return false;
-  }
 }
 
 export async function findSessionRollout(sessionsRoot: string, sessionId: string): Promise<string | undefined> {

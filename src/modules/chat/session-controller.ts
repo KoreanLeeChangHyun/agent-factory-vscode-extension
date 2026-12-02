@@ -1,8 +1,9 @@
 import { addressedSessionNumber } from "./session-address";
-import { localize, describeLocalizedMessage, joinLocalizedMessages, type LocalizedMessage } from "../../common/localization";
+import { localize, type LocalizedMessage } from "../../common/localization";
 import { runStatus } from "../../common/run-status";
 import type { ActivityDetails, MessageSubmission } from "../../protocol/messages";
 import { SessionDecisions, type DecisionApproval, type DecisionExecution } from "../decisions/index";
+import { followRun, presentEndedRun } from "../chat-runs/index";
 import { randomUUID } from "node:crypto";
 import type { AttachmentReference } from "../../common/types/attachment";
 import type { AgentRuntimeClient, ContextObservation, HandoffStatus } from "../../infrastructure/agent-factory/runtime/agent-client";
@@ -1027,20 +1028,19 @@ Answer the Human's message above on its own. If that message explicitly tells yo
   }
 
   /**
-   * Runs the chat showed unfinished before the host restarted. A run that ended meanwhile is presented with its
-   * recorded end; a run still going is followed by reconnect/recoverLanes. Other chats' runs are ignored.
+   * Runs the chat showed unfinished before the host restarted. A run the plugin judges ended (agent snapshot, unit E3)
+   * is presented with its recorded end, the only case whose answer is read; a run still going is followed by
+   * reconnect/recoverLanes. Other chats' runs are ignored.
    */
   public async reconcileRuns(runs: readonly { readonly agentId: string; readonly runId: string }[]): Promise<void> {
     for (const { agentId, runId } of runs) {
       if (this.disposed || !this.agentId) return;
       if (agentId !== this.agentId && INTERNAL_SESSION.exec(agentId)?.[1] !== this.agentId) continue;
       if (this.currentRunId === runId || this.lanes.some(lane => lane.runId === runId)) continue;
-      const result = await this.runtime.result(agentId, runId).catch(() => undefined);
-      if (!result || !runStatus.settled.includes(result.status) || this.disposed) continue;
-      this.output.start(agentId, runId);
-      for (const image of result.images ?? []) this.output.image(runId, image);
-      if (result.outcome) this.output.outcome(runId, result.outcome);
-      this.output.finish(runId, result.status, result.text);
+      const status = await this.runtime.status(agentId, runId).catch(() => undefined);
+      const ended = status && (status.ended ?? runStatus.settled.includes(status.status)) && !this.disposed;
+      const result = ended ? await this.runtime.result(agentId, runId).catch(() => undefined) : undefined;
+      if (result && !this.disposed) presentEndedRun(this.output, agentId, runId, result);
     }
   }
 
@@ -1637,174 +1637,20 @@ Answer the Human's current question without cancelling these workflows. For task
   }
 
   protected async pollUntilTerminal(agentId: string, runId: string, laneRun?: { readonly lane: ConcurrentLane; readonly execution: DecisionExecution }): Promise<void> {
-    // Reattached runs have authoritative identities even when their request text is not cached.
-    this.output.start(agentId, runId);
-    const cancelled = () => laneRun ? laneRun.lane.cancelRequested : this.cancelRequested;
-    // Observation duration is not an execution deadline. Long-running work remains attached.
-    const maxPolls = this.options.maxPolls ?? Number.POSITIVE_INFINITY;
-    const interval = this.options.pollIntervalMs ?? 250;
-    // While text is streaming, poll faster so previews track the runtime's ~80 ms flushes.
-    const streamingInterval = this.options.pollIntervalMs ?? 60;
-    // Status is authoritative but costlier than reading new events; check it on a time budget, not per poll.
-    const statusIntervalMs = this.options.pollIntervalMs === undefined ? 750 : 0;
-    let lastStatusAt = Number.NEGATIVE_INFINITY;
-    // Reconnection continues the same event stream, so already displayed deltas are not appended again.
-    const observationKey = JSON.stringify([agentId, runId]);
-    let observation = this.runObservations.get(observationKey);
-    if (!observation) {
-      observation = { cursor: 0, openActivities: new Map() };
-      this.runObservations.set(observationKey, observation);
-    }
-    let { cursor, lastCommentary } = observation;
-    // Activities whose completion event never arrives (e.g. a cancelled compaction) must not keep spinning.
-    const openActivities = observation.openActivities;
-    for (let poll = 0; poll < maxPolls; poll += 1) {
-      if (this.disposed) return;
-      const updates = await this.runtime.updates(agentId, runId, cursor);
-      if (this.disposed) return;
-      cursor = updates.cursor;
-      let streaming = false;
-      let pendingDelta: { runId: string; stream: "commentary" | "final"; id: string; text: string } | undefined;
-      const flushDelta = () => {
-        if (pendingDelta && !cancelled()) {
-          if (this.events.onOutput) this.output.delta(runId, pendingDelta.id, pendingDelta.text, pendingDelta.stream);
-          else this.events.onAssistantDelta?.(pendingDelta);
-        }
-        pendingDelta = undefined;
-      };
-      for (const update of updates.updates) {
-        // Continue observing termination and diagnostics, but freeze the cancelled turn's output.
-        if (cancelled() && (update.kind === "delta" || update.kind === "commentary"
-          || update.kind === "interviewQuestion" || update.kind === "status"
-          || (update.kind === "activity" && update.phase === "started"))) continue;
-        if (update.kind === "delta") {
-          streaming = true;
-          // Merge consecutive fragments of one block into a single webview message.
-          if (pendingDelta && pendingDelta.stream === update.stream && pendingDelta.id === update.id) pendingDelta.text += update.text;
-          else {
-            flushDelta();
-            pendingDelta = { runId, stream: update.stream, id: update.id, text: update.text };
-          }
-          continue;
-        }
-        flushDelta();
-        if (update.kind === "generatedImage") {
-          this.output.image(runId, update.image);
-        } else if (update.kind === "interviewQuestion") {
-          this.events.onInterviewQuestion?.(update.question, runId);
-        } else if (update.kind === "commentary") {
-          if (update.text.trim() && update.text !== lastCommentary) {
-            if (this.events.onOutput) this.output.progress(runId, update.text);
-            else this.events.onAssistantText(update.text, "commentary", runId);
-            lastCommentary = update.text;
-          }
-        } else if (update.kind === "status") {
-          this.events.onProgress(update.text);
-        } else if (update.kind === "goal") {
-          this.events.onGoal?.(update.goal, update.error);
-        } else if (update.kind === "contextObservation") {
-          this.events.onContextObservation?.(update.observation, runId);
-          if (this.options.handoffExperiment && this.agentId && this.runtime.handoff) {
-            try {
-              const handoff = await this.runtime.handoff(this.agentId, "status");
-              if (handoff.state?.preparation) this.events.onHandoffPreparation?.(handoff);
-            } catch (error) {
-              // Standby preparation failure does not interrupt A's live response.
-              this.events.onHandoffError?.(error);
-            }
-          }
-        } else if (update.kind === "usage") {
-          this.events.onUsage(update.usedTokens, update.contextWindowTokens, update.weeklyUsedPercent, update.fiveHourUsedPercent,
-            update.weeklyResetsAt, update.fiveHourResetsAt);
-        } else if (update.kind === "accountLimits") {
-          this.events.onAccountLimits?.(update.limits);
-        } else {
-          lastCommentary = undefined;
-          const { kind: _update, activityKind, ...fields } = update;
-          const activity = { ...fields, ...(activityKind ? { kind: activityKind } : {}), id: `${runId}:${update.id}` };
-          if (activity.phase === "started") openActivities.set(activity.id, activity);
-          else openActivities.delete(activity.id);
-          this.events.onActivity(activity);
-          // The work tab names the owner's current activity like the chat's activity rows, so it needs the kind and target too.
-          if (this.events.onOutput) this.output.activity(runId, { id: activity.id, phase: activity.phase, text: activity.title || activity.text,
-            ...(typeof activity.category === "string" ? { category: activity.category } : {}),
-            ...(activity.title ? { title: activity.title, raw: activity.text } : {}), ...(typeof activity.kind === "string" ? { kind: activity.kind } : {}),
-            ...(typeof activity.target === "string" ? { target: activity.target } : {}), ...(typeof activity.scope === "string" ? { scope: activity.scope } : {}),
-            ...(Number.isSafeInteger(activity.lineStart) ? { lineStart: activity.lineStart } : {}), ...(Number.isSafeInteger(activity.lineEnd) ? { lineEnd: activity.lineEnd } : {}) });
-        }
-      }
-      flushDelta();
-      observation.cursor = cursor;
-      observation.lastCommentary = lastCommentary;
-      if (Date.now() - lastStatusAt >= statusIntervalMs) {
-        lastStatusAt = Date.now();
-        const status = await this.runtime.status(agentId, runId);
-        if (this.disposed) return;
-        this.events.onStatusObserved?.(status.status);
-        if (!runStatus.settled.includes(status.status)) this.output.observed(runId);
-        if (runStatus.settled.includes(status.status)) {
-          const result = await this.runtime.result(agentId, runId);
-          if (this.disposed) return;
-          for (const image of result.images ?? []) this.output.image(runId, image);
-          if (result.outcome) this.output.outcome(runId, result.outcome);
-          this.noteTopic(agentId, "assistant", result.text, runId);
-          if (this.terminalCancellationRefusal?.agentId === agentId && this.terminalCancellationRefusal.runId === runId) {
-            // A refused stop cannot suppress an already completed answer. A
-            // cancelled run still follows the existing cancellation policy.
-            if (result.status === "completed") { if (laneRun) laneRun.lane.cancelRequested = false; else this.cancelRequested = false; }
-            this.terminalCancellationRefusal = undefined;
-          }
-          if (result.status === "cancelled" || result.status === "failed") {
-            const compactionTitle = localize("ui.context.compaction");
-            for (const activity of openActivities.values()) {
-              this.events.onActivity({
-                ...activity,
-                phase: "failed",
-                text: activity.title === compactionTitle ? localize("ui.context.compaction.interrupted") : activity.text
-              });
-            }
-          }
-          const diagnostic = result.error ?? status.error;
-          const goalError = result.goalError ?? status.goalError;
-          if (goalError) this.events.onGoal?.(null, goalError);
-          const summary = terminalSummary(result.status);
-          let presented = false;
-          const present = (text: string, localization?: LocalizedMessage) => {
-            presented = true;
-            if (this.events.onOutput) this.output.finish(runId, result.status, text, localization);
-            else this.events.onAssistantText(text, "final", runId, localization);
-          };
-          this.events.onProgress(summary);
-          if ((result.status !== "completed" && result.status !== "needs-human-decision") || diagnostic || goalError) {
-            const noticeLevel = result.status === "cancelled" && !diagnostic && !goalError ? "cancelled" : "error";
-            this.events.onError(joinLocalizedMessages([summary, diagnostic ? `${diagnostic.code}: ${diagnostic.message}` : "", diagnostic?.code === "execution_preflight_failed" ? localize("ui.execution.environment.check.failed.after.the.run.finishes.select.the.required.permissions.and.retry.with.your.next.message") : "", goalError ?? ""]), noticeLevel);
-            if (result.status === "cancelled") {
-              // The terminal notice already carries the cancellation summary.
-              const partialResult = result.text.trim();
-              if (!cancelled() && partialResult && partialResult !== summary) {
-                const text = localize("ui.preserved.partial.result.completion.unconfirmed.0", partialResult);
-                present(text, describeLocalizedMessage(text));
-              }
-            } else {
-              const text = !cancelled() && result.text.trim() ? localize("ui.0.preserved.partial.result.completion.unconfirmed.1", describeLocalizedMessage(summary) ?? summary, result.text.trim()) : summary;
-              present(text, describeLocalizedMessage(text));
-            }
-          } else if (!cancelled()) {
-            present(result.text.trim() || summary, result.text.trim() ? undefined : describeLocalizedMessage(summary));
-          }
-          if (!presented) this.output.finish(runId, result.status, summary, describeLocalizedMessage(summary));
-          if (result.status === "completed" && !cancelled() && result.text.trim()) this.remember("assistant", result.text);
-          if (!cancelled() && result.status === "needs-human-decision" && result.text.trim() && !diagnostic && !goalError) {
-            // The plugin judges whether the decision is open and approvable (unit E2, modules/decisions).
-            await this.decisionEnded({ agentId, runId, text: result.text, taskMode: status.taskMode, ...(laneRun ? { lane: laneRun } : {}) });
-          }
-          this.runObservations.delete(observationKey);
-          return;
-        }
-      }
-      await delay(streaming ? streamingInterval : interval);
-    }
-    throw new Error(localize("ui.timed.out.checking.agent.factory.run.status.check.the.run.in.the.runtime.records"));
+    // Following a run is the chat-runs module's (unit E3); the session keeps its stop, topics and decisions.
+    await followRun({
+      runtime: this.runtime, events: this.events, output: this.output, options: this.options, agentId: this.agentId,
+      observations: this.runObservations, disposed: () => this.disposed,
+      cancelled: () => laneRun ? laneRun.lane.cancelRequested : this.cancelRequested,
+      takeTerminalRefusal: (refusedAgent, refusedRun) => {
+        if (this.terminalCancellationRefusal?.agentId !== refusedAgent || this.terminalCancellationRefusal.runId !== refusedRun) return false;
+        this.terminalCancellationRefusal = undefined;
+        return true;
+      },
+      clearCancellation: () => { if (laneRun) laneRun.lane.cancelRequested = false; else this.cancelRequested = false; },
+      noteTopic: (topicAgent, text, topicRun) => this.noteTopic(topicAgent, "assistant", text, topicRun), remember: text => this.remember("assistant", text),
+      decisionEnded: run => this.decisionEnded({ ...run, ...(laneRun ? { lane: laneRun } : {}) })
+    }, agentId, runId);
   }
 }
 
@@ -1827,16 +1673,7 @@ function presentedRequest(item: { readonly text: string; readonly execution: Exe
   return item.execution.deliveryId ? localize("output.deliveryRequest") : item.text;
 }
 
-function terminalSummary(status: string): string {
-  if (status === "cancelled") return localize("ui.the.run.was.cancelled");
-  if (status === "needs-human-decision") return localize("ui.your.decision.is.required.to.continue.the.run");
-  if (status === "failed") return localize("ui.the.agent.factory.run.failed");
-  return localize("ui.the.agent.factory.run.completed");
-}
 
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
-}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

@@ -11,7 +11,7 @@ const template = await readFile(new URL("../../templates/chat.html", import.meta
 const chatScript = await readChatSource();
 const templateRenderer = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-template-renderer.ts", import.meta.url), "utf8");
 const chatStyles = readChatStylesSync();
-const runEvents = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/run-events.ts", import.meta.url), "utf8");
+const runEvents = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runs/run-events.ts", import.meta.url), "utf8");
 const runtimeProcess = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runtime-process.ts", import.meta.url), "utf8");
 const childAgentReferences = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/child-agent-references.ts", import.meta.url), "utf8");
 const panelManager = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
@@ -123,8 +123,8 @@ test("user question picker lists prompts and jumps to the selected message", fun
   assert.match(template, /id="conversation-history-list"/);
   assert.doesNotMatch(template, /<details id="conversation-history"/);
   assert.match(chatScript, /event\.type === "user"/);
-  assert.match(chatScript, /jumpToQuestion\(question\.id\)/);
-  assert.match(chatScript, /target\.scrollIntoView\(\{ block: "center" \}\)/);
+  assert.match(chatScript, /jumpToEntry\(question\.id\)/);
+  assert.match(chatScript, /target\.scrollIntoView\(\{ block: [^}]*"center" \}\)/);
   assert.match(chatScript, /target\.focus\(\{ preventScroll: true \}\)/);
   assert.match(chatStyles, /\.question-item/);
   assert.match(chatStyles, /\.question-tab-panel[^}]*overflow-y:\s*auto/);

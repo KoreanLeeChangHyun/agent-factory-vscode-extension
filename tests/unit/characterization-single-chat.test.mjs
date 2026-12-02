@@ -129,6 +129,9 @@ function interviewGate(stateOverrides, eventOverrides = {}) {
   const node = () => ({ children: [], dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, before() {}, append() {},
     replaceChildren() {}, setAttribute() {}, addEventListener() {} });
   const context = vm.createContext({ document: { createElement: node, getElementById: () => null } });
+  // The page loads the run status vocabulary first (templates/chat.html); since unit E3 the gate reads its settled set.
+  context.globalThis = context;
+  vm.runInContext(readFileSync(new URL("../../static/js/rules/run-status.js", import.meta.url), "utf8"), context);
   vm.runInContext(readFileSync(new URL("../../static/js/chat/decisions/interview.js", import.meta.url), "utf8"), context);
   const api = context.AgentFactoryChat.interview({ state, dock: node(), submit: () => true, renderAll() {}, persist() {},
     indexedTimeline: () => ({ positions: new Map(state.timeline.map((item, index) => [item.id, index])), latestTurn: event }) });
