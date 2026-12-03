@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import * as fsPromises from "node:fs/promises";
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { runUiInNewContext as runInNewContext } from "../support/ui-localization.mjs";
 import { build } from "esbuild";
 import { importTypeScript } from "../support/import-typescript.mjs";
+import { pluginVerdictScreen } from "../support/plugin-worker-verdict.mjs";
 import { readChatSource } from "../support/chat-source.mjs";
 import { eventsHeader, publishRunEvents, screenRootOf } from "../support/screen-events.mjs";
 import { withLedger } from "../support/queue-ledger.mjs";
@@ -22,7 +23,7 @@ function agentsRoot(root) {
 }
 
 test("historical execution labels read exact runtime metadata without substituting current session settings", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-execution-labels-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const path = join(agentsRoot(root), "main-test/runs/run-old/state.json");
@@ -40,7 +41,7 @@ test("historical execution labels read exact runtime metadata without substituti
 });
 
 test("engine send validates dispatch IDs before runtime calls and preserves structured rejection codes", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("unused-exec.py", "/unused-project");
   let processes = 0;
   client.checkedExecution = async () => { processes++; return []; };
@@ -58,7 +59,7 @@ test("engine send validates dispatch IDs before runtime calls and preserves stru
 });
 
 test("dispatch lookup distinguishes absent, accepted, invalid and unobservable acceptance", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/workspace");
   const args = [];
   let response = { run: { agentId: "main-report", runId: "report-run", dispatchId: "dispatch-child-one" } };
@@ -80,7 +81,7 @@ test("dispatch lookup distinguishes absent, accepted, invalid and unobservable a
 });
 
 test("managed snapshots recover atomic replacement without accepting unsafe paths or stale event offsets", async t => {
-  const output = await build({ entryPoints: ['src/infrastructure/agent-factory/runtime/agent-client.ts'],
+  const output = await build({ entryPoints: ['src/infrastructure/agent-factory/runtime/client/agent-client.ts'],
     bundle: true, format: 'cjs', platform: 'node', write: false });
   const require = createRequire(import.meta.url), module = { exports: {} };
   const root = await mkdtemp(join(tmpdir(), 'af-read-replacement-'));
@@ -141,7 +142,7 @@ test("managed snapshots recover atomic replacement without accepting unsafe path
 
 
 test("conversation history restores ordered durable messages and honors reset boundaries", async (t) => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-history-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   // History comes from the plugin's history screen snapshot (refactoring unit E4): the real screen.py reads these runs.
@@ -254,7 +255,7 @@ test("conversation history restores ordered durable messages and honors reset bo
 });
 
 test("failed results expose provider errors and retain fallback diagnostics", async function (t) {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-failure-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const runRoot = join(agentsRoot(root), "main-test/runs/run-test");
@@ -325,7 +326,7 @@ test("async cache shares work, expires, isolates keys and retries failures", asy
 });
 
 test("event snapshots preserve cursor replay, partial appends and replacement", async function (t) {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), 'agent-factory-events-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   // The live display reads the run's events snapshot (unit E3): append-only, one `seq` per event; the cursor is a seq.
@@ -379,7 +380,7 @@ test("model catalog discovers new models and tolerates unavailable caches", asyn
 });
 
 test("runtime capability checks respect each command and preserve structured errors", async function (t) {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "agent-factory-capabilities-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const script = join(root, "exec.py");
@@ -427,7 +428,7 @@ raise SystemExit(2)
 });
 
 test("conversation reset uses the runtime command and requires retained-history evidence", async function (t) {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "agent-factory-reset-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
@@ -780,7 +781,7 @@ test("plugin locator prefers the root scripts layout and still finds legacy inst
 });
 
 test("runtime client rediscovers an installed exec after its cache path is replaced", async function (t) {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "agent-factory-runtime-refresh-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = new URL("../fixtures/fake-exec.py", import.meta.url).pathname;
@@ -804,7 +805,7 @@ test("runtime client rediscovers an installed exec after its cache path is repla
 });
 
 test("runtime client invokes official commands and reads the bounded managed result", async function () {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const projectRoot = await mkdtemp(join(tmpdir(), "agent-factory-client-"));
   const codexHome = join(projectRoot, "codex-home");
   const fakeExec = new URL("../fixtures/fake-exec.py", import.meta.url).pathname;
@@ -1014,15 +1015,10 @@ test("runtime client invokes official commands and reads the bounded managed res
   });
   await client.cancel("main-test", "run-fake");
 
-  const parentEvents = join(agentsRoot(projectRoot), "main-parent/runs/run-parent/events.jsonl");
-  await mkdir(dirname(parentEvents), { recursive: true });
-  await writeFile(parentEvents, JSON.stringify({
-    type: "item.completed",
-    item: {
-      type: "command_execution",
-      command: "python3 loop.py start --work-agent work-hidden --verification-agent verification-not-started"
-    }
-  }) + "\n");
+  // The run's child index names the child (the extension reads no shell command, unit E7).
+  const childReference = join(agentsRoot(projectRoot), "main-parent/runs/run-parent/children/work-hidden.json");
+  await mkdir(dirname(childReference), { recursive: true });
+  await writeFile(childReference, JSON.stringify({ parentAgentId: "main-parent", parentRunId: "run-parent", agentId: "work-hidden", runId: "run-child" }));
   const childState = join(agentsRoot(projectRoot), "work-hidden/runs/run-child/state.json");
   await mkdir(dirname(childState), { recursive: true });
   await writeFile(childState, JSON.stringify({ status: "completed", executionOptions: { model: "gpt-expert", reasoningEffort: "high" } }));
@@ -1051,7 +1047,7 @@ test("runtime client invokes official commands and reads the bounded managed res
 });
 
 test("runtime client refreshes changed context usage during a turn and forces the final refresh", async function (t) {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const projectRoot = await mkdtemp(join(tmpdir(), "agent-factory-live-usage-"));
   t.after(() => rm(projectRoot, { recursive: true, force: true }));
   const codexHome = join(projectRoot, "codex-home");
@@ -1344,7 +1340,7 @@ test("cancellation during Goal reopen acceptance targets the accepted run once",
 });
 
 test("native settings forward changed model and reasoning on exact-session send", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "native-settings-"));
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
   await client.send("main-exact", "off", { model: "claude-fable-5-1", reasoningEffort: "high", fast: false, goalMode: false });
@@ -1360,7 +1356,7 @@ test("native settings forward changed model and reasoning on exact-session send"
 });
 
 test("native Goal events expose status and usage without turning a turn end into goal completion", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "native-goal-events-"));
   const path = join(agentsRoot(root), "main-exact/runs/run-one/events.jsonl");
   await mkdir(dirname(path), { recursive: true });
@@ -1393,7 +1389,7 @@ test("Goal control rejects unsupported actions and preserves long objectives", a
 });
 
 test("runtime acceptance validates identities and permits managed Goal recovery runs", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/workspace");
   client.capabilities = async () => ({
     submit: { model: true, reasoning: true, fast: true, goal: true },
@@ -1451,7 +1447,7 @@ test("authoritative terminal failures cannot be hidden by nonempty completion te
 });
 
 test("framed repeated pause warnings retain the following normal progress event", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "goal-warning-framing-"));
   const path = join(agentsRoot(root), "main-exact/runs/run-one/events.jsonl");
   await mkdir(dirname(path), { recursive: true });
@@ -1470,7 +1466,7 @@ test("framed repeated pause warnings retain the following normal progress event"
 
 
 test("runtime reads reject symlink ancestors and arbitrary result paths", async function (t) {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-extension-safe-path-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
@@ -1634,7 +1630,7 @@ test("execution selection protocol accepts only listed modes", async () => {
 });
 
 test("explicit execution mode applies sandbox and never approval to submit and send", async () => {
-  const { AgentFactoryClient, executionPolicyArguments } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient, executionPolicyArguments } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   assert.deepEqual(executionPolicyArguments(), []);
   assert.throws(() => executionPolicyArguments("unsafe-unknown"), /execution permissions/);
   const root = await mkdtemp(join(tmpdir(), "af-execution-mode-"));
@@ -1665,7 +1661,7 @@ test("explicit execution mode applies sandbox and never approval to submit and s
 });
 
 test("runtime capabilities expose only recognized stored session execution modes", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/unused/project");
   const flags = { model: false, reasoning: false, fast: false, goal: false };
   for (const mode of ["read-only", "workspace-write", "danger-full-access", "bypass", "unknown", undefined]) {
@@ -1676,7 +1672,7 @@ test("runtime capabilities expose only recognized stored session execution modes
 });
 
 test("active run discovery includes queued runs, skips terminal runs and validates identities", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-reconnect-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   // The plugin judges the active run (agent screen snapshot activeRun, units P9 and E3): the real screen.py reads these
@@ -1708,7 +1704,7 @@ test("active run discovery includes queued runs, skips terminal runs and validat
   await assert.rejects(client.activeRun("../main-test"), /Invalid/);
 });
 test("pending decision discovery uses the latest accepted run", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-decision-reconnect-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   // The plugin judges the open decision (agent screen snapshot openDecision, refactoring unit E2): the real screen.py
@@ -1884,55 +1880,37 @@ test("closing a recovered chat detaches polling without cancelling its runtime",
   assert.equal(cancelCalls, 0);
 });
 
-test("current run child lookup excludes agents called by earlier turns", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+test("a run without a child index lists the children the plugin's run records name for that run", async t => {
+  // Unit E7: an older run has no `children` index; its children come from `background.py helpers --agent`, the runs whose
+  // state names the owner and run as their parent. The extension parses no shell command of the run.
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-current-children-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
-  const oldEvents = join(agentsRoot(root), "main-parent/runs/run-old/events.jsonl");
-  const newEvents = join(agentsRoot(root), "main-parent/runs/run-new/events.jsonl");
-  const childState = join(agentsRoot(root), "work-hidden/runs/run-child/state.json");
-  for (const path of [oldEvents, newEvents, childState]) await mkdir(dirname(path), { recursive: true });
-  const event = JSON.stringify({ type: "item.completed", item: { type: "command_execution", command: "python3 loop.py start --work-agent work-hidden" } }) + "\n";
-  await writeFile(oldEvents, event);
-  await writeFile(newEvents, "");
-  await writeFile(childState, JSON.stringify({ status: "completed" }));
-  assert.equal((await client.listChildSessions("main-parent")).length, 1);
-  assert.deepEqual(await client.listChildSessions("main-parent", "run-new"), []);
-  await writeFile(newEvents, event);
-  assert.equal((await client.listChildSessions("main-parent", "run-new")).length, 1);
-  await writeFile(join(dirname(oldEvents), "state.json"), JSON.stringify({ taskMode: "work-verification" }));
-  await writeFile(join(dirname(newEvents), "state.json"), JSON.stringify({ taskMode: "direct" }));
-  await writeFile(childState, JSON.stringify({ status: "completed", parentAgentId: "main-parent", parentRunId: "run-old" }));
-  const tracked = (await client.listChildSessions("main-parent"))[0];
-  assert.equal(tracked.parentRunId, "run-old", "A later status lookup must not replace dispatch authority");
-  assert.equal(tracked.taskMode, "work-verification");
-  await assert.rejects(client.listChildSessions("main-parent", "../run-old"));
-});
-
-test("child discovery retries an event log appended between read and metadata validation", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
-  const root = await mkdtemp(join(tmpdir(), "af-child-append-race-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const events = join(agentsRoot(root), "main-parent/runs/run-current/events.jsonl");
-  const childState = join(agentsRoot(root), "work-hidden/runs/run-child/state.json");
-  await mkdir(dirname(events), { recursive: true });
+  const directory = agentsRoot(root), calls = join(root, "background-calls.txt"), records = join(root, "records.json");
+  for (const run of ["run-old", "run-new"]) await mkdir(join(directory, "main-parent/runs", run), { recursive: true });
+  await writeFile(join(directory, "main-parent/runs/run-old/state.json"), JSON.stringify({ taskMode: "work-verification" }));
+  const childState = join(directory, "work-hidden/runs/run-child/state.json");
   await mkdir(dirname(childState), { recursive: true });
-  await writeFile(events, "");
-  await writeFile(childState, JSON.stringify({ status: "completed", parentAgentId: "main-parent", parentRunId: "run-current" }));
-  const appended = JSON.stringify({ type: "item.completed", item: { type: "command_execution",
-    command: "python3 loop.py start --work-agent work-hidden" } }) + "\n";
-  let appendOnce = true;
-  const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root,
-    undefined, undefined, undefined, Date.now, undefined, async path => {
-      if (appendOnce && path === events) { appendOnce = false; await appendFile(events, appended); }
-    });
-  assert.equal((await client.listChildSessions("main-parent", "run-current")).length, 1,
-    "The retry must include a child appended after the first EOF");
-  assert.equal((await client.listChildSessions("main-parent", "run-current")).length, 1,
-    "The stable retry result may be cached without hiding the appended child");
+  await writeFile(childState, JSON.stringify({ status: "completed", parentAgentId: "main-parent", parentRunId: "run-old" }));
+  await writeFile(records, JSON.stringify({ kind: "background-helpers", numbers: {}, children: [
+    { agentId: "work-hidden", runId: "run-child", parentAgentId: "main-parent", parentRunId: "run-old", status: "completed" },
+    { agentId: "../escape", runId: "run-x", parentAgentId: "main-parent", parentRunId: "run-old" }] }));
+  await copyFile(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, join(root, "exec.py"));
+  await writeFile(join(root, "background.py"), `import pathlib, sys\npathlib.Path(${JSON.stringify(calls)}).open("a").write(" ".join(sys.argv[1:4]) + "\\n")\nprint(pathlib.Path(${JSON.stringify(records)}).read_text())\n`);
+  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  client.location = async () => ({ home: runtimeTestHome, projectId: "project-test", agentsRoot: directory });
+  const all = await client.listChildSessions("main-parent");
+  assert.deepEqual(all.map(child => [child.agentId, child.runId, child.parentRunId, child.taskMode]), [["work-hidden", "run-child", "run-old", "work-verification"]]);
+  assert.deepEqual(await client.listChildSessions("main-parent", "run-new"), [], "a later turn lists only its own children");
+  assert.equal((await client.listChildSessions("main-parent", "run-old")).length, 1);
+  assert.deepEqual((await readFile(calls, "utf8")).trim().split("\n"), ["helpers --agent main-parent"], "the plugin is asked once per owner");
+  await assert.rejects(client.listChildSessions("main-parent", "../run-old"));
+  // A plugin without the command lists the indexed children only.
+  await writeFile(join(root, "background.py"), "import sys\nsys.exit(2)\n");
+  const fresh = new AgentFactoryClient(join(root, "exec.py"), root);
+  fresh.location = client.location;
+  assert.deepEqual(await fresh.listChildSessions("main-parent"), []);
 });
-
 test("child progress counts queued work and verifying children but excludes completed verification", async () => {
   const script = await readChatSource();
   const source = script.slice(script.indexOf("  function summarizeChildAgents("), script.indexOf("  function childAgentStatusLabel("));
@@ -1941,58 +1919,6 @@ test("child progress counts queued work and verifying children but excludes comp
   assert.equal(result.activeUnits, 2);
   assert.equal(result.workActive, 1);
   assert.equal(result.verificationActive, 1);
-});
-
-test("direct managed commands discover children through shell wrappers and retain exact run status", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
-  const root = await mkdtemp(join(tmpdir(), "af-direct-children-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
-  const events = join(agentsRoot(root), "main-parent/runs/run-current/events.jsonl");
-  await mkdir(dirname(events), { recursive: true });
-  for (const [agent, run, state] of [
-    ["work-hidden", "run-old", { status: "completed" }],
-    ["work-hidden", "run-newer", { status: "failed" }],
-    ["verification-hidden", "run-verification", { status: "running", verifiedWorkRunId: "run-old" }],
-    ["verification-hidden", "run-z-unrelated", { status: "completed" }]
-  ]) {
-    const path = join(agentsRoot(root), agent, "runs", run, "state.json");
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify(state));
-  }
-  const event = (command, output = "") => JSON.stringify({ type: "item.completed", item: { type: "command_execution", command, aggregated_output: output } });
-  const work = `python3 skills/agent/scripts/exec.py result --project-root '${root}' --agent='work-hidden' --run-id=run-old`;
-  const verification = `python3 '/installed plugin/skills/agent/scripts/exec.py' submit --project-root='${root}' --agent "verification-hidden" --role verification --message 'Please verify; do not run unrelated --agent work-hidden'`;
-  const shell = command => `/usr/bin/zsh -lc '${command.replaceAll("'", "'\\''")}'`;
-  await writeFile(events, [event(shell(work)), event(shell(verification), JSON.stringify({ kind: "ack", agentId: "verification-hidden", runId: "run-verification" }))].join("\n"));
-  assert.deepEqual(await client.listChildSessions("main-parent", "run-current"), [
-    { parentAgentId: "main-parent", parentRunId: "run-current", agentId: "verification-hidden", role: "verification", runId: "run-verification", status: "running", progressKey: "ui.working", verifiedWorkRunId: "run-old", updatedAt: "2026-09-01T11:00:00Z" },
-    { parentAgentId: "main-parent", parentRunId: "run-current", agentId: "work-hidden", role: "work", runId: "run-old", status: "completed", updatedAt: "2026-09-01T10:00:00Z" }
-  ]);
-  const polling = `for i in {1..15}; do state_json=$(python3 skills/agent/scripts/exec.py status --agent verification-hidden --run-id run-verification); done`;
-  await writeFile(events, event(shell(polling)));
-  assert.equal((await client.listChildSessions("main-parent", "run-current"))[0].status, "running");
-  await writeFile(events, event(shell(verification)));
-  const pending = await client.listChildSessions("main-parent", "run-current");
-  assert.equal(pending[0].status, "unknown");
-  assert.equal(pending[0].runId, undefined);
-  await writeFile(events, event(shell(work.replace("run-old", "run-missing"))));
-  assert.equal((await client.listChildSessions("main-parent", "run-current"))[0].status, "unknown");
-
-  for (const command of [
-    "other-cli status --agent work-hidden",
-    "python3 unrelated/exec.py status --agent work-hidden",
-    "echo python3 skills/agent/scripts/exec.py status --agent work-hidden",
-    "echo 'python3 skills/agent/scripts/exec.py status --agent work-hidden'",
-    "python3 skills/agent/scripts/exec.py submit --agent main-older --message 'python3 skills/agent/scripts/exec.py status --agent work-hidden'",
-    "python3 skills/agent/scripts/exec.py status --agent work-hidden --project-root /different-project",
-    "python3 skills/agent/scripts/exec.py status --agent 'work-hidden/../../outside'",
-    "python3 skills/agent/scripts/exec.py status --agent work-hidden --run-id ../run-old",
-    "python3 skills/agent/scripts/exec.py list; other-cli --agent work-hidden"
-  ]) {
-    await writeFile(events, event(shell(command)));
-    assert.deepEqual(await client.listChildSessions("main-parent", "run-current"), [], command);
-  }
 });
 
 test("Goal status lookup cannot block reconnect or leave idle chat running", async () => {
@@ -2049,7 +1975,7 @@ test("send rejected during Goal lookup restores the optimistic composer state", 
 });
 
 test("internal result reads stay hidden while child, mixed and failed reads remain visible", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-own-result-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const runRoot = join(agentsRoot(root), 'main-test/runs/run-fake');
@@ -2084,7 +2010,7 @@ test("task mode protocol rejects unknown routes and preserves valid snapshots", 
 });
 
 test("mode capability negotiation rejects old runtimes and forwards supported flags", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("unused", "/project");
   client.capabilities = async () => ({ submit: {}, send: { taskModes: ["direct", "work"] } });
   await assert.rejects(client.checkedExecution("submit", { taskMode: "work" }), /Update/);
@@ -2133,7 +2059,7 @@ test("interview question protocol accepts complete payloads and rejects ambiguou
 test("Verification action requires the managed runtime route and is not restored", async () => {
   const { taskExecution } = await importTypeScript("src/modules/chat/task-selection.ts");
   const { restoreChatState } = await importTypeScript("src/modules/chat/chat-state.ts");
-  const { TASK_MODES, AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { TASK_MODES, AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   assert.equal(restoreChatState({ taskMode: "verification" }).taskMode, "direct");
   assert.equal(TASK_MODES.includes("verification"), true);
   assert.deepEqual(taskExecution("verification"), { taskMode: "verification", inspectionOnly: false });
@@ -2221,7 +2147,7 @@ test("cancelled results with diagnostics retain error severity", async () => {
 });
 
 test("runtime result carries only explicit decision metadata for pending decisions", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused", "/unused");
   client.readManagedResult = async () => "Which target?";
   client.readGeneratedImages = async () => [];
@@ -2235,7 +2161,7 @@ test("runtime result carries only explicit decision metadata for pending decisio
 });
 
 test('workflow monitor reconciles only owned loops with the captured parent binding', async () => {
-  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-workflow-monitor-'));
   try {
     const directory = agentsRoot(root);
@@ -2250,53 +2176,46 @@ test('workflow monitor reconciles only owned loops with the captured parent bind
     await writeFile(join(root, 'loop.py'), `import json, os, pathlib, sys\npathlib.Path(${JSON.stringify(operations)}).open('a').write(sys.argv[1] + '\\n')\nprint(json.dumps({'kind':'work-verification-loop','loopId':'loop-one','status':'active','parent':os.environ.get('AGENT_FACTORY_PARENT_STATE'),'policy':json.loads(os.environ['AGENT_FACTORY_EXECUTION_POLICY']),'operation':sys.argv[1]}))\n`);
     const client = new AgentFactoryClient(join(root, 'exec.py'), root);
     client.location = async () => ({ home: runtimeTestHome, projectId: 'project-test', agentsRoot: directory });
+    // The loops and their parent run come from the plugin's project snapshot (unit 30), written by its own functions.
+    client.screen = pluginVerdictScreen(directory, join(root, 'screen'));
     const children = [{ agentId: 'work-one', role: 'work', status: 'running', runId: 'run-one' }];
     await client.advanceWorkflows('main-owner', children, false);
     await client.advanceWorkflows('main-owner', children, false);
-    // An active loop may have lost its driver: the first observation asks the plugin to heal it, then only reads.
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal']);
+    // The chat only reads a loop's status; a loop that lost its driver is the plugin's `background.py heal` (unit E7).
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status']);
     [...client.workflowSnapshots.values()][0].observedAt -= 1001;
     await client.advanceWorkflows('main-owner', children, false);
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal', 'status']);
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status']);
+    // The parent run's own progress is not the loop's: only the parent the snapshot names (identity, policy) is compared.
     await writeFile(parent, JSON.stringify({ executionPolicy: policy, changed: true }));
     await client.advanceWorkflows('main-owner', children, false);
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal', 'status', 'status']);
-    // Once the interval has passed, heal is due again.
-    const statePath = [...client.healAttempts.keys()][0];
-    client.healAttempts.set(statePath, client.healAttempts.get(statePath) - 15_001);
-    [...client.workflowSnapshots.values()][0].observedAt -= 1001;
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status']);
+    await writeFile(parent, JSON.stringify({ executionPolicy: { ...policy, approvalPolicy: 'on-request' } }));
     await client.advanceWorkflows('main-owner', children, false);
-    assert.equal((await readFile(operations, 'utf8')).trim().split('\n').at(-1), 'heal');
-    // A loop stopped only because no driver could start is still observed and healed; any other stop is not.
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status', 'status']);
+    await writeFile(parent, JSON.stringify({ executionPolicy: policy }));
     await writeFile(join(loopRoot, 'state.json'), JSON.stringify({ workflow: { id: 'flow' }, status: 'runtime-error',
       controlPlaneError: { code: 'driver_launch_failed', message: 'fixture' }, parentStatePath: parent }));
-    client.healAttempts.clear();
     await writeFile(operations, '');
     await client.advanceWorkflows('main-owner', children, false);
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal']);
-    await writeFile(join(loopRoot, 'state.json'), JSON.stringify({ workflow: { id: 'flow' }, status: 'runtime-error',
-      controlPlaneError: { code: 'agent_reported_failure', message: 'fixture' }, parentStatePath: parent }));
-    client.healAttempts.clear();
-    await writeFile(operations, '');
-    await client.advanceWorkflows('main-owner', children, false);
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status']);
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status'], 'a driverless stop is observed, not healed');
     await writeFile(join(loopRoot, 'state.json'), JSON.stringify({ workflow: { id: 'flow' }, status: 'active', parentStatePath: parent }));
     await writeFile(operations, '');
     const snapshots = await client.advanceWorkflows('main-owner', children);
     assert.equal(snapshots.length, 1);
     assert.equal(snapshots[0].parent, parent);
     assert.deepEqual(snapshots[0].policy, policy);
-    assert.equal(snapshots[0].operation, 'heal');
+    assert.equal(snapshots[0].operation, 'status');
     assert.deepEqual(await client.advanceWorkflows('main-other', children), []);
     await writeFile(join(loopRoot, 'state.json'), JSON.stringify({ workflow: { id: 'flow' }, status: 'completed', parentStatePath: parent }));
     const completed = (await client.advanceWorkflows('main-owner', children))[0];
     assert.equal(completed.operation, 'status');
     assert.deepEqual(completed.policy, policy);
     assert.equal((await client.advanceWorkflows('main-owner', children))[0].operation, 'status');
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal', 'status'],
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status'],
       'An unchanged completed loop must reuse its observed snapshot without another command');
     await assert.rejects(client.closeWorkflow('main-other', 'work-one', 'loop-one'), /does not belong/);
-    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['heal', 'status']);
+    assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status']);
     const closed = await client.closeWorkflow('main-owner', 'work-one', 'loop-one');
     assert.equal(closed.operation, 'close');
     assert.equal(closed.parent, parent);
@@ -2309,7 +2228,7 @@ test('workflow monitor reconciles only owned loops with the captured parent bind
 });
 
 test('workflow monitor preserves six task bindings across same-worker runs and reconnects', async t => {
-  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-six-task-monitor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = agentsRoot(root);
@@ -2335,6 +2254,7 @@ print(json.dumps(state))
   const connect = () => {
     const client = new AgentFactoryClient(join(root, 'exec.py'), root);
     client.location = async () => ({ home: runtimeTestHome, projectId: 'project-test', agentsRoot: directory });
+    client.screen = pluginVerdictScreen(directory, join(root, 'screen'));
     return client;
   };
   const children = [1, 2].map(index => ({ agentId: 'shared-worker', role: 'work', runId: `run-${index}`,
@@ -2342,7 +2262,7 @@ print(json.dumps(state))
   const first = await connect().advanceWorkflows('main-six', children);
   assert.equal(first.length, 1, 'Same worker referenced by two runs must not duplicate its loop');
   assert.deepEqual(first[0].workflow.tasks, tasks);
-  assert.equal(first[0].operation, 'heal', 'An active loop is healed when first observed; heal returns the status snapshot');
+  assert.equal(first[0].operation, 'status', 'The chat reads an active loop; healing it is the plugin\'s background job');
   assert.deepEqual(await connect().advanceWorkflows('other-main', children), []);
   state.status = 'runtime-error';
   tasks[1].workStatus = 'failed';
@@ -2357,7 +2277,7 @@ print(json.dumps(state))
 test("runtime launch forwards the current CLI filename for new and existing sessions", async (t) => {
   const output = await build({
     stdin: {
-      contents: 'export { AgentFactoryClient } from "./src/infrastructure/agent-factory/runtime/agent-client"; export { configureCodexCli } from "./src/infrastructure/agent-factory/providers/setup/process-environment";',
+      contents: 'export { AgentFactoryClient } from "./src/infrastructure/agent-factory/runtime/client/agent-client"; export { configureCodexCli } from "./src/infrastructure/agent-factory/providers/setup/process-environment";',
       resolveDir: new URL("../../", import.meta.url).pathname,
       loader: "ts"
     },
@@ -2384,7 +2304,7 @@ test("runtime launch forwards the current CLI filename for new and existing sess
 
 
 test("incremental event snapshots retain split UTF-8 tails and use bounded per-run positions", async (t) => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-incremental-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
@@ -2420,7 +2340,7 @@ test("incremental event snapshots retain split UTF-8 tails and use bounded per-r
   assert.equal((await client.updates("main-test", "run-log", 0)).cursor, 1);
 });
 test("cached run discovery observes new runs and changed state", async (t) => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-run-cache-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
@@ -2448,7 +2368,7 @@ test("cached run discovery observes new runs and changed state", async (t) => {
 });
 
 test("run status comes from the agent snapshot without a process; runs it does not show ask the plugin", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-status-snapshot-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   let now = Date.parse("2026-12-03T09:00:00.000Z");
@@ -2481,7 +2401,7 @@ test("run status comes from the agent snapshot without a process; runs it does n
   assert.equal(calls, 2);
 });
 test("structured child references work without parent logs or a project-wide list", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-child-index-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = agentsRoot(root);
@@ -2504,7 +2424,7 @@ test("structured child references work without parent logs or a project-wide lis
 
 
 test("cached legacy directory discovers a new child index and rejects later symlink replacement", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-index-refresh-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = agentsRoot(root), parent = join(directory, "main-index", "runs", "run-parent");
@@ -2524,7 +2444,7 @@ test("cached legacy directory discovers a new child index and rejects later syml
 
 
 test("workflow discovery invalidates missing loops on creation, deletion and symlink replacement", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-loop-discovery-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = agentsRoot(root), agent = join(directory, "work-one");
@@ -2534,6 +2454,8 @@ test("workflow discovery invalidates missing loops on creation, deletion and sym
   await writeFile(join(root, "loop.py"), "import json\nprint(json.dumps({'kind':'work-verification-loop','loopId':'loop-one','status':'completed'}))\n");
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: runtimeTestHome, projectId: "project-test", agentsRoot: directory });
+  // Which loops exist comes from the plugin's project snapshot (unit 30), written here by the plugin's own functions.
+  client.screen = pluginVerdictScreen(directory, join(root, "screen"));
   const children = [{ agentId: "work-one", role: "work" }];
   const refresh = () => client.refreshWorkflows("main-owner", children, false);
   assert.deepEqual(await refresh(), []);
@@ -2550,30 +2472,14 @@ test("workflow discovery invalidates missing loops on creation, deletion and sym
   await rm(join(agent, "loops"), { recursive: true });
   const outside = join(root, "outside"); await mkdir(outside);
   await symlink(outside, join(agent, "loops"), "dir");
-  await assert.rejects(refresh(), /[Uu]nsafe/);
-});
-
-test("missing legacy event logs are rediscovered on creation and reject symlink replacement", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
-  const root = await mkdtemp(join(tmpdir(), "af-event-discovery-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const directory = agentsRoot(root), parent = join(directory, "main-index", "runs", "run-parent");
-  await mkdir(parent, { recursive: true });
-  const client = new AgentFactoryClient("/unused", root);
-  client.location = async () => ({ agentsRoot: directory });
-  assert.equal((await client.discoverChildAgents("main-index")).size, 0);
-  const log = join(parent, "events.jsonl");
-  await writeFile(log, '{}\n');
-  await client.discoverChildAgents("main-index");
-  assert.ok(client.childEventSnapshots.has(log), "new log must be read despite cached missing state");
-  await rm(log);
-  await client.discoverChildAgents("main-index");
-  await symlink(join(root, "outside"), log);
-  await assert.rejects(client.discoverChildAgents("main-index"), /[Uu]nsafe/);
+  await mkdir(join(outside, "loop-one"), { recursive: true });
+  await writeFile(join(outside, "loop-one", "state.json"), JSON.stringify({ workflow: { id: "one" }, status: "completed", parentStatePath: parent }));
+  // The plugin never follows a linked path component, so a linked loop directory is never shown.
+  assert.deepEqual(await refresh(), []);
 });
 
 test('observed relationship cache rereads only changed runs and survives watcher loss', async t => {
-  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-observed-relations-'));
   const directory = agentsRoot(root), client = new AgentFactoryClient('/unused', root);
   client.location = async () => ({ agentsRoot: directory });
@@ -2613,7 +2519,7 @@ test('observed relationship cache rereads only changed runs and survives watcher
 });
 
 test('child run status stays fresh and rejects invalid state files through the shared reader', async t => {
-  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-child-state-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = agentsRoot(root), run = join(directory, 'work-one', 'runs', 'run-one');
@@ -2643,7 +2549,7 @@ test('child run status stays fresh and rejects invalid state files through the s
 });
 
 test('state snapshots bound both record count and source bytes across replacement and eviction', async t => {
-  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-state-budget-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient('/unused', root);
@@ -2678,7 +2584,7 @@ test('state snapshots bound both record count and source bytes across replacemen
 
 
 test('task chat resolves exact historical models, profiles and missing values without starting runs', async t => {
-  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
   const { restoreChatState } = await importTypeScript('src/modules/chat/chat-state.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-chat-model-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -2704,7 +2610,7 @@ test('task chat resolves exact historical models, profiles and missing values wi
 });
 
 test("conversation reset and first send refresh the Main session provider lock", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/unused/project");
   const flags = { model: true, reasoning: false, fast: false, goal: false };
   let sessionProvider = "claude";
@@ -2729,7 +2635,7 @@ test("conversation reset and first send refresh the Main session provider lock",
 });
 
 test("workflow discovery skips a loop whose state is not published yet and reads state through the managed checks", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-loop-pending-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = agentsRoot(root), loops = join(directory, "work-one", "loops");
@@ -2741,16 +2647,18 @@ test("workflow discovery skips a loop whose state is not published yet and reads
   await writeFile(join(root, "loop.py"), "import json\nprint(json.dumps({'kind':'work-verification-loop','loopId':'loop-one','status':'completed'}))\n");
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: runtimeTestHome, projectId: "project-test", agentsRoot: directory });
+  client.screen = pluginVerdictScreen(directory, join(root, "screen"));
   const refresh = () => client.refreshWorkflows("main-owner", [{ agentId: "work-one", role: "work" }], false);
   assert.deepEqual((await refresh()).map(snapshot => snapshot.loopId), ["loop-one"], "a loop without state.json does not fail the list");
   const outside = join(root, "outside.json");
   await writeFile(outside, JSON.stringify({ workflow: { id: "new" }, status: "completed", parentStatePath: parent }));
   await symlink(outside, join(loops, "loop-new", "state.json"));
-  await assert.rejects(refresh(), /[Uu]nsafe/);
+  // The plugin reads loop states through its managed checks (unit 30): a linked state file is never shown.
+  assert.deepEqual((await refresh()).map(snapshot => snapshot.loopId), ["loop-one"]);
 });
 
 test("loop command failures report the runtime error before parsing its output", async t => {
-  const { AgentFactoryClient, readLoopOutput } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient, readLoopOutput } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   assert.throws(() => readLoopOutput({ exitCode: 2, stdout: "", stderr: "loop.py: lock busy\n" }, "Workflow reconciliation failed"),
     { message: "Workflow reconciliation failed: loop.py: lock busy" });
   assert.throws(() => readLoopOutput({ exitCode: 1, stdout: JSON.stringify({ kind: "error", error: { message: "Loop is closed" } }), stderr: "trace" }, "Workflow close failed"),
@@ -2770,12 +2678,13 @@ test("loop command failures report the runtime error before parsing its output",
   await writeFile(join(root, "loop.py"), "import sys\nprint('partial output')\nsys.stderr.write('loop state is locked by another process\\n')\nsys.exit(2)\n");
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: runtimeTestHome, projectId: "project-test", agentsRoot: directory });
+  client.screen = pluginVerdictScreen(directory, join(root, "screen"));
   await assert.rejects(client.refreshWorkflows("main-owner", [{ agentId: "work-one", role: "work" }], true),
     { message: "Workflow reconciliation failed: loop state is locked by another process" });
 });
 
 test("expected runtime home follows the runtime's normalization without resolving links", async t => {
-  const { expectedRuntimeHome } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { expectedRuntimeHome } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   assert.equal(expectedRuntimeHome({}, "/home/user"), "/home/user/.agent-factory");
   assert.equal(expectedRuntimeHome({ AGENT_FACTORY_HOME: "" }, "/home/user"), "/home/user/.agent-factory", "an empty value selects the default");
   assert.equal(expectedRuntimeHome({ AGENT_FACTORY_HOME: "~" }, "/home/user"), "/home/user");
@@ -2790,7 +2699,7 @@ test("expected runtime home follows the runtime's normalization without resolvin
 
 
 test("child history indexes more than 500 parent runs and 1000 children", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/unused");
   client.managedPath = async (...parts) => parts.join("/");
   client.managedDirectoryEntries = async () => Array.from({ length: 501 }, (_, i) => ({
@@ -2811,7 +2720,7 @@ test("child history indexes more than 500 parent runs and 1000 children", async 
 
 
 test("child task indexing preserves a description larger than the metadata cache budget", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-long-task-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = join(root, "work-one", "runs", "run-one");
@@ -2827,7 +2736,7 @@ test("child task indexing preserves a description larger than the metadata cache
 
 
 test("child activity follows exact run events, partial appends and terminal state", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-child-progress-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient("/unused", root);
@@ -2861,7 +2770,7 @@ test("child activity follows exact run events, partial appends and terminal stat
 });
 
 test("team roster adds the provider phase from the exact still-running latest run", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused", "/unused-project");
   client.teamCommand = async () => ({ workers: [
     { agentId: "worker-live", availability: "busy", currentTasks: [], queuedTasks: [], failedTasks: [], holds: [], latestRun: { runId: "run-live", status: "running" } },
@@ -2897,7 +2806,7 @@ test("team roster adds the provider phase from the exact still-running latest ru
 });
 
 test("a running run's latest action is its newest session timeline row, without output, diff or summary", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-child-action-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient("/unused", root);
@@ -2935,7 +2844,7 @@ test("a running run's latest action is its newest session timeline row, without 
 });
 
 test("composer preparation freezes the complete dispatch before replay", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("unused", "/workspace");
   client.checkedExecution = async () => ["--task-mode", "direct"];
   client.invalidateCapabilities = () => {};
@@ -2955,7 +2864,7 @@ test("composer preparation freezes the complete dispatch before replay", async (
 });
 
 test("legacy composer lookup includes active runs, respects Main family, and refuses incomplete records", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-composer-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);

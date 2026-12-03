@@ -1303,3 +1303,27 @@ test('a delivered background report shows as a short label, not its runtime noti
   assert.ok(sent[0].startsWith('[Engine workflow result'), 'the runtime still receives the exact notification');
   assert.ok(![...requests.values()].some(text => text.includes('loopId')));
 });
+
+test('the reports the plugin put on the ledger are taken when the session is free, as one run under the batch identity', async t => {
+  // Unit E7: `background.py reports` queues a finished task's report on the session's ledger; the chat takes it.
+  const calls = [];
+  const fake = runtime({ async send(agentId, text, execution) { calls.push({ agentId, text, execution }); return { agentId, runId: 'run-' + calls.length }; } });
+  const controller = new ChatSessionController(fake, events(), 'main-existing', { pollIntervalMs: 0 });
+  t.after(() => controller.dispose());
+  assert.equal(await controller.collectLedger(), 'empty', 'nothing waits');
+  await fake.queueLedger.enqueue('main-existing', { dispatchId: 'dispatch-report-a-1', text: '[report]', attachments: [], execution: { taskMode: 'direct', deliveryId: 'dispatch-report-a-1' } });
+  assert.equal(await controller.collectLedger({ model: 'fallback-model' }), 'taken');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].text, '[report]');
+  assert.equal(calls[0].execution.deliveryId, 'dispatch-report-a-1');
+  assert.equal(calls[0].execution.model, 'fallback-model', 'a provider switched for quota applies to the report');
+  assert.match(calls[0].execution.composerDispatchId, /^dispatch-queue-/, 'the run carries the batch identity, so the ledger sees it start');
+  await fake.queueLedger.enqueue('main-existing', { dispatchId: 'dispatch-child-b', text: '[lane report]', attachments: [], execution: { taskMode: 'direct', deliveryId: 'dispatch-child-b' } });
+  const human = controller.send('human', [], {});
+  assert.equal(await controller.collectLedger(), 'busy', 'a session sending takes nothing more');
+  await human;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(calls.map(call => call.text), ['[report]', '[lane report]', 'human'], 'the waiting report leaves first, alone, then the Human input');
+  assert.equal(fake.queueLedger.enqueueTakes, 1, 'the Human input is recorded with the first take; the next batch only takes');
+});

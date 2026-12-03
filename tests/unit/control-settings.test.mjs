@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
-const { isControlSettingsMessage } = await importTypeScript("src/protocol/control-settings.ts");
+const { isControlSettingsMessage } = await importTypeScript("src/modules/control-center/settings-messages.ts");
 
 test("configuration surface admits existing shared settings but never chat/session/execution writes", () => {
   for (const type of ["general.set", "status.reorder", "providers.login", "bot.prompt.save", "models.request", "testing.request", "domains.request", "domain.create", "domain.rename", "domain.accept", "domain.archive", "domain.merge", "domain.delete", "docsAudit.set"])

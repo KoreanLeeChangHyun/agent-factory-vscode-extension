@@ -545,7 +545,7 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
   .aligned-settings .agent-fast-control > .agent-model-caption { display: none; }
 }
 
-/* Control settings, chat and an owner's model menu (work-list.js; Human 2026-11-18: "기존 선택기와 포멧이 다른데")
+/* Control settings, chat and an owner's model menu (control/owners/model-menu.js; Human 2026-11-18: "기존 선택기와 포멧이 다른데")
    use the same row and control geometry. The range keeps a
    full-height pointer/keyboard target around its thin track. */
 :is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-model-row { min-height: 28px; padding: 1px 4px; gap: 2px 6px; border-bottom: 1px solid var(--af-border); }

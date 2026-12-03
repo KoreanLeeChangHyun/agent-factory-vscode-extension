@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 for (const release of [false, true]) test(`bot host availability in ${release ? 'release' : 'local'} build`, async () => {
-  const bundle = await build({ entryPoints: ['src/infrastructure/vscode/chat/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'], define: { __AF_RELEASE__: String(release) }, absWorkingDir: new URL('../..', import.meta.url).pathname });
+  const bundle = await build({ entryPoints: ['src/infrastructure/vscode/chat/panels/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'], define: { __AF_RELEASE__: String(release) }, absWorkingDir: new URL('../..', import.meta.url).pathname });
   const host = { exports: {} };
   let writes = 0;
   const settings = new Map();

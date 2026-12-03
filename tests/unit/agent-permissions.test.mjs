@@ -3,7 +3,7 @@ import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
 const { parseAgentPermissions } = await importTypeScript('src/common/types/agent-permissions.ts');
 const { restoreChatState } = await importTypeScript('src/modules/chat/chat-state.ts');
-const { executionPolicyArguments } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+const { executionPolicyArguments } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
 test('role overrides reject unknown modes and preserve omitted inheritance', () => {
   assert.deepEqual(parseAgentPermissions({ main: 'bypass', verification: 'workspace-write' }), { main: 'bypass', verification: 'workspace-write' });
   assert.deepEqual(parseAgentPermissions({}), {});

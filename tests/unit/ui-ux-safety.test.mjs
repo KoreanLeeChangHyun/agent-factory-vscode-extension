@@ -36,7 +36,7 @@ test('large logs keep byte positions after body eviction, preserve UTF-8 tails, 
     handle.read = async (...args) => { const part = await read(...args); bytesRead += part.bytesRead; return part; };
     return handle;
   } };
-  const { AgentFactoryClient } = await load('src/infrastructure/agent-factory/runtime/agent-client.ts', { modules: { 'node:fs/promises': trackedFs } });
+  const { AgentFactoryClient } = await load('src/infrastructure/agent-factory/runtime/client/agent-client.ts', { modules: { 'node:fs/promises': trackedFs } });
   const root = await mkdtemp(join(tmpdir(), 'af-log-position-')); t.after(() => rm(root, { recursive: true, force: true }));
   const path = join(root, 'events.jsonl'), client = new AgentFactoryClient('/unused', root);
   const line = JSON.stringify({ text: 'x'.repeat(1024) }) + '\n';
@@ -62,7 +62,7 @@ test('large logs keep byte positions after body eviction, preserve UTF-8 tails, 
 });
 
 test('local file links confine canonical targets and allow only explicitly selected external files or folders', async t => {
-  const { resolveLocalLinkPath } = await importTypeScript('src/infrastructure/vscode/chat/local-links.ts');
+  const { resolveLocalLinkPath } = await importTypeScript('src/modules/control-center/links.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-safe-links-')); t.after(() => rm(root, { recursive: true, force: true }));
   const workspace = join(root, 'workspace'), outside = join(root, 'outside');
   await mkdir(workspace); await mkdir(outside);
@@ -88,7 +88,7 @@ test('host-selected external paths remain pinned after reopening the chat', asyn
   const attachments = new ChatAttachments({ workspaceState: storage }, async (_panel, message) => posted.push(message));
   await Promise.all([file, second].map((path, i) => attachments.postAttachments({ state: { panelId: 'selected-chat' }, panel: {} },
     [{ id: i ? 'second' : 'chosen', kind: 'file', name: 'selected.txt', uri: 'file://' + path }])));
-  const { resolveLocalLinkPath, LINK_ATTACHMENTS_PREFIX } = await importTypeScript('src/infrastructure/vscode/chat/local-links.ts');
+  const { resolveLocalLinkPath, LINK_ATTACHMENTS_PREFIX } = await importTypeScript('src/modules/control-center/links.ts');
   const stored = storage.get(LINK_ATTACHMENTS_PREFIX + 'selected-chat');
   assert.equal(stored.chosen.path, file);
   assert.equal(stored.second.path, second, 'concurrent selections must not overwrite one another');
@@ -168,7 +168,7 @@ test('child status shares an incremental projection, retains actions beyond 400 
     handle.read = async (...args) => { const part = await read(...args); bytesRead += part.bytesRead; return part; };
     return handle;
   } };
-  const { AgentFactoryClient } = await load('src/infrastructure/agent-factory/runtime/agent-client.ts', { modules: { 'node:fs/promises': trackedFs } });
+  const { AgentFactoryClient } = await load('src/infrastructure/agent-factory/runtime/client/agent-client.ts', { modules: { 'node:fs/promises': trackedFs } });
   const root = await mkdtemp(join(tmpdir(), 'af-child-projection-')); t.after(() => rm(root, { recursive: true, force: true }));
   const path = join(root, 'events.jsonl'), client = new AgentFactoryClient('/unused', root);
   client.managedPath = async () => path; client.cachedRunState = async () => ({});

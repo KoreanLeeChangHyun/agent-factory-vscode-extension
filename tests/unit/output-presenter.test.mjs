@@ -81,7 +81,7 @@ test('merged cached outputs keep host citation order and refreshed request metad
   view.receive({ id: 'output-a', producer: 'old', revision: 1, runs: [a] });
   view.receive({ id: 'output-b', producer: 'old', revision: 1, runs: [b] });
   const runs = [{ ...b, request: 'Restored full B request' }, a];
-  const { outputSourceKey } = await importTypeScript('src/modules/chat/semantic-dialogue.ts');
+  const outputSourceKey = runs => JSON.stringify(runs.map(run => [run.agentId, run.runId, run.request, run.status, run.final, run.final ? run.text : '', run.conflicts]));
   view.receive({ id: 'output-b', producer: 'new', revision: 1, runs,
     editor: { status: 'completed', model: 'editor' },
     synthesis: { status: 'ready', sourceKey: outputSourceKey(runs), text: 'B [1] explains A [2]' } });

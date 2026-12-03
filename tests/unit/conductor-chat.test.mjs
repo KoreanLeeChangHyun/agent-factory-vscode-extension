@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { CONDUCTOR_CHAT_TITLE, chooseConductorChat, conductorRenameRefusal } = await importTypeScript("src/modules/chat/conductor-chat.ts");
+const { CONDUCTOR_CHAT_TITLE, chooseConductorChat, conductorRenameRefusal } = await importTypeScript("src/modules/conductor/index.ts");
 const { MessageFlowStore } = await importTypeScript("src/modules/chat/message-flow.ts");
 
 test("only an explicitly named conductor is reused; soloist chats are never promoted", () => {
@@ -32,7 +32,7 @@ test("renaming a chat renames its recorded flow without touching its requests", 
 });
 
 test("the earliest recorded conductor whose primary session exists is kept; soloists and missing sessions never count", async () => {
-  const { recordedConductors, DEMOTED_CONDUCTOR_TITLE } = await importTypeScript("src/modules/chat/conductor-chat.ts");
+  const { recordedConductors, DEMOTED_CONDUCTOR_TITLE } = await importTypeScript("src/modules/conductor/index.ts");
   const flow = (chatId, sessionRole, sessionNumbers, routes = []) => ({ chatId, title: CONDUCTOR_CHAT_TITLE, sessionRole, sessionNumbers, routes, outputs: [] });
   const original = flow("f3803963", "conductor", { "main-0775-c2": "A03", "main-0775": "A01", "main-0775-c1": "A02" });
   const second = flow("3afb09dc", "conductor", { "main-83c0": "A07" });
@@ -50,7 +50,7 @@ test("the earliest recorded conductor whose primary session exists is kept; solo
   assert.equal(conductorRenameRefusal(false, DEMOTED_CONDUCTOR_TITLE), undefined, "the demoted name is not the reserved name");
 });
 
-test("a demoted conductor becomes an ordinary soloist chat; its owner numbers are kept unused and soloists are never demoted", () => {
+test("a demoted conductor becomes an ordinary soloist chat; its owner numbers are kept unused and soloists are never demoted", async t => {
   const route = (messageId, agentId, observedAt) => ({ messageId, producer: "chat", revision: 1, status: "completed", agentId, observedAt });
   const store = new MessageFlowStore([
     { chatId: "kept", title: CONDUCTOR_CHAT_TITLE, sessionRole: "conductor", sessionNumbers: { "main-a": "A01", "main-a-c1": "A02" }, routes: [], outputs: [] },
@@ -68,8 +68,15 @@ test("a demoted conductor becomes an ordinary soloist chat; its owner numbers ar
   assert.deepEqual(later.sessionLabels, { "main-b": "검토" });
   assert.deepEqual(later.routes.map(item => item.messageId), ["b1"]);
   assert.equal(store.sessionNumber("later", "main-b"), "S002");
-  assert.equal(store.addSession("later", "main-b-c1"), undefined, "a soloist chat takes no conductor owners");
-  // A03 stays reserved across a reload: the next conductor owner is A04.
-  const reloaded = new MessageFlowStore(store.snapshot());
-  assert.equal(reloaded.addSession("kept", "main-a-c2"), "A04");
+  // Owner numbers are the plugin's since unit E9 (`owner-add`): the flow store gives none, and A03 stays reserved there.
+  assert.equal(typeof store.addSession, "undefined", "the window numbers no owner itself");
+  const { pluginOwnerCommands } = await import("../support/plugin-owners.mjs");
+  const { pluginOwnerSet } = await importTypeScript("src/modules/owners/index.ts");
+  const plugin = pluginOwnerCommands();
+  t.after(() => plugin.dispose());
+  const port = pluginOwnerSet(plugin.command);
+  await port.numbers("owners-main-a", ["A01=main-a", "A02=main-a-c1"]);
+  await port.numbers("owners-main-b", ["A03=main-b"]);
+  plugin.demote(["main-b"], "main-a");
+  assert.equal(await port.add("owners-main-a", "main-a-c2"), "A04", "the demoted chat's A03 is never given again");
 });

@@ -1,4 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ConductorFeedEntry } from "../../../protocol/features/conductor";
+export type { ConductorFeedEntry } from "../../../protocol/features/conductor";
 
 /** How to start the plugin's conductor queue runtime (conductor_queue.py serve) for one project. */
 export interface ConductorQueueCommand {
@@ -11,18 +13,6 @@ export type ConductorQueueLine =
   | { readonly type: "reply"; readonly id?: number; readonly ok: boolean; readonly result?: unknown; readonly error?: { readonly code: string; readonly message: string } }
   | { readonly type: "feed"; readonly cursor: number; readonly entries: readonly ConductorFeedEntry[]; readonly emittedAt: number }
   | { readonly type: "role"; readonly role: "starting" | "leader" | "follower" | "disconnected"; readonly at?: string; readonly diagnostic?: string };
-
-export interface ConductorFeedEntry {
-  readonly id: number;
-  readonly chatId: string;
-  readonly kind: "chat" | "state" | "ops";
-  readonly key: string;
-  readonly version: number;
-  readonly payload: Record<string, unknown>;
-  readonly eventSeq: number;
-  readonly eventAt: number;
-  readonly appliedAt: number;
-}
 
 /**
  * One long-lived runtime process per project. Requests resolve when the runtime replies or

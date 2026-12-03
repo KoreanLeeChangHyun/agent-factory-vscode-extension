@@ -70,7 +70,7 @@ test('a message for the owner waits while it compacts and starts on the compacte
   const compacting = controller.compactSession('main-chat-c1');
   assert.equal(controller.sessionCompacting('main-chat-c1'), true);
   assert.equal(controller.sessionFree('main-chat-c1'), false, 'A compacting owner takes no message');
-  assert.notEqual(controller.freeSession(), 'main-chat-c1');
+  assert.equal(controller.routingState().owners.find(owner => owner.agentId === 'main-chat-c1').busy, true, 'The plugin\'s routing learns the owner takes no message now');
   await assert.rejects(controller.compactSession('main-chat-c1'), 'A second compaction of the same owner is refused');
   await assert.rejects(controller.resetSession('main-chat-c1'), 'A reset waits for no compaction; it is refused meanwhile');
   controller.lanes[0].followUps.push({ text: '다음 질의', execution: {} });
@@ -103,7 +103,7 @@ test('the owner window asks to compact one owner; malformed identities are refus
 });
 
 test('the host compacts without asking first, unlike a reset', () => {
-  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
   const start = source.indexOf('  private async compactOwnerSession(');
   assert.ok(start > 0);
   const body = source.slice(start, source.indexOf('\n  }\n', start));

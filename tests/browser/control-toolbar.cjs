@@ -45,6 +45,7 @@ async function checkControlToolbar(page) {
       statusLabel: box(document.querySelector('[data-flow-filter-field="status"] .flow-filter-toggle')),
       periodLabel: box(document.querySelector('[data-flow-filter-field="period"] .flow-filter-toggle')),
       controls: controls.map(element => ({ name: element.getAttribute('aria-label') || element.textContent.trim(), ...box(element) })),
+      ownerActions: controls.filter(element => element.closest('.work-owner-bar') && element.dataset.ownerAction?.startsWith('add:')).length,
       clipped: controls.filter(element => { const r = element.getBoundingClientRect(); return r.right > innerWidth + 1 || r.left < -1; }).length,
       overflow: document.documentElement.scrollWidth > innerWidth + 1 };
   });
@@ -68,7 +69,10 @@ async function checkControlToolbar(page) {
   assert.equal(await page.locator('[data-flow-filter], [data-flow-filter-field]').count(), 0, 'Retired status and period filters do not return to the work toolbar');
   for (const width of [1280, 823, 808, 465, 360, 320]) {
     const flow = results['flow-' + width];
-    assert.equal(flow.controls.length, 3, 'Question limit, owner limit and refresh remain on the header');
+    // The owner actions end the header row in the work view (Human 2026-11-15, message 551c42e1, "한줄로 합치고 디자인도
+    // 바꿔"; landed 2026-11-25 in 4d199fc): question limit, owner limit, refresh, then the owner add button.
+    assert.equal(flow.controls.length, 4, 'Question limit, owner limit, refresh and the owner add action share the header');
+    assert.equal(flow.ownerActions, 1, 'The fourth header control is the owner add action');
     assert.ok(flow.header.height <= 28, JSON.stringify(flow));
     assert.ok(flow.controls.every(control => control.top >= flow.header.top && control.bottom <= flow.header.bottom + 1));
     assert.ok(flow.contentTop >= flow.header.bottom);

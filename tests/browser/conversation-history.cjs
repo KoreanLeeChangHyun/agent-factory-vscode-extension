@@ -55,21 +55,18 @@ async function checkConversationHistory(page) {
   assert.equal(await page.evaluate(() => window.sentMessages.some(m => ['chat.send', 'run.cancel', 'conversation.clear'].includes(m.type))), false);
   assert.equal(await page.locator('#submission-menu #conversation-history-list').count(), 0, 'Submission menu no longer duplicates conversation history');
   // Exercise restored classification through the real renderer, question index and archive reader.
-  const fs = require('node:fs');
   const path = require('node:path');
   const vm = require('node:vm');
   const root = path.resolve(__dirname, '../..');
-  const compiled = await require('esbuild').build({ stdin: { contents: "export { historyPresentation } from '../../../modules/timeline'; export * from './workflow-notification';",
+  const compiled = await require('esbuild').build({ stdin: { contents: "export { historyPresentation } from '../../../modules/timeline';",
     resolveDir: path.join(root, 'src/infrastructure/agent-factory/runtime') },
     bundle: true, write: false, platform: 'node', format: 'cjs' });
   const bundledModule = { exports: {} };
   vm.runInNewContext(compiled.outputFiles[0].text, { module: bundledModule, exports: bundledModule.exports });
   const { historyPresentation } = bundledModule.exports;
-  const manager = fs.readFileSync(path.join(root, 'src/infrastructure/vscode/chat/chat-panel-manager.ts'), 'utf8');
-  const template = manager.match(/const message = previous\?\.message \?\? (`\[Engine workflow result[\s\S]*?`);/)[1];
-  const fixture = { ...bundledModule.exports, flow: { loopId: 'loop-history', status: 'completed', latestWorkRunId: 'work-history' } };
-  vm.runInNewContext(`notification = ${template};`, fixture);
-  const raw = fixture.notification;
+  // The report text is the plugin's (unit E7, `background.py reports`).
+  const { workflowReport } = await import(path.join(root, 'tests/support/plugin-reports.mjs'));
+  const raw = workflowReport({ loopId: 'loop-history', status: 'completed', latestWorkRunId: 'work-history' });
   const internal = { type: 'user', id: 'history-user-engine', runId: 'engine', ...historyPresentation(raw, 'direct', false) };
   const human = { type: 'user', id: 'history-user-human', runId: 'human', text: 'Actual restored question' };
   const quoted = { type: 'user', id: 'history-user-quoted', runId: 'quoted', ...historyPresentation('Explain this:\n' + raw, 'direct', false) };

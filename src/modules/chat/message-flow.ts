@@ -90,8 +90,11 @@ const fillExecution = (run: PresentedRun, metadata: RunExecution): PresentedRun 
   return model === run.model && reasoningEffort === run.reasoningEffort ? run : { ...run, model, reasoningEffort };
 };
 
-/** Session number prefix and minimum digits by chat role. */
-const SESSION_NUMBERS = { conductor: { prefix: "A", width: 2 }, soloist: { prefix: "S", width: 3 } } as const;
+/**
+ * Session number prefix and minimum digits of a soloist chat's sessions. A conductor chat's owner numbers (A01 …) are the
+ * plugin's owner set (unit E9, `messages.py owner-add`); the numbers recorded here before it stay as the window's record.
+ */
+const SESSION_NUMBERS = { soloist: { prefix: "S", width: 3 } } as const;
 
 export class MessageFlowStore {
   private readonly chats = new Map<string, ConversationFlow>();
@@ -127,12 +130,12 @@ export class MessageFlowStore {
     return true;
   }
 
-  /** Give every conductor or soloist session of these chats its next number, earliest first; numbers are never reused. */
+  /** Give every soloist session of these chats its next number, earliest first; numbers are never reused. */
   private numberSessions(chatIds: readonly string[]): void {
     const pending: { chatId: string; agentId: string; at: number; order: number }[] = [];
     for (const chatId of chatIds) {
       const chat = this.chats.get(chatId);
-      if (chat?.sessionRole !== "conductor" && chat?.sessionRole !== "soloist") continue;
+      if (chat?.sessionRole !== "soloist") continue;
       const seen = new Map<string, number>();
       const note = (agentId: string | undefined, at: string | undefined): void => {
         if (!agentId || chat.sessionNumbers?.[agentId]) return;
@@ -145,34 +148,13 @@ export class MessageFlowStore {
     }
     pending.sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? -1 : 1) || a.order - b.order);
     for (const item of pending) {
-      const chat = this.chats.get(item.chatId)!, format = SESSION_NUMBERS[chat.sessionRole as "conductor" | "soloist"];
+      const chat = this.chats.get(item.chatId)!, format = SESSION_NUMBERS.soloist;
       const value = format.prefix + String(++this.highest[format.prefix]).padStart(format.width, "0");
       this.chats.set(item.chatId, { ...chat, sessionNumbers: { ...chat.sessionNumbers, [item.agentId]: value } });
     }
   }
 
-  /**
-   * Numbers a conductor chat's new owner session the moment the Human adds it with "+" (Human 2026-11-13, message
-   * b2566df0), before it has any message. Returns its number; an already numbered session keeps its own.
-   */
-  public addSession(chatId: string, agentId: string): string | undefined {
-    const chat = this.chats.get(chatId);
-    if (!chat || chat.sessionRole !== "conductor" || !/-c\d+$/.test(agentId)) return undefined;
-    const known = this.sessionNumber(chatId, agentId);
-    if (known) return known;
-    const format = SESSION_NUMBERS.conductor, value = format.prefix + String(++this.highest[format.prefix]).padStart(format.width, "0");
-    this.chats.set(chatId, { ...chat, sessionNumbers: { ...chat.sessionNumbers, [agentId]: value } });
-    return value;
-  }
 
-  /** Takes back a number just given by addSession when it could not be saved. */
-  public removeSession(chatId: string, agentId: string): void {
-    const chat = this.chats.get(chatId);
-    if (!chat?.sessionNumbers?.[agentId] || this.sessionStarted(chatId, agentId)) return;
-    const sessionNumbers = { ...chat.sessionNumbers };
-    delete sessionNumbers[agentId];
-    this.chats.set(chatId, { ...chat, sessionNumbers });
-  }
 
   /** Whether any message was routed to this session or any run of it was seen. */
   public sessionStarted(chatId: string, agentId: string): boolean {
@@ -244,11 +226,6 @@ export class MessageFlowStore {
     return labels && Object.hasOwn(labels, agentId) && typeof labels[agentId] === "string" ? labels[agentId] : undefined;
   }
 
-  /** The session's number, then its role: the name the router matches when the Human addresses a session. */
-  public sessionLabel(chatId: string, agentId: string): string | undefined {
-    return [this.sessionNumber(chatId, agentId), this.sessionRole(chatId, agentId)].filter(Boolean).join(" · ") || undefined;
-  }
-
   /** Only an observed conductor of this chat can be annotated. An empty label removes the annotation. */
   public setSessionLabel(chatId: string, agentId: string, label: string): boolean {
     const chat = this.chats.get(chatId);
@@ -263,20 +240,6 @@ export class MessageFlowStore {
   public sessionClosed(chatId: string, agentId: string): boolean {
     const closed = this.chats.get(chatId)?.closedSessions;
     return Boolean(closed && Object.hasOwn(closed, agentId));
-  }
-
-  /**
-   * Closes or reopens one numbered owner session of a conductor chat. The chat's primary session (its own conversation)
-   * stays open: the chat answers through it when no other session can.
-   */
-  public setSessionClosed(chatId: string, agentId: string, closed: boolean, at = new Date().toISOString()): boolean {
-    const chat = this.chats.get(chatId);
-    if (!chat || chat.sessionRole !== "conductor" || !chat.sessionNumbers?.[agentId] || !/-c\d+$/.test(agentId)
-      || this.sessionClosed(chatId, agentId) === closed) return false;
-    const closedSessions = { ...chat.closedSessions };
-    if (closed) closedSessions[agentId] = at; else delete closedSessions[agentId];
-    this.chats.set(chatId, { ...chat, closedSessions });
-    return true;
   }
 
   /** Runs still shown as unfinished: a closed chat no longer reports their end, so the host reads it again. */

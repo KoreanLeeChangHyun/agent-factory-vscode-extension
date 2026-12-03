@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { localize } from "../../../common/localization";
-import { ServiceAuthentication, SERVICE_SCOPES, type ServiceSession } from "../../../modules/settings/service-authentication";
+import { ServiceAuthentication, SERVICE_SCOPES, type ServiceSession } from "../../../modules/settings";
 
 /** Native account UI keeps service tokens out of the chat/webview message bus. */
 export class ServiceAuthenticationProvider implements vscode.AuthenticationProvider, vscode.Disposable {

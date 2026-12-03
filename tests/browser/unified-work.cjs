@@ -624,7 +624,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
 /** Use the production host send path and durable outbox; only VS Code services and the external runtime are fixtures. */
 async function checkPendingHostBridge(page) {
   const { build } = require('esbuild'), { runInNewContext } = require('node:vm');
-  const output = await build({ stdin: { contents: 'export { ChatPanelManager } from "./src/infrastructure/vscode/chat/chat-panel-manager"; export { MessageFlowStore } from "./src/modules/chat/message-flow"; export { parseClientMessage } from "./src/protocol/validator"; export { setHostLanguage } from "./src/common/localization";', resolveDir: path.join(__dirname, '../..') },
+  const output = await build({ stdin: { contents: 'export { ChatPanelManager } from "./src/infrastructure/vscode/chat/panels/chat-panel-manager"; export { MessageFlowStore } from "./src/modules/chat/message-flow"; export { parseClientMessage } from "./src/protocol/validator"; export { setHostLanguage } from "./src/common/localization";', resolveDir: path.join(__dirname, '../..') },
     bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node18', external: ['vscode'] });
   const values = new Map(), sent = [], sourceEvents = [], replies = [], accepted = {};
   const storage = { get: (key, fallback) => structuredClone(values.get(key) ?? fallback), async update(key, value) { values.set(key, structuredClone(value)); } };
@@ -650,7 +650,6 @@ async function checkPendingHostBridge(page) {
   manager.panels.set(chatId, managed);
   manager.refreshWorktree = manager.ensureSudoBroker = manager.ensureController = async () => {};
   manager.providerSwitch = async () => undefined;
-  values.set(manager.deliveryStorageKey('agentFactory.background.', managed.state), {});
   manager.controlCenterWindows = () => ({ pendingQuery: (_root, chat, id) => Boolean(store.pending(chat, id)),
     async dismissPendingQuery(_root, chat, id) { const removed = store.dismissPending(chat, id); await snapshot(); return removed; } });
   const outbox = manager.chatQueue.outbox(managed), dispatcher = outbox.wrap(runtime);

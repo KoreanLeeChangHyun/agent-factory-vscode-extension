@@ -1,63 +1,10 @@
 import type * as MessagesTypes from "../../../protocol/messages";
 import { stripMarkdownLinks } from "../../../common/plain-text";
-/** Read-only projections of loop state into project task records. */
-import { MANAGED_ID, readRecordOrUndefined, textOf } from "../runtime/runtime-records";
-import type { ProjectTaskEntry } from "../../../protocol/messages";
-import { sep } from "node:path";
-
-/** Read-only loop projection preserving complete briefs; private paths remain in the host. */
-export function projectTaskEntry(state: Record<string, unknown>, workAgentId?: string, loopId?: string): ProjectTaskEntry | undefined {
-  const workflow = readRecordOrUndefined(state.workflow);
-  if (!workflow || typeof workflow.id !== "string" || !MANAGED_ID.test(workflow.id) || typeof workflow.title !== "string" || !Array.isArray(workflow.tasks)) return undefined;
-  const parentPath = typeof state.parentStatePath === "string" ? state.parentStatePath.split(sep) : [];
-  const mainAgentId = parentPath.at(-4);
-  const contract = readRecordOrUndefined(state.contract);
-  const tasks = workflow.tasks.flatMap(value => {
-    const task = readRecordOrUndefined(value);
-    if (!task || typeof task.id !== "string" || typeof task.title !== "string") return [];
-    // The existing control-center contract uses the loop's explicit role binding when a task has no override.
-    const assignedWork = task.workAgentId ?? state.workAgentId;
-    const assignedVerification = task.verificationAgentId ?? state.verificationAgentId;
-    const allocation = projectTaskAllocation(task.allocation);
-    return [{ id: task.id, title: task.title,
-      ...(typeof task.description === "string" ? { description: task.description } : {}),
-      ...(typeof task.completionCriteria === "string" ? { completionCriteria: task.completionCriteria } : {}),
-      ...(Number.isSafeInteger(task.userRevisionCount) ? { userRevisionCount: Number(task.userRevisionCount) } : {}),
-      ...(allocation ? { allocation } : {}),
-      ...(typeof task.workStatus === "string" ? { workStatus: task.workStatus } : {}),
-      ...(typeof assignedWork === "string" && MANAGED_ID.test(assignedWork) ? { workAgentId: assignedWork } : {}),
-      ...(typeof assignedVerification === "string" && MANAGED_ID.test(assignedVerification) ? { verificationAgentId: assignedVerification } : {}),
-      ...(["work", "plan-work"].includes(String(readRecordOrUndefined(state.execution)?.taskMode))
-        ? { verificationDisposition: "not-requested" as const }
-        : state.humanSkip && task.verificationStatus !== "completed" && task.workStatus === "completed"
-          ? { verificationDisposition: "human-skipped" as const } : {}),
-      ...(typeof task.verificationStatus === "string" ? { verificationStatus: task.verificationStatus } : {}) }];
-  });
-  return {
-    id: workflow.id, title: workflow.title, ...(workAgentId ? { workAgentId } : {}), ...(loopId ? { loopId } : {}),
-    ...(state.requestedBy === "human" ? { requestedBy: "human" as const } : {}),
-    ...(typeof state.latestWorkRunId === "string" && MANAGED_ID.test(state.latestWorkRunId) ? { latestWorkRunId: state.latestWorkRunId } : {}),
-    ...(Array.isArray(state.handoffs) && state.handoffs.length ? { handoffs: projectTaskHandoffs(state.handoffs) } : {}),
-    ...(typeof state.phase === "string" ? { phase: state.phase } : {}), status: typeof state.status === "string" ? state.status : "unknown", tasks,
-    ...(typeof state.createdAt === "string" ? { createdAt: state.createdAt } : {}),
-    ...(typeof state.updatedAt === "string" ? { updatedAt: state.updatedAt } : {}),
-    ...(mainAgentId && MANAGED_ID.test(mainAgentId) && parentPath.at(-3) === "runs" ? { mainAgentId } : {}),
-    ...(contract && typeof contract.id === "string" && contract.id
-      ? { contract: { id: contract.id, ...(Number.isInteger(contract.version) ? { version: contract.version as number } : {}) } } : {})
-  };
-}
-
-/** Handoff facts for display; the authorization reference, evidence and bundle stay in the loop record. */
-export function projectTaskHandoffs(values: readonly unknown[]): MessagesTypes.ProjectTaskHandoff[] {
-  return values.flatMap(value => {
-    const record = readRecordOrUndefined(value);
-    if (!record || typeof record.id !== "string" || typeof record.fromAgentId !== "string" || typeof record.toAgentId !== "string") return [];
-    const text = (key: string) => typeof record[key] === "string" && record[key] ? { [key]: (record[key] as string).slice(0, 2_000) } : {};
-    return [{ id: record.id, fromAgentId: record.fromAgentId, toAgentId: record.toAgentId,
-      ...text("taskId"), ...text("fromProvider"), ...text("toProvider"), ...text("fromModel"), ...text("toModel"),
-      ...text("reason"), ...text("actor"), ...text("createdAt"), ...text("toRunId") }];
-  });
-}
+/**
+ * Read-only projections for the task screens. The briefs themselves are the plugin's task list (`tasks` screen snapshot,
+ * unit 30); the host keeps the report summary rules, a run's display fields and supervision verdicts.
+ */
+import { readRecordOrUndefined } from "../runtime/records/records";
 
 /** Supervision verdicts for display: known fields only, never state paths. */
 export function projectSupervision(value: Record<string, unknown>): Record<string, unknown> {
@@ -74,61 +21,6 @@ export function projectSupervision(value: Record<string, unknown>): Record<strin
   return { observedAt: typeof value.observedAt === "string" ? value.observedAt : undefined,
     settings: readRecordOrUndefined(value.settings) ?? {}, verdicts: list("verdicts"), alerts: list("alerts"),
     errors: Array.isArray(value.errors) ? value.errors.flatMap(item => typeof readRecordOrUndefined(item)?.error === "string" ? [String(readRecordOrUndefined(item)!.error)] : []) : [] };
-}
-
-/** Only known allocation fields leave the host, never private run payloads or credentials. */
-export function projectTaskAllocation(value: unknown): Record<string, unknown> | undefined {
-  const allocation = readRecordOrUndefined(value);
-  if (!allocation || allocation.schemaVersion !== 1) return undefined;
-  const strings = (record: unknown, keys: string[]) => {
-    const source = readRecordOrUndefined(record);
-    if (!source) return {};
-    return Object.fromEntries(keys.flatMap(key => typeof source[key] === "string" || typeof source[key] === "boolean" ? [[key, source[key]]] : []));
-  };
-  const list = (key: string, keys: string[]) => Array.isArray(allocation[key]) ? (allocation[key] as unknown[]).map(item => strings(item, keys)) : [];
-  return { schemaVersion: 1, ...strings(allocation, ["unitReason", "writeScopeReason", "parallelCandidate"]),
-    profile: strings(allocation.profile, ["id", "reason"]), session: strings(allocation.session, ["strategy", "reason"]),
-    readScope: Array.isArray(allocation.readScope) ? allocation.readScope.filter(item => typeof item === "string") : [],
-    inputs: list("inputs", ["source", "revision", "capturedAt", "confirmed"]),
-    dependencies: list("dependencies", ["taskId", "source", "revision", "capturedAt", "confirmed"]),
-    sharedResources: list("sharedResources", ["resource", "ownerTaskId", "confirmed", "evidence"]) };
-}
-
-/** Commands the worker received for one task, from managed loop records only: the accepted request, then additions. */
-export function projectTaskCommands(state: Record<string, unknown>, task: { id: string; description?: string }, runs: readonly MessagesTypes.ProjectTaskRun[]): MessagesTypes.ProjectTaskCommand[] {
-  const ended = state.status === "completed" || state.status === "cancelled" || state.status === "failed" || state.status === "runtime-error";
-  const firstWork = runs.find(run => run.role === "work");
-  const sender = state.requestedBy === "human" ? "human" as const : typeof state.parentStatePath === "string" ? "main" as const : undefined;
-  const commands: MessagesTypes.ProjectTaskCommand[] = [];
-  if (typeof task.description === "string") {
-    commands.push({ kind: "request", text: task.description, ...(sender ? { sender } : {}),
-      ...(typeof state.createdAt === "string" ? { at: state.createdAt } : {}),
-      // Delivery is recorded only once a Work run exists; before that the request is accepted and waiting.
-      status: firstWork ? "delivered" : ended ? "undelivered" : "queued", ...(firstWork ? { runId: firstWork.runId } : {}) });
-  }
-  for (const value of Array.isArray(state.steering) ? state.steering : []) {
-    const item = readRecordOrUndefined(value);
-    if (!item || item.taskId !== task.id || typeof item.message !== "string") continue;
-    const delivered = item.status === "delivered";
-    commands.push({ kind: "addition", text: item.message,
-      ...(item.actor === "human" || item.actor === "ai" || item.actor === "main" ? { sender: item.actor } : {}),
-      ...(typeof item.createdAt === "string" ? { at: item.createdAt } : {}),
-      status: delivered ? "delivered" : ended ? "undelivered" : "queued",
-      ...(delivered && typeof item.continuationRunId === "string" ? { runId: item.continuationRunId } : {}) });
-  }
-  for (const value of Array.isArray(state.userRevisions) ? state.userRevisions : []) {
-    const item = readRecordOrUndefined(value);
-    if (!item || item.taskId !== task.id || typeof item.message !== "string") continue;
-    commands.push({ kind: "revision", text: item.message,
-      ...(Number.isSafeInteger(item.number) ? { number: Number(item.number) } : {}),
-      ...(Number.isSafeInteger(item.baseRequestRevision) ? { baseRevision: Number(item.baseRequestRevision) } : {}),
-      ...(item.actor === "human" || item.actor === "main" ? { sender: item.actor } : {}),
-      ...(textOf(item.createdAt) ? { at: String(item.createdAt) } : {}),
-      status: item.status === "delivered" ? "delivered" : ended ? "undelivered" : "queued",
-      ...(textOf(item.continuationRunId) ? { runId: String(item.continuationRunId) } : {}) });
-  }
-  return commands.sort((left, right) => left.kind === "request" ? -1 : right.kind === "request" ? 1
-    : left.at && right.at ? left.at.localeCompare(right.at) : 0);
 }
 
 /**

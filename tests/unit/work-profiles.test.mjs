@@ -197,7 +197,7 @@ test("the client reports the advertised capability and each run's recorded profi
     await rm(home, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });
   });
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const { parseWorkProfile } = await importTypeScript("src/common/types/agent-models.ts");
   assert.deepEqual(["work", "workLight", "explore", "scribe", "light", "", undefined, true].map(parseWorkProfile),
     ["work", "workLight", "explore", "scribe", undefined, undefined, undefined, undefined]);
@@ -215,13 +215,13 @@ test("the client reports the advertised capability and each run's recorded profi
 
   const agents = join(home, "projects", "project-" + createHash("sha256").update(root).digest("hex").slice(0, 32), "agents");
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
-  const events = join(agents, "main-parent/runs/run-current/events.jsonl");
-  await mkdir(dirname(events), { recursive: true });
+  // The run's child index names the child (the extension reads no shell command, unit E7).
+  const reference = join(agents, "main-parent/runs/run-current/children/work-hidden.json");
+  await mkdir(dirname(reference), { recursive: true });
   const state = join(agents, "work-hidden/runs/run-child/state.json");
   await mkdir(dirname(state), { recursive: true });
   const settings = { model: "gpt-same", reasoningEffort: "high" };
-  await writeFile(events, JSON.stringify({ type: "item.completed", item: { type: "command_execution",
-    command: `python3 skills/agent/scripts/exec.py result --project-root '${root}' --agent work-hidden --run-id run-child` } }));
+  await writeFile(reference, JSON.stringify({ parentAgentId: "main-parent", parentRunId: "run-current", agentId: "work-hidden", runId: "run-child" }));
   const child = async document => {
     await writeFile(state, JSON.stringify({ status: "running", executionOptions: settings, ...document }));
     const sessions = await client.listChildSessions("main-parent", "run-current");
@@ -261,13 +261,12 @@ test("a referenced agent without a session file does not re-read the full list o
     await rm(home, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });
   });
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const agents = join(home, "projects", "project-" + createHash("sha256").update(root).digest("hex").slice(0, 32), "agents");
-  const events = join(agents, "main-parent/runs/run-current/events.jsonl");
-  await mkdir(dirname(events), { recursive: true });
+  const reference = join(agents, "main-parent/runs/run-current/children/work-gone.json");
+  await mkdir(dirname(reference), { recursive: true });
   // Observed: Mains naming deleted agents ran the 1.2 MB `list` about once a second.
-  await writeFile(events, JSON.stringify({ type: "item.completed", item: { type: "command_execution",
-    command: `python3 skills/agent/scripts/exec.py result --project-root '${root}' --agent work-gone --run-id run-gone` } }));
+  await writeFile(reference, JSON.stringify({ parentAgentId: "main-parent", parentRunId: "run-current", agentId: "work-gone", runId: "run-gone" }));
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
   const command = client.command.bind(client);
   let lists = 0;
@@ -420,7 +419,7 @@ test("the Work isolation toggle maps to the runtime flag and validates on the pr
   assert.equal(parseClientMessage({ ...send, execution: { ...send.execution, workIsolation: true } }).execution.workIsolation, true);
   assert.equal("workIsolation" in parseClientMessage(send).execution, false);
   assert.equal(parseClientMessage({ ...send, execution: { ...send.execution, workIsolation: "yes" } }), undefined);
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runtime-process.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/records/process.ts", import.meta.url), "utf8");
   assert.match(source, /--work-isolation", execution\.workIsolation \? "on" : "off"/);
 });
 
@@ -461,70 +460,27 @@ test("Explorer and Scribe have their own model settings, falling back to the Wor
   assert.deepEqual(designers, { "factory-codex": "gpt-6-luna", "factory-claude": undefined, "factory-antigravity": "gemini-4-argon" });
 });
 
-test("the periodic documents check is due only after its interval and validates on the protocol", async () => {
-  const { docsAuditDue } = await importTypeScript("src/common/types/docs-audit.ts");
+// The due rule (intervals, local wall clock, catch-up, daylight saving) is the plugin's since unit P16 (K26):
+// plugin tests/runtime/test_docs_audit.py holds these cases. The extension validates the setting and shows the plugin's view.
+test("the periodic documents check validates on the protocol and sends the plugin's request text", async () => {
   const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
-  const day = 24 * 60 * 60 * 1000;
-  assert.equal(docsAuditDue(undefined, Date.now()), false);
-  assert.equal(docsAuditDue({ interval: "off", lastRunAt: 0 }, 10 * day), false);
-  assert.equal(docsAuditDue({ interval: "daily" }, 10 * day), false, "an interval without a start time never fires");
-  assert.equal(docsAuditDue({ interval: "daily", lastRunAt: 0 }, day - 1), false);
-  assert.equal(docsAuditDue({ interval: "daily", lastRunAt: 0 }, day), true);
-  assert.equal(docsAuditDue({ interval: "weekly", lastRunAt: 0 }, 6 * day), false);
-  assert.equal(docsAuditDue({ interval: "hourly", lastRunAt: 0 }, 100 * day), false);
+  assert.equal((await importTypeScript("src/common/types/docs-audit.ts")).docsAuditDue, undefined, "no due rule in the extension");
   assert.deepEqual(parseClientMessage({ type: "docsAudit.set", interval: "weekly" }), { type: "docsAudit.set", interval: "weekly" });
   assert.equal(parseClientMessage({ type: "docsAudit.set", interval: "hourly" }), undefined);
   assert.deepEqual(parseClientMessage({ type: "docsAudit.started" }), { type: "docsAudit.started" });
   const script = await readChatSource();
-  assert.match(script, /submit\("orchestrate", "normal", false, t\("docs\.audit\.request"\), true\)/, "a scheduled check always goes through the Main orchestrator runtime");
-});
-
-test("calendar document checks use local wall time and catch up once after a missed occurrence", async () => {
-  const { docsAuditDue } = await importTypeScript("src/common/types/docs-audit.ts");
-  const at = (day, time) => new Date(`2026-10-${day}T${time}:00`).getTime();
-  const daily = { interval: "daily", time: "09:30", lastRunAt: at("20", "10:00") };
-  assert.equal(docsAuditDue(daily, at("21", "09:29")), false);
-  assert.equal(docsAuditDue(daily, at("21", "09:30")), true);
-  assert.equal(docsAuditDue({ ...daily, lastRunAt: at("21", "09:30") }, at("21", "23:59")), false);
-  assert.equal(docsAuditDue(daily, at("23", "08:00")), true, "an offline host catches up without creating a run for every missed day");
-  const weekly = { interval: "weekly", time: "08:00", weekday: 3, lastRunAt: at("20", "10:00") };
-  assert.equal(docsAuditDue(weekly, at("21", "07:59")), false);
-  assert.equal(docsAuditDue(weekly, at("21", "08:00")), true);
-  assert.equal(docsAuditDue({ ...weekly, lastRunAt: at("21", "08:01") }, at("27", "23:59")), false);
-  assert.equal(docsAuditDue({ ...daily, lastRunAt: at("21", "10:00") }, at("21", "09:30")), false, "clock rollback does not duplicate a check");
+  assert.match(script, /submit\("orchestrate", "normal", false, state\.docsAuditRequest, true\)/, "a scheduled check always goes through the Main orchestrator runtime");
+  assert.doesNotMatch(script, /t\("docs\.audit\.request"\)/, "the request text comes from the plugin");
 });
 
 test("hour intervals and calendar fields validate at the settings boundary", async () => {
-  const { docsAuditDue } = await importTypeScript("src/common/types/docs-audit.ts");
   const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
-  const hour = 3_600_000;
-  assert.equal(docsAuditDue({ interval: "custom", hours: 3, lastRunAt: 0 }, 3 * hour - 1), false);
-  assert.equal(docsAuditDue({ interval: "custom", hours: 3, lastRunAt: 0 }, 3 * hour), true);
   for (const schedule of [{ interval: "custom", hours: 3 }, { interval: "daily", time: "00:00" }, { interval: "weekly", time: "23:59", weekday: 0 }]) {
     assert.deepEqual(parseClientMessage({ ...schedule, type: "docsAudit.set" }), { ...schedule, type: "docsAudit.set" });
   }
   for (const schedule of [{ interval: "custom" }, { interval: "custom", hours: 0 }, { interval: "custom", hours: 1.5 }, { interval: "custom", hours: Number.MAX_SAFE_INTEGER },
     { interval: "daily", time: "24:00" }, { interval: "daily", time: "09:00\n" }, { interval: "weekly", weekday: 7 }, { interval: "weekly", weekday: -1 }, { interval: "weekly", weekday: "1" }]) {
     assert.equal(parseClientMessage({ ...schedule, type: "docsAudit.set" }), undefined, JSON.stringify(schedule));
-  }
-  assert.equal(docsAuditDue({ interval: "daily", lastRunAt: NaN }, Date.now()), false);
-});
-
-test("local-clock document checks handle daylight-saving transitions without shifting other days", async () => {
-  const { docsAuditDue } = await importTypeScript("src/common/types/docs-audit.ts");
-  const previous = process.env.TZ;
-  try {
-    process.env.TZ = "America/New_York";
-    const time = value => new Date(value).getTime();
-    const spring = { interval: "daily", time: "02:30", lastRunAt: time("2026-03-07T03:00:00-05:00") };
-    assert.equal(docsAuditDue(spring, time("2026-03-08T01:00:00-05:00")), false);
-    assert.equal(docsAuditDue(spring, time("2026-03-08T03:29:00-04:00")), false);
-    assert.equal(docsAuditDue(spring, time("2026-03-08T03:30:00-04:00")), true, "a missing local hour moves forward through the DST gap");
-    assert.equal(docsAuditDue({ interval: "weekly", time: "02:30", weekday: 1, lastRunAt: time("2026-03-02T02:45:00-05:00") }, time("2026-03-08T04:00:00-04:00")), false);
-    const fall = { interval: "daily", time: "01:30", lastRunAt: time("2026-11-01T01:31:00-04:00") };
-    assert.equal(docsAuditDue(fall, time("2026-11-01T01:30:00-05:00")), false, "the repeated clock hour does not create another check");
-  } finally {
-    if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous;
   }
 });
 

@@ -64,7 +64,7 @@ async function fixture({ tabs = [], connect = async () => ({ available: false })
     }
   };
   const module = { exports: {} };
-  runInNewContext(await prepare("src/infrastructure/vscode/chat/chat-panel-manager.ts"), {
+  runInNewContext(await prepare("src/infrastructure/vscode/chat/panels/chat-panel-manager.ts"), {
     module, exports: module.exports, Buffer, console, process, URL, setTimeout, clearTimeout, setInterval, clearInterval, structuredClone, global: { Date },
     require: name => name === "vscode" ? vscode : require(name)
   });

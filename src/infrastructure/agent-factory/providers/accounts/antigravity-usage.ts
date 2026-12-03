@@ -1,5 +1,5 @@
 import { runProcess, type ProcessRunner } from "../../plugin/plugin-dependency";
-import type { AccountLimits } from "../../runtime/agent-client";
+import type { AccountLimits } from "../../runtime/client/agent-client";
 import type { AccountQuotaWindow } from "../../../../protocol/messages";
 
 const USAGE_TIMEOUT_MS = 20_000;

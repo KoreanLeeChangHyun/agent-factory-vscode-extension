@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, appendFile, symlink, rm } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importTypeScript } from '../support/import-typescript.mjs';
-const { listLogRuns, readRunLogs } = await importTypeScript('src/infrastructure/agent-factory/runtime/run-logs.ts');
+const { listLogRuns, readRunLogs } = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/logs.ts');
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'af-log-reader-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -246,7 +246,7 @@ test('older runs (no trace, double-quoted shell wrapper) read in the same shape'
   assert.equal(page.issues.some(issue => issue.source === 'trace.jsonl'), false, 'an older run without a trace is not reported');
 });
 test('written text rows show plain text, not Markdown', async () => {
-  const { prose } = await importTypeScript('src/infrastructure/agent-factory/runtime/run-log-steps.ts');
+  const { prose } = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/log-steps.ts');
   assert.equal(prose('조사 결과입니다. **2026-10-18 04:02 KST 기준**이며, 시험판은 제외했습니다. | 제품 | 최신 |'), '조사 결과입니다. 2026-10-18 04:02 KST 기준이며, 시험판은 제외했습니다.');
   assert.equal(prose('**Retrieving lesson CLI**'), 'Retrieving lesson CLI');
   assert.equal(prose('Title: Vite·Rspack 비교\n# Goal'), 'Vite·Rspack 비교');

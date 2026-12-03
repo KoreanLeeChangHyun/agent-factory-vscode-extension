@@ -245,7 +245,27 @@ const cycleMembers = cycle => new Set(cycle.split(" <-> "));
  * keeps its members under their new paths: moving a file makes no new dependency loop.
  */
 export const MOVES = {
-  "src/infrastructure/agent-factory/runtime/run-events.ts": "src/infrastructure/agent-factory/runtime/runs/run-events.ts",
+  // D11 (unit E10): the control center scripts into static/js/control/<tab>/, their styles into static/css/control/.
+  "static/js/chat/notes.js": "static/js/control/notes/notes.js",
+  "static/js/control-center.js": "static/js/boot/control-center.js",
+  "static/js/control-dashboard.js": "static/js/control/dashboard/dashboard.js",
+  "static/js/control-usage.js": "static/js/control/dashboard/usage.js",
+  "static/js/control-docs.js": "static/js/control/docs/docs.js",
+  "static/js/control-experience.js": "static/js/control/docs/experience.js",
+  "static/js/control-flow.js": "static/js/control/flow/flow.js",
+  "static/js/control-flow-model.js": "static/js/control/flow/model.js",
+  "static/js/control-flow-graph.js": "static/js/control/flow/graph.js",
+  "static/js/control-home.js": "static/js/control/home/home.js",
+  "static/js/control-logs.js": "static/js/control/logs/logs.js",
+  "static/js/control-tools.js": "static/js/control/tools/tools.js",
+  "static/css/control-dashboard.css": "static/css/control/dashboard.css",
+  "static/css/control-docs.css": "static/css/control/docs.css",
+  "static/css/control-flow.css": "static/css/control/flow.css",
+  "static/css/control-home.css": "static/css/control/home.css",
+  "static/css/control-logs.css": "static/css/control/logs.css",
+  "static/css/control-tools.css": "static/css/control/tools.css",
+  "src/infrastructure/agent-factory/runtime/run-events.ts": "src/infrastructure/agent-factory/runtime/runs/events.ts",
+  "src/infrastructure/agent-factory/runtime/runs/run-events.ts": "src/infrastructure/agent-factory/runtime/runs/events.ts",
   "src/infrastructure/agent-factory/runtime/observed-run-cache.ts": "src/infrastructure/agent-factory/runtime/runs/observed-run-cache.ts",
   // D12 (unit E5): the composer settings scripts into static/js/chat/composer-settings/.
   "static/js/chat/agent-settings.js": "static/js/chat/composer-settings/agent-settings.js",
@@ -266,6 +286,34 @@ export const MOVES = {
   "src/infrastructure/agent-factory/providers/model-aliases.ts": "src/infrastructure/agent-factory/providers/models/model-aliases.ts",
   "src/infrastructure/agent-factory/providers/model-catalog.ts": "src/infrastructure/agent-factory/providers/models/model-catalog.ts",
   "src/infrastructure/agent-factory/providers/maestro-selection.ts": "src/infrastructure/agent-factory/providers/models/maestro-selection.ts",
+  // D12/D11 (unit E7): the helpers scripts into static/js/chat/helpers/, the helper report window into viewers/.
+  "static/js/chat/task-flow.js": "static/js/chat/helpers/task-flow.js",
+  "static/js/chat/agents.js": "static/js/chat/helpers/agents.js",
+  "static/js/helper-report.js": "static/js/viewers/helper-report/helper-report.js",
+  // D12 (unit E8): the conductor screen scripts into static/js/chat/conductor/.
+  "static/js/chat/maestro.js": "static/js/chat/conductor/maestro.js",
+  "static/js/chat/conductor-ui.js": "static/js/chat/conductor/conductor-ui.js",
+  "static/js/chat/conductor-queue.js": "static/js/chat/conductor/conductor-queue.js",
+  // D12 (unit E9): the owners' room and mentions into static/js/chat/owners/, the owner window into static/js/control/owners/.
+  "static/js/chat/owner-room.js": "static/js/chat/owners/owner-room.js",
+  "static/js/chat/session-mentions.js": "static/js/chat/owners/session-mentions.js",
+  "static/js/work-list.js": "static/js/control/owners/work-list.js",
+  "static/js/work-detail.js": "static/js/control/owners/work-detail.js",
+  // D6 (unit E10): the panel shell into vscode/chat/panels/, the brokers, the debug bridge and the bot adapters into their folders.
+  "src/infrastructure/vscode/chat/chat-panel-manager.ts": "src/infrastructure/vscode/chat/panels/chat-panel-manager.ts",
+  "src/infrastructure/vscode/chat/managed-panel.ts": "src/infrastructure/vscode/chat/panels/managed-panel.ts",
+  "src/infrastructure/vscode/chat/chat-template-renderer.ts": "src/infrastructure/vscode/chat/panels/chat-template-renderer.ts",
+  "src/infrastructure/vscode/chat/chat-bots.ts": "src/infrastructure/vscode/bots/chat-bots.ts",
+  "src/infrastructure/vscode/chat/desktop-bot-host.ts": "src/infrastructure/vscode/bots/desktop-bot-host.ts",
+  // D7 (unit E10): runtime/ into runs/, records/ and client/, without the folder's name as a prefix.
+  "src/infrastructure/agent-factory/runtime/run-logs.ts": "src/infrastructure/agent-factory/runtime/runs/logs.ts",
+  "src/infrastructure/agent-factory/runtime/run-log-steps.ts": "src/infrastructure/agent-factory/runtime/runs/log-steps.ts",
+  "src/infrastructure/agent-factory/runtime/run-measurements.ts": "src/infrastructure/agent-factory/runtime/runs/measurements.ts",
+  "src/infrastructure/agent-factory/runtime/usage-analysis.ts": "src/infrastructure/agent-factory/runtime/runs/usage-analysis.ts",
+  "src/infrastructure/agent-factory/runtime/runtime-records.ts": "src/infrastructure/agent-factory/runtime/records/records.ts",
+  "src/infrastructure/agent-factory/runtime/runtime-types.ts": "src/infrastructure/agent-factory/runtime/records/types.ts",
+  "src/infrastructure/agent-factory/runtime/runtime-process.ts": "src/infrastructure/agent-factory/runtime/records/process.ts",
+  "src/infrastructure/agent-factory/runtime/agent-client.ts": "src/infrastructure/agent-factory/runtime/client/agent-client.ts",
 };
 export function movedCycle(cycle) {
   return [...cycleMembers(cycle)].map(member => MOVES[member] ?? member).sort().join(" <-> ");
@@ -286,7 +334,8 @@ export function narrowedCycles(current, recorded) {
 }
 export function compare(current, recordedBaseline) {
   const baseline = { ...recordedBaseline, cycles: (recordedBaseline.cycles ?? []).map(movedCycle),
-    imports: (recordedBaseline.imports ?? []).map(movedImport), sizes: movedCeilings(recordedBaseline.sizes) };
+    imports: (recordedBaseline.imports ?? []).map(movedImport), sizes: movedCeilings(recordedBaseline.sizes),
+    runtimeRecords: movedCeilings(recordedBaseline.runtimeRecords) };
   const errors = [], notes = [];
   for (const key of LISTS) {
     const recorded = new Set(baseline[key] ?? []);
@@ -336,6 +385,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       if (baseline.cycles) baseline.cycles = baseline.cycles.map(movedCycle);
       if (baseline.imports) baseline.imports = baseline.imports.map(movedImport);
       if (baseline.sizes) baseline.sizes = movedCeilings(baseline.sizes);
+      if (baseline.runtimeRecords) baseline.runtimeRecords = movedCeilings(baseline.runtimeRecords);
       const keep = Object.fromEntries(LISTS.map(key => [key, [...(baseline[key] ?? []).filter(item => current[key].includes(item)),
         ...(key === "cycles" ? narrowedCycles(current[key], baseline[key]) : [])].sort()]));
       // A category this baseline has never recorded is recorded once as found (a new check starts from today's debt).

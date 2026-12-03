@@ -266,7 +266,7 @@ export function historyPresentation(request: string, taskMode: TaskMode, goal: b
           : lines.length === 3);
     } catch { /* Malformed or quoted notifications remain visible user text. */ }
   }
-  // An owner started because another owner named it (owner-mentions.ts): the chat shows the answer, not this request.
+  // An owner started because another owner named it (modules/owners/mentions.ts): the chat shows the answer, not this request.
   if (lines.length === 3 && lines[0] === OWNER_MENTION_MARKER) {
     try { backgroundContinuation = Array.isArray(JSON.parse(lines[1]!)?.entries); } catch { /* Quoted text stays visible. */ }
   }

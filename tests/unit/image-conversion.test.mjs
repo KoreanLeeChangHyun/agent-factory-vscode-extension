@@ -65,7 +65,7 @@ test('host binds output to a confirmed request, preserves source, and reveals th
   const { createRequire } = await import('node:module');
   const { runInNewContext } = await import('node:vm');
   const require = createRequire(import.meta.url);
-  const output = await build({ entryPoints: [new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url).pathname], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
+  const output = await build({ entryPoints: [new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url).pathname], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
   const root = await mkdtemp(join(tmpdir(), 'af-convert-host-'));
   const source = join(root, 'original.png');
   const { writeFile } = await import('node:fs/promises');

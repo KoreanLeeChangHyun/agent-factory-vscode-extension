@@ -6,10 +6,15 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 // their pure entry points. The conductor's one-chat-per-project rule is pinned with the panel manager in
 // conductor-recovery.test.mjs; this file holds the rules that need no panel fixture.
 const chatState = await importTypeScript("src/modules/chat/chat-state.ts");
-const { helperNumbers } = await importTypeScript("src/modules/chat/helper-numbers.ts");
-const { ownerSessionDisplay } = await importTypeScript("src/modules/chat/owner-display.ts");
-const { addressedSessionNumber } = await importTypeScript("src/modules/chat/session-address.ts");
-const conductor = await importTypeScript("src/modules/chat/conductor-chat.ts");
+const { helperNumbersOf } = await importTypeScript("src/modules/helpers/index.ts");
+const { pluginHelperNumbers } = await import("../support/plugin-reports.mjs");
+// The owner set and its hidden owners are the plugin's since unit E9 (`conductor/owners`, unit P13): the same case, decided there.
+const { ShownOwnerSet, pluginOwnerSet } = await importTypeScript("src/modules/owners/index.ts");
+const { pluginOwnerCommands } = await import("../support/plugin-owners.mjs");
+// Number addressing is the plugin's rule since unit E8 (`rules.addressed_number`, unit P14): the same cases, decided there.
+const { addressedNumbers } = await import("../support/plugin-routing.mjs");
+const addressedSessionNumber = text => addressedNumbers([text])[0];
+const conductor = await importTypeScript("src/modules/conductor/index.ts");
 
 test("E6 panels: a new chat is a direct soloist with a fresh panel ID; its saved state restores unchanged", () => {
   const draft = chatState.createDraftChatState({ model: "gpt-test" });
@@ -28,13 +33,14 @@ test("E6 panels: a new chat is a direct soloist with a fresh panel ID; its saved
 });
 
 test("E7 helpers: an owner's helpers are numbered by first dispatch and never reuse a number", () => {
-  const numbers = helperNumbers([
+  // The plugin numbers them (unit P12, project snapshot `helpers`); the extension shows what it publishes.
+  const numbers = helperNumbersOf(pluginHelperNumbers([
     { owner: "main-a", helper: "work-2", at: "2026-12-01T00:02:00Z" },
     { owner: "main-a", helper: "work-1", at: "2026-12-01T00:01:00Z" },
     { owner: "main-a", helper: "verify-1", at: "2026-12-01T00:01:00Z", rank: 1 },
     { owner: "main-a", helper: "work-1", at: "2026-12-01T00:05:00Z" },
     { owner: "main-b", helper: "work-9" }
-  ]);
+  ]));
   assert.deepEqual(JSON.parse(JSON.stringify(numbers)), { "main-a": { "work-1": 1, "verify-1": 2, "work-2": 3 }, "main-b": { "work-9": 1 } });
 });
 
@@ -55,11 +61,24 @@ test("E8 conductor: recorded conductors are ordered by lowest owner number, then
     [{ chatId: "early", agentId: "main-e" }, { chatId: "late", agentId: "main-l" }]);
 });
 
-test("E9 owners: the window shows the first open owners by number up to the count; the rest are hidden", () => {
-  const display = ownerSessionDisplay([
-    { agentId: "a3", number: "A03" }, { agentId: "a1", number: "A01" }, { agentId: "a2", number: "A02", closed: true },
-    { agentId: "a4", number: "A04" }, { agentId: "a1", number: "A01" }], 2);
-  assert.deepEqual(JSON.parse(JSON.stringify(display)), { count: 2, agentIds: ["a1", "a3"], open: 3, hidden: ["a4"] });
+test("E9 owners: the window shows the first open owners by number up to the count; the rest are hidden", async t => {
+  // The same owners as before the move (A01, closed A02, A03, A04, count 2): the plugin decides, the window shows it.
+  const plugin = pluginOwnerCommands();
+  t.after(() => plugin.dispose());
+  const port = pluginOwnerSet(plugin.command);
+  await port.numbers("owners-main-x", ["A03=main-x-c2", "A01=main-x", "A02=main-x-c1", "A04=main-x-c3"]);
+  await port.close("owners-main-x", "main-x-c1", true);
+  await port.limit(2);
+  const shown = new ShownOwnerSet(port);
+  await shown.refresh();
+  const { count, agentIds, open, hidden } = shown.display();
+  assert.deepEqual(JSON.parse(JSON.stringify({ count, agentIds, open, hidden })), { count: 2, agentIds: ["main-x", "main-x-c2"], open: 3, hidden: ["main-x-c3"] });
+  assert.equal(shown.display().canAdd, false, "the plugin refuses another owner at the count");
+  // A fake snapshot draws the same way: the window copies the plugin's fields and counts nothing itself.
+  const fake = new ShownOwnerSet({ read: async () => ({ limit: { count: 2, recorded: true }, open: 3, shown: ["a1", "a3"], hidden: ["a4"],
+    canAddOwner: { allowed: false, reason: "owner_limit_reached" }, chats: [] }) });
+  await fake.refresh();
+  assert.deepEqual(JSON.parse(JSON.stringify(fake.display())), { count: 2, agentIds: ["a1", "a3"], open: 3, hidden: ["a4"], canAdd: false });
 });
 
 test("E9 owners: a message addresses one owner only by number with a particle or a mention", () => {

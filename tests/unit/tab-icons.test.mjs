@@ -15,7 +15,7 @@ const vscodeUri = { file: value => ({ fsPath: value }), joinPath: (base, ...part
 // Share immutable bundle text only; each load keeps a fresh VM and mock state.
 const prepare = createTypeScriptBuilder({ format: "cjs", external: ["vscode"] });
 async function load(entry, vscode) {
-  const source = await prepare(`src/infrastructure/vscode/chat/${entry}`);
+  const source = await prepare(`src/infrastructure/vscode/chat/panels/${entry}`);
   const module = { exports: {} };
   runInNewContext(source, {
     module, exports: module.exports, Buffer, console, process, URL, setTimeout, clearTimeout, global: { Date },

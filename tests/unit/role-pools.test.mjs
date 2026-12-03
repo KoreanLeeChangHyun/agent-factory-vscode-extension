@@ -4,7 +4,7 @@ import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 import { AgentFactoryRunStatus } from "../support/chat-source.mjs";
 
-const { parseRolePoolMessage } = await importTypeScript("src/protocol/role-pools.ts");
+const { parseRolePoolMessage } = await importTypeScript("src/protocol/features/role-pools.ts");
 test("area role controls validate their private channel and strip supplied model overrides", () => {
   const area = { domainId: "domain-one" };
   const value = parseRolePoolMessage({ type: "role.pool.control", action: "hire-role", chatId: "chat-one", area, profile: "verification", settings: { model: "untrusted" } });
@@ -19,14 +19,14 @@ test("area role controls validate their private channel and strip supplied model
   assert.equal(task.route, "work-verification");
 });
 
-test("control-center role messages are sent, privately validated and handled using captured role presets", () => {
+test("control-center role messages are sent, privately validated and leave hiring settings to the plugin", () => {
   const browser = readFileSync(new URL("../../static/js/role-pools.js", import.meta.url), "utf8");
   const host = readFileSync(new URL("../../src/infrastructure/vscode/windows/control-center-window.ts", import.meta.url), "utf8");
   assert.match(browser, /type: "role\.pool\.control"/);
   assert.match(host, /parseRolePoolMessage\(raw\)/);
-  assert.match(host, /readAgentDefaults\(this\.orderStore\)\.project/);
-  assert.match(host, /modelSelectionCatalog\(\)/);
-  assert.match(host, /settings.*selected.*provider: detected\.provider/);
+  // The role-pool hiring defaults are the plugin's settings `hire` (unit P11, K22); a hire names no settings.
+  assert.doesNotMatch(host, /readAgentDefaults|modelSelectionCatalog|effectiveResolver/);
+  assert.doesNotMatch(host, /settings: \{|\.\.\.\(settings \?/);
   assert.match(host, /this\.conductor\.control\(root, message\.chatId/);
 });
 
@@ -65,8 +65,7 @@ test("the Resolver is its own role-set row with no fallback and no supplied pres
   assert.match(settings, /\["conductor", "\w+", \["router", "main", "direct"\]\]/);
   assert.match(settings, /for \(const role of ROLE_GROUPS\.flatMap/);
   const host = readFileSync(new URL("../../src/infrastructure/vscode/windows/control-center-window.ts", import.meta.url), "utf8");
-  assert.match(host, /message\.action === "configure-resolver" \? "resolver"/);
-  assert.match(host, /Select the Resolver model in the agent settings first/);
+  assert.doesNotMatch(host, /Select the Resolver model in the agent settings first/, "the plugin answers a hire without a Resolver default");
   const template = readFileSync(new URL("../../templates/control-center.html", import.meta.url), "utf8");
   assert.match(template, /id="performers"/);
   assert.match(template, /performers\.js/);
@@ -203,7 +202,8 @@ test("Resolver defaults follow the set's provider and never override an explicit
   assert.match(guidance, /gpt-6-astra/);
   assert.doesNotMatch(guidance, /claude-fable-5-1/, "Main is never told to dispatch the Resolver");
   const host = readFileSync(new URL("../../src/infrastructure/vscode/chat/conductor-queue-bridge.ts", import.meta.url), "utf8");
-  assert.match(host, /action: "configure-chat-resolver"/);
+  // The chat no longer configures a Resolver in the conductor-queue harness, which was removed (unit E8).
+  assert.doesNotMatch(host, /configure-chat-resolver/);
   const settings = readFileSync(new URL("../../static/js/chat/composer-settings/agent-settings.js", import.meta.url), "utf8");
   // Roles are listed under Conductor and Performer headings (Human request 2026-10-18). The Resolver row is hidden for
   // now (Human, 2026-11-10: "해결사는 일단 필요없고"); its saved setting and default stay.

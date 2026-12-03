@@ -1,12 +1,5 @@
-/** A personal saved prompt inserted into the composer by typing "/" and its name. */
-export interface PromptShortcut {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string;
-  readonly body: string;
-  readonly revision: number;
-  readonly updatedAt: string;
-}
+import type { PromptShortcut } from "../../../protocol/features/composer-settings";
+export type { PromptShortcut } from "../../../protocol/features/composer-settings";
 interface Storage {
   get<T>(key: string): T | undefined;
   update(key: string, value: unknown): Thenable<void>;

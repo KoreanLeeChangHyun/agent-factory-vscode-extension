@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { importTypeScript } from '../support/import-typescript.mjs';
 
-const { NoteBroker, noteHandoffEnvironment } = await importTypeScript('src/infrastructure/vscode/chat/note-broker.ts');
+const { NoteBroker, noteHandoffEnvironment } = await importTypeScript('src/infrastructure/vscode/brokers/note-broker.ts');
 const { NoteStore } = await importTypeScript('src/infrastructure/vscode/settings/note-store.ts');
 const { NoteAttachmentStore } = await importTypeScript('src/infrastructure/vscode/attachments/note-attachment-store.ts');
 const { historyPresentation, sharedNotesGuidance, secureValuesGuidance } = await importTypeScript('src/modules/timeline/index.ts');

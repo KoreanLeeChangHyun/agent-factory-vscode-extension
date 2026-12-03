@@ -5,7 +5,7 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 // A delegated role may register several model candidates, each with its own effort and Fast (Human request 2026-10-19,
 // message a21da853). Main chooses among them; a role without candidates behaves as before.
 const { parseAgentModels } = await importTypeScript("src/common/types/agent-models.ts");
-const { executionArguments } = await importTypeScript("src/infrastructure/agent-factory/runtime/runtime-process.ts");
+const { executionArguments } = await importTypeScript("src/infrastructure/agent-factory/runtime/records/process.ts");
 const { delegatedModelGuidance } = await importTypeScript("src/modules/chat/delegation-guidance.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
 const { restoreChatState } = await importTypeScript("src/modules/chat/chat-state.ts");

@@ -5,9 +5,16 @@ import type { ToolCatalogEntry, ToolRole, ToolEffect } from "../../../protocol/m
 const ROLES: readonly ToolRole[] = ["main", "work", "explore", "verification"];
 const EFFECTS: readonly ToolEffect[] = ["read", "records", "project"];
 
-/** The plugin's generated tool catalog (runtime/execution/tool_catalog.json): what each role may call, read-only. */
+/**
+ * The plugin's generated tool catalog (runtime/execution/tools/tool_catalog.json since unit 30; an older plugin keeps it
+ * at runtime/execution/tool_catalog.json): what each role may call, read-only.
+ */
 export async function readToolCatalog(pluginRoot: string): Promise<readonly ToolCatalogEntry[]> {
-  const value: unknown = JSON.parse(await readFile(join(pluginRoot, "runtime", "execution", "tool_catalog.json"), "utf8"));
+  const text = await readFile(join(pluginRoot, "runtime", "execution", "tools", "tool_catalog.json"), "utf8").catch(error => {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return readFile(join(pluginRoot, "runtime", "execution", "tool_catalog.json"), "utf8");
+  });
+  const value: unknown = JSON.parse(text);
   const tools = value && typeof value === "object" ? (value as { tools?: unknown }).tools : undefined;
   if (!Array.isArray(tools)) throw new Error("Invalid tool catalog");
   return tools.flatMap(parseTool);

@@ -1,6 +1,6 @@
 /** Attachment domain of the main chat: staging, persistence and conversion of composer attachments. */
 import type { AttachmentReference } from "../../../common/types/attachment";
-import type { ClientMessageOf, ManagedPanel, PostMessage } from "./managed-panel";
+import type { ClientMessageOf, ManagedPanel, PostMessage } from "./panels/managed-panel";
 import { canStageImage, decodeBrowserImage, hasImageSignature } from "../../../common/image-input";
 import { describeLocalizedMessage, localize } from "../../../common/localization";
 import { extname, resolve } from "node:path";
@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { saveConvertedImage } from "../attachments/converted-image-store";
 import * as vscode from "vscode";
 import { writeNewImageAttachment } from "../attachments/image-attachment-store";
-import { LINK_ATTACHMENTS_PREFIX, type LinkAttachment } from "./local-links";
+import { LINK_ATTACHMENTS_PREFIX, type LinkAttachment } from "../../../modules/control-center";
 
 /** Composer attachments: file pickers, pasted text, image staging, conversion and cleanup for one host. */
 export class ChatAttachments {

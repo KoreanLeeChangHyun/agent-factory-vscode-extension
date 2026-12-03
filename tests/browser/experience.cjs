@@ -4,17 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const SYNC_FOLDERS = { codex: '.codex', claude: '.claude', antigravity: '.agents' };
-// Mirrors the host (agent-client addSyncTimes): each row's last sync time is the newer of its manifest.json and batch.json times.
-function withSyncTimes(root, data) {
-  for (const row of data.hosts || []) {
-    const newest = Math.max(0, ...['manifest.json', 'batch.json'].map(name => {
-      try { return fs.statSync(path.join(root, SYNC_FOLDERS[row.host], '.document-sync', name)).mtimeMs; } catch { return 0; }
-    }));
-    if (newest > 0) row.lastSyncedAt = new Date(newest).toISOString();
-  }
-  return data;
-}
+// The plugin's sync status carries each host's `lastSyncedAt` itself (unit P16, K29); the host passes it on unchanged.
+const withSyncTimes = (_root, data) => data;
 
 // Actual plugin storage and CLI, real browser DOM. VS Code transport/chooser is a fixture.
 exports.checkExperience = async function (page) {
@@ -341,7 +332,10 @@ exports.renderRealSkillSync = async function (page) {
   await page.setViewportSize({ width: 1000, height: 850 });
   await send({ type: 'control.center.project', view: 'docs' });
   const status = await page.evaluate(() => window.sentMessages.filter(item => item.type === 'experience.request' && item.action === 'sync-status').at(-1));
+  // While the status is read, the chip shows the shared spinner (unit E10).
+  await page.locator('.docs-sync-tools').screenshot({ path: path.join(evidence, 'skill-sync-real-checking.png') });
   await send({ type: 'experience.result', requestId: status.requestId, action: 'sync-status', data });
+  await page.locator('.docs-sync-tools').screenshot({ path: path.join(evidence, 'skill-sync-real-tools.png') });
   await page.locator('[data-sync-status]').click();
   const summary = await page.locator('[data-sync-summary]').innerText();
   console.log('Real skill-sync summary: ' + summary);

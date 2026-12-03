@@ -24,7 +24,7 @@ async function checkOwnerCompact(page) {
       run('main-chat-c1', 'r2', 'q2', '문서 정리', 'gpt-6-astra', secondStatus),
       run('main-chat-c2', 'r3', 'q3', '이미지 만들기', 'gemini-3-pro'),
       run('main-chat-c3', 'r4', 'q4', '빌드 점검', 'gpt-6-astra')] }] });
-  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 4 }, chats: [chat()] });
+  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 4, canAdd: true }, chats: [chat()] });
   await emit({ type: 'project.tasks', entries: [], ownerContext: {
     'main-chat': { usedTokens: 180000, contextWindowTokens: 1000000 }, 'main-chat-c1': { usedTokens: 96000, contextWindowTokens: 258000 },
     'main-chat-c2': { usedTokens: 40000, contextWindowTokens: 1000000 }, 'main-chat-c3': { usedTokens: 210000, contextWindowTokens: 258000 } } });
@@ -66,9 +66,10 @@ async function checkOwnerCompact(page) {
   await page.waitForFunction(() => document.querySelector('.work-owner-compact[aria-busy="true"]'));
   assert.equal(await compact('A01').getAttribute('aria-busy'), 'true');
   assert.equal(await compact('A01').getAttribute('title'), 'A01 대화를 압축하고 있습니다…');
-  const spin = () => compact('A01').locator('svg').evaluate(icon => getComputedStyle(icon).animationName);
+  // The progress mark is the shared spinner (unit E9).
+  const spin = () => compact('A01').locator('.af-spinner').evaluate(icon => getComputedStyle(icon).animationName);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  assert.equal(await spin(), 'work-owner-compact-spin', 'The icon turns');
+  assert.equal(await spin(), 'af-spin', 'The icon turns');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   assert.equal(await spin(), 'none', 'With reduced motion the progress icon stands still');
   await compact('A01').click({ force: true });
@@ -91,7 +92,7 @@ async function checkOwnerCompact(page) {
   assert.notEqual(after, before, 'The context meter shows the compacted value: ' + after);
   assert.equal(await compact('A01').getAttribute('aria-disabled'), null, 'After compaction the button is ready again');
   // When the working owner finishes, its button turns on.
-  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 4 }, chats: [chat('completed')] });
+  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 4, canAdd: true }, chats: [chat('completed')] });
   await page.waitForFunction(() => [...document.querySelectorAll('.work-owner-compact')].filter(button => button.getAttribute('aria-disabled') === 'true').length === 1);
   assert.equal(await compact('A02').getAttribute('aria-disabled'), null);
   console.log('Owner compact: a button per owner beside ↺, off while working or unsupported, turning while compacting, sends work.session.compact');

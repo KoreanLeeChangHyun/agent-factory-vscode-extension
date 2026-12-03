@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
+import { pluginOwnerCommands } from '../support/plugin-owners.mjs';
+import { pluginRules } from '../support/plugin-routing.mjs';
+
+/** The owners' fixed numbers as the owner window gives them (`sessionIdentity`, `sessionOwners`); the plugin's routing reads them. */
+const numbered = numbers => ({
+  sessionIdentity: agentId => { const number = Object.keys(numbers).find(key => numbers[key] === agentId); return number ? { number } : undefined; },
+  sessionOwners: () => Object.entries(numbers).map(([number, agentId]) => ({ agentId, number })) });
 
 // Conductor session tabs (Human 2026-11-08, proposal "지휘자 세션 탭"): a message sent from a session tab goes to exactly
 // that Main session of the chat without asking the router.
@@ -14,7 +21,7 @@ test('a session tab pins its message to that session and tells it its number and
   const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3,
     sessionIdentity: agentId => agentId === 'main-chat-c2' ? { number: 'A03', role: '작업 탭 화면' } : undefined,
-    semanticInference: async () => { throw Error('A session tab message must not be routed by inference'); } });
+    router: pluginRules({ answer: () => { throw Error('A session tab message must not be routed by inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async (text, attachments, execution, ...rest) => { observed.push({ owner: 'main-chat', items: rest[2] }); };
   controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, routing: item.routing });
@@ -49,7 +56,7 @@ test('the "+" session tab hires a new session of the chat for its message withou
   const events = new Proxy({ onRoute: route => observed.push({ route }) }, { get: (target, name) => target[name] ?? (() => {}) });
   const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3,
-    semanticInference: async () => { throw Error('A new-session tab message must not be routed by inference'); } });
+    router: pluginRules({ answer: () => { throw Error('A new-session tab message must not be routed by inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async () => { observed.push({ owner: 'main-chat' }); };
   controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, routing: item.routing });
@@ -89,7 +96,9 @@ test('each mentioned owner is told to read and answer in the owners\' room once'
   assert.doesNotMatch(single.text, /mentioned the owners/);
 });
 
-const { addressedSessionNumber } = await importTypeScript('src/modules/chat/session-address.ts');
+// The rule is the plugin's since unit E8 (`rules.addressed_number`, unit P14); the cases stay the same.
+const { addressedNumbers } = await import('../support/plugin-routing.mjs');
+const addressedSessionNumber = text => addressedNumbers([text])[0];
 
 test('a message addresses a session only by a number with an addressing particle', () => {
   for (const [text, expected] of [
@@ -106,8 +115,8 @@ test('a message that names a session number goes there without asking the router
   const events = new Proxy({ onRoute: route => observed.push({ route }) }, { get: (target, name) => target[name] ?? (() => {}) });
   const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3,
-    sessionByNumber: number => ({ A01: 'main-chat', A04: 'main-chat-c3' })[number],
-    semanticInference: async () => { throw Error('A message addressed by number must not be routed by inference'); } });
+    ...numbered({ A01: 'main-chat', A04: 'main-chat-c3' }),
+    router: pluginRules({ answer: () => { throw Error('A message addressed by number must not be routed by inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async () => { observed.push({ owner: 'main-chat' }); };
   controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, routing: item.routing });
@@ -126,7 +135,7 @@ test('a conductor chat owner learns the other owners and their shared room with 
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3, conductorChat: true,
     sessionIdentity: agentId => { const owner = owners.find(item => item.agentId === agentId); return owner && { number: owner.number, ...(owner.role ? { role: owner.role } : {}) }; },
     sessionOwners: () => owners,
-    semanticInference: async () => { throw Error('A session tab message must not be routed by inference'); } });
+    router: pluginRules({ answer: () => { throw Error('A session tab message must not be routed by inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, routing: item.routing });
   void controller.send('작업 탭 정리', [], { taskMode: 'direct', sessionTarget: 'main-chat-c2', messageId: 'owners-message' });
@@ -180,7 +189,7 @@ test('an owner session runs on the model chosen for it, not the composer model',
   const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
   const chosen = { 'main-chat-c2': { model: 'claude-opus-5-5', reasoningEffort: 'high' } };
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3, sessionModel: agentId => chosen[agentId],
-    semanticInference: async () => { throw Error('A session tab message must not be routed by inference'); } });
+    router: pluginRules({ answer: () => { throw Error('A session tab message must not be routed by inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async () => { observed.push({ owner: 'main-chat' }); };
   controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, execution: item.execution });
@@ -204,8 +213,8 @@ test('an owner\'s chosen model reaches the runtime for that owner only; another 
   const chosen = { 'main-chat-c2': { model: 'claude-opus-5-5', reasoningEffort: 'high' } };
   const numbers = { A03: 'main-chat-c2', A04: 'main-chat-c3' };
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 5, conductorChat: true,
-    sessionByNumber: number => numbers[number], sessionModel: agentId => chosen[agentId],
-    semanticInference: async () => { throw Error('These messages are assigned without inference'); } });
+    ...numbered(numbers), sessionModel: agentId => chosen[agentId],
+    router: pluginRules({ answer: () => { throw Error('These messages are assigned without inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async () => { submitted.push({ agentId: 'main-chat' }); };
   const send = text => void controller.send(text, [], { taskMode: 'direct', messageId: text, model: 'claude-sonnet-5-5', reasoningEffort: 'low' });
@@ -228,8 +237,8 @@ test('an owner\'s helper models replace the delegated work settings in that owne
   const chosen = { 'main-chat-c2': { helpers: { work: { model: 'claude-sonnet-5-5', reasoningEffort: 'high' }, workLight: { model: 'gpt-6-luna' } } } };
   const numbers = { A03: 'main-chat-c2', A04: 'main-chat-c3' };
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 5, conductorChat: true,
-    sessionByNumber: number => numbers[number], sessionModel: agentId => chosen[agentId],
-    semanticInference: async () => { throw Error('These messages are assigned without inference'); } });
+    ...numbered(numbers), sessionModel: agentId => chosen[agentId],
+    router: pluginRules({ answer: () => { throw Error('These messages are assigned without inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async () => { submitted.push({ agentId: 'main-chat' }); };
   const chatModels = { work: { model: 'gpt-6-astra', reasoningEffort: 'medium', fast: true, candidates: [{ model: 'gpt-6-astra' }, { model: 'claude-opus-5-5' }], selection: 'conductor' },
@@ -316,8 +325,8 @@ test('a message assigned to an owner session runs with that session\'s own Work 
   const own = { 'main-chat-c2': true, 'main-chat-c3': false };
   const numbers = { A03: 'main-chat-c2', A04: 'main-chat-c3' };
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 5, conductorChat: true,
-    sessionByNumber: number => numbers[number], sessionWorkIsolation: agentId => own[agentId],
-    semanticInference: async () => { throw Error('These messages are assigned without inference'); } });
+    ...numbered(numbers), sessionWorkIsolation: agentId => own[agentId],
+    router: pluginRules({ answer: () => { throw Error('These messages are assigned without inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async () => { observed.push({ owner: 'main-chat' }); };
   controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, workIsolation: item.execution.workIsolation });
@@ -347,8 +356,8 @@ test('in a conductor chat, numbered messages sent while one session works each r
   const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
   const numbers = { A01: 'main-chat', A02: 'main-chat-c1', A03: 'main-chat-c2', A04: 'main-chat-c3', A05: 'main-chat-c4' };
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 5, conductorChat: true,
-    sessionByNumber: number => numbers[number],
-    semanticInference: async () => { throw Error('A message addressed by number must not be routed by inference'); } });
+    ...numbered(numbers),
+    router: pluginRules({ answer: () => { throw Error('A message addressed by number must not be routed by inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async (text) => { runs.push({ owner: 'main-chat', text }); };
   // Each session stays busy with its message, as A04 was while the next messages arrived.
@@ -363,31 +372,36 @@ test('in a conductor chat, numbered messages sent while one session works each r
     ['4번', 'main-chat-c3'], ['5번', 'main-chat-c4'], ['2번', 'main-chat-c1'], ['3번', 'main-chat-c2']], JSON.stringify(runs));
 });
 
-test('a closed owner session takes no message, keeps its number and can be reopened', async () => {
+test('a closed owner session takes no message, keeps its number and can be reopened', async t => {
   // Human 2026-11-10, message 79079e3b: closing a session removes it from distribution and the tabs, keeping its records.
-  const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
-  const store = new MessageFlowStore([{ chatId: 'chat', title: '지휘자', sessionRole: 'conductor', routes: [], outputs: [],
-    sessionNumbers: { 'main-chat': 'A01', 'main-chat-c1': 'A02', 'main-chat-c2': 'A03' } }]);
-  assert.equal(store.setSessionClosed('chat', 'main-chat', true), false, 'The chat\'s first session stays open');
-  assert.equal(store.setSessionClosed('chat', 'main-chat-c9', true), false, 'Only a numbered session of the chat can close');
-  assert.equal(store.setSessionClosed('chat', 'main-chat-c1', true), true);
-  assert.equal(store.setSessionClosed('chat', 'main-chat-c1', true), false, 'Closing twice changes nothing');
-  const restored = new MessageFlowStore(JSON.parse(JSON.stringify(store.snapshot())));
-  assert.equal(restored.sessionClosed('chat', 'main-chat-c1'), true, 'A closed session stays closed after a restart');
+  // Since unit E9 the plugin's owner set (`messages.py owner-close|owner-open`) decides; the window shows its record.
+  const plugin = pluginOwnerCommands(); t.after(() => plugin.dispose());
+  const { ShownOwnerSet, pluginOwnerSet } = await importTypeScript('src/modules/owners/index.ts');
+  const store = new ShownOwnerSet(pluginOwnerSet(plugin.command));
+  for (const agentId of ['main-chat', 'main-chat-c1', 'main-chat-c2']) await store.number('main-chat', agentId);
+  const refused = async (agentId, closed) => store.close('main-chat', agentId, closed).then(() => '', error => error.code);
+  assert.equal(await refused('main-chat', true), 'owner_primary', 'The chat\'s first session stays open');
+  assert.equal(await refused('main-chat-c9', true), 'owner_unknown', 'Only a numbered session of the chat can close');
+  assert.equal(await refused('main-chat-c1', true), '');
+  assert.equal(store.owner('main-chat-c1').closed, true);
+  assert.equal(await refused('main-chat-c1', true), 'owner_closed', 'Closing twice changes nothing');
+  const restored = new ShownOwnerSet(pluginOwnerSet(plugin.command));
+  await restored.refresh();
+  assert.equal(restored.owner('main-chat-c1').closed, true, 'A closed session stays closed after a restart');
+  assert.equal(restored.owner('main-chat-c1').number, 'A02', 'It keeps its number');
 
   const runs = [];
   const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
   const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
   const closed = new Set(['main-chat-c1']);
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 4, conductorChat: true,
-    sessionByNumber: number => ({ A01: 'main-chat', A02: 'main-chat-c1', A03: 'main-chat-c2' })[number],
+    ...numbered({ A01: 'main-chat', A02: 'main-chat-c1', A03: 'main-chat-c2' }),
     sessionClosed: agentId => closed.has(agentId),
     sessionLabel: agentId => ({ 'main-chat-c1': 'A02', 'main-chat-c2': 'A03' })[agentId],
-    semanticInference: async (prompt) => {
-      const sessions = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)).sessions.map(session => session.agentId);
-      assert.ok(!sessions.includes('main-chat-c1'), 'The router never sees a closed session: ' + sessions.join(','));
+    router: pluginRules({ answer: (message, state) => {
+      assert.equal(state.owners.find(owner => owner.agentId === 'main-chat-c1').closed, true, 'The plugin learns the session is closed');
       return { agentId: 'main-chat-c2', reason: 'open', newSession: false, continuation: true, unmatchedTarget: '' };
-    } });
+    } }) });
   controller.restoreTopics = async () => {};
   controller.lanes.push({ agentId: 'main-chat-c1', created: true, busy: false, cancelRequested: false, followUps: [] },
     { agentId: 'main-chat-c2', created: true, busy: false, cancelRequested: false, followUps: [] });
@@ -404,39 +418,39 @@ test('a closed owner session takes no message, keeps its number and can be reope
   assert.equal(controller.nextLaneId(), 'main-chat-c3');
   closed.add('main-chat-c3');
   assert.equal(controller.nextLaneId(), 'main-chat-c4');
-  assert.equal(restored.setSessionClosed('chat', 'main-chat-c1', false), true, 'A closed session can be reopened');
-  assert.equal(restored.sessionClosed('chat', 'main-chat-c1'), false);
+  await restored.close('main-chat', 'main-chat-c1', false);
+  assert.equal(restored.owner('main-chat-c1').closed, false, 'A closed session can be reopened');
 });
 
-test('"+" numbers a new owner session at once; its first message creates that session', async () => {
-  // Human 2026-11-13, message b2566df0: "+" gives the next number immediately, before any message.
-  const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
-  const store = new MessageFlowStore([{ chatId: 'chat', title: '지휘자', sessionRole: 'conductor', outputs: [],
-    routes: [{ messageId: 'm1', agentId: 'main-chat-c1', observedAt: '2026-11-13T00:00:00Z', producer: 'host', revision: 1, status: 'completed' }],
-    sessionNumbers: { 'main-chat': 'A01', 'main-chat-c1': 'A02' } }, { chatId: 'solo', title: '단독자', sessionRole: 'soloist', routes: [], outputs: [] }]);
+test('"+" numbers a new owner session at once; its first message creates that session', async t => {
+  // Human 2026-11-13, message b2566df0: "+" gives the next number immediately, before any message. Since unit E9 the
+  // plugin's owner set numbers it (`messages.py owner-add`); a number is never given twice.
+  const plugin = pluginOwnerCommands({ started: ['main-chat', 'main-chat-c1'] }); t.after(() => plugin.dispose());
+  const { ShownOwnerSet, pluginOwnerSet } = await importTypeScript('src/modules/owners/index.ts');
+  const store = new ShownOwnerSet(pluginOwnerSet(plugin.command));
+  assert.equal(await store.number('main-chat', 'main-chat'), 'A01');
+  assert.equal(await store.number('main-chat', 'main-chat-c1'), 'A02');
   const calls = [];
   const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async (...args) => { calls.push([name, args[0]]); return { runId: 'run-1' }; } });
   const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
   const options = { maxSessions: 4, conductorChat: true,
-    sessionIdentity: agentId => store.sessionNumber('chat', agentId) ? { number: store.sessionNumber('chat', agentId) } : undefined,
-    sessionStarted: agentId => store.sessionStarted('chat', agentId) };
+    sessionIdentity: agentId => store.owner(agentId)?.number ? { number: store.owner(agentId).number } : undefined,
+    sessionStarted: agentId => store.owner(agentId)?.started === true };
   const controller = new ChatSessionController(runtime, events, 'main-chat', options);
   const added = controller.addSession();
   assert.equal(added, 'main-chat-c2', 'A numbered session that has no lane yet keeps its identity');
-  assert.equal(store.addSession('chat', added), 'A03');
-  assert.equal(store.addSession('chat', added), 'A03', 'Adding again keeps the number');
-  assert.equal(store.sessionStarted('chat', added), false);
-  assert.equal(store.addSession('solo', 'main-solo-c1'), undefined, 'Only a conductor chat adds owner sessions');
-  assert.equal(store.addSession('chat', 'main-chat'), undefined, "The chat's first session is not added");
-  assert.equal(new MessageFlowStore(JSON.parse(JSON.stringify(store.snapshot()))).sessionNumber('chat', added), 'A03', 'The number survives a restart');
+  assert.equal(await store.number('main-chat', added), 'A03');
+  assert.equal(await store.number('main-chat', added), 'A03', 'Adding again keeps the number');
+  assert.equal(store.owner(added).started, false);
+  const restored = new ShownOwnerSet(pluginOwnerSet(plugin.command));
+  await restored.refresh();
+  assert.equal(restored.owner(added).number, 'A03', 'The number survives a restart');
   assert.equal(controller.addSession(), 'main-chat-c3', 'The next "+" takes the next session');
   assert.equal(new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 4 }).addSession(), undefined, 'Only a conductor chat adds sessions');
   // After a restart the controller knows no lane for it; the added session still starts with its first message.
   const restarted = new ChatSessionController(runtime, events, 'main-chat', options);
   assert.equal(restarted.deliveryLane(added).created, false, 'A session added with "+" and never run is created by its first message');
   assert.equal(restarted.deliveryLane('main-chat-c1').created, true, 'A session that already ran is continued');
-  store.removeSession('chat', 'main-chat-c3');
-  assert.equal(store.sessionNumber('chat', 'main-chat-c3'), undefined);
 });
 
 test('at the owner-session count the router adds no session and gives the message to an open one', async () => {
@@ -447,7 +461,7 @@ test('at the owner-session count the router adds no session and gives the messag
     const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
     const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 4, conductorChat: true, sessionsFull: () => full,
       sessionLabel: agentId => ({ 'main-chat': 'A01', 'main-chat-c1': 'A02' })[agentId],
-      semanticInference: async () => ({ agentId: null, reason: 'new topic', newSession: true, continuation: false, unmatchedTarget: '' }) });
+      router: pluginRules({ answer: { agentId: null, reason: 'new topic', newSession: true, continuation: false, unmatchedTarget: '' } }) });
     controller.restoreTopics = async () => {};
     controller.busy = true;
     controller.lanes.push({ agentId: 'main-chat-c1', created: true, busy: false, cancelRequested: false, followUps: [] });
@@ -457,7 +471,6 @@ test('at the owner-session count the router adds no session and gives the messag
     for (let wait = 0; wait < 100 && !runs.length; wait++) await new Promise(resolve => setTimeout(resolve, 5));
     assert.deepEqual(runs, [full ? 'main-chat-c1' : 'main-chat-c2'], full ? 'The idle open session takes it' : 'Below the count a new session starts');
     assert.equal(controller.lanes.some(lane => lane.agentId === 'main-chat-c2'), !full);
-    if (full) assert.equal(controller.freeSession(), 'main-chat-c1');
   }
 });
 
@@ -478,7 +491,7 @@ test('a reply during an open interview is pinned to the interviewing session', a
   const events = new Proxy({ onRoute: route => observed.push({ route }) }, { get: (target, name) => target[name] ?? (() => {}) });
   const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
   const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 3,
-    semanticInference: async () => { throw Error('An interview reply must not be routed by inference'); } });
+    router: pluginRules({ answer: () => { throw Error('An interview reply must not be routed by inference'); } }) });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async () => { observed.push({ owner: 'main-chat' }); };
   controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, routing: item.routing });
@@ -507,8 +520,8 @@ test('a conductor chat owner starts its message while other owners work, whateve
   const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
   const runtime = new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
   const numbers = { A01: 'main-chat', A02: 'main-chat-c1', A03: 'main-chat-c2', A04: 'main-chat-c3' };
-  const options = { conductorChat: true, sessionByNumber: number => numbers[number],
-    semanticInference: async () => { throw Error('A message addressed by number must not be routed by inference'); } };
+  const options = { conductorChat: true, ...numbered(numbers),
+    router: pluginRules({ answer: () => { throw Error('A message addressed by number must not be routed by inference'); } }) };
   for (const maxSessions of [1, 2]) {
     runs.length = 0;
     const controller = new ChatSessionController(runtime, events, 'main-chat', { ...options, maxSessions });

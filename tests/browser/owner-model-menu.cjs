@@ -24,7 +24,7 @@ async function checkOwnerModelMenu(page) {
     outputs: [{ id: 'o1', producer: 'host', revision: 1, runs: runs.map(([agentId, messageId, request, status, model, reasoningEffort], index) => ({
       agentId, runId: 'r' + index, messageIds: [messageId], request, status, final: status === 'completed', text: '', startedAt: at(index), model, reasoningEffort,
       provider: model.startsWith('claude-') ? 'claude' : 'codex', ...(status === 'running' ? { executionStatus: 'running' } : {}) })) }] };
-  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 3 }, chats: [chat] });
+  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 3, canAdd: true }, chats: [chat] });
   await emit({ type: 'project.tasks', entries: [], modelAliases: { 'claude-opus-5-5': 'opus-5.5', 'claude-sonnet-5-5': 'sonnet-5.5', 'claude-haiku-5-5': 'haiku-5.5', 'gpt-6-astra': '6-astra' } });
   const models = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gpt-6-astra', 'gpt-6-luna', 'antigravity/gemini-3-pro'];
   const marks = sessionModels => emit({ type: 'control.flow.owners', chats: [{ chatId: 'chat-main', primaryAgentId: 'main-chat', mentioned: [], reservations: [], models,

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const { DebugBridge, parseRequest } = await importTypeScript("src/infrastructure/vscode/chat/debug-bridge.ts");
+const { DebugBridge, parseRequest } = await importTypeScript("src/infrastructure/vscode/debug/debug-bridge.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
 
 // The bridge's polling and settle windows scaled down tenfold; every ordering below keeps the same proportions.

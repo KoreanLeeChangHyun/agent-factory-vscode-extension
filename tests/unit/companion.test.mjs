@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { runInNewContext } from 'node:vm';
-const result = await build({ entryPoints: ['src/modules/chat/companion.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', absWorkingDir: new URL('../..', import.meta.url).pathname });
+const result = await build({ entryPoints: ['src/modules/bots/companion.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', absWorkingDir: new URL('../..', import.meta.url).pathname });
 const module = { exports: {} };
 runInNewContext(result.outputFiles[0].text, { module, exports: module.exports, Date });
 const { restoreCompanion, interactCompanion } = module.exports;

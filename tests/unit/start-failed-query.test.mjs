@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { importTypeScript } from '../support/import-typescript.mjs';
+import { pluginRules } from '../support/plugin-routing.mjs';
 import { AgentFactoryRunStatus } from '../support/chat-source.mjs';
 
 // Human 2026-11-30 (message 3758e2d1, "@A04 안고치냐"): a query sent to A03 whose provider move failed before any run took
@@ -10,20 +11,20 @@ import { AgentFactoryRunStatus } from '../support/chat-source.mjs';
 // it waits nowhere, is not counted as waiting, and a reload, a retry or its removal says so too.
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
 const { MessageFlowStore, startFailed } = await importTypeScript('src/modules/chat/message-flow.ts');
-const { trackRequests } = await importTypeScript('src/modules/chat/request-ledger.ts');
+const { trackRequests } = await importTypeScript('src/modules/control-center/request-ledger.ts');
 
 const until = async condition => { for (let wait = 0; wait < 400 && !condition(); wait++) await new Promise(resolve => setTimeout(resolve, 5)); };
 const MIGRATE_ERROR = 'codex executable was not found';
 
 /** A conductor chat whose A03 (main-chat-c2) runs on Claude while its owner model is a Codex model, as on 2026-11-30. */
 function conductor() {
-  const calls = [], routes = [], records = [], errors = [];
+  const calls = [], routes = [], errors = [];
   let migrate = async () => { throw new Error(MIGRATE_ERROR); };
   const runtime = new Proxy({
     async send(agentId, text) { calls.push(['send', agentId, text.split('\n')[0]]); return { agentId, runId: `run-${agentId}-${calls.length}` }; }
   }, { get: (target, name) => name === 'then' ? undefined : target[name] ?? (async () => undefined) });
   const events = new Proxy({ onRoute: route => routes.push(route), onError: text => errors.push(text) }, { get: (target, name) => target[name] ?? (() => {}) });
-  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 4, conductorChat: true, routingRecord: record => records.push(record),
+  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 4, conductorChat: true, router: pluginRules(),
     sessionProvider: async () => 'claude', sessionModel: agentId => agentId === 'main-chat-c2' ? { model: 'gpt-6.2-astra' } : undefined,
     migrateSession: (...args) => migrate(...args) });
   controller.restoreTopics = async () => {};
@@ -35,7 +36,7 @@ function conductor() {
   // Like the real chat, both owners have earlier topics, so the routing step completes with candidates.
   controller.topics.set('main-chat', [{ role: 'user', text: '빌드' }]);
   controller.topics.set('main-chat-c2', [{ role: 'user', text: '인터뷰' }]);
-  return { controller, calls, routes, records, errors, migrateWith: next => { migrate = next; } };
+  return { controller, calls, routes, errors, migrateWith: next => { migrate = next; } };
 }
 
 const latestRoute = (routes, messageId) => routes.filter(route => route.messageId === messageId).at(-1);
@@ -47,17 +48,17 @@ function flowOf(routes, outputs = []) {
   return store;
 }
 
-/** The owner window's view model (static/js/control-flow-model.js) over a flow snapshot. */
+/** The owner window's view model (static/js/control/flow/model.js) over a flow snapshot. */
 function viewModel(chats, tracked = []) {
   const context = vm.createContext({ globalThis: undefined, AgentFactoryRunStatus, Date, JSON, Map, Set, Math, Number, String, Array, Object, Boolean, RegExp });
   context.globalThis = context;
-  vm.runInContext(readFileSync(new URL('../../static/js/control-flow-model.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(readFileSync(new URL('../../static/js/control/flow/model.js', import.meta.url), 'utf8'), context);
   return { model: context.AgentFactoryConductorFlowModel({ chats, tracked }), status: context.AgentFactoryConductorFlowStatus };
 }
 const requestNode = (model, messageId) => model.nodes.find(node => node.kind === 'request' && node.messageId === messageId);
 
 test('a pinned query whose provider move fails before any run records a failed session, not a waiting one', async () => {
-  const { controller, calls, routes, records, errors } = conductor();
+  const { controller, calls, routes, errors } = conductor();
   void controller.send('인터뷰 답변', [], { taskMode: 'orchestrate', sessionTarget: 'main-chat-c2', messageId: 'm-a03' });
   await until(() => errors.length);
   assert.deepEqual(calls, [], 'No run was started');
@@ -67,8 +68,6 @@ test('a pinned query whose provider move fails before any run records a failed s
     ['completed', 'main-chat-c2', undefined, MIGRATE_ERROR], 'The router chose A03; A03 never took it');
   // Unit E11: one start failure record (the queue ledger's code and message) that every screen shows as it is.
   assert.deepEqual(route.startFailure, { code: 'dispatch_failed', message: MIGRATE_ERROR });
-  assert.deepEqual(records.filter(record => ['started', 'failed'].includes(record.event)).map(record => [record.event, record.agentId, record.reason]),
-    [['failed', 'main-chat-c2', MIGRATE_ERROR]]);
   assert.equal(controller.queueLength, 0, 'Nothing waits in the controller');
 
   const flow = flowOf(routes);

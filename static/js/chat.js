@@ -1413,7 +1413,8 @@
         chatAgentSettings.renderGeneralSettings();
         break;
       case "docsAudit.due":
-        state.docsAuditPending = state.role === "main" && state.docsAuditInterval !== "off";
+        state.docsAuditRequest = (message.requests || {})[uiLocale()] || (message.requests || {}).en || "";
+        state.docsAuditPending = state.role === "main" && state.docsAuditInterval !== "off" && Boolean(state.docsAuditRequest);
         startDocsAudit();
         break;
       case "providers.status":
@@ -2169,7 +2170,7 @@
   function startDocsAudit() {
     if (!state.docsAuditPending || state.docsAuditInterval === "off" || state.running || !state.runtimeAvailable || !state.capabilities || !orchestrateAvailable()) return;
     state.docsAuditPending = false;
-    if (chatComposer.submit("orchestrate", "normal", false, t("docs.audit.request"), true) === true) {
+    if (chatComposer.submit("orchestrate", "normal", false, state.docsAuditRequest, true) === true) {
       vscode.postMessage({ type: "docsAudit.started", messageId: state.pendingRequests.at(-1)?.id });
     }
   }

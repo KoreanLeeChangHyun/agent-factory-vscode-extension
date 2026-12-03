@@ -56,7 +56,7 @@ async function checkOwnerStopCancel(page) {
       run('main-chat', 'r1', 'q1', '화면 고쳐 줘', 'completed'),
       run('main-chat-c1', 'r2', 'q2', '문서 정리', a02Running ? 'running' : 'cancelled'),
       run('main-chat-c2', 'r4', 'q4', '빌드 점검', 'completed')] }] });
-  const snapshot = a02Running => emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 3 }, chats: [chat(a02Running)] });
+  const snapshot = a02Running => emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(owners), open: 3, canAdd: true }, chats: [chat(a02Running)] });
   await snapshot(true);
   await emit({ type: 'control.flow.owners', chats: [{ chatId: 'chat-main', primaryAgentId: 'main-chat', mentioned: [], reservations: [] }] });
   const tree = page.locator('.work-tree.work-queries');

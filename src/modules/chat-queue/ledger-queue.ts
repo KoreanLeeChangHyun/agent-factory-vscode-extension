@@ -4,23 +4,27 @@ import { diagnostics, describeError } from "../../common/diagnostics";
 import type { AttachmentReference } from "../../common/types/attachment";
 import type { ExecutionOptions, GoalAction } from "../../common/types/agent-runtime";
 import type { MessageSubmission } from "../../protocol/messages";
-import { inputDispatchId, LedgerRefusal, pluginLedger, type LedgerItem, type QueueLedger } from "./ledger";
+import { inputDispatchId, LedgerRefusal, pluginLedger, type LedgerBatch, type LedgerInput, type LedgerItem, type QueueLedger } from "./ledger";
 import { takeQueuedSend, type RoutedSend } from "./queued-withdrawal";
-import type { QueueEvents, QueueLane, QueueOptions, QueueRecordEvent, QueueRouteChange, QueueRuntime, QueuedMessage } from "./ports";
+import type { QueueEvents, QueueLane, QueueOptions, QueueRouteChange, QueueRuntime, QueuedMessage } from "./ports";
 
 // The queue writes under the controller's diagnostics scope, as it did inside the controller.
 const log = diagnostics("controller");
 
+/** What `collectLedger` did: sent a batch, found none, found them held, or could not ask (the session is busy). */
+export type LedgerCollection = "taken" | "empty" | "held" | "busy";
+
 /** A waiting input of this window and its record in the plugin ledger, when it has one. */
-type Waiting<TItem> = TItem & { ledger?: { readonly id: string; readonly recorded: Promise<boolean> } };
+type Waiting<TItem> = TItem & { ledger?: { readonly id: string; readonly recorded: Promise<boolean> }; ledgerId?: string };
 
 /**
  * The primary session's inputs on their way to a run (refactoring unit E11, replacing E1's `PrimaryQueue`). The plugin
  * queue ledger (unit P10) decides what the host used to decide here: which waiting inputs leave together, whether they
  * are held, whether one may still be withdrawn and which batch failed to start. This class delivers: it records each
  * Human input in the ledger, takes the batch the ledger gives when the session is free, sends it as one run with the
- * batch's dispatch identity and calls each input's callbacks. Engine deliveries keep their own dispatch identity and go
- * alone, in order (units E7 and E9 connect them to the ledger); a runtime without a ledger sends each input alone.
+ * batch's dispatch identity and calls each input's callbacks. Engine deliveries this window sends keep their own dispatch
+ * identity and go alone, in order; the reports the plugin's background job puts in the ledger (unit E7) are taken like
+ * any input (`collectLedger`). A runtime without a ledger sends each input alone.
  */
 export abstract class LedgerQueue<TItem extends QueuedMessage> {
   protected busy = false;
@@ -39,6 +43,14 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
   /** Set by the session right before it hands a batch to `exec.py`, which then records its own refusal. */
   protected dispatchHandedOver = false;
   private pluginLedger?: QueueLedger;
+  /** Settings the host applies to the deliveries `collectLedger` takes (a provider switched for quota). */
+  private collectExecution: Partial<ExecutionOptions> | undefined;
+  /** Hears what the take of a `collectLedger` call gave, before its batch's run ends. */
+  private collectDecided: ((collection: LedgerCollection) => void) | undefined;
+  /** Ledger batches of internal sessions handed to their lane and not ended yet. */
+  private readonly laneBatches = new Set<string>();
+  /** The inputs of the batch being drained until the ledger took them (recorded with the take, `enqueue-take`). */
+  private draining: readonly TItem[] = [];
 
   protected abstract agentId: string | undefined;
   protected abstract disposed: boolean;
@@ -49,18 +61,19 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
   protected abstract readonly events: QueueEvents;
   protected abstract readonly options: QueueOptions;
   protected abstract readonly lanes: readonly QueueLane<TItem>[];
-  protected abstract readonly receivedAt: ReadonlyMap<string, number>;
   public abstract get running(): boolean;
   public abstract reconnect(): Promise<boolean>;
+  public abstract send(text: string, attachments: readonly AttachmentReference[], execution: ExecutionOptions,
+    onStarted?: (submission: MessageSubmission) => void, onFailure?: (error: unknown) => void): Promise<void>;
   protected abstract emitRunning(primary: boolean): void;
   protected abstract clearDecision(): void;
   protected abstract flushCancellation(): Promise<void>;
   protected abstract pollUntilTerminal(agentId: string, runId: string): Promise<void>;
-  protected abstract drainRouted(): void;
+  /** A session of the chat may have become free: the messages routed to it start (unit E8, plugin routing). */
+  protected abstract sessionFreed(): void;
   protected abstract recordHandoffInputs(items: readonly TItem[]): Promise<string[]>;
   protected abstract traceRoute(execution: ExecutionOptions, change: QueueRouteChange): void;
   protected abstract traceFollow(execution: ExecutionOptions, runId: string | undefined, kind: "answer" | "continue"): void;
-  protected abstract record(execution: ExecutionOptions, event: QueueRecordEvent): void;
   /** Dispatch one batch as one run of the primary session; `started` runs when a run took it. */
   protected abstract dispatchBatch(batch: TItem[], started: () => void, dispatchId?: string): Promise<void>;
   /** A batch's dispatch or observation failed: release what waits for this session's binding and mark its run uncertain. */
@@ -73,6 +86,43 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     return item && this.agentId && !item.execution.deliveryId ? this.ledger() : undefined;
   }
 
+  /**
+   * Takes a waiting input out of the first session's ledger before another session of the chat runs it; false when the
+   * ledger already gave it to the first session's batch (it then runs there). An input never recorded leaves at once.
+   */
+  /** Waiting messages leaving this session's ledger for a freed session (`handOff`). */
+  protected readonly leaving = new Set<TItem>();
+
+  /**
+   * A waiting message a freed session takes: it leaves this session's ledger first, so this session's next ledger batch
+   * cannot deliver it again; `take` then runs it unless it was withdrawn meanwhile. `settled` runs either way.
+   */
+  protected handOff(item: TItem, settled: () => void, take: (item: TItem) => void): void {
+    this.leaving.add(item);
+    void this.leaveLedger(item).then(left => {
+      this.leaving.delete(item); settled();
+      const index = this.queuedSends.indexOf(item);
+      if (!left || index < 0 || this.disposed) return;
+      this.queuedSends.splice(index, 1);
+      this.events.onQueueChanged?.(this.queueLength);
+      take(item);
+    });
+  }
+
+  protected async leaveLedger(item: TItem): Promise<boolean> {
+    const waiting = item as Waiting<TItem>;
+    const ledger = this.ledgerFor(waiting);
+    if (!waiting.ledger || !ledger || !await this.recorded(waiting)) return true;
+    try { await ledger.withdraw(this.agentId!, waiting.ledger.id); return true; }
+    catch (error) {
+      log.info("queue.withdraw.refused", { agentId: this.agentId, messageId: item.execution.messageId, reason: error instanceof LedgerRefusal ? error.code : describeError(error) });
+      return false;
+    }
+  }
+
+  /** The runtime's queue ledger, for the inputs routed to the chat's other sessions (unit E8). */
+  protected queueLedger(): QueueLedger | undefined { return this.ledger(); }
+
   /** The runtime's queue ledger: given, or reached through its `conductor_queue.py` command. */
   private ledger(): QueueLedger | undefined {
     const given = this.runtime.queueLedger, command = this.runtime.queueCommand;
@@ -80,21 +130,81 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     return typeof command === "function" ? this.pluginLedger ??= pluginLedger(args => command.call(this.runtime, args)) : undefined;
   }
 
-  /** Records the input in the ledger once; false when it could not be recorded (it then leaves alone, as before). */
-  private recorded(item: Waiting<TItem>): Promise<boolean> {
+  /**
+   * Records the input in the ledger once; false when it could not be recorded (it then leaves alone, as before). `after`
+   * is the recording of inputs that arrived earlier: the ledger keeps the order its records were made in.
+   */
+  private recorded(item: Waiting<TItem>, after?: Promise<unknown>): Promise<boolean> {
     const ledger = this.ledgerFor(item);
     if (!ledger) return Promise.resolve(false);
     if (!item.ledger) {
-      const id = inputDispatchId(item.execution.messageId, randomUUID());
+      const input = this.ledgerInput(item);
       const agentId = this.agentId!;
-      const recorded = ledger.enqueue(agentId, { dispatchId: id, ...(item.execution.messageId ? { messageId: item.execution.messageId } : {}),
-        text: item.text, attachments: item.attachments, execution: item.execution }).then(() => true, error => {
+      const recorded = (after ?? Promise.resolve()).then(() => ledger.enqueue(agentId, input)).then(() => true, error => {
         log.warn("queue.ledger.enqueue.failed", { agentId, messageId: item.execution.messageId, error: describeError(error) });
         return false;
       });
-      item.ledger = { id, recorded };
+      item.ledger = { id: input.dispatchId, recorded };
     }
     return item.ledger.recorded;
+  }
+
+  /** The ledger input of a waiting item; its identity is fixed at the first call, so a retry records it once. */
+  private ledgerInput(item: Waiting<TItem>): LedgerInput {
+    item.ledgerId ??= inputDispatchId(item.execution.messageId, randomUUID());
+    return { dispatchId: item.ledgerId, ...(item.execution.messageId ? { messageId: item.execution.messageId } : {}),
+      text: item.text, attachments: item.attachments, execution: item.execution };
+  }
+
+  /**
+   * Takes what the ledger holds for this session when nothing of this window waits: the reports and continuations the
+   * plugin's background job put there (unit E7, `background.py reports`), or inputs another window left. They leave in
+   * one run under the ledger's batch identity, after any run the session still has. False when the session is busy, has
+   * no ledger, or waits for a decision or a Goal control (the ledger would hold them anyway).
+   */
+  public async collectLedger(execution?: Partial<ExecutionOptions>, sessionAgentId?: string): Promise<LedgerCollection> {
+    if (sessionAgentId && sessionAgentId !== this.agentId) return this.collectLane(sessionAgentId, execution);
+    if (this.disposed || this.busy || this.goalControlPending || this.pendingDecisionRunId || !this.agentId || !this.ledger()) return "busy";
+    // Resolves once the ledger answered the take; the batch's run goes on (the session is busy until it ends). A run the
+    // session still has holds the take (`run_active`), so no active run is awaited here.
+    return new Promise<LedgerCollection>(resolve => {
+      // This call's own answer: the drain of an earlier call may still be ending when this one starts.
+      const decided = (collection: LedgerCollection) => resolve(collection);
+      this.collectDecided = decided;
+      this.collectExecution = execution;
+      void this.sendAndDrainQueue("", [], {}, false, undefined, [], false, true)
+        .catch(error => log.warn("queue.ledger.collect.failed", { agentId: this.agentId, error: describeError(error) }))
+        .finally(() => { if (this.collectDecided === decided) this.decideCollection("empty"); else resolve("empty"); });
+    });
+  }
+
+  /** Answers the waiting `collectLedger` call once its take decided; its settings applied to the batch the take gave. */
+  private decideCollection(collection: LedgerCollection): void {
+    const decided = this.collectDecided;
+    this.collectDecided = undefined;
+    this.collectExecution = undefined;
+    decided?.(collection);
+  }
+
+  /**
+   * The reports the ledger holds for one of the chat's internal sessions (a report goes to the session that dispatched
+   * the work): its batch is sent on that session's lane under the batch's dispatch identity.
+   */
+  private async collectLane(sessionAgentId: string, execution?: Partial<ExecutionOptions>): Promise<LedgerCollection> {
+    const ledger = this.ledger();
+    if (this.disposed || !ledger || this.lanes.some(lane => lane.agentId === sessionAgentId && (lane.busy || lane.followUps.length))) return "busy";
+    const taken = await ledger.take(sessionAgentId);
+    if (!taken.items.length || !taken.dispatchId) return taken.hold ? "held" : "empty";
+    const dispatchId = taken.dispatchId;
+    if (this.laneBatches.has(dispatchId)) return "busy";
+    this.laneBatches.add(dispatchId);
+    log.info("queue.ledger.lane", { agentId: sessionAgentId, dispatchId, size: taken.items.length });
+    const first = taken.items[0]!;
+    void this.send(taken.items.map(item => item.text).join("\n\n"), taken.items.flatMap(item => item.attachments),
+      { ...first.execution, ...execution, sessionAgentId, composerDispatchId: dispatchId })
+      .catch(error => log.warn("queue.ledger.lane.failed", { agentId: sessionAgentId, dispatchId, error: describeError(error) }))
+      .finally(() => this.laneBatches.delete(dispatchId));
+    return "taken";
   }
 
   /**
@@ -111,6 +221,17 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
         return false;
       }
     }
+    // A message routed to another session waits in that session's ledger; the ledger judges it there too.
+    const assigned = this.assignedSends.find(queued => queued.item.execution.messageId === messageId);
+    const assignedId = (assigned?.item as Waiting<TItem> | undefined)?.ledgerId;
+    const assignedLedger = assigned?.target && assignedId ? this.ledger() : undefined;
+    if (assigned && assignedLedger) {
+      try { await assignedLedger.withdraw(assigned.target!, assignedId!); }
+      catch (error) {
+        log.info("queue.withdraw.refused", { agentId: assigned.target, messageId, reason: error instanceof LedgerRefusal ? error.code : describeError(error) });
+        return false;
+      }
+    }
     const removed = takeQueuedSend(messageId, this.routedSends, this.assignedSends, this.queuedSends, this.lanes);
     if (!removed) return false;
     const { item } = removed;
@@ -120,7 +241,6 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
       item.resolve?.();
     }
     this.traceRoute(item.execution, { status: "cancelled" });
-    this.record(item.execution, { event: "cancelled", messageId, reason: "removed", ...(routed?.target ? { agentId: routed.target } : {}) });
     if (!routed) item.resolve?.();
     this.events.onQueueChanged?.(this.queueLength);
     return true;
@@ -153,7 +273,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     } else {
       for (const item of this.queuedSends.splice(0)) item.resolve?.();
     }
-    this.drainRouted();
+    this.sessionFreed();
   }
 
   protected enqueueSend(send: Omit<TItem, "resolve">): Promise<void> {
@@ -167,7 +287,9 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
       void handoffRecord?.catch(() => undefined);
       const waiting = { ...queued, handoffRecord } as TItem;
       this.queuedSends.push(waiting);
-      void this.recorded(waiting);
+      // The batch still on its way to its take arrived first; its inputs are recorded before this one.
+      const earlier = this.draining.filter(item => !(item as Waiting<TItem>).ledger);
+      void this.recorded(waiting, earlier.length ? Promise.all(earlier.map(item => this.recorded(item))) : undefined);
       this.events.onQueueChanged?.(this.queuedSends.length);
     });
   }
@@ -211,12 +333,11 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
    * The next batch: the ledger's for this window's Human inputs (waiting ones are recorded first), else the first input
    * alone. Inputs the ledger does not give stay waiting; `hold` says why nothing left.
    */
-  private async nextBatch(next: TItem[], priorityAnswer: boolean, answer: boolean): Promise<{ readonly batch: TItem[]; readonly dispatchId?: string; readonly hold?: string }> {
-    const ledger = this.ledgerFor(next[0] ?? this.queuedSends[0]);
+  private async nextBatch(next: TItem[], priorityAnswer: boolean, answer: boolean, collect = false): Promise<{ readonly batch: TItem[]; readonly dispatchId?: string; readonly hold?: string }> {
+    const ledger = this.ledgerFor(next[0] ?? this.queuedSends[0]) ?? (collect && !next.length && !this.queuedSends.length ? this.ledger() : undefined);
     const waiting = priorityAnswer ? next : [...next, ...this.queuedSends.filter(item => !next.includes(item))];
-    if (ledger && (await Promise.all(waiting.map(item => this.recorded(item)))).every(Boolean)) {
-      for (const item of [...next].reverse()) if (!this.queuedSends.includes(item)) this.queuedSends.unshift(item);
-      const taken = await ledger.take(this.agentId!, answer);
+    const taken = ledger ? await this.ledgerTake(ledger, next, waiting as Waiting<TItem>[], answer) : undefined;
+    if (taken) {
       const batch = taken.items.map(entry => this.carrier(entry));
       if (batch.length) this.events.onQueueChanged?.(this.queuedSends.length);
       return { batch, ...(taken.dispatchId ? { dispatchId: taken.dispatchId } : {}), ...(taken.hold ? { hold: taken.hold } : {}) };
@@ -229,12 +350,43 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     return { batch: next };
   }
 
+  /**
+   * The ledger's batch. The waiting inputs it has not recorded yet are recorded by the same process (`enqueue-take`);
+   * when that fails, by separate `enqueue` calls (idempotent by dispatch ID) and a `take`. Undefined when an input could
+   * not be recorded: the inputs then leave without the ledger, as before.
+   */
+  private async ledgerTake(ledger: QueueLedger, next: TItem[], waiting: Waiting<TItem>[], answer: boolean): Promise<LedgerBatch | undefined> {
+    const agentId = this.agentId!;
+    // The batch's own inputs join this window's waiting ones, so the ledger's batch finds them (`carrier`).
+    const joined = [...next].reverse().filter(item => !this.queuedSends.includes(item));
+    const join = () => { for (const item of joined) this.queuedSends.unshift(item); };
+    const fresh = waiting.filter(item => !item.ledger);
+    if (fresh.length && ledger.enqueueTake && (await Promise.all(waiting.filter(item => item.ledger).map(item => this.recorded(item)))).every(Boolean)) {
+      const inputs = fresh.map(item => this.ledgerInput(item));
+      join();
+      try {
+        const taken = await ledger.enqueueTake(agentId, inputs, answer);
+        fresh.forEach((item, index) => { item.ledger = { id: inputs[index]!.dispatchId, recorded: Promise.resolve(true) }; });
+        return taken;
+      } catch (error) {
+        log.warn("queue.ledger.enqueue-take.failed", { agentId, inputs: inputs.length, error: describeError(error) });
+        for (const item of joined) {
+          const index = this.queuedSends.indexOf(item);
+          if (index >= 0) this.queuedSends.splice(index, 1);
+        }
+      }
+    }
+    if (!(await Promise.all(waiting.map(item => this.recorded(item)))).every(Boolean)) return undefined;
+    join();
+    return ledger.take(agentId, answer);
+  }
+
   /** This window's waiting input the ledger gave, or the ledger's record of an input another window or host left. */
   private carrier(entry: LedgerItem): TItem {
     const index = this.queuedSends.findIndex(item => (item as Waiting<TItem>).ledger?.id === entry.id);
     if (index >= 0) return this.queuedSends.splice(index, 1)[0]!;
-    log.info("queue.ledger.adopted", { agentId: this.agentId, id: entry.id, messageId: entry.messageId });
-    return { text: entry.text, attachments: entry.attachments, execution: entry.execution,
+    log.info("queue.ledger.adopted", { agentId: this.agentId, id: entry.id, messageId: entry.messageId, deliveryId: entry.execution.deliveryId });
+    return { text: entry.text, attachments: entry.attachments, execution: { ...entry.execution, ...this.collectExecution },
       ledger: { id: entry.id, recorded: Promise.resolve(true) } } as unknown as TItem;
   }
 
@@ -245,29 +397,33 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     checkActiveRun = true,
     onStarted?: (submission: MessageSubmission) => void,
     initialBatch?: TItem[],
-    answer = false
+    answer = false,
+    collect = false
   ): Promise<void> {
     // A decision answer must complete before unrelated pending input is drained.
     let priorityAnswer = Boolean(this.pendingDecisionRunId) && !answer;
     this.busy = true;
     this.emitRunning(true);
     let next: TItem[] = initialBatch ?? [{ text, attachments, execution, onStarted } as unknown as TItem];
-    // Recorded at once, so the ledger keeps the inputs in the order they arrived.
-    for (const item of next) void this.recorded(item);
+    // The batch's own inputs are recorded with its take, in arrival order (`enqueue-take`, one plugin process), or
+    // before any input that arrives meanwhile (`enqueueSend`).
     const retainedCompletions: Promise<void>[] = [];
     let interrupted = false;
     let held: string | undefined;
-    while ((next.length || this.queuedSends.length) && !this.disposed) {
+    while ((next.length || this.queuedSends.length || collect) && !this.disposed) {
       let started = false;
       let attempted = false;
       let dispatchId: string | undefined;
       this.clearDecision();
       this.cancelRequested = false;
       this.dispatchHandedOver = false;
+      this.draining = next;
       try {
         if (this.agentId && checkActiveRun) {
           const active = await this.runtime.activeRun?.(this.agentId);
           if (active) {
+            // Waiting behind a run: recorded now, so the ledger (and a reopened window) lists them meanwhile.
+            for (const item of next) void this.recorded(item);
             this.currentRunId = active.runId;
             this.currentRunAgentId = active.agentId;
             this.events.onProgress(localize("ui.queued.messages.will.run.together.after.the.current.run.finishes"));
@@ -282,7 +438,9 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
         if (this.events.onBeforeQueueDrain) await this.events.onBeforeQueueDrain();
         if (this.disposed) { for (const item of next) item.resolve?.(); break; }
         // Arrivals during acceptance/polling belong to the next batch; the ledger freezes this one now.
-        const taken = await this.nextBatch(next, priorityAnswer, answer);
+        const taken = await this.nextBatch(next, priorityAnswer, answer, collect).finally(() => { this.draining = []; });
+        if (collect) this.decideCollection(taken.batch.length ? "taken" : taken.hold ? "held" : "empty");
+        collect = false;
         next = taken.batch;
         dispatchId = taken.dispatchId;
         if (!next.length) { held = taken.hold; break; }
@@ -318,10 +476,6 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
           // The host owns durable deliveries, including discovery failures.
           // Never also retain them in the controller for an independent replay.
           for (const item of next) item.resolve?.();
-          // A retained message is not failed: it runs with the next batch and records its start then.
-          if (!started) for (const item of next) if (item.execution.messageId && this.receivedAt.has(item.execution.messageId)) {
-            this.record(item.execution, { event: "failed", messageId: item.execution.messageId, ...(this.agentId ? { agentId: this.agentId } : {}), reason: errorMessage(error) });
-          }
         }
         // Engine deliveries own their durable failure state and notification.
         // Preserve the structured rejection instead of resolving it as success.
@@ -347,6 +501,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
       checkActiveRun = false;
       next = [];
     }
+    this.draining = [];
     if (held) log.info("queue.ledger.held", { agentId: this.agentId, hold: held, queued: this.queuedSends.length });
     if (!interrupted) {
       this.currentRunId = undefined;
@@ -355,7 +510,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     }
     this.busy = false;
     if (!this.disposed) this.emitRunning(false);
-    this.drainRouted();
+    this.sessionFreed();
     // Inputs another run or window holds wait for it: check again later. An open decision waits for its answer.
     if (interrupted || (held && held !== "decision_pending")) this.scheduleQueueRecovery();
     await Promise.all(retainedCompletions);

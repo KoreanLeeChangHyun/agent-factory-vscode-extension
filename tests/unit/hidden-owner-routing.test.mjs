@@ -1,57 +1,70 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { importTypeScript } from '../support/import-typescript.mjs';
+import { pluginRules } from '../support/plugin-routing.mjs';
+import { memoryLedger } from '../support/queue-ledger.mjs';
 
 // Human 2026-11-25 (message c405bef5): an owner hidden in the owner window ("숨긴 담당자", past the window's owner count)
 // must never receive a new message. Showing it again makes it a candidate again; its runs and conversation stay as they are.
+// Since unit E8 the plugin decides it (`conductor_queue.py route|reroute`, unit P14, whose test_routing_rules holds the
+// rule cases); these tests run the plugin's own rules and check that the chat sends what it knows and follows the decision.
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
 
 const quietEvents = () => new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
-const idleRuntime = () => new Proxy({}, { get: (target, name) => name === 'then' ? undefined : async () => undefined });
+const idleRuntime = ledger => new Proxy({}, { get: (target, name) => name === 'then' ? undefined : name === 'queueLedger' ? ledger : async () => undefined });
 const until = async condition => { for (let wait = 0; wait < 200 && !condition(); wait++) await new Promise(resolve => setTimeout(resolve, 5)); };
 const lane = (agentId, extra = {}) => ({ agentId, created: true, busy: false, cancelRequested: false, followUps: [], ...extra });
 const numbers = { A01: 'main-chat', A02: 'main-chat-c1', A03: 'main-chat-c2' };
 
 /** A conductor chat with owners A01-A03; `hidden` holds the owners the owner window hides now. */
 function chat(options = {}) {
-  const records = [], runs = [], hidden = new Set(options.hidden ?? []), seen = [];
-  const controller = new ChatSessionController(idleRuntime(), quietEvents(), 'main-chat', { maxSessions: 4, conductorChat: true,
-    routingRecord: record => records.push(record),
-    sessionByNumber: number => numbers[number],
+  const runs = [], hidden = new Set(options.hidden ?? []), seen = [], ledger = memoryLedger();
+  // `seen`: the owners the plugin could offer its router (shown and open), as the chat described them for each decision.
+  const router = pluginRules({ ledger, answer: options.noRouter ? undefined : async (message, state) => {
+    seen.push(state.owners.filter(owner => !owner.hidden && !owner.closed).map(owner => owner.agentId));
+    return options.router ? options.router(hidden) : { agentId: 'main-chat-c2', reason: '', newSession: false, continuation: true, unmatchedTarget: '' };
+  } });
+  const controller = new ChatSessionController(idleRuntime(ledger), quietEvents(), 'main-chat', { maxSessions: 4, conductorChat: true, router,
     sessionIdentity: agentId => { const number = Object.keys(numbers).find(key => numbers[key] === agentId); return number ? { number } : undefined; },
+    sessionOwners: () => Object.entries(numbers).map(([number, agentId]) => ({ agentId, number })),
     sessionLabel: agentId => Object.keys(numbers).find(key => numbers[key] === agentId),
     sessionHidden: agentId => hidden.has(agentId),
-    semanticInference: async prompt => {
-      seen.push(JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)).sessions.map(session => session.agentId));
-      return options.router ? options.router(hidden) : { agentId: 'main-chat-c2', reason: '', newSession: false, continuation: true, unmatchedTarget: '' };
-    },
     ...options.controller });
   controller.restoreTopics = async () => {};
   controller.sendAndDrainQueue = async (text, attachments, execution, check, onStarted, batch) => { runs.push({ agentId: 'main-chat', text, routing: batch?.[0]?.routing }); };
   controller.runOnLane = async (target, item) => { runs.push({ agentId: target.agentId, text: item.text, routing: item.routing }); };
   controller.lanes.push(lane('main-chat-c1'), lane('main-chat-c2'));
   for (const id of Object.values(numbers)) controller.topics.set(id, [{ role: 'user', text: 'topic of ' + id }]);
-  return { controller, records, runs, hidden, seen };
+  // A decision's moves: what the plugin's reroute returned, in order.
+  const moves = () => router.reroutes.length ? ledger.items.filter(item => item.revision > 2 && item.execution?.routing) : [];
+  return { controller, runs, hidden, seen, router, ledger, moves };
 }
 
-test('the owner window hides open owners past its owner count; a closed owner is not counted', async () => {
-  const { ownerSessionDisplay } = await importTypeScript('src/modules/chat/owner-display.ts');
-  const sessions = [{ agentId: 'main-chat', number: 'A01' }, { agentId: 'main-chat-c1', number: 'A02', closed: true },
-    { agentId: 'main-chat-c2', number: 'A03' }, { agentId: 'main-chat-c3', number: 'A04' }];
-  const display = ownerSessionDisplay(sessions, 2);
-  assert.deepEqual(display, { count: 2, agentIds: ['main-chat', 'main-chat-c2'], open: 3, hidden: ['main-chat-c3'] });
-  assert.deepEqual(ownerSessionDisplay(sessions, 3).hidden, [], 'Raising the count shows the owner again');
+test('the owner window hides open owners past its owner count; a closed owner is not counted', async t => {
+  // Unit E9: the plugin's owner set decides (`conductor/owners.display`, unit P13); the window shows its `shown`/`hidden`.
+  const { ShownOwnerSet, pluginOwnerSet } = await importTypeScript('src/modules/owners/index.ts');
+  const { pluginOwnerCommands } = await import('../support/plugin-owners.mjs');
+  const plugin = pluginOwnerCommands();
+  t.after(() => plugin.dispose());
+  const port = pluginOwnerSet(plugin.command), set = new ShownOwnerSet(port);
+  await port.numbers('owners-main-chat', ['A01=main-chat', 'A02=main-chat-c1', 'A03=main-chat-c2', 'A04=main-chat-c3']);
+  await set.close('main-chat', 'main-chat-c1', true);
+  await set.limit(2);
+  const display = set.display();
+  assert.deepEqual(JSON.parse(JSON.stringify([display.count, display.agentIds, display.open, display.hidden])), [2, ['main-chat', 'main-chat-c2'], 3, ['main-chat-c3']]);
+  await set.limit(3);
+  assert.deepEqual([...set.display().hidden], [], 'Raising the count shows the owner again');
 });
 
 test('the router never sees a hidden owner and a hidden owner receives no routed message', async () => {
-  const { controller, runs, seen, records } = chat({ hidden: ['main-chat-c2'],
+  const { controller, runs, seen, router } = chat({ hidden: ['main-chat-c2'],
     router: () => ({ agentId: 'main-chat-c1', reason: '', newSession: false, continuation: true, unmatchedTarget: '' }) });
   void controller.send('다음 일', [], { taskMode: 'direct', messageId: 'm-router' });
   await until(() => runs.length);
   assert.ok(seen.length && !seen[0].includes('main-chat-c2'), 'router candidates: ' + JSON.stringify(seen));
   assert.equal(runs[0].agentId, 'main-chat-c1');
-  const decided = records.find(record => record.event === 'decided');
-  assert.equal(decided.candidates.find(candidate => candidate.agentId === 'main-chat-c2').hidden, true, 'the record marks the hidden owner');
+  const sent = router.calls[0].state.owners.find(owner => owner.agentId === 'main-chat-c2');
+  assert.equal(sent.hidden, true, 'the chat tells the plugin which owner the window hides');
 });
 
 test('an owner hidden while the router decides does not receive the message', async () => {
@@ -91,30 +104,25 @@ test('a message naming a hidden owner by number goes to a shown owner, which say
 });
 
 test('a message waiting for a busy owner moves to a shown owner when that owner is hidden', async () => {
-  const { controller, runs, records, hidden } = chat();
+  const { controller, runs, router, hidden } = chat();
   const busy = controller.lanes.find(item => item.agentId === 'main-chat-c2');
   busy.busy = true;
   controller.busy = true;
   void controller.send('이어서', [], { taskMode: 'direct', messageId: 'm-wait' });
-  await until(() => records.some(record => record.event === 'decided'));
+  await until(() => controller.assignedSends.length);
   assert.equal(runs.length, 0, 'a continuation waits for its busy owner');
   hidden.add('main-chat-c2');
-  controller.drainRouted();
+  controller.ownersChanged();
   await until(() => runs.length);
   assert.deepEqual(runs.map(run => run.agentId), ['main-chat-c1']);
-  const moved = records.find(record => record.event === 'redistributed');
-  assert.deepEqual([moved.from, moved.to, moved.reason], ['main-chat-c2', 'main-chat-c1', 'hidden']);
+  assert.equal(router.reroutes.at(-1).state.owners.find(owner => owner.agentId === 'main-chat-c2').hidden, true, 'the plugin moved it off the hidden owner');
 });
 
 test('a free session for an independent message is never a hidden owner', async () => {
-  const { controller, hidden } = chat({ hidden: ['main-chat-c1'] });
+  const { controller } = chat({ hidden: ['main-chat-c1'] });
   controller.busy = true;
-  assert.equal(controller.freeSession(), 'main-chat-c2');
-  assert.equal(controller.openSessionForNew(), 'main-chat-c2');
+  // The plugin picks free sessions for routed messages (`rules.free_session`); the chat's own concurrent lanes skip hidden owners too.
   assert.equal(controller.acquireLane().agentId, 'main-chat-c2');
-  hidden.add('main-chat-c2');
-  assert.notEqual(controller.freeSession(), 'main-chat-c1');
-  assert.notEqual(controller.freeSession(), 'main-chat-c2');
   assert.equal(controller.sessionBusy('main-chat-c1'), true, 'a hidden owner takes no message now');
   assert.equal(controller.sessionInTurn('main-chat-c1'), false);
 });
@@ -158,7 +166,7 @@ test('a router that picks, stalls on or cannot run past a hidden first owner giv
   // The first case hides the first owner while the router decides, after it was offered as a candidate.
   for (const options of [{ router: hidden => { hidden.add('main-chat'); return { ...shownLane, agentId: 'main-chat' }; } },
     { router: () => { throw Object.assign(new Error('router'), { code: 'stream_stalled' }); }, hidden: ['main-chat'] },
-    { controller: { semanticInference: undefined }, hidden: ['main-chat'] }]) {
+    { noRouter: true, hidden: ['main-chat'] }]) {
     const { controller, runs } = chat(options);
     void controller.send('이어서', [], { taskMode: 'direct', messageId: 'm-p-fallback' });
     await until(() => runs.length);
@@ -174,8 +182,6 @@ test('a hidden, idle first owner with no dialogue does not take a new topic', as
   void controller.send('새 주제', [], { taskMode: 'direct', messageId: 'm-p-idle' });
   await until(() => runs.length);
   assert.notEqual(runs[0].agentId, 'main-chat');
-  assert.equal(controller.freeSession() === 'main-chat', false);
-  assert.notEqual(controller.openSessionForNew(), 'main-chat');
 });
 
 test('when every owner of the chat is hidden the message is not assigned and is given back', async () => {
@@ -186,7 +192,6 @@ test('when every owner of the chat is hidden the message is not assigned and is 
   await until(() => failures.length);
   assert.equal(runs.length, 0);
   assert.match(failures[0], /hidden|숨겨/);
-  assert.equal(controller.openSessionForNew(), undefined);
 });
 
 test('a goal or document message, which runs only on the first owner, is given back while that owner is hidden', async () => {
@@ -214,16 +219,15 @@ test('a hidden first owner keeps its own work: its answers, reports and provider
 });
 
 test('hiding the first owner moves a message waiting for it once the shown owners change', async () => {
-  const { controller, runs, records, hidden } = chat({ router: () => ({ ...shownLane, agentId: 'main-chat' }) });
+  const { controller, runs, hidden } = chat({ router: () => ({ ...shownLane, agentId: 'main-chat' }) });
   controller.busy = true;
   void controller.send('이어서', [], { taskMode: 'direct', messageId: 'm-p-wait' });
-  await until(() => records.some(record => record.event === 'decided'));
+  await until(() => controller.assignedSends.length);
   assert.equal(runs.length, 0, 'a continuation waits for its busy owner');
   hidden.add('main-chat');
   controller.ownersChanged();
   await until(() => runs.length);
   assert.deepEqual(runs.map(run => run.agentId), ['main-chat-c1']);
-  assert.equal(records.find(record => record.event === 'redistributed').reason, 'hidden');
 });
 
 test('a mention or "@전체" in the chat sends no copy to a hidden owner', async () => {
@@ -236,7 +240,7 @@ test('a mention or "@전체" in the chat sends no copy to a hidden owner', async
   const context = vm.createContext({ globalThis: {}, document: fake(), ResizeObserver: class { observe() {} }, Node: { TEXT_NODE: 3 },
     HTMLTextAreaElement: class { get value() { return ''; } set value(text) {} }, getComputedStyle: fake, queueMicrotask, setTimeout });
   context.globalThis = context;
-  vm.runInContext(await readFile(new URL('../../static/js/chat/session-mentions.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(await readFile(new URL('../../static/js/chat/owners/session-mentions.js', import.meta.url), 'utf8'), context);
   const sessions = [{ agentId: 'main-chat', number: 'A01' }, { agentId: 'main-chat-c1', number: 'A02' },
     { agentId: 'main-chat-c2', number: 'A03', visible: false }, { agentId: 'main-chat-c3', number: 'A04', closed: true }];
   const mentions = context.AgentFactoryChat.sessionMentions({ t: key => key, prompt: fake(), menu: fake(), sessions: () => sessions,
@@ -248,26 +252,37 @@ test('a mention or "@전체" in the chat sends no copy to a hidden owner', async
   assert.equal(mentions.target('@A03 확인'), 'main-chat-c2', 'shown again, it is mentioned again');
 });
 
-test('the host reads the saved owner count: another chat\'s first owner past it is hidden and shown again when the count grows', async () => {
+test('the host shows the plugin\'s owner count: another chat\'s first owner past it is hidden and shown again when the count grows', async t => {
+  // Unit E9: the window's saved count and recorded numbers are handed to the plugin once; the count is then the
+  // project's one value the plugin records, and the window shows the plugin's hidden owners.
   const { build } = await import('esbuild');
   const { runInNewContext } = await import('node:vm');
   const { createRequire } = await import('node:module');
+  const { pluginOwnerCommands } = await import('../support/plugin-owners.mjs');
+  const { pluginOwnerSet } = await importTypeScript('src/modules/owners/index.ts');
   const nodeRequire = createRequire(import.meta.url);
   const bundle = await build({ entryPoints: ['src/infrastructure/vscode/windows/control-center-window.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
   const module = { exports: {} };
   runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, Buffer, console, process, setTimeout, clearTimeout, setInterval: () => ({ unref() {} }), clearInterval() {},
     require: name => name === 'vscode' ? {} : nodeRequire(name) });
-  const chat = (chatId, primary) => ({ chatId, title: chatId, sessionRole: 'conductor', routes: [], outputs: [],
-    sessionNumbers: { [primary]: 'A01', [primary + '-c1']: 'A02' } });
-  const saved = { 'agentFactory.controlCenter.messageFlows': { '/p': [chat('one', 'main-one'), chat('two', 'main-two')] },
-    'agentFactory.controlCenter.flowSessionLimit': { '/p': 1 } };
+  const chat = (chatId, primary, first) => ({ chatId, title: chatId, sessionRole: 'conductor', routes: [], outputs: [],
+    sessionNumbers: { [primary]: 'A0' + first, [primary + '-c1']: 'A0' + (first + 1) } });
+  const saved = { 'agentFactory.controlCenter.messageFlows': { '/p': [chat('one', 'main-one', 1), chat('two', 'main-two', 3)] },
+    'agentFactory.controlCenter.flowSessionLimit': { '/p': 2 } };
   const orderStore = { get: key => saved[key], update: async (key, value) => { saved[key] = value; } };
+  const plugin = pluginOwnerCommands();
+  t.after(() => plugin.dispose());
   const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], async render() { return ''; } }, async () => [], async () => {}, undefined, orderStore);
-  assert.deepEqual(JSON.parse(JSON.stringify(windows.sessionDisplay('/p'))), { count: 1, agentIds: ['main-one'], open: 4 });
+  windows.setOwnerSetPort(async () => pluginOwnerSet(plugin.command));
+  await windows.refreshOwners('/p');
+  assert.equal(plugin.view().limit.count, 2, 'the window\'s saved count was handed over once');
+  assert.deepEqual(JSON.parse(JSON.stringify(windows.sessionDisplay('/p'))), { count: 2, agentIds: ['main-one', 'main-one-c1'], open: 4, canAdd: false });
   assert.equal(windows.sessionHidden('/p', 'main-two'), true, 'the second chat\'s first owner is hidden');
   assert.equal(windows.sessionHidden('/p', 'main-one'), false);
-  saved['agentFactory.controlCenter.flowSessionLimit']['/p'] = 2;
+  assert.deepEqual(JSON.parse(JSON.stringify(windows.sessionIdentities('/p', 'two').map(item => item.number))), ['A03', 'A04'], 'the numbers are the plugin\'s record');
+  await windows.owners.saveLimit('/p', 3);
   assert.equal(windows.sessionHidden('/p', 'main-two'), false, 'a larger owner count shows it again at the next decision');
   assert.equal(windows.sessionHidden('/p', 'main-two-c1'), true);
+  assert.equal(saved['agentFactory.controlCenter.flowSessionLimit']['/p'], 2, 'the window\'s old value is read, never rewritten');
   windows.dispose?.();
 });

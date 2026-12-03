@@ -1,17 +1,7 @@
 import { USER_SHELL_CONTEXT_END, USER_SHELL_CONTEXT_START, isUserShellContextBody } from "../../common/request-envelope";
+import type { UserShellRecord } from "../../protocol/features/chat";
+export type { UserShellRecord } from "../../protocol/features/chat";
 // The block that carries the Human's shell commands (composer shell mode, Human 2026-11-15) with the next message.
-
-/** One command the Human ran, as the next message carries it. */
-export interface UserShellRecord {
-  readonly command: string;
-  readonly cwd?: string;
-  readonly exitCode: number | null;
-  readonly signal?: string;
-  readonly stopped?: boolean;
-  readonly error?: string;
-  readonly output: string;
-  readonly truncated: boolean;
-}
 
 export { USER_SHELL_CONTEXT_START, USER_SHELL_CONTEXT_END, isUserShellContextBody };
 

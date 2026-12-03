@@ -12,7 +12,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 for (const key of ['AGENT_FACTORY_SECRET_SOCKET', 'AGENT_FACTORY_SECRET_TOKEN', 'AGENT_FACTORY_SECRET_HELPER']) delete process.env[key];
 
 const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const output = await build({ entryPoints: [join(root, 'src/infrastructure/vscode/chat/secret-broker.ts')],
+const output = await build({ entryPoints: [join(root, 'src/infrastructure/vscode/brokers/secret-broker.ts')],
   bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node18' });
 const module = { exports: {} };
 new Function('module', 'exports', 'require', output.outputFiles[0].text)(module, module.exports, createRequire(import.meta.url));

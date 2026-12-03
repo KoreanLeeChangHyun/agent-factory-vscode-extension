@@ -2,15 +2,8 @@ import { open, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative, isAbsolute } from "node:path";
 import { parse as parseToml } from "@iarna/toml";
-
-export interface CliTheme {
-  name?: string;
-  theme?: {
-    name: string;
-    settings: Array<{ scope?: string | string[]; settings: Record<string, string> }>;
-  };
-  error?: string;
-}
+import type { CliTheme } from "../../../protocol/features/composer-settings";
+export type { CliTheme } from "../../../protocol/features/composer-settings";
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const BUILTIN_NAMES = new Set([

@@ -451,15 +451,8 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 .maestro-center svg { transition: none !important; }
 }
 
-.maestro-worker-activity.is-active::before { animation: maestro-activity-pulse calc(1.2s * var(--af-motion-scale)) ease-in-out infinite; }
-
-@keyframes maestro-activity-pulse { 50% { opacity: .35; } }
-
-@media (prefers-reduced-motion: reduce) {
-.maestro-worker-activity.is-active::before { animation: none; }
-}
-
-.maestro-worker-status .maestro-state[data-status="running"]::before,
+/* The conductor center's dots are the common status dot and pulse with it (af-status-pulse, unit E8); the owner window's
+   flow node dot keeps this pulse until its own unit. */
 .flow-node-state-dot { animation: maestro-status-dot-pulse calc(1.5s * var(--af-motion-scale)) ease-in-out infinite; }
 
 @keyframes maestro-status-dot-pulse {
@@ -468,7 +461,6 @@ html[data-af-hidden="true"] *::after { animation-play-state: paused !important; 
 }
 
 @media (prefers-reduced-motion: reduce) {
-.maestro-worker-status .maestro-state[data-status="running"]::before,
 .flow-node-state-dot { animation: none; }
 }
 

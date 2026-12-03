@@ -137,7 +137,7 @@ async function checkHostRecovery(page, original, capability) {
   const { build } = require('esbuild');
   const { runInNewContext } = require('node:vm');
   const path = require('node:path');
-  const output = await build({ stdin: { contents: `export { ChatPanelManager } from './src/infrastructure/vscode/chat/chat-panel-manager';
+  const output = await build({ stdin: { contents: `export { ChatPanelManager } from './src/infrastructure/vscode/chat/panels/chat-panel-manager';
     export { ChatSessionController } from './src/modules/chat/session-controller';`, resolveDir: path.resolve(__dirname, '../..') },
     bundle: true, write: false, platform: 'node', format: 'cjs', target: 'node18', external: ['vscode'] });
   const storage = new Map(), messages = [], calls = [], diagnostics = [];

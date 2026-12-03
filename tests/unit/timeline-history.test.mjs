@@ -8,7 +8,7 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 // Refactoring unit E4: conversation history comes from the plugin's `history` screen snapshot, never from run files.
 const { historyPage, savedConversations } = await importTypeScript("src/modules/timeline/index.ts");
 const { ScreenClient, pageKey } = await importTypeScript("src/infrastructure/agent-factory/screen/screen-client.ts");
-const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
 
 const question = { id: "q-1", current: 1, total: 1, text: "Which one?", yesNo: false, options: [
   { value: "a", label: "A", pros: "fast", cons: "small" }, { value: "b", label: "B", pros: "big", cons: "slow" }] };

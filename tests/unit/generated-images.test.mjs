@@ -7,11 +7,11 @@ import { dirname, join } from 'node:path';
 import { importTypeScript } from '../support/import-typescript.mjs';
 import { publishRunEvents } from '../support/screen-events.mjs';
 
-const { imageOf } = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/run-events.ts');
+const { imageOf } = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/events.ts');
 const { ChatOutputPresenter } = await importTypeScript('src/modules/chat/output-presenter.ts');
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
-const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
 const event = (item, type = 'item.completed') => ({ type, item: { id: 'image-one', type: 'imageGeneration', status: 'completed', ...item } });
 

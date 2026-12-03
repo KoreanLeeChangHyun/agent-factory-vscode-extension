@@ -1,6 +1,6 @@
 // Component fixture for the retained diagram; the current work editor uses work-list.js.
 async function installStandaloneFlow(page, perSession = 5) {
-  await page.route('**/static/js/control-center.js', route => route.fulfill({ contentType: 'text/javascript', body: '/* standalone diagram fixture */' }));
+  await page.route('**/static/js/boot/control-center.js', route => route.fulfill({ contentType: 'text/javascript', body: '/* standalone diagram fixture */' }));
   await page.addInitScript(perSession => document.addEventListener('DOMContentLoaded', () => {
     const container = document.getElementById('control-flow'); if (!container) return;
     const layout = document.createElement('div'); layout.className = 'work-layout'; container.before(layout); layout.append(container);

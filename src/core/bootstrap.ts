@@ -8,7 +8,7 @@ import { ArchifyEditor } from "../infrastructure/vscode/windows/archify-editor";
 import { CONTROL_CENTER_VIEW_TYPE } from "../infrastructure/vscode/windows/control-center-window";
 import { installDiagnosticsLog } from "../infrastructure/vscode/diagnostics-log";
 import { addDiagnosticsListener, describeError } from "../common/diagnostics";
-import { DebugBridge, DEBUG_BRIDGE_DIRECTORY } from "../infrastructure/vscode/chat/debug-bridge";
+import { DebugBridge, DEBUG_BRIDGE_DIRECTORY } from "../infrastructure/vscode/debug/debug-bridge";
 import { join } from "node:path";
 import { registerServiceAuthentication } from "../infrastructure/vscode/settings/service-authentication";
 

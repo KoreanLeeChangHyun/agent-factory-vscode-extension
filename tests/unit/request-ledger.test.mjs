@@ -4,7 +4,8 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 import { build as bundle } from 'esbuild';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
-const { trackRequests, runStartedAt, NOT_STARTED_STALL_MS } = await importTypeScript('src/modules/chat/request-ledger.ts');
+const ledger = await importTypeScript('src/modules/control-center/request-ledger.ts');
+const { trackRequests, runStartedAt } = ledger;
 const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
 
 const at = minute => new Date(Date.UTC(2026, 9, 19, 10, minute)).toISOString();
@@ -37,11 +38,14 @@ test('one chat keeps every request, its corrections and its own stage across a t
   ], outputs: [output(run(r1, ['feature-a'], 'completed')), output(run(r3, ['feature-c'], 'running')),
     output(run(r4, ['question'], 'needs-human-decision', { text: 'Which format?' }))] }];
   const entries = [{ id: 'wf', mainAgentId: 'main-a', status: 'active', tasks: [task('impl-a', r1, 'running')] }];
-  const result = byMessage(trackRequests({ flows, entries, now: Date.parse(at(6)) }));
+  // Whether a request stalled is the plugin's verdict (`conductor_queue.py requests`, unit P10, K31); the thresholds are its tests'.
+  const result = byMessage(trackRequests({ flows, entries, stalls: new Set(['feature-b']) }));
   assert.deepEqual(Object.keys(result), ['feature-a', 'feature-b', 'feature-c', 'question'], 'A correction is not a new request');
   assert.deepEqual([result['feature-a'].stage, result['feature-a'].next, result['feature-a'].reason, result['feature-a'].tasks], ['waiting-internal', 'performer', 'performer-running', 1]);
   assert.deepEqual([result['feature-b'].stage, result['feature-b'].next], ['not-started', 'conductor'], 'A routed message without a run is not started, not completed');
-  assert.equal(result['feature-b'].stalled, true, 'Not started for longer than the threshold');
+  assert.equal(result['feature-b'].stalled, true, 'The plugin found it not started for longer than its threshold');
+  assert.equal(result['feature-c'].stalled, false, 'Only the plugin\'s verdict marks a stall');
+  assert.equal(ledger.NOT_STARTED_STALL_MS, undefined, 'no stall threshold in the extension');
   assert.deepEqual([result['feature-c'].stage, result['feature-c'].corrections.map(item => item.text)], ['running', ['make it blue']]);
   assert.deepEqual([result.question.stage, result.question.next, result.question.detail, result.question.decision.runId], ['needs-human-decision', 'user', 'Which format?', r4]);
 });
@@ -94,7 +98,7 @@ test('restored, recovered and failed requests say what evidence they have', () =
     route('routing-error', 3, { status: 'failed', explanation: 'router unavailable' }), route('recovered', 4, { restored: true }), route('stale-run', 5)
   ], outputs: [output(run(r1, ['recovered'], 'needs-human-decision', { settled: true, recovered: true }), { restored: true }),
     output(run(runId(5, 'five'), ['stale-run'], 'running'), { restored: true })] }];
-  const result = byMessage(trackRequests({ flows, now: Date.parse(at(9)) + NOT_STARTED_STALL_MS * 10 }));
+  const result = byMessage(trackRequests({ flows, stalls: new Set(['absent']) }));
   assert.deepEqual([result.cached.stage, result.cached.reason, result.cached.next, result.cached.evidence], ['unconfirmed', 'insufficient-evidence', 'unknown', 'none']);
   assert.deepEqual([result.absent.stage, result.absent.reason, result.absent.next, result.absent.stalled], ['not-started', 'no-run-recorded', 'user', false],
     'Nothing will start it by itself, so it is the Human\'s turn, not a stall');

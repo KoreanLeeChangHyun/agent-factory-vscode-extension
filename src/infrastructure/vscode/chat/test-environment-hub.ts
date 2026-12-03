@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
-import type { TestEnvironmentRequest, TestEnvironmentResponse } from "../../../protocol/test-environment";
-import type { ManagedPanel, PostMessage, RuntimeConnection } from "./managed-panel";
+import type { TestEnvironmentRequest, TestEnvironmentResponse } from "../../../protocol/features/test-environment";
+import type { ManagedPanel, PostMessage, RuntimeConnection } from "./panels/managed-panel";
 
 /** The plugin owns settings/storage/processes; this adapter owns the settings screen and opening review. */
 export class TestEnvironmentHub {
@@ -33,8 +33,10 @@ export class TestEnvironmentHub {
         const profiles = settings.profiles as { id: string; manifest: { environment: { kind: string } } }[];
         const profile = profiles.find(item => item.id === message.profile);
         if (!profile) throw new Error("Saved test environment was not found");
-        if (profile.manifest.environment.kind === "browser") dependencies = await call("setup");
+        // `testing.py start` runs the setup a browser environment needs by itself and reports it (unit P15, K35).
         session = await call("start", { profile: message.profile });
+        const setup = session.dependencies;
+        if (setup && typeof setup === "object" && !Array.isArray(setup)) dependencies = setup as Record<string, unknown>;
       } else {
         session = await call(message.action === "resume" ? "review" : message.action, {
           session: message.session,

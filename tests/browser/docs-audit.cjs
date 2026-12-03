@@ -1,5 +1,8 @@
 const assert = require('node:assert/strict');
 
+// The plugin's request text in both languages (experience.py docs-audit, unit P16, K26); the chat sends its own language's.
+const AUDIT_REQUESTS = { en: '[Periodic documents check] Report only. Change no files.', ko: '[정기 문서 점검] 결과만 보고해 주세요. 파일은 바꾸지 말고 목록으로 정리해 주세요.' };
+
 exports.checkDocsAudit = async function (page) {
   await page.goto(new URL('/center?view=home&lang=ko', page.url()).href);
   await page.locator('[data-setting="docs-audit"]').selectOption('weekly');
@@ -38,7 +41,7 @@ exports.checkDocsAudit = async function (page) {
   await post({ type: 'runtime.updated', runtimeAvailable: true, capabilities });
   await post({ type: 'docsAudit.updated', interval: 'daily', time: '09:00' });
   await post({ type: 'run.state', running: true });
-  await post({ type: 'docsAudit.due' });
+  await post({ type: 'docsAudit.due', requests: AUDIT_REQUESTS });
   assert.equal((await sends()).length, 0, 'A due check waits while the chat is busy');
   await page.locator('#prompt').fill('사용자 초안');
   await post({ type: 'run.state', running: false });
@@ -53,7 +56,7 @@ exports.checkDocsAudit = async function (page) {
   assert.equal(started.messageId, sent.id, 'History tracks this request rather than whichever run happens to be current');
   assert.equal(await page.locator('#prompt').inputValue(), '사용자 초안');
   await post({ type: 'run.state', running: true });
-  await post({ type: 'docsAudit.due' });
+  await post({ type: 'docsAudit.due', requests: AUDIT_REQUESTS });
   // The host broadcasts the global settings editor's saved change to this chat.
   await post({ type: 'docsAudit.updated', interval: 'off' });
   await post({ type: 'run.state', running: false });

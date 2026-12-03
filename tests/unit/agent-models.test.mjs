@@ -25,7 +25,6 @@ test('role settings survive protocol and restoration independently of Main', () 
 
 
 test('router preserves independent inference settings while output layout never invokes an editor', async () => {
-  const { selectSession } = await importTypeScript('src/modules/chat/semantic-dialogue.ts');
   const { ChatOutputPresenter } = await importTypeScript('src/modules/chat/output-presenter.ts');
   const { delegatedModelGuidance } = await importTypeScript('src/modules/chat/delegation-guidance.ts');
   const { semanticProfileModels } = await importTypeScript('src/core/config/agent-settings.ts');
@@ -44,13 +43,8 @@ test('router preserves independent inference settings while output layout never 
   assert.equal(saved.agentFastModes.editor, undefined);
   assert.equal(saved.agentFastModes.router['gpt-router'], false);
   assert.ok(retired);
-  const calls = [];
-  const infer = async (prompt, schema, execution, signal, role) => {
-    calls.push({ execution, role });
-    return role === 'router' ? { agentId: 'main', question: '' } : { reply: 'Combined [1][2]', sources: ['a', 'b'] };
-  };
-  await selectSession(infer, 'continue', [{ agentId: 'main', messages: [], busy: true }], [], send.execution, new AbortController().signal);
-  assert.deepEqual(calls[0], { role: 'router', execution: { ...send.execution, ...roles.router } });
+  // The router's own settings travel with the message to the plugin's routing (unit E8); the chat runs no model for it.
+  assert.deepEqual(send.execution.agentModels.router, roles.router);
   const snapshots = [];
   const output = new ChatOutputPresenter(value => snapshots.push(value));
   output.start('main', 'a', 'A', [], send.execution);
@@ -58,7 +52,6 @@ test('router preserves independent inference settings while output layout never 
   output.start('main-c1', 'b', 'B', ['mb']);
   output.finish('a', 'completed', 'First'); output.finish('b', 'completed', 'Second');
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls.length, 1, 'Only routing invokes a model');
   assert.equal(snapshots.at(-1).runs[0].text, 'Second');
   assert.equal(snapshots.at(-1).editor.reason, 'layout-only');
   assert.doesNotMatch(delegatedModelGuidance(roles), /gpt-router|claude-editor|"router"|"editor"/);

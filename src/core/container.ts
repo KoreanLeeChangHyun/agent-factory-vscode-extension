@@ -1,11 +1,11 @@
 import { localize } from "../common/localization";
 import * as vscode from "vscode";
 import { resolveStatusItems } from "./config/resolver";
-import { ChatPanelManager } from "../infrastructure/vscode/chat/chat-panel-manager";
-import { ChatTemplateRenderer } from "../infrastructure/vscode/chat/chat-template-renderer";
+import { ChatPanelManager } from "../infrastructure/vscode/chat/panels/chat-panel-manager";
+import { ChatTemplateRenderer } from "../infrastructure/vscode/chat/panels/chat-template-renderer";
 import { locateAgentFactoryExec } from "../infrastructure/agent-factory/plugin/plugin-locator";
-import { AgentFactoryClient } from "../infrastructure/agent-factory/runtime/agent-client";
-import { StaleLoopSweeper } from "../infrastructure/agent-factory/runtime/stale-loop-sweeper";
+import { AgentFactoryClient } from "../infrastructure/agent-factory/runtime/client/agent-client";
+import { BackgroundJobs } from "../modules/helpers";
 import { AsyncCache } from "../common/async-cache";
 import { developmentPluginRoot, runtimeExecOverride } from "../infrastructure/agent-factory/plugin/development-plugin";
 import { configureFactorySoftware, defaultPythonCommand } from "../infrastructure/agent-factory/providers/setup/process-environment";
@@ -46,19 +46,21 @@ export function createContainer(context: vscode.ExtensionContext): Container {
       return { available: true, client, projectRoot };
     }, (connection) => connection.available);
   };
-  // Loops left running after their Work ended are settled every 2 minutes in each project this host connected to.
-  const sweeper = new StaleLoopSweeper(async projectRoot => {
+  // The plugin's background jobs (loop heal and sweep, result reports, owners' reservations) are called for each project
+  // this host connected to (units E7, E9); the chat takes the reports and reservation starts a session's ledger receives.
+  let panels: ChatPanelManager | undefined;
+  const background = new BackgroundJobs(async projectRoot => {
     const connection = await connect(projectRoot);
     return connection.available ? connection.client : undefined;
-  });
-  context.subscriptions.push({ dispose: () => sweeper.dispose() });
+  }, (projectRoot, outcome) => panels?.backgroundOutcome(projectRoot, outcome));
+  context.subscriptions.push({ dispose: () => background.dispose() });
   const chatPanels = new ChatPanelManager(
     context,
     templateRenderer,
     () => resolveStatusItems(vscodeConfiguration()),
     async (boundProjectRoot?: string) => {
       const connection = await connect(boundProjectRoot);
-      if (connection.available) sweeper.track(connection.projectRoot);
+      if (connection.available) background.track(connection.projectRoot);
       return connection;
     }
   );
@@ -77,6 +79,7 @@ export function createContainer(context: vscode.ExtensionContext): Container {
     }
   }));
 
+  panels = chatPanels;
   // Agent Factory's own Python, Git, Node.js and PyYAML live in the recommended tools folder; a missing copy is installed there.
   void chatPanels.ensureManagedSoftware();
   return { chatPanels };

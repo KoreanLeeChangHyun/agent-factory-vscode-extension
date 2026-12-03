@@ -8,6 +8,7 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { build } from "esbuild";
 import { importTypeScript } from "../support/import-typescript.mjs";
+import { pluginVerdictScreen } from "../support/plugin-worker-verdict.mjs";
 
 const runtimeHome = await mkdtemp(join(tmpdir(), "af-workflow-decision-home-"));
 process.env.AGENT_FACTORY_HOME = runtimeHome;
@@ -18,7 +19,7 @@ const PAUSE = { code: "revision_limit_reached", revisionCount: 3, maxRevisions: 
 
 /** A stopped loop owned by `main-owner`, with a fake loop.py that records each invocation. */
 async function stoppedLoop(t, { createdAt = "2026-10-03T10:00:00Z", snapshot = {} } = {}) {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-workflow-decision-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = agentsRoot(root);
@@ -41,6 +42,7 @@ async function stoppedLoop(t, { createdAt = "2026-10-03T10:00:00Z", snapshot = {
     "print(json.dumps(response))", ""].join("\n"));
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: runtimeHome, projectId: "project-test", agentsRoot: directory });
+  client.screen = pluginVerdictScreen(directory, join(root, "screen"));
   const probes = [];
   client.capabilities = async agentId => { probes.push(agentId); return { submit: { revisionLimitPause: true }, send: {} }; };
   const recorded = async () => (await readFile(calls, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
@@ -59,7 +61,7 @@ test("workflow decision protocol accepts exactly continue and stop with bounded 
 });
 
 test("continue authorizes three more revisions and stop closes the loop, each as the Human bound to the parent run", async t => {
-  const { REVISION_LIMIT_EXTENSION } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { REVISION_LIMIT_EXTENSION } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   assert.equal(REVISION_LIMIT_EXTENSION, 3);
   const human = evidence => ["--project-root", null, "--runtime-home", runtimeHome, "--project-id", "project-test", "--work-agent", "work-one", "--loop-id", "loop-one",
     "--actor", "human", "--authorization-reference", "chat:main-owner:workflow:loop-one", "--decision-evidence", evidence];
@@ -117,7 +119,7 @@ test("the pause reaches the panel only from a runtime that advertises it; the lo
 });
 
 test("child sessions carry their run's acceptance time and keep the list order other views use", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-dispatch-time-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const runs = join(agentsRoot(root), "work-timed", "runs");
@@ -129,7 +131,7 @@ test("child sessions carry their run's acceptance time and keep the list order o
   client.location = async () => ({ home: runtimeHome, projectId: "project-test", agentsRoot: agentsRoot(root) });
   assert.equal((await client.latestRunInfo("work-timed", "run-a")).dispatchedAt, "2026-10-03T10:00:00Z");
   assert.equal("dispatchedAt" in await client.latestRunInfo("work-timed", "run-b"), false, "a run state without the field adds none");
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/agent-client.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/agent-client.ts", import.meta.url), "utf8");
   assert.match(source, /\.\.\.\(latest\.dispatchedAt \? \{ dispatchedAt: latest\.dispatchedAt \} : \{\}\)/);
   assert.match(source, /return agents\.sort\(\(left, right\) => \(right\.updatedAt \?\? ""\)\.localeCompare\(left\.updatedAt \?\? ""\)\);/,
     "the child-session list stays sorted by updatedAt for the other views");
@@ -138,7 +140,7 @@ test("child sessions carry their run's acceptance time and keep the list order o
 test("only a Main chat's click reaches the runtime decision and its result refreshes the panel", async () => {
   const require = createRequire(import.meta.url);
   const output = await build({
-    entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url).pathname],
+    entryPoints: [new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url).pathname],
     bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"]
   });
   const vscode = { ViewColumn: { Active: -1 }, Uri: { parse: value => ({ value }), file: fsPath => ({ fsPath }) }, ConfigurationTarget: { Global: 1 },
@@ -207,7 +209,7 @@ test("only a Main chat's click reaches the runtime decision and its result refre
 
 test("task stop validates exclusive bindings and cancels only owned direct runs", async () => {
   const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const target = { workflowId: "flow", taskId: "task-one", agentId: "work-one", runId: "run-one" };
   assert.deepEqual(parseClientMessage({ type: "task.stop", ...target }), { type: "task.stop", ...target });
   for (const override of [{ runId: undefined }, { taskId: "../bad" }, { loopId: "loop-one" }, { workAgentId: "work-one" }]) {
@@ -248,7 +250,7 @@ test("task stop binds the Loop to this Main and refuses multi-task scope", async
 
 
 test("workflow stage identity uses only its own captured run, including historical stages", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused", "/fixture");
   const calls = [];
   client.latestRunInfo = async (agent, run) => {
@@ -268,7 +270,7 @@ test("workflow stage identity uses only its own captured run, including historic
 });
 
 test('card evidence requires exact run and receipt binding and preserves result failures', async t => {
-  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-card-evidence-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient('/unused', root);
@@ -291,7 +293,7 @@ test('card evidence requires exact run and receipt binding and preserves result 
 });
 
 test('matching verification receipt is separate evidence and identifies the inspected work run', async () => {
-  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
   const client = new AgentFactoryClient('/unused', '/fixture');
   client.managedPath = async (...parts) => parts.join('/');
   client.cachedRunState = async () => ({ schemaVersion: '0.1.0', kind: 'verification-receipt', runId: 'verify-run',

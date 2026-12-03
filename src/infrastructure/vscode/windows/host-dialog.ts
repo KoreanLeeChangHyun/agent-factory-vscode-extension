@@ -1,15 +1,7 @@
 import * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
-
-export interface HostDialogRequest {
-  readonly kind: "confirm" | "alert";
-  readonly title: string;
-  readonly message: string;
-  readonly detail?: string;
-  /** The confirm button of a confirmation, or the single close button of an alert. */
-  readonly confirmLabel: string;
-  readonly cancelLabel?: string;
-}
+import type { HostDialogRequest } from "../../../protocol/features/brokers";
+export type { HostDialogRequest } from "../../../protocol/features/brokers";
 
 /**
  * Shows Host-initiated confirmations inside an Agent Factory Webview so they

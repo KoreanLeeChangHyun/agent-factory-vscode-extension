@@ -11,7 +11,7 @@ import { importTypeScript, createTypeScriptBuilder } from "../support/import-typ
 
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
 const { parseDocumentContext, parseEvidenceSource } = await importTypeScript("src/common/types/document-context.ts");
-const { executionArguments } = await importTypeScript("src/infrastructure/agent-factory/runtime/runtime-process.ts");
+const { executionArguments } = await importTypeScript("src/infrastructure/agent-factory/runtime/records/process.ts");
 
 test("sync status protocol accepts read-only requests only", () => {
   const message = { type: "experience.request", requestId: 31, action: "sync-status", input: {} };
@@ -29,7 +29,7 @@ test("sync status protocol accepts read-only requests only", () => {
 });
 
 test("document sync client reaches the real CLI, guards revisions and preserves independent edits", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const folder = await mkdtemp(join(tmpdir(), "af-sync-client-")); t.after(() => rm(folder, { recursive: true, force: true }));
   const root = join(folder, "project"), home = join(folder, "runtime");
   const plugin = fileURLToPath(new URL("../../../plugin/", import.meta.url));
@@ -112,7 +112,7 @@ test("queued messages cannot silently inherit a different evidence selection", (
 });
 
 test("large context selections use private temporary files and are cleaned after submission", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/unused/project");
   const original = ["send", "--document-context-json", JSON.stringify({ evidenceSelections: Array.from({ length: 2000 }, () => source) })];
   let file;
@@ -143,36 +143,38 @@ test("control center binds searches and selections to its own project and only s
   const windows = new module.exports.ControlCenterWindows({}, async () => [], async () => {}, undefined,
     undefined, undefined, undefined, undefined, undefined, access);
   const center = { closed: false, panel: { webview: { postMessage: async reply => replies.push(reply) } } };
-  await windows.experience("/project", center, { type: "experience.request", requestId: 1, action: "runs", input: { query: "근거" } });
+  // The documents tab's requests answer through modules/control-center documents.ts (unit E10).
+  const route = (root, target, message) => windows.documentRequests.handle(root, message, reply => target.closed ? Promise.resolve() : target.panel.webview.postMessage(reply));
+  await route("/project", center, { type: "experience.request", requestId: 1, action: "runs", input: { query: "근거" } });
   assert.deepEqual(calls[0], ["/project", "runs", { query: "근거" }]);
   assert.equal(staged.length, 0);
-  await windows.experience("/project", center, { type: "experience.request", requestId: 2, action: "use", input: { source } });
+  await route("/project", center, { type: "experience.request", requestId: 2, action: "use", input: { source } });
   assert.equal(calls[1][1], "select"); assert.equal(staged[0][0], "/project");
   assert.equal(JSON.stringify(staged[0][2]), JSON.stringify(context));
   assert.equal(replies.at(-1).data.staged, true);
   access.stageEvidence = async () => false;
-  await windows.experience("/project", center, { type: "experience.request", requestId: 3, action: "use", input: { source } });
+  await route("/project", center, { type: "experience.request", requestId: 3, action: "use", input: { source } });
   assert.equal(replies.at(-1).data.staged, false, "cancelled chat choice is not success");
   access.experience = async () => { throw new Error("source changed"); };
-  await windows.experience("/project", center, { type: "experience.request", requestId: 4, action: "use", input: { source } });
+  await route("/project", center, { type: "experience.request", requestId: 4, action: "use", input: { source } });
   assert.equal(replies.at(-1).error, "source changed"); assert.equal(staged.length, 1);
   let release, executions = 0;
   access.sync = async () => { executions++; return new Promise(resolve => { release = resolve; }); };
-  const first = windows.syncDocuments("/project", center, { type: "docs.sync.request", requestId: 5, planId: "a".repeat(64) });
-  const duplicate = windows.syncDocuments("/project", center, { type: "docs.sync.request", requestId: 6, planId: "a".repeat(64) });
+  const first = route("/project", center, { type: "docs.sync.request", requestId: 5, planId: "a".repeat(64) });
+  const duplicate = route("/project", center, { type: "docs.sync.request", requestId: 6, planId: "a".repeat(64) });
   assert.equal(executions, 1, "duplicate messages share the running project sync");
   release({ hosts: [{ host: "codex", state: "current" }] });
   await Promise.all([first, duplicate]);
   assert.deepEqual(replies.slice(-2).map(reply => reply.requestId), [5, 6]);
   access.sync = async () => { throw new Error("conflict preserved"); };
   access.experience = async () => ({ hosts: [{ host: "codex", state: "conflict" }] });
-  await windows.syncDocuments("/project", center, { type: "docs.sync.request", requestId: 7, planId: "b".repeat(64) });
+  await route("/project", center, { type: "docs.sync.request", requestId: 7, planId: "b".repeat(64) });
   assert.equal(replies.at(-1).error, "conflict preserved");
   assert.equal(replies.at(-1).data.hosts[0].state, "conflict");
   const options = [];
   access.sync = async (_root, _plan, option) => { options.push(option); return option ? { reconciled: { hosts: ["codex"], backups: [".codex/.document-sync/backups/reconcile-1"] } } : new Promise(() => {}); };
-  void windows.syncDocuments("/project", center, { type: "docs.sync.request", requestId: 8, planId: "c".repeat(64) });
-  await windows.syncDocuments("/project", center, { type: "docs.sync.request", requestId: 9, planId: "c".repeat(64), reconcile: true });
+  void route("/project", center, { type: "docs.sync.request", requestId: 8, planId: "c".repeat(64) });
+  await route("/project", center, { type: "docs.sync.request", requestId: 9, planId: "c".repeat(64), reconcile: true });
   assert.equal(JSON.stringify(options), JSON.stringify([undefined, { reconcile: true }]), "a reconcile never reuses a plain sync in flight");
   assert.deepEqual(replies.at(-1).data.reconciled.backups, [".codex/.document-sync/backups/reconcile-1"]);
 });

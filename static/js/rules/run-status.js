@@ -98,7 +98,7 @@
     /** Task states a task flow block may record. */
     taskFlow: ["pending", "running", "verifying", "completed", "failed", "blocked", "cancelled"],
 
-    // Conductor flow (control-flow-model.js, control-flow-graph.js).
+    // Conductor flow (control/flow/model.js, control/flow/graph.js).
     flow: {
       /** Statuses a flow node shows as themselves. */
       shown: ["running", "waiting", "failed", "completed", "cancelled"],

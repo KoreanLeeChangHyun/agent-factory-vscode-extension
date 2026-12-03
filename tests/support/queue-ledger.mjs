@@ -67,6 +67,12 @@ export function memoryLedger() {
       for (const item of batch) Object.assign(item, { status: 'dispatching', dispatchId, revision: item.revision + 1 });
       return { agentId, dispatchId, hold: null, items: batch.map(item => ({ ...item })), recovered: false };
     },
+    /** `enqueue-take`: records the inputs (once each, in order) and takes the next batch, as one plugin call. */
+    async enqueueTake(agentId, inputs, answer = false) {
+      ledger.enqueueTakes = (ledger.enqueueTakes ?? 0) + 1;
+      for (const input of inputs) await ledger.enqueue(agentId, input);
+      return ledger.take(agentId, answer);
+    },
     async withdraw(agentId, itemId) {
       const item = items.find(value => value.agentId === agentId && (value.id === itemId || value.messageId === itemId));
       if (!item) refuse('queue_item_missing', 'no such input');

@@ -1,5 +1,5 @@
 /** Deploy domain of the main chat: manually dispatched GitHub workflows and their status. */
-import type { ClientMessageOf, ManagedPanel, PostMessage } from "./managed-panel";
+import type { ClientMessageOf, ManagedPanel, PostMessage } from "./panels/managed-panel";
 import { DeployError, type DeployTarget, deployRunStatus, detectDeployTarget, dispatchDeploy, setupDeploySecret } from "../../github/deploy-workflows";
 import { localize } from "../../../common/localization";
 import * as vscode from "vscode";

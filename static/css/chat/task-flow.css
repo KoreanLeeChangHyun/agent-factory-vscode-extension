@@ -81,15 +81,6 @@
 
 /* Retained tasks scroll within the panel so the composer stays visible. */
 
-:is(#run-stage-list, #task-history-panel),
-:is(#run-stage-list, #task-history-panel) .task-flow { width: 100%; min-width: 0; }
-:is(#run-stage-list, #task-history-panel) .task-flow { margin: 0; padding: 8px; }
-:is(#run-stage-list, #task-history-panel) .task-flow > strong { margin-bottom: 6px; }
-:is(#run-stage-list, #task-history-panel) .task-flow-summary { margin-bottom: 6px; }
-:is(#run-stage-list, #task-history-panel) .task-flow-current { margin-bottom: 6px; }
-:is(#run-stage-list, #task-history-panel) .task-flow-step { font-size: 12px; line-height: 1.35; }
-:is(#run-stage-list, #task-history-panel) .task-flow-single-container { padding: 0; border: 0; background: transparent; }
-
 /* Open panel: Main's working indicator leads the header row, the panel toggle stays at its end. */
 .run-status.is-expanded { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, max-content); justify-content: space-between; align-items: center; column-gap: 8px; }
 .run-status.is-expanded > .agent-progress { grid-column: 1; grid-row: 1; min-width: 0; overflow: hidden; padding-inline-start: 4px; }
@@ -110,13 +101,7 @@
 .task-flow-current { margin: 0 0 12px; overflow-wrap: anywhere; font-size: 12px; }
 .task-flow-list { list-style: none; margin: 0; padding: 2px 2px 8px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 22px; overflow-x: auto; }
 /* The live panel uses the available width as a compact, vertically stacked task list. */
-:is(#run-stage-list, #task-history-panel) .task-flow-list {
-  grid-auto-flow: row;
-  grid-auto-columns: auto;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  padding: 0;
-  overflow-x: visible; }
+
 .task-flow-step { position: relative; min-width: 0; padding: 0; border-radius: 6px; background: var(--vscode-editor-background); }
 .task-flow-step + .task-flow-step::before { content: ""; position: absolute; left: -22px; top: calc(50% - 1px); width: 22px; height: 2px; background: var(--af-muted); opacity: .5; }
 .task-flow-step + .task-flow-step::after { content: ""; position: absolute; left: -9px; top: calc(50% - 4px); width: 6px; height: 6px; border-right: 2px solid var(--af-muted); border-bottom: 2px solid var(--af-muted); transform: rotate(-45deg); }
@@ -137,15 +122,11 @@
 .task-flow-number { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--vscode-widget-border, #666); border-radius: 50%; font-size: 11px; }
 .task-flow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-flow-state { grid-column: 3; color: var(--af-muted); font-size: 11px; white-space: nowrap; }
-:is(#run-stage-list, #task-history-panel) .task-flow-step + .task-flow-step::before,
-:is(#run-stage-list, #task-history-panel) .task-flow-step + .task-flow-step::after { display: none; }
+
 .task-flow-step:is([data-status="running"], [data-status="verifying"]) { outline: 1px solid var(--vscode-focusBorder, #007acc); }
-:is(#run-stage-list, #task-history-panel) :is(.task-flow-step, .task-flow-single):is([data-status="running"], [data-status="verifying"]) {
-  --task-flow-active-color: var(--vscode-progressBar-background, var(--vscode-focusBorder, var(--af-color-accent))); }
+
 /* Progress is carried by the status dot; titles keep the readable foreground. */
-:is(#run-stage-list, #task-history-panel) :is(.task-flow-step, .task-flow-single):is([data-status="running"], [data-status="verifying"]) :is(.task-flow-name, .task-flow-single-title) {
-  color: var(--af-foreground); }
-:is(#run-stage-list, #task-history-panel) .task-flow-step:is([data-status="running"], [data-status="verifying"]) .task-flow-number { border-color: var(--task-flow-active-color); background: color-mix(in srgb, var(--task-flow-active-color) 20%, transparent); color: var(--af-foreground); }
+
 .task-flow-step[data-status="failed"] .task-flow-state { color: var(--vscode-errorForeground); }
 .task-flow-step[data-status="completed"] .task-flow-number { border-color: var(--vscode-testing-iconPassed, #73c991); }
 
@@ -160,9 +141,7 @@
 #task-history-list .task-flow > strong,
 #task-history-list .task-flow-current { display: none; }
 /* History rows reuse the task panel's grid: one list, same chevron, title, meta and status-dot columns. */
-#task-history-panel { align-content: start; }
-#task-history-panel[hidden] { display: none; }
-#task-history-panel .task-flow { padding: 0; }
+
 .task-history-list.is-flyout {
   position: fixed;
   z-index: 14;
@@ -228,89 +207,20 @@
 .task-flow-stop-error { color: var(--vscode-errorForeground); font-size: 11px; overflow-wrap: anywhere; min-width: 0; }
 
 /* Readable text carries the meaning; a small theme-coloured dot marks the state. */
-:is(#run-stage-list, #task-history-panel) .task-flow-state {
-  --task-status-color: var(--af-muted);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--af-foreground);
-  font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap; }
-:is(#run-stage-list, #task-history-panel) .task-flow-state::before {
-  content: "";
-  flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--task-status-color); }
-:is(#run-stage-list, #task-history-panel) .task-flow-state:is([data-observed-status="accepted"], [data-observed-status="queued"], [data-observed-status="starting"], [data-observed-status="running"]) {
-  --task-status-color: var(--vscode-textLink-foreground, var(--vscode-focusBorder, #007acc)); }
-:is(#run-stage-list, #task-history-panel) .task-flow-state[data-observed-status="verifying"] { --task-status-color: var(--vscode-debugIcon-breakpointForeground, #8957e5); }
-:is(#run-stage-list, #task-history-panel) .task-flow-state[data-observed-status="completed"] { --task-status-color: var(--vscode-testing-iconPassed, #388a34); }
-:is(#run-stage-list, #task-history-panel) .task-flow-state[data-observed-status="failed"] { --task-status-color: var(--vscode-errorForeground, #d13438); }
-:is(#run-stage-list, #task-history-panel) .task-flow-state:is([data-observed-status="blocked"], [data-observed-status="needs-human-decision"]) {
-  --task-status-color: var(--vscode-editorWarning-foreground, #bf8803); }
-:is(#run-stage-list, #task-history-panel) .task-flow-state[data-observed-status="cancelling"] { --task-status-color: var(--vscode-editorWarning-foreground, #bf8803); }
+
 /* Override the old accent text: status text keeps the theme's readable foreground. */
-:is(#run-stage-list, #task-history-panel) :is(.task-flow-step, .task-flow-single) .task-flow-state { color: var(--af-foreground); }
+
 /* While its run executes, the row's dot is the header's pulse element in the row's status colour. */
-:is(#run-stage-list, #task-history-panel) .task-flow-state[data-pulse="true"] { --run-status-active-color: var(--task-status-color); }
-:is(#run-stage-list, #task-history-panel) .task-flow-state[data-pulse="true"]::before { display: none; }
-@media (forced-colors: active) {
-  :is(#run-stage-list, #task-history-panel) .task-flow-state::before { forced-color-adjust: none; background: CanvasText; }
-  :is(#run-stage-list, #task-history-panel) .task-flow-state[data-pulse="true"] > .run-status-pulse { forced-color-adjust: none; background: CanvasText; }
-}
 
 /* One shared grid: content-sized identity columns align across every live task row. */
 #run-details { container: task-rows / inline-size; }
 /* The history list is a narrower flyout; it keeps one-line rows until it is genuinely narrow. */
-#task-history-panel { container: task-history / inline-size; }
-:is(#run-stage-list, #task-history-panel) {
-  display: grid;
-  grid-template-columns: 12px minmax(0, 1fr) auto auto auto auto;
-  column-gap: 10px; }
-:is(#run-stage-list, #task-history-panel) > *,
-:is(#run-stage-list, #task-history-panel) :is(.task-flow, .task-flow-list, .task-flow-step, .task-flow-disclosure, .task-flow-single) > * { grid-column: 1 / -1; min-width: 0; }
-:is(#run-stage-list, #task-history-panel) :is(.task-flow, .task-flow-list, .task-flow-step, .task-flow-disclosure, .task-flow-single),
-:is(#run-stage-list, #task-history-panel) summary.task-flow-row {
-  display: grid;
-  grid-template-columns: subgrid;
-  grid-column: 1 / -1;
-  row-gap: 0; }
-:is(#run-stage-list, #task-history-panel) .task-flow { padding-inline: 0; border: 0; border-radius: 0; }
+
 /* Expanded details occupy their own full-width line below the row. */
-:is(#run-stage-list, #task-history-panel) :is(.task-flow-disclosure, .task-flow-single)::details-content { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; min-width: 0; }
-:is(#run-stage-list, #task-history-panel) .task-flow + .task-flow { border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border, #454545)); }
-:is(#run-stage-list, #task-history-panel) .task-flow-list { gap: 0; }
-:is(#run-stage-list, #task-history-panel) .task-flow-single-container { padding-block: 0; }
-:is(#run-stage-list, #task-history-panel) .task-flow-detail { padding: 2px 8px 10px 30px; }
 
 /* Divided rows, no cards: only hover, focus and expansion tint the background. */
-:is(#run-stage-list, #task-history-panel) :is(.task-flow-single, .task-flow-step) { border: 0; border-radius: 0; outline: 0; background-color: transparent; overflow: visible; }
-:is(#run-stage-list, #task-history-panel) .task-flow-step + .task-flow-step { border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border, #454545)); }
-:is(#run-stage-list, #task-history-panel) :is(.task-flow-single, .task-flow-disclosure)[open] { background-color: color-mix(in srgb, var(--af-list-hover) 60%, transparent); }
-:is(#run-stage-list, #task-history-panel) summary.task-flow-row {
-  align-items: center;
-  min-height: 0;
-  padding: 2px 8px;
-  border-radius: 4px;
-  cursor: pointer; }
-:is(#run-stage-list, #task-history-panel) summary.task-flow-row:is(:hover, :focus-within) { background-color: var(--af-list-hover); }
-:is(#run-stage-list, #task-history-panel) summary.task-flow-row:focus-visible {--af-focus-offset: -1px; }
 
 /* The disclosure chevron leads the row. */
-:is(#run-stage-list, #task-history-panel) summary.task-flow-row::after { content: none; }
-:is(#run-stage-list, #task-history-panel) summary.task-flow-row::before {
-  content: "›";
-  grid-column: 1;
-  grid-row: 1;
-  justify-self: center;
-  color: var(--af-muted);
-  font-size: 14px;
-  line-height: 1; }
-:is(#run-stage-list, #task-history-panel) :is(.task-flow-single, .task-flow-disclosure)[open] > summary.task-flow-row::before { transform: rotate(90deg); }
 
 /* Title leads; role and model recede to supporting tones. */
 .task-flow-row > :is(.task-flow-single-title, .task-flow-name) {
@@ -322,19 +232,10 @@
   padding: 0 6px; border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #666) 70%, transparent);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default;
   color: var(--af-muted); font-size: 10px; line-height: 14px; }
-:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-assigned="true"] { border-color: color-mix(in srgb, var(--vscode-widget-border, #666) 70%, transparent); color: var(--af-muted); }
+
 /* Role tint: text only, kept clear of the blue/green/red status colours; the border stays neutral. */
 /* Each recorded role has its own hue (purple, cyan, yellow, magenta, orange), kept clear of the blue/green/red status colours. */
-:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="expert"] { --task-flow-role-color: var(--vscode-charts-purple, #b180d7); }
-:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="worker"] { --task-flow-role-color: var(--vscode-terminal-ansiCyan, #29b8db); }
-:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="explorer"] { --task-flow-role-color: var(--vscode-charts-yellow, #cca700); }
-:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="scribe"] { --task-flow-role-color: var(--vscode-terminal-ansiMagenta, #bc3fbc); }
-:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="designer"] { --task-flow-role-color: var(--vscode-charts-green, #388a34); }
-:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role="verifier"] { --task-flow-role-color: var(--vscode-charts-orange, #d18616); }
-:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role] {
-  color: color-mix(in srgb, var(--task-flow-role-color) 90%, var(--af-foreground));
-  border-color: color-mix(in srgb, var(--task-flow-role-color) 45%, transparent); }
-@media (forced-colors: active) { :is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-agent[data-agent-role] { color: CanvasText; } }
+
 .task-flow-row > button.task-flow-agent { cursor: pointer; background: transparent; font-family: inherit; }
 .task-flow-row > button.task-flow-agent:focus-visible {--af-focus-offset: 1px; }
 .task-flow-row > .task-flow-model {
@@ -344,7 +245,7 @@
 .task-flow-row > .task-flow-state { grid-column: 5; grid-row: 1; }
 
 /* Two lines per task: title | worker | verifier | status | action, then activity | worker model | verifier model | steps. */
-:is(#run-stage-list, #task-history-panel) summary.task-flow-row { row-gap: 0; line-height: 16px; }
+
 .task-flow-row > .task-flow-agent[data-stage="verification"] { grid-column: 4; }
 .task-flow-row > .task-flow-model[data-stage="verification"] { grid-column: 4; }
 .task-flow-row > :is(.task-flow-agent, .task-flow-model)[data-waiting="true"] { opacity: .55; }
@@ -357,23 +258,6 @@
   grid-column: 5; grid-row: 2; padding-inline-start: 13px;
   color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A running stage's model carries Main's working text scan. */
-:is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-model[data-running="true"] {
-  --task-flow-model-color: var(--vscode-textLink-foreground, var(--af-color-accent));
-  color: var(--task-flow-model-color);
-  background-image: linear-gradient(90deg, var(--task-flow-model-color) 45%,
-    color-mix(in srgb, var(--task-flow-model-color) 70%, var(--vscode-editor-foreground) 30%) 50%, var(--task-flow-model-color) 55%);
-  background-position: 100% 0;
-  background-size: 230% 100%;
-  background-repeat: no-repeat;
-  background-clip: text;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent; }
-@media (prefers-reduced-motion: reduce) {
-  :is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-model[data-running="true"] { background-image: none; -webkit-text-fill-color: currentColor; }
-}
-@media (forced-colors: active) {
-  :is(#run-stage-list, #task-history-panel) .task-flow-row > .task-flow-model[data-running="true"] { background-image: none; -webkit-text-fill-color: currentColor; color: CanvasText; }
-}
 
 /* One action slot: stop while the task is active, then delete; whichever applies stays visible. */
 .task-flow-row > .task-flow-stop-controls {
@@ -406,7 +290,7 @@
 /* Narrow panels: title and action, the activity line, then status | worker | verifier over steps | models. */
 @container task-rows (max-width: 520px), task-history (max-width: 360px) {
   /* Status, worker and verifier take their content width; a flexible gap precedes the action slot. */
-  :is(#run-stage-list, #task-history-panel) { grid-template-columns: 12px auto auto auto minmax(0, 1fr) auto; column-gap: 8px; --task-flow-sweep-strength: 6%; }
+
   .task-flow-row > :is(.task-flow-single-title, .task-flow-name) { grid-column: 2 / 6; }
   .task-flow-row > .task-flow-stop-controls { grid-column: 6; grid-row: 1; }
   .task-flow-row > .task-flow-session { grid-column: 6; grid-row: 2; }
@@ -418,5 +302,5 @@
   .task-flow-row > .task-flow-agent { max-width: 10ch; }
   .task-flow-row > .task-flow-stop-error { grid-row: 5; }
   .task-flow-row > :is(.task-flow-agent, .task-flow-model)[data-stage="verification"] { grid-column: 4; }
-  :is(#run-stage-list, #task-history-panel) summary.task-flow-row { row-gap: 3px; }
+
 }

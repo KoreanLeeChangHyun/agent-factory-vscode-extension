@@ -13,7 +13,7 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 const exec = promisify(execFile);
 const { parseGitStatus, collectGitStatus, submissionContext } = await importTypeScript("src/infrastructure/agent-factory/runtime/submission-context.ts");
 const { historyPresentation } = await importTypeScript("src/modules/timeline/index.ts");
-const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
 const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
 async function directory(t) {
   const root = await mkdtemp(join(tmpdir(), "af-preparation-"));

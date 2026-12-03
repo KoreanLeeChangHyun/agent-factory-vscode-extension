@@ -2,9 +2,9 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 
-/** Where a document lives: the project checkout, the bound Agent Factory plugin, or an agent CLI's installed skills. */
-export const DOCUMENT_SOURCES = ["project", "plugin", "codex", "claude", "antigravity", "agents"] as const;
-export type DocumentSource = typeof DOCUMENT_SOURCES[number];
+import { DOCUMENT_SOURCES, type DocumentEntry, type DocumentGroup, type DocumentSource, type DocumentText } from "../../../protocol/features/control-center";
+export { DOCUMENT_SOURCES };
+export type { DocumentEntry, DocumentGroup, DocumentSource, DocumentText };
 /** A global skill folder; its root is the skills folder itself, so nothing else in the CLI's home is readable. */
 export interface SkillRoot { readonly source: Exclude<DocumentSource, "project" | "plugin">; readonly root: string }
 /** Skills installed for every project: Codex (with OpenAI's .system skills), Claude, Antigravity and shared agent skills. */
@@ -16,42 +16,6 @@ export function installedSkillRoots(home = homedir(), env: NodeJS.ProcessEnv = p
     { source: "agents", root: join(home, ".agents", "skills") }
   ];
 }
-/** One Document package, standalone Markdown file, or artifact of any file type. */
-export interface DocumentEntry {
-  readonly source: DocumentSource;
-  /** Path below the source root with "/" separators, e.g. "docs/skills/design-main-chat/SKILL.md". */
-  readonly path: string;
-  readonly title: string;
-  readonly description?: string;
-  /** The package's other Markdown files, relative to the source root. */
-  readonly files: readonly string[];
-  /** The latest modification time (epoch ms) of the entry's Markdown files. */
-  readonly modified?: number;
-  /** A record (a lesson or a history document): listed newest first with its date, outside the recent documents. */
-  readonly record?: true;
-}
-/**
- * One root folder of the viewer. Global groups are one per skill source; project groups are the top-level folders of
- * docs/ (loose files under docs/ form the "docs" group).
- */
-export interface DocumentGroup {
-  readonly id: string;
-  readonly scope: "global" | "project";
-  readonly source: DocumentSource;
-  /** The group's folder below its source root; the viewer shows entry paths as a folder tree under it. */
-  readonly base: string;
-  readonly entries: readonly DocumentEntry[];
-}
-export interface DocumentText {
-  readonly source: DocumentSource;
-  readonly path: string;
-  readonly text: string;
-  /** A package's metadata.yaml beside its SKILL.md, shown with the front matter as the document's metadata. */
-  readonly metadata?: string;
-  /** A linked image as a data URI; the text is then empty. */
-  readonly image?: string;
-}
-
 const READABLE = /\.(?:md|markdown|ya?ml|json|csv)$/i;
 /** Images a Document links from docs/artifact/; the viewer shows them where they are linked. */
 const IMAGES: Readonly<Record<string, string>> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
@@ -95,7 +59,12 @@ function titleOf(text: string, fallback: string): string {
  * so a link or symlink never reaches a file outside the project or plugin.
  */
 export class DocumentLibrary {
-  constructor(private readonly pluginRoot: () => Promise<string | undefined>, private readonly skillRoots: () => readonly SkillRoot[] = () => installedSkillRoots()) {}
+  /**
+   * `recordRoots` are the plugin's folders of records rather than current documents (`catalog_documents.py`
+   * `recordRoots`, unit P16, K28); without them nothing is marked as a record.
+   */
+  constructor(private readonly pluginRoot: () => Promise<string | undefined>, private readonly skillRoots: () => readonly SkillRoot[] = () => installedSkillRoots(),
+    private readonly recordRoots: (projectRoot: string) => Promise<readonly string[]> = async () => []) {}
 
   private async root(projectRoot: string, source: DocumentSource): Promise<string> {
     const root = source === "project" ? projectRoot : source === "plugin" ? await this.pluginRoot() : this.skillRoots().find(item => item.source === source)?.root;
@@ -136,14 +105,15 @@ export class DocumentLibrary {
       const entries = real ? await this.packages(real, source, real) : [];
       if (entries.length) groups.push({ id: source, scope: "global", source, base: "", entries });
     }
-    return [...groups, ...await this.project(await realpath(projectRoot))];
+    const roots = await this.recordRoots(projectRoot).catch(() => []);
+    return [...groups, ...await this.project(await realpath(projectRoot), path => roots.some(root => path.startsWith(root)) ? { record: true } : {})];
   }
 
   /**
    * Markdown under docs/ and every file under docs/artifact/, one group per top-level folder.
    * Artifacts are standalone entries; other files inside a folder holding SKILL.md belong to that package.
    */
-  private async project(root: string): Promise<DocumentGroup[]> {
+  private async project(root: string, record: (path: string) => { record?: true }): Promise<DocumentGroup[]> {
     const docs = join(root, "docs");
     const byGroup = new Map<string, DocumentEntry[]>();
     const packages = new Map<string, { skill: string; files: string[] }>();
@@ -224,9 +194,6 @@ export class DocumentLibrary {
     return entries.sort((a, b) => a.path.localeCompare(b.path));
   }
 }
-
-/** Lessons and history documents are records rather than current documents. */
-const record = (path: string): { record?: true } => /^docs\/(?:lessons-learned|refined\/history)\//.test(path) ? { record: true } : {};
 
 /** The latest modification time among files; unreadable files are skipped. */
 async function modified(files: readonly string[]): Promise<{ modified?: number }> {

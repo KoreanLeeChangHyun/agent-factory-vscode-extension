@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
-const source = await readFile(new URL("../../static/js/chat/task-flow.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../../static/js/chat/helpers/task-flow.js", import.meta.url), "utf8");
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
 function element(tag) {
   return { tag, dataset: {}, children: [], listeners: {}, value: "", attributes: {},

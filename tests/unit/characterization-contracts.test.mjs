@@ -76,7 +76,7 @@ for (const name of Object.keys(snapshot)) {
 
 test("boundary rules: features meet at their public entry; vscode stays in adapters; protocol depends on common only", () => {
   assert.equal(zoneOf("src/modules/chat/session-controller.ts"), "module:chat");
-  assert.equal(zoneOf("src/infrastructure/vscode/chat/chat-panel-manager.ts"), "infrastructure");
+  assert.equal(zoneOf("src/infrastructure/vscode/chat/panels/chat-panel-manager.ts"), "infrastructure");
   assert.equal(allowed("src/modules/chat-queue/queue.ts", "src/modules/decisions/index.ts"), true);
   assert.equal(allowed("src/modules/chat-queue/queue.ts", "src/modules/decisions/gate.ts"), false);
   assert.equal(allowed("src/modules/chat-queue/queue.ts", "vscode"), false);
@@ -85,7 +85,7 @@ test("boundary rules: features meet at their public entry; vscode stays in adapt
   assert.equal(allowed("src/protocol/messages.ts", "src/common/types/attachment.ts"), true);
   assert.equal(allowed("src/protocol/messages.ts", "src/modules/chat/chat-state.ts"), false);
   assert.equal(allowed("src/common/run-status.ts", "static/js/rules/run-status.js"), true);
-  assert.equal(allowed("src/core/container.ts", "src/infrastructure/vscode/chat/chat-panel-manager.ts"), true);
+  assert.equal(allowed("src/core/container.ts", "src/infrastructure/vscode/chat/panels/chat-panel-manager.ts"), true);
 });
 
 test("boundary ratchet: new violations and grown files fail; fixed entries must be removed", () => {

@@ -4,13 +4,14 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
 import { importTypeScript } from '../support/import-typescript.mjs';
+import { pluginRules } from '../support/plugin-routing.mjs';
 
 // Human 2026-11-30 ("지휘자만 선택하게 바꾸고 세션의 모델은 다르게 설정이 되야 하는데 지좆대로 바뀌면 심각한 결함"): a
 // conductor chat's composer chooses the Conductor only. Each owner session keeps its own model: the one chosen in the owner
 // window, else the one it last ran with. The composer's model never moves an existing owner to another model or provider.
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
 const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
-const bundle = await build({ entryPoints: ['src/infrastructure/vscode/chat/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
+const bundle = await build({ entryPoints: ['src/infrastructure/vscode/chat/panels/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
 
 const run = (agentId, runId, model, reasoningEffort) => ({ agentId, runId, request: 'q', messageIds: [], status: 'completed', text: '', model, ...(reasoningEffort ? { reasoningEffort } : {}) });
 // Saved flows, as a restarted host restores them: A01 (the chat's first session) last ran on Claude, A02 on Codex.
@@ -52,8 +53,10 @@ function controllerFor(manager, managed) {
   const events = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
   const numbers = { A01: 'main-chat', A02: 'main-chat-c1', A03: 'main-chat-c2' };
   const controller = new ChatSessionController(runtime, events, 'main-chat', { pollIntervalMs: 0, maxSessions: 5, conductorChat: true,
-    sessionByNumber: number => numbers[number], sessionModel: agentId => manager.ownerSessionModel(managed, agentId),
-    semanticInference: async () => { throw Error('Pinned and numbered messages are assigned without inference'); },
+    sessionIdentity: agentId => { const number = Object.keys(numbers).find(key => numbers[key] === agentId); return number ? { number } : undefined; },
+    sessionOwners: () => Object.entries(numbers).map(([number, agentId]) => ({ agentId, number })),
+    sessionModel: agentId => manager.ownerSessionModel(managed, agentId),
+    router: pluginRules({ answer: () => { throw Error('Pinned and numbered messages are assigned without inference'); } }),
     sessionProvider: async agentId => providers[agentId],
     migrateSession: async (agentId, model) => { migrations.push([agentId, model]); providers[agentId] = /^claude-/.test(model) ? 'claude' : 'codex'; } });
   controller.restoreTopics = async () => {};

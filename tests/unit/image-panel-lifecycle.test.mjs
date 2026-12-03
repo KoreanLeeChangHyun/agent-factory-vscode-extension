@@ -10,7 +10,7 @@ import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const output = await build({
-  entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url).pathname],
+  entryPoints: [new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"]
 });
 function uri(path) {

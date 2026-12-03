@@ -1,5 +1,5 @@
-import type { HomeRun } from "../../../protocol/control-home";
-import { MANAGED_ID, readRecordOrUndefined } from "./runtime-records";
+import type { HomeRun } from "../../../protocol/features/control-center";
+import { MANAGED_ID, readRecordOrUndefined } from "./records/records";
 
 interface SessionReader {
   runs(agentId: string): Promise<readonly string[]>;

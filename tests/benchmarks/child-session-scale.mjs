@@ -11,7 +11,7 @@ fs.open=async(...args)=>{const file=await originalOpen(...args);const read=file.
 JSON.parse=(...args)=>{parses++;return originalParse(...args);};
 const original=fs.lstat;
 fs.lstat=async(...args)=>{stats++;return original(...args);};syncBuiltinESMExports();
-const built=await build({entryPoints:[new URL('../../src/infrastructure/agent-factory/runtime/agent-client.ts',import.meta.url).pathname],bundle:true,write:false,platform:'node',format:'esm'});
+const built=await build({entryPoints:[new URL('../../src/infrastructure/agent-factory/runtime/client/agent-client.ts',import.meta.url).pathname],bundle:true,write:false,platform:'node',format:'esm'});
 const {AgentFactoryClient}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const rows=[];
 const iterations=Number(process.env.AF_BENCH_ITERATIONS ?? 10);

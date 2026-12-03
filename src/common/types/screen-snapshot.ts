@@ -2,12 +2,12 @@
  * Plugin screen snapshots the extension reads (docs/skills/design-plugin-extension-boundary, "화면 스냅숏 계약";
  * plugin runtime/contracts/screen.py). Only the plugin writes them; the screen client reads them and features draw them.
  * Unit E4 reads the `history` kind and the agent snapshot's history fields, unit E2 its open decision; unit E3 adds the
- * rest of the agent and the events kinds.
+ * rest of the agent and the events kinds. Unit 30 (마무리) reads the `tasks` kind and the project snapshot's `workflows`.
  */
 import type { GeneratedImage } from "./generated-image";
 
 /** The schema version of each kind this extension draws. A reader also accepts the version just before it. */
-export const SCREEN_SCHEMA_VERSIONS = { agent: 1, history: 1, events: 1 } as const;
+export const SCREEN_SCHEMA_VERSIONS = { agent: 1, history: 1, events: 1, project: 1, tasks: 1 } as const;
 
 /** The common header of every snapshot. */
 export interface ScreenHeader {
@@ -112,6 +112,8 @@ export interface ScreenQueueItem {
   readonly messageId?: string | null;
   readonly status: "queued" | "dispatching" | "failed";
   readonly dispatchId?: string | null;
+  /** The input's captured settings; a report the plugin queued carries its `deliveryId` (unit E7). */
+  readonly execution?: { readonly deliveryId?: string; readonly taskMode?: string };
   readonly error?: { readonly code: string; readonly message?: string };
 }
 
@@ -145,4 +147,39 @@ export interface HistorySnapshot extends ScreenHeader {
   readonly fork?: HistoryFork | null;
   /** The agent's history basis the page was written under (conversation pages). */
   readonly basis?: string;
+}
+
+/**
+ * One workflow (task loop) of the project snapshot (plugin `screen/project.py`): the loop's identity and judgement, and,
+ * when the plugin found them, the Main run that started it (`parent`, `statePath` being the binding `loop.py` takes) and
+ * each open question's hash and binding (`decisionQuestions`, unit 30).
+ */
+export interface ProjectWorkflow {
+  readonly loopId: string;
+  readonly workAgentId: string;
+  readonly workflowId?: string | null;
+  readonly status?: string;
+  readonly stateRevision?: number | null;
+  readonly updatedAt?: string | null;
+  readonly createdAt?: string;
+  readonly currentTaskId?: string | null;
+  readonly parent?: {
+    readonly agentId: string;
+    readonly runId: string;
+    readonly statePath: string;
+    readonly conversationId?: string | null;
+    readonly executionPolicy?: Readonly<Record<string, unknown>>;
+  };
+  readonly decisionQuestions?: Readonly<Record<string, { readonly questionHash: string; readonly taskId?: string | null; readonly runId?: string | null }>>;
+  readonly actions?: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * The project's task list (plugin `screen/tasks.py`, unit 30): every brief in the shape of `ProjectTaskEntry`, except
+ * that a run names the Main run that started it (`origin`, whose request is in `origins` once) and carries its report's
+ * beginning (`result.lead`) for the host to summarize.
+ */
+export interface TasksSnapshot extends ScreenHeader {
+  readonly briefs: readonly Readonly<Record<string, unknown>>[];
+  readonly origins: Readonly<Record<string, { readonly agentId: string; readonly runId: string; readonly request: string }>>;
 }

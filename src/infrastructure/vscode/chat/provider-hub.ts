@@ -1,5 +1,5 @@
 /** Provider domain of the main chat: Codex, Claude and Antigravity CLI status shared across panels. */
-import type { ClientMessageOf, ManagedPanel, PostMessage, RuntimeConnection } from "./managed-panel";
+import type { ClientMessageOf, ManagedPanel, PostMessage, RuntimeConnection } from "./panels/managed-panel";
 import type { HostMessage } from "../../../protocol/messages";
 import type { AgentModelSetting } from "../../../common/types/agent-models";
 import { PROVIDER_LABELS, type FactorySoftwareId } from "../../../common/types/provider";
@@ -14,6 +14,7 @@ import { readProviderModels } from "../../agent-factory/providers/models/model-c
 import { readProviderVersionCatalog } from "../../agent-factory/providers/setup/version-catalog";
 import { pythonAvailable, readFactoryDependencies, setupLaunch, SETUP_TARGETS, type SetupTarget } from "../../agent-factory/providers/setup/setup";
 import { installManagedSoftware, managedSoftwareComplete, managedToolsRoot } from "../../agent-factory/providers/setup/managed-tools";
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { configureFactorySoftware, defaultPythonCommand } from "../../agent-factory/providers/setup/process-environment";
@@ -194,7 +195,9 @@ export class ProviderHub implements vscode.Disposable {
 
   /**
    * Install Python, Git, Node.js and PyYAML into the recommended tools folder when they are not there yet, without
-   * administrator rights. Runs by itself at startup; `force` repairs or retries from the providers tab.
+   * administrator rights. Runs by itself at startup; `force` repairs or retries from the providers tab. The plugin's
+   * `tools.py install` is the tools tree's one writer (unit P15, K25); the extension's own install is only the
+   * bootstrap before a plugin and its Python can run.
    */
   public ensureManagedSoftware(force = false): Promise<void> {
     if (this.managedInstall) return this.managedInstall;
@@ -203,7 +206,9 @@ export class ProviderHub implements vscode.Disposable {
       const publish = (state: typeof this.managedState) => { this.managedState = state; return this.publishSetupState(); };
       try {
         await publish({ state: "installing", step: "download" });
-        await installManagedSoftware({ onStep: step => { void publish({ state: "installing", step }); } });
+        const plugin = await this.pluginTools();
+        if (plugin) await installWithPlugin(plugin.python, plugin.script);
+        else await installManagedSoftware({ onStep: step => { void publish({ state: "installing", step }); } });
         this.managedState = { state: "ready" };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -276,6 +281,14 @@ export class ProviderHub implements vscode.Disposable {
       if (installAfter) await this.checkTestTools(managed, "setup");
     })();
     return this.testToolsCheck;
+  }
+
+  /** The plugin's `tools.py` and a Python that runs it, when both are there; otherwise the bootstrap installs. */
+  private async pluginTools(): Promise<{ readonly python: string; readonly script: string } | undefined> {
+    const located = await this.locatedRuntime();
+    const script = "path" in located ? join(located.path, "scripts", "tools.py") : undefined;
+    const python = effectiveFactoryPaths().python || defaultPythonCommand();
+    return script && existsSync(script) && await pythonAvailable(python) ? { python, script } : undefined;
   }
 
   /** The plugin root a chat connection uses, found by the same rules and overrides as the connection itself. */
@@ -465,4 +478,16 @@ export class ProviderHub implements vscode.Disposable {
     }
     return providers;
   }
+}
+
+/** `tools.py install`: the plugin installs or repairs the managed environment and answers with JSON (K25). */
+function installWithPlugin(python: string, script: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(python, [script, "install"], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      let value: { readonly error?: { readonly message?: string } } | undefined;
+      try { value = JSON.parse(stdout || "{}"); } catch { value = undefined; }
+      if (value?.error || error) reject(new Error(value?.error?.message || stderr.trim() || error?.message || "tools.py install failed"));
+      else resolve();
+    });
+  });
 }

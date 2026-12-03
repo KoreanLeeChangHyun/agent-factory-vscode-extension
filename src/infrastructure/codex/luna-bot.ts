@@ -1,5 +1,5 @@
 import { streamBotTurn } from "./bot-stream";
-import { isBotModel } from "../../modules/chat/bot-model";
+import { isBotModel } from "../../modules/bots";
 import { execFile, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

@@ -1,6 +1,5 @@
 {
  "keyframes": [
-  "static/css/base/motion.css @keyframes maestro-activity-pulse",
   "static/css/base/motion.css @keyframes maestro-status-dot-pulse",
   "static/css/base/motion.css @keyframes orbit-spin",
   "static/css/base/motion.css @keyframes run-status-dot-breathe",
@@ -9,18 +8,14 @@
   "static/css/chat/welcome.css @keyframes af-galaxy-spin",
   "static/css/chat/welcome.css @keyframes af-solo-arcs",
   "static/css/chat/welcome.css @keyframes af-solo-orbit",
-  "static/css/control-docs.css @keyframes docs-sync-turn",
-  "static/css/control-flow.css @keyframes work-owner-compact-spin",
-  "static/css/control-flow.css @keyframes work-pulse",
+  "static/css/control/flow.css @keyframes work-pulse",
   "static/css/domain-center.css @keyframes domain-running-pulse"
  ],
  "dots": {
   "static/css/chat/composer.css": 2,
   "static/css/chat/conductor-queue.css": 1,
-  "static/css/chat/maestro.css": 4,
   "static/css/chat/settings.css": 3,
-  "static/css/chat/task-flow.css": 1,
-  "static/css/control-flow.css": 2,
+  "static/css/control/flow.css": 1,
   "static/css/loading-animation-gallery.css": 3
  },
  "buttons": [
@@ -57,8 +52,7 @@
   "static/css/chat/settings.css .model-picker-button",
   "static/css/chat/status.css .af-button",
   "static/css/chat/status.css .maestro-button",
-  "static/css/control-docs.css .maestro-button",
-  "static/css/control-flow.css .maestro-button",
+  "static/css/control/flow.css .maestro-button",
   "static/css/role-pools.css .performer-row-button",
   "static/css/settings-home.css .model-picker-button"
  ],
@@ -67,7 +61,7 @@
   "static/css/chat/composer.css .attachment-chip",
   "static/css/chat/timeline/timeline.css .secure-key-chip",
   "static/css/chat/timeline/timeline.css .shell-badge",
-  "static/css/control-flow.css .flow-state-badge",
+  "static/css/control/flow.css .flow-state-badge",
   "static/css/loading-animation-gallery.css .current-badge"
  ],
  "note": "Component definitions outside static/css/base/components/ at refactoring unit E12 (2026-12-02). Entries may only be removed; see docs/skills/design-refactoring-plan."

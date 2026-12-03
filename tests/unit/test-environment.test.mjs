@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import { importTypeScript } from '../support/import-typescript.mjs';
 
-const { parseTestEnvironmentRequest } = await importTypeScript('src/protocol/test-environment.ts');
+const { parseTestEnvironmentRequest } = await importTypeScript('src/protocol/features/test-environment.ts');
 const valid = { type: 'testing.request', requestId: 'request-one', action: 'start', profile: 'browser-one' };
 test('test settings reject traversal, fabricated sessions and CLI human verdicts', () => {
   assert.deepEqual(parseTestEnvironmentRequest(valid), valid);
@@ -24,18 +24,22 @@ async function hubFixture(call) {
     runtime: async () => ({ available: true, client: { testing: call } }) });
   return { hub, opened, messages, panel: { panel: {} } };
 }
-test('browser start prepares dependencies before launching; command targets need no browser install', async () => {
+// `testing.py start` runs the setup a browser environment needs by itself and reports it in `dependencies` (unit P15,
+// K35); the plugin's test_testing StartSetupTests holds the setup rule. The hub only starts and shows the result.
+test('start leaves the setup to the plugin and shows the setup it reports', async () => {
   for (const kind of ['browser', 'command']) {
     const calls = [];
+    const setup = { ready: true, steps: ['chromium'] };
     const fixture = await hubFixture(async command => {
       calls.push(command);
-      return command === 'environments' ? { profiles: [{ id: 'browser-one', manifest: { environment: { kind } } }] } : {};
+      return command === 'environments' ? { profiles: [{ id: 'browser-one', manifest: { environment: { kind } } }] }
+        : command === 'start' && kind === 'browser' ? { session: 'test-one', dependencies: setup } : {};
     });
     await fixture.hub.handleMessage(fixture.panel, valid);
-    assert.equal(calls.includes('setup'), kind === 'browser');
-    if (kind === 'browser') assert.ok(calls.indexOf('setup') < calls.indexOf('start'));
+    assert.equal(calls.includes('setup'), false, 'the extension never runs the setup before a start');
     assert.equal(fixture.messages.at(-1).busy, false);
     assert.equal(fixture.messages.at(-1).error, undefined);
+    assert.deepEqual(fixture.messages.at(-1).dependencies, kind === 'browser' ? setup : undefined);
   }
 });
 test('review opens only the runtime loopback capability URL; failures never look successful', async () => {
@@ -47,15 +51,15 @@ test('review opens only the runtime loopback capability URL; failures never look
     assert.equal(Boolean(fixture.messages.at(-1).error), !fixture.opened.length);
   }
 });
-test('failed setup preserves the error and never launches the target', async () => {
+test('a setup the plugin could not finish is shown as the start error', async () => {
   const calls = [];
   const fixture = await hubFixture(async command => {
     calls.push(command);
-    if (command === 'setup') throw new Error('Chromium launch failed');
+    if (command === 'start') throw new Error('Chromium launch failed');
     return { profiles: [{ id: 'browser-one', manifest: { environment: { kind: 'browser' } } }] };
   });
   await fixture.hub.handleMessage(fixture.panel, valid);
-  assert.deepEqual(calls, ['environments', 'setup']);
+  assert.deepEqual(calls, ['environments', 'start']);
   assert.match(fixture.messages.at(-1).error, /Chromium launch failed/);
 });
 test('failed target startup retains its session and failure cause for recovery', async () => {

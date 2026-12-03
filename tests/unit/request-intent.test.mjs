@@ -8,11 +8,11 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 
 const { parseInterviewQuestion, parseIntentAnswerBinding } = await importTypeScript('src/common/types/business-mode.ts');
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
-const { executionArguments } = await importTypeScript('src/infrastructure/agent-factory/runtime/runtime-process.ts');
+const { executionArguments } = await importTypeScript('src/infrastructure/agent-factory/runtime/records/process.ts');
 const { mergePendingSends } = await importTypeScript('src/modules/chat/pending-sends.ts');
-const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
-const { progressUpdates } = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/run-events.ts');
+const { progressUpdates } = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/events.ts');
 const intent = { agentId: 'main', requestId: 'request-one', questionId: 'audience', revision: 2 };
 const question = { id: 'audience', current: 1, total: 1, text: 'Who can use it?', yesNo: false, intent,
   options: [{ value: 'team', label: 'Team', pros: 'Private', cons: 'Restricted' },
@@ -71,7 +71,7 @@ test('answer bindings require an explicitly compatible runtime', async () => {
 test('a bound answer keeps its source owner and captured execution mode without semantic rerouting', async () => {
   const observed = [];
   const controller = new ChatSessionController({}, {}, 'main', { maxSessions: 3,
-    semanticInference: async () => { throw Error('An explicit answer must not be inferred again'); } });
+    router: { route: async () => { throw Error('An explicit answer must not be routed again'); }, reroute: async () => [] } });
   controller.sendAndDrainQueue = async (text, attachments, execution) => observed.push({ owner: 'main', execution });
   controller.runOnLane = async (lane, item) => observed.push({ owner: lane.agentId, execution: item.execution });
   await controller.send('team', [], { taskMode: 'orchestrate', intentAnswer: intent });

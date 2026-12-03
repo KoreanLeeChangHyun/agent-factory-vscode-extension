@@ -20,7 +20,7 @@ test("browser image bytes reach the plugin contract on submit and send", async f
     importTypeScript("src/common/image-input.ts"),
     importTypeScript("src/infrastructure/vscode/attachments/image-attachment-store.ts"),
     importTypeScript("src/modules/chat/session-controller.ts"),
-    importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts")
+    importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts")
   ]);
   const expected = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from("fixed-png-payload")]);
   const browserMessage = parseClientMessage({

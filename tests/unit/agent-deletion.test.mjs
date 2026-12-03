@@ -3,7 +3,7 @@ import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
 test("agent deletion validates identity, acknowledgement and invalidates session caches", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/project");
   let agents = [{ agentId: "main-one", role: "main", sessionId: "native-one" }];
   const calls = [];
@@ -23,7 +23,7 @@ test("agent deletion validates identity, acknowledgement and invalidates session
 });
 
 test("agent deletion preview and task-inclusive deletion use explicit runtime flags", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/project");
   const calls = [];
   client.command = async args => {
@@ -41,7 +41,7 @@ test("agent deletion preview and task-inclusive deletion use explicit runtime fl
 });
 
 test("failed or mismatched agent deletion preserves cached sessions", async () => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/project");
   client.command = async () => ({ agents: [{ agentId: "main-one", role: "main", sessionId: "native-one" }] });
   const before = await client.listSessions();
@@ -57,7 +57,7 @@ const { createRequire } = await import("node:module");
 const { runInNewContext } = await import("node:vm");
 const { build } = await import("esbuild");
 const require = createRequire(import.meta.url);
-const bundle = await build({ entryPoints: ["src/infrastructure/vscode/chat/chat-panel-manager.ts"], bundle: true,
+const bundle = await build({ entryPoints: ["src/infrastructure/vscode/chat/panels/chat-panel-manager.ts"], bundle: true,
   write: false, platform: "node", format: "cjs", external: ["vscode"] });
 const module = { exports: {} };
 const vscode = { workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) }, window: {} };
@@ -140,7 +140,7 @@ test("real Host client removes only the selected agent and fresh clients see phy
   const { join, dirname } = await import("node:path");
   const { execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const base = await mkdtemp(join(tmpdir(), "af-agent-delete-"));
   t.after(() => rm(base, { recursive: true, force: true }));
   const project = join(base, "project"), home = join(base, "home");

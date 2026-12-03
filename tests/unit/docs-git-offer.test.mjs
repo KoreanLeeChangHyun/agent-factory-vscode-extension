@@ -22,9 +22,16 @@ test('a project without Git is offered a repository, then a mode; tracked bundle
   const root = mkdtempSync(path.join(tmpdir(), 'docs-git-offer-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const calls = [];
+  // The fake plugin (exec.py docs-git, K27) runs Git; the offer only asks and names the action.
+  const status = { repository: false, docsRepository: false, mode: null, suggestedMode: 'project', managed: false, trackedIgnored: [], conflict: null };
   const client = { docsGit: async (action, mode) => {
     calls.push([action, mode]);
-    if (action === 'status') return { repository: false, docsRepository: false, mode: null, suggestedMode: 'project', managed: false, trackedIgnored: [], conflict: null };
+    if (action === 'status') return status;
+    if (action === 'init') { execFileSync('git', ['init', '-q'], { cwd: root }); return { ...status, repository: true }; }
+    if (action === 'untrack') {
+      execFileSync('git', ['rm', '--cached', '-q', 'docs/artifact/evidence/run.zip'], { cwd: root });
+      return { ...status, repository: true, mode: 'project', managed: true, untracked: ['artifact/evidence/run.zip'] };
+    }
     mkdirSync(path.join(root, 'docs/artifact/evidence'), { recursive: true });
     writeFileSync(path.join(root, 'docs/artifact/evidence/run.zip'), '');
     execFileSync('git', ['add', 'docs/artifact/evidence/run.zip'], { cwd: root });
@@ -32,12 +39,22 @@ test('a project without Git is offered a repository, then a mode; tracked bundle
   } };
   const { offer, shown } = await offerFixture([0, 0, 0]);
   await offer.check(root, client);
-  assert.deepEqual(calls, [['status', undefined], ['apply', 'project']]);
+  assert.deepEqual(calls, [['status', undefined], ['init', undefined], ['apply', 'project'], ['untrack', undefined]]);
   assert.equal(shown[1].items.length, 4, 'three modes, suggested first, then later');
   assert.equal(shown.length, 3);
   assert.equal(execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }), '', 'the bundle left the index');
   await offer.check(root, client);
-  assert.equal(calls.length, 2, 'a project is asked once per session');
+  assert.equal(calls.length, 4, 'a project is asked once per session');
+});
+
+test('untracking is the plugin\'s: declining leaves the index alone', async () => {
+  const calls = [];
+  const client = { docsGit: async (action, mode) => { calls.push(action);
+    return { repository: true, docsRepository: false, mode: action === 'status' ? null : mode, suggestedMode: 'project', managed: true,
+      trackedIgnored: action === 'apply' ? ['a.zip'] : [], conflict: null }; } };
+  const { offer } = await offerFixture([0, 1]);
+  await offer.check('/project/decline', client);
+  assert.deepEqual(calls, ['status', 'apply']);
 });
 
 test('later is remembered and a recorded mode asks nothing', async () => {

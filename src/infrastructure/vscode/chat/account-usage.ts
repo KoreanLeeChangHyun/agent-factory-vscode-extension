@@ -1,7 +1,7 @@
 /** Usage domain of the main chat: per-provider account windows shown in the status bar. */
-import type { AccountLimits } from "../../agent-factory/runtime/agent-client";
+import type { AccountLimits } from "../../agent-factory/runtime/client/agent-client";
 import type { AccountUsage } from "../../../protocol/messages";
-import type { ManagedPanel, PostMessage } from "./managed-panel";
+import type { ManagedPanel, PostMessage } from "./panels/managed-panel";
 import { readAntigravityUsage } from "../../agent-factory/providers/accounts/antigravity-usage";
 import { diagnostics, describeError, startTimer } from "../../../common/diagnostics";
 import * as vscode from "vscode";

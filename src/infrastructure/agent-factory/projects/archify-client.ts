@@ -3,15 +3,8 @@ import { rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-export interface ArchifyPreview {
-  readonly title: string;
-  readonly type: "architecture" | "sequence" | "erd";
-  readonly svg: string;
-  readonly styles: string;
-  /** The pinned official interactive viewer, returned only when requested. */
-  readonly html?: string;
-}
+import type { ArchifyPreview } from "../../../protocol/features/control-center";
+export type { ArchifyPreview } from "../../../protocol/features/control-center";
 
 /** One official renderer finding: what is wrong and, when the renderer knows it, where in the JSON. */
 export interface ArchifyDiagnostic {

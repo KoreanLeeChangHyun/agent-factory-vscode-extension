@@ -216,14 +216,14 @@ test("ordinary submission ignores stale Goal selection and native Goal updates",
 
 test("host derives the objective from chat text and rejects blank goals before dispatch", async () => {
   const { transform } = await import("esbuild");
-  const hostSource = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+  const hostSource = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url), "utf8");
   const method = hostSource.slice(hostSource.indexOf("  private async sendChat("), hostSource.indexOf("  private statusItemsWrite:"));
   const { code } = await transform(method.replace("private async sendChat(", "async function sendChat("), { loader: "ts" });
   const sendChat = runInNewContext(code + "\nsendChat;", { taskExecution: () => ({}) });
   const calls = [];
   let isolation = false;
   // No provider has run out here, so the automatic provider switch changes nothing.
-  const host = { context: {}, chatQueue: { outbox: () => undefined, dispatch: (target, input) => void target.controller.send(input.text, input.prepared, input.execution, () => {}) }, async ensureController() {}, async post() {}, workIsolation: () => isolation, async providerSwitch() {} };
+  const host = { context: {}, chatQueue: { outbox: () => undefined, dispatch: (target, input) => void target.controller.send(input.text, input.prepared, input.execution, () => {}) }, async ensureController() {}, async post() {}, workUnits: { workIsolation: () => isolation }, async providerSwitch() {} };
   const managed = {
     state: { role: "main", panelId: "panel" },
     controller: { async send(text, attachments, execution, onStarted) { calls.push(execution); onStarted(); } }

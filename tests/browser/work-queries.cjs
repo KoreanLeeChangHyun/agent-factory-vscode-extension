@@ -487,7 +487,7 @@ async function checkWorkQueries(page) {
       animations: [...new Set(icon.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations === Infinity).map(animation => animation.animationName))] }; }));
   assert.deepEqual(helperMarks, Array(2).fill({ who: 'helper', ring: 0, dots: 3, label: '보조자 진행 중', animations: ['work-pulse'] }), 'Helpers at work have the three-dot pulse (message c885cc25)');
   // Only the helpers' dots and the activity line's beat move in an owner's area (Human 2026-11-15, messages 4bbb5a5e, c885cc25).
-  assert.deepEqual(await page.evaluate(() => [...new Set(document.getAnimations().filter(animation => animation.effect?.target?.closest?.('.work-owner')).map(animation => animation.animationName))].sort()), ['work-owner-beat', 'work-pulse'], 'Only the helper dots and the activity beat move');
+  assert.deepEqual(await page.evaluate(() => [...new Set(document.getAnimations().filter(animation => animation.effect?.target?.closest?.('.work-owner')).map(animation => animation.animationName))].sort()), ['af-status-pulse', 'work-pulse'], 'Only the helper dots and the activity beat (the shared status dot) move');
   assert.equal(await ownerArea('A03').locator('[data-kind="activity"]').getAttribute('data-helper-wait'), null, 'The owner\'s own work leads the activity line');
   // Under reduced motion nothing moves, and the shapes alone still tell the owner from the helpers.
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -534,14 +534,16 @@ async function checkWorkQueries(page) {
   // No state tag in the header (Human 2026-11-25, message 61be19b4); the area keeps its state and the activity line tells it.
   assert.equal(await ownerArea('A03').locator('.work-owner-status').count(), 0, 'A working owner shows no header tag');
   assert.equal(await ownerArea('A03').getAttribute('data-owner-state'), 'working');
-  assert.deepEqual(await activityLine('A03').locator('.work-activity-beat').evaluate(beat => beat.getAnimations().map(animation => animation.animationName)), ['work-owner-beat'], 'The activity line beats');
+  assert.deepEqual(await activityLine('A03').locator('.work-activity-beat').evaluate(beat => beat.getAnimations().map(animation => animation.animationName)), ['af-status-pulse'], 'The activity line beats');
   await tree.screenshot({ path: path.join(out, 'work-queries-owner-state.png') });
   // A query the chosen owner never took has failed, not waiting (Human 2026-11-30, message 3758e2d1, "@A04 안고치냐"): A03's
   // provider move failed before any run, and the owner line said "지정한 세션으로 보냈습니다 · 대기 1".
   const neverTaken = (queries, failedIndex) => {
     const chat = owner('chat-act', 'main-act', 'A03', queries);
     chat.outputs[0].runs = chat.outputs[0].runs.filter((_, index) => index !== failedIndex);
-    Object.assign(chat.routes[failedIndex], { explanation: '지정한 세션으로 보냈습니다.', sessionStatus: 'failed', sessionError: 'codex executable was not found' });
+    // The start failure as the queue ledger records it (route.startFailure, unit E11 e34f857); `sessionError` stays for the chat's tooltip.
+    Object.assign(chat.routes[failedIndex], { explanation: '지정한 세션으로 보냈습니다.', sessionError: 'codex executable was not found',
+      startFailure: { code: 'start_failed', message: 'codex executable was not found' } });
     return chat;
   };
   await replace(neverTaken([{ request: '설계 질의', status: 'completed' }, { request: '인터뷰 답변', status: 'waiting' }], 1));

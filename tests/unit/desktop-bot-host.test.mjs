@@ -31,8 +31,8 @@ async function load(file) {
   return import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 }
 
-const policy = await load("modules/chat/desktop-bot.ts");
-const { DesktopBotHost } = await load("infrastructure/vscode/chat/desktop-bot-host.ts");
+const policy = await load("modules/bots/desktop-bot.ts");
+const { DesktopBotHost } = await load("infrastructure/vscode/bots/desktop-bot-host.ts");
 
 test("only an Extension Host on the user's own desktop may start the bot app", function () {
   const base = { uiKind: "desktop", appDir: "/ext/desktop-bot", electron: "/ext/desktop-bot/node_modules/electron/dist/electron" };

@@ -1,19 +1,17 @@
-import { addressedSessionNumber } from "./session-address";
 import { localize, type LocalizedMessage } from "../../common/localization";
 import { runStatus } from "../../common/run-status";
 import type { ActivityDetails, MessageSubmission } from "../../protocol/messages";
 import { SessionDecisions, type DecisionApproval, type DecisionExecution } from "../decisions/index";
-import { failedStart } from "../chat-queue/index";
+import { errorCode, failedStart, inputDispatchId, LedgerRefusal } from "../chat-queue/index";
 import { followRun, presentEndedRun } from "../chat-runs/index";
 import { randomUUID } from "node:crypto";
 import type { AttachmentReference } from "../../common/types/attachment";
-import type { AgentRuntimeClient, ContextObservation, HandoffStatus } from "../../infrastructure/agent-factory/runtime/agent-client";
-import type { ConversationCompaction } from "../../infrastructure/agent-factory/runtime/runtime-types";
+import type { AgentRuntimeClient, ContextObservation, HandoffStatus } from "../../infrastructure/agent-factory/runtime/client/agent-client";
+import type { ConversationCompaction } from "../../infrastructure/agent-factory/runtime/records/types";
 import { mergePendingSends, runtimeImages, type PendingSend } from "./pending-sends";
-import { diagnostics, describeError } from "../../common/diagnostics";
+import { diagnostics } from "../../common/diagnostics";
 import { ChatOutputPresenter, type ChatOutput, type MessageRoute, type PresentedRun } from "./output-presenter";
-import { selectSession, semanticExecution, type SemanticInference, type SessionSelection, type SessionTopic } from "./semantic-dialogue";
-import { routingTopic, type RoutingCandidate, type RoutingDecisionMethod, type RoutingRecordEvent } from "./routing-record";
+import { routerModel, routingFallback, routingMessage, routingSelection, RoutingRefusal, type ConductorRouter, type RoutingDecision, type RoutingMove, type RoutingState } from "../conductor/index";
 
 const log = diagnostics("controller");
 
@@ -21,6 +19,7 @@ export { withAttachmentReferences, runtimeImages } from "./pending-sends";
 export { delegatedModelGuidance, orchestratorGuidance, orchestratorModeGuidance, taskWorkspaceGuidance, workIsolationUnavailableGuidance } from "./delegation-guidance";
 import type { ExecutionOptions, NativeGoal, GoalAction, AccountLimits } from "../../common/types/agent-runtime";
 import { modelProvider } from "../composer-settings/index";
+import { OwnerSessions } from "../owners/index";
 
 export interface SessionControllerEvents {
   readonly onRoute?: (route: MessageRoute) => void;
@@ -59,18 +58,21 @@ export interface SessionControllerEvents {
 }
 
 export interface SessionControllerOptions {
-  /** Host-provided, tool-free model inference for topic routing and response synthesis. */
-  readonly semanticInference?: SemanticInference;
+  /**
+   * The plugin's routing of this chat (unit E8; `conductor_queue.py route|reroute`): which session takes a distributed
+   * message, the log of that decision and the message's place in that session's ledger. Without it every message stays
+   * on the primary session.
+   */
+  readonly router?: ConductorRouter;
+  /** The chat (panel) the plugin's routing log names. */
+  readonly chatId?: string;
+  /** Whether a message was sent as secure input; the plugin keeps no text of it in its log. */
+  readonly secureInput?: (messageId: string) => boolean;
   /** Read current user annotations at routing time, including edits after this controller was created. */
   readonly sessionLabel?: (agentId: string) => string | undefined;
-  /** The Main session of this chat that holds a fixed number (A04), for a message that addresses it by number. */
-  readonly sessionByNumber?: (number: string) => string | undefined;
   /** Whether this session ever had a message or run; a session the Human added with "+" has none until its first message. */
   readonly sessionStarted?: (agentId: string) => boolean;
-  /**
-   * Whether this conductor chat's open owner sessions have reached the Human's owner-session count. Then the router adds
-   * no session and gives the message to an open one (Human 2026-11-14, message fe40fb3e).
-   */
+  /** Whether the plugin refuses another owner now (`canAddOwner`); the router adds none then (Human 2026-11-14, fe40fb3e). */
   readonly sessionsFull?: () => boolean;
   /** The routed session's fixed number and the role the Human assigned to it; the session is told both with each message. */
   readonly sessionIdentity?: (agentId: string) => { readonly number?: string; readonly role?: string } | undefined;
@@ -79,18 +81,13 @@ export interface SessionControllerOptions {
    * room (Human decision 2026-11-10, message e5114790).
    */
   readonly sessionOwners?: () => readonly { readonly agentId: string; readonly number?: string; readonly role?: string }[];
-  /**
-   * An owner session the Human closed (Human 2026-11-10, message 79079e3b): the router, number addressing and free-session
-   * distribution never give it a message, and its number is never reused.
-   */
+  /** An owner the Human closed (the plugin's record; Human 2026-11-10, 79079e3b): it takes no message, its number stays. */
   readonly sessionClosed?: (agentId: string) => boolean;
-  /**
-   * An open owner session the owner window hides now ("숨긴 담당자", past its owner count; Human 2026-11-25, message
-   * c405bef5). Like a closed one it takes no new message from the router, a mention, a number or free-session
-   * distribution until it is shown again; its runs, conversation and answers to its own questions are kept.
-   */
+  /** An open owner past the owner count ("숨긴 담당자", the plugin's `hidden`; Human 2026-11-25, c405bef5): no new message. */
   readonly sessionHidden?: (agentId: string) => boolean;
-  /** Re-read labels the runtime keeps (Main can label its sessions) before a message is routed among several sessions. */
+  /** Numbers an owner session through the plugin (unit E9, `owner-add`) before its first message; none is given here. */
+  readonly numberSession?: (agentId: string) => Promise<string | undefined>;
+  /** Re-reads the plugin's owner set (numbers, labels, hidden owners) before a message is routed among several sessions. */
   readonly refreshSessionLabels?: () => Promise<void>;
   /** Explicit host opt-in for a Main created with --handoff-experiment. */
   readonly handoffExperiment?: boolean;
@@ -142,11 +139,6 @@ export interface SessionControllerOptions {
    * With it, a message for another provider continues the same session on that provider instead of another session.
    */
   readonly migrateSession?: (agentId: string, model: string, reasoningEffort: ExecutionOptions["reasoningEffort"]) => Promise<void>;
-  /**
-   * Durable distributor record (Human 2026-11-15, message 10a88815): each step of a distributed message's assignment,
-   * for later analysis. It must not throw or wait; a failed record never changes the assignment.
-   */
-  readonly routingRecord?: (record: RoutingRecordEvent & { readonly at: string }) => void;
 }
 
 const INTERNAL_SESSION = /^(.+)-c(\d+)$/;
@@ -207,14 +199,12 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
   private topicsLoaded = false;
   private topicsLoading?: Promise<void>;
   private readonly bindingWaiters = new Set<() => void>();
-  /** Sessions whose conversation is being replaced or compacted: they take no new turn until it is done. */
-  private readonly sessionResets = new Set<string>();
-  /** Of those, the sessions being compacted now. */
-  private readonly sessionCompactions = new Set<string>();
   /** Called at each change of this chat's running sessions, so a reset can wait for its session to finish. */
   private readonly idleWaiters = new Set<() => void>();
-  /** When each distributed message reached this chat, for the wait its `started` record reports. */
-  protected readonly receivedAt = new Map<string, number>();
+  /** Owner sessions taking their ledger batch now, so a second delivery does not take it twice. */
+  private readonly taking = new Set<string>();
+  /** A `reroute` is on its way; another waits for it instead of starting beside it. */
+  private rerouting?: Promise<void>;
 
   public constructor(
     protected readonly runtime: AgentRuntimeClient,
@@ -226,6 +216,9 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
     this.agentId = agentId;
     this.output = new ChatOutputPresenter(value => this.events.onOutput?.(value));
   }
+
+  /** Whether a message of this chat waits for the plugin's routing decision now (the conductor tab spins). */
+  public get routing(): boolean { return this.routedSends.length > 0; }
 
   public get running(): boolean {
     return this.busy || (this.goalControlPending && this.pendingGoalAction === "reopen") || this.lanes.some(lane => lane.busy);
@@ -275,37 +268,8 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
     if (runId) this.traceRoute(execution, { follows: runId, followKind: kind });
   }
 
-  /** Appends one distributor record for a distributed message; a failing record never reaches the assignment. */
-  protected record(execution: ExecutionOptions, event: RoutingRecordEvent): void {
-    if (!this.options.routingRecord || !this.distributed(execution) || !event.messageId) return;
-    if (event.event === "started" || event.event === "failed" || event.event === "cancelled") this.receivedAt.delete(event.messageId);
-    try { this.options.routingRecord({ ...event, at: new Date().toISOString() }); }
-    catch (error) { log.warn("routing.record.failed", { messageId: event.messageId, event: event.event, error: describeError(error) }); }
-  }
-
   private sessionNumber(agentId: string): string | undefined {
     try { return this.options.sessionIdentity?.(agentId)?.number; } catch { return undefined; }
-  }
-
-  private recordStarted(execution: ExecutionOptions, agentId: string, runId: string | undefined): void {
-    const messageId = execution.messageId;
-    if (!messageId || !this.options.routingRecord) return;
-    const received = this.receivedAt.get(messageId);
-    this.record(execution, { event: "started", messageId, agentId, number: this.sessionNumber(agentId), runId,
-      ...(received === undefined ? {} : { waitMs: Date.now() - received }) });
-  }
-
-  /** Every session of this chat as the distributor saw it at its decision, closed ones included and marked. */
-  private routingCandidates(inventory: ReadonlyMap<string, readonly { readonly role: string; readonly text: string }[]>): RoutingCandidate[] {
-    const ids = [...new Set([this.agentId!, ...this.lanes.map(lane => lane.agentId), ...inventory.keys()])];
-    return ids.map(agentId => {
-      const identity = this.options.sessionIdentity?.(agentId);
-      const topic = routingTopic(inventory.get(agentId));
-      return { agentId, ...(identity?.number ? { number: identity.number } : {}), ...(identity?.role ? { role: identity.role } : {}),
-        busy: this.sessionActive(agentId), waiting: this.assignedSends.filter(queued => queued.target === agentId).length
-          + (this.lanes.find(lane => lane.agentId === agentId)?.followUps.length ?? 0),
-        ...(topic ? { topic } : {}), closed: this.closed(agentId), ...(this.hidden(agentId) ? { hidden: true } : {}) };
-    });
   }
 
   private async providerOf(agentId: string): Promise<string | undefined> {
@@ -314,14 +278,6 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
     const provider = await this.options.sessionProvider(agentId).catch(() => undefined);
     if (provider) this.sessionProviders.set(agentId, provider);
     return provider;
-  }
-
-  /** Whether a session can take a message for this execution's model: same provider, or a session not created yet. */
-  private providerCompatible(agentId: string, execution: ExecutionOptions): boolean {
-    // A session that can move to the message's provider takes it; the move happens when the message is dispatched.
-    if (this.options.migrateSession) return true;
-    const known = this.sessionProviders.get(agentId);
-    return !execution.model || !known || known === modelProvider(execution.model);
   }
 
   /**
@@ -350,8 +306,6 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
     log.info("routing.provider", { messageId: item.execution.messageId, agentId: lane.agentId, provider, from });
     this.traceRoute(item.execution, { status: "completed", request: item.text, agentId: lane.agentId, selection: "free", reason: "provider-switch",
       explanation: `${from} → ${provider}` });
-    if (item.execution.messageId) this.record(item.execution, { event: "decided", messageId: item.execution.messageId, method: "provider-switch", candidates: [],
-      reason: `${from} → ${provider}`, agentId: lane.agentId, number: this.sessionNumber(lane.agentId) });
     if (!lane.busy && !lane.uncertain) return this.runOnLane(lane, item, false);
     const target = lane;
     return new Promise<void>(resolve => {
@@ -362,10 +316,11 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
 
   /** A message another session may answer now: an independent, ordinary message while the primary session works. */
   private laneEligible(execution: ExecutionOptions): boolean {
-    return Boolean(this.agentId) && this.semanticEligible(execution);
+    return Boolean(this.agentId) && this.distributable(execution);
   }
 
-  private semanticEligible(execution: ExecutionOptions): boolean {
+  /** A message the chat may give to any of its sessions; the plugin's routing chooses which. */
+  private distributable(execution: ExecutionOptions): boolean {
     // Explicit sources must pass through the runtime's revision checks and evidence ledger.
     return !execution.documentContext && this.distributed(execution) &&
       this.sessionLimit > 1 && !this.options.handoffExperiment &&
@@ -405,43 +360,23 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
    * Called when the owner window's shown owners change: messages waiting for an owner that was just hidden move to a
    * shown one, and messages that waited for every owner of this chat to be shown again start.
    */
-  public ownersChanged(): void { this.drainRouted(); }
+  public ownersChanged(): void { void this.rerouteWaiting(true); }
 
   /** Whether this session may receive a new message now: neither closed nor hidden. */
   private assignable(agentId: string): boolean {
     return !this.closed(agentId) && !this.hidden(agentId);
   }
 
-  /** The next internal session identity: never one in use and never a closed session's, so a number is not reused. */
-  private nextLaneId(): string {
-    let index = 1;
-    // A session the Human added with "+" is numbered before it has a lane; its identity stays its own.
-    while (this.lanes.some(lane => lane.agentId === `${this.agentId}-c${index}`) || this.closed(`${this.agentId}-c${index}`)
-      || this.options.conductorChat === true && this.options.sessionIdentity?.(`${this.agentId}-c${index}`)?.number) index++;
-    return `${this.agentId}-c${index}`;
-  }
+  /** The next internal session identity (modules/owners OwnerSessions). */
+  private nextLaneId(): string { return this.ownerSessions.nextId(); }
 
   /** Whether a new owner session may be added now; a conductor chat stops at the Human's owner-session count. */
   private canAddSession(): boolean {
     return this.options.conductorChat !== true || this.options.sessionsFull?.() !== true;
   }
 
-  /**
-   * An open, shown session for a message the router would give a new session when none can be added: idle first, then
-   * least waiting. Undefined when the owner window hides every owner of this chat.
-   */
-  private openSessionForNew(): string | undefined {
-    if (this.primaryAssignable() && !this.busy && !this.currentRunId && !this.sessionResets.has(this.agentId!)) return this.agentId!;
-    const open = this.lanes.filter(lane => this.assignable(lane.agentId));
-    const idle = open.find(lane => !lane.busy && !lane.uncertain && !lane.followUps.length && !this.sessionResets.has(lane.agentId));
-    if (idle) return idle.agentId;
-    const waiting = (agentId: string) => this.assignedSends.filter(item => item.target === agentId).length;
-    const shown = [...(this.primaryAssignable() ? [this.agentId!] : []), ...open.map(lane => lane.agentId)];
-    return shown.length ? shown.reduce((best, agentId) => waiting(agentId) < waiting(best) ? agentId : best) : undefined;
-  }
-
   private acquireLane(): ConcurrentLane | undefined {
-    const idle = this.lanes.find(lane => !lane.busy && this.assignable(lane.agentId) && !this.sessionResets.has(lane.agentId));
+    const idle = this.lanes.find(lane => !lane.busy && this.assignable(lane.agentId) && !this.ownerSessions.resetting(lane.agentId) && !this.taking.has(lane.agentId));
     if (idle) return idle;
     if (!this.canAddSession()) return undefined;
     // Closed sessions hold no turn, so they do not count against the concurrent sessions.
@@ -451,130 +386,37 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
     return lane;
   }
 
-  /**
-   * Adds an owner session to this conductor chat before its first message (Human 2026-11-13, message b2566df0: "+"
-   * numbers the session at once). Returns its identity; the host numbers it.
-   */
-  public addSession(): string | undefined {
-    if (!this.agentId || this.options.conductorChat !== true) return undefined;
-    const lane: ConcurrentLane = { agentId: this.nextLaneId(), created: false, busy: false, cancelRequested: false, followUps: [] };
-    this.lanes.push(lane);
-    return lane.agentId;
+  /** The owner sessions' lanes and their own operations: "+", stop, reset and compact (modules/owners, unit E9). */
+  public addSession(): string | undefined { return this.ownerSessions.add(); }
+  public forgetSession(agentId: string): void { this.ownerSessions.forget(agentId); }
+  public sessionRunning(agentId: string): boolean { return this.ownerSessions.running(agentId); }
+  /** In a turn now: a "@전체" mention reaches such an owner between its tool calls (Human 2026-11-16). */
+  public sessionInTurn(agentId: string): boolean { return this.assignable(agentId) && this.ownerSessions.active(agentId); }
+  public stopSession(agentId: string): Promise<void> { return this.ownerSessions.stop(agentId); }
+  public resetSession(agentId: string): Promise<{ readonly conversationId: string; readonly startedAt: string } | undefined> { return this.ownerSessions.reset(agentId); }
+  public sessionCompacting(agentId: string): boolean { return this.ownerSessions.compacting(agentId); }
+  public compactSession(agentId: string): Promise<ConversationCompaction> {
+    return this.ownerSessions.compact(agentId, () => ({ status: "unsupported" }), () => ({ status: "no-conversation" }));
   }
 
-  /** Whether an owner session of this chat (the primary one included) is working now or still has messages waiting for it. */
-  public sessionRunning(agentId: string): boolean {
-    if (agentId === this.agentId) return this.busy || Boolean(this.currentRunId);
-    const lane = this.lanes.find(value => value.agentId === agentId);
-    return Boolean(lane && (lane.busy || lane.uncertain || lane.followUps.length));
-  }
-
-  /**
-   * Whether the session is in a turn now; messages only waiting for it do not count. A "@전체" mention reaches such an
-   * owner between its tool calls instead of waiting behind its turn (Human 2026-11-16).
-   */
-  public sessionInTurn(agentId: string): boolean { return this.assignable(agentId) && this.sessionActive(agentId); }
-
-  /** Whether the session is in a turn now; messages only waiting for it do not count. */
-  private sessionActive(agentId: string): boolean {
-    if (agentId === this.agentId) return this.busy || Boolean(this.currentRunId);
-    const lane = this.lanes.find(value => value.agentId === agentId);
-    return Boolean(lane && (lane.busy || lane.uncertain));
-  }
-
-  /** Stops one owner session's running turn, as the chat's stop does for every session; finished work is not undone. */
-  public async stopSession(agentId: string): Promise<void> {
-    if (agentId === this.agentId) {
-      if (!this.busy && !this.currentRunId) return;
-      this.cancelRequested = true;
-      log.info("session.stop.requested", { agentId, runId: this.currentRunId });
-      await this.flushCancellation();
-      return;
-    }
-    const lane = this.lanes.find(value => value.agentId === agentId && value.busy);
-    if (!lane) return;
-    lane.cancelRequested = true;
-    log.info("session.stop.requested", { agentId, runId: lane.runId });
-    if (lane.runId) await this.runtime.cancel(lane.agentId, lane.runId).catch(() => undefined);
-  }
-
-  /**
-   * Starts one session of this chat on a new conversation (Human 2026-11-15, message fcda0521: reset per owner, not the
-   * whole chat). Only that session's runtime conversation and the topic routing remembers for it end; the other sessions,
-   * the timeline, waiting messages, numbers and helper runs stay. A working session finishes or stops first, and takes no
-   * new turn until its conversation is replaced. Returns the new conversation, or undefined for a session not started yet.
-   */
-  public async resetSession(agentId: string): Promise<{ readonly conversationId: string; readonly startedAt: string } | undefined> {
-    const lane = this.lanes.find(value => value.agentId === agentId);
-    if (!this.agentId || (agentId !== this.agentId && !lane && INTERNAL_SESSION.exec(agentId)?.[1] !== this.agentId)) {
-      throw new Error(localize("sessionTabs.reset.unavailable"));
-    }
-    if (this.sessionResets.has(agentId) || this.conversationResetInFlight) throw new Error(localize("sessionTabs.reset.busy"));
-    this.sessionResets.add(agentId);
-    try {
-      while (this.sessionActive(agentId)) {
-        if (this.disposed) throw new Error(localize("sessionTabs.reset.unavailable"));
-        await new Promise<void>(resolve => {
-          const done = () => { this.idleWaiters.delete(done); resolve(); };
-          this.idleWaiters.add(done);
-        });
-      }
-      if (this.disposed) throw new Error(localize("sessionTabs.reset.unavailable"));
-      // A topic index being read now would bring back this session's old topic after it is forgotten.
-      if (this.topicsLoading) await this.topicsLoading.catch(() => undefined);
-      const known = this.lanes.find(value => value.agentId === agentId);
-      const result = known && !known.created ? undefined : await this.runtime.resetConversation(agentId);
-      this.topics.delete(agentId);
-      log.info("session.reset", { agentId, conversationId: result?.conversationId });
-      return result;
-    } finally {
-      this.sessionResets.delete(agentId);
-      if (!this.disposed) {
-        // Messages that waited for this session continue on its new conversation.
-        const current = this.lanes.find(value => value.agentId === agentId);
-        const followUp = current && !current.busy && !current.uncertain ? current.followUps.shift() : undefined;
-        if (current && followUp) { this.events.onQueueChanged?.(this.queueLength); void this.runOnLane(current, followUp, true); }
-        this.drainRouted();
-      }
-    }
-  }
-
-  /** Whether the session's conversation is being compacted now. */
-  public sessionCompacting(agentId: string): boolean { return this.sessionCompactions.has(agentId); }
-
-  /**
-   * Compacts one session's conversation now (Human 2026-11-16, message cc65f550): it keeps its provider session and the
-   * gist of its conversation; only its context shrinks. A working session is not compacted (the Human compacts it after
-   * the turn ends; nothing is stopped for it). Messages for the session wait meanwhile and start on the compacted
-   * conversation; the other sessions are not touched.
-   */
-  public async compactSession(agentId: string): Promise<ConversationCompaction> {
-    const lane = this.lanes.find(value => value.agentId === agentId);
-    if (!this.agentId || (agentId !== this.agentId && !lane && INTERNAL_SESSION.exec(agentId)?.[1] !== this.agentId)) {
-      throw new Error(localize("sessionTabs.compact.unavailable"));
-    }
-    if (this.sessionResets.has(agentId) || this.conversationResetInFlight) throw new Error(localize("sessionTabs.compact.busy"));
-    if (this.sessionActive(agentId)) throw new Error(localize("sessionTabs.compact.running"));
-    if (lane && !lane.created) return { status: "no-conversation" };
-    if (!this.runtime.compactConversation) return { status: "unsupported" };
-    this.sessionResets.add(agentId);
-    this.sessionCompactions.add(agentId);
-    try {
-      const result = await this.runtime.compactConversation(agentId);
-      log.info("session.compact", { agentId, status: result.status, before: result.before?.usedTokens, after: result.after?.usedTokens });
-      return result;
-    } finally {
-      this.sessionCompactions.delete(agentId);
-      this.sessionResets.delete(agentId);
-      if (!this.disposed) {
-        // Messages that waited for this session continue on its compacted conversation.
-        const current = this.lanes.find(value => value.agentId === agentId);
-        const followUp = current && !current.busy && !current.uncertain ? current.followUps.shift() : undefined;
-        if (current && followUp) { this.events.onQueueChanged?.(this.queueLength); void this.runOnLane(current, followUp, true); }
-        this.drainRouted();
-      }
-    }
-  }
+  private readonly ownerSessions = new OwnerSessions<ConcurrentLane, ConversationCompaction>({
+    lanes: this.lanes, primary: () => this.agentId, conductorChat: () => this.options.conductorChat === true,
+    primaryBusy: () => this.busy || Boolean(this.currentRunId), primaryRunId: () => this.currentRunId,
+    stopPrimary: async () => { this.cancelRequested = true; await this.flushCancellation(); },
+    closed: agentId => this.closed(agentId), numbered: agentId => Boolean(this.options.sessionIdentity?.(agentId)?.number),
+    conversationBusy: () => Boolean(this.conversationResetInFlight), disposed: () => this.disposed,
+    nextIdle: () => new Promise<void>(resolve => { const done = () => { this.idleWaiters.delete(done); resolve(); }; this.idleWaiters.add(done); }),
+    topicsSettled: async () => { await this.topicsLoading?.catch(() => undefined); }, forgetTopics: agentId => { this.topics.delete(agentId); },
+    cancel: (agentId, runId) => this.runtime.cancel(agentId, runId), resetConversation: agentId => this.runtime.resetConversation(agentId),
+    canCompact: () => Boolean(this.runtime.compactConversation), compactConversation: agentId => this.runtime.compactConversation!(agentId),
+    resume: agentId => {
+      const current = this.lanes.find(value => value.agentId === agentId);
+      const followUp = current && !current.busy && !current.uncertain ? current.followUps.shift() : undefined;
+      if (current && followUp) { this.events.onQueueChanged?.(this.queueLength); void this.runOnLane(current, followUp, true); }
+      this.sessionFreed();
+    },
+    newLane: agentId => ({ agentId, created: false, busy: false, cancelRequested: false, followUps: [] })
+  });
 
   private noteTopic(agentId: string, role: string, text: string, runId?: string): void {
     const messages = this.topics.get(agentId) ?? [];
@@ -634,8 +476,12 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
     this.output.start(agentId, runId, request);
   }
 
-  /** Serialize routing decisions, not executions. A chosen busy owner keeps its own FIFO. */
-  private sendRouted(item: PendingSend): Promise<void> {
+  /**
+   * Routes one message through the plugin (unit E8, plugin unit P14): `conductor_queue.py route --enqueue` decides its
+   * session, logs the decision and queues it in that session's ledger. Decisions are serialized, so each one sees the
+   * previous assignment; executions are not. The message then waits in `assignedSends` until its session is free.
+   */
+  private routeMessage(item: PendingSend): Promise<void> {
     return new Promise(resolve => {
       const queued: (typeof this.routedSends)[number] = { item: { ...item, resolve } as PendingSend, target: undefined, abort: new AbortController() };
       this.routedSends.push(queued);
@@ -652,112 +498,47 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
           await this.restoreTopics();
           if (this.lanes.length) await this.options.refreshSessionLabels?.().catch(() => undefined);
           if (queued.abort.signal.aborted || this.disposed) return;
-          const inventory = new Map([...this.topics].map(([id, messages]) => [id, [...messages]]));
-          // A labeled session stays addressable by its label after its conversation reset left no current dialogue.
-          for (const agentId of [this.agentId, ...this.lanes.map(lane => lane.agentId)]) {
-            if (!inventory.get(agentId)?.length && this.options.sessionLabel?.(agentId)) inventory.set(agentId, []);
+          const execution = item.execution;
+          // A session tab names an internal session of this chat this controller may not have restored yet.
+          if (execution.sessionTarget && execution.sessionTarget !== this.agentId) this.deliveryLane(execution.sessionTarget);
+          const dispatchId = inputDispatchId(execution.messageId, randomUUID());
+          const asked = !execution.sessionTarget && !execution.newSession;
+          this.traceRoute(execution, asked ? { status: "running", model: routerModel(execution) } : { status: "running" });
+          const { decision, enqueued } = await this.options.router!.route(this.agentId, this.options.chatId ?? this.agentId,
+            routingMessage(item.text, item.attachments, execution, dispatchId, execution.messageId ? this.options.secureInput?.(execution.messageId) === true : false),
+            this.routingState());
+          if (queued.abort.signal.aborted || this.disposed) {
+            // Withdrawn while the plugin decided: the queued input leaves the ledger again.
+            if (enqueued) await this.ledgerWithdraw(decision.agentId, enqueued.id);
+            return;
           }
-          const candidates: SessionTopic[] = [...inventory]
-            .filter(([agentId, messages]) => (messages.length || this.options.sessionLabel?.(agentId)) && this.assignable(agentId))
-            .map(([agentId, messages]) => ({ agentId, label: this.options.sessionLabel?.(agentId), messages,
-              busy: agentId === this.agentId ? this.busy : this.lanes.some(lane => lane.agentId === agentId && lane.busy) }));
-          // A message sent from a session tab is pinned to that exact session of this chat; the router does not choose.
-          const target = item.execution.sessionTarget;
-          // An internal session of this chat that this controller has not restored yet is still that chat's session.
-          // A host message that continues the session's own work (its provider move) still reaches a hidden owner.
-          const pinned = target && (this.assignable(target) || item.execution.ownerWork === true && !this.closed(target))
-            ? (target === this.agentId ? target : this.deliveryLane(target)?.agentId) : undefined;
-          // A message that names exactly one session number of this chat goes to that session; the router is not asked
-          // (Human 2026-11-09: the router once read "4번" as A04 and still chose A03).
-          const addressedNumber = !pinned && !item.execution.newSession ? addressedSessionNumber(item.text) : undefined;
-          const addressedId = addressedNumber ? this.options.sessionByNumber?.(addressedNumber) : undefined;
-          // A closed session takes no message: the router chooses among the open ones and the session that answers says so.
-          const closedTarget = addressedId && this.closed(addressedId) ? addressedNumber : undefined;
-          // A hidden owner takes no message either; the session that answers says the named one is hidden.
-          const hiddenTarget = addressedId && !closedTarget && this.hidden(addressedId) ? addressedNumber : undefined;
-          const addressed = addressedId && !closedTarget && !hiddenTarget ? (addressedId === this.agentId ? addressedId : this.deliveryLane(addressedId)?.agentId) : undefined;
-          this.traceRoute(item.execution, pinned || addressed || item.execution.newSession ? { status: "running" } : candidates.length ? { status: "running", model: semanticExecution(item.execution, "router").model }
-            : { status: "skipped", reason: "no-candidates" });
-          let fallback: "router-stalled" | "router-unavailable" | undefined;
-          const routerAsked = !pinned && !addressed && !item.execution.newSession && Boolean(this.options.semanticInference);
-          const routerStarted = Date.now();
-          let routerAnswer: SessionSelection | undefined;
-          const answered = pinned ? { agentId: pinned, continuation: true, reason: localize(item.execution.interviewTarget ? "routing.interview" : "routing.sessionTab") } satisfies SessionSelection
-            : addressed ? { agentId: addressed, continuation: true, reason: localize("routing.addressed", addressedNumber!) } satisfies SessionSelection
-            // The "+" session tab hires a new session of this chat for this message; the router does not choose.
-            : item.execution.newSession ? { agentId: null, newSession: true, continuation: false, reason: localize("routing.newSessionTab") } satisfies SessionSelection
-            : !this.options.semanticInference ? { agentId: this.agentId!, continuation: true, reason: localize("routing.fallback.unavailable") } satisfies SessionSelection
-            : await selectSession(this.options.semanticInference, item.text, candidates, this.recentTurns,
-            item.execution, queued.abort.signal, this.outputRequests()).then(answer => { routerAnswer = answer; return answer; }, (error: unknown): SessionSelection => {
-            const code = (error as { code?: unknown })?.code;
-            if ((code !== "stream_stalled" && code !== "semantic_unavailable") || queued.abort.signal.aborted || this.disposed) throw error;
-            // The router stalled on every attempt, or no router model can run on this host (Antigravity alone).
-            // The message still runs: the primary session keeps this chat's context, so it cannot lose a continuation.
-            fallback = code === "stream_stalled" ? "router-stalled" : "router-unavailable";
-            log.warn("routing.fallback", { messageId: item.execution.messageId, agentId: this.agentId, reason: fallback });
-            return { agentId: this.agentId!, continuation: true,
-              reason: localize(fallback === "router-stalled" ? "routing.fallback.stalled" : "routing.fallback.unavailable") };
-          });
-          const routerMs = routerAsked ? Date.now() - routerStarted : undefined;
-          if (queued.abort.signal.aborted || this.disposed) return;
-          // The owner window may hide (or a chat close) the chosen owner while the router decides: that owner takes no
-          // message, which is then placed like one no existing session took.
-          const withdrawn = answered.agentId && !this.assignable(answered.agentId) && !(pinned && item.execution.ownerWork === true) ? answered.agentId : undefined;
-          const selected: SessionSelection = withdrawn ? { ...answered, agentId: null, continuation: false } : answered;
-          if (withdrawn) log.info("routing.withdrawn", { messageId: item.execution.messageId, agentId: withdrawn,
-            reason: this.closed(withdrawn) ? "closed" : "hidden" });
-          const requested: RoutingDecisionMethod = pinned ? "pinned" : addressed ? "addressed" : item.execution.newSession ? "newSessionTab"
-            : !this.options.semanticInference || fallback === "router-unavailable" ? "fallback-unavailable" : fallback === "router-stalled" ? "fallback-stalled" : "router";
-          let placement: RoutingDecisionMethod | undefined;
-          if (selected.agentId) {
-            queued.target = selected.agentId;
-            // A shared topic alone does not bind an independent message to a busy owner (Human decision 2026-10-17).
-            queued.flexible = selected.continuation === false;
-          } else if (!selected.newSession && this.primaryAssignable() && !this.topics.get(this.agentId!)?.length && !this.busy) { queued.target = this.agentId; placement = "primary-idle"; }
-          else if (!this.canAddSession()) {
-            queued.target = this.openSessionForNew();
-            // Every owner of this chat is hidden and none can be added: the message is not given to a hidden owner.
-            if (!queued.target) throw new Error(localize("routing.allOwnersHidden"));
-            placement = "sessionsFull";
-            log.info("routing.sessionsFull", { messageId: item.execution.messageId, agentId: queued.target });
-          } else {
-            // maxSessions bounds concurrent turns, not the number of topic histories retained.
-            placement = "new";
-            queued.target = this.nextLaneId();
-            this.lanes.push({ agentId: queued.target, created: false, busy: false, cancelRequested: false, followUps: [] });
+          const target = decision.agentId;
+          if (decision.created && target !== this.agentId && !this.lanes.some(lane => lane.agentId === target)) {
+            this.lanes.push({ agentId: target, created: false, busy: false, cancelRequested: false, followUps: [] });
           }
-          const isolation = queued.item.execution.workIsolation === undefined ? undefined : this.options.sessionWorkIsolation?.(queued.target!);
+          queued.target = target;
+          queued.flexible = decision.flexible;
+          const isolation = queued.item.execution.workIsolation === undefined ? undefined : this.options.sessionWorkIsolation?.(target);
           queued.item = { ...queued.item, ...(isolation === undefined ? {} : { execution: { ...queued.item.execution, workIsolation: isolation } }),
-            routing: { agentId: queued.target!, ...(selected.unmatchedTarget ? { unmatchedTarget: selected.unmatchedTarget } : {}),
-            ...(closedTarget ? { closedTarget } : {}), ...(hiddenTarget ? { hiddenTarget } : {}) } };
-          log.info("routing.selected", { messageId: item.execution.messageId, agentId: queued.target,
-            existing: selected.agentId !== null, newSession: selected.newSession === true,
-            continuation: selected.continuation, unmatchedTarget: selected.unmatchedTarget,
-            candidateIds: candidates.map(candidate => candidate.agentId) });
-          if (item.execution.messageId) this.record(item.execution, { event: "decided", messageId: item.execution.messageId,
-            method: placement ?? requested, ...(placement ? { requested } : {}), candidates: this.routingCandidates(inventory),
-            ...(routerAsked ? { routerModel: semanticExecution(item.execution, "router").model } : {}),
-            ...(routerAnswer ? { router: { agentId: routerAnswer.agentId, ...(routerAnswer.continuation !== undefined ? { continuation: routerAnswer.continuation } : {}),
-              ...(routerAnswer.newSession !== undefined ? { newSession: routerAnswer.newSession } : {}), ...(routerAnswer.reason ? { reason: routerAnswer.reason } : {}),
-              ...(routerAnswer.unmatchedTarget ? { unmatchedTarget: routerAnswer.unmatchedTarget } : {}) } } : {}),
-            ...(selected.reason ? { reason: selected.reason } : {}), agentId: queued.target!, number: this.sessionNumber(queued.target!),
-            ...(routerMs !== undefined ? { durationMs: routerMs } : {}), ...(addressedNumber ? { addressedNumber } : {}),
-            ...(closedTarget ? { closedTarget } : {}), ...(hiddenTarget ? { hiddenTarget } : {}), flexible: queued.flexible === true });
-          this.traceRoute(item.execution, { status: candidates.length ? "completed" : "skipped", agentId: queued.target,
-            selection: selected.agentId ? "existing" : "new", explanation: selected.reason, ...(fallback ? { reason: fallback } : {}),
-            topic: (inventory.get(queued.target!)?.find(message => message.role === "user")?.text || item.text).slice(0, 100) });
+            routing: { ...decision.routing }, ...(enqueued ? { ledger: { id: enqueued.id, recorded: Promise.resolve(true) }, ledgerId: enqueued.id } : {}) } as PendingSend;
+          log.info("routing.selected", { messageId: execution.messageId, agentId: target, method: decision.method, flexible: decision.flexible,
+            created: decision.created === true, enqueued: Boolean(enqueued) });
+          const fallback = routingFallback(decision);
+          this.traceRoute(execution, { status: "completed", agentId: target, selection: routingSelection(decision),
+            explanation: decision.reason ?? routingExplanation(decision), ...(fallback ? { reason: fallback } : {}),
+            topic: (this.topics.get(target)?.find(message => message.role === "user")?.text || item.text).slice(0, 100) });
           this.routedSends.splice(this.routedSends.indexOf(queued), 1);
           this.assignedSends.push(queued);
           // Reserve the assignment before the next routing decision, even when its session is busy.
-          this.noteTopic(queued.target!, "user", queued.item.text);
+          this.noteTopic(target, "user", queued.item.text);
           this.events.onQueueChanged?.(this.queueLength);
-          this.drainRouted();
+          this.sessionFreed();
         } catch (error) {
           if (!queued.abort.signal.aborted && !this.disposed) {
-            this.traceRoute(item.execution, { status: "failed", explanation: errorMessage(error) });
-            if (item.execution.messageId) this.record(item.execution, { event: "failed", messageId: item.execution.messageId, reason: `routing: ${errorMessage(error)}` });
-            if (item.onFailure) item.onFailure(error);
-            else this.events.onError(errorMessage(error));
+            const shown = routingFailure(error, this.sessionNumber(this.agentId ?? "") ?? this.agentId ?? "");
+            this.traceRoute(item.execution, { status: "failed", explanation: shown.message });
+            if (item.onFailure) item.onFailure(shown);
+            else this.events.onError(shown.message);
           }
           const index = this.routedSends.indexOf(queued);
           if (index >= 0) this.routedSends.splice(index, 1);
@@ -766,6 +547,29 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
         }
       });
     });
+  }
+
+  /** What this window knows of the chat's sessions now, for the plugin's decision (`--state-json`). */
+  private routingState(moving = false): RoutingState {
+    const listed = new Map((this.options.sessionOwners?.() ?? []).map(owner => [owner.agentId, owner]));
+    const ids = [...new Set([this.agentId!, ...this.lanes.map(lane => lane.agentId), ...this.topics.keys(), ...listed.keys()])];
+    const owners = ids.map(agentId => {
+      const identity = this.options.sessionIdentity?.(agentId) ?? listed.get(agentId);
+      const label = this.options.sessionLabel?.(agentId);
+      const lane = this.lanes.find(value => value.agentId === agentId);
+      const messages = (this.topics.get(agentId) ?? []).slice(-12).map(({ role, text }) => ({ role, text: text.slice(0, 2000) }));
+      const waiting = this.assignedSends.filter(queued => queued.target === agentId).length + (lane?.followUps.length ?? 0)
+        + (agentId === this.agentId ? this.queuedSends.length : 0);
+      return { agentId, ...(identity?.number ? { number: identity.number } : {}), ...(identity?.role ? { role: identity.role } : {}),
+        ...(label ? { label } : {}), closed: this.closed(agentId), hidden: this.hidden(agentId),
+        busy: this.ownerSessions.active(agentId) || this.ownerSessions.resetting(agentId) || Boolean(lane?.uncertain), waiting, messages };
+    });
+    // A new subject may get a new session that waits for this window's concurrent sessions; a message moved off a busy
+    // owner may only get one that can start now (closed sessions hold no turn).
+    const canAdd = this.canAddSession() && (!moving || this.lanes.filter(lane => !this.closed(lane.agentId)).length < this.sessionLimit - 1);
+    return { owners, canAdd, recent: [...this.recentTurns],
+      outputs: this.outputRequests().map(output => ({ id: output.id,
+        requests: output.runs.map(run => ({ runId: run.runId, request: run.request, status: run.status })) })) };
   }
 
   private outputRequests(): readonly { id: string; runs: readonly PresentedRun[] }[] {
@@ -780,69 +584,127 @@ export class ChatSessionController extends SessionDecisions<PendingSend, Concurr
 
   /** Idle and able to take a new message; `ownWork` (a message continuing the session's own work) ignores hiding. */
   private sessionFree(agentId: string, ownWork = false): boolean {
-    if (!(ownWork ? !this.closed(agentId) : this.assignable(agentId)) || this.sessionResets.has(agentId)) return false;
+    if (!(ownWork ? !this.closed(agentId) : this.assignable(agentId)) || this.ownerSessions.resetting(agentId) || this.taking.has(agentId)) return false;
     const lane = this.lanes.find(value => value.agentId === agentId);
     return lane ? !(lane.busy || lane.uncertain || lane.followUps.length > 0) : !(this.busy || Boolean(this.currentRunId));
   }
 
-  /** The session an independent message may use now: the idle primary, an idle internal session, or a new one. */
-  private freeSession(): string | undefined {
-    if (this.primaryAssignable() && !this.busy && !this.currentRunId && !this.pendingDecisionRunId && !this.sessionResets.has(this.agentId!)) return this.agentId;
-    const idle = this.lanes.find(lane => !lane.busy && !lane.uncertain && !lane.followUps.length && this.laneDecision?.lane !== lane && this.assignable(lane.agentId)
-      && !this.sessionResets.has(lane.agentId));
-    if (idle) return idle.agentId;
-    if (!this.agentId || !this.canAddSession()) return undefined;
-    const lane: ConcurrentLane = { agentId: this.nextLaneId(), created: false, busy: false, cancelRequested: false, followUps: [] };
-    this.lanes.push(lane);
-    return lane.agentId;
+  /**
+   * A session of this chat may have become free: each free session takes what the ledger holds for it of the messages
+   * routed to it. Messages for a busy, hidden or closed session wait there until the plugin moves them (`reroute`).
+   */
+  protected sessionFreed(reroute = true): void {
+    if (this.disposed || this.goalControlPending || this.conversationResetInFlight) return;
+    const targets = [...new Set(this.assignedSends.filter(queued => queued.target && !queued.abort.signal.aborted).map(queued => queued.target!))];
+    for (const target of targets) {
+      if (Number(this.busy || Boolean(this.currentRunId)) + this.lanes.filter(lane => lane.busy || lane.uncertain).length >= this.sessionLimit) break;
+      const own = this.assignedSends.some(queued => queued.target === target && queued.item.execution.ownerWork === true);
+      if (this.sessionFree(target, own)) void this.deliverTo(target);
+    }
+    // Only an independent message, or one whose session was hidden or closed since, may move (plugin `redistribute`).
+    if (reroute && this.assignedSends.some(queued => queued.target && !this.sessionFree(queued.target, queued.item.execution.ownerWork === true)
+      && (queued.flexible || !this.assignable(queued.target) && queued.item.execution.ownerWork !== true))) void this.rerouteWaiting();
   }
 
-  protected drainRouted(): void {
-    if (this.disposed || this.goalControlPending || this.conversationResetInFlight) return;
-    for (const queued of [...this.assignedSends]) {
-      if (!queued.target || queued.abort.signal.aborted) continue;
-      // A topical owner on another provider (one that took over during a provider switch) cannot run this model.
-      if (!this.providerCompatible(queued.target, queued.item.execution) && this.primaryAssignable()) {
-        const preferred = queued.target;
-        const primary = this.agentId!;
-        log.info("routing.provider.retarget", { messageId: queued.item.execution.messageId, preferred: queued.target, agentId: primary });
-        queued.target = primary;
-        queued.item = { ...queued.item, routing: { ...queued.item.routing, agentId: primary } };
-        this.traceRoute(queued.item.execution, { agentId: primary, reason: "provider-mismatch" });
-        if (queued.item.execution.messageId) this.record(queued.item.execution, { event: "redistributed", messageId: queued.item.execution.messageId,
-          from: preferred, to: primary, number: this.sessionNumber(primary), reason: "provider-mismatch" });
-      }
-      if (Number(this.busy || Boolean(this.currentRunId)) + this.lanes.filter(lane => lane.busy || lane.uncertain).length >= this.sessionLimit) break;
-      if (!this.sessionFree(queued.target, queued.item.execution.ownerWork === true)) {
-        // Independent messages do not wait behind a busy topical owner while another session of this chat is free.
-        // A session closed or hidden after this message was routed to it gives the message to a free session.
-        const candidate = queued.flexible || !this.assignable(queued.target) && queued.item.execution.ownerWork !== true ? this.freeSession() : undefined;
-        const free = candidate && this.providerCompatible(candidate, queued.item.execution) ? candidate : undefined;
-        if (!free) continue;
-        log.info("routing.distributed", { messageId: queued.item.execution.messageId, preferred: queued.target, agentId: free });
-        if (queued.item.execution.messageId) this.record(queued.item.execution, { event: "redistributed", messageId: queued.item.execution.messageId,
-          from: queued.target, to: free, number: this.sessionNumber(free),
-          reason: this.closed(queued.target) ? "closed" : this.hidden(queued.target) ? "hidden" : "free" });
-        queued.target = free;
-        queued.item = { ...queued.item, routing: { ...queued.item.routing, agentId: free } };
-        this.traceRoute(queued.item.execution, { agentId: free, selection: "free" });
-      }
-      const lane = this.lanes.find(value => value.agentId === queued.target);
-      this.assignedSends.splice(this.assignedSends.indexOf(queued), 1);
+  /** Hands the messages routed to one free session to it: the primary through its ledger queue, an owner by its batch. */
+  private async deliverTo(target: string): Promise<void> {
+    let waiting = this.assignedSends.filter(queued => queued.target === target && !queued.abort.signal.aborted);
+    if (!waiting.length) return;
+    if (this.options.conductorChat === true && this.options.numberSession && !this.options.sessionIdentity?.(target)?.number) {
+      // The session counts as taking while it is numbered, so no second delivery starts meanwhile.
+      if (this.taking.has(target)) return;
+      this.taking.add(target);
+      try { await this.options.numberSession(target).catch(() => undefined); } finally { this.taking.delete(target); }
+      if (this.disposed || !(waiting = this.assignedSends.filter(queued => queued.target === target && !queued.abort.signal.aborted)).length) return;
+    }
+    const identity = this.options.sessionIdentity?.(target);
+    const others = this.options.conductorChat ? (this.options.sessionOwners?.() ?? []).filter(owner => owner.agentId !== target && owner.number && !this.closed(owner.agentId))
+      .map(({ agentId, number, role }) => ({ agentId, number, ...(role ? { role } : {}) })) : [];
+    const withIdentity = (queued: (typeof waiting)[number]): PendingSend => ({ ...queued.item, routing: { ...queued.item.routing!, agentId: target,
+      ...(identity || others.length ? { identity: { ...identity, ...(others.length ? { owners: others } : {}) } } : {}) } });
+    if (target === this.agentId) {
+      for (const queued of waiting) this.assignedSends.splice(this.assignedSends.indexOf(queued), 1);
       this.events.onQueueChanged?.(this.queueLength);
-      const identity = this.options.sessionIdentity?.(queued.target);
-      const others = this.options.conductorChat ? (this.options.sessionOwners?.() ?? []).filter(owner => owner.agentId !== queued.target && owner.number && !this.closed(owner.agentId)).map(({ agentId, number, role }) => ({ agentId, number, ...(role ? { role } : {}) })) : [];
-      queued.item = { ...queued.item, routing: { ...queued.item.routing!,
-        ...(identity || others.length ? { identity: { ...identity, ...(others.length ? { owners: others } : {}) } } : {}) } };
-      // Reserve the topic synchronously so the next routing call sees this accepted input even before provider acceptance.
-      this.noteTopic(queued.target, "user", queued.item.text);
-      if (lane) {
-        const decision = this.laneDecision?.lane === lane;
-        if (decision) { this.laneDecision = undefined; this.events.onDecision?.(this.pendingDecisionRunId ?? null); }
-        void this.runOnLane(lane, queued.item, decision);
-      } else {
-        void this.sendAndDrainQueue(queued.item.text, queued.item.attachments, queued.item.execution, true, queued.item.onStarted, [queued.item]);
-      }
+      const items = waiting.map(withIdentity);
+      for (const item of items) this.noteTopic(target, "user", item.text);
+      const first = items[0]!;
+      void this.sendAndDrainQueue(first.text, first.attachments, first.execution, true, first.onStarted, items);
+      return;
+    }
+    const lane = this.deliveryLane(target) ?? this.lanes.find(value => value.agentId === target);
+    if (!lane) return;
+    const ledger = waiting.some(queued => (queued.item as { ledger?: unknown }).ledger) ? this.queueLedger() : undefined;
+    this.taking.add(target);
+    let batch: { readonly queued: (typeof waiting)[number][]; readonly dispatchId?: string };
+    try {
+      if (ledger) {
+        const taken = await ledger.take(target);
+        if (!taken.items.length || !taken.dispatchId) {
+          if (taken.hold) log.info("routing.ledger.held", { agentId: target, hold: taken.hold });
+          return;
+        }
+        const ids = new Set(taken.items.map(entry => entry.id));
+        const mine = this.assignedSends.filter(queued => queued.target === target && ids.has((queued.item as { ledgerId?: string }).ledgerId ?? ""));
+        if (mine.length !== taken.items.length) log.info("routing.ledger.foreign", { agentId: target, dispatchId: taken.dispatchId, taken: taken.items.length, own: mine.length });
+        batch = { queued: mine, dispatchId: taken.dispatchId };
+      } else batch = { queued: [waiting[0]!] };
+    } catch (error) {
+      log.warn("routing.ledger.take.failed", { agentId: target, error: errorMessage(error) });
+      batch = { queued: [waiting[0]!] };
+    } finally {
+      this.taking.delete(target);
+    }
+    if (!batch.queued.length || this.disposed) return;
+    for (const queued of batch.queued) this.assignedSends.splice(this.assignedSends.indexOf(queued), 1);
+    this.events.onQueueChanged?.(this.queueLength);
+    const items = batch.queued.map(withIdentity);
+    for (const item of items) this.noteTopic(target, "user", item.text);
+    const decision = this.laneDecision?.lane === lane;
+    if (decision) { this.laneDecision = undefined; this.events.onDecision?.(this.pendingDecisionRunId ?? null); }
+    void this.runOnLane(lane, items.length === 1 ? items[0]! : items, decision, batch.dispatchId);
+  }
+
+  /**
+   * Asks the plugin to move messages that wait for a busy, hidden or closed session to a free one (`reroute`), then
+   * delivers. `force` asks even when nothing waits in this window (the owner window's shown owners changed).
+   */
+  private async rerouteWaiting(force = false): Promise<void> {
+    if (!this.options.router || !this.agentId || this.disposed) return;
+    if (!force && !this.assignedSends.length) return;
+    if (this.rerouting) { if (!force) return; await this.rerouting.catch(() => undefined); }
+    const run = (async () => {
+      let moves: readonly RoutingMove[] = [];
+      try { moves = await this.options.router!.reroute(this.agentId!, this.options.chatId ?? this.agentId!, this.routingState(true)); }
+      catch (error) { log.warn("routing.reroute.failed", { agentId: this.agentId, error: errorMessage(error) }); }
+      for (const move of moves) this.applyMove(move);
+    })();
+    this.rerouting = run;
+    try { await run; } finally { if (this.rerouting === run) this.rerouting = undefined; }
+    // Delivery only: another reroute waits for the next change instead of repeating at once.
+    if (!this.disposed) this.sessionFreed(false);
+  }
+
+  /** One message the plugin moved: it now waits for its new session, which says it took it from a free session. */
+  private applyMove(move: RoutingMove): void {
+    const queued = this.assignedSends.find(value => (value.item as { ledgerId?: string }).ledgerId === move.id);
+    if (!queued) return;
+    log.info("routing.distributed", { messageId: move.messageId, preferred: move.from, agentId: move.to, reason: move.reason });
+    if (move.to !== this.agentId && !this.lanes.some(lane => lane.agentId === move.to)) {
+      this.lanes.push({ agentId: move.to, created: this.options.sessionStarted?.(move.to) === true, busy: false, cancelRequested: false, followUps: [] });
+    }
+    queued.target = move.to;
+    queued.item = { ...queued.item, routing: { ...queued.item.routing, agentId: move.to } };
+    this.traceRoute(queued.item.execution, { agentId: move.to, selection: "free" });
+  }
+
+  /** Withdraws a routed input from the ledger of the session it waits for; false when the ledger refused. */
+  private async ledgerWithdraw(agentId: string, itemId: string): Promise<boolean> {
+    const ledger = this.queueLedger();
+    if (!ledger) return true;
+    try { await ledger.withdraw(agentId, itemId); return true; }
+    catch (error) {
+      log.info("routing.withdraw.refused", { agentId, itemId, reason: error instanceof LedgerRefusal ? error.code : errorMessage(error) });
+      return false;
     }
   }
 
@@ -909,7 +771,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
   /**
    * The owner's own model replaces the composer's for the run starting now (Human 2026-11-18, messages fa92db87 and
    * f5f79959); a turn already running keeps the model it started with. A session that moved to another provider and
-   * cannot move back drops the choice, as a provider-mismatched assignment is retargeted in drainRouted.
+   * cannot move back drops the choice, as the plugin moves an assignment whose session cannot take it.
    */
   private withSessionModel(agentId: string, execution: ExecutionOptions): ExecutionOptions {
     const chosen = this.options.sessionModel?.(agentId);
@@ -944,23 +806,33 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     return { ...execution, agentModels };
   }
 
-  /** Run one independent message on another session of this chat; the primary session keeps working undisturbed. */
-  protected async runOnLane(lane: ConcurrentLane, item: Omit<PendingSend, "handoffId" | "handoffRecord">, decisionAnswer = false): Promise<void> {
+  /**
+   * Run one independent message, or one ledger batch with its dispatch identity, on another session of this chat; the
+   * primary session keeps working undisturbed.
+   */
+  protected async runOnLane(lane: ConcurrentLane, sent: Omit<PendingSend, "handoffId" | "handoffRecord"> | readonly Omit<PendingSend, "handoffId" | "handoffRecord">[],
+    decisionAnswer = false, dispatchId?: string): Promise<void> {
     lane.busy = true;
     lane.cancelRequested = false;
     this.emitRunning(this.busy);
+    let items = Array.isArray(sent) ? [...sent] as Omit<PendingSend, "handoffId" | "handoffRecord">[] : [sent as Omit<PendingSend, "handoffId" | "handoffRecord">];
+    const first = () => items[0]!;
     let started = false;
+    let handedOver = false;
     try {
-      item = { ...item, execution: this.withSessionHelpers(lane.agentId, item.execution) };
-      const advertised = await this.delegationCapabilities(item.execution);
-      const merged = mergePendingSends([item], advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
+      items = items.map(item => ({ ...item, execution: this.withSessionHelpers(lane.agentId, item.execution) }));
+      const advertised = await this.delegationCapabilities(first().execution);
+      const merged = mergePendingSends(items, advertised.workProfile, advertised.failureClass, advertised.taskWorkspaces, advertised.workIsolation, advertised.restrictedWorkProfiles, advertised.roleDirectExceptions, advertised.taskAllocation, advertised.modelRecommendation, advertised.conductorGuidance);
       const { workIsolation, ...withoutIsolation } = merged.execution;
-      let execution = this.withSessionModel(lane.agentId,
-        advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation);
+      // A ledger batch is sent under the ledger's dispatch identity, so the plugin sees which run took it.
+      let execution = this.withSessionModel(lane.agentId, {
+        ...(advertised.workIsolation && workIsolation !== undefined ? { ...withoutIsolation, workIsolation } : withoutIsolation),
+        ...(dispatchId ? { composerDispatchId: dispatchId } : {}) });
       const request = merged.text + (decisionAnswer ? "" : await this.laneContext(lane, execution))
         + (await this.backgroundWorkflowStatus([this.agentId!, ...this.lanes.filter(other => other.created).map(other => other.agentId)], execution));
-      const images = runtimeImages(item.attachments);
+      const images = runtimeImages(merged.attachments);
       let accepted: Awaited<ReturnType<AgentRuntimeClient["submit"]>>;
+      handedOver = true;
       if (!lane.created) {
         try {
           accepted = await this.runtime.submit(lane.agentId, request, execution, images);
@@ -972,59 +844,69 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         }
         lane.created = true;
       } else {
+        handedOver = false;
         execution = await this.ensureProvider(lane.agentId, execution);
+        handedOver = true;
         accepted = await this.runtime.send(lane.agentId, request, execution, images);
       }
       lane.runId = accepted.runId;
       if (execution.model) this.sessionProviders.set(lane.agentId, modelProvider(execution.model));
+      const presented = items.map(presentedRequest).join("\n\n");
       // The run is recorded with the model it started on (the owner's own), not the composer's.
-      this.output.start(lane.agentId, accepted.runId, presentedRequest(item), item.execution.messageId ? [item.execution.messageId] : [],
-        startedExecution(item.execution, execution));
-      this.noteTopic(lane.agentId, "user", presentedRequest(item), accepted.runId);
+      this.output.start(lane.agentId, accepted.runId, presented, items.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []),
+        startedExecution(first().execution, execution));
+      this.noteTopic(lane.agentId, "user", presented, accepted.runId);
       started = true;
-      this.recordStarted(item.execution, lane.agentId, accepted.runId);
-      if (!item.execution.deliveryId) this.remember("human", item.text);
-      const submission = merged.submissions[0]!;
-      item.onStarted?.({ ...submission, runId: accepted.runId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (accepted.preparationGuidance ?? "") });
+      for (const item of items) if (!item.execution.deliveryId) this.remember("human", item.text);
+      items.forEach((item, index) => {
+        const submission = merged.submissions[index]!;
+        item.onStarted?.({ ...submission, runId: accepted.runId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (accepted.preparationGuidance ?? "") });
+      });
       if (lane.cancelRequested) await this.runtime.cancel(lane.agentId, accepted.runId).catch(() => undefined);
       const { inspectionOnly, businessMode, taskMode, agentModels, agentPermissions } = execution;
       await this.pollUntilTerminal(lane.agentId, accepted.runId, { lane, execution: { inspectionOnly, businessMode, taskMode, agentModels, agentPermissions } });
     } catch (error) {
-      if (this.options.semanticInference && started) lane.uncertain = true;
+      if (this.options.router && started) lane.uncertain = true;
+      // A batch refused before `exec.py send` took it: the ledger records the start failure (the plugin records a refusal
+      // of the send itself).
+      if (dispatchId && !started && !handedOver) {
+        await this.queueLedger()?.startFailed(lane.agentId, dispatchId, errorCode(error), errorMessage(error))
+          .catch(failure => log.warn("queue.ledger.start-failed.unrecorded", { dispatchId, error: errorMessage(failure) }));
+      }
       // Before acceptance the chosen session never took the message: it failed and does not wait in that session
       // (observed 2026-11-30, message 3758e2d1: A03's provider move failed and the owner window kept it as "대기 1").
-      this.traceRoute(item.execution, started ? { sessionStatus: "unknown", sessionError: errorMessage(error) } : failedStart(error));
+      for (const item of items) this.traceRoute(item.execution, started ? { sessionStatus: "unknown", sessionError: errorMessage(error) } : failedStart(error));
       if (lane.runId) this.output.uncertain(lane.runId);
-      if (!started && item.execution.messageId) this.record(item.execution, { event: "failed", messageId: item.execution.messageId, agentId: lane.agentId, reason: errorMessage(error) });
-      if (!started && item.onFailure) item.onFailure(error);
-      else if (!this.disposed) this.events.onError(errorMessage(error));
+      const failing = started ? [] : items.filter(item => item.onFailure);
+      for (const item of failing) item.onFailure!(error);
+      if (!failing.length && !this.disposed) this.events.onError(errorMessage(error));
     } finally {
       lane.busy = false;
       if (!lane.uncertain) lane.runId = undefined;
       lane.cancelRequested = false;
-      item.resolve?.();
+      for (const item of items) item.resolve?.();
       if (!this.disposed) {
         // A follow-up to this session's request continues here, before the session takes other work.
         // A session whose conversation is being replaced continues its follow-ups after the reset.
-        const followUp = lane.uncertain || this.sessionResets.has(lane.agentId) ? undefined : lane.followUps.shift();
+        const followUp = lane.uncertain || this.ownerSessions.resetting(lane.agentId) ? undefined : lane.followUps.shift();
         if (followUp) { this.events.onQueueChanged?.(this.queueLength); void this.runOnLane(lane, followUp, true); }
         else { this.emitRunning(this.busy); this.drainToLane(); }
-        this.drainRouted();
+        this.sessionFreed();
         if (lane.uncertain) this.scheduleQueueRecovery();
       }
     }
   }
 
-  /** A freed session takes the oldest waiting independent message; messages for the running request keep waiting. */
+  /**
+   * A freed session takes the oldest waiting independent message; messages for the running request keep waiting. It leaves
+   * the first session's ledger first (`handOff`); a batch that takes it meanwhile still finds it, and the session stays idle.
+   */
   private drainToLane(): void {
-    if (!this.busy || this.pendingDecisionRunId) return;
-    const index = this.queuedSends.findIndex(item => this.laneEligible(item.execution));
-    if (index < 0) return;
-    const lane = this.acquireLane();
-    if (!lane) return;
-    const [item] = this.queuedSends.splice(index, 1);
-    this.events.onQueueChanged?.(this.queueLength);
-    void this.runOnLane(lane, item!);
+    const item = this.busy && !this.pendingDecisionRunId ? this.queuedSends.find(value => !this.leaving.has(value) && this.laneEligible(value.execution)) : undefined;
+    const lane = item && this.acquireLane();
+    if (!item || !lane) return;
+    this.taking.add(lane.agentId);
+    this.handOff(item, () => this.taking.delete(lane.agentId), taken => void this.runOnLane(lane, taken));
   }
 
   /**
@@ -1056,17 +938,17 @@ Answer the Human's message above on its own. If that message explicitly tells yo
   /** After a restart, follow runs other sessions of this chat still have, under their stable derived IDs. */
   private async recoverLanes(): Promise<void> {
     if (!this.agentId || !this.runtime.activeRun) return;
-    const ids = this.options.semanticInference ? this.lanes.map(lane => lane.agentId)
+    const ids = this.options.router ? this.lanes.map(lane => lane.agentId)
       : Array.from({ length: Math.max(0, (this.options.maxSessions ?? 1) - 1) }, (_, index) => `${this.agentId}-c${index + 1}`);
     for (const agentId of ids) {
       let lane = this.lanes.find(candidate => candidate.agentId === agentId);
       if (lane?.busy) continue;
-      if (this.options.semanticInference && lane && !lane.created && !lane.runId) continue;
+      if (this.options.router && lane && !lane.created && !lane.runId) continue;
       const active = lane?.uncertain && lane.runId ? { agentId, runId: lane.runId }
-        : this.options.semanticInference ? await this.runtime.activeRun(agentId) : await this.runtime.activeRun(agentId).catch(() => undefined);
+        : this.options.router ? await this.runtime.activeRun(agentId) : await this.runtime.activeRun(agentId).catch(() => undefined);
       if (!active || this.disposed) continue;
       if (!lane) { lane = { agentId, created: true, busy: false, cancelRequested: false, followUps: [] }; this.lanes.push(lane); }
-      if (this.options.semanticInference) await this.restoreActiveTopic(agentId, active.runId);
+      if (this.options.router) await this.restoreActiveTopic(agentId, active.runId);
       lane.created = true;
       lane.busy = true;
       lane.uncertain = false;
@@ -1074,11 +956,11 @@ Answer the Human's message above on its own. If that message explicitly tells yo
       this.emitRunning(this.busy);
       const owned = lane;
       void this.pollUntilTerminal(agentId, active.runId, { lane: owned, execution: {} })
-        .catch(error => { if (!this.disposed) { owned.uncertain = Boolean(this.options.semanticInference); this.output.uncertain(active.runId); this.events.onError(errorMessage(error)); } })
+        .catch(error => { if (!this.disposed) { owned.uncertain = Boolean(this.options.router); this.output.uncertain(active.runId); this.events.onError(errorMessage(error)); } })
         .finally(() => {
           owned.busy = false;
           if (!owned.uncertain) owned.runId = undefined;
-          if (!this.disposed) { this.emitRunning(this.busy); this.drainToLane(); this.drainRouted(); if (owned.uncertain) this.scheduleQueueRecovery(); }
+          if (!this.disposed) { this.emitRunning(this.busy); this.drainToLane(); this.sessionFreed(); if (owned.uncertain) this.scheduleQueueRecovery(); }
         });
     }
   }
@@ -1144,7 +1026,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     this.conversationResetInFlight = reset;
     try {
       const result = await reset;
-      if (this.options.semanticInference) {
+      if (this.options.router) {
         for (const lane of this.lanes.filter(value => value.created)) await this.runtime.resetConversation(lane.agentId);
         this.topics.clear(); this.historicalOutputs.clear(); this.topicsLoaded = true;
       }
@@ -1189,8 +1071,6 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     for (const ready of this.bindingWaiters) ready();
     for (const waiter of [...this.idleWaiters]) waiter();
     for (const queued of [...this.routedSends.splice(0), ...this.assignedSends.splice(0)]) {
-      if (queued.item.execution.messageId) this.record(queued.item.execution, { event: "cancelled", messageId: queued.item.execution.messageId, reason: "disposed",
-        ...(queued.target ? { agentId: queued.target } : {}) });
       queued.abort.abort(); queued.item.resolve?.();
     }
     this.output.clear();
@@ -1207,7 +1087,7 @@ Answer the Human's message above on its own. If that message explicitly tells yo
     if (this.worktreeInFlight) await this.worktreeInFlight;
     if (this.conversationResetInFlight) await this.conversationResetInFlight;
     if (this.sessionLimit > 1) {
-      if (this.options.semanticInference) await this.restoreTopics();
+      if (this.options.router) await this.restoreTopics();
       await this.recoverLanes();
     }
     if (this.disposed || this.busy || (this.goalControlPending && this.pendingGoalAction === "reopen")) return this.running;
@@ -1294,42 +1174,24 @@ Answer the Human's message above on its own. If that message explicitly tells yo
       if (this.disposed) return;
       if (primary && primary !== wanted) {
         if (execution.intentAnswer) throw new Error("A linked clarification answer must use its source conversation provider");
-        if (execution.messageId && this.options.routingRecord && this.distributed(execution)) {
-          this.receivedAt.set(execution.messageId, Date.now());
-          this.record(execution, { event: "received", messageId: execution.messageId, text, attachments: attachments.length, routed: false, skipped: "provider-switch" });
-        }
         return this.sendOnProvider(wanted, primary, { text, attachments, execution, onStarted, onFailure });
       }
     }
-    const routed = Boolean(!execution.intentAnswer && ((execution.sessionTarget || execution.newSession) && this.agentId
-      || this.options.semanticInference && this.semanticEligible(execution) && (this.agentId || this.busy)));
+    // The plugin routes a session-tab, "+" or distributed message (unit E8); without its router every message stays here.
+    const routed = Boolean(this.options.router && !execution.intentAnswer && ((execution.sessionTarget || execution.newSession) && this.agentId
+      || this.distributable(execution) && (this.agentId || this.busy)));
     const workflow = execution.businessMode && execution.businessMode !== "normal" ? { businessMode: execution.businessMode } : {};
-    const skipped = !this.options.semanticInference ? "unavailable" : !this.agentId && !this.busy ? "first-message" : "fixed-target";
+    const skipped = !this.options.router ? "unavailable" : !this.agentId && !this.busy ? "first-message" : "fixed-target";
     // A message sent again (the Human's retry) starts a new attempt: an earlier attempt's failure no longer describes it.
     const attempt = { sessionStatus: undefined, sessionError: undefined, startFailure: undefined, explanation: undefined };
     this.traceRoute(execution, routed ? { status: "waiting", request: text, ...workflow, ...attempt } : { status: "skipped", request: text, ...workflow, ...attempt, reason: skipped });
-    if (execution.messageId && this.options.routingRecord && this.distributed(execution)) {
-      this.receivedAt.set(execution.messageId, Date.now());
-      const addressedNumber = !execution.sessionTarget && !execution.newSession ? addressedSessionNumber(text) : undefined;
-      this.record(execution, { event: "received", messageId: execution.messageId, text, attachments: attachments.length, routed,
-        ...(routed ? {} : { skipped }), ...(execution.sessionTarget ? { sessionTarget: execution.sessionTarget } : {}),
-        ...(execution.newSession ? { newSession: true } : {}), ...(execution.mentionGroup?.length ? { mentions: execution.mentionGroup } : {}),
-        ...(addressedNumber ? { addressedNumber } : {}) });
-    }
-    if (routed) return this.sendRouted({ text, attachments, execution, onStarted, onFailure });
+    if (routed) return this.routeMessage({ text, attachments, execution, onStarted, onFailure });
     // The owner window hides this chat's first owner: a new message of the Human never falls through to it. Its own work
     // (an answer to its question, a background report, a Verification result, Main's own message, its provider move) still does.
     const ownWork = Boolean(execution.intentAnswer || execution.deliveryId || execution.verifiedWorkRunId || execution.actor === "main" || execution.ownerWork);
-    if (this.options.conductorChat === true && !ownWork && this.agentId && !this.primaryAssignable()) {
-      // Goal and document-source messages run only on the first owner; they wait for the Human to show it again.
-      if (execution.goalMode === true || execution.documentContext) {
-        const error = new Error(localize("routing.primaryHidden", this.sessionNumber(this.agentId) ?? this.agentId));
-        this.traceRoute(execution, { status: "failed", explanation: error.message });
-        if (execution.messageId) this.record(execution, { event: "failed", messageId: execution.messageId, reason: `routing: ${error.message}` });
-        if (onFailure) onFailure(error); else this.events.onError(error.message);
-        return;
-      }
-      return this.sendRouted({ text, attachments, execution, onStarted, onFailure });
+    // The plugin places it on a shown owner, or refuses a Goal or document message that runs only on the first owner.
+    if (this.options.router && this.options.conductorChat === true && !ownWork && this.agentId && !this.primaryAssignable()) {
+      return this.routeMessage({ text, attachments, execution, onStarted, onFailure });
     }
     // A background report continues the internal session that dispatched the reported work, which holds its
     // delegation context; it waits there behind that session's own request.
@@ -1389,7 +1251,6 @@ Answer the Human's message above on its own. If that message explicitly tells yo
         next.flatMap(item => item.execution.messageId ? [item.execution.messageId] : []), startedExecution(execution, startedWith));
       this.noteTopic(this.currentRunAgentId!, "user", this.primaryRequest.text, this.currentRunId);
       for (const item of next) if (!item.execution.deliveryId) this.remember("human", item.text);
-      for (const item of next) this.recordStarted(item.execution, this.currentRunAgentId!, this.currentRunId);
       next.forEach((item, index) => {
         const submission = merged.submissions[index]!;
         item.onStarted?.({ ...submission, runId: this.currentRunId, acceptedAt: new Date().toISOString(), guidance: (submission.guidance ?? "") + (preparationGuidance ?? "") });
@@ -1667,6 +1528,28 @@ function startedExecution(execution: ExecutionOptions, startedWith: ExecutionOpt
   if (!startedWith) return execution;
   const { model: _model, reasoningEffort: _effort, ...rest } = execution;
   return { ...rest, ...(startedWith.model ? { model: startedWith.model } : {}), ...(startedWith.reasoningEffort ? { reasoningEffort: startedWith.reasoningEffort } : {}) };
+}
+
+/** The chat's words for why the plugin chose a session, when its router gave none of its own. */
+function routingExplanation(decision: RoutingDecision): string | undefined {
+  switch (decision.reasonCode) {
+    case "sessionTab": return localize("routing.sessionTab");
+    case "interview": return localize("routing.interview");
+    case "addressed": return localize("routing.addressed", decision.addressedNumber ?? decision.number ?? decision.agentId);
+    case "newSessionTab": return localize("routing.newSessionTab");
+    case "fallback-unavailable": return localize("routing.fallback.unavailable");
+    case "fallback-stalled": return localize("routing.fallback.stalled");
+    default: return undefined;
+  }
+}
+
+/** A routing refusal as the chat shows it, by its code; any other failure keeps its own message. */
+function routingFailure(error: unknown, primaryNumber: string): Error {
+  // By the refusal's code, which a RoutingRefusal and the plugin's error document both carry.
+  const code = error instanceof RoutingRefusal ? error.code : (error as { code?: unknown } | undefined)?.code;
+  if (code === "owners_all_hidden") return Object.assign(new Error(localize("routing.allOwnersHidden")), { code });
+  if (code === "owner_primary_hidden") return Object.assign(new Error(localize("routing.primaryHidden", primaryNumber)), { code });
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 function presentedRequest(item: { readonly text: string; readonly execution: ExecutionOptions }): string {

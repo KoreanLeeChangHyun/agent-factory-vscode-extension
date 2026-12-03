@@ -1,36 +1,11 @@
-export interface NoteAttachment {
-  readonly id: string;
-  readonly name: string;
-  readonly size: number;
-  readonly mediaType: string;
-}
-export function validNoteAttachment(value: unknown): value is NoteAttachment {
-  if (!value || typeof value !== "object") return false;
-  const item = value as NoteAttachment;
-  return typeof item.id === "string" && /^[a-f0-9-]{36}$/.test(item.id)
-    && typeof item.name === "string" && Boolean(item.name) && !/[\/\\\x00-\x1f]/.test(item.name) && item.name !== "." && item.name !== ".."
-    && Number.isSafeInteger(item.size) && item.size >= 0 && typeof item.mediaType === "string";
-}
-export interface Note {
-  readonly id: string;
-  readonly title: string;
-  readonly body: string;
-  /** Only explicit opt-in makes a note available to AI. Missing legacy values are private. */
-  readonly shared?: boolean;
-  readonly attachments?: readonly NoteAttachment[];
-  readonly folder?: string;
-  readonly revision: number;
-  readonly updatedAt: string;
-}
-export type NoteScope = "global" | "workspace";
-export type NoteDraft = Omit<Note, "updatedAt"> & { readonly scope: NoteScope };
+import { validNoteAttachment, validNoteFolder } from "../../../protocol/features/notes";
+export { validNoteAttachment, validNoteFolder } from "../../../protocol/features/notes";
+import type { NoteAttachment, Note, NoteScope } from "../../../protocol/features/notes";
+export type { NoteAttachment, Note, NoteScope, NoteDraft } from "../../../protocol/features/notes";
 interface Storage {
   keys(): readonly string[];
   get<T>(key: string): T | undefined;
   update(key: string, value: unknown): Thenable<void>;
-}
-export function validNoteFolder(folder: unknown): folder is string {
-  return typeof folder === "string" && (folder === "" || folder.split("/").every(part => Boolean(part.trim()) && part !== "." && part !== ".." && !/[\\\x00-\x1f]/.test(part)));
 }
 const PREFIX = "agentFactory.notes.v1.";
 const FOLDERS = "agentFactory.noteFolders.v1";

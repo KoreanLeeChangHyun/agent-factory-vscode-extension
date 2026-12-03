@@ -135,7 +135,7 @@ test("an unknown run or a path outside the run's record is refused with an error
 });
 
 test("the runtime reader resolves only an existing run file inside the managed records", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-helper-docs-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), run = join(agentsRoot, "helper-1", "runs", "run-1");
   await mkdir(run, { recursive: true });

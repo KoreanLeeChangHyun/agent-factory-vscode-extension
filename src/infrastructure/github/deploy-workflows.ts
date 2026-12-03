@@ -2,42 +2,8 @@ import { execFile, spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runtimeEnvironment } from "../agent-factory/providers/setup/process-environment";
-
-/** A `workflow_dispatch` input as declared in the workflow file. */
-export interface DeployInput {
-  readonly name: string;
-  readonly description: string;
-  readonly required: boolean;
-  readonly type: "string" | "boolean" | "choice" | "number" | "environment";
-  readonly default?: string;
-  readonly options?: readonly string[];
-  /** Next patch version derived from the repository, offered for version-like inputs. */
-  readonly suggestion?: string;
-}
-
-export interface DeployWorkflow {
-  readonly id: number;
-  readonly name: string;
-  readonly path: string;
-  readonly inputs: readonly DeployInput[];
-  /** Repository secrets the workflow references that are not configured yet. */
-  readonly missingSecrets: readonly string[];
-}
-
-/** GitHub deployment pipelines the current project can start manually. */
-export interface DeployTarget {
-  readonly repository: string;
-  readonly ref: string;
-  readonly workflows: readonly DeployWorkflow[];
-}
-
-export interface DeployRun {
-  readonly id: number;
-  readonly url: string;
-  readonly workflow: string;
-  readonly status: string;
-  readonly conclusion?: string;
-}
+import type { DeployInput, DeployWorkflow, DeployTarget, DeployRun } from "../../protocol/features/deploy";
+export type { DeployInput, DeployWorkflow, DeployTarget, DeployRun } from "../../protocol/features/deploy";
 
 export type GhRunner = (arguments_: readonly string[], cwd: string) => Promise<string>;
 

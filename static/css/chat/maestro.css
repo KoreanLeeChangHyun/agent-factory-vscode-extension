@@ -104,7 +104,6 @@
 @media (max-width: 479px) { .maestro-filter-popover { grid-template-columns: minmax(0, 1fr); } }
 .maestro-handoff-form > .maestro-select { grid-column: 1 / -1; }
 .maestro-handoff-form select { width: 100%; height: 26px; font-size: 12px; }
-.maestro-worker-row[data-running="true"] .maestro-row-title:not(.maestro-worker-model)::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-start: 6px; border-radius: 50%; vertical-align: middle; background: var(--vscode-textLink-foreground, var(--af-color-accent)); }
 /* Worker detail: instruction form, running tasks with their stop, history and delivered commands. */
 .maestro-command-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
 .maestro-command-label { grid-column: 1 / -1; color: var(--af-muted); font-size: 11px; font-weight: 600; }
@@ -197,15 +196,8 @@
 .maestro-model { min-width: 0; max-width: 18ch; overflow: hidden; color: var(--af-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .maestro-time { color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* Readable text carries the meaning; a small theme-coloured dot marks the state (Main's task status colours). */
-.maestro-state { --maestro-status-color: var(--af-muted); display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--af-foreground); font-size: 11px; white-space: nowrap; }
-.maestro-state::before { content: ""; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--maestro-status-color); }
-.maestro-state[data-status="running"] { --maestro-status-color: var(--vscode-textLink-foreground, var(--vscode-focusBorder, #007acc)); }
-.maestro-state[data-status="completed"] { --maestro-status-color: var(--vscode-testing-iconPassed, #388a34); }
-.maestro-state[data-status="failed"] { --maestro-status-color: var(--vscode-errorForeground, #d13438); }
-.maestro-state:is([data-status="blocked"], [data-status="decision"]) { --maestro-status-color: var(--vscode-editorWarning-foreground, #bf8803); }
-.maestro-state[data-status="waiting"] { --maestro-status-color: color-mix(in srgb, var(--vscode-textLink-foreground, #3794ff) 55%, transparent); }
-.maestro-state[data-status="verifying"] { --maestro-status-color: var(--vscode-charts-orange, #d18616); }
+/* Readable text carries the meaning; the common status dot (af-status-dot, unit E8) marks the state in its tone. */
+.maestro-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--af-foreground); font-size: 11px; white-space: nowrap; }
 
 .maestro-empty { display: grid; justify-items: start; gap: 8px; padding: 16px 8px; color: var(--af-muted); }
 
@@ -274,8 +266,7 @@
 @media (forced-colors: active) {
   .maestro-row[aria-current="true"] { forced-color-adjust: none; color: HighlightText; background: Highlight; box-shadow: none; }
   .maestro-row[aria-current="true"] * { color: HighlightText; }
-  .maestro-state::before { forced-color-adjust: none; background: CanvasText; }
-  .maestro-row[aria-current="true"] .maestro-state::before { background: HighlightText; }
+  .maestro-row[aria-current="true"] .maestro-state > .af-status-dot { background: HighlightText; }
   .maestro-role[data-agent-role] { color: CanvasText; }
 }
 /* VS Code high-contrast themes mark the active item with their contrast border. */
@@ -328,7 +319,7 @@
 .maestro-worker-model { min-width: 0; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; font-weight: 600; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .maestro-worker-model:focus-visible, .maestro-worker-select:focus-visible, .maestro-history-button:focus-visible {--af-focus-offset: 1px; }
 .maestro-history-button { min-height: 22px; padding: 1px 8px; font-size: 11px; white-space: nowrap; }
-.maestro-worker-row[data-running="true"] .maestro-model-label::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-start: 6px; border-radius: 50%; vertical-align: middle; background: var(--vscode-textLink-foreground, var(--af-color-accent)); }
+.maestro-worker-model > .af-status-dot { margin-inline-start: 6px; vertical-align: middle; }
 /* Narrow editors keep the columns and worker controls in the same order; only their content narrows. */
 .maestro-list.is-workers[data-compact="true"] { grid-template-columns: fit-content(30%) minmax(min(4em, 20%), 1fr) max-content; column-gap: 4px; }
 /* Narrow: the role stays first on its own line above the model, so the order role → model is kept. */
@@ -362,7 +353,7 @@
 .maestro-worker-line-main { grid-column: 1; display: flex; align-items: center; min-width: 0; }
 .maestro-worker-line-main > .maestro-worker-task { padding: 0; font-size: 11px; }
 .maestro-worker-activity { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); }
-.maestro-worker-activity.is-active::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 6px; border-radius: 50%; vertical-align: 1px; background: var(--vscode-textLink-foreground, var(--af-color-accent)); }
+.maestro-worker-activity > .af-status-dot { margin-inline-end: 6px; vertical-align: 1px; }
 .maestro-worker-line-state { grid-column: 2; display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .maestro-worker-line > .maestro-worker-docs { grid-column: 3; justify-self: start; }
 .maestro-worker-summary { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-muted); }
@@ -475,7 +466,7 @@ state shows its short form, so every cell of the line shares one centre line. */
 .maestro-workspace[data-layout="split"] .maestro-worker-row > .maestro-worker-status { min-width: max-content; overflow: hidden; }
 .maestro-workspace[data-layout="split"] .maestro-worker-row > .maestro-worker-status .maestro-state { max-width: 100%; }
 .maestro-workspace[data-layout="split"] .maestro-worker-row > .maestro-worker-status .maestro-state { display: block; overflow: hidden; text-overflow: ellipsis; }
-.maestro-workspace[data-layout="split"] .maestro-worker-row > .maestro-worker-status .maestro-state::before { display: inline-block; margin-inline-end: 6px; vertical-align: middle; }
+.maestro-workspace[data-layout="split"] .maestro-worker-row > .maestro-worker-status .maestro-state > .af-status-dot { margin-inline-end: 6px; vertical-align: middle; }
 .maestro-workspace[data-layout="split"] .maestro-worker-line.is-current > .maestro-worker-docs { justify-self: stretch; contain: inline-size; flex-wrap: wrap; row-gap: 0; }
 /* Team-only rows list three files (request, report, receipt); they wrap inside the task-history column instead of widening it. */
 .maestro-team-only .maestro-worker-line > .maestro-worker-docs { justify-self: stretch; contain: inline-size; flex-wrap: wrap; row-gap: 0; }
@@ -550,9 +541,7 @@ state shows its short form, so every cell of the line shares one centre line. */
 .maestro-worker-row > .maestro-worker-status { min-width: max-content; overflow: hidden; }
 .maestro-list.is-workers .maestro-worker-line > .maestro-worker-line-state { contain: none; }
 .maestro-worker-status .maestro-state { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.maestro-worker-status .maestro-state::before { display: inline-block; margin-inline-end: 6px; vertical-align: middle; }
-.maestro-worker-status .maestro-state[data-status="running"]::before {
-  transform-origin: center; }
+.maestro-worker-status .maestro-state > .af-status-dot { margin-inline-end: 6px; vertical-align: middle; }
 
 /* The status dot carries motion; a quiet fixed tint keeps the running row identifiable. */
 :is(.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"]), .flow-row-motion) {
@@ -567,9 +556,6 @@ state shows its short form, so every cell of the line shares one centre line. */
   pointer-events: none; }
 :is(.maestro-worker-row[data-running="true"]:has(> .maestro-worker-status [data-status="running"]), .flow-row-motion)::before {
   background: color-mix(in srgb, var(--vscode-textLink-foreground, var(--af-color-accent)) 3%, transparent); }
-@media (prefers-reduced-motion: reduce) {
-  .maestro-worker-status .maestro-state[data-status="running"]::before { opacity: 1; transform: none; }
-}
 
 /* Performer assignment stays fixed while only its history scrolls. Task detail keeps its own layout. */
 .maestro-detail[data-view="worker"] { overflow: hidden; padding-bottom: 12px; gap: 12px; }

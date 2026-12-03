@@ -1,6 +1,6 @@
 /** Team roster and history projections for the control center. */
 import type { TeamHistoryTask, TeamHold, TeamRunRef, TeamTaskRef, TeamWorker } from "../../../protocol/messages";
-import { readRecordOrUndefined, textOf } from "../runtime/runtime-records";
+import { readRecordOrUndefined, textOf } from "../runtime/records/records";
 
 export const TEAM_PAGE_LENGTH = 4_000_000;
 export function teamFailure(error: unknown): { readonly status: "unsupported" } | { readonly status: "error"; readonly error: string } {

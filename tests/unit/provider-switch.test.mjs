@@ -197,8 +197,8 @@ test("a composer save keeps another provider's Conductor model in a provider-bou
   const { transform } = await import("esbuild");
   const { readFile } = await import("node:fs/promises");
   const vm = await import("node:vm");
-  const { modelProvider } = await importTypeScript("src/infrastructure/vscode/chat/managed-panel.ts");
-  const source = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+  const { modelProvider } = await importTypeScript("src/infrastructure/vscode/chat/panels/managed-panel.ts");
+  const source = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url), "utf8");
   const start = source.indexOf("  private async assertAgentSettingsCompatible(");
   const methods = source.slice(start, source.indexOf("  /** Maestro selected in a provider-bound chat", start));
   const { code } = await transform(`class Host {\n${methods}\n}`, { loader: "ts" });

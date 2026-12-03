@@ -123,7 +123,7 @@ async function checkConductorQueue(page) {
     });
     // Retained queue component + real runtime integration. The current work editor no longer exposes
     // the old global worker board, so mount that component explicitly instead of pretending this is host E2E.
-    await center.route('**/static/js/control-center.js', route => route.fulfill({ contentType: 'text/javascript', body: '' }));
+    await center.route('**/static/js/boot/control-center.js', route => route.fulfill({ contentType: 'text/javascript', body: '' }));
     await center.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
       const container = document.getElementById('conductor-queue-workers');
       document.body.replaceChildren(container);

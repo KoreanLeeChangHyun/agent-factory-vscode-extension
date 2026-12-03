@@ -3,13 +3,8 @@ import { PROVIDER_IDS, type ProviderAuthStatus, type ProviderId } from "../../..
 import { hasLoginCommand, loginTerminalLaunch, probeProviderAuth, type AuthProbe } from "../../agent-factory/providers/accounts/authentication";
 import { runtimeEnvironment } from "../../agent-factory/providers/setup/process-environment";
 import type { ProviderStatus } from "../../agent-factory/providers/setup/detection";
-
-export interface ProviderAuthSnapshot {
-  readonly auth: Partial<Readonly<Record<ProviderId, ProviderAuthStatus>>>;
-  readonly checking: boolean;
-  /** Providers whose sign-in terminal is still running. */
-  readonly signingIn: readonly ProviderId[];
-}
+import type { ProviderAuthSnapshot } from "../../../protocol/features/composer-settings";
+export type { ProviderAuthSnapshot } from "../../../protocol/features/composer-settings";
 
 export interface ProviderAuthenticationOptions {
   readonly window: Pick<typeof vscode.window, "createTerminal" | "onDidCloseTerminal">;

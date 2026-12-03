@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Drives the development host's chat test bridge (src/infrastructure/vscode/chat/debug-bridge.ts).
+// Drives the development host's chat test bridge (src/infrastructure/vscode/debug/debug-bridge.ts).
 // The sandbox Extension Development Host must run a build that contains the bridge.
 //
 //   node scripts/debug-chat.mjs status

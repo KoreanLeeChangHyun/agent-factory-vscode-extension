@@ -29,12 +29,14 @@ test('only the Agent Factory source workspace shows the developer tab', async ()
 test('an apply reports the release tool steps in order and joins a run in progress', async () => {
   const { applyWorkingTrees, developerApplyRunning } = await importTypeScript(source);
   const root = await workspace([
-    'import os, sys, time',
-    'assert sys.argv[1:] == ["apply"], sys.argv',
+    'import json, os, sys, time',
+    'assert sys.argv[1:] == ["apply", "--json"], sys.argv',
     'assert os.environ.get("AGENT_FACTORY_VSCODE_CLI"), "the window\'s server CLI is passed on"',
-    'for title in ("Extension: VSIX of the working tree", "Plugin: working tree", "Extension: VSIX installed"):',
-    '    print("\\n== " + title, flush=True); time.sleep(0.05)',
-    'print("Applied the working trees")'].join('\n'));
+    'event = lambda **fields: print(json.dumps({"schemaVersion": 1, "kind": "release-apply", **fields}), flush=True)',
+    'for stage in ("package", "plugin", "install"):',
+    '    print("\\n== " + stage + " title", file=sys.stderr, flush=True); print("tool output", file=sys.stderr, flush=True)',
+    '    event(event="stage", stage=stage, title=stage); time.sleep(0.05)',
+    'event(event="result", ok=True)'].join('\n'));
   const appRoot = await mkdtemp(join(tmpdir(), 'af-developer-app-'));
   try {
     await mkdir(join(appRoot, 'bin'));
@@ -51,11 +53,25 @@ test('an apply reports the release tool steps in order and joins a run in progre
 
 test('a failed apply reports the release tool error', async () => {
   const { applyWorkingTrees, developerApplyRunning } = await importTypeScript(source);
-  const root = await workspace('import sys\nprint("\\n== Extension: VSIX of the working tree", flush=True)\nsys.exit("error: no released VSIX to restore afterwards: x.vsix")');
+  const root = await workspace([
+    'import json, sys',
+    'event = lambda **fields: print(json.dumps({"schemaVersion": 1, "kind": "release-apply", **fields}), flush=True)',
+    'event(event="stage", stage="package", title="Extension: VSIX of the working tree")',
+    'print("error: no released VSIX to restore afterwards: x.vsix", file=sys.stderr)',
+    'event(event="result", ok=False, error="no released VSIX to restore afterwards: x.vsix")',
+    'sys.exit(1)'].join('\n'));
   try {
     const stages = [];
     assert.deepEqual(await applyWorkingTrees(root, root, stage => stages.push(stage)), { error: 'no released VSIX to restore afterwards: x.vsix' });
     assert.deepEqual(stages, ['package']);
     assert.equal(developerApplyRunning(), false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a release tool that dies without its result line reports its last error output', async () => {
+  const { applyWorkingTrees } = await importTypeScript(source);
+  const root = await workspace('import sys\nprint("Traceback: boom", file=sys.stderr)\nsys.exit(2)');
+  try {
+    assert.deepEqual(await applyWorkingTrees(root, root, () => {}), { error: 'Traceback: boom' });
   } finally { await rm(root, { recursive: true, force: true }); }
 });

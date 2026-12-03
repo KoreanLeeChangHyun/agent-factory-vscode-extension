@@ -95,3 +95,17 @@ test("the plugin ledger client reads refusals by code and failed batches with th
   await assert.rejects(ledger.enqueue("main-client", { dispatchId: "bad id", text: "x", attachments: [], execution: {} }),
     error => error instanceof LedgerRefusal && error.code === "invalid_dispatch_id");
 });
+
+test("enqueue-take records this window's inputs and takes the batch in one call; a report the plugin queued leaves alone first", async t => {
+  // Unit E7 (plugin unit 30): one plugin process instead of `enqueue` per input and a `take`.
+  const ledger = pluginProject(t);
+  await ledger.enqueue("main-take", { dispatchId: "dispatch-report-abc-1", text: "[report]", attachments: [], execution: { taskMode: "direct", deliveryId: "dispatch-report-abc-1" } });
+  const inputs = ["one", "two"].map(text => ({ dispatchId: `dispatch-input-${text}`, messageId: text, text, attachments: [], execution: {} }));
+  const report = await ledger.enqueueTake("main-take", inputs);
+  assert.deepEqual(report.items.map(item => item.text), ["[report]"], "a delivery leaves alone, before the inputs recorded after it");
+  assert.equal(report.items[0].execution.deliveryId, "dispatch-report-abc-1");
+  await ledger.startFailed("main-take", report.dispatchId, "parity_check", "next batch");
+  const human = await ledger.enqueueTake("main-take", inputs);
+  assert.deepEqual(human.items.map(item => item.messageId), ["one", "two"], "inputs already recorded are recorded once");
+  assert.match(human.dispatchId, /^dispatch-queue-/);
+});

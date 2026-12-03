@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
 const require = createRequire(import.meta.url);
-const source = await build({ entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url).pathname],
+const source = await build({ entryPoints: [new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"] });
 const disposable = () => ({ dispose() {} });
 const vscode = { ViewColumn: { Active: -1 }, ExtensionMode: { Development: 2 },
@@ -160,15 +160,11 @@ test("a draft opened without folders captures the first successfully connected p
   target.controller.dispose();
 });
 
-test("actual attachment persists the Host root and preserves newer delivery acknowledgements during legacy migration", async () => {
+test("actual attachment persists the Host root, which a restart reconnects to", async () => {
+  // Report deliveries are no longer kept by the extension (unit E7: the plugin's `reports` job), so none is migrated.
   const f = fixture(), state = { ...managed(null).state, panelId: "legacy-panel", agentSettingsVersion: 1 }, view = panel();
-  const key = f.manager.deliveryStorageKey("agentFactory.background.", { ...state, projectRoot: "/projects/A" });
-  f.storage.set("agentFactory.background.same-main", { "work/run": { state: "prepared" }, "another/run": "running" });
-  f.storage.set(key, { "work/run": { state: "accepted", runId: "already-accepted" } });
   await f.manager.attach(view, state);
   assert.equal(f.storage.get("agentFactory.panel.project.legacy-panel"), "/projects/A");
-  assert.equal(f.storage.get(key)["work/run"].state, "accepted");
-  assert.equal(f.storage.get(key)["another/run"], "running");
   const previous = vscode.workspace.workspaceFolders;
   try {
     vscode.workspace.workspaceFolders = [{ uri: { fsPath: "/projects/B" } }];
@@ -182,8 +178,8 @@ test("actual attachment persists the Host root and preserves newer delivery ackn
 });
 
 test("the production connection factory accepts an explicit project after folders reorder", async () => {
-  const externals = new Set(["../infrastructure/vscode/chat/chat-panel-manager", "../infrastructure/vscode/chat/chat-template-renderer",
-    "../infrastructure/agent-factory/plugin/plugin-locator", "../infrastructure/agent-factory/runtime/agent-client"]);
+  const externals = new Set(["../infrastructure/vscode/chat/panels/chat-panel-manager", "../infrastructure/vscode/chat/panels/chat-template-renderer",
+    "../infrastructure/agent-factory/plugin/plugin-locator", "../infrastructure/agent-factory/runtime/client/agent-client"]);
   const output = await build({ entryPoints: [new URL("../../src/core/container.ts", import.meta.url).pathname],
     bundle: true, write: false, platform: "node", format: "cjs", external: ["vscode"],
     plugins: [{ name: "fixture-runtime", setup(builder) {
@@ -297,19 +293,6 @@ test("closing a panel during controller setup prevents the runtime reset", async
   assert.equal(target.state.conversationId, "conversation-current");
 });
 
-test("background priming cannot erase a concurrently accepted delivery", async () => {
-  const gate = deferred(), f = fixture(async () => ({ available: true, client: { listChildSessions() { return gate.promise; } } })), target = managed(null);
-  f.manager.ensureController = async () => {};
-  target.controller.send = async () => {};
-  const key = "agentFactory.background.same-main";
-  const pending = f.manager.sendChat(target, "Human input", [], { fast: false, goal: false }, "input-one");
-  await tick();
-  await f.manager.deliveries.persistTerminalDeliveries(key, { "work/run": { state: "accepted", identity: "captured", dispatchId: "accepted-dispatch" } }, () => true);
-  gate.resolve([{ agentId: "work", runId: "run", status: "completed" }]);
-  await pending;
-  assert.equal(f.storage.get(key)["work/run"].state, "accepted");
-});
-
 test("sidebar discovery and renaming keep identical agent IDs in separate projects", async () => {
   const f = fixture(async () => ({ available: true, client: { async listSessions() { return [{ agentId: "same-main" }]; } } }));
   const a = managed("/projects/A"), b = managed("/projects/B");
@@ -374,23 +357,6 @@ test("session list and selection remain within the panel's project after workspa
   assert.equal(target.panel.notices.filter(message => message.type === "host.notice").length, 0);
 });
 
-test("refreshed runtime clients for the same project share a pending completion claim", async () => {
-  const gate = deferred(), f = fixture(), a = managed("/projects/B", "same-main", "first"), b = managed("/projects/B", "same-main", "second"), calls = [];
-  for (const value of [a, b]) {
-    value.runtimeClient = { async dispatchAcceptance() { return null; }, async result() { return { status: "completed", text: "Final" }; } };
-    value.controller.runId = "report-run";
-    value.controller.send = async (_text, _attachments, _execution, accepted) => { calls.push(value.state.panelId); await gate.promise; accepted(); };
-  }
-  const flow = { loopId: "loop", latestWorkRunId: "run", status: "completed", parentConversationId: "conversation-current" };
-  await f.manager.reportWorkflowResults(a, [flow], a.runtimeClient);
-  await tick();
-  await f.manager.reportWorkflowResults(b, [flow], b.runtimeClient);
-  await tick();
-  gate.resolve();
-  await tick();
-  assert.deepEqual(calls, ["first"]);
-});
-
 test("a late reset result cannot replace the state of a disposed panel", async () => {
   const gate = deferred(), f = fixture(), target = managed();
   f.manager.ensureController = async () => {};
@@ -415,21 +381,6 @@ test("late agent refresh failures stay outside a newly selected conversation", a
   gate.reject(new Error("Previous conversation refresh failed"));
   await pending;
   assert.deepEqual(target.panel.notices, []);
-});
-
-test("separate projects deliver matching completions once each and preserve replay suppression after reopening", async () => {
-  const f = fixture(), a = managed("/projects/A"), b = managed("/projects/B"), calls = [];
-  for (const value of [a, b]) {
-    value.runtimeClient = { async dispatchAcceptance() { return null; }, async result() { return { status: "completed", text: "Final report" }; } };
-    value.controller.runId = "run-report";
-    value.controller.send = async (_text, _attachments, _execution, accepted) => { calls.push(value.state.projectRoot); accepted(); };
-  }
-  const flow = { loopId: "same-loop", latestWorkRunId: "same-run", status: "completed", parentConversationId: "conversation-current" };
-  for (const value of [a, b]) { await f.manager.reportWorkflowResults(value, [flow]); await tick(); }
-  assert.deepEqual(calls, ["/projects/A", "/projects/B"]);
-  const reopened = new ChatPanelManager(f.context, {}, () => [], async () => ({ available: false }));
-  for (const value of [a, b]) { await reopened.reportWorkflowResults(value, [flow]); await tick(); }
-  assert.equal(calls.length, 2);
 });
 
 
@@ -514,7 +465,7 @@ test("durable composer queue resumes once after host restart and keeps recorded 
   const f = fixture(), previous = managed(), current = managed();
   const sends = [];
   f.manager.ensureController = async () => {};
-  f.manager.refreshWorktree = async () => {};
+  f.manager.workUnits.refresh = async () => {};
   f.manager.ensureSudoBroker = async () => {};
   current.controller.reconnect = async () => false;
   f.manager.sendChat = async (_panel, text, attachments, execution, id, mode) => { sends.push({ id, text, attachments, execution, mode }); };
@@ -540,7 +491,7 @@ test("legacy restoration checks acceptance across Main sessions, requeues confir
     return Object.fromEntries(ids.filter(id => id === "accepted").map(id => [id, { agentId: "main-other", runId: "run-original" }]));
   } } }));
   const view = managed(), sends = [];
-  f.manager.ensureController = f.manager.refreshWorktree = f.manager.ensureSudoBroker = async () => {};
+  f.manager.ensureController = f.manager.workUnits.refresh = f.manager.ensureSudoBroker = async () => {};
   view.controller.reconnect = async () => false;
   const requests = ["accepted", "missing"].map(id => ({ type: "chat.send", id, text: id, attachments: [], execution: { fast: false, goal: false } }));
   f.manager.sendChat = async (_panel, text, _attachments, _execution, id, mode, explicit) => { sends.push({ id, text, mode, explicit }); };

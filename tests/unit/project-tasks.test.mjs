@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { importTypeScript } from "../support/import-typescript.mjs";
+import { pluginVerdictScreen } from "../support/plugin-worker-verdict.mjs";
 
 async function writeLoop(agentsRoot, agent, loop, state) {
   const path = join(agentsRoot, agent, "loops", loop, "state.json");
@@ -13,7 +14,7 @@ async function writeLoop(agentsRoot, agent, loop, state) {
 }
 
 test("delivered additions and revisions bind their exact runs to source messages", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-task-message-sources-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), parent = join(agentsRoot, "main", "runs", "original");
   await mkdir(parent, { recursive: true });
@@ -44,6 +45,7 @@ test("delivered additions and revisions bind their exact runs to source messages
   }
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   const [entry] = await client.listProjectTasks(), runs = new Map(entry.tasks[0].runs.map(run => [run.runId, run]));
   assert.equal(runs.get("initial").sourceMessageIds, undefined, "Legacy initial runs retain parent-run ownership");
   assert.deepEqual(runs.get("follow-up").sourceMessageIds, ["m2", "m2-extra"]);
@@ -74,18 +76,14 @@ test("request fields do not repeat structured sections as a missing goal or chan
 });
 
 test("Main request views separate internal notifications and captured guidance without changing the original", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
-  const notificationContext = await importTypeScript("src/infrastructure/agent-factory/runtime/workflow-notification.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
+  const { workflowReport } = await import("../support/plugin-reports.mjs");
   const root = await mkdtemp(join(tmpdir(), "af-internal-request-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents");
-  const source = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
-  const template = source.match(/const message = previous\?\.message \?\? (`\[Engine workflow result[\s\S]*?`);/)[1];
-  const engine = pendingDecision => {
-    const context = { ...notificationContext, flow: { loopId: "loop-one", status: pendingDecision ? "needs-human-decision" : "completed", pendingDecision,
-      workflow: { description: "# Goal\n내부 작업 설명", tasks: [{ id: "task-one", result: "원문😀".repeat(2000) }] } } };
-    runInNewContext(`notification = ${template};`, context);
-    return context.notification;
-  };
+  // The plugin's report text (unit E7, `background.py reports`).
+  const engine = pendingDecision => workflowReport({ loopId: "loop-one", status: pendingDecision ? "needs-human-decision" : "completed",
+    workflow: { description: "# Goal\n내부 작업 설명", tasks: [{ id: "task-one", title: "원문😀".repeat(2000) }] },
+    ...(pendingDecision ? { pendingDecisionId: pendingDecision.id, decisions: { [pendingDecision.id]: pendingDecision } } : {}) });
   const notification = engine();
   const guidance = '\n\n[Delegated agent model settings for this request]\n{"work":"fixture-model"}\n[End delegated agent model settings]';
   const legacy = await readFile(new URL('../fixtures/legacy-work-request.md', import.meta.url), 'utf8');
@@ -102,6 +100,7 @@ test("Main request views separate internal notifications and captured guidance w
   ];
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   for (const [index, fixture] of cases.entries()) {
     const runId = "run-case-" + index;
     const directory = join(agentsRoot, "main", "runs", runId); await mkdir(directory, { recursive: true });
@@ -164,7 +163,7 @@ test('legacy and new briefs separate system context while preserving user refere
 });
 
 test("request views and restored task history preserve A/A-1/A-2 and separate an identical B", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const { requestFields, changeRequestFields } = await importTypeScript("src/infrastructure/agent-factory/runtime/request-presentation.ts");
   const root = await mkdtemp(join(tmpdir(), "af-request-view-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents");
@@ -193,7 +192,8 @@ test("request views and restored task history preserve A/A-1/A-2 and separate an
     await writeFile(join(directory, "request.md"), index ? "Exact delta " + index + "\n" : original);
   }
   await writeLoop(agentsRoot, "worker", "loop-B", { status: "completed", workAgentId: "worker", workflow: { id: "flow-B", title: "B", tasks: [{ ...task, id: "task-B", workRunId: undefined, userRevisionCount: 0 }] }, execution: { taskMode: "work" } });
-  const client = () => { const value = new AgentFactoryClient(join(root, "exec.py"), root); value.location = async () => ({ home: root, projectId: "project-test", agentsRoot }); return value; };
+  const client = () => { const value = new AgentFactoryClient(join(root, "exec.py"), root); value.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+    value.screen = pluginVerdictScreen(agentsRoot, join(root, "screen")); return value; };
   const parent = join(agentsRoot, "main", "runs", "source"); await mkdir(parent, { recursive: true });
   await writeFile(join(parent, "state.json"), JSON.stringify({ agentId: "main", runId: "source", role: "main" }));
   await writeFile(join(parent, "request.md"), "원래 사용자 요청");
@@ -222,7 +222,7 @@ test("request views and restored task history preserve A/A-1/A-2 and separate an
 });
 
 test("project task history reads every conversation's briefs without driving loops", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-project-tasks-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents");
@@ -245,6 +245,7 @@ test("project task history reads every conversation's briefs without driving loo
   await mkdir(join(agentsRoot, "main-a", "runs"), { recursive: true });
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   const entries = await client.listProjectTasks();
   assert.deepEqual(entries.map(entry => entry.id), ["brief-two", "brief-one"], "Newest brief first; invalid identities dropped");
   const [second, first] = entries;
@@ -265,7 +266,7 @@ test("project task protocol carries only the request type", async () => {
 
 
 test("control center projects accepted allocation, bound receipt and observed usage without driving work", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-center-")); t.after(() => rm(root, {recursive:true, force:true}));
   const agentsRoot = join(root, "agents");
   const allocation = {schemaVersion:1, unitReason:"One shared owner", profile:{id:"work",reason:"Integration"}, session:{strategy:"reuse",reason:"Same task"}, readScope:["src/"], writeScopeReason:"src/main.ts", parallelCandidate:false, inputs:[{source:"message-exact",revision:"revision-1",capturedAt:"2026-10-07T20:00:00Z",confirmed:true}], dependencies:[{taskId:"prior",source:"prior receipt",revision:"r1",capturedAt:"2026-10-07T20:00:00Z",confirmed:true}], sharedResources:[{resource:"src/main.ts",ownerTaskId:"self",confirmed:true,evidence:"Main handoff"}], secret:"DO_NOT_PROJECT"};
@@ -281,17 +282,17 @@ test("control center projects accepted allocation, bound receipt and observed us
   const verificationReceipt={schemaVersion:"0.1.0",kind:"verification-receipt",runId:"run-verifying",verifiedWorkRunId:"run-center",verifiedRequestHash:"verify-hash",decision:"fail",findings:[{id:"finding-one",path:"src/view.ts",location:"result link",problem:"Wrong target",evidence:"Recorded source mismatch",correction:"Bind exact run",secret:"DO_NOT_PROJECT"}],secret:"DO_NOT_PROJECT"};
   await writeFile(join(verifyDir,"state.json"),JSON.stringify(verificationState));await writeFile(join(verifyDir,"receipt.json"),JSON.stringify(verificationReceipt));
 
-  const client=new AgentFactoryClient(join(root,"exec.py"),root);client.location=async()=>({home:root,projectId:"project-test",agentsRoot});
+  const client=new AgentFactoryClient(join(root,"exec.py"),root);client.location=async()=>({home:root,projectId:"project-test",agentsRoot});client.screen=pluginVerdictScreen(agentsRoot,join(root,"screen"));
   const [entry]=await client.listProjectTasks(); const task=entry.tasks[0],run=task.runs[0];
   assert.equal(entry.loopId,"loop-center");assert.equal(entry.mainAgentId,"main");assert.equal(task.allocation.inputs[0].revision,"revision-1");
   assert.deepEqual(run.usage,{inputTokens:100,cachedInputTokens:20,outputTokens:30,reasoningOutputTokens:10});assert.equal(run.receipt.outcome,"completed");assert.equal(run.handoff.epoch,2);
   assert.equal(task.workAgentId,"worker");
   assert.equal(run.result.summary,"Implemented actual runtime connection.");
   // The summary is the first prose line; a bare heading such as "Summary" is used only when nothing else exists.
-  const {resultSummaryLine}=await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const {resultSummaryLine}=await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   // Outcome line: a stated value/count/remaining problem wins over narration; boilerplate and long commands are dropped;
   // nothing is added. Without a stated outcome it is undefined so the list falls back to the first sentence.
-  const {resultHighlight}=await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const {resultHighlight}=await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   assert.equal(resultHighlight("작업 B의 계산 명령을 실행했습니다. 표준 출력은 `55`, 종료 코드는 `0`입니다. 교훈 조회 결과 기록은 없었습니다. 별도 Verification은 요청되지 않았습니다."),"표준 출력은 55, 종료 코드는 0입니다.");
   assert.equal(resultHighlight("작업 A의 `python3 -c 'print(sum(range(1, 6)))'` 실행 결과는 stdout `15`, 종료 코드 `0`입니다. 기존 작업트리 변경은 보존했습니다."),"작업 A의 실행 결과는 stdout 15, 종료 코드 0입니다.");
   assert.equal(resultHighlight("48개 고유 사례를 각각 3회 실행하여 본시험 144회가 모두 통과했습니다. 수행 시간은 약 16분입니다."),"48개 고유 사례를 각각 3회 실행하여 본시험 144회가 모두 통과했습니다.");
@@ -323,7 +324,7 @@ test("control center projects accepted allocation, bound receipt and observed us
 
 
 test("worker projection distinguishes assigned missing runs, missing results, result read errors and scoped integration", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-worker-projection-")); t.after(() => rm(root, {recursive:true,force:true}));
   const agentsRoot = join(root,"agents"), runDir = join(agentsRoot,"worker","runs","run-result");
   await mkdir(runDir,{recursive:true});
@@ -333,7 +334,7 @@ test("worker projection distinguishes assigned missing runs, missing results, re
     {id:"task-unassigned",title:"Unassigned",workStatus:"pending"}]}});
   const state={agentId:"worker",runId:"run-result",role:"work",status:"completed",taskBinding:{workflowId:"flow-worker",taskId:"task-result"},resultPath:join(runDir,"result.md")};
   await writeFile(join(runDir,"state.json"),JSON.stringify(state));
-  const client=new AgentFactoryClient(join(root,"exec.py"),root);client.location=async()=>({home:root,projectId:"project-test",agentsRoot});
+  const client=new AgentFactoryClient(join(root,"exec.py"),root);client.location=async()=>({home:root,projectId:"project-test",agentsRoot});client.screen=pluginVerdictScreen(agentsRoot,join(root,"screen"));
   let tasks=(await client.listProjectTasks())[0].tasks;
   assert.equal(tasks[0].workAgentId,"worker");assert.deepEqual(tasks[0].runs,[]);
   assert.equal(tasks[2].workAgentId,undefined);assert.equal(tasks[1].verificationDisposition,"not-requested");
@@ -356,7 +357,7 @@ test("worker projection distinguishes assigned missing runs, missing results, re
 });
 
 test("team records are read through loop.py pages with one revision; a changed revision restarts and an older plugin is unsupported", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-team-")); t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
   client.location = async () => ({ home: join(root, "home"), projectId: "project-test", agentsRoot: join(root, "agents") });
@@ -404,7 +405,7 @@ test("team records are read through loop.py pages with one revision; a changed r
 });
 
 test("worker commands bind the exact running loop or start a same-session task; stop checks the worker", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-worker-control-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), log = join(root, "calls.jsonl");
   const parent = join(agentsRoot, "main-a", "runs", "run-parent", "state.json");
@@ -428,10 +429,13 @@ test("worker commands bind the exact running loop or start a same-session task; 
   for (const name of ["loop.py", "domains.py"]) await writeFile(join(root, name), fake);
   const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
+  // Which command applies is the plugin's verdict (unit E8): its own functions over these loops write the snapshots.
+  client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   const calls = async () => (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
   const scope = ["--project-root", root, "--runtime-home", root, "--project-id", "project-test"];
   // Running worker: an addition to its exact loop/task/run, with that loop's parent and policy.
-  assert.deepEqual(await client.sendWorkerCommand("worker-live", "Also check\nthe tests", "cmd-00000001", { loopId: "loop-live", runId: "run-live" }),
+  assert.deepEqual(await client.applyWorkerCommand("worker-live", "Also check\nthe tests", "cmd-00000001", { loopId: "loop-live", runId: "run-live" }),
     { mode: "addition", loopId: "loop-live", runId: "run-live", taskId: "task-live" });
   let call = (await calls()).at(-1);
   assert.deepEqual(call.argv, ["steer", ...scope, "--work-agent", "worker-live", "--loop-id", "loop-live", "--actor", "human",
@@ -441,20 +445,20 @@ test("worker commands bind the exact running loop or start a same-session task; 
   assert.deepEqual(JSON.parse(call.policy), { approvalPolicy: "never", sandboxPolicy: { type: "workspace-write" }, schemaVersion: 1 }, "The parent Main run's policy, not a new one");
   // A stale screen (other run) is refused before anything runs; a plugin refusal keeps its code.
   const count = (await calls()).length;
-  await assert.rejects(client.sendWorkerCommand("worker-live", "x", "cmd-00000002", { runId: "run-old" }), error => error.code === "worker_command_stale");
+  await assert.rejects(client.applyWorkerCommand("worker-live", "x", "cmd-00000002", { runId: "run-old" }), error => error.code === "worker_command_stale");
   assert.equal((await calls()).length, count);
-  await assert.rejects(client.sendWorkerCommand("worker-live", "fail", "cmd-00000003"), error => error.code === "steering_binding_invalid");
+  await assert.rejects(client.applyWorkerCommand("worker-live", "fail", "cmd-00000003"), error => error.code === "steering_binding_invalid");
   // Idle worker: a new task in the same session with its newest loop's model/permission/profile; the parent outside the project is not passed.
-  assert.deepEqual(await client.sendWorkerCommand("worker-idle", "Start\nfollow-up", "cmd-00000004"), { mode: "task", loopId: "loop-created" });
+  assert.deepEqual(await client.applyWorkerCommand("worker-idle", "Start\nfollow-up", "cmd-00000004"), { mode: "task", loopId: "loop-created" });
   call = (await calls()).at(-1);
   assert.deepEqual(call.argv.filter((value, index) => call.argv[index - 1] !== "--request-file"),
     ["start", ...scope, "--work-agent", "worker-idle", "--requested-by", "human", "--task-mode", "work", "--acceptance-id", "cmd-00000004", "--request-file", "--receipt-recovery", "auto",
       "--work-model", "newest-model", "--work-execution-mode", "bypass", "--work-profile", "work"]);
   assert.equal(call.request, "Start\nfollow-up", "The Human's text is the request, unchanged");
   assert.equal(call.parent, parent);
-  await assert.rejects(client.sendWorkerCommand("worker-idle", "x", "cmd-00000005", { loopId: "loop-old" }), error => error.code === "worker_command_stale");
-  await assert.rejects(client.sendWorkerCommand("worker-none", "x", "cmd-00000006"), error => error.code === "worker_command_unsupported");
-  await assert.rejects(client.sendWorkerCommand("../bad", "x", "cmd-00000007"));
+  await assert.rejects(client.applyWorkerCommand("worker-idle", "x", "cmd-00000005", { loopId: "loop-old" }), error => error.code === "worker_command_stale");
+  await assert.rejects(client.applyWorkerCommand("worker-none", "x", "cmd-00000006"), error => error.code === "worker_command_unsupported");
+  await assert.rejects(client.applyWorkerCommand("../bad", "x", "cmd-00000007"));
   // Stop: only a loop of this worker holding the task; then exactly that loop's stop-task.
   await assert.rejects(client.stopWorkerTask("worker-idle", "loop-live", "flow-live", "task-live"), error => error.code === "worker_stop_scope");
   await assert.rejects(client.stopWorkerTask("worker-live", "loop-live", "flow-live", "task-other"), error => error.code === "worker_stop_scope");
@@ -488,12 +492,13 @@ test("worker control messages are validated before reaching the host", async () 
 });
 
 test("a rework revises the same accepted task with only the delta and never steers another running task", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-worker-rework-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), log = join(root, "calls.jsonl");
   const loop = (status, workflowId, taskId, model, createdAt) => ({ status, createdAt, latestWorkRunId: "run-" + taskId,
     execution: { taskBinding: { workflowId, taskId }, workProfile: "work", agentModels: { work: { model, reasoningEffort: "high" } }, agentPermissions: { work: { humanApprovalPolicy: "bypass" } } },
-    workflow: { id: workflowId, title: "Brief", tasks: [{ id: taskId, title: "Done task", workAgentId: "worker-a", workStatus: "completed" }] } });
+    // An ended task names the Work run it ended with; the plugin revises only from that run (`revision_reason`).
+    workflow: { id: workflowId, title: "Brief", tasks: [{ id: taskId, title: "Done task", workAgentId: "worker-a", workStatus: "completed", workRunId: "run-" + taskId }] } });
   await writeLoop(agentsRoot, "worker-a", "loop-old", loop("completed", "flow-old", "task-old", "old-model", "2026-10-01T00:00:00Z"));
   await writeLoop(agentsRoot, "worker-a", "loop-new", loop("completed", "flow-new", "task-new", "new-model", "2026-10-09T00:00:00Z"));
   await writeLoop(agentsRoot, "worker-busy", "loop-done", loop("completed", "flow-done", "task-done", "m", "2026-10-01T00:00:00Z"));
@@ -504,9 +509,10 @@ test("a rework revises the same accepted task with only the delta and never stee
   await writeFile(join(root, "loop.py"), fake);
   const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   const calls = async () => (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
   // The ended task's own loop supplies the settings, not the worker's newest loop.
-  assert.deepEqual(await client.sendWorkerCommand("worker-a", "Fix the empty state", "cmd-00000011", { rework: { workflowId: "flow-old", taskId: "task-old" } }),
+  assert.deepEqual(await client.applyWorkerCommand("worker-a", "Fix the empty state", "cmd-00000011", { rework: { workflowId: "flow-old", taskId: "task-old" } }),
     { mode: "revision", loopId: "loop-old", taskId: "task-old", rework: { workflowId: "flow-old", taskId: "task-old" } });
   const call = (await calls()).at(-1);
   assert.equal(call.argv[0], "revise");
@@ -518,15 +524,15 @@ test("a rework revises the same accepted task with only the delta and never stee
   assert.equal(call.request, null, "The original request is not copied into a new task");
   // Busy worker, a task of another worker, or a rework that also names a loop: refused before anything runs.
   const count = (await calls()).length;
-  await assert.rejects(client.sendWorkerCommand("worker-busy", "x", "cmd-00000012", { rework: { workflowId: "flow-done", taskId: "task-done" } }), error => error.code === "worker_rework_busy");
-  await assert.rejects(client.sendWorkerCommand("worker-a", "x", "cmd-00000013", { rework: { workflowId: "flow-done", taskId: "task-done" } }), error => error.code === "worker_rework_scope");
-  await assert.rejects(client.sendWorkerCommand("worker-a", "x", "cmd-00000014", { loopId: "loop-old", rework: { workflowId: "flow-old", taskId: "task-old" } }));
-  await assert.rejects(client.sendWorkerCommand("worker-a", "x", "cmd-00000015", { rework: { workflowId: "flow-old", taskId: "task-old", runId: "run-stale" } }), error => error.code === "worker_command_stale");
+  await assert.rejects(client.applyWorkerCommand("worker-busy", "x", "cmd-00000012", { rework: { workflowId: "flow-done", taskId: "task-done" } }), error => error.code === "worker_rework_busy");
+  await assert.rejects(client.applyWorkerCommand("worker-a", "x", "cmd-00000013", { rework: { workflowId: "flow-done", taskId: "task-done" } }), error => error.code === "worker_rework_scope");
+  await assert.rejects(client.applyWorkerCommand("worker-a", "x", "cmd-00000014", { loopId: "loop-old", rework: { workflowId: "flow-old", taskId: "task-old" } }));
+  await assert.rejects(client.applyWorkerCommand("worker-a", "x", "cmd-00000015", { rework: { workflowId: "flow-old", taskId: "task-old", runId: "run-stale" } }), error => error.code === "worker_command_stale");
   assert.equal((await calls()).length, count);
 });
 
 test("provider handoff runs loop.py handoff as the Human for an unfinished loop; supervision is a dry run with display fields only", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-worker-handoff-")); t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), log = join(root, "calls.jsonl");
   const loop = (status, extra = {}) => ({ status, createdAt: "2026-10-10T00:00:00Z", latestWorkRunId: "run-a", execution: { taskBinding: { workflowId: "flow-a", taskId: "task-a" } },
@@ -541,6 +547,7 @@ test("provider handoff runs loop.py handoff as the Human for an unfinished loop;
   for (const name of ["loop.py", "operation_records.py"]) await writeFile(join(root, name), fake);
   const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   const calls = async () => (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
   const scope = ["--project-root", root, "--runtime-home", root, "--project-id", "project-test"];
   // A stopped (runtime-error) loop can move; the new session ID is generated and never reuses the worker's.
@@ -572,9 +579,10 @@ test("provider handoff runs loop.py handoff as the Human for an unfinished loop;
 });
 
 
-test("the task list hands only loops that may have lost their driver to heal, once per interval", async t => {
-  // Observed 2026-10-29: Work completed while its loop stayed `work-running`; no observer advanced it.
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+test("the task list only reads loops; the plugin's background job heals them and the list then rereads", async t => {
+  // Observed 2026-10-29: Work completed while its loop stayed `work-running`; no observer advanced it. Since unit E7 the
+  // host timer calls `background.py heal`; reading the task list asks nothing of any loop.
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-project-heal-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), operations = join(root, "operations.txt");
@@ -585,30 +593,24 @@ test("the task list hands only loops that may have lost their driver to heal, on
     workflow: { id: "brief-" + status + (error ?? ""), title: status, tasks: [{ id: "task", title: "Task", workStatus: "running" }] } });
   await writeLoop(agentsRoot, "work-active", "loop-active", loop("active"));
   await writeLoop(agentsRoot, "work-lost", "loop-lost", loop("runtime-error", "driver_launch_failed"));
-  await writeLoop(agentsRoot, "work-retried", "loop-retried", loop("runtime-error", "driver_retry_exhausted"));
-  await writeLoop(agentsRoot, "work-failed", "loop-failed", loop("runtime-error", "agent_reported_failure"));
-  await writeLoop(agentsRoot, "work-done", "loop-done", loop("completed"));
-  await writeFile(join(root, "loop.py"), `import json, pathlib, sys\nargs = sys.argv[1:]\npathlib.Path(${JSON.stringify(operations)}).open("a").write(args[0] + " " + args[args.index("--loop-id") + 1] + "\\n")\nprint(json.dumps({"status": "active"}))\n`);
+  const record = `import json, pathlib, sys\npathlib.Path(${JSON.stringify(operations)}).open("a").write(pathlib.Path(sys.argv[0]).name + " " + sys.argv[1] + "\\n")\n`;
+  await writeFile(join(root, "loop.py"), record + `print(json.dumps({"status": "active"}))\n`);
+  await writeFile(join(root, "background.py"), record + `print(json.dumps({"kind": "background", "job": sys.argv[1], "status": "done", "healed": 1}))\n`);
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
-  const healed = async count => {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const lines = (await readFile(operations, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
-      if (lines.length >= count) return lines.sort();
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    return [];
-  };
+  client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   await client.listProjectTasks();
-  assert.deepEqual(await healed(3), ["heal loop-active", "heal loop-lost", "heal loop-retried"]);
-  client.projectTaskCache.clear?.();
-  await client.readProjectTasks();
   await new Promise(resolve => setTimeout(resolve, 200));
-  assert.deepEqual(await healed(3), ["heal loop-active", "heal loop-lost", "heal loop-retried"], "Within the interval no loop is asked again");
+  assert.equal(await readFile(operations, "utf8").catch(() => ""), "", "reading the task list heals nothing");
+  assert.ok(client.projectTaskCache.entries.size, "the list is cached");
+  assert.deepEqual(await client.backgroundJob("heal"), { kind: "background", job: "heal", status: "done", healed: 1 });
+  assert.equal(await readFile(operations, "utf8"), "background.py heal\n");
+  assert.equal(client.projectTaskCache.entries.size, 0, "a healed loop is read again by the next list");
+  await writeFile(join(root, "background.py"), "import sys\nprint('broken')\nsys.exit(3)\n");
+  await assert.rejects(client.backgroundJob("sweep"), /background/);
 });
-
 test("report lookup reads only runs that started after the runs they may continue", async t => {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-report-runs-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const agentsRoot = join(root, "agents"), parent = "run-20261028T173218168375Z-d100f6a3";
@@ -622,6 +624,7 @@ test("report lookup reads only runs that started after the runs they may continu
   await report("main-a-c5", "run-20261028T182627271076Z-53a4c301", parent);
   const client = new AgentFactoryClient(join(root, "exec.py"), root);
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   client.listSessions = async () => [{ agentId: "main-a" }, { agentId: "main-a-c5" }, { agentId: "main-other" }];
   assert.deepEqual(await client.reportRuns([parent], "main-a"), { [parent]: { agentId: "main-a-c5", runId: "run-20261028T182627271076Z-53a4c301" } });
 });

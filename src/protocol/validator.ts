@@ -1,44 +1,26 @@
-import type * as GeneralSettingsTypes from "../common/types/general-settings";
 import type * as AgentRuntimeTypes from "../common/types/agent-runtime";
-import type * as NoteStoreTypes from "../infrastructure/vscode/settings/note-store";
-import type * as MessagesTypes from "./messages";
-import { validGeneralSetting } from "../common/types/general-settings";
-import { parseDocumentContext, parseExperienceInput, type ExperienceAction } from "../common/types/document-context";
-import { parseTestEnvironmentRequest } from "./test-environment";
-import { parseDocsAuditSchedule } from "../common/types/docs-audit";
-import { isBotModel } from "../modules/chat/bot-model";
-import { parseControlHomeMessage } from "./control-home";
-import { parseRequestTrackingMessage } from "./request-tracking";
-import { COMPANION_ACTIONS, type CompanionAction } from "../modules/chat/companion";
-import { validNoteFolder, validNoteAttachment } from "../infrastructure/vscode/settings/note-store";
-import { DOCUMENT_SOURCES, type DocumentSource } from "../infrastructure/vscode/windows/document-library";
+import { parseDocumentContext } from "../common/types/document-context";
+import { parseTestEnvironmentRequest } from "./features/test-environment";
+import { parseControlHomeMessage, parseRequestTrackingMessage, DOCUMENT_SOURCES, type DocumentSource } from "./features/control-center";
 import { AGENT_ROLES, validAgentValue } from "../core/config/agent-settings";
 import { parseAgentPermissions } from "../common/types/agent-permissions";
 import { parseAgentFastModes, parseAgentModels, parseModelFastModes } from "../common/types/agent-models";
 import { BUSINESS_MODES, parseIntentAnswerBinding, parseInterviewAnswerSelection, type BusinessMode } from "../common/types/business-mode";
 export { parseInterviewQuestion } from "../common/types/business-mode";
-import { TASK_SELECTIONS, type TaskSelection } from "../modules/chat/task-selection";
-import type { UserShellRecord } from "../modules/chat/user-shell-context";
+import { TASK_SELECTIONS, type TaskSelection } from "./features/composer-settings";
+import type { UserShellRecord } from "./features/chat";
 import { STATUS_ITEM_IDS, type StatusItemId } from "../core/config/types";
-import type { AttachmentKind, AttachmentReference } from "../common/types/attachment";
-import type { ClientMessage, RunLogQuery } from "./messages";
+import type { AttachmentReference } from "../common/types/attachment";
+import type { ClientMessage } from "./messages";
 import { PROVIDER_IDS, PLUGIN_UPDATE_MODES, SETUP_TARGETS, FACTORY_SOFTWARE_IDS, type FactorySoftwareId, type ProviderId, type PluginUpdateMode, type SetupTarget } from "../common/types/provider";
-
-function logUsageScope(raw: Record<string, unknown>): Pick<RunLogQuery, "provider" | "providers" | "model" | "runFrom" | "runTo"> | undefined {
-  const result: Pick<RunLogQuery, "provider" | "providers" | "model" | "runFrom" | "runTo"> = {};
-  if (raw.providers !== undefined) {
-    if (raw.provider !== undefined || !Array.isArray(raw.providers) || raw.providers.some(value => typeof value !== "string" || value.length > 4096 || value.includes("\0"))) return undefined;
-    result.providers = [...new Set(raw.providers as string[])];
-  }
-  for (const key of ["provider", "model", "runFrom", "runTo"] as const) {
-    if (raw[key] === undefined) continue;
-    if (typeof raw[key] !== "string" || raw[key].length > 4096 || raw[key].includes("\0")) return undefined;
-    if ((key === "runFrom" || key === "runTo") && !Number.isFinite(Date.parse(raw[key]))) return undefined;
-    result[key] = raw[key];
-  }
-  if (result.runFrom && result.runTo && Date.parse(result.runFrom) >= Date.parse(result.runTo)) return undefined;
-  return result;
-}
+import { isRecord, isRuntimeId, parseAttachment, reasoningEfforts } from "../common/field-checks";
+import { parseBotsMessage } from "./features/bots";
+import { parseNotesMessage } from "./features/notes";
+import { parseBrokersMessage } from "./features/brokers";
+import { parseDeployMessage } from "./features/deploy";
+import { parseAttachmentsMessage } from "./features/chat";
+import { parseOwnersMessage } from "./features/work-chat";
+import { parseControlCenterMessage } from "./features/control-center";
 
 const clientMessageTypes = new Set([
   "agent.defaults.save", "agent.defaults.fast", "agent.preset", "agent.preset.field", "agent.preset.fast",
@@ -198,9 +180,7 @@ const clientMessageTypes = new Set([
   "docsAudit.started",
   "status.reorder"
 ]);
-const attachmentKinds = new Set<AttachmentKind>(["file", "folder", "image"]);
 const statusItemIds = new Set<string>(STATUS_ITEM_IDS);
-const reasoningEfforts = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
 
 export function parseClientMessage(value: unknown): ClientMessage | undefined {
   if (!isRecord(value) || typeof value.type !== "string" || !clientMessageTypes.has(value.type)) {
@@ -209,44 +189,16 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
 
   switch (value.type) {
     case "testing.request": return parseTestEnvironmentRequest(value);
-    case "host.dialog.result":
-      if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id) || typeof value.confirmed !== "boolean") return undefined;
-      return { type: "host.dialog.result", id: value.id, confirmed: value.confirmed };
-    case "sudo.reply":
-      if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id)) return undefined;
-      if (value.cancelled === true) return { type: "sudo.reply", id: value.id, cancelled: true };
-      if ([value.key, value.iv, value.data].every(part => typeof part === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(part)))
-        return { type: "sudo.reply", id: value.id, key: value.key as string, iv: value.iv as string, data: value.data as string };
-      return undefined;
-    case "secret.prepare":
-      if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id)) return undefined;
-      return { type: "secret.prepare", id: value.id };
-    case "secret.store":
-      if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/.test(value.id) ||
-          typeof value.name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(value.name)) return undefined;
-      if ([value.key, value.iv, value.data].every(part => typeof part === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(part)))
-        return { type: "secret.store", id: value.id, name: value.name, key: value.key as string, iv: value.iv as string, data: value.data as string };
-      return undefined;
-    case "secret.list":
-      return { type: "secret.list" };
-    case "secret.delete":
-      if (typeof value.name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(value.name)) return undefined;
-      return { type: "secret.delete", name: value.name };
-    case "worktree.create":
-      if (![value.repository, value.name, value.base].every(v => typeof v === "string")) return undefined;
-      if (![value.repository, value.name, value.base].every(v => (v as string).trim())) return undefined;
-      return { type: value.type, repository: value.repository as string, name: value.name as string, base: value.base as string };
-    case "deploy.detect":
-      return { type: value.type };
-    case "deploy.token":
-      return typeof value.secret === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(value.secret) ? { type: value.type, secret: value.secret } : undefined;
-    case "deploy.run": {
-      if (!Number.isSafeInteger(value.workflowId) || (value.workflowId as number) <= 0 || !isRecord(value.inputs)) return undefined;
-      const entries = Object.entries(value.inputs);
-      if (entries.length > 25 || !entries.every(([key, item]) => /^[A-Za-z_][A-Za-z0-9_-]{0,99}$/.test(key) &&
-        (typeof item === "boolean" || (typeof item === "string" && item.length <= 1000)))) return undefined;
-      return { type: value.type, workflowId: value.workflowId as number, inputs: Object.fromEntries(entries) as Record<string, string | boolean> };
-    }
+    case "host.dialog.result": return parseBrokersMessage(value);
+    case "sudo.reply": return parseBrokersMessage(value);
+    case "secret.prepare": return parseBrokersMessage(value);
+    case "secret.store": return parseBrokersMessage(value);
+    case "secret.list": return parseBrokersMessage(value);
+    case "secret.delete": return parseBrokersMessage(value);
+    case "worktree.create": return parseControlCenterMessage(value);
+    case "deploy.detect": return parseDeployMessage(value);
+    case "deploy.token": return parseDeployMessage(value);
+    case "deploy.run": return parseDeployMessage(value);
     case "worktree.repositories":
     case "worktree.merge":
     case "worktree.refresh":
@@ -278,30 +230,18 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "providers.updateMode.select":
       if (!PLUGIN_UPDATE_MODES.includes(value.mode as PluginUpdateMode)) return undefined;
       return { type: value.type, mode: value.mode as PluginUpdateMode };
-    case "bot.interact":
-      return COMPANION_ACTIONS.includes(value.action as CompanionAction) ? { type: value.type, action: value.action as CompanionAction } : undefined;
-    case "bots.configure":
-      return typeof value.enabled === "boolean" ? { type: value.type, enabled: value.enabled } : undefined;
+    case "bot.interact": return parseBotsMessage(value);
+    case "bots.configure": return parseBotsMessage(value);
     case "desktopBot.reveal":
       return { type: value.type };
     case "desktopBot.status":
       return typeof value.connected === "boolean" && typeof value.visible === "boolean"
         ? { type: value.type, connected: value.connected, visible: value.visible } : undefined;
-    case "bot.character.save":
-      return value.character === "lumi" || value.character === "factory" ? { type: value.type, character: value.character } : undefined;
-    case "bot.model.save":
-      return isBotModel(value.model) ? { type: value.type, model: value.model } : undefined;
-    case "bot.prompt.save":
-      return typeof value.requestId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value.requestId) && typeof value.prompt === "string" && (value.character === undefined || value.character === "lumi" || value.character === "factory")
-        ? { type: value.type, requestId: value.requestId, prompt: value.prompt, character: value.character as "lumi" | "factory" | undefined } : undefined;
-    case "bot.talk":
-      return typeof value.requestId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value.requestId) &&
-        typeof value.text === "string" && value.text.trim().length > 0
-        ? { type: value.type, requestId: value.requestId, text: value.text } : undefined;
-    case "image.displayed":
-      return isRuntimeId(value.runId) && typeof value.imageId === "string" && value.imageId.length > 0 && value.imageId.length <= 512 &&
-        typeof value.digest === "string" && /^[a-f0-9]{64}$/.test(value.digest) && typeof value.displayed === "boolean"
-        ? { type: value.type, runId: value.runId, imageId: value.imageId, digest: value.digest, displayed: value.displayed } : undefined;
+    case "bot.character.save": return parseBotsMessage(value);
+    case "bot.model.save": return parseBotsMessage(value);
+    case "bot.prompt.save": return parseBotsMessage(value);
+    case "bot.talk": return parseBotsMessage(value);
+    case "image.displayed": return parseAttachmentsMessage(value);
     case "image.resolve":
     case "link.open":
       if (typeof value.href !== "string" || value.href.length < 1 || value.href.length > 8192 || /[\u0000-\u001f]/.test(value.href)) return undefined;
@@ -328,153 +268,50 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (!isRuntimeId(value.runId)) return undefined;
       if (value.language !== undefined && value.language !== "ko" && value.language !== "en") return undefined;
       return { type: value.type, runId: value.runId, ...(value.language ? { language: value.language } : {}) };
-    case "workIsolation.set":
-      if (typeof value.value !== "boolean" || (value.agentId !== undefined && !isRuntimeId(value.agentId))) return undefined;
-      return { type: "workIsolation.set", value: value.value, ...(value.agentId !== undefined ? { agentId: value.agentId } : {}) };
+    case "workIsolation.set": return parseControlCenterMessage(value);
     case "chat.role":
       return value.role === "conductor" || value.role === "performer" ? { type: "chat.role", role: value.role } : undefined;
-    case "general.set":
-      return validGeneralSetting(value.key, value.value) ? { type: "general.set", key: value.key, value: value.value as GeneralSettingsTypes.GeneralSettings[keyof GeneralSettingsTypes.GeneralSettings] } : undefined;
-    case "docsAudit.set": {
-      const schedule = parseDocsAuditSchedule(value);
-      return schedule ? { type: "docsAudit.set", ...schedule } : undefined;
-    }
-    case "docsAudit.started":
-      if (value.messageId !== undefined && (typeof value.messageId !== "string" || !value.messageId || value.messageId.length > 256)) return undefined;
-      return { type: "docsAudit.started", ...(typeof value.messageId === "string" ? { messageId: value.messageId } : {}) };
+    case "general.set": return parseControlCenterMessage(value);
+    case "docsAudit.set": return parseControlCenterMessage(value);
+    case "docsAudit.started": return parseControlCenterMessage(value);
     case "goal.control":
       if (typeof value.action !== "string" || !["get", "refresh", "pause", "cancel", "disable", "reopen"].includes(value.action)) return undefined;
       return { type: "goal.control", action: value.action as AgentRuntimeTypes.GoalAction };
     case "execution.select":
       if (typeof value.mode !== "string" || !["cli-default", "workspace-write", "danger-full-access", "bypass"].includes(value.mode)) return undefined;
       return { type: value.type, mode: value.mode as AgentRuntimeTypes.ExecutionMode };
-    case "attachments.createText":
-      if (typeof value.text !== "string" || value.text.length < 8_000) return undefined;
-      return { type: value.type, text: value.text };
-    case "attachments.createFile": {
-      if (!isRuntimeId(value.id)
-          || typeof value.name !== "string" || !value.name || value.name.length > 255 || /[\\/\x00-\x1f]/.test(value.name) || [".", ".."].includes(value.name)
-          || !Number.isSafeInteger(value.size) || (value.size as number) < 0
-          || typeof value.data !== "string") return undefined;
-      const content = Buffer.from(value.data, "base64");
-      if (content.byteLength !== value.size || content.toString("base64") !== value.data) return undefined;
-      return { type: value.type, id: value.id, name: value.name, size: value.size as number, data: value.data };
-    }
+    case "attachments.createText": return parseAttachmentsMessage(value);
+    case "attachments.createFile": return parseAttachmentsMessage(value);
     case "attachment.converted":
     case "image.tool.save":
-    case "attachments.createImage": {
-      if (!isRuntimeId(value.id)
-          || typeof value.name !== "string" || !value.name || value.name.length > 255
-          || typeof value.mediaType !== "string" || !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(value.mediaType)
-          || typeof value.size !== "number" || !Number.isSafeInteger(value.size) || value.size < 1
-          || typeof value.data !== "string"
-          || !/^[A-Za-z0-9+/]+={0,2}$/.test(value.data)) return undefined;
-      if (value.type !== "attachments.createImage" && value.mediaType === "image/gif") return undefined;
-      const content = Buffer.from(value.data, "base64");
-      if (content.byteLength !== value.size || content.toString("base64") !== value.data) return undefined;
-      return { type: value.type, id: value.id, name: value.name, mediaType: value.mediaType, size: value.size, data: value.data };
-    }
-    case "attachments.restore": {
-      if (!Array.isArray(value.attachments)) return undefined;
-      const attachments = value.attachments.filter((item): item is { id: string; name: string; target: "composer" | "history" } => isRecord(item)
-        && isRuntimeId(item.id)
-        && typeof item.name === "string" && item.name.length > 0 && item.name.length <= 255
-        && (item.target === "composer" || item.target === "history"))
-        .map(item => ({ id: item.id, name: item.name, target: item.target }));
-      if (attachments.length !== value.attachments.length) return undefined;
-      return { type: value.type, attachments };
-    }
-    case "attachment.convert":
-      if (!isRuntimeId(value.id)
-          || typeof value.name !== "string" || !value.name || value.name.length > 255
-          || !isRuntimeId(value.requestId)
-          || typeof value.mediaType !== "string" || !["image/png", "image/jpeg", "image/webp"].includes(value.mediaType)) return undefined;
-      return { type: value.type, id: value.id, name: value.name, requestId: value.requestId, mediaType: value.mediaType };
+    case "attachments.createImage": return parseAttachmentsMessage(value);
+    case "attachments.restore": return parseAttachmentsMessage(value);
+    case "attachment.convert": return parseAttachmentsMessage(value);
     case "contract.open":
     case "reference.copy":
     case "attachment.revealConverted":
     case "image.tool.reveal":
     case "attachment.conversionFailed":
     case "attachment.open":
-    case "attachment.remove":
-      if (!isRuntimeId(value.id)) return undefined;
-      return { type: value.type, id: value.id };
-    case "notes.folder.move":
-      return (value.scope === "global" || value.scope === "workspace") && isRuntimeId(value.requestId)
-        && validNoteFolder(value.folder) && value.folder && validNoteFolder(value.parent)
-        ? { type: value.type, scope: value.scope, folder: value.folder, parent: value.parent, requestId: value.requestId } : undefined;
+    case "attachment.remove": return parseAttachmentsMessage(value);
+    case "notes.folder.move": return parseNotesMessage(value);
     case "notes.folder.create":
-    case "notes.folder.rename": {
-      if ((value.scope !== "global" && value.scope !== "workspace") || !isRuntimeId(value.requestId)
-        || !validNoteFolder(value.name) || !value.name || value.name.includes("/") || value.name !== value.name.trim()) return undefined;
-      if (value.type === "notes.folder.create") {
-        return validNoteFolder(value.parent) ? { type: value.type, scope: value.scope, parent: value.parent, name: value.name, requestId: value.requestId } : undefined;
-      }
-      return validNoteFolder(value.folder) && value.folder ? { type: value.type, scope: value.scope, folder: value.folder, name: value.name, requestId: value.requestId } : undefined;
-    }
-    case "notes.insert": {
-      if (typeof value.text !== "string" || !isRuntimeId(value.requestId)) return undefined;
-      if (value.attachmentIds === undefined) return { type: value.type, text: value.text, requestId: value.requestId };
-      // Attachment identities only: the Host resolves each one to its managed copy in that scope.
-      if ((value.scope !== "global" && value.scope !== "workspace") || !Array.isArray(value.attachmentIds) || !value.attachmentIds.length
-        || !value.attachmentIds.every(id => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id))
-        || new Set(value.attachmentIds).size !== value.attachmentIds.length) return undefined;
-      return { type: value.type, text: value.text, requestId: value.requestId, scope: value.scope, attachmentIds: value.attachmentIds as string[] };
-    }
-    case "notes.draft.accepted":
-      return isRuntimeId(value.id) && (value.scope === "global" || value.scope === "workspace") ? { type: value.type, id: value.id, scope: value.scope } : undefined;
-    case "notes.list":
-      if ((value.scope !== "global" && value.scope !== "workspace") || (value.requestId !== undefined && !isRuntimeId(value.requestId))) return undefined;
-      return { type: value.type, scope: value.scope, ...(value.requestId === undefined ? {} : { requestId: value.requestId as string }) };
-    case "notes.attachment.add":
-      return (value.scope === "global" || value.scope === "workspace") && isRuntimeId(value.id) && isRuntimeId(value.requestId)
-        && Number.isSafeInteger(value.revision) && Number(value.revision) >= 0
-        ? { type: value.type, scope: value.scope, id: value.id, revision: Number(value.revision), requestId: value.requestId } : undefined;
-    case "notes.attachment.import": {
-      if ((value.scope !== "global" && value.scope !== "workspace") || !isRuntimeId(value.id) || !isRuntimeId(value.requestId)) return undefined;
-      const reference = { type: value.type, scope: value.scope as "global" | "workspace", id: value.id, requestId: value.requestId };
-      if (value.uri !== undefined) {
-        // Picked and dropped resources are opened by the Host; clipboard URIs are UI-machine paths.
-        if (typeof value.uri !== "string" || value.uri.length > 4096 || /[\u0000-\u001f]/.test(value.uri) || !/^(file|vscode-remote):/i.test(value.uri)
-          || (value.clipboard !== undefined && value.clipboard !== true) || value.data !== undefined) return undefined;
-        return { ...reference, uri: value.uri, ...(value.clipboard ? { clipboard: true as const } : {}) };
-      }
-      if (typeof value.name !== "string" || !value.name || value.name.length > 255 || /[\\/\x00-\x1f]/.test(value.name) || [".", ".."].includes(value.name)
-        || !Number.isSafeInteger(value.size) || (value.size as number) < 0 || typeof value.data !== "string") return undefined;
-      const content = Buffer.from(value.data, "base64");
-      if (content.byteLength !== value.size || content.toString("base64") !== value.data) return undefined;
-      return { ...reference, name: value.name, size: value.size as number, data: value.data };
-    }
+    case "notes.folder.rename": return parseNotesMessage(value);
+    case "notes.insert": return parseNotesMessage(value);
+    case "notes.draft.accepted": return parseNotesMessage(value);
+    case "notes.list": return parseNotesMessage(value);
+    case "notes.attachment.add": return parseNotesMessage(value);
+    case "notes.attachment.import": return parseNotesMessage(value);
     case "notes.attachment.preview":
     case "notes.attachment.open":
     case "notes.attachment.download":
       return (value.scope === "global" || value.scope === "workspace") && isRuntimeId(value.id) && isRuntimeId(value.requestId)
         && typeof value.attachmentId === "string" && /^[a-f0-9-]{36}$/.test(value.attachmentId)
         ? { type: value.type, scope: value.scope, id: value.id, attachmentId: value.attachmentId, requestId: value.requestId } : undefined;
-    case "notes.save": {
-      if ((value.scope !== "global" && value.scope !== "workspace") || (value.requestId !== undefined && !isRuntimeId(value.requestId))) return undefined;
-      const note = value.note as Record<string, unknown> | undefined;
-      if (!note || typeof note.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(note.id) || typeof note.title !== "string" || typeof note.body !== "string" || !Number.isSafeInteger(note.revision) || Number(note.revision) < 0) return undefined;
-      if (!validNoteFolder(note.folder ?? "")) return undefined;
-      if (note.shared !== undefined && typeof note.shared !== "boolean") return undefined;
-      if (note.attachments !== undefined && (!Array.isArray(note.attachments) || !note.attachments.every(validNoteAttachment)
-        || new Set(note.attachments.map(item => item.id)).size !== note.attachments.length)) return undefined;
-      return { type: value.type, scope: value.scope, ...(value.requestId === undefined ? {} : { requestId: value.requestId as string }), note: { folder: (note.folder as string) || "", id: note.id, title: note.title, body: note.body, revision: Number(note.revision),
-        ...(note.shared === undefined ? {} : { shared: note.shared }),
-        ...(note.attachments === undefined ? {} : { attachments: (note.attachments as NoteStoreTypes.NoteAttachment[]).map(({ id, name, size, mediaType }) => ({ id, name, size, mediaType })) }) } };
-    }
-    case "promptShortcuts.list":
-      return { type: value.type };
-    case "promptShortcuts.save": {
-      // Saved text is passed through whole. Description is optional for older shortcuts.
-      const shortcut = value.shortcut as Record<string, unknown> | undefined;
-      if (!shortcut || typeof shortcut.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(shortcut.id) || typeof shortcut.name !== "string" || typeof shortcut.body !== "string" || !Number.isSafeInteger(shortcut.revision) || Number(shortcut.revision) < 0) return undefined;
-      if (shortcut.description !== undefined && typeof shortcut.description !== "string") return undefined;
-      return { type: value.type, shortcut: { id: shortcut.id, name: shortcut.name, ...(shortcut.description !== undefined ? { description: shortcut.description } : {}), body: shortcut.body, revision: Number(shortcut.revision) } };
-    }
-    case "promptShortcuts.delete":
-      if (typeof value.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(value.id) || !Number.isSafeInteger(value.revision)) return undefined;
-      return { type: value.type, id: value.id, revision: Number(value.revision) };
+    case "notes.save": return parseNotesMessage(value);
+    case "promptShortcuts.list": return parseNotesMessage(value);
+    case "promptShortcuts.save": return parseNotesMessage(value);
+    case "promptShortcuts.delete": return parseNotesMessage(value);
     case "agent.preset.field":
       if ((value.scope !== "global" && value.scope !== "project" && value.scope !== "chat") || typeof value.name !== "string" || !value.name.trim() || !AGENT_ROLES.includes(value.role as typeof AGENT_ROLES[number]) || !["model", "reasoningEffort", "fast"].includes(String(value.field)) || !validAgentValue(String(value.field), value.value)) return undefined;
       return {type: value.type, scope: value.scope, name: value.name.trim(), role: value.role as typeof AGENT_ROLES[number], field: value.field as "model" | "reasoningEffort" | "fast", value: value.value as string | boolean};
@@ -547,11 +384,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (typeof value.id !== "string" || !value.id || value.id.length > 200 || (value.restore !== undefined && typeof value.restore !== "boolean") ||
         (value.dismiss !== undefined && typeof value.dismiss !== "boolean")) return undefined;
       return { type: value.type, id: value.id, ...(value.restore ? { restore: true } : {}), ...(value.dismiss ? { dismiss: true } : {}) };
-    case "session.migrate":
-      if (typeof value.model !== "string" || !value.model.trim() || value.model.length > 200 ||
-        (value.reasoningEffort !== undefined && !["none", "low", "medium", "high", "xhigh", "max"].includes(String(value.reasoningEffort)))) return undefined;
-      return { type: value.type, model: value.model.trim(),
-        ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort as "none" | "low" | "medium" | "high" | "xhigh" | "max" } : {}) };
+    case "session.migrate": return parseOwnersMessage(value);
     case "queue.resume":
     case "queue.answer":
     case "run.cancel":
@@ -571,11 +404,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "agents.request":
     case "attachments.pick":
       return { type: value.type };
-    case "attachments.addUris":
-      if (!Array.isArray(value.uris) || value.uris.length < 1 ||
-          (value.requestId !== undefined && !isRuntimeId(value.requestId)) ||
-          !value.uris.every(uri => typeof uri === "string" && uri.length <= 4096 && !/[\u0000-\u001f]/.test(uri))) return undefined;
-      return { type: value.type, uris: value.uris as string[], ...(value.requestId === undefined ? {} : { requestId: value.requestId as string }) };
+    case "attachments.addUris": return parseAttachmentsMessage(value);
     case "providers.update":
       if (value.provider !== undefined) return undefined;
       if (value.version === undefined) return { type: value.type };
@@ -642,32 +471,17 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "session.reopen":
     case "session.close":
     case "session.reset":
-    case "session.compact":
-      return isRuntimeId(value.agentId) ? { type: value.type, agentId: value.agentId } : undefined;
-    case "session.add":
-      return { type: value.type };
+    case "session.compact": return parseOwnersMessage(value);
+    case "session.add": return parseOwnersMessage(value);
     case "work.session.add":
-    case "work.room.open":
-      return isRuntimeId(value.chatId) ? { type: value.type, chatId: value.chatId } : undefined;
+    case "work.room.open": return parseOwnersMessage(value);
     case "work.session.close":
     case "work.session.reset":
     case "work.session.compact":
-    case "work.session.stop":
-      return isRuntimeId(value.chatId) && isRuntimeId(value.agentId) ? { type: value.type, chatId: value.chatId, agentId: value.agentId } : undefined;
-    case "work.session.model": {
-      if (!isRuntimeId(value.chatId) || !isRuntimeId(value.agentId)) return undefined;
-      if (value.role !== undefined && value.role !== "owner" && value.role !== "work" && value.role !== "workLight") return undefined;
-      const role = value.role === "work" || value.role === "workLight" ? { role: value.role as "work" | "workLight" } : {};
-      if (value.model === undefined) return { type: value.type, chatId: value.chatId, agentId: value.agentId, ...role };
-      if (typeof value.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(value.model)
-        || (value.reasoningEffort !== undefined && !reasoningEfforts.has(String(value.reasoningEffort)))) return undefined;
-      return { type: value.type, chatId: value.chatId, agentId: value.agentId, ...role, model: value.model,
-        ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort as "none" | "low" | "medium" | "high" | "xhigh" | "max" } : {}) };
-    }
-    case "work.query.cancel":
-      return isRuntimeId(value.chatId) && isRuntimeId(value.messageId) ? { type: value.type, chatId: value.chatId, messageId: value.messageId } : undefined;
-    case "work.helper.report":
-      return isRuntimeId(value.agentId) && isRuntimeId(value.runId) ? { type: value.type, agentId: value.agentId, runId: value.runId } : undefined;
+    case "work.session.stop": return parseOwnersMessage(value);
+    case "work.session.model": return parseOwnersMessage(value);
+    case "work.query.cancel": return parseOwnersMessage(value);
+    case "work.helper.report": return parseOwnersMessage(value);
     case "work.session.label":
       return isRuntimeId(value.chatId) && isRuntimeId(value.agentId) && typeof value.label === "string" && !/[\r\n\0]/.test(value.label)
         ? { type: value.type, chatId: value.chatId, agentId: value.agentId, label: value.label.trim() } : undefined;
@@ -683,50 +497,14 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         ? { type: value.type, chatId: value.chatId as string, message: value.message } : undefined;
     case "control.home.settings":
       return parseControlHomeMessage(value);
-    case "control.view.open": {
-      if (!["home", "performers", "dashboard", "flow", "logs", "docs", "notes", "connections", "secrets"].includes(value.view as string)) return undefined;
-      const view = value.view as "home" | "performers" | "dashboard" | "flow" | "logs" | "docs" | "notes" | "connections" | "secrets";
-      // Only the Variables window (view "secrets") has tabs to choose; without one it opens the tab last viewed.
-      if (value.section === undefined) return { type: value.type, view };
-      return view === "secrets" && (value.section === "shortcuts" || value.section === "secrets") ? { type: value.type, view, section: value.section } : undefined;
-    }
-    case "control.flow.sessionLimit":
-      return Number.isSafeInteger(value.count) && Number(value.count) > 0 ? { type: value.type, count: value.count as number } : undefined;
-    case "control.flow.collapsed":
-      return Array.isArray(value.ids) && value.ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 4096 && !id.includes("\0")) && new Set(value.ids).size === value.ids.length
-        ? { type: value.type, ids: [...value.ids] } : undefined;
-    case "docs.sync.request":
-      return Object.keys(value).every(key => ["type", "requestId", "planId", "reconcile"].includes(key)) &&
-        Number.isSafeInteger(value.requestId) && Number(value.requestId) >= 0 &&
-        typeof value.planId === "string" && /^[a-f0-9]{64}$/.test(value.planId) &&
-        (value.reconcile === undefined || value.reconcile === true)
-        ? { type: value.type, requestId: value.requestId as number, planId: value.planId, ...(value.reconcile ? { reconcile: true as const } : {}) } : undefined;
-    case "experience.request": {
-      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 ||
-          !["runs", "lessons", "read", "select", "use", "sync-status"].includes(String(value.action))) return undefined;
-      const action = value.action as ExperienceAction | "use";
-      const input = parseExperienceInput(action, value.input);
-      return input ? { type: "experience.request", requestId: value.requestId as number, action, input } : undefined;
-    }
-    case "docs.tree.state": {
-      const keys = (items: unknown): items is string[] => Array.isArray(items) && items.every(id => typeof id === "string" && id.length > 0 && id.length <= 4096 && !id.includes("\0")) && new Set(items).size === items.length;
-      return keys(value.expanded) && keys(value.collapsed) && !value.expanded.some(id => (value.collapsed as string[]).includes(id)) && (value.scope === "global" || value.scope === "project")
-        ? { type: value.type, expanded: [...value.expanded], collapsed: [...value.collapsed], scope: value.scope } : undefined;
-    }
-    case "control.tabs.order": {
-      const ids = ["performers", "dashboard", "flow", "logs", "docs", "notes"];
-      return Array.isArray(value.order) && value.order.length === ids.length && new Set(value.order).size === ids.length && value.order.every(id => ids.includes(id))
-        ? { type: value.type, order: [...value.order] } : undefined;
-    }
-    case "control.logs.open": {
-      const ids: { agentId?: string; runId?: string; workflowId?: string; taskId?: string } = {};
-      for (const key of ["agentId", "runId", "workflowId", "taskId"] as const) {
-        if (value[key] !== undefined) { if (!isRuntimeId(value[key])) return undefined; ids[key] = value[key] as string; }
-      }
-      if (ids.runId && !ids.agentId || ids.taskId && !ids.workflowId) return undefined;
-      const scope = logUsageScope(value);
-      return scope ? { type: value.type, ...ids, ...scope } : undefined;
-    }
+    case "control.view.open": return parseControlCenterMessage(value);
+    case "control.flow.sessionLimit": return parseControlCenterMessage(value);
+    case "control.flow.collapsed": return parseControlCenterMessage(value);
+    case "docs.sync.request": return parseControlCenterMessage(value);
+    case "experience.request": return parseControlCenterMessage(value);
+    case "docs.tree.state": return parseControlCenterMessage(value);
+    case "control.tabs.order": return parseControlCenterMessage(value);
+    case "control.logs.open": return parseControlCenterMessage(value);
     case "docs.read.request":
     case "docs.diagram.request":
     case "docs.open": {
@@ -740,63 +518,15 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (value.language !== undefined && value.language !== "ko" && value.language !== "en") return undefined;
       return { type: value.type, requestId: Number(value.requestId), source, path, ...(value.language ? { language: value.language } : {}) };
     }
-    case "usage.account.request":
-      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || (value.force !== undefined && typeof value.force !== "boolean")) return undefined;
-      return { type: value.type, requestId: Number(value.requestId), ...(value.force === true ? { force: true } : {}) };
-    case "tools.request":
-      return Number.isSafeInteger(value.requestId) && Number(value.requestId) >= 0 ? { type: value.type, requestId: Number(value.requestId) } : undefined;
-    case "docs.list.request":
-      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || (value.language !== undefined && value.language !== "ko" && value.language !== "en")) return undefined;
-      return { type: value.type, requestId: Number(value.requestId), ...(value.language ? { language: value.language } : {}) };
+    case "usage.account.request": return parseControlCenterMessage(value);
+    case "tools.request": return parseControlCenterMessage(value);
+    case "docs.list.request": return parseControlCenterMessage(value);
     case "usage.request":
       if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || (value.analysis !== undefined && typeof value.analysis !== "boolean")) return undefined;
       return { type: value.type, requestId: Number(value.requestId), ...(value.analysis === true ? { analysis: true } : {}) };
-    case "logs.runs.request":
-      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0) return undefined;
-      return { type: value.type, requestId: Number(value.requestId) };
-    case "logs.read.request": {
-      if (!Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0 || !value.query || typeof value.query !== "object" || Array.isArray(value.query)) return undefined;
-      const raw = value.query as Record<string, unknown>;
-      const query: MessagesTypes.RunLogQuery = {};
-      const scope = logUsageScope(raw);
-      if (!scope) return undefined;
-      Object.assign(query, scope);
-      for (const key of ["agentId", "runId", "workflowId", "taskId", "request"] as const) {
-        if (raw[key] !== undefined) { if (!isRuntimeId(raw[key])) return undefined; query[key] = raw[key] as string; }
-      }
-      if (query.runId && !query.agentId || query.taskId && !query.workflowId) return undefined;
-      for (const key of ["search", "event", "from", "to"] as const) {
-        if (raw[key] !== undefined) {
-          if (typeof raw[key] !== "string" || raw[key].length > 4096) return undefined;
-          if ((key === "from" || key === "to") && !Number.isFinite(Date.parse(raw[key]))) return undefined;
-          query[key] = raw[key];
-        }
-      }
-      if (query.from && query.to && Date.parse(query.from) > Date.parse(query.to)) return undefined;
-      for (const key of ["errorsOnly", "raw", "all"] as const) {
-        if (raw[key] !== undefined) { if (typeof raw[key] !== "boolean") return undefined; query[key] = raw[key]; }
-      }
-      if (raw.offset !== undefined) { if (!Number.isSafeInteger(raw.offset) || Number(raw.offset) < 0) return undefined; query.offset = Number(raw.offset); }
-      return { type: value.type, requestId: Number(value.requestId), query };
-    }
-    case "control.center.open":
-      if (value.view === "flow") {
-        if (value.workflowId !== undefined || value.taskId !== undefined || value.draft !== undefined) return undefined;
-        if (value.messageId !== undefined && (typeof value.messageId !== "string" || !value.messageId.trim() || value.messageId.length > 256)) return undefined;
-        return { type: value.type, view: "flow", ...(value.messageId === undefined ? {} : { messageId: value.messageId as string }) };
-      }
-      if (value.view === "notes") {
-        if (value.workflowId !== undefined || value.taskId !== undefined) return undefined;
-        if (value.draft === undefined) return { type: value.type, view: "notes" };
-        const draft = value.draft as Record<string, unknown> | null;
-        const parsed = draft && parseClientMessage({ type: "notes.save", scope: draft.scope, note: draft });
-        return parsed?.type === "notes.save" ? { type: value.type, view: "notes", draft: { ...parsed.note, scope: parsed.scope } } : undefined;
-      }
-      if (value.view !== undefined || value.draft !== undefined) return undefined;
-      if (value.workflowId === undefined && value.taskId === undefined) return { type: value.type };
-      if (typeof value.workflowId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.workflowId)
-          || typeof value.taskId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.taskId)) return undefined;
-      return { type: value.type, workflowId: value.workflowId, taskId: value.taskId };
+    case "logs.runs.request": return parseControlCenterMessage(value);
+    case "logs.read.request": return parseControlCenterMessage(value);
+    case "control.center.open": return parseControlCenterMessage(value);
     case "worker.command": {
       // Natural-language instruction for a worker, never a shell command line; the host binds the exact session.
       if (!isRuntimeId(value.agentId) || typeof value.text !== "string" || !value.text.trim() || value.text.length > 20_000
@@ -822,25 +552,14 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
           || !value.reason.trim() || value.reason.length > 2_000) return undefined;
       return { type: value.type, agentId: value.agentId as string, loopId: value.loopId as string, toModel: value.toModel, reason: value.reason.trim() };
     case "supervision.request":
-    case "handoff.models.request":
-      return { type: value.type };
-    case "team.history.request":
-      if (!isRuntimeId(value.agentId) || !Number.isSafeInteger(value.requestId) || Number(value.requestId) < 0) return undefined;
-      return { type: value.type, agentId: value.agentId, requestId: Number(value.requestId) };
-    case "team.run.open":
-      if (!isRuntimeId(value.agentId) || !isRuntimeId(value.runId) || !["request", "result", "receipt"].includes(String(value.document))) return undefined;
-      if (value.raw !== undefined && value.raw !== true) return undefined;
-      return { type: value.type, agentId: value.agentId, runId: value.runId, document: value.document as "request" | "result" | "receipt", ...(value.raw ? { raw: true as const } : {}) };
-    case "team.run.result":
-      return isRuntimeId(value.agentId) && isRuntimeId(value.runId) ? { type: value.type, agentId: value.agentId, runId: value.runId } : undefined;
-    case "team.room.request":
-      return isRuntimeId(value.room) ? { type: value.type, room: value.room } : undefined;
-    case "owners.room.request":
-      return { type: value.type };
-    case "owners.reservation.cancel":
-      return typeof value.id === "string" && /^msg-\d{8}T\d{12}Z-[a-f0-9]{8}$/.test(value.id) ? { type: value.type, id: value.id } : undefined;
-    case "owners.room.post":
-      return typeof value.text === "string" && value.text.trim() && value.text.length <= 100_000 ? { type: value.type, text: value.text } : undefined;
+    case "handoff.models.request": return parseControlCenterMessage(value);
+    case "team.history.request": return parseControlCenterMessage(value);
+    case "team.run.open": return parseControlCenterMessage(value);
+    case "team.run.result": return parseControlCenterMessage(value);
+    case "team.room.request": return parseControlCenterMessage(value);
+    case "owners.room.request": return parseOwnersMessage(value);
+    case "owners.reservation.cancel": return parseOwnersMessage(value);
+    case "owners.room.post": return parseOwnersMessage(value);
     case "worker.visibility":
       if (!isRuntimeId(value.agentId) || typeof value.hidden !== "boolean") return undefined;
       return { type: value.type, agentId: value.agentId, hidden: value.hidden };
@@ -1007,46 +726,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     }
   }
   return undefined;
-}
-
-function parseAttachment(value: unknown): AttachmentReference | undefined {
-  if (
-    !isRecord(value) ||
-    !isRuntimeId(value.id) ||
-    typeof value.name !== "string" ||
-    !value.name || value.name.length > 255 ||
-    typeof value.kind !== "string" ||
-    !attachmentKinds.has(value.kind as AttachmentKind)
-  ) {
-    return undefined;
-  }
-
-  if (
-    (value.uri !== undefined && (typeof value.uri !== "string" || value.uri.length > 8192 || /[\u0000-\u001f]/.test(value.uri))) ||
-    (value.previewUri !== undefined && (typeof value.previewUri !== "string" || value.previewUri.length > 8192)) ||
-    (value.mediaType !== undefined && (typeof value.mediaType !== "string" || value.mediaType.length > 100)) ||
-    (value.size !== undefined && (typeof value.size !== "number" || !Number.isSafeInteger(value.size) || value.size < 0))
-  ) {
-    return undefined;
-  }
-
-  return {
-    id: value.id,
-    name: value.name,
-    kind: value.kind as AttachmentKind,
-    ...(typeof value.uri === "string" ? { uri: value.uri } : {}),
-    ...(typeof value.previewUri === "string" ? { previewUri: value.previewUri } : {}),
-    ...(typeof value.mediaType === "string" ? { mediaType: value.mediaType } : {}),
-    ...(typeof value.size === "number" ? { size: value.size } : {})
-  };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isRuntimeId(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
 }
 
 /** Shell mode limits: one command's text, and the records one message carries (each is already shortened by the host). */

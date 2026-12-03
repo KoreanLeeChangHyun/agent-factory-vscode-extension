@@ -2,7 +2,8 @@
  * Reads the plugin's screen snapshots (docs/skills/design-plugin-extension-boundary, "화면 스냅숏 계약"). The plugin
  * writes them under the project's runtime `screen/` directory; this is the only extension code that reads them.
  * Unit E4 reads conversation pages and the agent snapshot's history fields, unit E2 its open decision, unit E3 the
- * agent snapshot's runs (status, active run) and the runs' `events` snapshots (the live display).
+ * agent snapshot's runs (status, active run) and the runs' `events` snapshots (the live display). Unit 30 (마무리) reads
+ * the project's task list (`tasks`) and the project snapshot's workflows instead of the loop and run records.
  *
  * A read takes the files as they are when the agent snapshot is current: present, of a version this extension draws,
  * within its `freshUntil`, and with no pending change mark (`.changes/agent.<id>`, left by every state write until the
@@ -10,12 +11,14 @@
  * current. Otherwise the plugin writes it (`screen.py history`), which also brings the agent snapshot up to date.
  */
 import { createHash } from "node:crypto";
-import { lstat } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { SCREEN_SCHEMA_VERSIONS, type AgentDecisionFields, type AgentHistoryFields, type AgentQueueFields, type AgentRunFields, type AgentRunSummary,
-  type EventsHeader, type HistoryConversation, type HistorySnapshot, type ScreenEvent, type ScreenQueueItem } from "../../../common/types/screen-snapshot";
+  type EventsHeader, type HistoryConversation, type HistorySnapshot, type ProjectWorkflow, type ScreenEvent, type ScreenQueueItem,
+  type TasksSnapshot } from "../../../common/types/screen-snapshot";
 import type { DecisionVerdict } from "../../../common/types/decision";
 import { isMissingFile, readManagedBytes } from "../runtime/managed-files";
+import { helperNumbersOf, unnumbered, type HelperNumbers } from "../../../modules/helpers";
 
 /** What the client needs from its owner: run `screen.py` with the project binding, and the project's screen directory. */
 export interface ScreenPorts {
@@ -29,6 +32,18 @@ export interface HistoryPageRequest {
   readonly before?: string;
   readonly limit?: number;
 }
+
+/**
+ * The plugin's verdict on a Human instruction to one worker (`tasks/loop/commands.worker_command`): add it to the running
+ * task (`steer`), revise an ended task (`revise`), or start a new task with the settings of the worker's latest one
+ * (`start`); or why not (`reason`: worker_command_ambiguous, worker_rework_busy, worker_rework_scope,
+ * worker_command_not_ready, revision_unavailable, worker_command_unsupported).
+ */
+export type WorkerCommandVerdict =
+  | { readonly allowed: true; readonly command: "steer"; readonly loopId: string; readonly taskId: string; readonly runId: string }
+  | { readonly allowed: true; readonly command: "revise"; readonly loopId: string; readonly workflowId: string; readonly taskId: string; readonly runId: string }
+  | { readonly allowed: true; readonly command: "start"; readonly sourceLoopId: string }
+  | { readonly allowed: false; readonly reason: string };
 
 /** The agent snapshot fields this client reads. */
 type AgentSnapshot = AgentHistoryFields & AgentDecisionFields & AgentRunFields & AgentQueueFields;
@@ -48,8 +63,12 @@ const POSITIONS = 64;
 type Compatibility = "current" | "previous" | "unsupported";
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+/** A helper the project snapshot does not number yet brings it up to date at most this often (unit E7). */
+const PROJECT_REFRESH_MS = 30_000;
 /** Rereads when another window replaced the page between its write and this read. */
 const ATTEMPTS = 3;
+/** The agents whose run changes change the task list, kept beside it by the plugin (`screen/tasks.py` FOLLOWED). */
+const TASKS_FOLLOWED = ".tasks-followed";
 /** The plugin's history basis and page key (contracts/screen.py PAGE_TOKEN). */
 const PAGE_TOKEN = /^[0-9a-f]{16,64}$/;
 
@@ -91,6 +110,18 @@ function matches(snapshot: HistorySnapshot, request: HistoryPageRequest): boolea
     && snapshot.page.limit === (request.limit ?? null);
 }
 
+/** A `workerCommand` verdict as the plugin wrote it; undefined when it is not one. */
+function verdictOf(value: unknown): WorkerCommandVerdict | undefined {
+  const verdict = record(value);
+  const text = (name: string): boolean => typeof verdict?.[name] === "string" && Boolean(verdict[name]);
+  if (verdict?.allowed === false) return { allowed: false, reason: text("reason") ? String(verdict.reason) : "worker_command_unsupported" };
+  if (verdict?.allowed !== true) return undefined;
+  if (verdict.command === "steer" && text("loopId") && text("taskId") && text("runId")) return verdict as unknown as WorkerCommandVerdict;
+  if (verdict.command === "revise" && text("loopId") && text("workflowId") && text("taskId") && text("runId")) return verdict as unknown as WorkerCommandVerdict;
+  if (verdict.command === "start" && text("sourceLoopId")) return verdict as unknown as WorkerCommandVerdict;
+  return undefined;
+}
+
 async function readJson(path: string): Promise<unknown> {
   return JSON.parse((await readManagedBytes(path, Infinity)).toString("utf8"));
 }
@@ -100,7 +131,106 @@ export class ScreenClient {
   private readonly pending = new Map<string, Promise<unknown>>();
   private readonly positions = new Map<string, { readonly identity: string; readonly offset: number; readonly seq: number; readonly header: EventsHeader }>();
 
+  private projectRefreshedAt = -Infinity;
+
   public constructor(private readonly ports: ScreenPorts, private readonly now: () => number = Date.now) {}
+
+  /**
+   * Every owner's helper numbers, from the project snapshot's `helpers` (unit P12): read as last published, without a
+   * process. When one of `helpers` has no number there (its loop started since), `screen.py refresh --force` publishes
+   * the project snapshot first, at most every 30 seconds.
+   */
+  public async helperNumbers(helpers: readonly string[] = []): Promise<HelperNumbers> {
+    const shown = helperNumbersOf((await this.shownProject())?.helpers);
+    const missing = unnumbered(shown, helpers);
+    if (!missing.length || this.now() - this.projectRefreshedAt < PROJECT_REFRESH_MS) return shown;
+    this.projectRefreshedAt = this.now();
+    const output = await this.ports.run(["refresh", "--agent", missing[0]!, "--force"]);
+    if (output.exitCode !== 0) return shown;
+    return helperNumbersOf((await this.shownProject())?.helpers);
+  }
+
+  /** The last outcome of each plugin background job (project snapshot `background`, unit P12), as last published. */
+  public async background(): Promise<Readonly<Record<string, { readonly lastRunAt?: string; readonly finishedAt?: string }>>> {
+    const jobs = record((await this.shownProject())?.background) ?? {};
+    return Object.fromEntries(Object.entries(jobs).filter(([, value]) => record(value)).map(([job, value]) => {
+      const fields = record(value)!;
+      return [job, { ...(typeof fields.lastRunAt === "string" ? { lastRunAt: fields.lastRunAt } : {}),
+        ...(typeof fields.finishedAt === "string" ? { finishedAt: fields.finishedAt } : {}) }];
+    }));
+  }
+
+  /**
+   * The project's task list (unit 30): read as published when it is current, else published first by
+   * `screen.py refresh --project-only`. It is current when no loop change (`tasks` mark) and no run change of an agent it
+   * follows (`agent.<id>` mark) waits to be published and it is within its `freshUntil`. Undefined when the plugin
+   * publishes none (an older plugin).
+   */
+  public async tasks(): Promise<TasksSnapshot | undefined> {
+    const current = async () => {
+      const marks = await this.pendingMarks();
+      if (marks.includes("tasks")) return false;
+      const agents = marks.filter(mark => mark.startsWith("agent.")).map(mark => mark.slice(6));
+      if (!agents.length) return true;
+      const followed = await this.followed();
+      return followed !== undefined && !followed.some(agent => agents.includes(agent));
+    };
+    const document = await this.sharedSnapshot("tasks", current);
+    return document && Array.isArray(document.briefs) && record(document.origins) ? document as unknown as TasksSnapshot : undefined;
+  }
+
+  /**
+   * The project's workflows (task loops) from the project snapshot (unit 30), published first by
+   * `screen.py refresh --project-only` when a loop change waits (`project` mark) or it is past its `freshUntil`.
+   */
+  public async workflows(): Promise<readonly ProjectWorkflow[]> {
+    const document = await this.sharedSnapshot("project", async () => !(await this.pendingMarks()).includes("project"));
+    const workflows = Array.isArray(document?.workflows) ? document.workflows : [];
+    return workflows.filter((entry): entry is ProjectWorkflow => typeof record(entry)?.loopId === "string" && typeof record(entry)?.workAgentId === "string");
+  }
+
+  /** A project-wide snapshot: as published when current, else after the plugin publishes it (a failed publish shows the
+   * last published one, if any). */
+  private async sharedSnapshot(kind: "project" | "tasks", current: () => Promise<boolean>): Promise<Record<string, unknown> | undefined> {
+    const read = async () => {
+      let document: Record<string, unknown> | undefined;
+      try { document = record(await readJson(join(await this.ports.root(), `${kind}.json`))); }
+      catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) return undefined; throw error; }
+      return document?.kind === kind && compatibility(document) !== "unsupported" ? document : undefined;
+    };
+    const shown = await read();
+    const fresh = typeof shown?.freshUntil === "string" ? Date.parse(shown.freshUntil) : undefined;
+    if (shown && (fresh === undefined || fresh >= this.now()) && await current()) return shown;
+    // Agent IDs never hold ":", so this queue key is the project's own.
+    const output = await this.queued(":project", () => this.ports.run(["refresh", "--project-only"]));
+    if (output.exitCode !== 0 && !shown) {
+      let result: Record<string, unknown> | undefined;
+      try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
+      const error = record(result?.error);
+      throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid screen refresh response.");
+    }
+    return read();
+  }
+
+  /** The change marks waiting to be published (`screen/.changes`). */
+  private async pendingMarks(): Promise<readonly string[]> {
+    try { return await readdir(join(await this.ports.root(), ".changes")); }
+    catch (error) { if (isMissingFile(error)) return []; throw error; }
+  }
+
+  /** The agents the published task list follows; undefined (every agent) when unreadable (`screen/tasks.py` `follows`). */
+  private async followed(): Promise<readonly string[] | undefined> {
+    try { return (await readFile(join(await this.ports.root(), TASKS_FOLLOWED), "utf8")).split(/\s+/).filter(Boolean); }
+    catch (error) { return isMissingFile(error) ? [] : undefined; }
+  }
+
+  /** The project snapshot as last published, when it is of a version this extension draws. */
+  private async shownProject(): Promise<Record<string, unknown> | undefined> {
+    let document: Record<string, unknown> | undefined;
+    try { document = record(await readJson(join(await this.ports.root(), "project.json"))); }
+    catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) return undefined; throw error; }
+    return document?.kind === "project" && compatibility(document) !== "unsupported" ? document : undefined;
+  }
 
   /** One page of an agent's conversation: read as it is when current, else written by `screen.py history` first. */
   public async history(agentId: string, request: HistoryPageRequest): Promise<HistorySnapshot> {
@@ -133,6 +263,34 @@ export class ScreenClient {
     const answer = record(actions?.canAnswer), approve = record(actions?.canApprove);
     if (!open || typeof open.runId !== "string" || answer?.allowed !== true || answer.via !== "send") return undefined;
     return { runId: open.runId, canApprove: approve?.allowed === true };
+  }
+
+  /**
+   * The plugin's verdict on a Human instruction to this worker (unit E8): the agent snapshot's `actions.workerCommand`,
+   * or for a rework the verdict the project snapshot gives the worker's newest task loop of that workflow and task.
+   * Both are published first (`screen.py refresh --force`), so the verdict reads the worker's loops as they are now.
+   */
+  public async workerCommand(agentId: string, rework?: { readonly workflowId: string; readonly taskId: string }): Promise<WorkerCommandVerdict> {
+    const output = await this.queued(agentId, () => this.ports.run(["refresh", "--agent", agentId, "--force"]));
+    let result: Record<string, unknown> | undefined;
+    try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
+    if (output.exitCode !== 0 || result?.kind !== "screen-refresh") {
+      const error = record(result?.error);
+      throw Object.assign(new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid screen refresh response."),
+        typeof error?.code === "string" ? { code: error.code } : {});
+    }
+    const unsupported = { allowed: false, reason: "worker_command_unsupported" } as const;
+    if (!rework) return verdictOf(record(record((await this.shownAgent(agentId)) as unknown)?.actions)?.workerCommand) ?? unsupported;
+    // Each task loop of the workflow carries the verdict on revising its own task: the one naming this task decides;
+    // otherwise a refusal of the workflow's loops (busy worker, nothing to revise) says why; none means another worker's.
+    const shown = (await this.shownProject())?.workflows;
+    const loops = (Array.isArray(shown) ? shown : []).map(record)
+      .filter(entry => entry?.workAgentId === agentId && entry.workflowId === rework.workflowId)
+      .sort((left, right) => String(right?.createdAt ?? "").localeCompare(String(left?.createdAt ?? "")))
+      .map(entry => ({ task: entry?.currentTaskId, verdict: verdictOf(record(entry?.actions)?.workerCommand) }));
+    return loops.find(loop => loop.verdict?.allowed && loop.verdict.command === "revise" && loop.verdict.taskId === rework.taskId)?.verdict
+      ?? [...loops.filter(loop => loop.task === rework.taskId), ...loops].find(loop => loop.verdict && !loop.verdict.allowed)?.verdict
+      ?? { allowed: false, reason: "worker_rework_scope" };
   }
 
   /**

@@ -9,7 +9,7 @@ const { setFlowFilter } = require('./control-toolbar.cjs');
 async function checkRequestTracking(page) {
   const { importTypeScript } = await import('../support/import-typescript.mjs');
   const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
-  const { trackRequests } = await importTypeScript('src/modules/chat/request-ledger.ts');
+  const { trackRequests } = await importTypeScript('src/modules/control-center/request-ledger.ts');
   const evidence = artifactDirectory('request-tracking', process.env.AF_RENDERING_ARTIFACT_DIR);
   fs.mkdirSync(evidence, { recursive: true });
   const emit = data => page.evaluate(data => {

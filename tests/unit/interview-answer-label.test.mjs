@@ -4,13 +4,14 @@ import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { importTypeScript } from '../support/import-typescript.mjs';
 import { AgentFactoryRunStatus } from '../support/chat-source.mjs';
+import { pluginRules } from '../support/plugin-routing.mjs';
 
 const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
 const { MessageFlowStore } = await importTypeScript('src/modules/chat/message-flow.ts');
 const { ChatOutbox } = await importTypeScript('src/modules/chat-queue/outbox.ts');
 const { ChatSessionController } = await importTypeScript('src/modules/chat/session-controller.ts');
 const context = vm.createContext({ AgentFactoryRunStatus });
-vm.runInContext(await readFile(new URL('../../static/js/control-flow-model.js', import.meta.url), 'utf8'), context);
+vm.runInContext(await readFile(new URL('../../static/js/control/flow/model.js', import.meta.url), 'utf8'), context);
 const answer = { questionId: 'scope', questionNumber: 2, questionTotal: 3, optionNumber: 1,
   optionLabel: '현재 범위', value: 'current-scope', agentId: 'main-chat-c1' };
 const message = () => ({ type: 'chat.send', id: 'answer', text: answer.value, attachments: [], execution: {
@@ -45,7 +46,8 @@ for (const linked of [false, true]) test(`queued ${linked ? 'bound' : 'marker'} 
   const flows = new MessageFlowStore([]), runs = [];
   const events = new Proxy({ onRoute: route => flows.record('chat', 'Chat', { route }) }, { get: (target, name) => target[name] ?? (() => {}) });
   const runtime = new Proxy({}, { get: (_target, name) => name === 'then' ? undefined : async () => undefined });
-  const controller = new ChatSessionController(runtime, events, 'main-chat', { conductorChat: true, maxSessions: 4 });
+  const controller = new ChatSessionController(runtime, events, 'main-chat', { conductorChat: true, maxSessions: 4, router: pluginRules(),
+    sessionOwners: () => [{ agentId: 'main-chat-c1', number: '2' }] });
   controller.restoreTopics = async () => {};
   controller.runOnLane = async (lane, item) => { runs.push({ lane, item }); };
   void controller.send(restored.text, [], { ...restored.execution, messageId: restored.id });

@@ -9,7 +9,6 @@ import { AgentFactoryRunStatus } from "../support/chat-source.mjs";
 
 const { ConductorQueueChannel } = await importTypeScript("src/infrastructure/agent-factory/projects/conductor-queue-client.ts");
 const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
-const { conductorQueueIngress } = await importTypeScript("src/modules/chat/task-selection.ts");
 test("canonical question and area controls preserve exact identities and reject incomplete answers", () => {
   const message = { type: "conductor.control", action: "answer-question", requestId: "req-one", questionId: "question-one", expectedVersion: 2, text: "table" };
   assert.deepEqual(parseClientMessage(message), message);
@@ -95,7 +94,7 @@ class Element {
 }
 
 async function webview(options = {}) {
-  const source = await readFile(new URL("../../static/js/chat/conductor-queue.js", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../static/js/chat/conductor/conductor-queue.js", import.meta.url), "utf8");
   const body = new Element("body");
   const region = new Element("section");
   region.parent = body;
@@ -215,12 +214,6 @@ test("composer follow-ups preserve the selected request and reject malformed tar
   assert.deepEqual(parseClientMessage({ ...message, conductorTarget: { relation: "new" } }).conductorTarget, { relation: "new" });
   for (const target of [{ relation: "followup" }, { relation: "followup", requestId: "../escape" }, { relation: "new", requestId: "req-one" }])
     assert.equal(parseClientMessage({ ...message, conductorTarget: target }), undefined);
-});
-
-test("only plain conductor-mode messages enter the queue; direct, workflow and Goal messages keep the Main route", () => {
-  assert.equal(conductorQueueIngress({ taskMode: "orchestrate", goal: false }), true);
-  for (const execution of [{ taskMode: "direct", goal: false }, {}, { taskMode: "work", goal: false }, { taskMode: "plan-work-verification", goal: false },
-    { taskMode: "orchestrate", goal: true }]) assert.equal(conductorQueueIngress(execution), false, JSON.stringify(execution));
 });
 
 test("an explicit change of direction names the original request, its seen version and the new text", () => {

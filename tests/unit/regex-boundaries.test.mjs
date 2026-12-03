@@ -38,7 +38,7 @@ test('malformed long fences remain literal and do not block request parsing', as
 });
 
 test('document metadata rejects embedded line breaks in linear time', async () => {
-  const docs = await read('static/js/control-docs.js');
+  const docs = await read('static/js/control/docs/docs.js');
   const start = docs.indexOf('  function fields(');
   const input = 'Title:' + ' '.repeat(200_000) + '\r!';
   const context = { input };

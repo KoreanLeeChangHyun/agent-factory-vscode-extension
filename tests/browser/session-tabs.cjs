@@ -263,7 +263,7 @@ async function checkOwnerWindow(page) {
     outputs: [{ id: 'o1', producer: 'host', revision: 1, runs: [{ agentId: 'main-chat', runId: 'r1', messageIds: ['q1'], request: '화면 고쳐 줘', status: 'completed', final: true, text: '', startedAt: at(1), model: 'claude-opus-5-5' },
       { agentId: 'main-chat-c1', runId: 'r2', messageIds: ['q2'], request: '문서 정리', status: 'completed', final: true, text: '', startedAt: at(2), model: 'claude-opus-5-5' }] }] });
   const three = { 'main-chat': 'A01', 'main-chat-c1': 'A02', 'main-chat-c2': 'A03' };
-  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(three), open: 3 }, chats: [chat(three)] });
+  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(three), open: 3, canAdd: true }, chats: [chat(three)] });
   await emit({ type: 'control.flow.owners', chats: [{ chatId: 'chat-main', primaryAgentId: 'main-chat', mentioned: ['main-chat-c1'],
     reservations: [{ owner: 'main-chat-c2', dueAt: '2026-11-15T15:30:00Z', note: '빌드 결과 확인', importance: 'high' }] }] });
   const tree = page.locator('.work-tree.work-queries'), bar = page.locator('.work-owner-bar');
@@ -326,18 +326,18 @@ async function checkOwnerWindow(page) {
   await add.click({ force: true });
   assert.equal((await sent('work.session.add')).length, 1, 'A second click while waiting adds nothing');
   const four = { ...three, 'main-chat-c3': 'A04' };
-  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(four), open: 4 }, chats: [chat(four)] });
+  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 5, agentIds: Object.keys(four), open: 4, canAdd: true }, chats: [chat(four)] });
   await header('A04').waitFor();
   assert.equal(await add.isDisabled(), false, 'The new owner appears and "+ 새 담당자" is ready again');
   // At the owner-session count "+ 새 담당자" adds nothing and says why (message 32f4b0f5).
-  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 4, agentIds: Object.keys(four), open: 4 }, chats: [chat(four)] });
+  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 4, agentIds: Object.keys(four), open: 4, canAdd: false }, chats: [chat(four)] });
   await page.waitForFunction(() => document.querySelector('.work-owner-add')?.getAttribute('aria-disabled') === 'true');
   assert.match(await add.getAttribute('title'), /최대 4개/);
   await add.click({ force: true }); await add.focus(); await page.keyboard.press('Enter');
   assert.equal((await sent('work.session.add')).length, 1, 'No owner is requested at the maximum');
   await page.screenshot({ path: path.join(out, 'owner-window-full.png') });
   // Closed owners open from the bar and reopen there; owners past the count have no toggle (Human 2026-11-25).
-  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 2, agentIds: ['main-chat', 'main-chat-c1'], open: 3 }, chats: [chat(four, { 'main-chat-c2': at(5) })] });
+  await emit({ type: 'control.flow.snapshot', sessionDisplay: { count: 2, agentIds: ['main-chat', 'main-chat-c1'], open: 3, canAdd: false }, chats: [chat(four, { 'main-chat-c2': at(5) })] });
   const hiddenToggle = bar.locator('[data-owner-action="group:more"]'), closedToggle = bar.locator('[data-owner-action="group:closed"]');
   await closedToggle.waitFor();
   assert.equal(await hiddenToggle.count(), 0, 'No hidden-owner toggle');

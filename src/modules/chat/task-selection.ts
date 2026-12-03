@@ -1,19 +1,10 @@
-import { TASK_MODES, type TaskMode } from "../../common/types/agent-runtime";
-
-// Composer selections are distinct from the runtime's supported route enum.
-export const TASK_SELECTIONS = [...TASK_MODES] as const;
-export type TaskSelection = typeof TASK_SELECTIONS[number];
+import type { TaskMode } from "../../common/types/agent-runtime";
+export { TASK_SELECTIONS } from "../../protocol/features/composer-settings";
+import type { TaskSelection } from "../../protocol/features/composer-settings";
+export type { TaskSelection } from "../../protocol/features/composer-settings";
 
 export function taskExecution(selection: TaskSelection = "direct"): { taskMode: TaskMode; inspectionOnly: boolean } {
   return { taskMode: selection, inspectionOnly: false };
-}
-
-/**
- * Only a plain conductor-mode message enters the conductor queue. Direct, workflow-action and Goal messages keep the
- * existing Main session route, so enabling the queue never silently changes a message's selected execution path.
- */
-export function conductorQueueIngress(execution: { readonly taskMode?: TaskSelection; readonly goal?: boolean }): boolean {
-  return execution.taskMode === "orchestrate" && execution.goal !== true;
 }
 
 export function withInspectionGuidance(text: string): string {

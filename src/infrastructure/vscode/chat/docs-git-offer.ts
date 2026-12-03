@@ -1,14 +1,13 @@
-import { execFile } from "node:child_process";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import * as vscode from "vscode";
 import { localize } from "../../../common/localization";
-import type { AgentRuntimeClient, DocsGitStatus } from "../../agent-factory/runtime/agent-client";
+import type { AgentRuntimeClient, DocsGitStatus } from "../../agent-factory/runtime/client/agent-client";
 
-const run = promisify(execFile);
 type Mode = DocsGitStatus["mode"] & string;
 
-/** Asks once per project how its docs/ tree joins Git. Creating a repository, the mode and untracking are the user's choices. */
+/**
+ * Asks once per project how its docs/ tree joins Git. Creating a repository, the mode and untracking are the user's
+ * choices; the plugin carries them out (`exec.py docs-git init|apply|untrack|unignore`, K27).
+ */
 export class DocsGitOffer {
   private readonly asked = new Set<string>();
   public constructor(private readonly memento: vscode.Memento, private readonly log: (event: string, data: Record<string, unknown>) => void) {}
@@ -25,7 +24,7 @@ export class DocsGitOffer {
       const choice = await vscode.window.showInformationMessage(localize("docsGit.noRepository"), create, later);
       if (choice === later) { await this.memento.update(key, true); return; }
       if (choice !== create) return;
-      await run("git", ["init"], { cwd: projectRoot });
+      await client.docsGit("init");
       this.log("docsGit.repository.created", { projectRoot });
     }
     const labels: Record<Mode, string> = { project: localize("docsGit.mode.project"), separate: localize("docsGit.mode.separate"), local: localize("docsGit.mode.local") };
@@ -40,14 +39,9 @@ export class DocsGitOffer {
     if (!applied.trackedIgnored.length) return;
     const untrack = localize("docsGit.untrack");
     if (await vscode.window.showWarningMessage(localize("docsGit.trackedIgnored", applied.trackedIgnored.length), untrack, later) !== untrack) return;
-    // Paths are relative to docs/; files stay on disk and only leave the index. Git refuses
-    // --pathspec-from-file inside a subdirectory, so run from the repository's top level.
-    const docs = join(projectRoot, "docs");
-    const [top, prefix] = (await run("git", ["rev-parse", "--show-toplevel", "--show-prefix"], { cwd: docs })).stdout.split("\n");
-    const child = execFile("git", ["rm", "--cached", "-q", "--pathspec-from-file=-"], { cwd: top });
-    child.stdin?.end(applied.trackedIgnored.map(path => (prefix ?? "") + path).join("\n") + "\n");
-    await new Promise<void>((resolve, reject) => child.on("exit", code => code === 0 ? resolve() : reject(new Error("git rm --cached failed: " + code))));
-    this.log("docsGit.untracked", { projectRoot, count: applied.trackedIgnored.length });
+    // The files stay on disk and only leave the index.
+    const untracked = await client.docsGit("untrack");
+    this.log("docsGit.untracked", { projectRoot, count: untracked.untracked?.length ?? 0 });
   }
 
   /** "With the project" chosen, but another rule still ignores all of docs/: remove it, switch to local, or leave it. */

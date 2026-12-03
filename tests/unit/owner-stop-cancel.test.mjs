@@ -11,13 +11,13 @@ const lane = (agentId, change = {}) => ({ agentId, created: true, busy: false, c
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function conductor() {
-  const calls = [], routes = [], records = [];
+  const calls = [], routes = [];
   const runtime = new Proxy({
     async cancel(agentId, runId) { calls.push(['cancel', agentId, runId]); },
     async send(agentId, text) { calls.push(['send', agentId, text.split('\n')[0]]); return { agentId, runId: `run-${agentId}-${calls.length}` }; }
   }, { get: (target, name) => name === 'then' ? undefined : target[name] ?? (async () => undefined) });
   const events = new Proxy({ onRoute: route => routes.push(route) }, { get: (target, name) => target[name] ?? (() => {}) });
-  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 4, conductorChat: true, routingRecord: record => records.push(record) });
+  const controller = new ChatSessionController(runtime, events, 'main-chat', { maxSessions: 4, conductorChat: true });
   controller.restoreTopics = async () => {};
   // Only the dispatch itself is exercised; capability reads, context and polling are not part of this contract.
   controller.delegationCapabilities = async () => ({});
@@ -25,7 +25,7 @@ function conductor() {
   controller.backgroundWorkflowStatus = async () => '';
   controller.ensureProvider = async () => {};
   controller.pollUntilTerminal = async () => {};
-  return { controller, calls, routes, records };
+  return { controller, calls, routes };
 }
 
 const queued = (text, messageId, resolved) => ({ text, attachments: [], execution: { messageId }, resolve: () => resolved.push(messageId) });
@@ -62,7 +62,7 @@ test('an owner that is not working has nothing to stop', async () => {
 });
 
 test('a query cancelled while it waits for its owner never runs, and the next waiting query runs', async () => {
-  const { controller, calls, routes, records } = conductor();
+  const { controller, calls, routes } = conductor();
   const resolved = [];
   const owner = lane('main-chat-c1', { busy: true, runId: 'run-a02' });
   owner.followUps.push(queued('잘못 보낸 질의', 'm-wrong', resolved), queued('다음 질의', 'm-next', resolved));
@@ -74,7 +74,7 @@ test('a query cancelled while it waits for its owner never runs, and the next wa
   assert.equal(controller.queueLength, 1);
   assert.equal(routes.at(-1).messageId, 'm-wrong');
   assert.equal(routes.at(-1).status, 'cancelled', 'Its route ends cancelled, so the owner window and the ledger show it cancelled');
-  assert.ok(records.some(record => record.event === 'cancelled' && record.messageId === 'm-wrong'));
+  // The routing log is the plugin's (unit E8): the chat writes no record of its own.
   // The owner's current turn ends: the next waiting query runs on it, the cancelled one does not.
   owner.busy = false; owner.runId = undefined;
   await controller.runOnLane(owner, queued('현재 질의', 'm-current', resolved));
@@ -103,7 +103,7 @@ for (const stage of ['routed', 'assigned', 'ordinary', 'follow-up']) {
     const controller = new ChatSessionController({}, {
       onRoute: route => events.push([route.status, route.messageId]),
       onQueueChanged: count => events.push(['count', count])
-    }, 'main', { conductorChat: true, routingRecord: record => events.push([record.event, record.reason, record.agentId]) });
+    }, 'main', { conductorChat: true });
     const other = lane('other');
     other.followUps.push(queued('untouched', 'other-id', []));
     const owner = lane('owner');
@@ -121,7 +121,7 @@ for (const stage of ['routed', 'assigned', 'ordinary', 'follow-up']) {
     assert.equal(await controller.removeQueued('withdraw'), true);
     assert.equal(await controller.removeQueued('withdraw'), false);
     assert.equal(await controller.removeQueued('unknown'), false);
-    const routeEvents = [['cancelled', 'withdraw'], ['cancelled', 'removed', target]];
+    const routeEvents = [['cancelled', 'withdraw']];
     const resolved = ['resolve', 'withdraw'];
     assert.deepEqual(events, routing
       ? [['abort', 'withdraw', 3], resolved, ...routeEvents, ['count', 3]]

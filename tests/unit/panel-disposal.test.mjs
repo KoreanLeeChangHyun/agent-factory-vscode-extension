@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
-const output = await build({ entryPoints: [new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'] });
+const output = await build({ entryPoints: [new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'] });
 const module = { exports: {} };
 runInNewContext(output.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? { workspace: {} } : require(name), global: { Date }, console, process, Buffer, URL, setTimeout, clearTimeout });
 const { ChatPanelManager } = module.exports;

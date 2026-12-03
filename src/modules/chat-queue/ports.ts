@@ -21,6 +21,8 @@ export interface QueuedMessage {
 
 /** Another session of the chat, as far as the queue counts and withdraws its waiting messages. */
 export interface QueueLane<TItem extends QueuedMessage> {
+  /** The internal session (`<primary>-c<N>`) this lane runs. */
+  readonly agentId?: string;
   readonly busy: boolean;
   readonly uncertain?: boolean;
   readonly followUps: TItem[];
@@ -52,14 +54,6 @@ export interface QueueRouteChange {
   readonly sessionStatus?: "unknown";
   readonly sessionError?: string;
   readonly startFailure?: { readonly code: string; readonly message?: string };
-}
-
-/** The distributor record lines the queue writes. */
-export interface QueueRecordEvent {
-  readonly event: "failed" | "cancelled";
-  readonly messageId: string;
-  readonly reason: string;
-  readonly agentId?: string;
 }
 
 /** Durable key-value storage for the composer outbox (the panel's workspace state). */

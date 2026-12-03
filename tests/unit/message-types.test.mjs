@@ -11,17 +11,18 @@ import ts from "typescript";
 const root = new URL("../../", import.meta.url);
 const messagesPath = "src/protocol/messages.ts";
 const validatorPath = "src/protocol/validator.ts";
-const panelManagerPath = "src/infrastructure/vscode/chat/chat-panel-manager.ts";
+const panelManagerPath = "src/infrastructure/vscode/chat/panels/chat-panel-manager.ts";
 const contractPanelPath = "src/infrastructure/vscode/windows/contract-panel.ts";
 
 /** The chat webview: chat.js and its feature modules. Its requests go through parseClientMessage. */
-const isChatSource = path => ["static/js/chat.js", "static/js/control-home.js", "static/js/settings-home.js"].includes(path) || /^static\/js\/chat\/(?:[^/]+\/)?[^/]+\.js$/.test(path);
+// The notes screen moved from chat/ to control/notes/ (unit E10); it keeps the chat feature module contract.
+const isChatSource = path => ["static/js/chat.js", "static/js/control/home/home.js", "static/js/settings-home.js"].includes(path) || /^static\/js\/(?:chat\/(?:[^/]+\/)?|control\/notes\/)[^/]+\.js$/.test(path);
 /** The contract panel is a second webview whose host reads its requests without parseClientMessage. */
 const contractSource = "static/js/contracts.js";
 const secretManagerSource = "static/js/secret-manager.js";
 const secretManagerPath = "src/infrastructure/vscode/windows/secret-manager.ts";
-const centerSource = "static/js/control-center.js";
-const workSources = ["static/js/work-detail.js", "static/js/work-chat-api.js", "static/js/work-list.js", "static/js/helper-report.js", "static/js/team-room.js"];
+const centerSource = "static/js/boot/control-center.js";
+const workSources = ["static/js/control/owners/work-detail.js", "static/js/work-chat-api.js", "static/js/control/owners/work-list.js", "static/js/control/owners/bar.js", "static/js/control/owners/model-menu.js", "static/js/viewers/helper-report/helper-report.js", "static/js/team-room.js"];
 // Archify is a custom editor with its own host message handler: its status page and the official viewer's bridge.
 const archifySources = ["static/js/archify.js", "static/js/archify-viewer.js", "static/js/erd-viewer.js"];
 
@@ -70,35 +71,35 @@ const intentionallyUnhandled = [
   {type:"secret.stored", source:secretManagerSource, reason:"Store results are shown by the secure key management page."},
   {type:"secret.deleted", source:secretManagerSource, reason:"Deletion failures are shown by the secure key management page."},
   {type:"variables.section", source:secretManagerSource, reason:"Only the Variables window switches tabs when a chat's \"/\" or \"$\" menu opens it."},
-  {type:"work.pending.result", source:"static/js/control-flow.js", reason:"The work screen settles its pending recovery buttons; the source chat receives normal queue events."},
-  {type:"work.session.label.result", source:"static/js/control-flow.js", reason:"Only the work screen edits session labels and settles their save result."},
-  {type:"work.helper.report.result", source:"static/js/helper-report.js", reason:"Only the owner window's helper modal shows a helper's request and report."},
-  {type:"work.chat.view", source:"static/js/work-detail.js", reason:"The unified work screen owns the embedded session channel."},
+  {type:"work.pending.result", source:"static/js/control/flow/flow.js", reason:"The work screen settles its pending recovery buttons; the source chat receives normal queue events."},
+  {type:"work.session.label.result", source:"static/js/control/flow/flow.js", reason:"Only the work screen edits session labels and settles their save result."},
+  {type:"work.helper.report.result", source:"static/js/viewers/helper-report/helper-report.js", reason:"Only the owner window's helper modal shows a helper's request and report."},
+  {type:"work.chat.view", source:"static/js/control/owners/work-detail.js", reason:"The unified work screen owns the embedded session channel."},
   {type:"work.selection", source:centerSource, reason:"Legacy session links select a record in the unified work screen."},
-  {type:"requests.state", source:"static/js/control-flow.js", reason:"Tracked requests are rendered by the control center's flow graph."},
-  {type:"control.flow.snapshot", source:"static/js/control-flow.js", reason:"Message flow observations belong to the control center."},
-  {type:"control.flow.owners", source:"static/js/control-flow.js", reason:"Owner marks (primary session, calls, reservations) belong to the work tab's owner window."},
-  {type:"control.flow.selection", source:"static/js/control-flow.js", reason:"Message navigation belongs to the control center."},
-  {type:"usage.report", source:"static/js/control-dashboard.js", reason:"Project usage is rendered in the control center."},
-  {type:"usage.account.report", source:"static/js/control-dashboard.js", reason:"Account usage is rendered in the dashboard."},
+  {type:"requests.state", source:"static/js/control/flow/flow.js", reason:"Tracked requests are rendered by the control center's flow graph."},
+  {type:"control.flow.snapshot", source:"static/js/control/flow/flow.js", reason:"Message flow observations belong to the control center."},
+  {type:"control.flow.owners", source:"static/js/control/flow/flow.js", reason:"Owner marks (primary session, calls, reservations) belong to the work tab's owner window."},
+  {type:"control.flow.selection", source:"static/js/control/flow/flow.js", reason:"Message navigation belongs to the control center."},
+  {type:"usage.report", source:"static/js/control/dashboard/dashboard.js", reason:"Project usage is rendered in the control center."},
+  {type:"usage.account.report", source:"static/js/control/dashboard/dashboard.js", reason:"Account usage is rendered in the dashboard."},
   {type:"control.notes.open", source:centerSource, reason:"Notes navigation and draft recovery belong to the control center."},
   {type:"control.notes.select", source:centerSource, reason:"Stored note selection belongs to the independent notes panel."},
   {type:"control.docs.open", source:centerSource, reason:"Document selection belongs to the independent documents panel."},
   {type:"control.logs.selection", source:centerSource, reason:"Exact log selection belongs to the project control center."},
-  {type:"logs.runs", source:"static/js/control-logs.js", reason:"The log catalogue is only rendered in the project control center."},
-  {type:"logs.page", source:"static/js/control-logs.js", reason:"Log pages are only rendered in the project control center."},
-  {type:"tools.catalog", source:"static/js/control-tools.js", reason:"The tool catalog is only rendered in the project control center."},
+  {type:"logs.runs", source:"static/js/control/logs/logs.js", reason:"The log catalogue is only rendered in the project control center."},
+  {type:"logs.page", source:"static/js/control/logs/logs.js", reason:"Log pages are only rendered in the project control center."},
+  {type:"tools.catalog", source:"static/js/control/tools/tools.js", reason:"The tool catalog is only rendered in the project control center."},
   {type:"image.tool.saved", source:"static/js/image-tool.js", reason:"Only the settings image tool settles its save result."},
   {type:"developer.tools", source:"static/js/developer-tools.js", reason:"Only the settings home shows the developer tab."},
   {type:"developer.apply.progress", source:"static/js/developer-tools.js", reason:"Only the settings developer tab shows its apply progress."},
   {type:"developer.apply.result", source:"static/js/developer-tools.js", reason:"Only the settings developer tab settles its apply result."},
-  {type:"docs.list", source:"static/js/control-docs.js", reason:"The Document list is only rendered in the project control center."},
-  {type:"docs.tree.state", source:"static/js/control-docs.js", reason:"Document explorer preferences belong to the control center."},
-  {type:"docs.read", source:"static/js/control-docs.js", reason:"Documents are only rendered in the project control center."},
-  {type:"docs.changed", source:"static/js/control-docs.js", reason:"Document folder changes only reload the project control center's Document viewer."},
-  {type:"docs.diagram", source:"static/js/control-docs.js", reason:"Linked diagrams are only rendered in the project control center's Document viewer."},
-  {type:"docs.sync.result", source:"static/js/control-docs.js", reason:"Document context synchronization results only settle the project control center's Document viewer."},
-  {type:"experience.result", source:"static/js/control-experience.js", reason:"Run evidence and lesson searches are only rendered in the project control center."},
+  {type:"docs.list", source:"static/js/control/docs/docs.js", reason:"The Document list is only rendered in the project control center."},
+  {type:"docs.tree.state", source:"static/js/control/docs/docs.js", reason:"Document explorer preferences belong to the control center."},
+  {type:"docs.read", source:"static/js/control/docs/docs.js", reason:"Documents are only rendered in the project control center."},
+  {type:"docs.changed", source:"static/js/control/docs/docs.js", reason:"Document folder changes only reload the project control center's Document viewer."},
+  {type:"docs.diagram", source:"static/js/control/docs/docs.js", reason:"Linked diagrams are only rendered in the project control center's Document viewer."},
+  {type:"docs.sync.result", source:"static/js/control/docs/docs.js", reason:"Document context synchronization results only settle the project control center's Document viewer."},
+  {type:"experience.result", source:"static/js/control/docs/experience.js", reason:"Run evidence and lesson searches are only rendered in the project control center."},
   {type:"request.view", source:centerSource, reason:"Readonly requests are displayed in the control center."},
   {type:"team.rooms", source:"static/js/team-room.js", reason:"Team rooms are listed only in the control center's work list and chat screen."},
   {type:"team.room.result", source:"static/js/team-room.js", reason:"A team room's conversation is shown only in the control center's work list and chat screen."},
@@ -112,9 +113,9 @@ const intentionallyUnhandled = [
  */
 const dynamicSends = {
   // Relay of the already audited maestro, queue, performer and role-pool send sites; navigation is consumed locally.
-  'static/js/control-center.js message': [],
+  'static/js/boot/control-center.js message': [],
   // A private iframe transport wraps HostMessage; it is not a ClientMessage send.
-  'static/js/work-detail.js { channel: "agent-factory-work-host", chatId, action: data.message ? "message" : "mode", ...data }': [],
+  'static/js/control/owners/work-detail.js { channel: "agent-factory-work-host", chatId, action: data.message ? "message" : "mode", ...data }': [],
   // The configuration-only API forwards the already-checked call sites below through canPost.
   'static/js/chat.js message': [],
   // composer.js submit and sendEditedMessage: `message` holds id, text and settings and no `type`, so the spread cannot rename the request.
@@ -126,9 +127,9 @@ const dynamicSends = {
   // work-units.js: the click handlers of a loop over ["create", "merge", "refresh"].
   'static/js/chat/work-units.js { type: "worktree." + action }': ["worktree.create", "worktree.merge", "worktree.refresh"],
   // task-flow.js: target holds only the validated task-deletion target fields.
-  'static/js/chat/task-flow.js { type: "task.delete", ...target }': ["task.delete"],
-  // maestro.js workerAction: `message` is one of the literal worker actions built by the worker detail.
-  'static/js/chat/maestro.js message': ["worker.command", "worker.stop", "worker.handoff"]
+  'static/js/chat/helpers/task-flow.js { type: "task.delete", ...target }': ["task.delete"],
+  // workers-view.js workerAction: `message` is one of the literal worker actions built by the worker detail.
+  'static/js/chat/conductor/workers-view.js message': ["worker.command", "worker.stop", "worker.handoff"]
 };
 
 const usedDynamicSends = new Set();
@@ -285,8 +286,8 @@ test("every chat request type is sent, validated, handled and declared under the
   const sendingScripts = scripts.filter(path => /\bpostMessage\b/.test(parse(path).text));
   // A new script that posts messages must be assigned to a channel before its types can be checked.
   // role-pools.js and performers.js post only on the control center's private role.pool.control channel;
-  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-tools.js", "static/js/image-tool.js", "static/js/developer-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
-  const sent = unique([...chatScripts, "static/js/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control-logs.js", "static/js/control-docs.js", "static/js/control-tools.js", "static/js/image-tool.js", "static/js/developer-tools.js", "static/js/control-experience.js", "static/js/control-dashboard.js", "static/js/control-flow.js", "static/js/control-flow-graph.js"].flatMap(sentTypes));
+  assert.deepEqual(difference(sendingScripts, [...chatScripts, ...workSources, contractSource, secretManagerSource, centerSource, "static/js/control/logs/logs.js", "static/js/control/docs/docs.js", "static/js/control/tools/tools.js", "static/js/image-tool.js", "static/js/developer-tools.js", "static/js/control/docs/experience.js", "static/js/control/dashboard/dashboard.js", "static/js/control/flow/flow.js", "static/js/control/flow/graph.js", "static/js/role-pools.js", "static/js/performers.js", ...archifySources]), []);
+  const sent = unique([...chatScripts, "static/js/control/owners/work-detail.js", "static/js/team-room.js", centerSource, "static/js/control/logs/logs.js", "static/js/control/docs/docs.js", "static/js/control/tools/tools.js", "static/js/image-tool.js", "static/js/developer-tools.js", "static/js/control/docs/experience.js", "static/js/control/dashboard/dashboard.js", "static/js/control/flow/flow.js", "static/js/control/flow/graph.js"].flatMap(sentTypes));
   assert.ok(sent.length > 0, "the chat webview sends no types");
   assert.deepEqual(difference(Object.keys(dynamicSends), [...usedDynamicSends]), [], "dynamicSends lists a call that no longer exists");
 

@@ -36,7 +36,7 @@ test('Maestro persists only the chat choice, and protocol rejects unbound naviga
 
 test('result summaries preserve link formatting, including malformed and nested bracket runs', async () => {
   const context = { AgentFactoryRunStatus };
-  runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js', import.meta.url), 'utf8'), context);
+  await loadMaestro(context);
   const result = context.AgentFactoryChat.maestroResultLine;
   const old = summary => {
     const text = String(summary || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
@@ -59,7 +59,7 @@ test('result summaries preserve link formatting, including malformed and nested 
 });
 
 test('control center distinguishes actual completion receipts, decisions, blocked inputs and legacy unknowns', async () => {
-  const context={AgentFactoryRunStatus};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus};await loadMaestro(context);
   const status=context.AgentFactoryChat.maestroStatus;
   assert.equal(status({status:'completed'},{workStatus:'completed'}),'unknown');
   assert.equal(status({status:'completed'},{runs:[{role:'work',status:'completed',receipt:{outcome:'completed'}}]}),'completed');
@@ -78,6 +78,13 @@ test('control center distinguishes actual completion receipts, decisions, blocke
 // Exercise the window boundary without creating a runtime session or using real user records.
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
+
+// The conductor center's scripts in the control center's order (unit E8 split maestro.js in four; its dots are the
+// common status dot).
+const MAESTRO = ['shared/components/status-dot.js', 'chat/conductor/center-model.js', 'chat/conductor/flow-view.js', 'chat/conductor/workers-view.js', 'chat/conductor/maestro.js'];
+async function loadMaestro(context) {
+  for (const name of MAESTRO) runInNewContext(await readFile(new URL('../../static/js/' + name, import.meta.url), 'utf8'), context);
+}
 const nodeRequire = createRequire(import.meta.url);
 const centerBundle = await build({ entryPoints: ['src/infrastructure/vscode/windows/control-center-window.ts'], bundle:true, write:false, platform:'node', format:'cjs', external:['vscode'] });
 function editorFixture({ supported = true, web = false, active = true, moveError = false, read, orderStore, notes } = {}) {
@@ -305,7 +312,7 @@ test('tab movement and group closure do not dispose a surviving editor; reopenin
 
 
 test('worker index names the model and first assignment, lists every open task and only the newest ended one',async()=>{
-  const context={AgentFactoryRunStatus};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus};await loadMaestro(context);
   const row=(id,status,at,extra={})=>({agentId:'same-model-a',entry:{id:'flow-'+id,status:'active'},task:{id,title:'Task '+id,...extra.task},run:extra.run,status,at,domain:'',domainName:''});
   const index=context.AgentFactoryChat.maestroWorkerIndex([
     row('first','completed','2026-10-01T00:00:00Z',{task:{allocation:{unitReason:'  One owner for the API  '}},run:{model:'model-x'}}),
@@ -330,7 +337,7 @@ test('worker index names the model and first assignment, lists every open task a
 });
 
 test('purpose and result lines shorten recorded text by rule without adding facts',async()=>{
-  const context={AgentFactoryRunStatus};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus};await loadMaestro(context);
   const {maestroPurpose:purpose,maestroResultLine:result}=context.AgentFactoryChat;
   assert.equal(purpose('Agent Factory 작업 조율을 다양한 정상·경계·실패 조건에서 반복 시험하고, 실제 실행 증거와 남은 취약 지점을 보고하십시오. 단순 계산 반복이 아니라'),'Agent Factory 작업 조율을 다양한 정상·경계·실패 조건에서 반복 시험');
   assert.equal(purpose('사용자님이 승인하셨습니다. 하나의 채팅에서 실행 기반을 구현하고, 진전을 감찰하십시오.'),'하나의 채팅에서 실행 기반 구현');
@@ -352,7 +359,7 @@ test('purpose and result lines shorten recorded text by rule without adding fact
 });
 
 test('worker rows follow terminal task records, group by next action and show recorded relative times only', async () => {
-  const context={AgentFactoryRunStatus,Intl,Date};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus,Intl,Date};await loadMaestro(context);
   const {maestroStatus:status,maestroAssignment:assignment,maestroSection:section,maestroRelative:relative}=context.AgentFactoryChat;
   // A verification that was never requested keeps its initial pending record without running.
   assert.equal(status({status:'completed'},{workStatus:'completed',verificationDisposition:'not-requested',verificationStatus:'pending',runs:[{role:'work',receipt:{outcome:'completed'}}]}),'completed');
@@ -494,7 +501,7 @@ test('control center restoration is registered for activation and VS Code serial
   const bootstrap=await readFile(new URL('../../src/core/bootstrap.ts',import.meta.url),'utf8');
   assert.match(bootstrap,/registerWebviewPanelSerializer\(CONTROL_CENTER_VIEW_TYPE/);
   assert.match(bootstrap,/reviveControlCenter\(panel, state\)/);
-  const script=await readFile(new URL('../../static/js/control-center.js',import.meta.url),'utf8');
+  const script=await readFile(new URL('../../static/js/boot/control-center.js',import.meta.url),'utf8');
   assert.match(script,/projectRoot: state\.projectRoot/,'The webview keeps its project binding in the state VS Code restores');
 });
 
@@ -623,7 +630,7 @@ test('provider handoff is confirmed and carries a control-center reference; supe
 });
 
 test('worker display order: saved IDs follow the Human, new workers lead, moves keep one entry per ID', async()=>{
-  const context={AgentFactoryRunStatus};runInNewContext(await readFile(new URL('../../static/js/chat/maestro.js',import.meta.url),'utf8'),context);
+  const context={AgentFactoryRunStatus};await loadMaestro(context);
   const {maestroArrange:arrange,maestroReorder:reorder}=context.AgentFactoryChat;
   const json=value=>JSON.parse(JSON.stringify(value));
   const workers=['run','twin-a','twin-b','gpt'].map(agentId=>({agentId,model:agentId.startsWith('twin')?'same-model':agentId}));
@@ -895,7 +902,7 @@ test('the conductor screen row sends only messages the Main chat host opens', as
   const sections = [...row.matchAll(/data-home-settings="([a-z]+)"/g)].map(match => match[1]);
   assert.deepEqual(sections, ['general']);
   assert.deepEqual(parseClientMessage({type:'control.home.settings',section:'general'}), {type:'control.home.settings',section:'general'});
-  const manager = await readFile(new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url), 'utf8');
+  const manager = await readFile(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
   const handler = name => manager.slice(manager.indexOf(`case "${name}": {`), manager.indexOf('return;\n      }', manager.indexOf(`case "${name}": {`)));
   assert.match(handler('control.view.open'), /openSecretManager[\s\S]*controlCenterWindows\(\)\.open\(root, undefined, message\.view\)/);
   assert.match(handler('control.home.settings'), /controlCenterWindows\(\)\.showSettings\(root, message\.section\)/);

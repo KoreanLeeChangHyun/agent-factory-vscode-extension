@@ -17,7 +17,7 @@ async function checkQueryActions(page) {
     return module.exports;
   }
   const { ControlCenterWindows } = await load('src/infrastructure/vscode/windows/control-center-window.ts');
-  const { ChatPanelManager } = await load('src/infrastructure/vscode/chat/chat-panel-manager.ts');
+  const { ChatPanelManager } = await load('src/infrastructure/vscode/chat/panels/chat-panel-manager.ts');
   const data = new Map(), store = { get: key => data.get(key), async update(key, value) { data.set(key, value); } };
   const controller = new ControlCenterWindows({}, async () => [], async () => {}, undefined, store);
   const { ChatPanelsHost } = await load('src/modules/chat-panels/index.ts');

@@ -6,13 +6,11 @@ import { build } from "esbuild";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
 const require = createRequire(import.meta.url);
 const output = await build({
-  entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url).pathname],
+  entryPoints: [new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"]
 });
 let configuredMode;
@@ -122,13 +120,15 @@ test("default branch notice does not hold chat submissions until dismissal", asy
   const stored = new Map(), sent = [];
   let notices = 0;
   try {
-    execFileSync("git", ["init", "-b", "main", root]);
-    execFileSync("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "fixture"]);
     vscode.window.showInformationMessage = () => { notices++; return notice; };
     const manager = new module.exports.ChatPanelManager({ globalState: {
       get(key) { return stored.get(key); }, async update(key, value) { stored.set(key, value); }
     } }, {}, () => [], async () => ({ available: false }));
-    manager.refreshWorktree = async () => {};
+    manager.workUnits.refresh = async () => {};
+    // The plugin's default-branch evidence for the checkout (exec.py worktree repositories, unit E10 K33).
+    manager.connectPanelRuntime = async () => ({ available: true, client: { async worktreeRepositories() {
+      return [{ path: root, defaultBranchEvidence: { key: root, branch: "main", onDefaultBranch: true, operations: [] } }];
+    } } });
     manager.sendChat = async (_managed, text) => { sent.push(text); };
     const managed = {
       state: { role: "main", agentId: "main-notice" }, worktree: { workingDirectory: root },
@@ -763,157 +763,6 @@ test("status customization serializes rapid edits, broadcasts saved empty select
 });
 
 
-test("background completion wakes Main once, waits for conversation, and survives reload", async () => {
-  const storage = new Map([["agentFactory.background.main-one", {}]]);
-  const context = { workspaceState: { get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); } } };
-  const manager = new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: false }));
-  const calls = [];
-  const managed = { state: { agentId: "main-one", role: "main" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; },
-    running: false,
-    async send(text, attachments, execution, accepted) { calls.push({ text, execution }); accepted(); }
-  } };
-  const child = { agentId: "work-one", runId: "run-one", parentRunId: "parent-one", role: "work", status: "running", taskMode: "work-verification" };
-  await manager.continueBackgroundWork(managed, [child]);
-  assert.equal(calls.length, 0);
-  child.status = "completed";
-  managed.controller.running = true;
-  await manager.continueBackgroundWork(managed, [child]);
-  assert.equal(calls.length, 0, "Questions in progress take priority");
-  managed.controller.running = false;
-  managed.controller.conversationResetBlockedReason = "Human decision pending";
-  await manager.continueBackgroundWork(managed, [child]);
-  assert.equal(calls.length, 0, "Background updates must not approve pending decisions");
-  managed.controller.conversationResetBlockedReason = undefined;
-  await manager.continueBackgroundWork(managed, [child]);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].execution.taskMode, "direct");
-  assert.match(calls[0].text, /"taskMode":"work-verification"/);
-  assert.match(calls[0].text, /run-one/);
-  assert.match(calls[0].text, /do not reconcile or advance a running loop/);
-  assert.match(calls[0].text, /review implementation or rerun tests/);
-  const restored = new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: false }));
-  await restored.continueBackgroundWork(managed, [child]);
-  assert.equal(calls.length, 1);
-  await restored.continueBackgroundWork(managed, [{ ...child, runId: "run-two", status: "failed" }]);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls.length, 2);
-  assert.match(calls[1].text, /do not reconcile or advance a running loop or automatically grant approval/);
-});
-
-test("initial background discovery does not replay historical completed work", async () => {
-  const storage = new Map();
-  const manager = new module.exports.ChatPanelManager({ workspaceState: {
-    get: key => storage.get(key), async update(key, value) { storage.set(key, value); }
-  } }, {}, () => [], async () => ({ available: false }));
-  let sends = 0;
-  await manager.continueBackgroundWork({ state: { agentId: "main-old" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async send() { sends++; } } },
-    [{ agentId: "work-old", runId: "run-old", status: "completed", taskMode: "work" }]);
-  assert.equal(sends, 0);
-});
-
-test("uncertain background acceptance is surfaced without automatic retry storms", async () => {
-  const storage = new Map([["agentFactory.background.main-one", {}]]), posted = [];
-  const manager = new module.exports.ChatPanelManager({ workspaceState: {
-    get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); }
-  } }, {}, () => [], async () => ({ available: false }));
-  let sends = 0;
-  const managed = { state: { agentId: "main-one" }, panel: { webview: { async postMessage(message) { posted.push(message); } } },
-    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async send() { sends++; } } };
-  const child = { agentId: "work-one", runId: "run-one", status: "completed", taskMode: "work" };
-  await manager.continueBackgroundWork(managed, [child]);
-  await new Promise(resolve => setImmediate(resolve));
-  await manager.continueBackgroundWork(managed, [child]);
-  assert.equal(sends, 1);
-  assert.equal(storage.get("agentFactory.background.main-one")["work-one/run-one"].state, "prepared");
-  assert.equal(posted.at(-1).type, "host.notice");
-  assert.equal(posted.at(-1).level, "error");
-});
-
-test("real controller fallback reconciles failed or lost acceptance across restored panels", async () => {
-  const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
-  for (const mode of ["before-send", "before-acceptance", "lost-ack", "after-acceptance", "permanent"]) {
-    const key = "agentFactory.background.main-fallback";
-    const storage = new Map([[key, {}]]), calls = [], notices = [], rawErrors = [], lookups = [];
-    const context = { workspaceState: { get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); } } };
-    let fail = true, acceptedRun;
-    const runtime = {
-      async activeRun() { if (mode === "before-send" && fail) throw new Error("Discovery unavailable"); },
-      async dispatchAcceptance(agentId, id) { lookups.push(id); return acceptedRun && { agentId, runId: acceptedRun }; },
-      async send(agentId, text, execution) {
-        calls.push({ text, id: execution.deliveryId });
-        if (fail && mode === "permanent") throw Object.assign(new Error("Invalid request"), { code: "request_invalid" });
-        if (fail && mode === "before-acceptance") throw new Error("Connection unavailable");
-        acceptedRun = "report-run";
-        if (fail && mode === "lost-ack") throw new Error("Lost acknowledgement");
-        return { agentId, runId: acceptedRun };
-      },
-      async updates() { if (fail && mode === "after-acceptance") throw new Error("Observation unavailable"); return { cursor: 0, updates: [] }; },
-      async status() { return { status: "completed" }; },
-      async result() { return { status: "completed", text: "Reported" }; }
-    };
-    const controller = () => new ChatSessionController(runtime, {
-      onBound() {}, onRunningChanged() {}, onProgress() {}, onActivity() {}, onAssistantText() {}, onUsage() {},
-      onError(message) { rawErrors.push(message); }
-    }, "main-fallback", { pollIntervalMs: 0 });
-    const managed = { state: { agentId: "main-fallback" }, controller: controller(),
-      panel: { webview: { async postMessage(message) { notices.push(message); } } } };
-    const child = { agentId: "work", runId: "child-run", status: "completed", taskMode: "work" };
-    const manager = () => new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: true, client: runtime }));
-    const first = manager();
-    await first.continueBackgroundWork(managed, [child]);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(managed.backgroundContinuation, false, mode + ": failure releases host ownership");
-    assert.equal(managed.controller.queueLength, 0, "Durable delivery must not also be retained in controller queue");
-    assert.deepEqual(rawErrors, [], "Structured errors belong to the delivery owner");
-    const initial = storage.get(key)["work/child-run"];
-    assert.ok(initial.dispatchId?.startsWith("dispatch-"), "Intent persists a stable runtime dispatch identity");
-    assert.notEqual(initial.state, "completed", "Failure is not a delivered report");
-    fail = false;
-    managed.controller = controller();
-    const restored = manager();
-    await restored.continueBackgroundWork(managed, [{ ...child, updatedAt: "changed since attempt" }]);
-    await new Promise(resolve => setImmediate(resolve));
-    await restored.continueBackgroundWork(managed, [child]);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(calls.length, mode === "before-acceptance" ? 2 : 1, mode);
-    if (calls.length === 2) assert.deepEqual(calls[0], calls[1], "Retry preserves request bytes and ID");
-    assert.equal(storage.get(key)["work/child-run"].state, mode === "permanent" ? "blocked" : "accepted");
-    assert.equal(lookups.length, ["before-send", "before-acceptance", "lost-ack"].includes(mode) ? 2 : 1,
-      "The initial event also checks durable acceptance before submitting");
-    assert.ok(notices.some(message => message.level === "error"));
-  }
-});
-
-test("fallback lookup loss and legacy unidentified failures never authorize another submission", async () => {
-  for (const mode of ["unavailable", "unsupported", "lookup-loss", "legacy"]) {
-    const key = "agentFactory.background.main-uncertain";
-    const stored = mode === "legacy" ? "delivery-error:completed" : {
-      identity: "captured", state: "prepared", dispatchId: "dispatch-child-captured", message: "original bytes"
-    };
-    const storage = new Map([[key, { "work/run": stored }]]), notices = [];
-    let sends = 0;
-    const context = { workspaceState: { get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); } } };
-    const connect = async () => ({ available: mode !== "unavailable", client: mode === "unsupported" ? {} : {
-      async dispatchAcceptance() { throw new Error("Observation unavailable"); }
-    } });
-    const managed = { state: { agentId: "main-uncertain" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, async send() { sends++; } },
-      panel: { webview: { async postMessage(message) { notices.push(message); } } } };
-    const child = { agentId: "work", runId: "run", status: "completed", taskMode: "work" };
-    for (let restore = 0; restore < 2; restore++) {
-      const manager = new module.exports.ChatPanelManager(context, {}, () => [], connect);
-      await manager.continueBackgroundWork(managed, [child]);
-    }
-    assert.equal(sends, 0, mode);
-    if (mode !== "legacy") {
-      assert.equal(storage.get(key)["work/run"].state, "prepared");
-      assert.equal(storage.get(key)["work/run"].dispatchId, stored.dispatchId);
-      assert.equal(managed.backgroundContinuation, false);
-    }
-    assert.equal(notices.length, mode === "lookup-loss" ? 1 : 0);
-  }
-});
-
  test("question copy preserves original multiline text through the host clipboard", async () => {
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => { throw new Error("not used"); });
   const managed = { panel: { webview: { async postMessage() { return true; } } } };
@@ -952,7 +801,7 @@ test("archive links offer binary save, preserve cancellation and avoid editor fa
   assert.equal(notices.length, 0);
 });
 
-test("task-assigned workers stay under the engine instead of legacy continuation", async () => {
+test("equivalent panel refreshes share one child and workflow lookup per runtime client", async () => {
   const agents = ['loop-owner', 'default-verifier', 'second-worker', 'second-verifier', 'legacy-worker']
     .map(agentId => ({ agentId, runId: 'run-one', status: 'completed', role: 'work' }));
   const workflows = [{ workAgentId: 'loop-owner', verificationAgentId: 'default-verifier', workflow: {
@@ -964,10 +813,7 @@ test("task-assigned workers stay under the engine instead of legacy continuation
     async advanceWorkflows(_agentId, _agents, drive) { workflowCalls++; observedDrive = drive; return workflows; }
   };
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: true, client: sharedClient }));
-  let legacy;
   manager.scheduleAgentList = () => {};
-  manager.reportWorkflowResults = async () => {};
-  manager.continueBackgroundWork = async (_managed, children) => { legacy = children; };
   const messages = [];
   const panels = [1, 2].map(() => ({ state: { agentId: 'main-test' }, panel: { visible: true, webview: {
     async postMessage(message) { messages.push(message); return true; }
@@ -976,7 +822,6 @@ test("task-assigned workers stay under the engine instead of legacy continuation
   assert.equal(listCalls, 1, 'Equivalent panel refreshes must share one child lookup');
   assert.equal(workflowCalls, 1, 'Equivalent panel refreshes must share one workflow observation');
   assert.equal(observedDrive, false, 'UI refresh observes workflows without driving the engine');
-  assert.deepEqual(legacy.map(agent => agent.agentId), ['legacy-worker']);
   assert.deepEqual(messages.map(message => message.type), ['agents.list', 'agents.list']);
 
   let isolatedCalls = 0;
@@ -1024,42 +869,6 @@ test("agent refresh waits from completion and backs off for idle or hidden panel
   clearTimeout(managed.agentRefreshTimer);
 });
 
-test("concurrent panels claim each terminal workflow delivery once and retry recorded errors", async () => {
-  const storage = new Map(), sends = [];
-  const context = { workspaceState: {
-    get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); }
-  } };
-  const workflow = { loopId: 'loop-terminal', status: 'completed', workAgentId: 'work-terminal' };
-  const client = { async listChildSessions() { await new Promise(resolve => setImmediate(resolve)); return []; },
-    async dispatchAcceptance() { return null; },
-    async result() { return { status: "completed", text: "Delivered report" }; },
-    async advanceWorkflows() { return [workflow]; } };
-  const manager = new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: true, client }));
-  manager.scheduleAgentList = () => {};
-  manager.continueBackgroundWork = async () => {};
-  let fail = true;
-  const panels = [1, 2].map(index => ({ state: { agentId: 'main-terminal' }, panel: { webview: {
-    async postMessage() { return true; }
-  } }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, runId: "report-run", async send(_text, _attachments, _execution, accepted) {
-    sends.push(index);
-    if (fail) throw new Error('delivery failed');
-    accepted();
-  } } }));
-  await Promise.all(panels.map(panel => manager.sendAgentList(panel)));
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(sends.length, 1, 'Concurrent panels must make one terminal workflow delivery attempt');
-  assert.equal(storage.get('agentFactory.workflowResults.main-terminal')['loop-terminal'].state, 'prepared');
-  const identity = storage.get('agentFactory.workflowResults.main-terminal')['loop-terminal'].dispatchId;
-
-  fail = false;
-  await manager.sendAgentList(panels[1]);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(sends.length, 2, 'A recorded delivery error must remain retryable');
-  assert.equal(storage.get('agentFactory.workflowResults.main-terminal')['loop-terminal'].state, 'completed');
-  assert.equal(storage.get('agentFactory.workflowResults.main-terminal')['loop-terminal'].dispatchId, identity,
-    'Lost acknowledgement reuses its recorded dispatch identity');
-});
-
 function reportFixture() {
   const storage = new Map(), calls = [], notices = [];
   const context = { workspaceState: {
@@ -1077,74 +886,8 @@ function reportFixture() {
   } }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, runId: "run-report", async send(text, _attachments, execution, accepted) {
     calls.push({ text, id: execution.deliveryId }); accepted();
   } } };
-  const key = "agentFactory.workflowResults.main-report-recovery";
-  const identity = JSON.stringify([flow.loopId, flow.status, flow.latestWorkRunId, undefined, undefined, undefined, undefined]);
-  const legacyId = "report-" + createHash("sha256").update(identity).digest("hex").slice(0, 32) + "-1";
-  const seed = (state, extra = {}) => storage.set(key, { [flow.loopId]: {
-    identity, state, dispatchId: legacyId, message: "Preserve the original report bytes", attempt: 1, ...extra
-  } });
-  const deliver = async () => {
-    await manager.reportWorkflowResults(managed, [flow]);
-    await new Promise(resolve => setImmediate(resolve));
-  };
-  return { storage, calls, notices, context, connect, flow, manager, managed, key, legacyId, seed, deliver };
+  return { storage, calls, notices, context, connect, flow, manager, managed };
 }
-
-test("new terminal notifications send source indexes while saved delivery bytes remain immutable", async () => {
-  const f = reportFixture();
-  const prose = "DUPLICATED-BRIEF-".repeat(2000);
-  Object.assign(f.flow, { statePath: "/fixture/loop/state.json", workflow: { id: "flow-original", tasks: [{ id: "task-original",
-    title: "Original task", description: prose, completionCriteria: prose, allocation: { reason: prose },
-    workAgentId: "worker-original", workRunId: "work-original", workStatus: "completed" }] } });
-  const before = structuredClone(f.flow);
-  await f.deliver();
-  assert.doesNotMatch(f.calls[0].text, /DUPLICATED-BRIEF/);
-  const index = JSON.parse(f.calls[0].text.split("\n")[1]);
-  assert.equal(index.statePath, f.flow.statePath);
-  assert.equal(index.workflow.tasks[0].workRunId, "work-original");
-  assert.match(f.calls[0].text, /Reference index only.*statePath/);
-  assert.deepEqual(f.flow, before);
-  const saved = reportFixture();
-  const originalMessage = "[Engine workflow result — not a new Human request]\n" + JSON.stringify(before) + "\nCaptured legacy instruction";
-  saved.seed("prepared", { message: originalMessage });
-  await saved.deliver();
-  assert.equal(saved.calls[0].text, originalMessage, "Retry uses exactly the persisted payload and dispatch identity");
-});
-
-test("child terminal notifications omit repeated binding prose but preserve exact lookup and outcome", async () => {
-  const f = reportFixture();
-  f.storage.set(`agentFactory.background.${f.managed.state.agentId}`, {});
-  const child = { agentId: "worker", runId: "child-run", role: "verification", status: "failed", taskMode: "work-verification",
-    verifiedWorkRunId: "work-run", taskBinding: { workflowId: "flow", taskId: "task", requestFile: "/fixture/request.md", description: "REPEATED-BINDING-".repeat(1000) },
-    card: { receipt: { outcome: "failed" } } };
-  await f.manager.continueBackgroundWork(f.managed, [child]);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.doesNotMatch(f.calls[0].text, /REPEATED-BINDING/);
-  const index = JSON.parse(f.calls[0].text.split("\n")[1]);
-  assert.equal(index.verifiedWorkRunId, "work-run");
-  assert.deepEqual(index.card, child.card);
-  assert.equal(index.taskBinding.requestFile, "/fixture/request.md");
-  assert.match(f.calls[0].text, /installed exec.py.*agentId and runId/);
-});
-
-test("terminal child status changes deliver once each, including out-of-order replay", async () => {
-  const storage = new Map([["agentFactory.background.main-status", {}]]), calls = [], accepted = new Map();
-  const context = { workspaceState: { get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); } } };
-  const client = { async dispatchAcceptance(_agent, id) { return accepted.get(id); } };
-  const connect = async () => ({ available: true, client });
-  const manager = new module.exports.ChatPanelManager(context, {}, () => [], connect);
-  const managed = { state: { agentId: "main-status" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, runId: "report-status", async send(text, _images, execution, started) {
-    calls.push(JSON.parse(text.split("\n")[1]).status); accepted.set(execution.deliveryId, { runId: this.runId }); started();
-  } } };
-  const child = { agentId: "work-status", runId: "run-status", status: "needs-human-decision", taskMode: "work", role: "work" };
-  await manager.continueBackgroundWork(managed, [child]); await new Promise(resolve => setImmediate(resolve));
-  await manager.continueBackgroundWork(managed, [{ ...child, status: "cancelled" }]); await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(calls, ["needs-human-decision", "cancelled"]);
-  const restored = new module.exports.ChatPanelManager(context, {}, () => [], connect);
-  await restored.continueBackgroundWork(managed, [child]);
-  await restored.continueBackgroundWork(managed, [{ ...child, status: "cancelled" }]);
-  assert.equal(calls.length, 2);
-});
 
 const lifecycleActions = [
   { type: "task.stop", workflowId: "flow-late", taskId: "task-late", agentId: "work-late", runId: "run-late" },
@@ -1197,25 +940,6 @@ test("identical rapid workflow actions invoke the runtime once and remain retrya
   }
 });
 
-test("late report failures remain with their original conversation", async () => {
-  for (const delivery of ["workflow", "child"]) {
-    const f = reportFixture(); let release;
-    const gate = new Promise(resolve => { release = resolve; });
-    if (delivery === "workflow") {
-      f.manager.connectRuntime = async () => ({ available: true, client: { async dispatchAcceptance() { return undefined; },
-        async result() { await gate; throw new Error("old report result unavailable"); } } });
-      await f.deliver();
-    } else {
-      f.storage.set(`agentFactory.background.${f.managed.state.agentId}`, {});
-      f.managed.controller.send = async () => { await gate; throw new Error("old child report transport failure"); };
-      await f.manager.continueBackgroundWork(f.managed, [{ agentId: "work-late", runId: "run-late", role: "work", status: "completed", taskMode: "work" }]);
-    }
-    f.managed.state.agentId = "main-switched";
-    release(); await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(f.notices, [], delivery);
-  }
-});
-
 test("panel runtime stays bound when the workspace starts returning another project's client", async () => {
   const f = reportFixture(), calls = [];
   const client = id => ({ async listChildSessions() { calls.push(id); return []; }, async advanceWorkflows() { return []; },
@@ -1248,181 +972,6 @@ test("project history failure arriving after deletion cannot replace the refresh
   assert.deepEqual(f.notices, []);
 });
 
-test("worker questions reach Main once with their identity and conversation-only clarification guidance", async () => {
-  const f = reportFixture();
-  f.flow.status = "needs-human-decision";
-  f.flow.pendingDecision = { id: "decision-one", questionHash: "captured-question", status: "pending",
-    question: "Internal bookkeeping failed; a concrete choice must be identified before asking." };
-  await f.deliver();
-  await f.deliver();
-  assert.equal(f.calls.length, 1, "Polling must not repeat a delivered question");
-  const payload = JSON.parse(f.calls[0].text.split("\n")[1]);
-  assert.deepEqual(payload.pendingDecision, f.flow.pendingDecision);
-  assert.equal(payload.loopId, f.flow.loopId);
-  // The performer's question is relayed exactly as asked (Human decision 2026-10-20).
-  assert.match(f.calls[0].text, /relay it to the Human exactly as asked/);
-  assert.match(f.calls[0].text, /without inventing an approval request/);
-  assert.match(f.calls[0].text, /only after it is received/);
-  assert.equal(f.notices.length, 0, "The internal question is not emitted as a raw host notice");
-});
-
-test("generated report IDs satisfy the real plugin CLI validator, including boundary characters", async () => {
-  const f = reportFixture();
-  await f.deliver();
-  const { DISPATCH_ID } = await importTypeScript("src/common/types/agent-runtime.ts");
-  const ids = [f.calls[0].id, f.legacyId, "dispatch-a:b", "dispatch-" + "a".repeat(128),
-    "dispatch-" + "a".repeat(129), "dispatch-", "dispatch-a/", "dispatch-a\n"];
-  const plugin = new URL("../../../plugin/scripts/exec.py", import.meta.url).pathname;
-  const actual = JSON.parse(execFileSync("python3", ["-B", "-c",
-    "import json,runpy,sys; cli=runpy.run_path(sys.argv[1]); print(json.dumps([bool(cli['DISPATCH_ID'].fullmatch(v)) for v in json.loads(sys.argv[2])]))",
-    plugin, JSON.stringify(ids)], { encoding: "utf8" }));
-  assert.deepEqual(actual, [true, false, true, true, false, false, false, false]);
-  assert.deepEqual(ids.map(id => DISPATCH_ID.test(id)), actual);
-});
-
-test("unaccepted legacy reports migrate once without replacing their message, attempt or Work", async () => {
-  const f = reportFixture(); f.seed("prepared");
-  await f.deliver(); await f.deliver();
-  assert.deepEqual(f.calls, [{ text: "Preserve the original report bytes", id: "dispatch-" + f.legacyId }]);
-  const saved = f.storage.get(f.key)[f.flow.loopId];
-  assert.equal(saved.state, "completed"); assert.equal(saved.attempt, 1);
-  assert.equal(JSON.parse(saved.identity)[2], "work-original");
-});
-
-test("accepted legacy reports are observed without rewriting their dispatch identity", async () => {
-  const f = reportFixture(); f.seed("accepted", { runId: "run-existing" });
-  await f.deliver();
-  assert.equal(f.calls.length, 0);
-  assert.equal(f.storage.get(f.key)[f.flow.loopId].dispatchId, f.legacyId);
-  assert.equal(f.storage.get(f.key)[f.flow.loopId].state, "completed");
-});
-
-test("unrecognized malformed reports are blocked once across restored panels", async () => {
-  const f = reportFixture(); f.seed("prepared", { dispatchId: "report-unrecognized" });
-  await f.deliver(); await f.deliver();
-  const restored = new module.exports.ChatPanelManager(f.context, {}, () => [], f.connect);
-  await restored.reportWorkflowResults(f.managed, [f.flow]);
-  assert.equal(f.calls.length, 0); assert.equal(f.notices.length, 1);
-  assert.equal(f.storage.get(f.key)[f.flow.loopId].state, "blocked");
-});
-
-test("real controller routes structured permanent rejection to durable report state exactly once", async () => {
-  const f = reportFixture();
-  const { ChatSessionController } = await importTypeScript("src/modules/chat/session-controller.ts");
-  const rejection = Object.assign(new Error("dispatch identifier was used with a different immutable tuple"), { code: "dispatch_id_collision" });
-  const rawErrors = [];
-  f.managed.controller = new ChatSessionController({
-    async send(_agent, _message, execution) { f.calls.push(execution.deliveryId); throw rejection; }
-  }, { onBound() {}, onRunningChanged() {}, onProgress() {}, onActivity() {}, onAssistantText() {},
-    onError(message) { rawErrors.push(message); }
-  }, f.managed.state.agentId);
-  await f.deliver(); await f.deliver();
-  const restored = new module.exports.ChatPanelManager(f.context, {}, () => [], f.connect);
-  await restored.reportWorkflowResults(f.managed, [f.flow]);
-  assert.equal(f.calls.length, 1); assert.equal(f.notices.length, 1);
-  assert.deepEqual(rawErrors, []);
-  assert.equal(f.managed.controller.running, false);
-  assert.equal(f.storage.get(f.key)[f.flow.loopId].state, "blocked");
-});
-
-test("ambiguous report failures retain the key and suppress duplicate error notices", async () => {
-  const f = reportFixture();
-  f.managed.controller.send = async (_text, _images, execution) => {
-    f.calls.push(execution.deliveryId); throw new Error("Connection lost before acknowledgement");
-  };
-  await f.deliver(); await f.deliver();
-  assert.equal(f.calls.length, 2); assert.equal(f.calls[0], f.calls[1]);
-  assert.equal(f.notices.length, 1);
-  assert.equal(f.storage.get(f.key)[f.flow.loopId].state, "prepared");
-});
-
-test("diagnostic refreshes do not repeat reports, but a new result or decision does", async () => {
-  const f = reportFixture();
-  f.flow.controlPlaneError = { code: "task_target_busy", message: "old diagnostic" };
-  await f.deliver();
-  f.flow.controlPlaneError = { message: "refreshed diagnostic", code: "task_target_busy" };
-  f.flow.terminalReason = { code: "work-completed", message: "different wording" };
-  const restored = new module.exports.ChatPanelManager(f.context, {}, () => [], f.connect);
-  await restored.reportWorkflowResults(f.managed, [f.flow]);
-  assert.equal(f.calls.length, 1);
-  f.flow.latestWorkRunId = "new-work";
-  await f.deliver();
-  assert.equal(f.calls.length, 2);
-  assert.notEqual(f.calls[0].id, f.calls[1].id);
-  f.flow.status = "needs-human-decision";
-  f.flow.pendingDecision = { id: "decision-new", questionHash: "question-one", status: "pending" };
-  await f.deliver();
-  f.flow.pendingDecision = { status: "pending", questionHash: "question-one", id: "decision-new" };
-  await f.deliver();
-  assert.equal(f.calls.length, 3);
-  f.flow.pendingDecision.questionHash = "question-two";
-  await f.deliver();
-  assert.equal(f.calls.length, 4);
-});
-
-test("cancelled, empty and failed Main reports stop automatic retry across restoration", async () => {
-  for (const result of [{ status: "cancelled", text: "" }, { status: "failed", text: "partial", error: { code: "provider_failed" } },
-    { status: "completed", text: "" }]) {
-    const f = reportFixture();
-    f.manager.connectRuntime = async () => ({ available: true, client: { async result() { return result; } } });
-    await f.deliver(); await f.deliver();
-    const restored = new module.exports.ChatPanelManager(f.context, {}, () => [], f.connect);
-    await restored.reportWorkflowResults(f.managed, [f.flow]);
-    assert.equal(f.calls.length, 1);
-    assert.equal(f.storage.get(f.key)[f.flow.loopId].state, "failed");
-  }
-  const f = reportFixture(); f.seed("failed", { runId: "cancelled-legacy" });
-  await f.deliver();
-  assert.equal(f.calls.length, 0, "Legacy failed attempts must not start a new numbered report");
-});
-
-test("lost report ACK is recovered by observing acceptance without replaying Main output", async () => {
-  const f = reportFixture();
-  f.managed.controller.send = async (_text, _images, execution) => {
-    f.calls.push(execution.deliveryId); throw new Error("ACK lost after runtime acceptance");
-  };
-  await f.deliver();
-  const lookups = [], results = [];
-  const restored = new module.exports.ChatPanelManager(f.context, {}, () => [], async () => ({ available: true, client: {
-    async dispatchAcceptance(agentId, id) { lookups.push([agentId, id]); return { agentId, runId: "accepted-report" }; },
-    async status() { return { status: "completed" }; },
-    async result(agentId, runId) { results.push([agentId, runId]); return { status: "completed", text: "already delivered" }; }
-  } }));
-  await restored.reportWorkflowResults(f.managed, [f.flow]);
-  await restored.reportWorkflowResults(f.managed, [f.flow]);
-  assert.equal(f.calls.length, 1);
-  assert.deepEqual(lookups, [[f.managed.state.agentId, f.calls[0]]]);
-  assert.deepEqual(results, [[f.managed.state.agentId, "accepted-report"]]);
-  assert.equal(f.storage.get(f.key)[f.flow.loopId].state, "completed");
-});
-
-test("successful conversation reset suppresses old workflows and children while new completion still arrives", async () => {
-  const f = reportFixture();
-  f.manager.ensureController = async () => {};
-  f.manager.rememberAgent = async () => {};
-  f.manager.scheduleAgentList = () => {};
-  f.managed.controller.resetConversation = async () => ({ conversationId: "conversation-new" });
-  f.manager.connectRuntime = async () => ({ available: true, client: {
-    async listChildSessions() { return []; }, async capabilities() { return {}; },
-    async status() { return { status: "completed" }; },
-    async result() { return { status: "completed", text: "delivered" }; }
-  } });
-  f.managed.state.conversationId = "conversation-old";
-  f.flow.parentConversationId = "conversation-old";
-  await f.manager.transitionConversation(f.managed);
-  assert.equal(f.managed.state.conversationId, "conversation-new");
-  await f.deliver();
-  f.storage.set(`agentFactory.background.${f.managed.state.agentId}`, {});
-  await f.manager.continueBackgroundWork(f.managed, [{ agentId: "work-old", runId: "run-old", taskMode: "work",
-    status: "completed", role: "work", parentConversationId: "conversation-old", currentConversation: false }]);
-  const restored = new module.exports.ChatPanelManager(f.context, {}, () => [], f.connect);
-  await restored.reportWorkflowResults(f.managed, [f.flow]);
-  assert.equal(f.calls.length, 0, "Reset must not inject the old completion into the new conversation");
-  f.flow.parentConversationId = "conversation-new"; f.flow.latestWorkRunId = "new-work";
-  await f.deliver(); await f.deliver();
-  assert.equal(f.calls.length, 1);
-});
-
 test("stale workflow refresh cannot deliver after reset or task history deletion", async () => {
   for (const change of ["reset", "delete"]) {
     const f = reportFixture();
@@ -1438,115 +987,25 @@ test("stale workflow refresh cannot deliver after reset or task history deletion
     else f.manager.taskHistoryRevision++;
     release(); await refresh;
     assert.equal(f.calls.length, 0, change);
-    assert.equal(f.storage.has(f.key), false);
+    assert.deepEqual(f.notices, [], change);
   }
 });
 
-test("deleting a task blocks new reports and invalidates an already prepared intent", async () => {
-  const f = reportFixture();
-  f.flow.workflow = { id: "flow-delete", tasks: [{ id: "task-delete" }] };
-  const deletingKey = `${f.managed.state.agentId}/flow-delete/task-delete`;
-  f.manager.taskDeletesPending.add(deletingKey);
-  await f.deliver();
-  assert.equal(f.calls.length, 0);
-  f.manager.taskDeletesPending.delete(deletingKey);
-  let release;
-  const update = f.context.workspaceState.update;
-  f.context.workspaceState.update = async (...args) => { await new Promise(resolve => { release = resolve; }); return update(...args); };
-  const preparing = f.manager.reportWorkflowResults(f.managed, [f.flow]);
-  await new Promise(resolve => setImmediate(resolve));
-  f.manager.taskDeletesPending.add(deletingKey);
-  f.manager.taskHistoryRevision++;
-  release(); await preparing;
-  assert.equal(f.calls.length, 0, "No controller send after a deletion races with durable intent storage");
-});
 
-test("simultaneous terminal workflows retain both durable acknowledgements", async () => {
-  const f = reportFixture();
-  const update = f.context.workspaceState.update;
-  f.context.workspaceState.update = async (...args) => { await new Promise(resolve => setImmediate(resolve)); return update(...args); };
-  const other = { ...f.managed, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, ...f.managed.controller } };
-  const flow2 = { ...f.flow, loopId: "loop-other", latestWorkRunId: "work-other" };
-  await Promise.all([f.manager.reportWorkflowResults(f.managed, [f.flow]), f.manager.reportWorkflowResults(other, [flow2])]);
-  for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(Object.values(f.storage.get(f.key)).map(value => value.state), ["completed", "completed"]);
-  await f.manager.reportWorkflowResults(f.managed, [f.flow, flow2]);
-  assert.equal(f.calls.length, 2);
-});
-
-test("out-of-order duplicate completions use runtime acceptance even after the local latest event changes", async () => {
-  const f = reportFixture();
-  const accepted = new Map();
-  const client = { async dispatchAcceptance(_agent, id) { return accepted.get(id); },
-    async result() { return { status: "completed", text: "report" }; } };
-  const connect = async () => ({ available: true, client });
-  f.manager.connectRuntime = connect;
-  f.managed.controller.send = async (text, _images, execution, started) => {
-    f.calls.push({ text, id: execution.deliveryId });
-    accepted.set(execution.deliveryId, { runId: "report-" + f.calls.length });
-    f.managed.controller.runId = "report-" + f.calls.length; started();
-  };
-  const original = { ...f.flow };
-  await f.deliver();
-  f.flow.latestWorkRunId = "new-work";
-  await f.deliver();
-  assert.equal(f.calls.length, 2);
-  const restored = new module.exports.ChatPanelManager(f.context, {}, () => [], connect);
-  await restored.reportWorkflowResults(f.managed, [{ ...original, controlPlaneError: { code: "stale-diagnostic" } }]);
-  await restored.reportWorkflowResults(f.managed, [original]);
-  assert.equal(f.calls.length, 2, "An old accepted event must be observed, never replayed through the controller");
-  f.storage.clear();
-  await restored.reportWorkflowResults(f.managed, [original]);
-  assert.equal(f.calls.length, 2, "Runtime identity survives local Memento loss");
-});
-
-test("concurrent diagnostic variants claim the same completion event", async () => {
-  const f = reportFixture();
-  const other = { ...f.managed, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, ...f.managed.controller } };
-  await Promise.all([
-    f.manager.reportWorkflowResults(f.managed, [{ ...f.flow, controlPlaneError: { code: "busy", message: "first" } }]),
-    f.manager.reportWorkflowResults(other, [{ ...f.flow, controlPlaneError: { message: "second", code: "busy" } }])
-  ]);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.calls.length, 1);
-});
-
-test("concurrent panels claim a legacy terminal child delivery once", async () => {
-  const storage = new Map([['agentFactory.background.main-child', { 'work-child/run-child': 'running' }]]), sends = [];
-  const context = { workspaceState: {
-    get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); }
-  } };
-  const child = { agentId: 'work-child', runId: 'run-child', role: 'work', status: 'completed', taskMode: 'work' };
-  const client = { async listChildSessions() { await new Promise(resolve => setImmediate(resolve)); return [child]; } };
-  const manager = new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: true, client }));
-  manager.scheduleAgentList = () => {};
-  const panels = [1, 2].map(index => ({ state: { agentId: 'main-child' }, panel: { webview: {
-    async postMessage() { return true; }
-  } }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, conversationResetBlockedReason: undefined, async send(_text, _attachments, _execution, accepted) {
-    sends.push(index); accepted();
-  } } }));
-  await Promise.all(panels.map(panel => manager.sendAgentList(panel)));
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(sends.length, 1, 'Concurrent panels must make one legacy child delivery attempt');
-  assert.equal(storage.get('agentFactory.background.main-child')['work-child/run-child'].state, 'accepted');
-});
-
-
-test('six same-worker tasks reach the panel intact without legacy redispatch after reconnect', async () => {
+test('six same-worker tasks reach the panel intact after reconnect', async () => {
   const workflow = { loopId: 'loop-six', workAgentId: 'shared-worker', taskMode: 'work', status: 'runtime-error',
     workflow: { id: 'six', title: 'Six tasks', index: 1, tasks: Array.from({ length: 6 }, (_, index) => ({
       id: `task-${index + 1}`, title: `Task ${index + 1}`, workAgentId: 'shared-worker',
       workStatus: index === 0 ? 'completed' : index === 1 ? 'failed' : 'pending',
       ...(index < 2 ? { workRunId: `run-${index + 1}` } : {}) })) } };
   const agents = [{ agentId: 'shared-worker', runId: 'run-2', role: 'work', status: 'failed' }];
-  const messages = [], legacy = [];
+  const messages = [];
   for (let reconnect = 0; reconnect < 2; reconnect += 1) {
     const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: true, client: {
       async listChildSessions() { return agents; }, async advanceWorkflows() { return [structuredClone(workflow)]; }
     } }));
     manager.scheduleAgentList = () => {};
-    manager.reportWorkflowResults = async () => {};
-    manager.continueBackgroundWork = async (_managed, children) => { legacy.push(...children); };
+    manager.collectReports = async () => {};
     await manager.sendAgentList({ state: { agentId: 'main-six' }, panel: { webview: {
       async postMessage(message) { messages.push(message); return true; }
     } } });
@@ -1556,32 +1015,6 @@ test('six same-worker tasks reach the panel intact without legacy redispatch aft
     assert.equal(message.type, 'agents.list');
     assert.deepEqual(message.workflows, [workflow]);
     assert.equal(message.workflows[0].workflow.tasks.length, 6);
-  }
-  assert.deepEqual(legacy, [], 'Failed loop tasks must not become legacy follow-up work');
-});
-
-test("engine terminal notification reports the bound outcome once without re-executing work", async () => {
-  for (const [status, code] of [["completed", "work-completed"], ["completed", "pass"],
-    ["runtime-error", "needs-human-decision"], ["runtime-error", "failed"], ["runtime-error", "cancelled"]]) {
-    const storage = new Map(), calls = [];
-    const manager = new module.exports.ChatPanelManager({ workspaceState: {
-      get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); }
-    } }, {}, () => [], async () => ({ available: true, client: {
-      async result() { return { status: code === "failed" ? "failed" : "completed", text: "The exact outcome was reported" }; }
-    } }));
-    const managed = { state: { agentId: "main-report" }, controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, runId: "report-run",
-      async send(text, attachments, execution, accepted) { calls.push({ text, execution }); accepted(); }
-    } };
-    const flow = { loopId: "bound-loop", status, terminalReason: { code }, latestWorkRunId: "exact-work" };
-    await manager.reportWorkflowResults(managed, [flow]);
-    await new Promise(resolve => setImmediate(resolve));
-    await manager.reportWorkflowResults(managed, [flow]);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].execution.taskMode, "direct");
-    assert.match(calls[0].text, /exact-work/);
-    assert.match(calls[0].text, /Do not review implementation or rerun tests/);
-    assert.match(calls[0].text, /Goal completion alone is not a pass/);
-    assert.equal(JSON.parse(calls[0].text.split("\n")[1]).terminalReason.code, code);
   }
 });
 
@@ -1933,21 +1366,21 @@ test("the Work isolation toggle is stored per project, defaults off and reaches 
     panel: { webview: { async postMessage(message) { posted.push([panelId, message]); return true; } } }
   }));
   for (const managed of panels) manager.panels.set(managed.state.panelId, managed);
-  assert.equal(manager.workIsolation(), false);
+  assert.equal(manager.workUnits.workIsolation(), false);
   await manager.handleMessage(panels[0], { type: "workIsolation.set", value: true });
   assert.equal(storage.get("agentFactory.mainChat.workIsolation"), true);
-  assert.equal(manager.workIsolation(), true);
+  assert.equal(manager.workUnits.workIsolation(), true);
   assert.equal(JSON.stringify(posted), JSON.stringify([["two", { type: "workIsolation.updated", value: true }]]));
   await manager.handleMessage(panels[1], { type: "workIsolation.set", value: false });
-  assert.equal(manager.workIsolation(), false);
+  assert.equal(manager.workUnits.workIsolation(), false);
   // An owner session's own value (its numbered tab) is kept apart and leaves the project's value as it was.
   posted.length = 0;
   await manager.handleMessage(panels[0], { type: "workIsolation.set", value: true, agentId: "main-chat-c2" });
-  assert.equal(manager.workIsolation(), false);
-  assert.equal(JSON.stringify(manager.sessionWorkIsolation()), JSON.stringify({ "main-chat-c2": true }));
+  assert.equal(manager.workUnits.workIsolation(), false);
+  assert.equal(JSON.stringify(manager.workUnits.sessionWorkIsolation()), JSON.stringify({ "main-chat-c2": true }));
   assert.equal(JSON.stringify(posted), JSON.stringify([["two", { type: "workIsolation.updated", value: true, agentId: "main-chat-c2" }]]));
   storage.set("agentFactory.mainChat.sessionWorkIsolation", { "main-chat-c2": false, broken: "on" });
-  assert.equal(JSON.stringify(manager.sessionWorkIsolation()), JSON.stringify({ "main-chat-c2": false }));
+  assert.equal(JSON.stringify(manager.workUnits.sessionWorkIsolation()), JSON.stringify({ "main-chat-c2": false }));
 });
 
 
@@ -1970,8 +1403,8 @@ test("chat identity is reserved before slow preparation and preparation preserve
   const posted = [], sent = [];
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: false }));
   let probes = 0;
-  manager.refreshWorktree = async () => { if (++probes === 1) await probe; };
-  manager.warnDirectBranch = async () => {};
+  manager.workUnits.refresh = async () => { if (++probes === 1) await probe; };
+  manager.workUnits.warnDirectBranch = async () => {};
   manager.ensureSudoBroker = async () => {};
   manager.sendChat = async (_managed, text) => { sent.push(text); };
   const managed = { state: {}, panel: { webview: { async postMessage(message) { posted.push(message); return true; } } } };
@@ -1991,13 +1424,13 @@ test("preparation failure rejects the original identity and does not stop later 
     const posted = [], sent = [];
     const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: false }));
     let probes = 0;
-    manager.refreshWorktree = async managed => {
+    manager.workUnits.refresh = async managed => {
       if (++probes === 1) {
         if (!archived) throw new Error("probe failed");
         managed.worktree = { worktree: { workUnit: "unit", phase: "merged" } };
       } else managed.worktree = undefined;
     };
-    manager.warnDirectBranch = async () => {};
+    manager.workUnits.warnDirectBranch = async () => {};
     manager.ensureSudoBroker = async () => {};
     manager.sendChat = async (_managed, text) => { sent.push(text); };
     const managed = { state: {}, panel: { webview: { async postMessage(message) { posted.push(message); return true; } } } };
@@ -2090,7 +1523,7 @@ function recoveryFixture({ accepted = {}, unavailable = false } = {}) {
     return Object.fromEntries(ids.filter(id => accepted[id]).map(id => [id, accepted[id]]));
   } };
   const manager = new module.exports.ChatPanelManager({ subscriptions: [], workspaceState: memento, globalState: memento }, {}, () => [], async () => ({ available: true, client: runtime }));
-  manager.refreshWorktree = manager.warnDirectBranch = manager.ensureSudoBroker = manager.reconnectController = async () => {};
+  manager.workUnits.refresh = manager.workUnits.warnDirectBranch = manager.ensureSudoBroker = manager.reconnectController = async () => {};
   manager.ensureController = async managed => { managed.controller ??= { running: false, async reconnect() {} }; };
   manager.sendChat = async (_managed, text, attachments, execution, id, executionMode, executionModeExplicit) => {
     if (id === "doomed") throw new Error("controller refused the input");
@@ -2389,39 +1822,62 @@ test("session catalogs list only chats with their own window, never internal con
   assert.equal(isInternalMainSession("main-named-c3"), false, "an unrelated name ending in -c<N> is a normal chat");
 });
 
-test("a performer dispatched by an internal session is listed and its completion is reported to that session", async () => {
-  // Observed 2026-10-18: main-…-c6 dispatched a Scribe whose completion never reached the chat.
-  const storage = new Map([["agentFactory.background.main-one", {}]]);
-  const context = { workspaceState: { get: key => storage.get(key), async update(key, value) { storage.set(key, structuredClone(value)); } } };
+test("a performer dispatched by an internal session is listed and the plugin's report is taken by that session", async () => {
+  // Observed 2026-10-18: main-…-c6 dispatched a Scribe whose completion never reached the chat. Since unit E7 the plugin
+  // puts the report on main-one-c6's ledger (`background.py reports`); the chat takes it there, not on the primary's.
   const children = {
     "main-one": [{ agentId: "work-primary", runId: "run-p", parentAgentId: "main-one", role: "work", status: "running", taskMode: "orchestrate" }],
     "main-one-c6": [{ agentId: "scribe-lane", runId: "run-l", parentAgentId: "main-one-c6", parentConversationId: "conversation-of-c6",
       currentConversation: true, role: "work", status: "running", taskMode: "orchestrate" }]
   };
+  const ledgers = { "main-one": [], "main-one-c6": [] };
   const client = {
     async chatSessionIds(primary) { return [primary, primary + "-c6"]; },
     async listChildSessions(agentId) { return children[agentId] ?? []; },
-    async advanceWorkflows() { return []; }
+    async advanceWorkflows() { return []; },
+    async queueView(agentId) { return ledgers[agentId] ?? []; }
   };
-  const manager = new module.exports.ChatPanelManager(context, {}, () => [], async () => ({ available: true, client }));
-  const calls = [], posted = [];
+  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: true, client }));
+  const collected = [], posted = [];
   manager.scheduleAgentList = () => {};
-  manager.reportWorkflowResults = async () => {};
-  const managed = { state: { agentId: "main-one", role: "main", conversationId: "conversation-of-primary" },
+  const managed = { state: { agentId: "main-one", role: "main", conversationId: "conversation-of-primary", projectRoot: "/project" },
     panel: { visible: true, webview: { async postMessage(message) { posted.push(message); return true; } } },
-    controller: { reportBlockedReason() { return this.conversationResetBlockedReason; }, running: false, async send(text, attachments, execution, accepted) { calls.push({ text, execution }); accepted({ runId: "run-report" }); } } };
+    controller: { running: false, async collectLedger(execution, session) { collected.push(session); ledgers[session ?? "main-one"] = []; return "taken"; } } };
+  manager.panels.set("panel", managed);
   await manager.sendAgentList(managed);
   assert.deepEqual([...posted.at(-1).agents].map(agent => agent.agentId), ["work-primary", "scribe-lane"], "the chat lists every session's performers");
-  assert.equal(calls.length, 0, "running work is not reported");
+  assert.deepEqual(collected, [], "nothing is taken while no session's ledger holds a report");
   children["main-one-c6"][0].status = "completed";
-  await manager.sendAgentList(managed);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls.length, 1, "the internal session's conversation is its own, not the primary's");
-  assert.equal(calls[0].execution.sessionAgentId, "main-one-c6", "the report continues the dispatching session");
-  assert.match(calls[0].text, /run-l/);
-  assert.equal(storage.get("agentFactory.background.main-one")["scribe-lane/run-l"].runId, "run-report");
+  ledgers["main-one-c6"] = [{ dispatchId: "dispatch-child-1", status: "queued", execution: { taskMode: "direct", deliveryId: "dispatch-child-1" } }];
+  await manager.backgroundOutcome("/project", { job: "reports", status: "done", queued: [{ agentId: "main-one-c6", dispatchId: "dispatch-child-1", kind: "child" }] });
+  assert.deepEqual(collected, ["main-one-c6"], "the internal session takes its own report");
+  await manager.backgroundOutcome("/other", { job: "reports", status: "done", queued: [{ agentId: "main-one", dispatchId: "dispatch-child-2" }] });
+  await manager.backgroundOutcome("/project", { job: "reports", status: "done", queued: [{ agentId: "main-two", dispatchId: "dispatch-child-3" }] });
+  await manager.backgroundOutcome("/project", { job: "sweep", status: "done", swept: 1 });
+  assert.deepEqual(collected, ["main-one-c6"], "another project's, another chat's and other jobs' answers take nothing");
 });
 
+test("reports are taken when the chat is free and kept for the next refresh while it is busy", async () => {
+  const ledger = [{ dispatchId: "dispatch-report-1-1", status: "queued", execution: { taskMode: "direct", deliveryId: "dispatch-report-1-1" } }];
+  const client = { async listChildSessions() { return []; }, async advanceWorkflows() { return []; }, async queueView() { return ledger; } };
+  const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: true, client }));
+  manager.scheduleAgentList = () => {};
+  const answers = ["busy", "taken"], calls = [];
+  const managed = { state: { agentId: "main-one", role: "main", projectRoot: "/project" }, panel: { visible: true, webview: { async postMessage() { return true; } } },
+    controller: { running: false, async collectLedger(execution, session) { calls.push(session); return answers.shift(); } } };
+  manager.panels.set("panel", managed);
+  await manager.sendAgentList(managed);
+  assert.deepEqual(calls, [undefined], "a reopened chat finds the report its ledger still lists");
+  assert.deepEqual([...managed.reportsWaiting], ["main-one"], "a busy session keeps the report waiting");
+  managed.pendingMessageIds = new Set(["m1"]);
+  await manager.sendAgentList(managed);
+  assert.equal(calls.length, 1, "a message the Human is sending goes first");
+  managed.pendingMessageIds = undefined;
+  await manager.sendAgentList(managed);
+  assert.deepEqual(calls, [undefined, undefined]);
+  assert.equal(managed.reportsWaiting.size, 0, "a taken report is no longer waiting");
+  assert.equal(managed.backgroundContinuation, false);
+});
 test("a reopened chat restores the turns of every Main session of the chat, in run order and paged together", async () => {
   // Observed 2026-10-18: after a restart only the primary session's turns came back.
   const turn = (agentId, runId, text) => [{ type: "user", id: `history-user-${runId}`, runId, text }, { type: "assistant", id: `history-assistant-${runId}`, runId, text: `answer ${text}`, phase: "final" }];
@@ -2487,33 +1943,38 @@ test("chats with messages still waiting resume in the background after a restart
 });
 
 test("delegated work of the current conversation that is running or unreported resumes its chat after a restart", async () => {
-  // Observed 2026-10-18: an Explorer finished after a restart and its result waited until the chat was opened.
+  // Observed 2026-10-18: an Explorer finished after a restart and its result waited until the chat was opened. Since unit
+  // E7 a result is reported once the plugin's `reports` job ran after the work ended and no ledger still lists it.
   const stored = new Map();
   const memory = { get: (key, fallback) => stored.has(key) ? stored.get(key) : fallback, async update(key, value) { stored.set(key, value); } };
-  let flows = [], agents = [];
+  let flows = [], agents = [], reportsAt, ledger = [];
   const client = {
     async chatSessionIds(primary) { return [primary, primary + "-c1"]; },
     async sessionConversationId() { return "lane-conversation"; },
     async listChildSessions(sessionId) { return agents.filter(agent => agent.parentAgentId === sessionId); },
-    async advanceWorkflows(sessionId) { return flows.filter(flow => flow.parentAgentId === sessionId); }
+    async advanceWorkflows(sessionId) { return flows.filter(flow => flow.parentAgentId === sessionId); },
+    async backgroundState() { return { reports: { finishedAt: reportsAt } }; },
+    async queueView(sessionId) { return sessionId === "main-one-c1" ? ledger : []; }
   };
   const manager = new module.exports.ChatPanelManager({ workspaceState: memory, globalState: memory }, {}, () => [], async () => ({ available: true, client }));
   const state = { panelId: "panel", projectRoot: "/project", agentId: "main-one", role: "main", conversationId: "primary-conversation" };
-  const results = () => manager.deliveryStorageKey("agentFactory.workflowResults.", state);
   assert.equal(await manager.pendingDelegation(state), false, "nothing delegated");
-  flows = [{ loopId: "loop-1", parentAgentId: "main-one-c1", parentConversationId: "lane-conversation", status: "active", workAgentId: "explore-1" }];
+  flows = [{ loopId: "loop-1", parentAgentId: "main-one-c1", parentConversationId: "lane-conversation", status: "active", workAgentId: "explore-1", updatedAt: "2026-12-03T01:00:00Z" }];
   agents = [{ agentId: "explore-1", runId: "run-x", parentAgentId: "main-one-c1", status: "running" }];
   assert.equal(await manager.pendingDelegation(state), true, "an internal session's running workflow");
   flows[0].status = "completed";
-  assert.equal(await manager.pendingDelegation(state), true, "finished but not reported");
-  const identity = flow => JSON.stringify([flow.loopId, flow.status, flow.latestWorkRunId, flow.latestVerificationRunId, flow.terminalReason, flow.controlPlaneError, flow.pendingDecision]);
-  flows[0].latestWorkRunId = "run-x";
-  stored.set(results(), { "loop-1": { identity: identity(flows[0]), state: "completed" } });
-  assert.equal(await manager.pendingDelegation(state), false, "reported");
+  flows[0].updatedAt = "2026-12-03T01:05:00Z";
+  reportsAt = "2026-12-03T01:04:00Z";
+  assert.equal(await manager.pendingDelegation(state), true, "finished after the last report job");
+  reportsAt = "2026-12-03T01:05:10Z";
+  ledger = [{ dispatchId: "dispatch-report-1-1", status: "queued", execution: { deliveryId: "dispatch-report-1-1" } }];
+  assert.equal(await manager.pendingDelegation(state), true, "reported to the ledger but not taken yet");
+  ledger = [];
+  assert.equal(await manager.pendingDelegation(state), false, "reported and taken");
   // 2026-10-18: Main sent the result back (result alignment); the loop ended again with a new Work run.
-  flows[0].latestWorkRunId = "run-x2";
+  flows[0].updatedAt = "2026-12-03T01:09:00Z";
   assert.equal(await manager.pendingDelegation(state), true, "the revised run's report is still due");
-  stored.set(results(), { "loop-1": { identity: identity(flows[0]), state: "completed" } });
+  reportsAt = "2026-12-03T01:09:10Z";
   assert.equal(await manager.pendingDelegation(state), false, "and is reported");
   flows.push({ loopId: "loop-old", parentAgentId: "main-one", parentConversationId: "earlier-conversation", status: "active" });
   assert.equal(await manager.pendingDelegation(state), false, "an earlier conversation's work does not reopen the chat");

@@ -2088,10 +2088,11 @@ async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
   const sample = () => row.evaluate(element => {
     const box = element.getBoundingClientRect();
     const state = element.querySelector('.maestro-worker-status .maestro-state');
-    const dot = getComputedStyle(state, '::before');
+    // The status dot is the common component (unit E8): an element beside the label, pulsing with af-status-pulse.
+    const dot = getComputedStyle(state.querySelector('.af-status-dot'));
     const label = state.getBoundingClientRect();
     const textRange = document.createRange();
-    textRange.selectNodeContents(state);
+    textRange.selectNodeContents(state.querySelector('.maestro-state-label'));
     const text = textRange.getBoundingClientRect();
     return {opacity: getComputedStyle(element, '::before').opacity, tint: getComputedStyle(element, '::before').backgroundColor,
       rowAnimation: getComputedStyle(element, '::before').animationName, scanContent: getComputedStyle(element, '::after').content,
@@ -2112,8 +2113,8 @@ async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
       await page.waitForFunction(previous => {
         const el = document.querySelector('[data-center-worker="motion-running"]');
         const state = el.querySelector('.maestro-worker-status .maestro-state');
-        const dot = getComputedStyle(state, '::before');
-        return dot.animationName === 'maestro-status-dot-pulse' && (dot.opacity !== previous.dot.opacity || dot.transform !== previous.dot.transform);
+        const dot = getComputedStyle(state.querySelector('.af-status-dot'));
+        return dot.animationName === 'af-status-pulse' && (dot.opacity !== previous.dot.opacity || dot.transform !== previous.dot.transform);
       }, before);
       const after = await sample();
       if (process.env.WORKER_MOTION_EVIDENCE) await page.screenshot({path: path.join(process.env.WORKER_MOTION_EVIDENCE, 'worker-motion-' + theme + '-' + width + '.png')});
@@ -2131,24 +2132,24 @@ async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
       for (const status of ['completed', 'waiting', 'blocked']) {
         assert.ok(await page.locator('[data-center-worker="motion-' + status + '"]').evaluate(el =>
           ['::before', '::after'].every(pseudo => getComputedStyle(el, pseudo).animationName === 'none')
-          && getComputedStyle(el.querySelector('.maestro-worker-status .maestro-state'), '::before').animationName === 'none'), status + ' stays static');
+          && getComputedStyle(el.querySelector('.maestro-worker-status .maestro-state .af-status-dot')).animationName === 'none'), status + ' stays static');
       }
     }
   }
   await page.emulateMedia({reducedMotion: 'reduce'});
   assert.ok(await row.evaluate(el => {
     const pulse = getComputedStyle(el, '::before'), scan = getComputedStyle(el, '::after');
-    const dot = getComputedStyle(el.querySelector('.maestro-worker-status .maestro-state'), '::before');
+    const dot = getComputedStyle(el.querySelector('.maestro-worker-status .maestro-state .af-status-dot'));
     return pulse.animationName === 'none' && scan.animationName === 'none' && scan.content === 'none'
       && pulse.opacity === '1' && pulse.backgroundColor !== 'rgba(0, 0, 0, 0)'
       && dot.animationName === 'none' && dot.opacity === '1' && dot.transform === 'none';
   }), 'Reduced motion leaves static status dot and subtle row tint');
   await page.emulateMedia({reducedMotion: 'no-preference'});
   const pulseTime = () => row.evaluate(el => el.querySelector('.maestro-worker-status .maestro-state')
-    .getAnimations({subtree: true}).find(animation => animation.animationName === 'maestro-status-dot-pulse')?.currentTime);
+    .getAnimations({subtree: true}).find(animation => animation.animationName === 'af-status-pulse')?.currentTime);
   const seedPulse = () => row.evaluate(el => {
     el.querySelector('.maestro-worker-status .maestro-state').getAnimations({subtree: true})
-      .find(animation => animation.animationName === 'maestro-status-dot-pulse').currentTime = 700;
+      .find(animation => animation.animationName === 'af-status-pulse').currentTime = 700;
   });
   await seedPulse();
   for (let refresh = 0; refresh < 3; refresh++) {
@@ -2177,7 +2178,7 @@ async function checkWorkerRowMotion(page, post, { isolated = false } = {}) {
   await page.waitForFunction(() => {
     const row = document.querySelector('[data-center-worker="motion-running"]');
     return getComputedStyle(row, '::before').animationName === 'none'
-      && getComputedStyle(row.querySelector('.maestro-worker-status .maestro-state'), '::before').animationName === 'none';
+      && getComputedStyle(row.querySelector('.maestro-worker-status .maestro-state .af-status-dot')).animationName === 'none';
   });
   await page.setViewportSize({width: 795, height: 700});
 }

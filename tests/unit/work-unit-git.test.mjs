@@ -1,32 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { build } from 'esbuild';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-const output = await build({ entryPoints: ['src/infrastructure/vscode/work-units/work-unit-git.ts'], bundle: true, platform: 'node', format: 'esm', write: false });
-const { unitGit, validateUnitBranch, directBranchEvidence, completedGitOperations } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
-test('only confirmed push and merge reflogs reset a notice, never reset or fetch', () => {
-  assert.deepEqual(completedGitOperations('HEAD@{date}\treset: moving to HEAD~1\ta\norigin/main@{date}\tfetch origin: fast-forward\tb'), []);
-  assert.equal(completedGitOperations('origin/main@{date}\tupdate by push\ta\nHEAD@{date}\tmerge feature: Fast-forward\tb').length, 2);
+import { importTypeScript } from '../support/import-typescript.mjs';
+
+// Branch collisions, push and merge evidence and the reset distinction are the plugin's since unit P15 (K32, K33):
+// plugin tests/runtime/test_conductor_work_units.py runs them on a real repository. The extension picks the plugin's
+// evidence for the chat's checkout from `exec.py worktree repositories` and shows the notice.
+const { defaultBranchEvidence } = await importTypeScript('src/modules/work-units/index.ts');
+const evidence = (branch, operations = []) => ({ key: 'k-' + branch, branch, onDefaultBranch: ['main', 'master'].includes(branch), operations });
+const repositories = [
+  { path: '/work/app', branches: ['main'], defaultBranch: 'main', defaultBranchEvidence: evidence('main', ['origin/main@{1}\tupdate by push\ta']) },
+  { path: '/work/app/vendor/lib', branches: ['dev'], defaultBranch: 'dev', defaultBranchEvidence: evidence('dev') },
+  { path: '/work/other', branches: [], defaultBranch: null, defaultBranchEvidence: null }
+];
+
+test('the notice reads the plugin evidence of the repository holding the checkout', () => {
+  assert.equal(defaultBranchEvidence(repositories, '/work/app').branch, 'main');
+  assert.equal(defaultBranchEvidence(repositories, '/work/app/').onDefaultBranch, true);
+  assert.equal(defaultBranchEvidence(repositories, '/work/app/src').branch, 'main', 'a folder inside a repository uses its repository');
+  assert.equal(defaultBranchEvidence(repositories, '/work/app/vendor/lib/src').branch, 'dev', 'the nearest repository wins');
+  assert.deepEqual(defaultBranchEvidence(repositories, '/work/app').operations, ['origin/main@{1}\tupdate by push\ta']);
 });
-test('real repository branch collision, push evidence and reset distinction', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'unit-git-'));
-  try {
-    const git = (...args) => unitGit(home, args);
-    await git('init', '-b', 'main'); await git('config', 'user.name', 'Test'); await git('config', 'user.email', 'test@example.invalid');
-    await writeFile(join(home, 'file'), 'base'); await git('add', '.'); await git('commit', '-m', 'base');
-    assert.match(await validateUnitBranch(home, 'main'), /already exists/);
-    assert.equal(await validateUnitBranch(home, 'feature'), undefined);
-    assert.ok(await validateUnitBranch(home, 'bad name'));
-    assert.ok(await validateUnitBranch(home, '@{-1}'));
-    const before = await directBranchEvidence(home);
-    await git('init', '--bare', join(home, 'remote.git')); await git('remote', 'add', 'origin', join(home, 'remote.git')); await git('push', '-u', 'origin', 'main');
-    const pushed = await directBranchEvidence(home);
-    assert.equal(before.key, pushed.key); assert.equal(pushed.operations.length, 1);
-    await git('reset', '--soft', 'HEAD');
-    assert.deepEqual((await directBranchEvidence(home)).operations, pushed.operations);
-    await git('checkout', '-b', 'feature'); await writeFile(join(home, 'file'), 'feature'); await git('commit', '-am', 'feature'); await git('checkout', 'main'); await git('merge', 'feature');
-    assert.ok((await directBranchEvidence(home)).operations.length > pushed.operations.length);
-  } finally { await rm(home, { recursive: true, force: true }); }
+
+test('without the plugin\'s Git evidence there is no notice', () => {
+  assert.equal(defaultBranchEvidence(repositories, '/work/other'), undefined);
+  assert.equal(defaultBranchEvidence(repositories, '/elsewhere'), undefined);
+  assert.equal(defaultBranchEvidence([{ path: '/old', branches: [], defaultBranch: null }], '/old'), undefined, 'an older plugin sends no evidence');
 });

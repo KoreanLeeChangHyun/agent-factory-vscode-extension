@@ -39,7 +39,7 @@ test("inline HTML reuses the parent's CSP nonce and preserves source drafts as i
   const uri = fsPath => ({ fsPath, toString: () => fsPath });
   const vscode = { Uri: { joinPath: (base, ...parts) => uri([base.fsPath, ...parts].join("/")) },
     workspace: { fs: { readFile: value => readFile(value.fsPath) } }, env: { language: "ko" } };
-  runInNewContext(await prepare("src/infrastructure/vscode/chat/chat-template-renderer.ts"), { module, exports: module.exports, Buffer,
+  runInNewContext(await prepare("src/infrastructure/vscode/chat/panels/chat-template-renderer.ts"), { module, exports: module.exports, Buffer,
     require: name => name === "vscode" ? vscode : require(name) });
   const renderer = new module.exports.ChatTemplateRenderer(uri(root));
   const draft = '</script><script>alert(1)</script> {{nonce}} & "보존"';

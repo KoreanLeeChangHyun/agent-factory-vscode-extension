@@ -69,7 +69,7 @@ test('a working owner is reset only after its turn ends and takes no new turn me
   assert.deepEqual(calls, [], 'The conversation is not replaced under a running turn');
   working.busy = false; working.runId = undefined;
   assert.equal(controller.sessionFree('main-chat-c1'), false, 'A session being reset takes no message');
-  assert.notEqual(controller.freeSession(), 'main-chat-c1');
+  assert.equal(controller.routingState().owners.find(owner => owner.agentId === 'main-chat-c1').busy, true, 'The plugin\'s routing learns the owner takes no message now');
   controller.emitRunning(false);
   await resetting;
   assert.deepEqual(calls, [['reset', 'main-chat-c1']]);
@@ -116,7 +116,7 @@ test("an owner's earlier conversations stay readable in the chat after a restart
 });
 
 test('a conductor chat refuses the whole-chat reset an older screen may still send', () => {
-  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
   const clear = source.slice(source.indexOf('      case "conversation.clear": {'), source.indexOf('      case "sessions.request":'));
   assert.ok(clear.indexOf('this.flowSessionRole(managed.state) === "conductor"') >= 0 &&
     clear.indexOf('this.flowSessionRole(managed.state) === "conductor"') < clear.indexOf('this.transitionConversation(managed)'), clear);

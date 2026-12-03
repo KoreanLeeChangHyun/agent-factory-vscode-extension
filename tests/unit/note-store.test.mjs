@@ -252,7 +252,7 @@ test('folder creation and rename messages validate names, scope and request corr
 });
 
 test('note insertion uses the originating chat or an explicit project-local choice without sending a message', async () => {
-  const source = await readFile(new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
   const method = source.slice(source.indexOf('  private controlCenterWindows():'), source.indexOf('  private async controlCenterClient('));
   let access, choice, pickerCalls = 0;
   const panels = new Map();

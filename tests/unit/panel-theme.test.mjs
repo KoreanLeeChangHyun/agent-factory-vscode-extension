@@ -6,7 +6,7 @@ import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const output = await build({
-  entryPoints: [new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url).pathname],
+  entryPoints: [new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url).pathname],
   bundle: true, write: false, platform: "node", format: "cjs", target: "node18", external: ["vscode"],
   plugins: [{
     name: "theme-reader-boundary",
@@ -301,8 +301,8 @@ test("client.ready and chat.send of one panel run in arrival order", async t => 
   let releaseRuntime;
   const runtime = new Promise(resolve => { releaseRuntime = resolve; });
   const host = await fixture(t, async () => { await runtime; return { available: false, diagnostic: "Runtime unavailable in fixture" }; });
-  host.manager.refreshWorktree = async () => {};
-  host.manager.warnDirectBranch = async () => {};
+  host.manager.workUnits.refresh = async () => {};
+  host.manager.workUnits.warnDirectBranch = async () => {};
   let releaseSend = async () => {};
   host.manager.sendChat = async (_managed, text) => { await releaseSend(); host.operations.push("send:" + text); };
   const send = text => host.receive({ type: "chat.send", id: text, text, attachments: [], execution: { fast: false, goal: false } });

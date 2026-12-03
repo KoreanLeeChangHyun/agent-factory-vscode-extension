@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
+import { pluginRules } from "../support/plugin-routing.mjs";
+import { memoryLedger } from "../support/queue-ledger.mjs";
 
 // Conductor mode (no conductor-queue setting): while a slow request A runs, an independent message B is answered
 // by another internal session of the same chat, and a message sent "to the current request" stays with A's owner.
@@ -45,6 +47,12 @@ const controllers = [];
 test.afterEach(() => { for (const controller of controllers.splice(0)) controller.dispose(); });
 
 function harness(runtime, options) {
+  // A conductor chat routes through the plugin, which queues each routed message in its session's ledger
+  // (conductor_queue.py); the runtime then reads the same ledger.
+  if (options.router?.useLedger) {
+    runtime.queueLedger ??= memoryLedger();
+    options.router.useLedger(runtime.queueLedger);
+  }
   const finals = [], running = [], queue = [], progress = [], decisions = [], started = [], outputs = [], routes = [];
   const controller = new ChatSessionController(runtime, {
     ...(options.presentOutput ? { onOutput: output => outputs.push(output) } : {}),
@@ -61,19 +69,16 @@ function harness(runtime, options) {
 }
 const runOf = (runtime, text) => runtime.log.find(entry => entry.op !== "cancel" && entry.text.startsWith(text));
 
+// The plugin's routing rules (unit P14) decide; `select` answers the plugin's router question like a router model would.
 function semantic(select, calls = []) {
-  return async (prompt, schema, execution, signal) => {
-    calls.push({ prompt, schema, execution, signal });
-    if (schema.properties.agentId) return select(prompt, schema);
-    return { reply: 'Combined evidence [1] [2]', sources: schema.properties.sources.items.enum };
-  };
+  return pluginRules({ answer: (_message, _state, ask) => { calls.push(ask); return select(ask.prompt, ask.schema); } });
 }
 
 test('routing reads edited and removed session labels without recreating the controller', async () => {
   const runtime = gatedRuntime(), calls = [];
   let label = '화면';
   const chat = harness(runtime, { maxSessions: 2, sessionLabel: id => id === 'main-chat' ? label : undefined,
-    semanticInference: semantic(() => ({ agentId: 'main-chat', continuation: false }), calls) });
+    router: semantic(() => ({ agentId: 'main-chat', continuation: false }), calls) });
   await chat.send('Initial scope');
   for (const next of ['화면', '런타임', undefined]) {
     label = next;
@@ -91,7 +96,7 @@ test('a labeled session without current-conversation dialogue stays selectable a
   runtime.history = async agentId => ({ messages: agentId === 'main-chat' ? [{ type: 'user', text: 'Earlier topic', runId: 'run-old' }] : [] });
   let route = { agentId: 'main-chat-c1', continuation: false, routingOnly: true, unmatchedTarget: '' };
   const chat = harness(runtime, { maxSessions: 2, sessionLabel: id => id === 'main-chat-c1' ? '테스트2' : undefined,
-    semanticInference: semantic(() => route, calls) });
+    router: semantic(() => route, calls) });
   await chat.send('테스트2에 분배해보세요');
   const call = calls.find(call => call.schema.properties.agentId);
   const data = JSON.parse(call.prompt.slice(call.prompt.lastIndexOf('\n') + 1));
@@ -113,8 +118,8 @@ test('a conductor chat distributes its direct messages to owner sessions that wo
   runtime.listSessions = async () => [{ agentId: 'main-chat' }, { agentId: 'main-chat-c1' }];
   runtime.history = async agentId => ({ messages: agentId === 'main-chat' ? [{ type: 'user', text: 'Earlier topic', runId: 'run-old' }] : [] });
   const chat = harness(runtime, { maxSessions: 2, conductorChat: true, sessionLabel: id => id === 'main-chat-c1' ? 'A02 · 화면' : undefined,
-    sessionByNumber: number => ({ A02: 'main-chat-c1' })[number],
-    semanticInference: semantic(() => ({ agentId: 'main-chat-c1', continuation: false, unmatchedTarget: '' }), calls) });
+    sessionOwners: () => [{ agentId: 'main-chat', number: 'A01' }, { agentId: 'main-chat-c1', number: 'A02' }],
+    router: semantic(() => ({ agentId: 'main-chat-c1', continuation: false, unmatchedTarget: '' }), calls) });
   await chat.send('Routed owner turn', { taskMode: 'direct' });
   const routed = runOf(runtime, 'Routed owner turn');
   assert.equal(routed.agentId, 'main-chat-c1');
@@ -134,7 +139,8 @@ for (const initiallyUnbound of [false, true]) {
     let inferenceCalls = 0;
     runtime.listChildSessions = async () => { throw new Error('a session turn must not look up delegated work'); };
     const chat = harness(runtime, { initiallyUnbound, maxSessions: 4, presentOutput: true,
-      semanticInference: async () => { inferenceCalls++; throw new Error('performer messages must not call a router/editor'); } });
+      router: { route: async () => { inferenceCalls++; throw new Error('performer messages must not call a router/editor'); },
+        reroute: async () => [] } });
     const first = chat.send('SLOW session turn', { taskMode: 'direct' });
     await until(() => runOf(runtime, 'SLOW session turn'), 'performer turn active');
     const second = chat.send('Unrelated arithmetic question', { taskMode: 'direct', conversationTarget: 'new' });
@@ -154,7 +160,7 @@ for (const initiallyUnbound of [false, true]) {
 
 test('switching from conductor to performer uses the primary session while an old internal session runs', async () => {
   const runtime = gatedRuntime(), calls = [];
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({ agentId: null, question: '' }), calls) });
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(() => ({ agentId: null, question: '' }), calls) });
   const primary = chat.send('SLOW conductor primary');
   await until(() => runOf(runtime, 'SLOW conductor primary'), 'primary active');
   const internal = chat.send('SLOW conductor internal');
@@ -178,7 +184,7 @@ test('a second topic waits for initial identity acceptance without merging into 
     if (args[1].startsWith('SLOW first')) await new Promise(resolve => { acceptFirst = resolve; });
     return submit(...args);
   };
-  const chat = harness(runtime, { initiallyUnbound: true, maxSessions: 2, semanticInference: semantic(() => ({ agentId: null, question: '' })) });
+  const chat = harness(runtime, { initiallyUnbound: true, maxSessions: 2, router: semantic(() => ({ agentId: null, question: '' })) });
   const first = chat.send('SLOW first topic');
   await until(() => acceptFirst, 'initial acceptance pending');
   const second = chat.send('Second unrelated topic');
@@ -195,7 +201,7 @@ test('a second topic waits for initial identity acceptance without merging into 
 
 test('semantic routing pins a continuation to its busy owner and reuses the topic session when primary is idle', async () => {
   const runtime = gatedRuntime(), calls = [];
-  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(prompt => {
+  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, router: semantic(prompt => {
     if (prompt.includes('"message":"A follow-up"')) return { agentId: 'main-chat', question: '', continuation: true };
     if (prompt.includes('"message":"B follow-up"')) return { agentId: 'main-chat-c1', question: '' };
     return { agentId: null, question: '' };
@@ -221,7 +227,7 @@ test('semantic routing pins a continuation to its busy owner and reuses the topi
 
 test('different topics create separate histories while concurrency stays bounded and waiting owners keep FIFO', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({ agentId: null, question: '' })) });
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(() => ({ agentId: null, question: '' })) });
   const a = chat.send('SLOW A');
   await until(() => runOf(runtime, 'SLOW A'), 'A');
   const b = chat.send('SLOW B');
@@ -239,7 +245,7 @@ test('different topics create separate histories while concurrency stays bounded
 
 test('an explicit different Main session overrides the old topic, and the Router only distributes', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(() => ({
     agentId: 'main-chat', question: '', newSession: true
   })) });
   const first = chat.send('SLOW previous performer test');
@@ -267,7 +273,7 @@ test('an explicit different Main session overrides the old topic, and the Router
 
 test('substantive work routed to another Main retains its task and is not reduced to an acknowledgement', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(() => ({
     agentId: null, question: '', newSession: true, routingOnly: false
   })) });
   await chat.send('First topic');
@@ -281,7 +287,7 @@ test('substantive work routed to another Main retains its task and is not reduce
 
 test('a routing identity outside this chat never receives the message', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({ agentId: 'other-chat', question: '' })) });
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(() => ({ agentId: 'other-chat', question: '' })) });
   await chat.send('First topic');
   let failure;
   await chat.controller.send('Ambiguous follow-up', [], { messageId: 'ambiguous', taskMode: 'orchestrate' }, undefined, error => { failure = error; });
@@ -292,7 +298,7 @@ test('a routing identity outside this chat never receives the message', async ()
 
 test('repeated requests reach a conductor without a router question changing their authority', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => ({
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(() => ({
     agentId: 'main-chat', continuation: false, question: 'Continue or start a separate test?'
   })) });
   const first = chat.send('SLOW original test');
@@ -321,16 +327,12 @@ test('repeated requests reach a conductor without a router question changing the
 
 test('routing can be withdrawn during inference without dispatching or losing the next input', async () => {
   const runtime = gatedRuntime();
-  let resolveRoute, signal;
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: async (_prompt, _schema, _execution, abort) => {
-    signal = abort;
-    return new Promise(resolve => { resolveRoute = resolve; });
-  } });
+  let resolveRoute;
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(() => new Promise(resolve => { resolveRoute = resolve; })) });
   await chat.send('First topic');
   const waiting = chat.send('Withdraw me');
   await until(() => resolveRoute, 'routing pending');
-  assert.equal(chat.controller.removeQueued('Withdraw me'), true);
-  assert.equal(signal.aborted, true);
+  assert.equal(await chat.controller.removeQueued('Withdraw me'), true);
   resolveRoute({ agentId: 'main-chat', question: '' });
   await waiting;
   assert.equal(runOf(runtime, 'Withdraw me'), undefined);
@@ -340,7 +342,7 @@ test('topic routing restores idle sessions outside the active concurrency window
   const runtime = gatedRuntime({ existingAgents: ['main-chat', 'main-chat-c4'] });
   runtime.listSessions = async () => [{ agentId: 'main-chat' }, { agentId: 'main-chat-c4' }, { agentId: 'another-chat-c4' }];
   runtime.history = async agentId => ({ messages: [{ type: 'user', runId: 'old', text: agentId === 'main-chat-c4' ? 'Database migration' : 'UI colors' }] });
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => {
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(prompt => {
     assert.ok(prompt.includes('Database migration')); assert.ok(!prompt.includes('another-chat-c4'));
     return { agentId: 'main-chat-c4', question: '' };
   }) });
@@ -486,7 +488,7 @@ test("a follow-up to a request that only another session is running continues in
   await settle();
   assert.equal(runOf(runtime, "more about B"), undefined, "the follow-up waits for B's session");
   assert.equal(chat.controller.queueLength, 1);
-  assert.equal(chat.controller.removeQueued("missing"), false);
+  assert.equal(await chat.controller.removeQueued("missing"), false);
   runtime.release(runOf(runtime, "SLOW B").runId, "B done");
   await Promise.all([b, more]);
   assert.equal(runOf(runtime, "more about B").agentId, "main-chat-c1");
@@ -504,7 +506,7 @@ test("stop cancels every running session of the chat; a queued follow-up can be 
   await until(() => runOf(runtime, "SLOW B"), "B dispatched");
   const fix = chat.send("fix A", { conversationTarget: "current" });
   await settle();
-  assert.equal(chat.controller.removeQueued("fix A"), true);
+  assert.equal(await chat.controller.removeQueued("fix A"), true);
   await fix;
   assert.equal(chat.controller.queueLength, 0);
   await chat.controller.cancel();
@@ -566,11 +568,12 @@ test("the chat.send protocol carries the Human's choice and rejects other values
 
 test('message trace follows actual router calls, busy owner, run identity and bypass without dispatch changes', async () => {
   const runtime = gatedRuntime(), calls = [];
-  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(() =>
+  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, router: semantic(() =>
     ({ agentId: 'main-chat', question: '', reason: 'Continues the same queue issue.' }), calls) });
   const first = chat.send('SLOW queue issue');
   await until(() => runOf(runtime, 'SLOW queue issue'), 'first run');
-  assert.equal(chat.routes.find(route => route.messageId === 'SLOW queue issue' && route.reason === 'no-candidates').status, 'skipped');
+  // The plugin places the first message on the idle first session without asking its router (no session has a dialogue yet).
+  assert.equal(chat.routes.filter(route => route.messageId === 'SLOW queue issue').at(-1).selection, 'new');
   assert.equal(calls.length, 0, 'an empty inventory does not invoke a router');
   const next = chat.send('Follow-up', { agentModels: { router: { model: 'gpt-router', fast: false } } });
   await until(() => chat.routes.some(route => route.messageId === 'Follow-up' && route.status === 'completed'), 'routing result');
@@ -594,7 +597,7 @@ test('message trace follows actual router calls, busy owner, run identity and by
 
 test('router failure and withdrawing pending routing produce truthful terminal routing evidence', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => { throw new Error('router offline'); }) });
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(() => { throw new Error('router offline'); }) });
   const first = chat.send('SLOW first');
   await until(() => runOf(runtime, 'SLOW first'), 'first run');
   const errors = [];
@@ -606,12 +609,12 @@ test('router failure and withdrawing pending routing produce truthful terminal r
   await first;
 
   let finish;
-  const blocked = harness(gatedRuntime(), { maxSessions: 2, semanticInference: semantic(() => new Promise(resolve => { finish = resolve; })) });
+  const blocked = harness(gatedRuntime(), { maxSessions: 2, router: semantic(() => new Promise(resolve => { finish = resolve; })) });
   const active = blocked.send('SLOW owner');
-  await until(() => blocked.routes.some(route => route.reason === 'no-candidates'), 'empty inventory');
+  await until(() => blocked.routes.some(route => route.messageId === 'SLOW owner' && route.status === 'completed'), 'first placement');
   const waiting = blocked.send('Pending route');
   await until(() => finish, 'routing in flight');
-  assert.equal(blocked.controller.removeQueued('Pending route'), true);
+  assert.equal(await blocked.controller.removeQueued('Pending route'), true);
   assert.equal(blocked.routes.filter(route => route.messageId === 'Pending route').at(-1).status, 'cancelled');
   finish({ agentId: null, question: '', reason: 'Late result' });
   await waiting;
@@ -619,9 +622,9 @@ test('router failure and withdrawing pending routing produce truthful terminal r
   await active;
 });
 
-test('maestro routes a burst before execution: related messages keep their owner and never become a merged batch', async () => {
+test('maestro routes a burst before execution: related messages keep their owner and identities through its ledger batch', async () => {
   const runtime = gatedRuntime(), calls = [];
-  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, semanticInference: semantic(prompt => {
+  const chat = harness(runtime, { maxSessions: 2, presentOutput: true, router: semantic(prompt => {
     const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1));
     return { agentId: input.message.startsWith('A correction') ? 'main-chat' : null, question: '',
       reason: '요청의 담당 세션을 유지합니다.', continuation: input.message.startsWith('A correction') };
@@ -630,17 +633,19 @@ test('maestro routes a burst before execution: related messages keep their owner
   const a = chat.send('SLOW A task', settings);
   await until(() => runOf(runtime, 'SLOW A task'), 'primary started');
   const queued = Array.from({ length: 16 }, (_, i) => chat.send(`A correction ${i}`, { ...settings, messageId: `maestro-${i}` }));
-  await until(() => chat.routes.filter(route => route.status === 'completed').length === 16, 'all inputs routed');
+  await until(() => chat.routes.filter(route => route.status === 'completed').length === 17, 'all inputs routed', 4000);
   await chat.send('Independent B question', settings);
   assert.notEqual(runOf(runtime, 'Independent B question').agentId, 'main-chat');
   assert.equal(runtime.log.filter(entry => entry.text?.startsWith('A correction')).length, 0);
   runtime.release(runOf(runtime, 'SLOW A task').runId, 'A original result');
   await Promise.all([a, ...queued]);
-  const dispatched = runtime.log.filter(entry => entry.text?.startsWith('A correction'));
-  assert.equal(dispatched.length, 16);
-  assert.deepEqual(dispatched.map(entry => entry.execution.messageId), Array.from({ length: 16 }, (_, i) => `maestro-${i}`));
-  assert.ok(dispatched.every(entry => entry.agentId === 'main-chat' && entry.execution.businessMode === 'maestro' && entry.execution.taskMode === 'orchestrate' && entry.execution.fast));
-  assert.ok(dispatched.every(entry => !entry.text.includes('[Queued Human messages]')));
+  // The corrections wait in A's session's ledger, which takes what waits with the same settings as one batch (P10/E11);
+  // each keeps its message identity and its routing to A's session.
+  const ids = entry => entry.execution?.composerMessageIds ?? [entry.execution?.messageId];
+  const dispatched = runtime.log.filter(entry => entry.op !== 'cancel' && ids(entry).some(id => id?.startsWith('maestro-')));
+  assert.deepEqual(dispatched.flatMap(ids), Array.from({ length: 16 }, (_, i) => `maestro-${i}`));
+  // A merged batch states each message's business mode in its own submission guidance, not in the shared execution.
+  assert.ok(dispatched.every(entry => entry.agentId === 'main-chat' && entry.execution.taskMode === 'orchestrate' && entry.execution.fast));
   // Each correction keeps its own answer; the original answer never moves (no Output synthesis since 2026-11-09).
   const latest = () => new Map(chat.outputs.map(output => [output.id, output]));
   assert.deepEqual(latest().get('output-' + runOf(runtime, 'SLOW A task').runId).runs.map(run => run.text), ['A original result']);
@@ -649,7 +654,7 @@ test('maestro routes a burst before execution: related messages keep their owner
 
 test('an independent message on a busy topic goes to a free session while a continuation still waits for its owner', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => {
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(prompt => {
     if (prompt.includes('"message":"continue A"')) return { agentId: 'main-chat', question: '', continuation: true };
     if (prompt.includes('"message":"same topic test')) return { agentId: 'main-chat', question: '', continuation: false };
     return { agentId: null, question: '' };
@@ -675,7 +680,7 @@ test('an independent message on a busy topic goes to a free session while a cont
 
 test('independent messages wait only while every session is busy and then take sessions in arrival order', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => prompt.includes('"message":"SLOW first"')
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(prompt => prompt.includes('"message":"SLOW first"')
     ? { agentId: null, question: '' } : { agentId: 'main-chat', question: '', continuation: false }) });
   const first = chat.send('SLOW first');
   await until(() => runOf(runtime, 'SLOW first'), 'first started');
@@ -700,7 +705,7 @@ test('independent messages wait only while every session is busy and then take s
 
 test('a router stream that stalls runs the message on the primary session instead of holding the queue', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(prompt => {
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(prompt => {
     if (prompt.includes('"message":"stalled route"')) throw Object.assign(new Error('Provider stream stalled while answering'), { code: 'stream_stalled' });
     return { agentId: 'main-chat', question: '', continuation: false };
   }) });
@@ -717,7 +722,7 @@ test('a router stream that stalls runs the message on the primary session instea
 
 test('with no router model on this host (Antigravity alone) messages run on the primary session instead of failing', async () => {
   const runtime = gatedRuntime();
-  const chat = harness(runtime, { maxSessions: 2, semanticInference: semantic(() => {
+  const chat = harness(runtime, { maxSessions: 2, router: semantic(() => {
     throw Object.assign(new Error('Semantic routing/presentation requires a selected Codex or Claude model'), { code: 'semantic_unavailable' });
   }) });
   await chat.send('first topic');

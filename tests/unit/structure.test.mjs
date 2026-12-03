@@ -9,12 +9,12 @@ const nlsKo = JSON.parse(await readFile(new URL("../../package.nls.ko.json", imp
 const packageJson = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
 const template = await readFile(new URL("../../templates/chat.html", import.meta.url), "utf8");
 const chatScript = await readChatSource();
-const templateRenderer = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-template-renderer.ts", import.meta.url), "utf8");
+const templateRenderer = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-template-renderer.ts", import.meta.url), "utf8");
 const chatStyles = readChatStylesSync();
-const runEvents = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runs/run-events.ts", import.meta.url), "utf8");
-const runtimeProcess = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runtime-process.ts", import.meta.url), "utf8");
-const childAgentReferences = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/child-agent-references.ts", import.meta.url), "utf8");
-const panelManager = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+const runEvents = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runs/events.ts", import.meta.url), "utf8");
+const runtimeProcess = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/records/process.ts", import.meta.url), "utf8");
+const agentClient = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/agent-client.ts", import.meta.url), "utf8");
+const panelManager = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url), "utf8");
 const chatAttachments = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-attachments.ts", import.meta.url), "utf8");
 const queueHost = await readFile(new URL("../../src/modules/chat-queue/host.ts", import.meta.url), "utf8");
 const syntaxHighlighter = await readFile(new URL("../../src/webview/syntax-highlighter.ts", import.meta.url), "utf8");
@@ -229,7 +229,9 @@ test("status bar keeps the Work and Verification count selectable but off by def
   assert.doesNotMatch(panelManager, /catch \(error\) \{\s*await this\.post\(managed\.panel, \{ type: "agents\.list", agents: \[\] \}\)/);
   assert.match(panelManager, /actor: "human" as const/);
   assert.match(panelManager, /verifiedWorkRunId: managed\.state\.verifiedWorkRunId/);
-  assert.match(childAgentReferences, /--\$\{flag\}/);
+  // A run without a child index has its children from the plugin's run records; no shell command is parsed (unit E7).
+  assert.match(agentClient, /pluginProcess\("background\.py", \["helpers", "--agent", mainAgentId\]\)/);
+  assert.doesNotMatch(agentClient, /shellCommandWords|child-agent-references/);
   assert.match(runtimeProcess, /"--verified-work-run-id"/);
 });
 
@@ -403,8 +405,12 @@ test("Git changes render a bounded unified diff preview with file statistics", f
 test("every chat feature module is loaded before chat.js and installed once", async function () {
   // Maestro and Notes are control center modules (Notes moved there with its button); that template loads them.
   const controlCenter = await readFile(new URL("../../templates/control-center.html", import.meta.url), "utf8");
-  const centerModules = ["maestro.js", "notes.js"];
+  // The conductor center is split in four scripts (unit E8): projections, 작업 흐름, 작업자 보기 and the view itself.
+  const centerModules = ["conductor/center-model.js", "conductor/flow-view.js", "conductor/workers-view.js", "conductor/maestro.js"];
   for (const name of centerModules) assert.ok(controlCenter.includes(`src="{{chatModuleBaseUri}}/chat/${name}"`), name + " is loaded by the control center");
+  // Notes moved to control/notes/ (unit E10): its attachments part loads first and the screen script creates it.
+  const notesScripts = ["control/notes/attachments.js", "control/notes/notes.js"].map(name => controlCenter.indexOf(`src="{{chatModuleBaseUri}}/${name}"`));
+  assert.ok(notesScripts[0] > 0 && notesScripts[1] > notesScripts[0], "the notes scripts are loaded by the control center in order");
   // A feature folder (chat/<feature>/, e.g. chat/panels/) holds scripts of one feature; each still defines its own object.
   // A shared model script loads before chat.js too but installs no feature: the activity model the timeline's rows, the
   // conductor board and the owner window read (globalThis.agentFactoryActivityRows, split off at unit E4).
@@ -464,8 +470,11 @@ test("reasoning options match the installed runtime capability", function () {
 
 test("control center assets belong to the separate window and use the shared theme", async () => {
   const center = await readFile(new URL("../../templates/control-center.html", import.meta.url), "utf8");
-  const script = await readFile(new URL("../../static/js/control-center.js", import.meta.url), "utf8");
-  assert.ok(center.indexOf('/chat/maestro.js') < center.indexOf('/control-center.js'));
+  const script = await readFile(new URL("../../static/js/boot/control-center.js", import.meta.url), "utf8");
+  assert.ok(center.indexOf('/chat/conductor/maestro.js') < center.indexOf('/boot/control-center.js'));
+  for (const part of ["center-model.js", "flow-view.js", "workers-view.js"]) {
+    assert.ok(center.indexOf('/chat/conductor/' + part) < center.indexOf('/chat/conductor/maestro.js'), part + " loads before the view that uses it");
+  }
   assert.match(center, /href="\{\{chatStyleBaseUri\}\}\/chat\/maestro.css"/);
   assert.match(center, /href="\{\{styleUri\}\}"/);
   assert.match(script, /AgentFactoryChat.maestro\(/);

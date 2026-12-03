@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { importTypeScript, createTypeScriptBuilder } from "../support/import-typescript.mjs";
 
@@ -20,27 +22,29 @@ test("the document tab lists audit records and reads reports from their exact ru
   const library = { list: async () => [], read: async () => { throw new Error("Virtual records must not read the project filesystem"); } };
   const windows = new module.exports.ControlCenterWindows({}, async () => [], async () => {}, undefined, undefined, team, undefined, undefined, undefined, { library });
   const center = { closed: false, panel: { webview: { postMessage: async reply => replies.push(reply) } } };
-  await windows.document("/project", center, { type: "docs.list.request", requestId: 1 });
+  // The documents tab's requests answer through modules/control-center documents.ts (unit E10).
+  const route = (root, target, message) => windows.documentRequests.handle(root, message, reply => target.closed ? Promise.resolve() : target.panel.webview.postMessage(reply));
+  await route("/project", center, { type: "docs.list.request", requestId: 1 });
   const group = replies.at(-1).groups[0];
   assert.equal(group.id, "docs-audit"); assert.equal(group.entries[0].record, true);
   assert.match(group.entries[0].title, /Completed/);
   const path = group.entries[0].path;
-  await windows.document("/project", center, { type: "docs.read.request", requestId: 2, source: "project", path });
+  await route("/project", center, { type: "docs.read.request", requestId: 2, source: "project", path });
   assert.match(replies.at(-1).text, /## Findings\n\nOriginal report content\./);
   assert.deepEqual(calls, [["/project", "main-a-c2", "run-a"]]);
   for (const [root, target] of [["/other-project", path], ["/project", "@docs-audit/not-recorded.md"], ["/project", "@docs-audit/../secret.md"]]) {
-    await windows.document(root, center, { type: "docs.read.request", requestId: 3, source: "project", path: target });
+    await route(root, center, { type: "docs.read.request", requestId: 3, source: "project", path: target });
     assert.match(replies.at(-1).error, /record unavailable/);
   }
   assert.equal(calls.length, 1, "unrecorded identities cannot read runtime reports");
   delete record.runId; record.status = "pending";
-  await windows.document("/project", center, { type: "docs.read.request", requestId: 4, source: "project", path });
+  await route("/project", center, { type: "docs.read.request", requestId: 4, source: "project", path });
   assert.match(replies.at(-1).text, /Awaiting acceptance[\s\S]*No report/);
   assert.equal(calls.length, 1);
   record.runId = "run-a"; record.status = "completed";
-  await windows.document("/project", center, { type: "docs.list.request", requestId: 5, language: "ko" });
+  await route("/project", center, { type: "docs.list.request", requestId: 5, language: "ko" });
   assert.equal(replies.at(-1).groups[0].entries[0].title, "완료");
-  await windows.document("/project", center, { type: "docs.read.request", requestId: 6, source: "project", path, language: "ko" });
+  await route("/project", center, { type: "docs.read.request", requestId: 6, source: "project", path, language: "ko" });
   assert.match(replies.at(-1).text, /문서 점검 기록[\s\S]*완료[\s\S]*Original report content\./, "UI labels follow the selected language; the report source stays unchanged");
 });
 
@@ -73,7 +77,12 @@ test("the document library splits global skills from every project document and 
   await utimes(join(project, "docs/skills/design-a/references/detail.md"), new Date(4_000_000), new Date(4_000_000));
   await writeFile(join(base, "outside.md"), "outside every source\n");
   await symlink(join(base, "outside.md"), join(project, "docs", "escape.md"));
-  const library = new DocumentLibrary(async () => plugin, () => [{ source: "codex", root: codex }, { source: "claude", root: join(base, "missing") }]);
+  // The record roots are the plugin catalog's (`catalog_documents.py` recordRoots, K28), read through the runtime client.
+  const plugin_ = fileURLToPath(new URL("../../../plugin/", import.meta.url));
+  const environment = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
+  delete environment.AGENT_FACTORY_CODEX_POOL;
+  const catalog = JSON.parse(execFileSync("python3", [join(plugin_, "scripts/catalog_documents.py"), "--project-root", project, "--documents-root", await mkdtemp(join(base, "empty-"))], { env: environment, encoding: "utf8" }));
+  const library = new DocumentLibrary(async () => plugin, () => [{ source: "codex", root: codex }, { source: "claude", root: join(base, "missing") }], async () => catalog.recordRoots);
 
   const listed = await library.list(project);
   assert.deepEqual(listed.map(group => [group.scope, group.source, group.id, group.base]), [

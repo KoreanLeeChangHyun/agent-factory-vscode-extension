@@ -8,6 +8,19 @@ export interface DocsAuditSchedule {
   readonly weekday?: number;
   readonly hours?: number;
 }
+/** `experience.py` documents check actions (refactoring unit P16, K26); the plugin keeps the schedule, due rule and records. */
+export type DocsAuditAction = "docs-audit" | "docs-audit-set" | "docs-audit-record" | "docs-audit-fail" | "docs-audit-accept" | "docs-audit-import";
+/** What every documents check action returns: the schedule, whether a check is due now, the request text and the records. */
+export interface DocsAuditView {
+  readonly schedule: DocsAuditSchedule;
+  readonly lastRunAt?: number;
+  readonly due: boolean;
+  readonly checkIntervalMs: number;
+  readonly request: string;
+  readonly records: readonly DocsAuditRecord[];
+  /** `docs-audit-record` only: false when the check was not due, so it is not recorded. */
+  readonly accepted?: boolean;
+}
 export interface DocsAuditRecord {
   readonly messageId: string;
   readonly requestedAt: number;
@@ -31,21 +44,4 @@ export function parseDocsAuditSchedule(value: unknown): DocsAuditSchedule | unde
     ...((interval === "daily" || interval === "weekly") && time !== undefined ? { time: time as string } : {}),
     ...(interval === "weekly" && weekday !== undefined ? { weekday: weekday as number } : {}),
     ...(interval === "custom" ? { hours: hours as number } : {}) };
-}
-
-/** Calendar occurrences and elapsed intervals catch up once after the last request or enabling time. */
-export function docsAuditDue(setting: { readonly interval?: string; readonly time?: string; readonly weekday?: number; readonly hours?: number; readonly lastRunAt?: number } | undefined, now: number): boolean {
-  const schedule = parseDocsAuditSchedule(setting);
-  const last = setting?.lastRunAt;
-  if (!schedule || schedule.interval === "off" || !Number.isFinite(now) || typeof last !== "number" || !Number.isFinite(last) || last > now) return false;
-  if (schedule.time) {
-    const [hour, minute] = schedule.time.split(":").map(Number);
-    const date = new Date(now);
-    const day = date.getDate() - (schedule.interval === "weekly" ? (date.getDay() - (schedule.weekday ?? 1) + 7) % 7 : 0);
-    let occurrence = new Date(date.getFullYear(), date.getMonth(), day, hour!, minute!);
-    if (occurrence.getTime() > now) occurrence = new Date(date.getFullYear(), date.getMonth(), day - (schedule.interval === "weekly" ? 7 : 1), hour!, minute!);
-    return occurrence.getTime() > last;
-  }
-  const period = schedule.interval === "custom" ? schedule.hours! * 3_600_000 : DOCS_AUDIT_INTERVALS[schedule.interval];
-  return period > 0 && now - last >= period;
 }

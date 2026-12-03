@@ -4,7 +4,7 @@ import { importTypeScript } from '../support/import-typescript.mjs';
 
 // Owners calling each other (Human 2026-11-10, message 7ad508f1): an idle owner another owner names is started once,
 // within limits, the way chat platforms and agent frameworks bound bot-to-bot replies.
-const { OwnerMentionWaker, ownerMentionMessage, OWNER_MENTION_MARKER } = await importTypeScript('src/modules/chat/owner-mentions.ts');
+const { OwnerMentionWaker, ownerMentionMessage, OWNER_MENTION_MARKER } = await importTypeScript('src/modules/owners/mentions.ts');
 const { historyPresentation } = await importTypeScript('src/modules/timeline/index.ts');
 
 const owners = new Set(['main-a', 'main-a-c1', 'main-a-c2']);
@@ -88,10 +88,19 @@ test('the start message names senders by number and stays out of the conversatio
 });
 
 test('an owner reservation starts that owner with its note and stays out of the conversation history', async () => {
-  // Human 2026-11-10 (messages bb9c0aa1, 9621b2e8): one-time reservations an owner makes of its own later start.
-  const { ownerReservationMessage, OWNER_RESERVATION_MARKER } = await importTypeScript('src/modules/chat/owner-mentions.ts');
-  const text = ownerReservationMessage({ id: 'msg-20261110T150000000000Z-0123abcd', owner: 'main-a', dueAt: '2026-11-10T15:30:00Z', note: '빌드 결과 확인' });
-  assert.equal(text.split('\n')[0], OWNER_RESERVATION_MARKER);
+  // Human 2026-11-10 (messages bb9c0aa1, 9621b2e8): one-time reservations an owner makes of its own later start. The start
+  // message is the plugin's (`conductor/owners/reservations.py start_message`, unit P12); the chat keeps it out of history.
+  const { OWNER_RESERVATION_MARKER } = await importTypeScript('src/modules/owners/mentions.ts');
+  const { spawnSync } = await import('node:child_process');
+  const runtime = new URL('../../../plugin/runtime', import.meta.url).pathname;
+  const made = spawnSync(process.env.AF_TEST_PYTHON || 'python3', ['-c', `import json, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+from conductor.owners import reservations
+print(json.dumps(reservations.start_message({"id": "msg-20261110T150000000000Z-0123abcd", "dueAt": "2026-11-10T15:30:00Z", "note": "빌드 결과 확인"})))`, runtime], { encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+  const text = JSON.parse(made.stdout);
+  assert.equal(text.split('\n')[0], OWNER_RESERVATION_MARKER, 'The plugin starts the owner with the marker the chat knows');
   assert.equal(JSON.parse(text.split('\n')[1]).note, '빌드 결과 확인');
   assert.match(text, /only within work the user already asked of you/);
   assert.deepEqual([historyPresentation(text, 'direct', false).text, historyPresentation(text, 'direct', false).submission.backgroundContinuation], ['', true]);
@@ -105,14 +114,25 @@ test('owners learn they can reserve their own later start, and the user cancels 
   assert.equal(parseClientMessage({ type: 'owners.reservation.cancel', id: '../x' }), undefined);
 });
 
-test('the chat checks reservations as closely as the most important pending one asks', async () => {
-  // Human 2026-11-10 (message 3c7c9976): 5, 10 or 30 seconds by importance, not a fixed 30.
-  const { reservationCheckDelay } = await importTypeScript('src/modules/chat/owner-mentions.ts');
-  const item = importance => ({ id: 'msg-1', owner: 'main-a', dueAt: '2026-11-10T15:30:00Z', note: 'x', ...(importance ? { importance } : {}) });
-  assert.equal(reservationCheckDelay([]), 30_000);
-  assert.equal(reservationCheckDelay([item('low')]), 30_000);
-  assert.equal(reservationCheckDelay([item('low'), item()]), 10_000, 'Without an importance a reservation is normal');
-  assert.equal(reservationCheckDelay([item('low'), item('high')]), 5_000);
+test('the chat shows the reservations the plugin holds; when one is due and whether it runs are the plugin\'s', async () => {
+  // Unit E9 (K19): `background.py reservations` starts the due ones on their owner's ledger, lets one a day overdue go and
+  // says when to call again; the chat only lists the pending ones of its owners' room and takes the started ones.
+  const { pendingReservations, startedOwners, skippedReservations, reservationRecheckMs } = await importTypeScript('src/modules/owners/index.ts');
+  const outcome = { job: 'reservations', status: 'done', nextCheckSeconds: 5,
+    pending: [
+      { id: 'msg-2', room: 'owners-main-a', owner: 'main-a-c1', dueAt: '2026-11-10T15:40:00Z', note: '둘째', importance: 'high' },
+      { id: 'msg-1', room: 'owners-main-a', owner: 'main-a', dueAt: '2026-11-10T15:30:00Z', note: '첫째' },
+      { id: 'msg-3', room: 'owners-main-b', owner: 'main-b', dueAt: '2026-11-10T15:20:00Z', note: '다른 채팅' }],
+    fired: [{ id: 'msg-0', room: 'owners-main-a', owner: 'main-a-c2', dispatchId: 'dispatch-reservation-msg-0' }],
+    skipped: [{ id: 'msg-9', room: 'owners-main-a', owner: 'main-a', note: '늦음' }] };
+  assert.deepEqual(pendingReservations(outcome, 'owners-main-a').map(item => [item.id, item.importance ?? null]), [['msg-1', null], ['msg-2', 'high']],
+    'only this room, soonest first');
+  assert.deepEqual(startedOwners(outcome), ['main-a-c2']);
+  assert.deepEqual(skippedReservations(outcome, 'owners-main-b'), []);
+  assert.equal(reservationRecheckMs(outcome), 5_000);
+  assert.equal(reservationRecheckMs({}), undefined);
+  const source = (await import('node:fs')).readFileSync(new URL('../../src/modules/owners/mentions.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /RESERVATION_LATE_LIMIT|reservationCheckDelay|ownerReservationMessage/, 'no reservation rule stays in the extension');
 });
 
 // Human 2026-11-16 ("공지는 필요 없고 전체 멘션이 필요한거라 … 모든 담당자 현재 진행 상태 보고 하라고 하는것들"): "@전체"
@@ -134,7 +154,7 @@ test('only an open owner in a turn takes a "@전체" copy between its tool calls
 });
 
 test('the "@전체" copy an owner reads mid-turn is the user\'s message once, with the owners it went to', async () => {
-  const { everyoneMentionMessage, OWNER_EVERYONE_MARKER } = await importTypeScript('src/modules/chat/owner-mentions.ts');
+  const { everyoneMentionMessage, OWNER_EVERYONE_MARKER } = await importTypeScript('src/modules/owners/mentions.ts');
   const message = everyoneMentionMessage('@전체 현재 진행 상태 보고해 주세요', ['A01', 'A02']);
   const lines = message.split('\n');
   assert.equal(lines[0], OWNER_EVERYONE_MARKER);
@@ -147,7 +167,7 @@ test('the "@전체" copy an owner reads mid-turn is the user\'s message once, wi
 const { build } = await import('esbuild');
 const { createRequire } = await import('node:module');
 const { runInNewContext } = await import('node:vm');
-const bundle = await build({ entryPoints: ['src/infrastructure/vscode/chat/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
+const bundle = await build({ entryPoints: ['src/infrastructure/vscode/chat/panels/chat-panel-manager.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vscode'] });
 function managerFixture(inTurn, teamSend) {
   const vscode = { window: { state: { focused: true }, showInformationMessage: async () => undefined, showErrorMessage: async () => undefined }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } };
   const module = { exports: {} }, require = createRequire(import.meta.url);
@@ -193,13 +213,14 @@ test('a failed mid-turn delivery falls back to the ordinary path once', async ()
   assert.deepEqual([sent, posted], [[], []]);
 });
 
-test('the chat sends a "@전체" copy to a working owner before the conductor queue or the ordinary send', async () => {
+test('the chat sends a "@전체" copy to a working owner before the ordinary send', async () => {
   const { readFileSync } = await import('node:fs');
-  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/chat-panel-manager.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
   const handler = source.slice(source.indexOf('      case "chat.send": {'), source.indexOf('      case "decision.approve":'));
   const intercept = handler.indexOf('if (message.execution.everyone && await this.deliverEveryoneMention(managed, message)) return;');
-  assert.ok(intercept > 0 && intercept < handler.indexOf('this.conductor.sendConductorMessage') && intercept < handler.indexOf('this.chatQueue.accept('));
+  assert.ok(intercept > 0 && intercept < handler.indexOf('this.chatQueue.accept('));
+  assert.ok(!handler.includes('sendConductorMessage'), 'the conductor-queue harness ingest was removed (unit E8)');
   assert.doesNotMatch(source, /owners\.notice|postNotices|announceNotice/, 'No announcement path remains');
-  const client = readFileSync(new URL('../../src/infrastructure/agent-factory/runtime/agent-client.ts', import.meta.url), 'utf8');
+  const client = readFileSync(new URL('../../src/infrastructure/agent-factory/runtime/client/agent-client.ts', import.meta.url), 'utf8');
   assert.match(client, /\["send", "--to", agentId, "--message", text, "--actor", "human"\]/, 'The same message a running agent receives between tool calls');
 });

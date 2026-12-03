@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import { localize } from "../../../common/localization";
 import { parseClientMessage } from "../../../protocol/validator";
 import type { HostMessage, VariablesSection } from "../../../protocol/messages";
-import type { SecretBroker } from "../chat/secret-broker";
+import type { SecretBroker } from "../brokers/secret-broker";
 import { PromptShortcutError, type PromptShortcutStore } from "../settings/prompt-shortcut-store";
 import { createLoadingWebviewPanel, withPageLoader } from "../webview-loading";
 

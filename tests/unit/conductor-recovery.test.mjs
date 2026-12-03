@@ -3,9 +3,14 @@ import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { createTypeScriptBuilder } from "../support/import-typescript.mjs";
+import { pluginDesignationCommand } from "../support/plugin-designation.mjs";
+import { pluginOwnerCommands } from "../support/plugin-owners.mjs";
 
 // One conductor chat per project (Human 2026-11-25, messages 776deeaa and 14073c41): a conductor chat the durable records
-// hold is reopened instead of creating another, and a later duplicate is demoted with its records kept.
+// hold is reopened instead of creating another, and a later duplicate is demoted with its records kept. Since unit E8 the
+// plugin records and decides the designation (`conductor_queue.py conductor-on|off|recover`, run here by the plugin's own
+// module); the chat list shows it. The designation this workspace kept before (DESIGNATED, ENABLED) is imported once and
+// left in place.
 const require = createRequire(import.meta.url);
 const extensionRoot = new URL("../..", import.meta.url).pathname.replace(/\/$/, "");
 const prepare = createTypeScriptBuilder({ format: "cjs", external: ["vscode"] });
@@ -55,7 +60,7 @@ async function fixture({ chats = [], workspace = {}, flows = [original], session
     }
   };
   const module = { exports: {} };
-  runInNewContext(await prepare("src/infrastructure/vscode/chat/chat-panel-manager.ts"), {
+  runInNewContext(await prepare("src/infrastructure/vscode/chat/panels/chat-panel-manager.ts"), {
     module, exports: module.exports, Buffer, console, process, URL, setTimeout, clearTimeout, setInterval, clearInterval, structuredClone, global: { Date },
     require: name => name === "vscode" ? vscode : require(name)
   });
@@ -63,7 +68,11 @@ async function fixture({ chats = [], workspace = {}, flows = [original], session
   const workspaceState = store(new Map([[CHATS, chats], ...Object.entries(workspace)]));
   const globalState = store(new Map([[FLOWS, { [root]: flows }]]));
   const calls = [];
-  const client = new Proxy({ async listSessions() { return sessions.map(agentId => ({ agentId, model: "claude-opus-5-5" })); } }, {
+  const plugin = pluginDesignationCommand(() => sessions);
+  // The owner set (unit E9) is the plugin's record beside the designation, so a demoted chat's owners leave the count.
+  const owners = pluginOwnerCommands({ shared: plugin.root });
+  const client = new Proxy({ async listSessions() { return sessions.map(agentId => ({ agentId, model: "claude-opus-5-5" })); }, queueCommand: plugin.command,
+    ownerSetCommand: owners.command }, {
     get(target, name) { if (typeof name === "string" && name !== "then") calls.push(name); return target[name]; }
   });
   const manager = new module.exports.ChatPanelManager(
@@ -73,7 +82,10 @@ async function fixture({ chats = [], workspace = {}, flows = [original], session
   );
   manager.tabIcon = () => ({ fsPath: "icon" });
   manager.webviewOptions = () => ({});
-  return { manager, created, panel, workspaceState, globalState, calls, runtime, live: () => [...manager.panels.values()].filter(managed => !managed.disposed) };
+  const dispose = manager.dispose.bind(manager);
+  manager.dispose = () => { dispose(); plugin.dispose(); };
+  return { manager, created, panel, workspaceState, globalState, calls, runtime, plugin, designated: () => plugin.record()?.chatId,
+    live: () => [...manager.panels.values()].filter(managed => !managed.disposed) };
 }
 
 const recorded = (f, chatId) => f.globalState.get(FLOWS)[root].find(chat => chat.chatId === chatId);
@@ -92,7 +104,7 @@ for (const [name, workspace] of [
     assert.equal(conductor.state.agentId, "main-0775", "the existing primary session, with its owners A01–A06");
     assert.equal(conductor.state.title, "지휘자");
     assert.equal(f.manager.isConductorChat(conductor.state), true);
-    assert.equal(f.workspaceState.get(DESIGNATED)[root], original.chatId);
+    assert.equal(f.designated(), original.chatId);
     assert.deepEqual(f.workspaceState.get(CHATS).map(chat => chat.panelId), [original.chatId], "the chat list holds it again");
     assert.equal(recorded(f, original.chatId).sessionRole, "conductor");
     assert.ok(!f.calls.some(call => /^(delete|reset|clear)/i.test(call)), `no runtime record is removed: ${f.calls}`);
@@ -124,11 +136,12 @@ test("with two conductor chats the earlier one is the only conductor; the later 
   const later = f.live().find(managed => managed.state.panelId === duplicate.chatId);
   assert.equal(f.manager.isConductorChat(later.state), true);
   const centers = f.manager.controlCenterWindows();
+  await centers.refreshOwners(root);
   assert.equal(centers.sessionDisplay(root).open, 7, "before the repair both chats' owners are counted");
   assert.equal(centers.sessionHidden(root, "main-83c0"), true, "the incident: A07 is hidden behind A01–A05 and routing refuses it");
 
   await f.manager.repairConductorChats();
-  assert.equal(f.workspaceState.get(DESIGNATED)[root], original.chatId);
+  assert.equal(f.designated(), original.chatId);
   assert.equal(f.manager.isConductorChat(later.state), false);
   assert.equal(later.state.title, "지휘자 (정리됨)");
   assert.equal(restored.title, "지휘자 (정리됨)");
@@ -139,6 +152,7 @@ test("with two conductor chats the earlier one is the only conductor; the later 
   assert.equal(f.live().filter(managed => f.manager.isConductorChat(managed.state)).length, 1);
 
   // Owner window and routing count only the kept conductor's owners A01–A06.
+  await centers.refreshOwners(root);
   const display = centers.sessionDisplay(root);
   assert.equal(display.open, 6);
   assert.deepEqual([...display.agentIds], Object.keys(original.sessionNumbers).slice(0, 5));
@@ -169,7 +183,7 @@ test("with two conductor chats the earlier one is the only conductor; the later 
   await f.manager.revive(again, second);
   assert.equal(again.title, "지휘자 (정리됨)");
   await f.manager.repairConductorChats();
-  assert.equal(f.workspaceState.get(DESIGNATED)[root], original.chatId);
+  assert.equal(f.designated(), original.chatId);
   assert.equal(f.live().filter(managed => f.manager.isConductorChat(managed.state)).length, 1);
 });
 
@@ -197,7 +211,7 @@ test("case 1: with the runtime unreachable, ON opens the recorded conductor, nev
   f.runtime.available = true;
   for (let index = 0; index < 80 && recorded(f, duplicate.chatId).sessionRole === "conductor"; index++) await wait(100);
   assert.equal(recorded(f, duplicate.chatId).sessionRole, "soloist");
-  assert.equal(f.workspaceState.get(DESIGNATED)[root], original.chatId);
+  assert.equal(f.designated(), original.chatId);
   assert.equal(f.created.length, 1);
 });
 
@@ -208,7 +222,7 @@ test("case 2: the rule holds at designation time, not only at startup; a fresh c
     workspace: { [DESIGNATED]: { [root]: duplicate.chatId }, [ENABLED]: { [root]: false } } });
   t.after(() => f.manager.dispose());
   await f.manager.setConductorEnabled(true);
-  assert.equal(f.workspaceState.get(DESIGNATED)[root], original.chatId, "ON itself moves the designation to the existing conductor");
+  assert.equal(f.designated(), original.chatId, "ON itself moves the designation to the existing conductor");
   assert.equal(recorded(f, duplicate.chatId).sessionRole, "soloist");
   assert.deepEqual(f.live().map(managed => managed.state.panelId), [original.chatId]);
   assert.equal(f.created.length, 1);
@@ -259,7 +273,7 @@ test("case 3: a busy alias tab stays in front and becomes the conductor's chat o
   await f.manager.setConductorEnabled(true);
   assert.equal(opened.panel.disposed, false, "work in flight is not interrupted");
   assert.equal(f.live().length, 1, "nothing new is created meanwhile");
-  assert.equal(f.workspaceState.get(DESIGNATED)[root], original.chatId);
+  assert.equal(f.designated(), original.chatId);
   opened.pendingMessageIds.clear();
   for (let index = 0; index < 50 && !opened.panel.disposed; index++) await wait(100);
   assert.equal(opened.panel.disposed, true);
@@ -295,7 +309,40 @@ test("concurrent ON requests on a fresh project open one conductor chat", async 
     const live = f.live();
     assert.equal(live.length, 1);
     assert.equal(live[0].state.title, "지휘자");
-    // The designation map comes from the bundle's realm; compare its value, not its prototype.
-    assert.deepEqual(JSON.parse(JSON.stringify(f.workspaceState.get(DESIGNATED))), { [root]: live[0].state.panelId });
+    assert.equal(f.designated(), live[0].state.panelId, "the plugin recorded that chat");
+    assert.equal(f.workspaceState.get(DESIGNATED), undefined, "the workspace keeps no designation of its own");
   }
+});
+
+// Unit E8: the designation this workspace kept before (workspace state) is recorded in the plugin once, ON or OFF as it
+// was; the old keys stay where they are (removing them is a finishing decision).
+test("the designation this workspace kept is imported once, OFF as it was, and its keys stay", async t => {
+  const chat = { panelId: original.chatId, title: "지휘자", role: "main", projectRoot: root, agentId: "main-0775" };
+  const workspace = { [DESIGNATED]: { [root]: original.chatId }, [ENABLED]: { [root]: false } };
+  const f = await fixture({ chats: [chat], workspace }); t.after(() => f.manager.dispose());
+  await f.manager.repairConductorChats();
+  const record = f.plugin.record();
+  assert.deepEqual([record.chatId, record.agentId, record.enabled], [original.chatId, "main-0775", false]);
+  assert.equal(f.manager.conductorEnabled(), false);
+  assert.equal(f.manager.isConductorChat(chat), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.workspaceState.get(DESIGNATED))), workspace[DESIGNATED], "the old keys are not deleted");
+  assert.deepEqual(JSON.parse(JSON.stringify(f.workspaceState.get(ENABLED))), workspace[ENABLED]);
+  const ons = () => f.plugin.calls.filter(call => call[0] === "conductor-on").length;
+  const imported = ons();
+  assert.equal(imported, 1);
+  await f.manager.repairConductorChats();
+  await f.manager.setConductorEnabled(true);
+  assert.equal(ons(), imported + 1, "only the Human's ON after the import");
+  assert.equal(f.plugin.record().enabled, true);
+});
+
+test("a new conductor chat's first session is recorded in the plugin once it exists", async t => {
+  const f = await fixture({ flows: [], sessions: [] }); t.after(() => f.manager.dispose());
+  await f.manager.setConductorEnabled(true);
+  const [conductor] = f.live();
+  assert.equal(f.plugin.record().agentId, null);
+  await f.manager.rememberAgent({ ...conductor.state, agentId: "main-new" });
+  for (let index = 0; index < 50 && !f.plugin.record().agentId; index++) await wait(20);
+  assert.equal(f.plugin.record().agentId, "main-new");
+  assert.equal(f.plugin.record().chatId, conductor.state.panelId);
 });

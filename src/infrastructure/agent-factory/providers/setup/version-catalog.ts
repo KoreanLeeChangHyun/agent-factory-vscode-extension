@@ -1,10 +1,6 @@
 import type { ProviderId, ProviderStatus } from "./detection";
-
-export interface ProviderVersionCatalog {
-  readonly factory: readonly string[];
-  readonly cli: Readonly<Partial<Record<"codex" | "claude", readonly string[]>>>;
-  readonly errors: Readonly<Partial<Record<"factory" | "codex" | "claude", boolean>>>;
-}
+import type { ProviderVersionCatalog } from "../../../../protocol/features/composer-settings";
+export type { ProviderVersionCatalog } from "../../../../protocol/features/composer-settings";
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const REPOSITORIES: Readonly<Record<ProviderId, string>> = {

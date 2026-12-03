@@ -100,7 +100,7 @@ test("runtime image construction rejects blob URLs and emits local paths", async
 
 test("preview rendering opens only host-owned attachment identifiers and drops blob persistence", async function () {
   const script = await readChatSource();
-  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url), "utf8");
   assert.match(script, /type: "attachment\.open", id: attachment\.id/);
   assert.match(script, /!item\.previewUri\?\.startsWith\("blob:"\)/);
   assert.match(script, /const \{ previewUri, pending, \.\.\.reference \} = attachment/);
@@ -115,7 +115,7 @@ test("preview rendering opens only host-owned attachment identifiers and drops b
 });
 
 test("sent image history retains host files while releasing only the composer budget", async function () {
-  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-panel-manager.ts", import.meta.url), "utf8");
+  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url), "utf8");
   const queueHost = await readFile(new URL("../../src/modules/chat-queue/host.ts", import.meta.url), "utf8");
   const webview = await readChatSource();
   // The queue host releases the composer images once a run took the input; the panel port deletes them.
@@ -139,7 +139,7 @@ test("image staging accepts counts and sizes above the former ceilings", async f
 });
 
 test("runtime adapter uses a versioned file contract for both submit and send", async function () {
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/agent-client.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/agent-client.ts", import.meta.url), "utf8");
   assert.match(source, /schemaVersion: "0\.1\.0", kind: "agent-input"/);
   assert.match(source, /this\.inputCommand\(\[\s*"submit"/);
   assert.match(source, /this\.inputCommand\(\[\s*"send"/);
@@ -148,7 +148,7 @@ test("runtime adapter uses a versioned file contract for both submit and send", 
 });
 
 test("runtime adapter refuses image metadata downgrade when plugin lacks image transport", async function () {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/unused/project");
   const flags = { model: false, reasoning: false, fast: false, goal: false };
   client.command = async (args) => {
@@ -161,7 +161,7 @@ test("runtime adapter refuses image metadata downgrade when plugin lacks image t
 });
 
 test("explicit provider image limitations are not diagnosed as an outdated plugin", async function () {
-  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/agent-client.ts");
+  const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   for (const diagnostic of [undefined, "Antigravity CLI unavailable: missing executable"]) {
     const client = new AgentFactoryClient("/unused/exec.py", "/unused/project");
     const flags = { model: true, reasoning: true, fast: false, goal: true, images: false };

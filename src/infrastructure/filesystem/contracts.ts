@@ -1,8 +1,8 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-
-export interface ContractEntry { id: string; version: string; title: string; href: string }
+import type { ContractEntry } from "../../protocol/features/control-center";
+export type { ContractEntry } from "../../protocol/features/control-center";
 
 /** Read saved contract versions; never infer execution status from a document. */
 export async function listContracts(root: string): Promise<ContractEntry[]> {

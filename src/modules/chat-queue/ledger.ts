@@ -51,6 +51,11 @@ export class LedgerRefusal extends Error {
 export interface QueueLedger {
   enqueue(agentId: string, input: LedgerInput): Promise<LedgerItem>;
   take(agentId: string, answer?: boolean): Promise<LedgerBatch>;
+  /**
+   * Records the inputs not recorded yet and takes the batch in one plugin process (`enqueue-take`, unit 30 plugin part,
+   * switched to in unit E7). A refused input ends the call with its refusal; the inputs before it stay recorded.
+   */
+  enqueueTake?(agentId: string, inputs: readonly LedgerInput[], answer?: boolean): Promise<LedgerBatch>;
   /** Withdraws a waiting (or dismisses a failed) input; a refusal names why it can no longer be withdrawn. */
   withdraw(agentId: string, itemId: string): Promise<LedgerItem>;
   /** A batch was refused before `exec.py send` could record it (the plugin records refusals of `send` itself). */
@@ -82,6 +87,8 @@ export function pluginLedger(command: LedgerCommand): QueueLedger {
   return {
     enqueue: async (agentId, input) => await call(["enqueue", "--agent", agentId, "--input-json", JSON.stringify(input)]) as unknown as LedgerItem,
     take: async (agentId, answer = false) => await call(["take", "--agent", agentId, ...(answer ? ["--answer"] : [])]) as unknown as LedgerBatch,
+    enqueueTake: async (agentId, inputs, answer = false) => await call(["enqueue-take", "--agent", agentId,
+      ...inputs.flatMap(input => ["--input-json", JSON.stringify(input)]), ...(answer ? ["--answer"] : [])]) as unknown as LedgerBatch,
     withdraw: async (agentId, itemId) => await call(["withdraw", "--agent", agentId, "--item-id", itemId]) as unknown as LedgerItem,
     startFailed: async (agentId, dispatchId, code, message) => {
       await call(["start-failed", "--agent", agentId, "--dispatch-id", dispatchId, "--code", code, "--message", message.slice(0, 2000)]);

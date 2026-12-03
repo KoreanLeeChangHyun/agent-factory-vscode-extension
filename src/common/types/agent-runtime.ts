@@ -148,7 +148,19 @@ export interface SavedConversation {
   readonly runCount: number;
 }
 
-export interface WorktreeRepository { readonly path: string; readonly branches: readonly string[]; readonly defaultBranch: string | null; }
+export interface WorktreeRepository {
+  readonly path: string; readonly branches: readonly string[]; readonly defaultBranch: string | null;
+  /** The plugin's evidence for the default-branch notice (K33); absent without Git evidence or from older plugins. */
+  readonly defaultBranchEvidence?: DefaultBranchEvidence | null;
+}
+export interface DefaultBranchEvidence { readonly key: string; readonly branch: string; readonly onDefaultBranch: boolean; readonly operations: readonly string[] }
+/** `exec.py worktree branch` (K32): the branch a Work Unit name gets and whether it can be created. */
+export interface WorkUnitBranchChoice { readonly branch: string; readonly valid: boolean; readonly error?: { readonly code: string; readonly message: string } }
+/** `exec.py worktree merge-preview` (K32): the targets, recorded target first, and the change summary into `target`. */
+export interface WorkUnitMergePreview {
+  readonly branch: string; readonly target: string; readonly recordedTarget: string; readonly targets: readonly string[];
+  readonly diffStat: string; readonly empty: boolean;
+}
 
 export interface ConversationWorktree {
   readonly agentId: string;

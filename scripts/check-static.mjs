@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MOVES } from "./check-boundaries.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const baselinePath = join(root, "scripts", "check-static.baseline.json");
@@ -76,6 +77,14 @@ export function inspectComponents(files = cssFiles(), read = file => readFileSyn
 
 const LISTS = { keyframes: "spin or pulse @keyframes (use af-spin or af-status-pulse)", buttons: "button class (use af-button or af-icon-button)",
   badges: "badge or chip class (use af-badge)" };
+/** Recorded entries follow a moved file (`MOVES` in check-boundaries.mjs): a move neither adds nor fixes debt. */
+export function followMoves(baseline, moves = MOVES) {
+  const path = file => moves[file] ?? file;
+  const item = entry => { const space = entry.indexOf(" "); return space < 0 ? path(entry) : path(entry.slice(0, space)) + entry.slice(space); };
+  return { ...baseline, ...Object.fromEntries(Object.keys(LISTS).map(key => [key, (baseline[key] ?? []).map(item).sort()])),
+    dots: Object.fromEntries(Object.entries(baseline.dots ?? {}).map(([file, ceiling]) => [path(file), ceiling]).sort(([a], [b]) => a.localeCompare(b))) };
+}
+
 export function compareComponents(current, baseline) {
   const errors = [], notes = [];
   for (const [key, what] of Object.entries(LISTS)) {
@@ -118,13 +127,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     write(current);
     console.log(`recorded component baseline ${JSON.stringify(countComponents(current))}`);
   } else {
-    const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
+    const baseline = followMoves(JSON.parse(readFileSync(baselinePath, "utf8")));
     if (process.argv.includes("--update")) {
       const keep = Object.fromEntries(Object.keys(LISTS).map(key => [key, (baseline[key] ?? []).filter(item => current[key].includes(item))]));
       const dots = Object.fromEntries(Object.entries(baseline.dots ?? {}).filter(([file]) => file in current.dots).map(([file, ceiling]) => [file, Math.min(ceiling, current.dots[file])]));
       write({ ...keep, dots });
     }
-    const recorded = process.argv.includes("--update") ? JSON.parse(readFileSync(baselinePath, "utf8")) : baseline;
+    const recorded = process.argv.includes("--update") ? followMoves(JSON.parse(readFileSync(baselinePath, "utf8"))) : baseline;
     const { errors, notes } = compareComponents(current, recorded);
     for (const note of notes) console.log(`note: ${note}`);
     for (const error of errors) console.error(`components: ${error}`);
