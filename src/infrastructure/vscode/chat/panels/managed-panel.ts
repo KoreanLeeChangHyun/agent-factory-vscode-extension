@@ -36,6 +36,7 @@ export interface ManagedPanel {
   requestReveal?: Extract<import("../../../../protocol/features/control-center").RequestTrackingMessage, { type: "requests.reveal" }>;
   composerReferences?: string[];
   notificationKeys?: Set<string>;
+  helperNotificationKeys?: Set<string>;
   notificationRunId?: string;
   initialPrompt?: string;
   contractWorkflows?: readonly Record<string, unknown>[];

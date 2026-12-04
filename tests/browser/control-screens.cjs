@@ -44,6 +44,9 @@ async function checkControlScreens(chatPage) {
   const items = page.locator('.maestro-supervision-item');
   assert.deepEqual(await items.evaluateAll(values => values.map(value => value.dataset.verdict)), ['decision-needed', 'stuck', 'delayed', 'normal']);
   assert.deepEqual(await page.locator('.maestro-supervision-counts .maestro-state').allTextContents(), ['결정 필요 1', '정체 1', '지연 1', '정상 진행 1']);
+  // How delay and stuck are judged is a ? tip on the report title (Human 2026-12-03, message d9579d68).
+  assert.equal(await page.locator('#maestro-detail h2 .af-help-tip-bubble').textContent(), '활동 기록 없이 20분이면 지연, 60분이면 정체');
+  assert.doesNotMatch(await page.locator('#maestro-detail header').innerText(), /활동 기록 없이/);
   assert.match(await items.nth(1).textContent(), /정체.*막힘 · 경과 2시간 · 활동 없음 1.1시간 · 실행 정지 \(environment · failed\)/);
   assert.match(await items.nth(2).textContent(), /같은 오류 3회 반복 \(dispatch_failed\)/);
   assert.equal(await items.nth(0).locator('.maestro-freshness').getAttribute('title'), 'runtime text', 'The runtime next action stays available');
@@ -137,6 +140,7 @@ async function checkControlScreens(chatPage) {
   assert.deepEqual(await page.locator('#maestro-handoff-model option').allTextContents(), ['claude-opus-5-5 · claude', 'gpt-6-luna · codex'], 'The current model is not offered');
   assert.deepEqual(await page.locator('#maestro-handoff-task option').allTextContents(), ['Running task · 실행 중'], 'Only this worker\'s unfinished loop can move');
   const handoffSend = page.locator('.maestro-handoff-form button[type="submit"]');
+  assert.match(await page.locator('.maestro-handoff-submit .af-help-tip-bubble').textContent(), /이전 세션 기록은 읽기 전용으로 남습니다/);
   await handoffSend.click();
   assert.equal((await sent('worker.handoff')).length, 0, 'A reason is required');
   await page.locator('#maestro-handoff-model').selectOption('claude-opus-5-5');

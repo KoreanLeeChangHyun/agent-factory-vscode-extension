@@ -172,7 +172,8 @@ globalThis.AgentFactoryChat.navigation = function (host) {
   // Quick jump (Orca pattern 4, single-uiux G1) widens the sent-message list instead of opening a second palette: with
   // words typed it also finds answers and the helper boxes drawn in the timeline, each row naming its scope.
   const answerWords = new WeakMap();
-  function fold(text) { return String(text ?? "").normalize("NFC").toLocaleLowerCase(uiLocale()); }
+  const textMatch = globalThis.AgentFactoryComponents.textMatch;
+  function fold(text) { return textMatch.fold(text, uiLocale()); }
   function messageWords(question) {
     return [host.displayUserText?.(question) ?? question.text ?? "", ...(question.attachments || []).map(attachment => attachment.name || "")].join("\n");
   }
@@ -186,15 +187,12 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     return text;
   }
   // A long answer shows the words around its first match.
-  function snippet(text, query) {
-    let start = Math.max(0, fold(text).indexOf(query) - 30);
-    if (start && /[\uDC00-\uDFFF]/.test(text[start])) start++;
-    return (start ? "…" : "") + text.slice(start, start + 160);
-  }
-  // Only the helper boxes the timeline has drawn (their list and reading stay with unit E7).
+  function snippet(text, query) { return textMatch.snippet(text, query, uiLocale()); }
+  // Every helper of the chat from the helper column's list, drawn in the timeline or not (single-uiux L); a drawn one keeps
+  // its place after its owner's message. A chat without the column (a conductor chat) finds the helper lines drawn.
   function helperEntries(positions) {
     const seen = new Set();
-    return [...document.querySelectorAll("#timeline .helper-row[data-row-key]")].flatMap(row => {
+    const drawn = [...document.querySelectorAll("#timeline .helper-row[data-row-key]")].flatMap(row => {
       const rowKey = row.dataset.rowKey;
       if (seen.has(rowKey)) return [];
       seen.add(rowKey);
@@ -204,6 +202,11 @@ globalThis.AgentFactoryChat.navigation = function (host) {
       const position = positions.get(ownerId);
       return [{ kind: "helper", key: "helper:" + rowKey, rowKey, ownerId, label, words: label + "\n" + (row.dataset.helperAgent || ""), order: (position ?? Number.MAX_SAFE_INTEGER) + 0.5 }];
     });
+    const listed = host.chatHelperColumn?.jumpEntries() || [];
+    if (!listed.length) return drawn;
+    const places = new Map(drawn.map(entry => [entry.rowKey, entry]));
+    return listed.map(entry => ({ kind: "helper", key: "helper:" + entry.key, rowKey: entry.key, ownerId: places.get(entry.key)?.ownerId, label: entry.label,
+      words: entry.label + "\n" + entry.agentId, order: places.get(entry.key)?.order ?? Number.MAX_SAFE_INTEGER }));
   }
   function jumpEntries(index, query) {
     const messages = index.questions.map(event => ({ kind: "message", key: "message:" + event.id, id: event.id, event, order: index.positions.get(event.id) ?? 0 }));
@@ -217,26 +220,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
       ...helperEntries(index.positions).filter(entry => fold(entry.words).includes(query))
     ].sort((a, b) => a.order - b.order);
   }
-  // Match by grapheme so case folding and composed Korean never split a displayed character.
-  function markMatches(text, display, query) {
-    text.replaceChildren();
-    if (!query) { text.textContent = display; return; }
-    const segments = Array.from(new Intl.Segmenter(uiLocale(), { granularity: "grapheme" }).segment(display));
-    const folded = segments.map(part => part.segment.toLocaleLowerCase(uiLocale()));
-    const haystack = folded.join("");
-    const ranges = [];
-    for (let offset = 0, match; (match = haystack.indexOf(query, offset)) !== -1; offset = match + query.length) ranges.push([match, match + query.length]);
-    let offset = 0;
-    for (let i = 0; i < segments.length; i++) {
-      const end = offset + folded[i].length;
-      const marked = ranges.some(([start, finish]) => offset < finish && end > start);
-      const last = text.lastChild;
-      if (marked && last?.nodeName === "MARK") last.textContent += segments[i].segment;
-      else if (marked) { const mark = document.createElement("mark"); mark.textContent = segments[i].segment; text.append(mark); }
-      else text.append(document.createTextNode(segments[i].segment));
-      offset = end;
-    }
-  }
+  function markMatches(text, display, query) { textMatch.mark(text, display, query, uiLocale()); }
   // The row's first line: its scope while searching, then its words.
   function itemLine(item, kind, query) {
     let line = item.querySelector(".question-item-line");
@@ -434,8 +418,10 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     }, 1200);
   }
 
-  // A helper box drawn in the timeline; its owner's message is drawn first when the box went out of the page window.
+  // A helper goes to the helper column; without the column, to its line in the timeline (its owner's message is drawn
+  // first when the line went out of the page window).
   function jumpToHelper(entry) {
+    if (host.chatHelperColumn?.select(entry.rowKey, { reveal: true, read: true })) return;
     const find = () => [...document.querySelectorAll("#timeline .helper-row")].find(row => row.dataset.rowKey === entry.rowKey);
     let row = find();
     if (!row && entry.ownerId) { jumpToEntry(entry.ownerId); row = find(); }

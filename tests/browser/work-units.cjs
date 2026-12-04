@@ -38,6 +38,16 @@ async function checkWorkUnits(page) {
   assert.equal(await page.locator('#unit-create-dialog textarea').count(), 0);
   assert.equal(await page.locator('#unit-base').inputValue(), 'main');
   await page.locator('#unit-name').fill('My task');
+  // How creation works is a ? tip after the title (Human 2026-12-03, message d9579d68); Escape closes the tip, not the dialog.
+  const createTip = page.locator('#unit-create-dialog header .af-help-tip');
+  assert.equal(await page.locator('#unit-create-dialog .unit-create-body p:not([role])').count(), 0, 'no help sentence stays in the dialog');
+  assert.match(await createTip.locator('.af-help-tip-bubble').textContent(), /미커밋 변경은 원본 폴더에 유지됩니다/);
+  await createTip.locator('button').hover();
+  await createTip.locator('.af-help-tip-bubble').waitFor();
+  await page.keyboard.press('Escape');
+  await createTip.locator('.af-help-tip-bubble').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#unit-create-dialog').isVisible(), true, 'Escape closed the tip only');
+  await page.mouse.move(0, 0);
   for (const width of [795, 566, 320]) {
     await page.setViewportSize({ width, height: 740 });
     const rect = await page.locator('#unit-create-dialog').boundingBox();

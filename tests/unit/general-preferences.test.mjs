@@ -71,7 +71,7 @@ test('document schedules are the plugin\'s and broadcast to the other chats of t
   const f = fixture();
   const plugin = pluginAudit(t);
   f.managed.state.projectRoot = '/project';
-  f.manager.controlCenterClient = async () => ({ docsAudit: plugin.docsAudit });
+  f.manager.centers.client = async () => ({ docsAudit: plugin.docsAudit });
   const other = { ...f.managed, state: { panelId: 'other', role: 'main', projectRoot: '/project' } };
   f.manager.panels.set('other', other);
   await f.manager.handleMessage(f.managed, { type: 'docsAudit.set', interval: 'weekly', time: '14:45', weekday: 5 });
@@ -91,30 +91,51 @@ test('scheduled checks are offered by the plugin\'s due verdict and recorded onc
   // The extension's earlier schedule (due: three hours from 1970) is handed to the plugin once.
   f.workspace.set('agentFactory.mainChat.docsAudit', { interval: 'custom', hours: 3, lastRunAt: 0 });
   let queries = 0, status = 'running';
-  f.manager.controlCenterClient = async () => ({ docsAudit: plugin.docsAudit,
+  f.manager.centers.client = async () => ({ docsAudit: plugin.docsAudit,
     messageAcceptances: async (ids, main) => { queries++; assert.deepEqual([...ids], ['message-a']); assert.equal(main, 'main-a'); return { 'message-a': { agentId: 'main-a-c2', runId: 'run-a' } }; },
     status: async (agentId, runId) => { assert.equal(agentId, 'main-a-c2'); assert.equal(runId, 'run-a'); return { status }; } });
   const other = { ...f.managed, state: { ...f.managed.state, panelId: 'other' } };
   f.manager.panels.set('other', other);
   f.manager.activePanelId = 'main';
-  await f.manager.offerDocsAudit();
+  await f.manager.views.offerDocsAudit();
   const due = f.messages.filter(message => message.type === 'docsAudit.due');
   assert.equal(due.length, 1);
   assert.match(due[0].requests.en, /Periodic documents check/); assert.match(due[0].requests.ko, /정기 문서 점검/);
   assert.equal(plugin.calls[0][0], 'docs-audit-import');
+  assert.equal(f.workspace.get('agentFactory.mainChat.docsAudit'), undefined, 'the old schedule is removed once every known project has its record (unit 30)');
   f.manager.activePanelId = 'other';
-  await f.manager.offerDocsAudit();
+  await f.manager.views.offerDocsAudit();
   assert.equal(f.messages.filter(message => message.type === 'docsAudit.due').length, 1, 'one offer per check interval');
-  assert.equal(await f.manager.recordDocsAudit(other, 'wrong-chat'), false, 'only the chat it was offered to records the check');
-  assert.deepEqual(await Promise.all([f.manager.recordDocsAudit(f.managed, 'message-a'), f.manager.recordDocsAudit(f.managed, 'message-a')]), [true, true]);
+  assert.equal(await f.manager.views.recordDocsAudit(other, 'wrong-chat'), false, 'only the chat it was offered to records the check');
+  assert.deepEqual(await Promise.all([f.manager.views.recordDocsAudit(f.managed, 'message-a'), f.manager.views.recordDocsAudit(f.managed, 'message-a')]), [true, true]);
   const running = await f.manager.docsAudits.records('/project');
   assert.equal(running.length, 1);
   assert.equal(running[0].status, 'running'); assert.equal(running[0].agentId, 'main-a-c2');
   status = 'failed';
   assert.equal((await f.manager.docsAudits.records('/project'))[0].status, 'failed', 'refresh reads the actual state');
   assert.equal(queries, 1, 'the plugin keeps accepted identities, so later reads do not ask again');
-  f.manager.controlCenterClient = async () => { throw new Error('offline'); };
+  f.manager.centers.client = async () => { throw new Error('offline'); };
   assert.equal((await f.manager.docsAudits.records('/project'))[0].status, 'unavailable', 'history remains visible while the runtime is offline');
+});
+
+// Unit 30 (사용자님 2026-12-03, message 8a5f46ba): the extension's old documents check keys go once the plugin holds the
+// records. The schedule was one for the whole workspace, so it stays while another project of the workspace has not
+// confirmed its own record yet; a project's records go with its confirmation, and nothing changes the second time.
+test('the old documents check schedule stays while another project has not taken it', async t => {
+  const f = fixture();
+  const plugin = pluginAudit(t);
+  f.managed.state.projectRoot = '/project'; f.managed.state.agentId = 'main-a';
+  const record = { messageId: 'old', requestedAt: 1, agentId: 'main-a' };
+  f.workspace.set('agentFactory.sidebar.agents', [{ panelId: 'elsewhere', title: 'Elsewhere', role: 'main', projectRoot: '/elsewhere' }]);
+  f.workspace.set('agentFactory.mainChat.docsAudit', { interval: 'custom', hours: 3, lastRunAt: 0 });
+  f.workspace.set('agentFactory.mainChat.docsAudit.records', { '/project': [record], '/elsewhere': [record] });
+  f.manager.centers.client = async () => ({ docsAudit: plugin.docsAudit, messageAcceptances: async () => ({}), status: async () => ({ status: 'unknown' }) });
+  await f.manager.docsAudits.view('/project');
+  assert.deepEqual(JSON.parse(JSON.stringify(f.workspace.get('agentFactory.mainChat.docsAudit.records'))), { '/elsewhere': [record] });
+  assert.deepEqual(JSON.parse(JSON.stringify(f.workspace.get('agentFactory.mainChat.docsAudit'))), { interval: 'custom', hours: 3, lastRunAt: 0 }, 'the other project still needs it');
+  await f.manager.docsAudits.view('/project');
+  assert.equal(plugin.calls.filter(call => call[0] === 'docs-audit-import').length, 1, 'imported once');
+  assert.deepEqual(JSON.parse(JSON.stringify(f.workspace.get('agentFactory.mainChat.docsAudit.records'))), { '/elsewhere': [record] });
 });
 
 test('automatic document checks keep their Main runtime route', async t => {
@@ -122,8 +143,8 @@ test('automatic document checks keep their Main runtime route', async t => {
   const plugin = pluginAudit(t);
   f.managed.state.projectRoot = '/project'; f.managed.state.agentId = 'main-a';
   f.workspace.set('agentFactory.mainChat.docsAudit', { interval: 'custom', hours: 3, lastRunAt: 0 });
-  f.manager.controlCenterClient = async () => ({ docsAudit: plugin.docsAudit, messageAcceptances: async () => ({}), status: async () => ({ status: 'unknown' }) });
-  await f.manager.offerDocsAudit();
+  f.manager.centers.client = async () => ({ docsAudit: plugin.docsAudit, messageAcceptances: async () => ({}), status: async () => ({ status: 'unknown' }) });
+  await f.manager.views.offerDocsAudit();
   const routes = [];
   f.manager.workUnits.refresh = f.manager.workUnits.warnDirectBranch = f.manager.ensureSudoBroker = async () => {};
   f.manager.chatQueue.outbox = () => undefined;
@@ -192,6 +213,28 @@ test('notifications respect focus, category, deduplication and sound without awa
   assert.equal(f.notices.length, 3);
 });
 
+test('a helper notification is told once per loop and kind, and its action selects the helper in the chat', async () => {
+  const f = fixture();
+  f.vscode.window.state.focused = false;
+  let answer;
+  f.vscode.window.showInformationMessage = (...args) => { f.notices.push(args); return new Promise(resolve => { answer = () => resolve(args[1]); }); };
+  const helper = { agentId: 'helper-a', loopId: 'loop-a', title: 'Read the tests' };
+  f.manager.general.notifyHelper(f.managed, 'completed', helper);
+  f.manager.general.notifyHelper(f.managed, 'completed', helper);
+  assert.equal(f.notices.length, 1);
+  assert.match(f.notices[0][0], /Read the tests/);
+  const revealed = [];
+  f.managed.panel.reveal = () => revealed.push('panel');
+  answer();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual({ ...f.messages.at(-1) }, { type: 'helper.reveal', agentId: 'helper-a', loopId: 'loop-a' });
+  f.manager.general.notifyHelper(f.managed, 'failed', helper);
+  assert.equal(f.notices.length, 2, 'Another kind of the same loop is told again');
+  f.managed.disposed = true;
+  f.manager.general.notifyHelper(f.managed, 'decision', { ...helper, loopId: 'loop-b' });
+  assert.equal(f.notices.length, 2, 'A closed chat tells nothing');
+});
+
 test('startup restores last selected chat once and leaves saved history intact for new-chat mode', async () => {
   const f = fixture();
   f.manager.panels.clear();
@@ -219,7 +262,7 @@ test('controller status and decision callbacks deliver the corresponding notific
   f.manager.connectRuntime = async () => ({ available: true, client: {} });
   f.manager.scheduleAgentList = () => {};
   f.manager.bots.broadcastCompanion = () => {};
-  await f.manager.createController(f.managed);
+  await f.manager.sessions.createController(f.managed);
   const controller = f.managed.controller;
   controller.currentRunId = 'run-live';
   controller.events.onStatusObserved('running');

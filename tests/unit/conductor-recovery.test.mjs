@@ -288,9 +288,9 @@ test("a conductor tab restored after the designation was lost keeps its conducto
   await f.manager.revive(restored, state);
   const managed = f.live()[0];
   assert.equal(f.manager.isConductorChat(managed.state), false, "no designation yet");
-  f.manager.renameFlowChat(managed.state);
+  f.manager.conductors.renameFlowChat(managed.state);
   f.manager.controlCenterWindows().recordFlow(root, original.chatId, "지휘자", { route: { messageId: "after", producer: "chat", revision: 1, status: "waiting",
-    agentId: "main-0775", observedAt: "2026-11-25T00:00:00Z" } }, f.manager.recordedFlowRole(managed.state));
+    agentId: "main-0775", observedAt: "2026-11-25T00:00:00Z" } }, f.manager.conductors.recordedFlowRole(managed.state));
   assert.equal(recorded(f, original.chatId).sessionRole, "conductor", "recording never turns the conductor record into a soloist");
   await f.manager.setConductorEnabled(true);
   assert.equal(f.created.length, 0, "the restored tab itself is the conductor");
@@ -315,8 +315,8 @@ test("concurrent ON requests on a fresh project open one conductor chat", async 
 });
 
 // Unit E8: the designation this workspace kept before (workspace state) is recorded in the plugin once, ON or OFF as it
-// was; the old keys stay where they are (removing them is a finishing decision).
-test("the designation this workspace kept is imported once, OFF as it was, and its keys stay", async t => {
+// was. Unit 30 (사용자님 2026-12-03, message 8a5f46ba): once the plugin holds the record the old keys are removed.
+test("the designation this workspace kept is imported once, OFF as it was, and its keys are then removed", async t => {
   const chat = { panelId: original.chatId, title: "지휘자", role: "main", projectRoot: root, agentId: "main-0775" };
   const workspace = { [DESIGNATED]: { [root]: original.chatId }, [ENABLED]: { [root]: false } };
   const f = await fixture({ chats: [chat], workspace }); t.after(() => f.manager.dispose());
@@ -325,8 +325,8 @@ test("the designation this workspace kept is imported once, OFF as it was, and i
   assert.deepEqual([record.chatId, record.agentId, record.enabled], [original.chatId, "main-0775", false]);
   assert.equal(f.manager.conductorEnabled(), false);
   assert.equal(f.manager.isConductorChat(chat), true);
-  assert.deepEqual(JSON.parse(JSON.stringify(f.workspaceState.get(DESIGNATED))), workspace[DESIGNATED], "the old keys are not deleted");
-  assert.deepEqual(JSON.parse(JSON.stringify(f.workspaceState.get(ENABLED))), workspace[ENABLED]);
+  assert.equal(f.workspaceState.get(DESIGNATED), undefined, "the old keys are removed after the import");
+  assert.equal(f.workspaceState.get(ENABLED), undefined);
   const ons = () => f.plugin.calls.filter(call => call[0] === "conductor-on").length;
   const imported = ons();
   assert.equal(imported, 1);

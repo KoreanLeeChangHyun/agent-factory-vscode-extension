@@ -19,6 +19,8 @@
     if (!["hour", "day", "month"].includes(filters.unit)) filters.unit = "day";
     if (!["inputTokens", "outputTokens", "cachedInputTokens"].includes(filters.metric)) filters.metric = "inputTokens";
     const node = (tag, text, cls) => { const element = document.createElement(tag); if (text !== undefined) element.textContent = text; if (cls) element.className = cls; return element; };
+    // A ? tip beside a heading or value holds how a figure is counted (docs/skills/rule-ui-design §3).
+    const helpTip = text => globalThis.AgentFactoryComponents.helpTip(text, { label: t("helpTip.label") });
     const svgNode = (tag, attributes, text) => { const element = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value)); if (text !== undefined) element.textContent = text; return element; };
     const number = value => value.toLocaleString(language);
     const amount = value => value === null ? t("meter.unknown") : number(value);
@@ -389,8 +391,10 @@
       if (filters.providers?.length === 1) stats.dataset.tokenProvider = data.providerKey(filters.providers[0]);
       for (const key of ["inputTokens", "outputTokens", "cachedInputTokens"]) {
         const card = node("section", undefined, "dashboard-stat"), notes = node("div", undefined, "dashboard-stat-notes"); card.dataset.metric = key; card.setAttribute("aria-label", t("dashboard." + key));
-        card.append(node("h2", t("dashboard." + key)), node("strong", amount(totals.tokens[key].value), "dashboard-stat-value"));
-        if (key === "cachedInputTokens") notes.append(node("small", t("dashboard.cacheSubset"), "dashboard-data-note"));
+        const heading = node("h2", t("dashboard." + key));
+        // What a metric counts is a ? tip beside its name (Human 2026-12-03, message d9579d68), not a caption under it.
+        if (key === "cachedInputTokens") heading.append(helpTip(t("dashboard.cacheSubset")));
+        card.append(heading, node("strong", amount(totals.tokens[key].value), "dashboard-stat-value"));
         const metric = totals.tokens[key];
         if (metric.value !== null && metric.complete < totals.runs) notes.append(node("small", t("dashboard.coverage", metric.complete, totals.runs), "dashboard-partial"));
         const change = comparison(metric, previous.tokens[key], totals.runs, previous.runs);
@@ -468,10 +472,9 @@
           chart.append(svgNode("text", { x: Math.min(x + step / 2, left + width - 30), y: 92, "text-anchor": "middle", class: "dashboard-axis-label" }, text));
         }
       });
-      const notes = [t("dashboard.utc")];
-      if (buckets.some(bucket => bucket.summary.tokens[filters.metric].value !== null && bucket.summary.tokens[filters.metric].complete < bucket.runs.length)) notes.push(t("dashboard.partialBars"));
+      if (buckets.some(bucket => bucket.summary.tokens[filters.metric].value !== null && bucket.summary.tokens[filters.metric].complete < bucket.runs.length)) container.querySelector(".dashboard-section-header h2")?.append(helpTip(t("dashboard.partialBars")));
       plotFrame.append(chart);
-      const note = node("p", notes.join(" · "), "dashboard-data-note dashboard-chart-note dashboard-notice"); note.title = note.textContent; container.append(note);
+      const note = node("p", t("dashboard.utc"), "dashboard-data-note dashboard-chart-note dashboard-notice"); note.title = note.textContent; container.append(note);
     }
     function drawTable(runs, range) {
       const section = node("section", undefined, "dashboard-breakdown"); section.setAttribute("aria-label", t("dashboard.breakdown")); section.append(node("h2", t("dashboard.breakdown")));
@@ -507,7 +510,8 @@
     }
     function drawComposition(selected) {
       const value = data.composition(selected), section = node("section", undefined, "dashboard-composition");
-      section.append(node("h2", t("dashboard.composition")));
+      const heading = node("h2", t("dashboard.composition")); section.append(heading);
+      if (value.total) heading.append(helpTip(t("dashboard.compositionMethod")));
       const note = node("p", t(value.total ? "dashboard.compositionBase" : "dashboard.noComposition", number(value.total || 0), number(value.measured), number(selected.length)), "dashboard-data-note dashboard-notice"); note.title = note.textContent; section.append(note);
       const list = node("div", undefined, "dashboard-ratio-list");
       for (const [key, count] of Object.entries(value.parts)) {
@@ -568,7 +572,7 @@
         skill: bucket.runs.filter(run => skills.has(key(run))), document: bucket.runs.filter(run => documents.has(key(run))),
         known: bucket.runs.filter(run => complete.has(key(run))).length }));
       const section = node("section", undefined, "dashboard-analysis-trend");
-      const header = node("header", undefined, "dashboard-section-header"); header.append(node("h2", t("dashboard.resourceTrend")));
+      const header = node("header", undefined, "dashboard-section-header"); header.append(node("h2", t("dashboard.resourceTrend"))); header.firstChild.append(helpTip(t("dashboard.resourceTrendNote")));
       const legend = node("div", undefined, "dashboard-analysis-legend");
       for (const kind of ["skill", "document"]) { const label = node("span", t("dashboard.resource." + kind)); label.dataset.series = kind; legend.append(label); }
       header.append(legend); section.append(header);
@@ -602,7 +606,7 @@
         chart.append(group);
         if (index % stride === 0) chart.append(svgNode("text", { x: x + step / 2, y: 132, "text-anchor": "middle", class: "dashboard-axis-label" }, label));
       });
-      section.append(chart, node("p", "UTC · " + t("dashboard.unit." + unit) + " · " + t("dashboard.resourceTrendNote"), "dashboard-data-note")); target.append(section);
+      section.append(chart, node("p", "UTC · " + t("dashboard.unit." + unit), "dashboard-data-note")); target.append(section);
     }
     function renderAnalysis(selected) {
       if (!["resources", "questions"].includes(activeTab)) return;
@@ -640,7 +644,10 @@
           ["documents", t("dashboard.referencedDocuments"), tracked ? number(count("document")) : "—"],
           ["reach", t("dashboard.referenceShare"), tracked ? percentage(current.referenced.length / tracked * 100) : "—", t("dashboard.referenceBase", number(current.referenced.length), number(tracked))]
         ]);
-        target.append(node("p", t("dashboard.resourceCoverage", number(tracked), number(selected.runs.length)) + (current.partial ? " · " + t("dashboard.partialActivities", number(current.partial)) : ""), "dashboard-data-note"));
+        const coverage = node("p", t("dashboard.resourceCoverage", number(tracked), number(selected.runs.length)) + (current.partial ? " · " + t("dashboard.partialActivities", number(current.partial)) : ""), "dashboard-data-note");
+        // How skills and documents are counted is a ? tip on the coverage line (Human 2026-12-03, message d9579d68).
+        coverage.append(" ", helpTip(t("dashboard.resourceMethod")));
+        target.append(coverage);
         const rankings = node("div", undefined, "dashboard-analysis-rankings");
         for (const kind of ["skill", "document"]) {
           const section = node("section", undefined, "dashboard-resource-section"); section.dataset.resourceKind = kind;
@@ -670,7 +677,6 @@
           rankings.append(section);
         }
         target.append(rankings); resourceTrend(target, selected, current, register);
-        target.append(node("p", t("dashboard.resourceMethod"), "dashboard-data-note"));
       } else {
         const previous = data.activity(selected.previous, analysis, runs), comparable = selected.bounds.previousFrom !== undefined && previous.questionCount > 0;
         const largest = current.questions[0], unclassified = current.questions.find(group => group.key === "unclassified")?.runs.length || 0;
@@ -694,7 +700,8 @@
             register(group.key, label, t("dashboard.analysisCount", number(group.runs.length)), group.runs, button, comparable ? prior : []);
           }
         }
-        target.append(section, node("p", t("dashboard.questionMethod", number(current.questionCount)), "dashboard-data-note"));
+        section.firstChild.append(helpTip(t("dashboard.questionMethod")));
+        target.append(section, node("p", t("dashboard.questionMessages", number(current.questionCount)), "dashboard-data-note"));
         target.append(node("p", t("dashboard.questionCoverage", number(current.questionObserved), number(current.eligible)) + (comparable ? " · " + t("dashboard.previousCoverage", number(previous.questionObserved), number(previous.eligible)) : ""), "dashboard-data-note"));
       }
       const checked = node("p", (analysisError ? t("dashboard.analysisRefreshFailed") + " · " : "") + t("dashboard.checked", timestamp(analysisAt)), "dashboard-data-note dashboard-analysis-checked dashboard-notice"); checked.title = checked.textContent; target.append(detail, checked);

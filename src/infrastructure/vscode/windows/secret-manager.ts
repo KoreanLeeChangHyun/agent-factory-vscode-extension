@@ -119,6 +119,7 @@ async function render(webview: vscode.Webview, extensionUri: vscode.Uri): Promis
     "{{focusScriptUri}}": uri("js", "focus-modality.js"),
     "{{localizationScriptUri}}": uri("js", "localization.js"),
     "{{sealScriptUri}}": uri("js", "seal-for-host.js"),
+    "{{helpTipScriptUri}}": uri("js", "shared", "components", "help-tip.js"),
     "{{scriptUri}}": uri("js", "secret-manager.js")
   };
   return withPageLoader(Object.entries(replacements).reduce((html, [placeholder, value]) => html.replaceAll(placeholder, escapeAttribute(value)), template), nonce, webview);

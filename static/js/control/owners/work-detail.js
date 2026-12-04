@@ -14,7 +14,7 @@ globalThis.AgentFactoryWorkDetail = function (host) {
   const recipient = make("div", "", "work-recipient"), target = make("span"), write = make("button", t("work.write"), "maestro-button"); write.type = "button"; recipient.append(target, write);
   const conversation = make("div", "", "work-conversation"), execution = make("section", "", "work-execution"), result = make("section", "", "work-result"), controls = make("section", "", "work-controls");
   const controlStatus = make("p", "", "work-control-status"), related = make("div", "", "work-related"); controls.append(controlStatus, related);
-  for (const id of ["maestro-detail", "conductor-queue-workers", "performers", "role-pools"]) { const node = document.getElementById(id); if (node) controls.append(node); }
+  for (const id of ["maestro-detail", "performers", "role-pools"]) { const node = document.getElementById(id); if (node) controls.append(node); }
   header.append(back, title, tabs, record); detail.append(header, recipient, message, conversation, execution, result, controls);
   let selected, selectedId = saved.selection, activeTab = "conversation", activeChat, pending, serial = 0, visible = true;
   let model = { nodes: [] };

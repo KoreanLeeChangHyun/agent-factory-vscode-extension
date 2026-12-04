@@ -161,6 +161,8 @@ globalThis.AgentFactoryOwnerModelMenu = function (options) {
     const row = node("div", "", "agent-model-row"); row.dataset.agentRole = role;
     row.setAttribute("role", "group"); row.setAttribute("aria-label", label);
     const name = node("strong", label, "agent-model-name"), icon = roleIcon(role); if (icon) name.prepend(icon);
+    // When a choice applies is a ? tip on the first row (Human 2026-12-03, message d9579d68), not a line under the rows.
+    if (role === "owner") name.append(globalThis.AgentFactoryComponents.helpTip(t("work.owner.model.next"), { label: t("helpTip.label") }));
     row.append(name, modelPicker(role, label, defaultLabel, current, models, base, model => choose(model, model ? current?.reasoningEffort : undefined)),
       effortSlider(role, label, current, base, choose));
     return row;
@@ -193,7 +195,7 @@ globalThis.AgentFactoryOwnerModelMenu = function (options) {
       }
       if (focus) rows.querySelector(`[data-role="${focus[0]}"][data-field="${focus[1] || "model"}"]`)?.focus({ preventScroll: true });
     };
-    menu.append(rows, node("div", t("work.owner.model.next"), "work-owner-model-note"));
+    menu.append(rows);
     menu.addEventListener("keydown", event => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeModelMenu(true); }
     });

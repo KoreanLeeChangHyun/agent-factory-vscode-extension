@@ -134,6 +134,8 @@ button.dashboard-quota-reset:focus-visible { outline: 1px solid var(--vscode-foc
 .dashboard-stat-notes > small { margin: 0; }
 .dashboard-stat-notes > small + small::before { content: " · "; }
 .dashboard-stat h2 { margin: 0; color: var(--af-muted); font-size: 12px; font-weight: 400; }
+/* A ? tip after a heading keeps the shared 4px gap from the heading text (base/components/help-tip.css). */
+.control-dashboard h2 > .af-help-tip { margin-inline-start: var(--af-space-1); }
 .dashboard-stat-value { font-size: 26px; font-weight: 500; line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: end; }
 .dashboard-partial, .dashboard-comparison, .dashboard-data-note, .dashboard-record-count { font-size: 11px; color: var(--af-muted); }
 .dashboard-record-count { margin: 0; }

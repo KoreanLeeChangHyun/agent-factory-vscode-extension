@@ -87,6 +87,14 @@
   --af-icon-button-size: 24px;
   --af-badge-height: 18px;
   --af-badge-font-size: 11px;
+  /* Help tip: the ? icon beside a control and its bubble (Human 2026-12-03, message d9579d68). */
+  --af-help-tip-size: 18px;
+  --af-help-tip-icon-size: var(--af-icon-size-small);
+  --af-help-tip-max-width: 320px;
+  /* List rows, the state mark and the column splitter (single-uiux L, the helper column). */
+  --af-list-row-height: 26px;
+  --af-state-mark-size: var(--af-status-icon-size);
+  --af-splitter-width: 6px;
 }
 @media (forced-colors: active) {
   :root {

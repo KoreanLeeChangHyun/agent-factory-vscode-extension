@@ -1,10 +1,11 @@
 import { stripMarkdownLinks } from "../../../../common/plain-text";
 import type { LogKind, LogTokens } from "../../../../protocol/messages";
+import type { RecordKind } from "./log-records";
 
 /** What one stored record means as a step: category, one-line summary, measured duration/tokens and whether it is a low-level record. */
 export interface LogStep { kind: LogKind; summary?: string; durationMs?: number; tokens?: LogTokens; raw?: boolean }
 
-const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const object = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value : undefined;
 const count = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 // Older runs quote the wrapped command with double quotes, newer ones with single quotes.
@@ -34,7 +35,7 @@ export function prose(value: unknown, size = 200): string | undefined {
   return oneLine(plain, size);
 }
 function tokens(value: unknown): LogTokens | undefined {
-  const usage = record(value);
+  const usage = object(value);
   const result: LogTokens = {
     input: count(usage.inputTokens) ?? count(usage.input_tokens), output: count(usage.outputTokens) ?? count(usage.output_tokens),
     cached: count(usage.cachedInputTokens) ?? count(usage.cached_input_tokens)
@@ -54,30 +55,31 @@ export function requestSummary(body: string): string | undefined {
   if (label && lines.length > 1) return oneLine(/^Engine workflow result/i.test(label) ? "엔진 작업 결과 알림" : label);
   if (label) {
     try {
-      const data = record(JSON.parse(lines.slice(1).join("\n")));
-      const completion = record(data.completion);
-      return oneLine(join(label, text(completion.work) || text(data.status), text(record(data.controlCenter).deliveryKind)));
+      const data = object(JSON.parse(lines.slice(1).join("\n")));
+      const completion = object(data.completion);
+      return oneLine(join(label, text(completion.work) || text(data.status), text(object(data.controlCenter).deliveryKind)));
     } catch { /* not a structured notification */ }
   }
   return prose(lines.find(line => !line.startsWith("[") && !line.startsWith("{")) ?? lines[0] ?? inner);
 }
-export function fileStep(source: string, body: string, value: unknown): LogStep {
-  const item = record(value);
-  if (source === "request.md") return { kind: "request", summary: requestSummary(body) };
-  // result.md repeats the final reply already shown as the response step.
-  if (source === "result.md") return { kind: "result", summary: prose(body), raw: true };
-  if (source === "state.json") return { kind: "record", summary: join(text(item.status), text(item.role), text(item.provider), text(item.model)), raw: true };
-  if (source === "receipt.json") {
+/** A whole run file as a step, by what it records (the plugin names it: `log-records.ts` `RecordKind`). */
+export function fileStep(record: RecordKind, body: string, value: unknown): LogStep {
+  const item = object(value);
+  if (record === "request") return { kind: "request", summary: requestSummary(body) };
+  // The result repeats the final reply already shown as the response step.
+  if (record === "result") return { kind: "result", summary: prose(body), raw: true };
+  if (record === "state") return { kind: "record", summary: join(text(item.status), text(item.role), text(item.provider), text(item.model)), raw: true };
+  if (record === "receipt") {
     const changed = Array.isArray(item.changedPaths) ? item.changedPaths.length : undefined;
-    return { kind: "result", summary: join(text(item.outcome) || text(item.status), changed !== undefined ? `changed ${changed}` : undefined, text(record(item.tests).status), text(item.error)) };
+    return { kind: "result", summary: join(text(item.outcome) || text(item.status), changed !== undefined ? `changed ${changed}` : undefined, text(object(item.tests).status), text(item.error)) };
   }
-  if (source === "trace-error.json") return { kind: "error", summary: oneLine(item.error ?? body) };
+  if (record === "trace-error") return { kind: "error", summary: oneLine(item.error ?? body) };
   return { kind: "record", summary: join(text(item.stage) || text(item.event)), raw: true };
 }
 
 /** Runtime trace: lifecycle milestones stay visible; mirrored provider events are shown from events.jsonl instead. */
 export function traceStep(event: string, value: unknown): LogStep {
-  const item = record(value), data = record(item.data);
+  const item = object(value), data = object(item.data);
   const status = text(data.status) || text(data.reportedStatus);
   const error = oneLine(data.error);
   if (event === "provider.event") return { kind: "lifecycle", summary: join(text(data.eventType), text(data.itemType), text(data.toolName)), raw: true };
@@ -87,7 +89,7 @@ export function traceStep(event: string, value: unknown): LogStep {
   if (repeated) return { kind: event === "usage.observed" ? "usage" : event.startsWith("result.") || event.startsWith("run.") ? "result" : "lifecycle",
     summary: join(status, text(data.method)), ...(event === "usage.observed" ? { tokens: tokens(data.usage) } : {}), raw: true };
   if (event === "process.exited") return { kind: data.returnCode === 0 ? "lifecycle" : "error", summary: join("exit " + String(data.returnCode ?? "?")), ...(data.returnCode === 0 ? { raw: true } : {}) };
-  if (event === "preflight.checked") return { kind: data.passed === false ? "error" : "lifecycle", summary: join(data.passed === true ? "passed" : data.passed === false ? "failed" : undefined, text(record(data.details).backend)), ...(data.passed === false ? {} : { raw: true }) };
+  if (event === "preflight.checked") return { kind: data.passed === false ? "error" : "lifecycle", summary: join(data.passed === true ? "passed" : data.passed === false ? "failed" : undefined, text(object(data.details).backend)), ...(data.passed === false ? {} : { raw: true }) };
   if (event.startsWith("provider.delivery.")) return { kind: "lifecycle", summary: join(text(data.method)), raw: true };
   if (event.startsWith("result.") || event === "run.terminal" || event === "run.final_state") return { kind: error ? "error" : "result", summary: join(status, error) };
   // The step view shows what the performer did; runtime bookkeeping stays in the opened/raw view, except failures and the
@@ -99,17 +101,17 @@ export function traceStep(event: string, value: unknown): LogStep {
 
 /** Provider stream: tool calls, messages and usage are steps; stream fragments and started/completed duplicates are raw. */
 export function providerStep(value: unknown, completed: ReadonlySet<string>): LogStep {
-  const event = record(value), type = text(event.type) || "";
-  const item = record(event.item), itemType = text(item.type) || "";
+  const event = object(value), type = text(event.type) || "";
+  const item = object(event.item), itemType = text(item.type) || "";
   if (type === "native.delta" || type === "provider.context") return { kind: type === "native.delta" ? "message" : "usage", summary: oneLine(event.text ?? event.usedTokens), raw: true };
   // Goal snapshots repeat the request objective on every update.
-  if (type === "goal.updated") return { kind: "lifecycle", summary: oneLine(record(event.goal).status ?? event.goal), raw: true };
+  if (type === "goal.updated") return { kind: "lifecycle", summary: oneLine(object(event.goal).status ?? event.goal), raw: true };
   if (type === "native.commentary") return { kind: "message", summary: prose(event.text), raw: !text(event.text) };
   if (type === "provider.model") return { kind: "lifecycle", summary: join(text(event.provider), text(event.model)) };
   if (type === "provider.rate_limits") return { kind: "usage", summary: join(count(event.fiveHourUsedPercent) !== undefined ? `5h ${event.fiveHourUsedPercent}%` : undefined, count(event.weeklyUsedPercent) !== undefined ? `7d ${event.weeklyUsedPercent}%` : undefined) };
   if (type === "token.usage") {
-    const usage = record(event.tokenUsage), last = tokens(record(usage.last)) ?? {};
-    const context = count(record(usage.last).totalTokens), window = count(usage.modelContextWindow);
+    const usage = object(event.tokenUsage), last = tokens(object(usage.last)) ?? {};
+    const context = count(object(usage.last).totalTokens), window = count(usage.modelContextWindow);
     return { kind: "usage", tokens: { ...last, ...(context !== undefined ? { context } : {}), ...(window !== undefined ? { window } : {}) } };
   }
   // Usage is shown by token.usage; turn.completed is a usage row only in streams that have no token.usage.
@@ -125,7 +127,7 @@ export function providerStep(value: unknown, completed: ReadonlySet<string>): Lo
   const keyArgument = (value: unknown): string | undefined => {
     let args: unknown = value;
     if (typeof value === "string") { try { args = JSON.parse(value); } catch { return value; } }
-    const fields = record(args);
+    const fields = object(args);
     for (const key of ["command", "file_path", "pattern", "query", "url", "notebook_path", "path", "description", "prompt"]) if (text(fields[key])) return text(fields[key]);
     return Object.values(fields).map(text).find(Boolean);
   };
@@ -136,9 +138,9 @@ export function providerStep(value: unknown, completed: ReadonlySet<string>): Lo
       const command = text(item.command) || "";
       return result("tool", join("Bash", short((([, single, double]) => single ?? double)(shellPrefix.exec(command) ?? []) ?? command), typeof item.exit_code === "number" && item.exit_code !== 0 ? "exit " + item.exit_code : undefined));
     }
-    case "file_change": return result("file", (Array.isArray(item.changes) ? item.changes : []).map(change => String(record(change).path || "").split("/").pop()).filter(Boolean).join(", "));
+    case "file_change": return result("file", (Array.isArray(item.changes) ? item.changes : []).map(change => String(object(change).path || "").split("/").pop()).filter(Boolean).join(", "));
     case "web_search": case "webSearch": {
-      const action = record(item.action), queries = Array.isArray(action.queries) ? action.queries.filter(query => typeof query === "string") : [];
+      const action = object(item.action), queries = Array.isArray(action.queries) ? action.queries.filter(query => typeof query === "string") : [];
       return result("tool", join("WebSearch", text(item.query) || text(action.query) || queries[0], queries.length > 1 ? `+${queries.length - 1}` : undefined));
     }
     case "mcp_tool_call": {
@@ -148,26 +150,26 @@ export function providerStep(value: unknown, completed: ReadonlySet<string>): Lo
       return result("tool", join(name, short(keyArgument(item.arguments))));
     }
     case "reasoning": {
-      const summary = [item.summary, item.content].flatMap(part => Array.isArray(part) ? part : []).map(part => typeof part === "string" ? part : text(record(part).text)).find(Boolean);
+      const summary = [item.summary, item.content].flatMap(part => Array.isArray(part) ? part : []).map(part => typeof part === "string" ? part : text(object(part).text)).find(Boolean);
       return result("reasoning", undefined, summary ? { summary: prose(summary) } : { raw: true });
     }
     case "agent_message": {
       const message = text(item.text) || "";
       let summary: unknown = message;
-      try { summary = record(JSON.parse(message)).resultText ?? message; } catch { /* plain message text */ }
+      try { summary = object(JSON.parse(message)).resultText ?? message; } catch { /* plain message text */ }
       return result("message", undefined, { summary: prose(summary) });
     }
     case "userMessage": case "user_message": {
-      const content = (Array.isArray(item.content) ? item.content : []).map(part => text(record(part).text)).find(Boolean) || text(item.text) || "";
-      // request.md already shows the request; the provider echo of it is a raw record.
+      const content = (Array.isArray(item.content) ? item.content : []).map(part => text(object(part).text)).find(Boolean) || text(item.text) || "";
+      // The run request already shows the request; the provider echo of it is a raw record.
       return result("request", requestSummary(content), { raw: true });
     }
     default: return result("tool", join(itemType, text(item.name) || text(item.tool), text(item.status)));
   }
 }
 
-/** provider.jsonl is the wire transcript; it remains searchable and visible on request. */
+/** The provider wire transcript; it remains searchable and visible on request. */
 export function wireStep(value: unknown): LogStep {
-  const data = record(record(value).data), body = record(data.body);
+  const data = object(object(value).data), body = object(data.body);
   return { kind: "wire", summary: join(text(data.direction), text(body.method) || (body.result !== undefined ? "result" : body.error !== undefined ? "error" : undefined), body.id !== undefined ? "#" + String(body.id) : undefined), raw: true };
 }

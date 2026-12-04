@@ -110,7 +110,33 @@ globalThis.AgentFactoryChat.history = function (host) {
   conversationOlder.classList.add("history-control");
   conversationMessages.before(conversationStatus, conversationRetry);
   conversationRetry.addEventListener("click", () => readSavedConversation(conversationAppending));
-  conversationList.append(historyEmpty("ui.conversation.empty"));
+  // The list is titled by each conversation's first message and searched like the quick jump (single-uiux H, G1).
+  const conversationSearch = document.createElement("input");
+  conversationSearch.id = "conversation-history-search";
+  conversationSearch.type = "search";
+  conversationSearch.className = "chat-list-search";
+  conversationSearch.setAttribute("aria-controls", "conversation-history-list");
+  const conversationCount = document.createElement("div");
+  conversationCount.id = "conversation-history-count";
+  conversationCount.className = "conversation-history-count";
+  conversationCount.setAttribute("role", "status");
+  conversationList.before(conversationSearch, conversationCount);
+  let savedConversations = [];
+  let conversationListError;
+  conversationSearch.addEventListener("input", renderConversationList);
+  conversationSearch.addEventListener("keydown", event => {
+    const first = conversationList.querySelector(".conversation-history-entry");
+    if (event.key === "ArrowDown" && first) {
+      event.preventDefault();
+      first.focus();
+    }
+    // As in the quick jump, Enter opens the first result.
+    if (event.key === "Enter" && first && !event.isComposing && event.keyCode !== 229 && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      first.click();
+    }
+  });
+  renderConversationList();
   document.getElementById("conversation-reader-close").addEventListener("click", () => conversationReader.close());
   conversationReader.addEventListener("close", function () {
     conversationReadId++;
@@ -139,20 +165,54 @@ globalThis.AgentFactoryChat.history = function (host) {
   }
 
   function showConversationList(message) {
-    conversationList.replaceChildren();
     globalThis.AgentFactoryLoading.refreshing(conversationList, false);
-    if (message.error) {
-      const error = historyEmpty("ui.conversation.empty");
-      error.textContent = t("ui.conversation.failed", message.error);
-      conversationList.append(error);
-      return;
-    }
-    for (const entry of message.conversations || []) {
+    conversationListError = message.error;
+    savedConversations = message.error ? [] : (message.conversations || []);
+    renderConversationList();
+  }
+
+  function oneLine(text) { return String(text ?? "").replace(/\s+/g, " ").trim(); }
+
+  function renderConversationList() {
+    const components = globalThis.AgentFactoryComponents;
+    const textMatch = components.textMatch;
+    const locale = document.documentElement.lang || undefined;
+    conversationSearch.placeholder = t("ui.conversation.search");
+    conversationSearch.setAttribute("aria-label", t("ui.conversation.search"));
+    const typed = conversationSearch.value.trim();
+    const query = textMatch.fold(typed, locale);
+    const listed = savedConversations.map(entry => ({ entry, questions: (Array.isArray(entry.questions) ? entry.questions : []).map(oneLine).filter(Boolean) }));
+    const shown = query ? listed.filter(item => item.questions.some(question => textMatch.fold(question, locale).includes(query))) : listed;
+    conversationSearch.hidden = conversationCount.hidden = Boolean(conversationListError) || !listed.length;
+    conversationCount.textContent = query ? t("ui.conversation.matches", shown.length, listed.length) : t("ui.conversation.count", listed.length);
+    const fragment = document.createDocumentFragment();
+    for (const { entry, questions } of shown) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "setting-option conversation-history-entry";
       const date = new Date(entry.startedAt);
-      button.textContent = t("ui.conversation.entry", Number.isNaN(date.getTime()) ? entry.startedAt : date.toLocaleString(), entry.runCount);
+      const meta = t("ui.conversation.entry", Number.isNaN(date.getTime()) ? entry.startedAt : date.toLocaleString(), entry.runCount);
+      const title = document.createElement("span");
+      title.className = "conversation-history-title";
+      // An older plugin gives no messages: the date and request count stay the title, as before.
+      const first = questions[0];
+      if (first) textMatch.mark(title, first, textMatch.fold(first, locale).includes(query) ? query : "", locale);
+      else title.textContent = meta;
+      button.append(title);
+      if (first) {
+        const details = document.createElement("span");
+        details.className = "conversation-history-meta";
+        details.textContent = meta;
+        button.append(details);
+      }
+      // A match in a later message shows the words around it.
+      const later = query && !textMatch.fold(first, locale).includes(query) ? questions.find(question => textMatch.fold(question, locale).includes(query)) : undefined;
+      if (later) {
+        const match = document.createElement("span");
+        match.className = "conversation-history-match";
+        textMatch.mark(match, textMatch.snippet(later, query, locale), query, locale);
+        button.append(match);
+      }
       button.addEventListener("click", function () {
         selectedConversationId = entry.conversationId;
         conversationBefore = undefined;
@@ -161,9 +221,39 @@ globalThis.AgentFactoryChat.history = function (host) {
         conversationReader.showModal();
         readSavedConversation(false);
       });
-      conversationList.append(button);
+      button.addEventListener("keydown", moveInConversationList);
+      fragment.append(button);
     }
-    if (!conversationList.children.length) conversationList.append(historyEmpty("ui.conversation.empty"));
+    if (conversationListError) {
+      fragment.append(components.emptyState(t("ui.conversation.failed", conversationListError), "history-empty", {
+        label: t("feedback.history.retry"), onClick: event => { event.stopPropagation(); requestConversations(); } }));
+    } else if (!shown.length && query) {
+      fragment.append(components.emptyState(t("ui.conversation.no.matches", typed), "history-empty", {
+        label: t("ui.empty.clear.search"), onClick: event => {
+          // The list is replaced before the outside-click handler sees the click.
+          event.stopPropagation();
+          conversationSearch.value = "";
+          renderConversationList();
+          conversationSearch.focus();
+        } }));
+    } else if (!shown.length) fragment.append(components.emptyState(t("ui.conversation.empty"), "history-empty"));
+    conversationList.replaceChildren(fragment);
+  }
+
+  function requestConversations() {
+    conversationListError = undefined;
+    conversationList.replaceChildren(globalThis.AgentFactoryLoading.skeleton(t("ui.conversation.loading"), 4, "history-empty"));
+    vscode.postMessage({ type: "conversations.request" });
+  }
+
+  // Up and down move through the results; up from the first returns to the search, as in the quick jump.
+  function moveInConversationList(event) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const entries = Array.from(conversationList.querySelectorAll(".conversation-history-entry"));
+    const index = entries.indexOf(event.currentTarget);
+    event.preventDefault();
+    const target = event.key === "ArrowDown" ? entries[index + 1] : index === 0 && !conversationSearch.hidden ? conversationSearch : entries[index - 1];
+    target?.focus();
   }
 
   function showSavedConversation(message) {

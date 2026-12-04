@@ -261,6 +261,9 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await value('inputTokens').innerText(), '1,800');
   assert.equal(await value('cachedInputTokens').innerText(), '500');
   assert.match(await page.locator('[data-metric="cachedInputTokens"]').innerText(), /2\/3/, 'Partial cache totals remain visibly partial');
+  // What cached input counts is a ? tip beside its name (Human 2026-12-03, message d9579d68), not a caption.
+  assert.equal(await page.locator('[data-metric="cachedInputTokens"] h2 .af-help-tip-bubble').textContent(), '입력 토큰에 포함');
+  assert.doesNotMatch(await page.locator('[data-metric="cachedInputTokens"]').innerText(), /입력 토큰에 포함/);
   assert.equal(await page.locator('.dashboard-breakdown .dashboard-table tbody tr').count(), 3);
   const beforePoll=await latest('usage.request'),beforePollingBody=await page.locator('.dashboard-body').boundingBox();
   await page.evaluate(()=>{
@@ -441,6 +444,10 @@ exports.checkControlDashboard = async function (page) {
   assert.match(await page.locator('.dashboard-composition').innerText(), /1,980/);
   const composition = await page.locator('.dashboard-composition progress').evaluateAll(nodes => nodes.reduce((sum, node) => sum + node.value, 0));
   assert.ok(Math.abs(composition - 100) < 0.0001, 'Composition excludes cache double counting');
+  // How figures are counted sits in ? tips beside section headings; the lines below them keep only data (Human 2026-12-04, message 93597034).
+  assert.match(await page.locator('.dashboard-composition h2 .af-help-tip-bubble').textContent(), /캐시 입력은 입력에 들어 있어 한 번만 셉니다/);
+  assert.doesNotMatch(await page.locator('.dashboard-composition').innerText(), /캐시 입력은/);
+  assert.equal(await page.locator('.dashboard-chart-note').innerText(), 'UTC', 'The chart note keeps only the time zone; partial bars are explained in a tip');
   await showTab('resources');
   assert.equal((await latest('usage.request')).analysis, true);
   await report({ runs: analysisRows, analysis: [
@@ -449,6 +456,10 @@ exports.checkControlDashboard = async function (page) {
     { agentId: c.agentId, runId: c.runId, resourceState: 'missing', resources: [] }
   ] });
   assert.match(await page.locator('#dashboard-panel-resources').innerText(), /실행 2\/3건/);
+  assert.match(await page.locator('#dashboard-panel-resources p .af-help-tip-bubble').textContent(), /^기록에서 확인된 스킬 호출과 문서 읽기 요청입니다/);
+  assert.match(await page.locator('#dashboard-panel-resources .dashboard-analysis-trend h2 .af-help-tip-bubble').textContent(), /^한 실행이 스킬·문서에 각각 포함될 수 있습니다/);
+  assert.doesNotMatch(await page.locator('#dashboard-panel-resources').innerText(), /한 실행이 스킬·문서에/);
+  assert.doesNotMatch(await page.locator('#dashboard-panel-resources').innerText(), /기록에서 확인된 스킬 호출/);
   assert.equal(await page.locator('#dashboard-panel-resources .dashboard-analysis-runs').count(), 0, 'The initial analysis view is charts, not a run list');
   assert.equal(await page.locator('[data-analysis-metric="reach"] dd').innerText(), '100%', 'Reference share uses readable streams, not missing records');
   assert.equal(await page.locator('.dashboard-activity-plot').count(), 1, 'Resource activity is presented over time');
@@ -460,7 +471,9 @@ exports.checkControlDashboard = async function (page) {
   await page.locator('#dashboard-panel-resources .dashboard-analysis-runs button').click();
   assert.equal((await latest('logs.read.request')).query.runId, a.runId);
   await showTab('questions');
-  assert.match(await page.locator('#dashboard-panel-questions').innerText(), /규칙으로 추정/);
+  assert.match(await page.locator('.dashboard-question-distribution h2 .af-help-tip-bubble').textContent(), /^문구 규칙으로 메시지마다 주된 목적을 추정합니다/);
+  assert.doesNotMatch(await page.locator('#dashboard-panel-questions').innerText(), /규칙으로 추정/);
+  assert.match(await page.locator('#dashboard-panel-questions').innerText(), /기록된 사용자 메시지 \d+건/);
   assert.match(await page.locator('[data-analysis-group="research"]').innerText(), /50%/);
   assert.match(await page.locator('[data-analysis-group="unclassified"]').innerText(), /미분류[\s\S]*50%/);
   assert.equal(await page.locator('#dashboard-panel-questions .dashboard-analysis-runs').count(), 0, 'Question source messages are not rendered until a category is selected');

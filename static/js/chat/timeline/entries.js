@@ -47,7 +47,8 @@ globalThis.AgentFactoryChat.entries = function (host) {
 
   // A notice that repeats while only notices follow it is one line with its count and last time (single-uiux audit #5:
   // a failing background delivery stacked the same error three times, with nothing to act on).
-  function appendNotice(level, text, localization = globalThis.AgentFactoryI18n.describe(text)) {
+  // `helper` names the helper a notice is about ({ key, agentId }); the notice then selects it in the helper column.
+  function appendNotice(level, text, localization = globalThis.AgentFactoryI18n.describe(text), helper) {
     if (typeof text !== "string" || !text) {
       return;
     }
@@ -61,7 +62,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
       repeated.count = (repeated.count || 1) + 1;
       repeated.lastAt = now;
     } else {
-      state.timeline.push({ type: "notice", id: createId(), level, text, localization, at: now });
+      state.timeline.push({ type: "notice", id: createId(), level, text, localization, at: now, ...(helper ? { helper } : {}) });
     }
     renderTimeline();
     persist();

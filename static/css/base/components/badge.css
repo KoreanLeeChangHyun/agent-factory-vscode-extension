@@ -15,3 +15,15 @@
 .af-badge[data-tone="error"] { --af-badge-tone: var(--af-tone-error); }
 .af-badge[data-tone="neutral"] { --af-badge-tone: var(--af-tone-neutral); }
 @media (forced-colors: active) { .af-badge { border: 1px solid CanvasText; } }
+/* Chip: a pressable rounded item with a mark and a one-line label that ends in an ellipsis (single-uiux L, the helper
+   strip). A count chip keeps its whole width; a named chip gives way first. */
+.af-chip {
+  display: inline-flex; flex: 0 1 auto; align-items: center; gap: var(--af-space-1); box-sizing: border-box; min-width: 0; max-width: 60%;
+  height: var(--af-button-height-small); padding: 0 var(--af-space-2); border: 1px solid var(--af-border); border-radius: 999px;
+  background: transparent; color: var(--af-foreground); font: inherit; font-size: .92em; cursor: pointer;
+}
+.af-chip[data-count="true"] { flex: none; max-width: none; }
+.af-chip:hover { background: var(--vscode-list-hoverBackground, var(--af-hover-background)); }
+.af-chip:focus-visible { outline: 1px solid var(--af-focus-color, var(--vscode-focusBorder)); outline-offset: 1px; }
+.af-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (forced-colors: active) { .af-chip { border-color: ButtonText; } }

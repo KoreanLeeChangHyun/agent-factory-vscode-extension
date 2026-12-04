@@ -32,8 +32,8 @@ function fixture({ role = 'conductor', unusable = () => undefined, sessionModels
   const notices = [];
   const managed = { panel: { webview: { postMessage: async message => { notices.push(message); return true; } } },
     state: { panelId: 'chat', title: '지휘자', role: 'main', projectRoot: '/project', agentId: 'main-chat', model: 'claude-sonnet-5-5', ...(sessionModels ? { sessionModels } : {}) } };
-  manager.flowSessionRole = () => role;
-  manager.ownerModelUnusable = unusable;
+  manager.conductors.flowSessionRole = () => role;
+  manager.ownerModels.ownerModelUnusable = unusable;
   manager.rememberAgent = async () => {};
   manager.controlCenterWindows = () => ({ sessionModel: (root, chatId, agentId) => flows.sessionModel(chatId, agentId), ownersChanged() {},
     sessionIdentity: () => undefined, sessionIdentities: () => [] });
@@ -55,7 +55,7 @@ function controllerFor(manager, managed) {
   const controller = new ChatSessionController(runtime, events, 'main-chat', { pollIntervalMs: 0, maxSessions: 5, conductorChat: true,
     sessionIdentity: agentId => { const number = Object.keys(numbers).find(key => numbers[key] === agentId); return number ? { number } : undefined; },
     sessionOwners: () => Object.entries(numbers).map(([number, agentId]) => ({ agentId, number })),
-    sessionModel: agentId => manager.ownerSessionModel(managed, agentId),
+    sessionModel: agentId => manager.ownerModels.ownerSessionModel(managed, agentId),
     router: pluginRules({ answer: () => { throw Error('Pinned and numbered messages are assigned without inference'); } }),
     sessionProvider: async agentId => providers[agentId],
     migrateSession: async (agentId, model) => { migrations.push([agentId, model]); providers[agentId] = /^claude-/.test(model) ? 'claude' : 'codex'; } });
@@ -106,28 +106,28 @@ test('an owner the Human set in its own menu runs on that model, and a new owner
   assert.deepEqual([calls[1].agentId, calls[1].model, calls[1].reasoningEffort], ['main-chat-c2', 'gpt-6-luna', 'low'], 'A session with no run yet starts on the composer model');
   // The new owner's own menu choice applies from its next query.
   managed.state = { ...managed.state, sessionModels: { ...managed.state.sessionModels, 'main-chat-c2': { model: 'claude-sonnet-5-5' } } };
-  assert.deepEqual(plain(manager.ownerSessionModel(managed, 'main-chat-c2')), { model: 'claude-sonnet-5-5' });
+  assert.deepEqual(plain(manager.ownerModels.ownerSessionModel(managed, 'main-chat-c2')), { model: 'claude-sonnet-5-5' });
 });
 
 test('an owner whose model cannot run now keeps it and the chat says so once; a soloist chat follows its composer', async () => {
   const unusable = model => /^claude-/.test(model) ? 'exhausted' : undefined;
   const exhausted = fixture({ unusable, sessionModels: { 'main-chat-c1': { model: 'claude-haiku-5-5', reasoningEffort: 'low' } } });
-  assert.deepEqual(plain(exhausted.manager.ownerSessionModel(exhausted.managed, 'main-chat')), { model: 'claude-opus-5-5', reasoningEffort: 'high' },
+  assert.deepEqual(plain(exhausted.manager.ownerModels.ownerSessionModel(exhausted.managed, 'main-chat')), { model: 'claude-opus-5-5', reasoningEffort: 'high' },
     'The recorded model stays: no move to another model without the Human\'s change');
-  assert.deepEqual(plain(exhausted.manager.ownerSessionModel(exhausted.managed, 'main-chat-c1')), { model: 'claude-haiku-5-5', reasoningEffort: 'low' },
+  assert.deepEqual(plain(exhausted.manager.ownerModels.ownerSessionModel(exhausted.managed, 'main-chat-c1')), { model: 'claude-haiku-5-5', reasoningEffort: 'low' },
     'The chosen model stays');
   assert.deepEqual(plain(exhausted.managed.state.sessionModels), { 'main-chat-c1': { model: 'claude-haiku-5-5', reasoningEffort: 'low' } }, 'The choice is not reset');
-  exhausted.manager.ownerSessionModel(exhausted.managed, 'main-chat');
+  exhausted.manager.ownerModels.ownerSessionModel(exhausted.managed, 'main-chat');
   await new Promise(resolve => setTimeout(resolve, 0));
   const warnings = exhausted.notices.filter(message => message.type === 'host.notice' && message.level === 'warning').map(message => message.text);
   assert.equal(warnings.length, 2, JSON.stringify(warnings));
   assert.match(warnings[0], /claude-opus-5-5/);
   assert.match(warnings[1], /claude-haiku-5-5/);
   const soloist = fixture({ role: 'soloist' });
-  assert.equal(soloist.manager.ownerSessionModel(soloist.managed, 'main-chat'), undefined, 'A single chat keeps following its composer');
+  assert.equal(soloist.manager.ownerModels.ownerSessionModel(soloist.managed, 'main-chat'), undefined, 'A single chat keeps following its composer');
   // Helper choices stay with the recorded owner model.
   const helpers = fixture({ sessionModels: { 'main-chat-c1': { helpers: { work: { model: 'claude-opus-5-5' } } } } });
-  assert.deepEqual(plain(helpers.manager.ownerSessionModel(helpers.managed, 'main-chat-c1')),
+  assert.deepEqual(plain(helpers.manager.ownerModels.ownerSessionModel(helpers.managed, 'main-chat-c1')),
     { helpers: { work: { model: 'claude-opus-5-5' } }, model: 'gpt-6-astra', reasoningEffort: 'medium' });
 });
 
@@ -159,7 +159,7 @@ test('an existing owner with no own or recorded model keeps its provider; the co
 test('a conductor chat ignores a composer request to move its first owner', async () => {
   const { manager, managed } = fixture();
   let moved = false;
-  manager.migrateNow = async () => { moved = true; };
+  manager.sessions.migrateNow = async () => { moved = true; };
   manager.ensureController = async () => {};
   await manager.handleMessage(managed, { type: 'session.migrate', model: 'gpt-6-astra' });
   assert.equal(moved, false);

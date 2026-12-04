@@ -93,47 +93,7 @@ async function checkUnifiedWorkControls(page) {
   assert.equal(rework.agentId, 'worker-b'); assert.deepEqual(rework.rework, { workflowId: 'flow-b', taskId: 'task-b', runId: 'run-b' });
   await emit({ type: 'worker.result', action: 'worker.command', agentId: 'worker-b', commandId: rework.commandId, error: 'rework fixture error' });
   assert.equal(await controls.locator('#maestro-rework-input').inputValue(), '문서 작업에만 재작업');
-  const queueWorker = { id: 'queue-worker', requestId: 'queue-request', chatId: 'chat-main', conductorId: 'queue-conductor',
-    title: '선택한 위임 수행자', status: 'awaiting-approval', version: 3, external: { agentId: 'queue-agent', runId: 'queue-run' } };
-  const queueRequest = { id: 'queue-request', chatId: 'chat-main', conductorId: 'queue-conductor', title: '위임된 요청', status: 'delegated', version: 5, receivedAt: 1 };
-  const queueSnapshot = cursor => emit({ type: 'conductor.snapshot', snapshot: { cursor, rolePools: pool, performers, state: [
-    { key: 'conductor:queue-conductor', version: 1, payload: { id: 'queue-conductor', ordinal: 1 } },
-    { key: 'request:queue-request', version: 5, payload: queueRequest },
-    { key: 'worker:queue-worker', version: queueWorker.version, payload: queueWorker },
-    { key: 'worker:queue-sibling', version: 1, payload: { ...queueWorker, id: 'queue-sibling', title: '다른 수행자', external: { agentId: 'queue-other' } } }
-  ] } });
-  await queueSnapshot(13);
-  assert.equal(await page.locator('#conductor-queue-workers').isVisible(), false, 'Queue controls cannot leak into the global list');
-  const queueQuery = graph.locator('[data-kind="request"]').filter({ hasText: '위임된 요청' }).first();
-  await queueQuery.locator('.work-query-icon').click();
-  await queueQuery.getByRole('button', { name: '제어 · queue-agent', exact: true }).click();
-  await page.getByRole('tab', { name: '제어', exact: true }).click();
-  const queue = controls.locator('#conductor-queue-workers');
-  assert.equal(await queue.locator('[data-delegation-id="queue-sibling"]').count(), 0, 'Only the selected worker is actionable');
-  await queue.getByRole('button', { name: '승인', exact: true }).click();
-  assert.deepEqual(JSON.parse(JSON.stringify(await last('conductor.control'))), { type: 'conductor.control', action: 'approve', delegationId: 'queue-worker', expectedVersion: 3, chatId: 'chat-main' });
-  await queue.getByRole('button', { name: '취소', exact: true }).click();
-  assert.equal((await last('conductor.control')).delegationId, 'queue-worker'); assert.equal((await last('conductor.control')).requestId, undefined);
-  queueWorker.status = 'awaiting-answer'; queueWorker.version = 4; await queueSnapshot(14);
-  await queue.getByLabel('답변 전송', { exact: true }).fill('해당 질문에 대한 답변');
-  await queueSnapshot(15);
-  assert.equal(await queue.getByLabel('답변 전송', { exact: true }).inputValue(), '해당 질문에 대한 답변');
-  assert.equal(await queue.getByLabel('답변 전송', { exact: true }).evaluate(node => node === document.activeElement), true,
-    'Refreshing a selected answer keeps focus: ' + await page.evaluate(() => document.activeElement.outerHTML.slice(0, 500)));
-  await queue.getByRole('button', { name: '답변 전송', exact: true }).click();
-  assert.equal((await last('conductor.control')).text, '해당 질문에 대한 답변'); assert.equal((await last('conductor.control')).expectedVersion, 4);
-  queueWorker.status = 'completed'; queueWorker.version = 6; queueWorker.external.workspace = { mode: 'code', repositories: [{ phase: 'ready' }] }; await queueSnapshot(16);
-  await queue.getByRole('button', { name: /병합/ }).click();
-  assert.equal((await last('conductor.control')).action, 'integrate-workspace'); assert.equal((await last('conductor.control')).expectedVersion, 6);
-  queueWorker.version = 7; queueWorker.external.workspace.repositories[0].phase = 'merged'; await queueSnapshot(17);
-  await queue.getByRole('button', { name: /정리/ }).click();
-  assert.equal((await last('conductor.control')).action, 'cleanup-workspace'); assert.equal((await last('conductor.control')).delegationId, 'queue-worker');
-  const parentRequests = graph.locator('[data-kind="request"]').filter({ hasText: '위임된 요청' });
-  assert.ok(await parentRequests.count() >= 1, 'The recorded conductor owns the linked performers');
-  await graph.locator('[data-kind="conductor"][data-session-id="queue-conductor"]').first().locator('.work-session-name').click();
-  await page.getByRole('tab', { name: '제어', exact: true }).click();
-  await queue.locator('.conductor-queue-requests').getByRole('button', { name: '취소', exact: true }).click();
-  assert.equal((await last('conductor.control')).requestId, 'queue-request'); assert.equal((await last('conductor.control')).expectedVersion, 5);
+  // The conductor-queue board's worker controls were removed with the harness (refactoring unit 30).
   await page.screenshot({ path: path.join(artifactDirectory('unified-work-controls'), 'controls-wide.png') });
   await page.setViewportSize({ width: 360, height: 800 });
   assert.equal(await page.locator('#control-flow').isVisible(), true);

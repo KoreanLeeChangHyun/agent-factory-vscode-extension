@@ -154,15 +154,15 @@ globalThis.AgentFactoryChat.maestroFlowView = function (c) {
     const back = c.button("", c.returnToList, "maestro-icon-button maestro-close");
     back.setAttribute("aria-label", c.t("maestro.returnList")); back.title = c.t("maestro.returnList");
     back.append(c.icon("M4 4l8 8M12 4l-8 8"));
-    const titleRow = c.node("div", undefined, "maestro-detail-title");
-    titleRow.append(c.node("h2", c.t("maestro.supervisionReport")), back);
+    const titleRow = c.node("div", undefined, "maestro-detail-title"), title = c.node("h2", c.t("maestro.supervisionReport"));
+    titleRow.append(title, back);
     header.append(titleRow);
     const report = c.supervision?.report;
     if (report) {
+      // How delay and stuck are judged is a ? tip on the title (Human 2026-12-03, message d9579d68); the line keeps the time.
       const settings = report.settings || {};
-      const observed = c.node("p", c.t("maestro.supervisionBasis", settings.delayMinutes ?? "?", settings.stuckMinutes ?? "?"), "maestro-freshness");
-      if (report.observedAt) observed.append(" · ", c.timeLabel(undefined, report.observedAt));
-      header.append(observed);
+      title.append(globalThis.AgentFactoryComponents.helpTip(c.t("maestro.supervisionBasis", settings.delayMinutes ?? "?", settings.stuckMinutes ?? "?"), { label: c.t("helpTip.label") }));
+      if (report.observedAt) { const observed = c.node("p", undefined, "maestro-freshness"); observed.append(c.timeLabel(undefined, report.observedAt)); header.append(observed); }
     }
     c.detail.append(header);
     const actions = c.node("div", undefined, "maestro-actions");

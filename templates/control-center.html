@@ -25,7 +25,6 @@
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/maestro.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/timeline.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/markdown.css" />
-    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/conductor-queue.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/appearance.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/notes.css" />
   </head>
@@ -95,7 +94,6 @@
       <section id="control-flow" class="control-flow" aria-label="Work" data-i18n-aria-label="work.title" hidden></section>
       <section id="control-docs" class="control-docs" aria-label="Memory" data-i18n-aria-label="docs.tab" hidden></section>
       <section id="control-connections-panel" class="control-placeholder" aria-label="Connections" data-i18n-aria-label="connections.title" hidden><p data-i18n="connections.empty">Sign in to external services here so the conductor and performers can use them.</p><ul class="control-placeholder-list"><li><span>Google Workspace</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Microsoft 365</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Slack</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Jira</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li><li><span>Notion</span><span class="control-placeholder-state" data-i18n="connections.pending">Coming soon</span></li></ul></section>
-      <section id="conductor-queue-workers" class="conductor-queue-board conductor-queue-workers" aria-label="Conductor queue" data-i18n-aria-label="conductorQueue.board" hidden></section>
       <section id="performers" class="role-pools performers" aria-label="Domain performers" hidden></section>
       <section id="role-pools" class="role-pools" aria-label="Areas and roles" hidden></section>
       <div id="maestro-workspace" class="maestro-workspace" data-layout="list">
@@ -110,6 +108,7 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/rules/run-status.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/shared/components/status-dot.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/shared/components/spinner.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/shared/components/help-tip.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/focus-modality.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/loading-state.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/work-documents.js"></script>
@@ -120,7 +119,6 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor/flow-view.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor/workers-view.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor/maestro.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/conductor/conductor-queue.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/role-pools.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/performers.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/control/logs/logs.js"></script>

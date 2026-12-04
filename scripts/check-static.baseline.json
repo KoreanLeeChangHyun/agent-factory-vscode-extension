@@ -13,7 +13,6 @@
  ],
  "dots": {
   "static/css/chat/composer.css": 2,
-  "static/css/chat/conductor-queue.css": 1,
   "static/css/chat/settings.css": 3,
   "static/css/control/flow.css": 1,
   "static/css/loading-animation-gallery.css": 3
@@ -39,7 +38,6 @@
   "static/css/chat/composer.css .send-button",
   "static/css/chat/composer.css .setting-button",
   "static/css/chat/composer.css .utility-button",
-  "static/css/chat/conductor-queue.css .conductor-queue-button",
   "static/css/chat/controls.css .icon-button",
   "static/css/chat/controls.css .send-button",
   "static/css/chat/controls.css .setting-button",

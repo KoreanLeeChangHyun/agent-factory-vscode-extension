@@ -67,10 +67,10 @@ function harness() {
     section('  function statusItemAvailable(', '  function statusLabel('),
     section('  function safePercentOrUndefined(', '  function normalizeSettingValue('),
     section('  function statusLabel(', '  return {'),
-    section('  function normalizeStatusItems(', '  function saveComposerSettings('),
+    section('  function normalizeStatusItems(', '  function normalizeCapturedRun('),
     section('  function safeCountOrUndefined(', '  function normalizeStatusItems('),
     section('  function contextStatusLabel(', '  function renderContextStatus('),
-    section('  function formatElapsed(', '  const chatImageConverter =')
+    section('  function formatElapsed(', '  return {')
   ].join('\n'), context);
   const run = code => runInNewContext(code, context);
   return { context, sent, persisted, run, element, nodes };

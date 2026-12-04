@@ -141,7 +141,7 @@ async function checkFactoryRendering(page) {
   assert.equal(await outputs.nth(1).getAttribute('open'), '', 'Keep each history output disclosure independently open');
   await page.setViewportSize({ width: 320, height: 740 });
   await activity({ id: 'long-loop-heading', phase: 'completed', text: 'python3 skills/agent/scripts/loop.py start --work-agent long-loop --task-mode plan-work-verification', output: JSON.stringify({ workAgentId: 'long-loop', loopId: 'loop-long', taskMode: 'plan-work-verification', status: 'needs-human-decision' }) });
-  await page.waitForSelector('[data-id="long-loop-heading"] .helper-box');
+  await page.waitForSelector('[data-id="long-loop-heading"] .helper-line');
   const overflowing = await page.locator('.managed-agent-heading').evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.textContent));
   assert.deepEqual(overflowing, [], 'Card headings must fit narrow panels');
   const fs = require('node:fs');
@@ -176,34 +176,36 @@ async function checkFactoryRendering(page) {
       output: JSON.stringify({ workAgentId: 'compact-' + name, loopId: 'loop-' + name, taskMode: 'work', status: 'active' }) });
   }
   await activity({ id: 'compact-utility', phase: 'completed', text: 'python3 /repo/agent-factory/plugin/scripts/lessons.py retrieve --project-root sandbox', output: '{}' });
-  await page.waitForSelector('[data-id="compact-explore"] .helper-box');
+  await page.waitForSelector('[data-id="compact-explore"] .helper-line');
   const geometry = [];
   for (const width of [795, 320]) {
     await page.setViewportSize({ width, height: 740 });
     const utility = page.locator('[data-id="compact-utility"] .act-row');
-    assert.equal(await page.locator('[data-id="compact-utility"] .helper-box').count(), 0, 'A lesson lookup is an ordinary activity');
+    assert.equal(await page.locator('[data-id="compact-utility"] .helper-line').count(), 0, 'A lesson lookup is an ordinary activity');
     assert.ok((await utility.boundingBox()).height <= await utility.evaluate(node => parseFloat(getComputedStyle(node).lineHeight)) + 1);
     for (const id of ['compact-explore', 'compact-scribe']) {
-      const card = page.locator(`[data-id="${id}"] .helper-box`);
+      // A helper is one line in the conversation (single-uiux L): its state mark names the state, its report is in the column.
+      const card = page.locator(`[data-id="${id}"] .helper-line`);
       const measured = await card.evaluate((node, info) => ({ ...info, width: node.clientWidth,
         overflow: node.scrollWidth > node.clientWidth + 1, status: node.dataset.status,
-        label: node.querySelector('.act-meta').textContent, body: node.querySelector('.helper-result').textContent }), { id, width });
+        label: node.querySelector('.af-state-mark').getAttribute('aria-label'), name: node.querySelector('.act-verb').textContent,
+        height: node.getBoundingClientRect().height }), { id, width });
       geometry.push(measured);
       assert.equal(measured.overflow, false, JSON.stringify(measured));
-      assert.ok(measured.width > 0 && measured.label && measured.body, JSON.stringify(measured));
-      assert.equal(await card.locator('.managed-agent-open, .managed-agent-details').count(), 0, 'Helper results use the current inline box');
+      assert.ok(measured.width > 0 && measured.label && measured.name && measured.height < 40, JSON.stringify(measured));
+      assert.equal(await card.locator('.managed-agent-open, .managed-agent-details, .helper-result').count(), 0, 'The line holds no report');
       await card.screenshot({ path: path.join(artifactDir, id + '-' + width + '.png') });
     }
   }
   fs.writeFileSync(path.join(artifactDir, 'compact-metrics.json'), JSON.stringify(geometry, null, 2));
-  const compact = page.locator('[data-id="compact-explore"] .helper-box');
+  const compact = page.locator('[data-id="compact-explore"] .helper-line');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await compact.locator('.act-mark').evaluate(node => getComputedStyle(node).animationName), 'none');
+  assert.equal(await compact.locator('.af-state-mark .af-spinner').evaluate(node => getComputedStyle(node).animationName), 'none');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   for (const theme of ['vscode-light', 'vscode-high-contrast', 'vscode-dark']) {
     await page.evaluate(theme => { document.body.className = theme; }, theme);
     assert.equal(await compact.evaluate(node => node.scrollWidth > node.clientWidth + 1), false);
-    assert.ok(await compact.locator('.helper-result').textContent());
+    assert.ok(await compact.locator('.act-verb').textContent());
   }
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();
@@ -214,6 +216,6 @@ async function checkFactoryRendering(page) {
   await helpCard.locator('.act-row').click();
   assert.equal(await helpCard.locator('.syntax-code').textContent(), helpCommand);
   assert.equal(await compact.getAttribute('data-helper-agent'), 'compact-explore');
-  assert.ok(await compact.locator('.helper-result').textContent(), 'Restoration keeps the helper result box');
+  assert.ok(await compact.locator('.act-verb').textContent(), 'Restoration keeps the helper line');
 }
 module.exports = { checkFactoryRendering };

@@ -20,7 +20,7 @@ test("the document tab lists audit records and reads reports from their exact ru
   const calls = [], replies = [];
   const team = { docsAudits: async root => root === "/project" ? [record] : [], runResult: async (...args) => { calls.push(args); return "## Findings\n\nOriginal report content."; } };
   const library = { list: async () => [], read: async () => { throw new Error("Virtual records must not read the project filesystem"); } };
-  const windows = new module.exports.ControlCenterWindows({}, async () => [], async () => {}, undefined, undefined, team, undefined, undefined, undefined, { library });
+  const windows = new module.exports.ControlCenterWindows({}, async () => [], async () => {}, undefined, undefined, team, undefined, undefined, { library });
   const center = { closed: false, panel: { webview: { postMessage: async reply => replies.push(reply) } } };
   // The documents tab's requests answer through modules/control-center documents.ts (unit E10).
   const route = (root, target, message) => windows.documentRequests.handle(root, message, reply => target.closed ? Promise.resolve() : target.panel.webview.postMessage(reply));

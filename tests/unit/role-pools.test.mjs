@@ -1,47 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 import { AgentFactoryRunStatus } from "../support/chat-source.mjs";
-
-const { parseRolePoolMessage } = await importTypeScript("src/protocol/features/role-pools.ts");
-test("area role controls validate their private channel and strip supplied model overrides", () => {
-  const area = { domainId: "domain-one" };
-  const value = parseRolePoolMessage({ type: "role.pool.control", action: "hire-role", chatId: "chat-one", area, profile: "verification", settings: { model: "untrusted" } });
-  assert.deepEqual(value, { type: "role.pool.control", action: "hire-role", chatId: "chat-one", area, profile: "verification" });
-  assert.equal(parseRolePoolMessage({ ...value, profile: "main" }), undefined);
-  assert.equal(parseRolePoolMessage({ ...value, area: { domainId: "" } }), undefined);
-  assert.deepEqual(parseRolePoolMessage({ ...value, area: { domainId: "domain-one", subdomainId: "sub-one" } }).area, area);
-  assert.equal(parseRolePoolMessage({ type: "role.pool.control", action: "create-child", chatId: "chat-one", areaId: "domain-one", name: "Child", expectedRevision: 1 }), undefined);
-  assert.equal(parseRolePoolMessage({ ...value, action: "accept-area-task", text: "task" }), undefined);
-  const task = parseRolePoolMessage({ ...value, profile: "workLight", action: "accept-area-task", text: "bounded", route: "work-verification" });
-  assert.equal(task.profile, "workLight");
-  assert.equal(task.route, "work-verification");
-});
-
-test("control-center role messages are sent, privately validated and leave hiring settings to the plugin", () => {
-  const browser = readFileSync(new URL("../../static/js/role-pools.js", import.meta.url), "utf8");
-  const host = readFileSync(new URL("../../src/infrastructure/vscode/windows/control-center-window.ts", import.meta.url), "utf8");
-  assert.match(browser, /type: "role\.pool\.control"/);
-  assert.match(host, /parseRolePoolMessage\(raw\)/);
-  // The role-pool hiring defaults are the plugin's settings `hire` (unit P11, K22); a hire names no settings.
-  assert.doesNotMatch(host, /readAgentDefaults|modelSelectionCatalog|effectiveResolver/);
-  assert.doesNotMatch(host, /settings: \{|\.\.\.\(settings \?/);
-  assert.match(host, /this\.conductor\.control\(root, message\.chatId/);
-});
-
-test("performer and resolver controls are validated privately and never carry model settings", () => {
-  const base = { type: "role.pool.control", chatId: "chat-one", commandId: "c1" };
-  assert.deepEqual(parseRolePoolMessage({ ...base, action: "hire-performer", domainId: "domain-one", settings: { model: "x" } }),
-    { ...base, action: "hire-performer", domainId: "domain-one" });
-  assert.equal(parseRolePoolMessage({ ...base, action: "retire-performer" }), undefined);
-  assert.deepEqual(parseRolePoolMessage({ ...base, action: "configure-resolver", areaId: "domain-one", settings: { model: "untrusted" } }),
-    { ...base, action: "configure-resolver", areaId: "domain-one" });
-  const escalate = { ...base, action: "escalate-resolver", delegationId: "del-1", expectedVersion: 4, reason: "stalled" };
-  assert.deepEqual(parseRolePoolMessage({ ...escalate, settings: { model: "untrusted" } }), escalate);
-  assert.equal(parseRolePoolMessage({ ...escalate, reason: " " }), undefined);
-  assert.equal(parseRolePoolMessage({ ...escalate, expectedVersion: "4" }), undefined);
-});
 
 test("the Resolver is its own role-set row with no fallback and no supplied preset model", async () => {
   // Human request 2026-10-13: a Resolver tier above Expert; its model stays a Human selection.
@@ -201,9 +162,8 @@ test("Resolver defaults follow the set's provider and never override an explicit
   const guidance = delegatedModelGuidance({ work: { model: "gpt-6-astra" }, resolver: { model: "claude-fable-5-1" } });
   assert.match(guidance, /gpt-6-astra/);
   assert.doesNotMatch(guidance, /claude-fable-5-1/, "Main is never told to dispatch the Resolver");
-  const host = readFileSync(new URL("../../src/infrastructure/vscode/chat/conductor-queue-bridge.ts", import.meta.url), "utf8");
-  // The chat no longer configures a Resolver in the conductor-queue harness, which was removed (unit E8).
-  assert.doesNotMatch(host, /configure-chat-resolver/);
+  // The chat configures no Resolver in the conductor-queue harness: its channel was removed (units E8 and 30).
+  assert.equal(existsSync(new URL("../../src/infrastructure/vscode/chat/conductor-queue-bridge.ts", import.meta.url)), false);
   const settings = readFileSync(new URL("../../static/js/chat/composer-settings/agent-settings.js", import.meta.url), "utf8");
   // Roles are listed under Conductor and Performer headings (Human request 2026-10-18). The Resolver row is hidden for
   // now (Human, 2026-11-10: "해결사는 일단 필요없고"); its saved setting and default stay.

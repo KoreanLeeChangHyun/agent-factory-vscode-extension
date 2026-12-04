@@ -38,6 +38,8 @@
     closed: ["completed", "cancelled"],
     /** A helper that is over and shows its result. */
     helperDone: ["completed", "cancelled", "skipped"],
+    /** A helper's run the runtime accepted and has not started yet (shown as starting in the helper column). */
+    helperStarting: ["accepted", "queued", "starting"],
     /** Failure statuses of a run. */
     failure: ["failed", "runtime-error"],
     /** Failure statuses as run log records spell them. */

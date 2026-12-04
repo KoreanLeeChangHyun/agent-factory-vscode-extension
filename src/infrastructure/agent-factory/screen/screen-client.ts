@@ -101,6 +101,22 @@ function historySnapshot(value: unknown, agentId: string): HistorySnapshot {
   return document as unknown as HistorySnapshot;
 }
 
+/** `screen.py conversations` output: the agent's earlier conversations with their requests, under one history basis. */
+function conversationList(value: Record<string, unknown> | undefined, agentId: string):
+  { readonly basis: string; readonly conversations: readonly HistoryConversation[] } | undefined {
+  if (value?.kind !== "screen-conversations" || value.agentId !== agentId || typeof value.basis !== "string"
+      || !PAGE_TOKEN.test(value.basis) || !Array.isArray(value.conversations)) return undefined;
+  const valid = value.conversations.every(item => {
+    const group = record(item);
+    return group && (group.conversationId === null || typeof group.conversationId === "string") && typeof group.startedAt === "string"
+      && Number.isSafeInteger(group.runCount) && Array.isArray(group.requests) && group.requests.every(entry => {
+        const request = record(entry);
+        return typeof request?.runId === "string" && (request.request === null || typeof request.request === "string");
+      });
+  });
+  return valid ? { basis: value.basis, conversations: value.conversations as HistoryConversation[] } : undefined;
+}
+
 /** The page the snapshot holds is the one requested (another window may have written another page meanwhile). */
 function matches(snapshot: HistorySnapshot, request: HistoryPageRequest): boolean {
   const selected = snapshot.conversation;
@@ -132,6 +148,8 @@ export class ScreenClient {
   private readonly positions = new Map<string, { readonly identity: string; readonly offset: number; readonly seq: number; readonly header: EventsHeader }>();
 
   private projectRefreshedAt = -Infinity;
+  /** Each agent's last conversation list and the history basis it was read under. */
+  private readonly conversationLists = new Map<string, { readonly basis: string; readonly conversations: readonly HistoryConversation[] }>();
 
   public constructor(private readonly ports: ScreenPorts, private readonly now: () => number = Date.now) {}
 
@@ -242,12 +260,31 @@ export class ScreenClient {
     return this.queued(agentId, () => this.writtenPage(agentId, request));
   }
 
-  /** The agent's earlier conversations, newest first, from the agent snapshot (brought up to date by `screen.py refresh`
-   * when it is not current). */
+  /**
+   * The agent's earlier conversations, newest first, each with its finished runs' requests (`screen.py conversations`,
+   * single-uiux H), which title and search the chat's list. The last list is kept while the current agent snapshot
+   * shows the history basis it was read under. A plugin without the command gives the agent snapshot's list (brought up
+   * to date by `screen.py refresh` when it is not current), without requests.
+   */
   public async conversations(agentId: string): Promise<readonly HistoryConversation[]> {
-    const shown = await this.refreshedAgent(agentId, document => Array.isArray(document.conversations));
-    if (!shown || !Array.isArray(shown.conversations)) throw new Error("The agent's conversation list is not available. Try again.");
-    return shown.conversations;
+    const kept = this.conversationLists.get(agentId);
+    if (kept && (await this.currentAgent(agentId))?.historyBasis === kept.basis) return kept.conversations;
+    const output = await this.queued(agentId, () => this.ports.run(["conversations", "--agent", agentId]));
+    let result: Record<string, unknown> | undefined;
+    try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
+    const error = record(result?.error);
+    if (result?.kind === "error" && error?.code === "invalid_arguments" && /invalid choice: 'conversations'/.test(String(error.message))) {
+      const shown = await this.refreshedAgent(agentId, document => Array.isArray(document.conversations));
+      if (!shown || !Array.isArray(shown.conversations)) throw new Error("The agent's conversation list is not available. Try again.");
+      return shown.conversations;
+    }
+    const listed = output.exitCode === 0 ? conversationList(result, agentId) : undefined;
+    if (!listed) {
+      throw Object.assign(new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid conversation list response."),
+        typeof error?.code === "string" ? { code: error.code } : {});
+    }
+    this.conversationLists.set(agentId, listed);
+    return listed.conversations;
   }
 
   /**
@@ -422,6 +459,19 @@ export class ScreenClient {
     const fresh = typeof document.freshUntil === "string" ? Date.parse(document.freshUntil) : undefined;
     if (fresh !== undefined && !(fresh >= this.now())) return undefined;
     return document as unknown as AgentSnapshot;
+  }
+
+  /**
+   * The revision of the agent snapshot when no change of the agent waits to be published (unit 30 lane 2): what the
+   * plugin printed about the agent's runs and session (`screen.py runs`) at this revision is still current. Undefined
+   * when a change mark waits, or the snapshot is missing or of a version this extension does not draw.
+   */
+  public async agentRevision(agentId: string): Promise<number | undefined> {
+    const root = await this.ports.root();
+    try { await lstat(join(root, ".changes", `agent.${agentId}`)); return undefined; }
+    catch (error) { if (!isMissingFile(error)) return undefined; }
+    const shown = await this.shownAgent(agentId).catch(() => undefined);
+    return shown && Number.isSafeInteger(shown.revision) && shown.revision > 0 ? shown.revision : undefined;
   }
 
   /** A page already kept under the agent's current history basis, or undefined. */

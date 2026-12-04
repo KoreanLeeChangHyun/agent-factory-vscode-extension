@@ -165,7 +165,8 @@
           const start = button(t("sync.reconcile"), () => { confirming = focusConfirm = true; renderSyncHost(currentRow(data), data); });
           start.className = SMALL_BUTTON;
           start.dataset.syncReconcile = "true"; start.disabled = Boolean(syncView.busy) || !data.syncPlanId;
-          controls.append(start, node("span", t("sync.reconcile.about"), "sync-resolve-about"));
+          // What the action does is a ? tip beside it (Human 2026-12-03, message d9579d68), not a sentence after it.
+          controls.append(start, globalThis.AgentFactoryComponents.helpTip(t("sync.reconcile.about"), { label: t("helpTip.label") }));
         }
         band.append(controls); parts.push(band);
       } else if (managed.some(row => row.state === "outdated") && syncActions?.run) {

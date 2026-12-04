@@ -13,8 +13,17 @@ const templateRenderer = await readFile(new URL("../../src/infrastructure/vscode
 const chatStyles = readChatStylesSync();
 const runEvents = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/runs/events.ts", import.meta.url), "utf8");
 const runtimeProcess = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/records/process.ts", import.meta.url), "utf8");
-const agentClient = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/agent-client.ts", import.meta.url), "utf8");
-const panelManager = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url), "utf8");
+// The runtime client is split by feature (unit 30 마무리 lane 2); its checks read every client file.
+const clientDirectory = new URL("../../src/infrastructure/agent-factory/runtime/client/", import.meta.url);
+const agentClient = (await Promise.all((await readdir(clientDirectory)).filter(name => name.endsWith(".ts")).sort()
+  .map(name => readFile(new URL(name, clientDirectory), "utf8")))).join("\n");
+// The chat panel manager and the parts and module hosts its feature sections moved to (unit 30 lane 3).
+const panelManager = (await Promise.all([
+  "infrastructure/vscode/chat/panels/chat-panel-manager.ts", "infrastructure/vscode/chat/panels/features.ts",
+  "infrastructure/vscode/chat/panels/control-center.ts", "infrastructure/vscode/chat/panels/messages.ts",
+  "infrastructure/vscode/chat/panels/initialize.ts", "infrastructure/vscode/chat/sessions.ts", "infrastructure/vscode/chat/panel-opening.ts",
+  "modules/helpers/host.ts", "modules/owners/session-models.ts", "modules/owners/session-actions.ts", "modules/conductor/chats.ts"
+].map(path => readFile(new URL(`../../src/${path}`, import.meta.url), "utf8")))).join("\n");
 const chatAttachments = await readFile(new URL("../../src/infrastructure/vscode/chat/chat-attachments.ts", import.meta.url), "utf8");
 const queueHost = await readFile(new URL("../../src/modules/chat-queue/host.ts", import.meta.url), "utf8");
 const syntaxHighlighter = await readFile(new URL("../../src/webview/syntax-highlighter.ts", import.meta.url), "utf8");
@@ -187,8 +196,9 @@ test("long pasted text becomes a real text-file attachment", function () {
   assert.match(chatAttachments, /"pasted-text"/);
   assert.match(chatAttachments, /vscode\.workspace\.fs\.writeFile\(uri, contents\)/);
   assert.match(chatAttachments, /name: "Pasted text\.txt"/);
-  // Attachments alone still count as content; secure key references now count too.
-  assert.match(chatScript, /function hasComposerContent\(\)[\s\S]*?return prompt\.value\.trim\(\)\.length > 0 \|\| state\.attachments\.length > 0 \|\|/);
+  // Attachments alone still count as content; secure key references now count too. The check lives in
+  // chat/controls/composer-controls.js since unit 30 and reads the restored state through host.
+  assert.match(chatScript, /function hasComposerContent\(\)[\s\S]*?return prompt\.value\.trim\(\)\.length > 0 \|\| (?:host\.)?state\.attachments\.length > 0 \|\|/);
   assert.match(template, /id="input-feedback"[^>]*role="alert"/);
 });
 
@@ -218,7 +228,7 @@ test("status bar keeps the Work and Verification count selectable but off by def
   assert.match(template, /id="agents-menu"[^>]*aria-label="Called work and verification agents"/);
   assert.match(chatScript, /type: "agents\.request"/);
   assert.match(chatScript, /type: "agent\.open", agentId: agent\.agentId/);
-  assert.match(panelManager, /sharedAgentRefresh\(connection\.client, agentId\)/);
+  assert.match(panelManager, /sharedRefresh\(connection\.client, agentId\)/);
   assert.match(panelManager, /listChildSessions\(sessionId\)/);
   // Every Main session of the chat is observed, never driven (Human report 2026-10-18).
   assert.match(panelManager, /advanceWorkflows\?\.\(sessionId, agents, false\)/);
@@ -244,7 +254,8 @@ test("composer settings persist and Goal is scoped to one submission", function 
   assert.doesNotMatch(template, /id="goal-objective"/);
   assert.match(panelManager, /const goalObjective = goalMode \? text\.trim\(\) : undefined/);
   assert.doesNotMatch(panelManager, /goalObjective: execution\.taskMode/);
-  assert.match(chatScript, /model: state\.model,[\s\S]*reasoning: state\.reasoning,[\s\S]*fastMode: state\.fastMode,[\s\S]*goalMode: false/);
+  // The composer settings message itself (saveComposerSettings), wherever the boot script's parts place it (unit 30).
+  assert.match(chatScript, /type: "composer\.settings",[^}]*model: (?:host\.)?state\.model \|\| undefined,[^}]*reasoning: (?:host\.)?state\.reasoning \|\| undefined,[^}]*fastMode: (?:host\.)?state\.fastMode,\s*goalMode: false/);
 });
 
 test("running state appears above the composer in the accessible progress dock", function () {
@@ -294,7 +305,8 @@ test("runtime status stays in the loader while concrete activity updates the tim
   assert.match(chatScript, /case "run\.activity":[\s\S]*chatTimeline\.upsertActivity\(message\.id, message\.category, message\.phase, message\.text, message\.diff, message\.title, message\.output, chatTimeline\.activityDetails\(message\)\)/);
   assert.match(chatScript, /indexedTimeline\(\)\.activities\.get\(id\)/);
   assert.match(chatStyles, /\.message-activity/);
-  assert.match(chatScript, /runStatusLabel\.textContent = state\.cancellationRequested \? t\("ui\.cancellation\.requested"\) : localizedText\(state\.runProgress, state\.runProgressLocalization\) \|\| t\("ui\.working"\)/);
+  // The run status line is in chat/runs/progress-line.js since unit 30 and reads the restored state through host.
+  assert.match(chatScript, /runStatusLabel\.textContent = (?:host\.)?state\.cancellationRequested \? t\("ui\.cancellation\.requested"\) : localizedText\((?:host\.)?state\.runProgress, (?:host\.)?state\.runProgressLocalization\) \|\| t\("ui\.working"\)/);
 });
 
 test("commands, file changes, tools, and assistant responses have distinct presentation", function () {

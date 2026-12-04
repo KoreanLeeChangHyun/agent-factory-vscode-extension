@@ -207,31 +207,16 @@ test("queue disconnection marks active states unknown while preserving completed
   assert.equal(graph.nodes.find(node => node.kind === "conductor").attention, true);
 });
 
-test("the host forwards queue projections to ready conductor and performer screens only in the owning project", async () => {
+test("the conductor screen reports failed live team reads while other screens keep their read policy", async () => {
   const compiled = await bundle({ entryPoints: ["src/infrastructure/vscode/windows/control-center-window.ts"], bundle: true, write: false, platform: "node", format: "cjs", external: ["vscode"] });
   const module = { exports: {} }, require = createRequire(import.meta.url);
   vm.runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === "vscode" ? {} : require(name), console, process, Buffer });
-  const host = Object.create(module.exports.ControlCenterWindows.prototype), received = {};
-  host.centers = new Map();
-  for (const [root, view, ready] of [["/project", "flow", true], ["/project", "performers", true], ["/other", "flow", true], ["/project", "logs", true], ["/waiting", "flow", false]]) {
-    const key = root + "\0" + view; received[key] = [];
-    host.centers.set(key, { conductorReady: ready, panel: { webview: { postMessage(message) { received[key].push(message); return Promise.resolve(true); } } } });
-  }
-  host.forwardConductor("/project", { type: "feed", cursor: 4, emittedAt: 1, entries: [{ kind: "state", id: 3 }, { kind: "chat", id: 4 }] });
-  assert.equal(received["/project\0flow"].length, 1);
-  assert.equal(received["/project\0performers"].length, 0, "The legacy performer alias has no independent screen subscription");
-  assert.deepEqual(JSON.parse(JSON.stringify(received["/project\0flow"][0].entries)), [{ kind: "state", id: 3 }]);
-  assert.equal(received["/other\0flow"].length, 0);
-  assert.equal(received["/project\0logs"].length, 0);
-  host.forwardConductor("/waiting", { type: "role", role: "leader" });
-  assert.equal(received["/waiting\0flow"].length, 0, "No feed before the initial snapshot is ready");
-  host.forwardConductor("/project", { type: "role", role: "disconnected" });
-  assert.equal(received["/project\0flow"].at(-1).role, "disconnected");
+  const host = new module.exports.ControlCenterWindows({ localResourceRoots: [], render: async () => "" }, async () => [], async () => {});
   const cached = { status: "ok", workers: [] };
   host.team = { async live() { throw new Error("live read unavailable"); } };
   const screen = view => ({ view, team: { roster: cached, readAt: Date.now(), basis: "unchanged" } });
-  assert.equal((await host.readTeam("/project", screen("flow"), "unchanged")).status, "error", "The conductor screen reports failed live reads instead of claiming cached active states");
-  assert.equal(await host.readTeam("/project", screen("performers"), "unchanged"), cached, "Other screens retain their existing read policy");
+  assert.equal((await host.teamScreen.readTeam("/project", screen("flow"), "unchanged")).status, "error", "The conductor screen reports failed live reads instead of claiming cached active states");
+  assert.equal(await host.teamScreen.readTeam("/project", screen("performers"), "unchanged"), cached, "Other screens retain their existing read policy");
 });
 
 
@@ -261,16 +246,16 @@ test("the conductor screen reads unfinished runs again and posts only recorded e
   const center = { ready: true, closed: false, panel: { webview: { postMessage(message) { posted.push(message); return Promise.resolve(true); } } } };
   for (const runId of ["r1", "r2", "r3", "r4", "r5"]) host.recordFlow("/project", "chat-" + runId, "Work", { output: { id: "output-" + runId, producer: "chat", revision: 1,
     runs: [{ agentId: "work-a", runId, request: "", messageIds: [], status: "running", text: "", final: false, conflicts: [] }] } });
-  await host.settleFlows("/project", center, true);
+  await host.flowHost.settleFlows("/project", center, true);
   const status = () => Object.fromEntries(posted.at(-1).chats.map(chat => [chat.outputs[0].runs[0].runId, chat.outputs[0].runs[0].status]));
   assert.deepEqual(status(), { r1: "completed", r2: "running", r3: "needs-human-decision", r4: "failed", r5: "running" });
   assert.deepEqual(reads, ["r1", "r2", "r3", "r4", "r5"]);
   reads.length = 0; posted.length = 0;
-  await host.settleFlows("/project", center);
+  await host.flowHost.settleFlows("/project", center);
   assert.deepEqual(reads, [], "Runs still in progress are not read on every timer tick");
   assert.equal(posted.length, 0, "Nothing changed, nothing is posted");
   records.r2 = "completed";
-  await host.settleFlows("/project", center, true);
+  await host.flowHost.settleFlows("/project", center, true);
   assert.deepEqual(reads, ["r2", "r5"], "Settled runs are not read again; opening or refreshing asks about the rest now");
   assert.equal(status().r2, "completed");
   host.dispose?.();
@@ -292,17 +277,17 @@ test("the host recovers missing execution labels for completed runs and throttle
     runs: [{ agentId: "main-a", runId, request: "", messageIds: [], status: "completed", text: "Answer", final: true, conflicts: [],
       ...(runId === "known" ? { model: "claude-opus-5-5", reasoningEffort: "high" } : {}) }] } });
   const center = { ready: true, closed: false, panel: { webview: { postMessage(message) { posted.push(message); return Promise.resolve(true); } } } };
-  await host.settleFlows("/project", center);
+  await host.flowHost.settleFlows("/project", center);
   assert.deepEqual(reads, [["/project", "main-a", "old"], ["/project", "main-a", "missing"]]);
   const runs = posted.at(-1).chats.flatMap(chat => chat.outputs.flatMap(output => output.runs));
   assert.equal(runs[0].reasoningEffort, "medium");
   assert.equal(runs[1].model, undefined);
   assert.equal(runs[2].model, "claude-opus-5-5");
   reads.length = 0; posted.length = 0;
-  await host.settleFlows("/project", center);
+  await host.flowHost.settleFlows("/project", center);
   assert.deepEqual(reads, []);
   assert.equal(posted.length, 0);
-  await host.settleFlows("/project", center, true);
+  await host.flowHost.settleFlows("/project", center, true);
   assert.deepEqual(reads, [["/project", "main-a", "missing"]], "Explicit refresh retries only missing metadata");
   host.dispose();
 });
@@ -635,7 +620,7 @@ test("a completion report is linked by the run it continues even after an earlie
     runs: [{ agentId: "main-a", runId: conductorRun, request: "m1", messageIds: ["m1"], status: "completed", text: "Accepted", final: true, conflicts: [] }] } });
   host.recordFlow("/project", "chat", "Main", { output: { id: "output-stop", producer: "chat", revision: 1,
     runs: [{ agentId: "main-a", runId: stopReport, request: marker(conductorRun), messageIds: [], status: "completed", text: "Stopped", final: true, conflicts: [] }] } });
-  host.requestEntries.set("/project", { readAt: Date.now(), entries: [{ id: "wf", mainAgentId: "main-a", status: "completed", tasks: [{ id: "task", title: "task", workStatus: "completed",
+  host.flowHost.requestEntries.set("/project", { readAt: Date.now(), entries: [{ id: "wf", mainAgentId: "main-a", status: "completed", tasks: [{ id: "task", title: "task", workStatus: "completed",
     runs: [{ role: "work", agentId: "worker", runId: "run-20261028T173301904911Z-f629bc9e", parentRunId: conductorRun, status: "completed", finishedAt: "2026-10-28T18:25:03Z" }] }] }] });
   const asked = [];
   host.team = {
@@ -643,9 +628,9 @@ test("a completion report is linked by the run it continues even after an earlie
     async reportRuns(_root, _conductor, parents) { asked.push(...parents); return { [conductorRun]: { agentId: "main-a", runId: doneReport }, [stopReport]: undefined }; }
   };
   const center = { ready: true, closed: false, panel: { webview: { postMessage() { return Promise.resolve(true); } } } };
-  await host.settleFlows("/project", center, true);
+  await host.flowHost.settleFlows("/project", center, true);
   assert.ok(asked.includes(conductorRun), "The dispatching run is asked about, not only the latest one");
-  const runs = host.flowStore("/project").snapshot().flatMap(chat => chat.outputs.flatMap(output => output.runs));
+  const runs = host.flowHost.flowStore("/project").snapshot().flatMap(chat => chat.outputs.flatMap(output => output.runs));
   assert.ok(runs.some(run => run.runId === doneReport), "The later completion report is linked to the query");
   host.dispose?.();
 });
@@ -666,14 +651,14 @@ test("a query whose work just ended looks for its report again within seconds, a
       runs: [{ role: "work", agentId: "worker", runId: `${stamp(now - endedAgo - 60_000)}-w${name}`, parentRunId: conductorRun, status: "completed", finishedAt: new Date(now - endedAgo).toISOString() }] }] });
   }
   // The store stamps when it first saw a run end; a saved observation keeps that time across restarts.
-  const saved = JSON.parse(JSON.stringify(host.flowStore("/project").snapshot()));
+  const saved = JSON.parse(JSON.stringify(host.flowHost.flowStore("/project").snapshot()));
   for (const flow of saved) for (const output of flow.outputs) for (const item of output.runs) if (item.runId.endsWith("-old")) item.endedAt = new Date(now - 62 * 60_000).toISOString();
-  host.flows.set("/project", new (host.flowStore("/project").constructor)(saved));
-  host.requestEntries.set("/project", { readAt: now, entries });
+  host.flowHost.flows.set("/project", new (host.flowHost.flowStore("/project").constructor)(saved));
+  host.flowHost.requestEntries.set("/project", { readAt: now, entries });
   host.team = { async runStatus() { return "completed"; }, async reportRuns() { return {}; } };
   const center = { ready: true, closed: false, panel: { webview: { postMessage() { return Promise.resolve(true); } } } };
-  await host.settleFlows("/project", center, true);
-  const due = name => host.flowChecked.get(JSON.stringify(["/project", "report", JSON.stringify(["message", "chat", name])])) - Date.now();
+  await host.flowHost.settleFlows("/project", center, true);
+  const due = name => host.flowHost.flowChecked.get(JSON.stringify(["/project", "report", JSON.stringify(["message", "chat", name])])) - Date.now();
   assert.ok(due("fresh") <= 15_000, `fresh query rechecked within 15 s, got ${due("fresh")}`);
   assert.ok(due("old") > 60_000, `old query keeps the slow cadence, got ${due("old")}`);
   host.dispose?.();

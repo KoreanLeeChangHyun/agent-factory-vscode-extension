@@ -8,6 +8,8 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
 import { importTypeScript } from '../support/import-typescript.mjs';
+import { locationOf, usePluginRuns } from '../support/plugin-runs.mjs';
+import { eventsHeader, publishRunEvents } from '../support/screen-events.mjs';
 
 const require = createRequire(import.meta.url);
 async function load(path, overrides = {}) {
@@ -30,35 +32,38 @@ test('attachment batches retain every file and deduplicate identities past the f
 });
 
 test('large logs keep byte positions after body eviction, preserve UTF-8 tails, and still support complete replay', async t => {
+  // A run's events come from its `events` snapshot (unit E3); the client no longer pages the run log itself
+  // (unit 30 마무리 lane 2), so the positions are the snapshot reader's.
   let bytesRead = 0;
   const trackedFs = { ...fs, async open(...args) {
     const handle = await fs.open(...args), read = handle.read.bind(handle);
     handle.read = async (...args) => { const part = await read(...args); bytesRead += part.bytesRead; return part; };
     return handle;
   } };
-  const { AgentFactoryClient } = await load('src/infrastructure/agent-factory/runtime/client/agent-client.ts', { modules: { 'node:fs/promises': trackedFs } });
+  const { ScreenClient } = await load('src/infrastructure/agent-factory/screen/screen-client.ts', { modules: { 'node:fs/promises': trackedFs } });
   const root = await mkdtemp(join(tmpdir(), 'af-log-position-')); t.after(() => rm(root, { recursive: true, force: true }));
-  const path = join(root, 'events.jsonl'), client = new AgentFactoryClient('/unused', root);
-  const line = JSON.stringify({ text: 'x'.repeat(1024) }) + '\n';
-  await writeFile(path, line.repeat(17000));
-  const first = await client.readEventPage(path, 0);
-  assert.equal(first.cursor, 17000);
-  assert.equal(client.eventSnapshots.size, 0, 'large bodies may leave the body cache');
+  await mkdir(join(root, 'events', 'agent'), { recursive: true });
+  const path = join(root, 'events', 'agent', 'run.jsonl');
+  const client = new ScreenClient({ root: async () => root, run: async () => assert.fail('no plugin call for a published snapshot') });
+  const line = seq => JSON.stringify({ seq, type: 'message', text: 'x'.repeat(1024) }) + '\n';
+  await writeFile(path, JSON.stringify(eventsHeader('agent', 'run')) + '\n' + Array.from({ length: 17000 }, (_, i) => line(i + 1)).join(''));
+  const first = await client.events('agent', 'run', 0);
+  assert.equal(first.seq, 17000); assert.equal(first.events.length, 17000);
   bytesRead = 0;
-  const same = await client.readEventPage(path, first.cursor);
-  assert.equal(same.lines.length, 0); assert.equal(bytesRead, 0);
-  const tail = Buffer.from(JSON.stringify({ text: '한글 완료' }) + '\n');
+  const same = await client.events('agent', 'run', first.seq);
+  assert.equal(same.events.length, 0); assert.equal(bytesRead, 0);
+  const tail = Buffer.from(JSON.stringify({ seq: 17001, type: 'message', text: '한글 완료' }) + '\n');
   const split = tail.indexOf(Buffer.from('한')) + 1;
   await appendFile(path, tail.subarray(0, split));
-  const partial = await client.readEventPage(path, first.cursor);
-  assert.equal(partial.cursor, first.cursor);
+  const partial = await client.events('agent', 'run', first.seq);
+  assert.equal(partial.seq, first.seq); assert.equal(partial.events.length, 0);
   await appendFile(path, tail.subarray(split)); bytesRead = 0;
-  const next = await client.readEventPage(path, first.cursor);
-  assert.equal(next.cursor, 17001); assert.equal(next.lines[0], tail.toString().trim());
+  const next = await client.events('agent', 'run', first.seq);
+  assert.equal(next.seq, 17001); assert.equal(next.events[0].text, '한글 완료');
   assert.equal(bytesRead, tail.length, 'only the incomplete byte tail is read');
-  assert.equal((await client.readEventPage(path, 0)).lines.length, 17001);
-  await writeFile(path, line);
-  assert.equal((await client.readEventPage(path, next.cursor)).cursor, 1);
+  assert.equal((await client.events('agent', 'run', 0)).events.length, 17001);
+  await writeFile(path, JSON.stringify(eventsHeader('agent', 'run')) + '\n' + line(1));
+  assert.equal((await client.events('agent', 'run', 0)).seq, 1, 'a replaced snapshot is read from its start');
 });
 
 test('local file links confine canonical targets and allow only explicitly selected external files or folders', async t => {
@@ -102,7 +107,7 @@ test('undeliverable snapshots are retried, including when postMessage rejects', 
     let deliver = false;
     const messages = [];
     const windows = new ControlCenterWindows({}, async () => [], async () => {});
-    windows.scheduleRequests = () => {};
+    windows.flowHost.scheduleRequests = () => {};
     const center = { ready: true, closed: false, refreshing: false, panel: { webview: { async postMessage(message) {
       messages.push(message.type);
       if (message.type !== 'project.tasks') return true;
@@ -161,36 +166,39 @@ test('expensive streaming previews coalesce new fragments and a full render can 
   assert.equal(context.pendingPreviews.size, 0);
 });
 
-test('child status shares an incremental projection, retains actions beyond 400 deltas and replays replaced logs', async t => {
-  let bytesRead = 0;
-  const trackedFs = { ...fs, async open(...args) {
-    const handle = await fs.open(...args), read = handle.read.bind(handle);
-    handle.read = async (...args) => { const part = await read(...args); bytesRead += part.bytesRead; return part; };
-    return handle;
-  } };
-  const { AgentFactoryClient } = await load('src/infrastructure/agent-factory/runtime/client/agent-client.ts', { modules: { 'node:fs/promises': trackedFs } });
+test('child status shares an incremental projection, retains actions beyond 400 deltas and follows a replaced log', async t => {
+  // The projection reads the run's events snapshot from where it stopped (unit E3; the run log itself is the plugin's,
+  // unit 30 마무리 lane 2): an unchanged snapshot adds no events, an appended one only its new events.
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
+  const { childLatestActivity, childProgressKey } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/children.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-child-projection-')); t.after(() => rm(root, { recursive: true, force: true }));
-  const path = join(root, 'events.jsonl'), client = new AgentFactoryClient('/unused', root);
-  client.managedPath = async () => path; client.cachedRunState = async () => ({});
+  const agents = join(root, 'home', 'projects', 'project-0123456789abcdef0123456789abcdef', 'agents');
+  const run = join(agents, 'agent', 'runs', 'run'), path = join(run, 'events.jsonl');
+  await mkdir(run, { recursive: true });
+  const client = usePluginRuns(new AgentFactoryClient('/unused', root));
+  client.location = async () => locationOf(agents);
+  const pages = [], events = client.screen.events.bind(client.screen);
+  client.screen.events = async (...args) => { const page = await events(...args); pages.push(page?.events.length ?? 0); return page; };
+  const publish = () => publishRunEvents(agents, root, 'agent', 'run');
   const event = value => JSON.stringify(value) + '\n';
   const action = (id, type = 'item.started') => event({ type, item: { id, type: 'command_execution', command: 'echo ' + id } });
-  const delta = event({ type: 'native.delta', stream: 'final', text: 'x'.repeat(1024) });
-  await writeFile(path, action('oldest') + delta.repeat(17000));
-  const activity = await client.childLatestActivity('agent', 'run');
+  const delta = event({ type: 'native.delta', stream: 'final', id: 'answer', text: 'x'.repeat(1024) });
+  await writeFile(path, action('oldest') + delta.repeat(17000)); publish();
+  const activity = await childLatestActivity(client, 'agent', 'run');
   assert.match(activity.text, /oldest/);
-  const initialBytes = bytesRead; bytesRead = 0;
-  assert.equal(await client.childProgressKey('agent', 'run'), 'ui.finalizing.response');
-  assert.match((await client.childLatestActivity('agent', 'run')).text, /oldest/);
-  assert.equal(bytesRead, 0, 'unchanged large logs are not read again');
-  const append = action('newest') + action('oldest', 'item.completed');
-  await appendFile(path, append); bytesRead = 0;
-  assert.match((await client.childLatestActivity('agent', 'run')).text, /newest/, 'completion of an older action does not move its first position');
-  assert.equal(await client.childProgressKey('agent', 'run'), 'ui.analyzing.results');
-  assert.equal(bytesRead, Buffer.byteLength(append));
-  await writeFile(path, event({ type: 'turn.started' }));
-  assert.equal(await client.childLatestActivity('agent', 'run'), undefined);
-  assert.equal(await client.childProgressKey('agent', 'run'), 'flow.activity.analyzing');
-  t.diagnostic(JSON.stringify({ initialBytes, unchangedBytes: 0, appendedBytes: Buffer.byteLength(append), retainedActionAfterDeltas: 17000 }));
+  pages.length = 0;
+  assert.equal(await childProgressKey(client, 'agent', 'run'), 'ui.finalizing.response');
+  assert.match((await childLatestActivity(client, 'agent', 'run')).text, /oldest/);
+  assert.deepEqual(pages, [0, 0], 'an unchanged snapshot adds no events');
+  await appendFile(path, action('newest') + action('oldest', 'item.completed')); publish(); pages.length = 0;
+  assert.match((await childLatestActivity(client, 'agent', 'run')).text, /newest/, 'completion of an older action does not move its first position');
+  assert.equal(await childProgressKey(client, 'agent', 'run'), 'ui.analyzing.results');
+  assert.deepEqual(pages, [2, 0], 'only the appended events are read');
+  // The snapshot is append-only (unit E3): a replaced log's events follow the earlier ones, so the phase follows them
+  // while the actions already shown stay.
+  await writeFile(path, event({ type: 'turn.started' })); publish();
+  assert.equal(await childProgressKey(client, 'agent', 'run'), 'flow.activity.analyzing');
+  assert.match((await childLatestActivity(client, 'agent', 'run')).text, /newest/);
 });
 
 test('draft persistence reuses all accepted identities without revisiting historical route properties', async t => {
@@ -238,15 +246,15 @@ test('Host note reconciliation reads behind in-flight writes and echoes both sav
   const windows = new ControlCenterWindows({}, async () => [], async () => {});
   windows.notes = { store: new NoteStore(storage, storage) };
   const center = { panel: { webview: { async postMessage(message) { posted.push(message); return true; } } } };
-  const save = windows.noteMessage('/synthetic', center, { type: 'notes.save', requestId: 'save-one', scope: 'workspace', note: { id: 'note-one', title: '', body: 'retained content', folder: '', revision: 0 } });
-  const read = windows.noteMessage('/synthetic', center, { type: 'notes.list', requestId: 'read-one', scope: 'workspace' });
+  const save = windows.notesHost.noteMessage('/synthetic', center, { type: 'notes.save', requestId: 'save-one', scope: 'workspace', note: { id: 'note-one', title: '', body: 'retained content', folder: '', revision: 0 } });
+  const read = windows.notesHost.noteMessage('/synthetic', center, { type: 'notes.list', requestId: 'read-one', scope: 'workspace' });
   await new Promise(resolve => setImmediate(resolve)); assert.equal(posted.length, 0);
   release(); await Promise.all([save, read]);
   const saved = posted.find(message => message.type === 'notes.save.result');
   const listed = posted.find(message => message.type === 'notes.list.result');
   assert.equal(saved.requestId, 'save-one'); assert.equal(listed.requestId, 'read-one');
   assert.equal(listed.notes[0].body, 'retained content'); assert.equal(listed.notes[0].revision, 1);
-  await windows.noteMessage('/synthetic', center, { type: 'notes.save', requestId: 'conflict-one', scope: 'workspace', note: { ...saved.note, revision: 0 } });
+  await windows.notesHost.noteMessage('/synthetic', center, { type: 'notes.save', requestId: 'conflict-one', scope: 'workspace', note: { ...saved.note, revision: 0 } });
   assert.equal(posted.at(-1).requestId, 'conflict-one'); assert.ok(posted.at(-1).error);
 });
 

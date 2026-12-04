@@ -19,7 +19,7 @@ async function checkConductorComposerModels(page) {
   await page.locator('#model-button').click();
   const menu = page.locator('#model-menu');
   await menu.waitFor();
-  assert.deepEqual(await menu.locator('.agent-model-row').evaluateAll(rows => rows.map(row => [row.dataset.agentRole, row.querySelector('.agent-model-name').textContent])),
+  assert.deepEqual(await menu.locator('.agent-model-row').evaluateAll(rows => rows.map(row => [row.dataset.agentRole, row.querySelector('.agent-model-name').innerText.trim()])),
     [['router', '지휘자']], 'The conductor composer offers the Conductor only');
   const row = menu.locator('.agent-model-row[data-agent-role="router"]');
   await row.locator('button[data-field="model"]').click();
@@ -31,7 +31,18 @@ async function checkConductorComposerModels(page) {
   assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'session.migrate')), [], 'No owner is moved to another provider');
   assert.match(await page.locator('#model-button').textContent(), /지휘자 · .*6-astra/, 'The composer chip names the Conductor model as the Conductor\'s');
   assert.match(await page.locator('#model-button').getAttribute('title'), /담당자는 각자 자기 모델을 유지/);
-  assert.equal(await menu.locator('.agent-settings-note').textContent(), '지휘자 모델만 정합니다. 담당자는 각자 자기 모델을 유지하며, 담당자 창에서 그 담당자의 모델을 눌러 바꿉니다.');
+  // The note is a ? tip on the Conductor row (Human 2026-12-03, message d9579d68), not a sentence under the rows.
+  const conductorTip = row.locator('.agent-model-name .af-help-tip');
+  assert.equal(await conductorTip.locator('.af-help-tip-bubble').textContent(), '지휘자 모델만 정합니다. 담당자는 각자 자기 모델을 유지하며, 담당자 창에서 그 담당자의 모델을 눌러 바꿉니다.');
+  assert.equal(await conductorTip.locator('button').getAttribute('aria-label'), '도움말');
+  // Keyboard focus opens the tip; focus moved by script after a pointer does not, so arrive with Tab like a keyboard user.
+  await conductorTip.locator('button').focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await conductorTip.locator('.af-help-tip-bubble').waitFor();
+  await page.keyboard.press('Escape');
+  await conductorTip.locator('.af-help-tip-bubble').waitFor({ state: 'hidden' });
+  assert.equal(await menu.isVisible(), true, 'Escape closes the tip before the menu');
   await page.screenshot({ path: process.env.AF_CONDUCTOR_COMPOSER_SHOT || path.join(artifactDirectory('conductor-composer-models'), 'conductor-composer-models.png') });
   await page.keyboard.press('Escape');
 
@@ -39,7 +50,8 @@ async function checkConductorComposerModels(page) {
   await emit({ ...init, panelId: 'single-composer', title: 'Single', conductorChat: false, agentModels: {} });
   if (!await menu.isVisible()) await page.locator('#model-button').click();
   assert.deepEqual(await menu.locator('.agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), ['direct']);
-  assert.equal(await menu.locator('.agent-settings-note').count(), 0, 'A single chat has no Conductor note');
+  // The name cell holds the Conductor tip; a Fast cell may hold its own "why no Fast" tip (live audit #20).
+  assert.equal(await menu.locator('.agent-model-name .af-help-tip').count(), 0, 'A single chat has no Conductor tip');
   assert.doesNotMatch(await page.locator('#model-button').textContent(), /지휘자/);
   console.log('Conductor composer models: Conductor-only popup, owners unchanged, no provider move, single chat preserved passed.');
 }

@@ -65,7 +65,7 @@ export function imageOf(event: ScreenEvent): GeneratedImage | undefined {
   return { id: event.id, phase: event.phase === "generating" ? "generating" : "failed" };
 }
 
-function providerEvent(event: ScreenEvent): Record<string, unknown> | undefined {
+export function providerEvent(event: ScreenEvent): Record<string, unknown> | undefined {
   switch (event.type) {
     case "connected": return { type: "thread.started" };
     case "turn": return event.phase === "started" || event.phase === "completed" ? { type: `turn.${event.phase}` } : undefined;

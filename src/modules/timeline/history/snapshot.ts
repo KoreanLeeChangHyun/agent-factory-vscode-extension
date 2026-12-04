@@ -5,7 +5,7 @@
  */
 import { TASK_MODES, type SavedConversation, type TaskMode } from "../../../common/types/agent-runtime";
 import { parseInterviewQuestion } from "../../../common/types/business-mode";
-import type { HistorySnapshot } from "../../../common/types/screen-snapshot";
+import type { ConversationRequest, HistorySnapshot } from "../../../common/types/screen-snapshot";
 import type { ConversationHistory, HistoryMessage } from "../ports";
 import { historyPresentation } from "./presentation";
 
@@ -51,8 +51,32 @@ export function endsCurrentConversation(snapshot: HistorySnapshot): boolean {
   return !snapshot.page.next && snapshot.conversation?.id === snapshot.conversation?.current;
 }
 
-/** The agent's earlier conversations, newest first. */
+/** The agent's earlier conversations, newest first; with the plugin's requests (`screen.py conversations`), each also
+ * carries the Human's messages that title and search it in the chat's list (single-uiux H). */
 export function savedConversations(snapshot: Pick<HistorySnapshot, "conversations">): readonly SavedConversation[] {
-  return [...snapshot.conversations ?? []].map(({ conversationId, startedAt, runCount }) => ({ conversationId, startedAt, runCount }))
+  return [...snapshot.conversations ?? []].map(({ conversationId, startedAt, runCount, requests }) =>
+    ({ conversationId, startedAt, runCount, ...(requests ? { questions: conversationQuestions(requests) } : {}) }))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+/** Matches the numbered envelope lines the chat's queued sends are restored with (`historyPresentation`). */
+const QUEUED_ENVELOPE_LINE = /^--- 대기 메시지 \d+ (?:시작|끝) ---$/m;
+
+/**
+ * The Human's messages of a conversation, oldest first, as a restored timeline shows them: each request without its
+ * recorded guidance; a background notification is no message; queued sends sent together count one by one; a message
+ * of attachments only is named by its attachments.
+ */
+export function conversationQuestions(requests: readonly ConversationRequest[]): readonly string[] {
+  const questions: string[] = [];
+  for (const entry of requests) {
+    if (typeof entry.request !== "string") continue;
+    const taskMode = TASK_MODES.includes(entry.taskMode as TaskMode) ? entry.taskMode as TaskMode : "direct";
+    const { text, submission, attachments } = historyPresentation(entry.request, taskMode, entry.goalMode === true);
+    if (submission.backgroundContinuation) continue;
+    const parts = text.split(QUEUED_ENVELOPE_LINE).map(part => part.trim()).filter(Boolean);
+    if (parts.length) questions.push(...parts);
+    else if (attachments?.length) questions.push(attachments.map(attachment => attachment.name).join(", "));
+  }
+  return questions;
 }

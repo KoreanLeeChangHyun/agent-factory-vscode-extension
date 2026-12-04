@@ -125,7 +125,7 @@ function editorFixture({ supported = true, web = false, active = true, moveError
     setInterval(callback){const timer={callback,unref(){}};timers.push(timer);return timer;},
     clearInterval(timer){timer.cleared=true;}, require:name=>name==='vscode'?vscode:nodeRequire(name) });
   const windows = new module.exports.ControlCenterWindows({localResourceRoots:[],async render(_webview,name){assert.equal(name,'control-center.html');return '<html>Center</html>'; }},
-    async root=>{reads.push(root);return read?read(root):[{id:root,tasks:[]}];},async(root,message)=>{actions.push({root,message});},undefined,orderStore,undefined,undefined,notes);
+    async root=>{reads.push(root);return read?read(root):[{id:root,tasks:[]}];},async(root,message)=>{actions.push({root,message});},undefined,orderStore,undefined,notes);
   return {windows,panels,moves,actions,reads,timers,prompts,documents,answer:value=>{answer=value;},
     moveTab(){const group={tabs:mainGroup.tabs.splice(0),viewColumn:2};tabGroups.all=[group];
       for(const listener of groupListeners)listener({closed:[mainGroup],opened:[group],changed:[]});}};
@@ -155,14 +155,14 @@ test('conductor folds persist per project across tab closure and restart, includ
   await settle(); await settle();
   assert.deepEqual(json(first.messages.find(m=>m.type==='control.center.project').flowCollapsed),[]);
   first.send(message([id])); first.send(message([])); first.send(message([id,second])); other.send(message([second]));
-  await f.windows.orderWrite;
+  await f.windows.prefs.orderWrite;
   assert.deepEqual(json(values.get(key)),{'/projects/A':[id,second],'/projects/B':[second]});
   first.dispose();
   await f.windows.open('/projects/A',undefined,'flow'); const reopened=f.panels.at(-1); reopened.send({type:'client.ready'});
   await settle(); await settle();
   assert.deepEqual(json(reopened.messages.find(m=>m.type==='control.center.project').flowCollapsed),[id,second]);
-  reopened.send(message([])); await f.windows.orderWrite;
-  fail=true; reopened.send(message([id])); await f.windows.orderWrite; await settle();
+  reopened.send(message([])); await f.windows.prefs.orderWrite;
+  fail=true; reopened.send(message([id])); await f.windows.prefs.orderWrite; await settle();
   assert.deepEqual(json(values.get(key)),{'/projects/A':[],'/projects/B':[second]},'A failed save keeps the last persisted preference');
   assert.ok(reopened.messages.some(m=>JSON.stringify(m).includes('Fixture folding storage failure')));
   assert.deepEqual(f.actions,[],'Folding never triggers a runtime task'); f.windows.dispose();
@@ -195,16 +195,16 @@ test('document tree preferences persist per project across closure and restart, 
   first.send(tree); first.send({...tree,expanded:[]}); first.send(tree);
   first.dispose();
   await f.windows.open('/projects/A',undefined,'docs'); const reopened=f.panels.at(-1);
-  reopened.send({type:'client.ready'}); await f.windows.orderWrite; await settle();
+  reopened.send({type:'client.ready'}); await f.windows.prefs.orderWrite; await settle();
   assert.deepEqual(json(reopened.messages.find(m=>m.type==='docs.tree.state')),tree,'Reopening waits for pending saves');
   await f.windows.open('/projects/B',undefined,'docs'); const other=f.panels.at(-1);
   const empty={type:'docs.tree.state',expanded:[],collapsed:[],scope:'project'};
-  other.send(empty); await f.windows.orderWrite;
+  other.send(empty); await f.windows.prefs.orderWrite;
   assert.deepEqual(json(values.get(key)),{
     '/projects/A':{expanded:tree.expanded,collapsed:tree.collapsed,scope:'global'},
     '/projects/B':{expanded:[],collapsed:[],scope:'project'}
   });
-  fail=true; reopened.send(empty); await f.windows.orderWrite; await settle();
+  fail=true; reopened.send(empty); await f.windows.prefs.orderWrite; await settle();
   assert.equal(values.get(key)['/projects/A'].scope,'global','A failed save keeps the last persisted preference');
   assert.ok(reopened.messages.some(m=>JSON.stringify(m).includes('Fixture document storage failure')));
   assert.deepEqual(f.actions,[],'Document preferences never trigger runtime tasks'); f.windows.dispose();
@@ -790,7 +790,7 @@ test('control logs open the exact selected run and bind reads to the panel proje
 test('dashboard account reads use host-owned authentication and preserve request identity', async () => {
   const f=editorFixture(),calls=[];
   const observation={provider:'codex',status:'ok',windows:[{id:'codex/10080',label:'codex',durationMinutes:10080,usedPercent:2}],checkedAt:'2026-10-18T09:05:00Z'};
-  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(7).fill(undefined),async force=>{calls.push(force);return [observation];});
+  const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(6).fill(undefined),async force=>{calls.push(force);return [observation];});
   await windows.open('/projects/account',undefined,'dashboard');
   const panel=f.panels.at(-1);panel.send({type:'client.ready'});
   panel.send({type:'usage.account.request',requestId:71,force:true,token:'ignored',credentialPath:'/evil'});
@@ -802,7 +802,7 @@ test('dashboard account reads use host-owned authentication and preserve request
   let complete;
   const cachedReader=async()=>new Promise(resolve=>{complete=resolve;});
   cachedReader.snapshot=async()=>[observation];
-  const restored=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(7).fill(undefined),cachedReader);
+  const restored=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[],async()=>{},...Array(6).fill(undefined),cachedReader);
   await restored.open('/projects/account',undefined,'dashboard');
   const reopened=f.panels.at(-1);reopened.send({type:'client.ready'});reopened.send({type:'usage.account.request',requestId:72});
   for(let i=0;i<4;i++)await settle();
@@ -902,7 +902,8 @@ test('the conductor screen row sends only messages the Main chat host opens', as
   const sections = [...row.matchAll(/data-home-settings="([a-z]+)"/g)].map(match => match[1]);
   assert.deepEqual(sections, ['general']);
   assert.deepEqual(parseClientMessage({type:'control.home.settings',section:'general'}), {type:'control.home.settings',section:'general'});
-  const manager = await readFile(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
+  // The owner window's requests moved from the chat panel manager to its control-center part (unit 30 lane 3).
+  const manager = await readFile(new URL('../../src/infrastructure/vscode/chat/panels/control-center.ts', import.meta.url), 'utf8');
   const handler = name => manager.slice(manager.indexOf(`case "${name}": {`), manager.indexOf('return;\n      }', manager.indexOf(`case "${name}": {`)));
   assert.match(handler('control.view.open'), /openSecretManager[\s\S]*controlCenterWindows\(\)\.open\(root, undefined, message\.view\)/);
   assert.match(handler('control.home.settings'), /controlCenterWindows\(\)\.showSettings\(root, message\.section\)/);

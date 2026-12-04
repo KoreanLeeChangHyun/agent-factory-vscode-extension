@@ -1,0 +1,32 @@
+/* Help tip: a small ? icon beside a control; its explanation opens on hover or keyboard focus and closes with Escape
+   (Human 2026-12-03, message d9579d68: help text is never shown under or beside a control). The bubble opens in the top
+   layer and is placed inside the viewport by static/js/shared/components/help-tip.js, so panel edges never clip it. */
+.af-help-tip { display: inline-flex; flex: none; align-items: center; vertical-align: middle; }
+/* Scoped under the wrapper so a screen's own `button` and `button:hover` rules never repaint the icon. */
+.af-help-tip > .af-help-tip-button {
+  display: inline-grid; flex: none; place-items: center;
+  width: var(--af-help-tip-size); height: var(--af-help-tip-size); margin: 0; padding: 0;
+  color: var(--af-muted); background: transparent; border: 0; border-radius: var(--af-control-radius-small);
+  font: inherit; line-height: 1; white-space: normal; cursor: help; --af-focus-offset: -1px;
+}
+.af-help-tip > .af-help-tip-button:is(:hover, :focus-visible), .af-help-tip[data-open] > .af-help-tip-button { color: var(--af-foreground); background-color: var(--af-hover-background); }
+.af-help-tip > .af-help-tip-button > svg {
+  width: var(--af-help-tip-icon-size); height: var(--af-help-tip-icon-size);
+  fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+}
+.af-help-tip > .af-help-tip-button > svg .af-help-tip-dot { fill: currentColor; stroke: none; }
+.af-help-tip > .af-help-tip-bubble {
+  display: none; position: fixed; inset: auto; z-index: 1000; box-sizing: border-box; overflow: visible;
+  width: max-content; max-width: min(var(--af-help-tip-max-width), calc(100vw - 16px)); margin: 0; padding: var(--af-space-1) var(--af-space-2);
+  color: var(--vscode-editorHoverWidget-foreground, var(--af-foreground));
+  background: var(--vscode-editorHoverWidget-background, var(--af-menu-background));
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--af-menu-border)); border-radius: var(--af-control-radius-small);
+  box-shadow: var(--af-menu-shadow);
+  font-family: var(--vscode-font-family, system-ui, sans-serif); font-size: 12px; font-weight: 400; line-height: 1.45;
+  text-align: start; white-space: pre-line; overflow-wrap: anywhere; text-transform: none; letter-spacing: normal;
+}
+.af-help-tip > .af-help-tip-bubble[data-open] { display: block; animation: af-fade-in var(--af-motion-short) var(--af-ease-enter); }
+.af-help-tip > .af-help-tip-bubble:popover-open { display: block; }
+/* A tip is not a dialog: the shared ::backdrop dimming (base/elements.css) must not darken the screen behind it. */
+.af-help-tip > .af-help-tip-bubble::backdrop { background: transparent; }
+@media (forced-colors: active) { .af-help-tip > .af-help-tip-bubble { border-color: CanvasText; } }

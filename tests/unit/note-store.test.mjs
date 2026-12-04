@@ -172,15 +172,16 @@ test('folder move protocol validates scope, paths and correlation', () => {
 });
 
 test('control center routes folder moves through the store and correlates success and failure', async () => {
-  const source = await readFile(new URL('../../src/infrastructure/vscode/windows/control-center-window.ts', import.meta.url), 'utf8');
-  const start = source.indexOf('  private async noteMessage(');
-  const end = source.indexOf('\n  private ', start + 1);
+  const source = await readFile(new URL('../../src/modules/control-center/notes.ts', import.meta.url), 'utf8');
+  const start = source.indexOf('export class NotesHost');
   const context = {};
-  runInNewContext(ts.transpileModule('class Center { ' + source.slice(start, end) + ' } globalThis.center = new Center();', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  let notes;
+  runInNewContext(ts.transpileModule(source.slice(start).replace('export class', 'class') + ' globalThis.NotesHost = NotesHost;', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  context.center = new context.NotesHost({ notes: () => notes });
   const store = new NoteStore(storage(), storage()), messages = [];
   await store.createFolder('workspace', 'Source/Child');
   await store.createFolder('workspace', 'Target');
-  context.center.notes = { store };
+  notes = { store };
   const panel = { panel: { webview: { async postMessage(message) { messages.push(message); } } } };
   const message = { type: 'notes.folder.move', scope: 'workspace', folder: 'Source', parent: 'Target', requestId: 'move-one' };
   await context.center.noteMessage('/project', panel, message);
@@ -252,8 +253,9 @@ test('folder creation and rename messages validate names, scope and request corr
 });
 
 test('note insertion uses the originating chat or an explicit project-local choice without sending a message', async () => {
-  const source = await readFile(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
-  const method = source.slice(source.indexOf('  private controlCenterWindows():'), source.indexOf('  private async controlCenterClient('));
+  // The owner window's creation moved from the chat panel manager to its control-center part (unit 30 lane 3).
+  const source = await readFile(new URL('../../src/infrastructure/vscode/chat/panels/control-center.ts', import.meta.url), 'utf8');
+  const method = source.slice(source.indexOf('  public windows():'), source.indexOf('  public async workChatMessage('));
   let access, choice, pickerCalls = 0;
   const panels = new Map();
   const makePanel = (panelId, projectRoot) => {
@@ -269,8 +271,9 @@ test('note insertion uses the originating chat or an explicit project-local choi
   runInNewContext(ts.transpileModule('class Manager { ' + method + ' } globalThis.manager = new Manager();', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   Object.assign(context.manager, { panels, context: { globalState: storage(), workspaceState: storage(), globalStorageUri: { fsPath: '/test-storage' } }, async post(panel, message) { await panel.webview.postMessage(message); },
     // Creating the windows names each chat's flow; these chats have no saved state to rename.
-    savedAgents: () => [], renameFlowChat() {} });
-  context.manager.controlCenterWindows();
+    savedAgents: () => [], conductors: { renameFlowChat() {} } });
+  context.manager.host = context.manager;
+  context.manager.windows();
   await access.insert('/projects/A', 'Keep all text\n한글', 'chat-a');
   assert.equal(a.messages[0].type, 'composer.reference');
   assert.equal(a.messages[0].text, 'Keep all text\n한글');

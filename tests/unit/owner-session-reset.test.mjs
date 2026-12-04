@@ -116,8 +116,9 @@ test("an owner's earlier conversations stay readable in the chat after a restart
 });
 
 test('a conductor chat refuses the whole-chat reset an older screen may still send', () => {
-  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
-  const clear = source.slice(source.indexOf('      case "conversation.clear": {'), source.indexOf('      case "sessions.request":'));
-  assert.ok(clear.indexOf('this.flowSessionRole(managed.state) === "conductor"') >= 0 &&
-    clear.indexOf('this.flowSessionRole(managed.state) === "conductor"') < clear.indexOf('this.transitionConversation(managed)'), clear);
+  // The chat's message switch moved from the chat panel manager to messages.ts (unit 30 lane 3).
+  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/panels/messages.ts', import.meta.url), 'utf8');
+  const clear = source.slice(source.indexOf('      case "conversation.clear": {'), source.indexOf('      case "models.request":'));
+  assert.ok(clear.indexOf('this.host.conductors.flowSessionRole(managed.state) === "conductor"') >= 0 &&
+    clear.indexOf('this.host.conductors.flowSessionRole(managed.state) === "conductor"') < clear.indexOf('this.host.sessions.transitionConversation(managed)'), clear);
 });

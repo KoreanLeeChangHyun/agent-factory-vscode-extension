@@ -8,9 +8,11 @@ exports.checkManagedState = async function (page) {
     window.postMessage(message, '*');
   }), message);
   const card = id => page.locator(`[data-id="${id}"] .managed-agent-card`);
-  // A helper the owner started with loop.py is one open box with its report (Human 2026-11-12, proposal "작업 탭은 현재
-  // 수·상태, 결과는 채팅 박스"; it replaced the folded line of 2026-11-10); exec.py runs keep their cards.
+  // A helper the owner started with loop.py stays where it started as one line; its report is in the helper column
+  // (Human 2026-12-04, message 20ec37ed, the Orca layout; it replaced the open box of 2026-11-12). exec.py runs keep their cards.
   const helper = id => page.locator(`[data-id="${id}"] .helper-row`);
+  const detail = page.locator('#helper-column-detail');
+  const show = async id => { await helper(id).locator('.helper-head').click(); return detail; };
   const loop = (id, status = 'active') => ({ loopId: 'loop-' + id, workAgentId: 'worker-' + id, taskMode: 'work', status, parentAgentId: 'main-test',
     dispatchedAt: '2026-11-10T10:0' + id + ':00Z', workflow: { id: 'flow-' + id, title: '작업 ' + id + ' 상태 수정', index: 0, tasks: [
       { id: 'task-' + id, title: '수정 ' + id, workRunId: 'run-' + id, workStatus: 'completed', verificationStatus: 'pending', workProfile: id === 2 ? 'explore' : 'workLight' }
@@ -25,7 +27,7 @@ exports.checkManagedState = async function (page) {
     assert.equal(await helper('loop-card-' + id).locator('.act-target-tail').textContent(), loop(id).workflow.title);
     assert.equal(await helper('loop-card-' + id).getAttribute('data-status'), 'active', 'A completed performer does not complete its workflow');
     assert.equal(await page.locator(`[data-id="loop-card-${id}"] .managed-agent-card`).count(), 0, 'A helper is its own box, not the managed card');
-    assert.equal(await helper('loop-card-' + id).evaluate(row => row.classList.contains('helper-box')), true);
+    assert.equal(await helper('loop-card-' + id).evaluate(row => row.classList.contains('helper-line')), true);
   }
   const first = helper('loop-card-1');
   // The host numbers each owner's helpers; without a session number the line says 보조자 1.
@@ -38,18 +40,24 @@ exports.checkManagedState = async function (page) {
   }
   assert.equal(await first.locator('.act-verb').textContent(), 'Helper 1 · Fix');
   assert.equal(await helper('loop-card-2').locator('.act-verb').textContent(), 'Helper 2 · Explore');
-  assert.equal(await first.locator(':scope > .act-row').getAttribute('aria-expanded'), null, 'The box does not fold');
-  assert.equal(await first.locator('.helper-detail').isVisible(), true, 'The report shows without opening anything');
-  assert.match(await first.locator('.act-meta').textContent(), /Completed/);
-  // A question or failure is the box's report.
-  assert.match(await helper('loop-card-2').locator('.helper-result.helper-failure').textContent(), /검사 실패로 중단되었습니다/);
-  assert.equal((await helper('loop-card-3').locator('.helper-result.helper-question').textContent()).trim(), '어느 파일을 고칠까요?');
-  await first.getByRole('button', { name: 'View logs', exact: true }).click();
+  assert.equal(await first.locator(':scope > .act-row').getAttribute('aria-expanded'), null, 'The line does not fold');
+  assert.equal(await first.locator('.af-state-mark').getAttribute('aria-label'), 'Completed');
+  // The column lists a question first, then a failure, then the rest (Orca pattern 1); the first is shown until one is chosen.
+  assert.deepEqual(await page.locator('#helper-column-list .af-list-row').evaluateAll(rows => rows.map(row => row.dataset.helperKey)),
+    ['helper:loop-3', 'helper:loop-2', 'helper:loop-1']);
+  assert.equal((await detail.locator('.helper-result.helper-question').textContent()).trim(), '어느 파일을 고칠까요?');
+  // A question or failure is the detail's report; pressing a line selects its helper in the column.
+  assert.match(await (await show('loop-card-2')).locator('.helper-result.helper-failure').textContent(), /검사 실패로 중단되었습니다/);
+  assert.equal(await page.locator('#helper-column-list .af-list-row[aria-selected="true"]').getAttribute('data-helper-key'), 'helper:loop-2');
+  await show('loop-card-1');
+  assert.equal(await detail.locator('.helper-detail-panel').getAttribute('data-helper-agent'), 'worker-1');
+  assert.match(await detail.locator('.helper-detail-label').textContent(), /Completed/);
+  await detail.getByRole('button', { name: 'View logs', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'control.logs.open', agentId: 'worker-1', runId: 'run-1' });
-  await first.getByRole('button', { name: 'Request', exact: true }).click();
+  await detail.getByRole('button', { name: 'Request', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'project.task.open', workflowId: 'flow-1', taskId: 'task-1', target: 'request', agentId: 'worker-1', runId: 'run-1' });
   // An ended helper links its report file too.
-  await first.getByRole('button', { name: 'Full report', exact: true }).click();
+  await detail.getByRole('button', { name: 'Full report', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'project.task.open', workflowId: 'flow-1', taskId: 'task-1', target: 'result', agentId: 'worker-1', runId: 'run-1' });
   // New work in a reused performer does not overwrite the old loop's title or state.
   await emit({ type: 'agents.list', agents: [{ ...agents[0], runId: 'new-run', status: 'running', taskBinding: { title: 'New assignment' } }],
@@ -58,7 +66,8 @@ exports.checkManagedState = async function (page) {
   assert.equal(await first.locator('.act-target-tail').textContent(), loop(1).workflow.title);
   // Titles are plain text, including hostile-looking saved text, and can update independently.
   const title = '<img src=x onerror=alert(1)> ' + '긴 작업명 '.repeat(16);
-  const excerpt = Array.from(title.trim()).slice(0, 80).join('').trimEnd() + '…';
+  // The whole title is kept; the line ends it with an ellipsis and the tip and the detail show it whole (single-uiux D).
+  const excerpt = title;
   workflows[0] = { ...workflows[0], workflow: { ...workflows[0].workflow, title } };
   await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true });
   assert.equal(await first.locator('.act-target-tail').textContent(), excerpt);
@@ -117,12 +126,14 @@ exports.checkManagedState = async function (page) {
   assert.deepEqual(await batchLines.locator('.act-verb').allTextContents(), ['Helper 5 · Explore', 'Helper 6 · Explore']);
   assert.deepEqual(await batchLines.locator('.act-target-tail').allTextContents(), ['읽기 a', '읽기 b']);
   assert.equal(await page.locator('[data-id="run-20261110T192826541537Z-owner:item_7"] .act-row-wrap:not(.helper-row)').count(), 0, 'The raw command gives way to its helpers');
-  // The work tab's helper count opens the owner's message here and shows that helper's box.
+  // The work tab's helper count selects that helper in the helper column and shows its row there.
   await emit({ type: 'requests.reveal', chatId: 'chat', messageId: 'helper-query', runIds: [], helper: 'batch-helper-b' });
-  const revealed = page.locator('[data-helper-agent="batch-helper-b"]');
-  assert.equal(await revealed.evaluate(row => row.classList.contains('request-revealed') && document.activeElement === row), true);
-  assert.equal(await page.locator('[data-helper-agent="batch-helper-a"]').evaluate(row => row.classList.contains('request-revealed')), false, 'Only the chosen helper is shown');
-  // A helper box: running time ticks, the result is its report, and a failure's reason replaces it.
+  const columnRow = loopId => page.locator(`#helper-column-list .af-list-row[data-helper-key="helper:${loopId}"]`);
+  assert.equal(await columnRow('loop-batch-b').evaluate(row => row.classList.contains('request-revealed') && document.activeElement === row
+    && row.getAttribute('aria-selected') === 'true'), true);
+  assert.equal(await columnRow('loop-batch-a').evaluate(row => row.classList.contains('request-revealed')), false, 'Only the chosen helper is shown');
+  assert.equal(await detail.locator('.helper-detail-panel').getAttribute('data-helper-agent'), 'batch-helper-b');
+  // A helper's detail: running time ticks, the result is its report, and a failure's reason replaces it.
   const work = { agentId: 'worker-rich', runId: 'work-rich', role: 'work', status: 'running', workProfile: 'explore', provider: 'codex', model: 'recorded-model',
     startedAt: new Date(Date.now() - 5000).toISOString(), activity: 'Reading the card tests.' };
   const rich = { loopId: 'loop-rich', workAgentId: work.agentId, taskMode: 'work', status: 'active', phase: 'work-running', parentAgentId: 'main-test',
@@ -133,21 +144,23 @@ exports.checkManagedState = async function (page) {
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true, helperNumbers: { 'main-test': { 'worker-rich': 4 } } });
   const richLine = helper('rich-card');
   assert.equal(await richLine.locator('.act-verb').textContent(), 'Helper 4 · Explore');
-  assert.match(await richLine.locator('.act-meta').textContent(), /now: Reading the card tests\./);
-  assert.equal(await richLine.locator('.act-mark.is-running').count(), 1);
-  const before = await richLine.locator('.helper-elapsed').textContent();
-  await page.waitForFunction(previous => document.querySelector('[data-id="rich-card"] .helper-elapsed')?.textContent !== previous, before);
+  await show('rich-card');
+  // What it does now is said once, without a "now:" prefix (single-uiux #9).
+  assert.equal(await detail.locator('.helper-result').textContent(), 'Reading the card tests.');
+  assert.equal(await richLine.locator('.af-state-mark[data-kind="working"] .af-spinner').count(), 1);
+  const before = await detail.locator('.helper-elapsed').textContent();
+  await page.waitForFunction(previous => document.querySelector('#helper-column-detail .helper-elapsed')?.textContent !== previous, before);
   work.status = 'completed'; work.finishedAt = new Date().toISOString(); rich.status = 'completed'; rich.phase = 'ended';
   work.card = { result: { availability: 'recorded', summary: '**결과:** 보조자 줄을 확인했습니다.' } };
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
-  assert.ok(await richLine.locator('.helper-elapsed').getAttribute('data-duration-end'));
-  assert.equal(await richLine.locator('.act-mark.is-running').count(), 0);
-  assert.equal(await richLine.locator('.helper-result strong').textContent(), '결과:', 'The report is the rendered result, shown without opening anything');
-  assert.equal(await richLine.locator('.helper-detail details').count(), 0, 'Nothing folds inside the box');
+  assert.ok(await detail.locator('.helper-elapsed').getAttribute('data-duration-end'));
+  assert.equal(await richLine.locator('.af-spinner').count(), 0);
+  assert.equal(await detail.locator('.helper-result strong').textContent(), '결과:', 'The report is the rendered result, shown without opening anything');
+  assert.equal(await detail.locator('details').count(), 0, 'Nothing folds inside the detail');
   rich.status = 'runtime-error'; rich.terminalReason = { message: 'managed child did not complete' }; work.card = undefined;
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true });
   assert.equal(await richLine.getAttribute('data-phase'), 'failed');
-  assert.equal(await richLine.locator('.helper-result.helper-failure').textContent(), 'The helper did not complete the task.');
+  assert.equal(await detail.locator('.helper-result.helper-failure').textContent(), 'The helper did not complete the task.');
   for (const width of [360, 795]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await richLine.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'The helper line fits narrow chats');
@@ -158,7 +171,7 @@ exports.checkManagedState = async function (page) {
   await page.goto(new URL('/?lang=ko', page.url()).href);
   await emit({ type: 'agents.list', agents: [], workflows: [rich], workflowsComplete: true, helperNumbers: { 'main-test': { 'worker-rich': 4 } } });
   assert.equal(await richLine.locator('.act-verb').textContent(), '보조자 4 · 탐색');
-  assert.equal(await richLine.locator('.helper-result.helper-failure').textContent(), '보조자가 작업을 완료하지 못했습니다.');
+  assert.equal(await detail.locator('.helper-result.helper-failure').textContent(), '보조자가 작업을 완료하지 못했습니다.');
   const filterAgents = [
     { agentId: 'filter-running', role: 'work', status: 'running' },
     { agentId: 'filter-decision', role: 'work', status: 'needs-human-decision' },

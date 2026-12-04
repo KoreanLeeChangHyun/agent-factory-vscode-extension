@@ -16,14 +16,12 @@ import type * as ProviderTypes from "../common/types/provider";
 import type * as HostDialogTypes from "./features/brokers";
 import type * as ContractsTypes from "./features/control-center";
 import type * as SudoBrokerTypes from "./features/brokers";
-import type * as ConductorQueueClientTypes from "./features/conductor";
 import type * as ChatStateTypes from "../modules/chat/chat-state";
 import type * as CliThemeTypes from "./features/composer-settings";
 import type * as ProviderDetectionTypes from "../infrastructure/agent-factory/providers/setup/detection";
 import type * as ProviderSettingsTypes from "../infrastructure/vscode/settings/provider-settings";
 import type * as ProviderVersionCatalogTypes from "./features/composer-settings";
 import type * as ProviderAuthenticationTypes from "./features/composer-settings";
-import type * as AgentClientTypes from "../infrastructure/agent-factory/runtime/client/agent-client";
 import type * as DecisionApprovalTypes from "../common/types/decision";
 import type * as OutputPresenterTypes from "../modules/chat/output-presenter";
 import type * as MessageFlowTypes from "../modules/chat/message-flow";
@@ -177,9 +175,6 @@ export type ClientMessage =
    * cancelling anything, so a run that did start keeps its result.
    */
   | { readonly type: "queue.remove"; readonly id: string; readonly restore?: boolean; readonly dismiss?: boolean }
-  | { readonly type: "conductor.control"; readonly action: "cancel" | "approve" | "resolve-input" | "answer-worker" | "answer-question" | "resolve-area" | "integrate-workspace" | "cleanup-workspace" | "revise"; readonly requestId?: string; readonly delegationId?: string;
-      readonly inputId?: string; readonly questionId?: string; readonly area?: { readonly domainId: string }; readonly relation?: "new" | "followup"; readonly expectedVersion?: number; readonly chatId?: string; readonly text?: string }
-  | { readonly type: "conductor.resync" }
   | { readonly type: "run.cancel" }
   | { readonly type: "conversation.clear" }
   | { readonly type: "sessions.request" }
@@ -259,10 +254,6 @@ export type HostMessage =
   | { readonly type: "conversation.edited"; readonly agentId: string; readonly conversationId: string; readonly undoneRuns: readonly string[] }
   | { readonly type: "chat.restored"; readonly requests: readonly Extract<ClientMessage, { type: "chat.send" }>[] }
   | { readonly type: "chat.removed"; readonly id: string; readonly removed: boolean; readonly restore?: boolean; readonly cancelled?: boolean }
-  | { readonly type: "conductor.state"; readonly enabled: boolean; readonly targeting?: boolean; readonly role?: string; readonly error?: string }
-  | { readonly type: "conductor.snapshot"; readonly snapshot: Readonly<Record<string, unknown>> }
-  | { readonly type: "conductor.feed"; readonly cursor: number; readonly entries: readonly ConductorQueueClientTypes.ConductorFeedEntry[]; readonly emittedAt: number }
-  | { readonly type: "conductor.accepted"; readonly id: string; readonly text: string; readonly acceptedAt: string; readonly inputId: string }
   | { readonly type: "chat.pending"; readonly id: string }
   | { readonly type: "chat.started"; readonly secureInput?: boolean; readonly submission?: MessageSubmission; readonly id: string; readonly text: string; readonly attachments: readonly AttachmentReference[] }
   | { readonly type: "agent.run.selected"; readonly capturedRun?: ChatStateTypes.CapturedAgentRun }
@@ -271,6 +262,8 @@ export type HostMessage =
   | { readonly type: "branch.updated"; readonly branch?: string }
   | { readonly type: "goal.updated"; readonly goal: AgentRuntimeTypes.NativeGoal | null; readonly error?: string }
   | { readonly type: "notification.sound" }
+  /** A helper notification's action: select that helper in the chat's helper column (single-uiux L). */
+  | { readonly type: "helper.reveal"; readonly agentId: string; readonly loopId: string }
   | { readonly type: "capabilities.updated"; readonly capabilities: { readonly submit: AgentRuntimeTypes.ExecutionCapabilities; readonly send: AgentRuntimeTypes.ExecutionCapabilities } }
   | { readonly type: "models.list"; readonly models: readonly string[];
       readonly fallbacks?: Readonly<Record<string, Readonly<Record<string, AgentModelsTypes.AgentModelSetting>>>>; readonly roleFallback?: Readonly<Record<string, string>>;
@@ -399,8 +392,8 @@ export type HostMessage =
   /** The chat's primary session started a new conversation by itself; the timeline stays and later pages read under it. */
   | { readonly type: "conversation.rebound"; readonly agentId: string; readonly conversationId: string }
   | { readonly type: "conversations.list"; readonly conversations: readonly AgentRuntimeTypes.SavedConversation[]; readonly error?: string }
-  | { readonly type: "conversation.read.result"; readonly requestId: string; readonly history?: AgentClientTypes.ConversationHistory; readonly error?: string }
-  | { readonly type: "conversation.history"; readonly agentId: string; readonly history: AgentClientTypes.ConversationHistory; readonly session?: string }
+  | { readonly type: "conversation.read.result"; readonly requestId: string; readonly history?: AgentRuntimeTypes.ConversationHistory; readonly error?: string }
+  | { readonly type: "conversation.history"; readonly agentId: string; readonly history: AgentRuntimeTypes.ConversationHistory; readonly session?: string }
   | { readonly type: "sessions.open" }
   | {
       readonly type: "sessions.list";

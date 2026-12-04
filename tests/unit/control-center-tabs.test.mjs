@@ -114,7 +114,7 @@ function fixture({ folders = [root], close, activate, render = async () => "<htm
     clearInterval(timer) { timer.cleared = true; },
     require: name => name === "vscode" ? vscode : require(name)
   });
-  const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], render }, readTasks, async (...args) => { actions.push(args); }, workers, store, team, undefined, notes, undefined, documents, undefined, openSettings, settingsAccess);
+  const windows = new module.exports.ControlCenterWindows({ localResourceRoots: [], render }, readTasks, async (...args) => { actions.push(args); }, workers, store, team, notes, undefined, documents, undefined, openSettings, settingsAccess);
   if (owners) windows.setOwnerSetPort(async project => project === root ? pluginOwnerSet(owners.command) : undefined);
   return { windows, panel, created, closed, groups, timers, actions, notices, tabs: () => groups.flatMap(value => value.tabs) };
 }
@@ -132,7 +132,7 @@ test("query confirmation changes only the exact delivered request and survives r
   await f.windows.requestTracking(root, {}, { type: 'requests.acknowledge', chatId: 'chat-a', messageId: 'done' });
   assert.equal(f.windows.trackedRequests(root).find(item => item.messageId === 'done').stage, 'completed');
   assert.equal(f.windows.acknowledgeRequest(root, 'chat-a', 'done'), false, 'Confirmation is idempotent');
-  await f.windows.saveFlows();
+  await f.windows.flowHost.saveFlows();
   const restored = fixture({ store }); t.after(() => restored.windows.dispose());
   assert.equal(restored.windows.trackedRequests(root).find(item => item.messageId === 'done').stage, 'completed');
   assert.equal(restored.windows.trackedRequests(root).find(item => item.messageId === 'running').stage, 'unconfirmed', 'Restored live work is rechecked, never marked completed by another query’s confirmation');
@@ -152,12 +152,12 @@ test('session label messages persist per project and session, and failed saves r
     f.windows.recordFlow(root, 'chat-a', '지휘자', { route: { messageId: agentId, request: agentId, agentId, status: 'completed', producer: 'host', revision: 1 } }, 'conductor');
     await f.windows.refreshOwners(root);
   }
-  await f.windows.owners.numberRecorded(root, 'chat-a');
+  await f.windows.flowHost.owners.numberRecorded(root, 'chat-a');
   await f.windows.open(root, undefined, 'flow');
   const panel = f.created[0]; panel.send({ type: 'client.ready' });
   const edit = (agentId, label, chatId = 'chat-a') => panel.send({ type: 'work.session.label', chatId, agentId, label });
   edit('main-a', '화면'); edit('main-a-c1', '런타임');
-  await f.windows.labelWrite;
+  await f.windows.flowHost.labelWrite;
   assert.equal(panel.messages.filter(message => message.type === 'work.session.label.result' && !message.error).length, 2);
   const restored = fixture({ store, owners }); t.after(() => restored.windows.dispose());
   await restored.windows.refreshOwners(root);
@@ -168,14 +168,14 @@ test('session label messages persist per project and session, and failed saves r
   gate = new Promise(resolve => { release = resolve; });
   edit('main-a', '화면 수정'); await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a'), 'A01 · 화면', 'Routing cannot read an uncommitted label');
-  release(); await f.windows.labelWrite; gate = undefined;
+  release(); await f.windows.flowHost.labelWrite; gate = undefined;
   assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a'), 'A01 · 화면 수정');
-  edit('main-a', 'unknown chat', 'not-chat'); await f.windows.labelWrite;
+  edit('main-a', 'unknown chat', 'not-chat'); await f.windows.flowHost.labelWrite;
   assert.ok(panel.messages.at(-1).error);
-  fail = true; edit('main-a', 'unsaved'); await f.windows.labelWrite; fail = false;
+  fail = true; edit('main-a', 'unsaved'); await f.windows.flowHost.labelWrite; fail = false;
   assert.match(panel.messages.at(-1).error, /label storage unavailable$/);
   assert.equal(f.windows.sessionLabel(root, 'chat-a', 'main-a'), 'A01 · 화면 수정');
-  edit('main-a', ''); await f.windows.labelWrite;
+  edit('main-a', ''); await f.windows.flowHost.labelWrite;
   const removed = fixture({ store, owners }); t.after(() => removed.windows.dispose());
   await removed.windows.refreshOwners(root);
   assert.equal(removed.windows.sessionLabel(root, 'chat-a', 'main-a'), 'A01', 'Only the fixed number remains');
@@ -224,7 +224,7 @@ test("moved screen columns persist across hosts with separate projects and scree
     before.windows.revive(root, before.panel("performers", { column: 6 }), "performers")
   ]);
   logs.move(3);
-  await before.windows.orderWrite;
+  await before.windows.prefs.orderWrite;
   before.windows.dispose();
   const after = fixture({ store, folders: [root, otherRoot] }); t.after(() => after.windows.dispose());
   for (const [project, view, column] of [[`${root}/`, "dashboard", 3], [otherRoot, "dashboard", 5], [root, "docs", 2], [root, "flow", 6]]) {
@@ -246,7 +246,7 @@ test("a pending storage write does not lose the latest in-memory position", asyn
     await f.windows.open(root, undefined, "dashboard");
     assert.equal(f.created[0].viewColumn, 3);
   } finally { release(); }
-  await f.windows.orderWrite;
+  await f.windows.prefs.orderWrite;
   assert.equal(data.get("agentFactory.controlCenter.editorPositions")[`${root}\0dashboard`], 3);
 });
 

@@ -41,6 +41,16 @@ export interface HistoryConversation {
   readonly conversationId: string | null;
   readonly startedAt: string;
   readonly runCount: number;
+  /** Its finished runs' requests, oldest first: only in `screen.py conversations` (single-uiux H), not in snapshots. */
+  readonly requests?: readonly ConversationRequest[];
+}
+
+/** One finished run's recorded request as `screen.py conversations` prints it (null: missing, linked or unreadable). */
+export interface ConversationRequest {
+  readonly runId: string;
+  readonly taskMode?: string | null;
+  readonly goalMode: boolean;
+  readonly request: string | null;
 }
 
 /** The run a forked conversation starts from, and the source page (conversation, `before`) that ends at it. */
@@ -171,6 +181,10 @@ export interface ProjectWorkflow {
     readonly executionPolicy?: Readonly<Record<string, unknown>>;
   };
   readonly decisionQuestions?: Readonly<Record<string, { readonly questionHash: string; readonly taskId?: string | null; readonly runId?: string | null }>>;
+  /** The workflow's task IDs (lane 2 of unit 30). */
+  readonly taskIds?: readonly string[];
+  /** The loop's captured Work model, effort, approval policy, profile and execution policy (lane 2 of unit 30). */
+  readonly execution?: Readonly<Record<string, unknown>>;
   readonly actions?: Readonly<Record<string, unknown>>;
 }
 

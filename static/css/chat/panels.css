@@ -115,6 +115,12 @@
 
 .history-empty { box-sizing: border-box; min-height: 64px; display: flex; align-items: center; justify-content: center; margin: 0; padding: 12px; color: var(--af-muted); }
 .conversation-history-entry { width: 100%; text-align: left; white-space: normal; }
+/* single-uiux H: each conversation is titled by its first message (one line), with its date and requests below. */
+.conversation-history-list .conversation-history-entry { display: grid; gap: 2px; align-items: start; min-width: 0; padding: 6px 10px; }
+.conversation-history-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-history-meta, .conversation-history-match { min-width: 0; color: var(--vscode-descriptionForeground); font-size: 11px; }
+.conversation-history-match { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-history-entry mark { color: inherit; background: var(--vscode-editor-findMatchHighlightBackground, #875d1466); }
 #conversation-reader { width: min(760px, 85vw); max-height: 80vh; overflow: auto; padding: 20px; border: 1px solid var(--vscode-panel-border); border-radius: 8px; color: var(--af-foreground); background: var(--vscode-editor-background); }
 #conversation-reader::backdrop { background: rgba(0, 0, 0, .45); }
 #conversation-reader header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
@@ -234,7 +240,7 @@
 
 #unit-create-dialog #unit-create-error { color: var(--vscode-errorForeground, #f48771); }
 #unit-create-dialog footer { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--vscode-panel-border, #ffffff18); }
-#unit-create-dialog button { padding: 7px 16px; border-radius: 6px; cursor: pointer; border: 1px solid var(--af-button-border); background: var(--af-button-background); color: var(--af-button-foreground); }
+#unit-create-dialog footer button { padding: 7px 16px; border-radius: 6px; cursor: pointer; border: 1px solid var(--af-button-border); background: var(--af-button-background); color: var(--af-button-foreground); }
 #unit-create-dialog #unit-create-submit { background: var(--af-primary-background); color: var(--af-primary-foreground); }
 
 @supports (appearance: base-select) {
@@ -290,8 +296,8 @@
 .host-dialog .host-dialog-confirm { background: var(--af-primary-background); color: var(--af-primary-foreground); }
 .host-dialog button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 
-.question-search-count, .question-match-source { color: var(--vscode-descriptionForeground); font-size: 11px; overflow-wrap: anywhere; }
-.question-search-count { padding: 2px 0 6px; }
+.question-search-count, .question-match-source, .conversation-history-count { color: var(--vscode-descriptionForeground); font-size: 11px; overflow-wrap: anywhere; }
+.question-search-count, .conversation-history-count { padding: 2px 0 6px; }
 .question-item:has(.question-match-source) { display: flex; flex-direction: column; align-items: stretch; }
 .question-item mark { color: inherit; background: var(--vscode-editor-findMatchHighlightBackground, #875d1466); }
 /* Quick jump (single-uiux G1): while searching, each row names its scope (message, answer, helper) before its words. */

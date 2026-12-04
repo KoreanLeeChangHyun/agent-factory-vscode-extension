@@ -6,9 +6,9 @@ import { readChatSource } from "../support/chat-source.mjs";
 const script = await readChatSource();
 const submitSource = script.slice(script.indexOf('  function submit('), script.indexOf('  return { submit,'))
   // The chat.js action helpers submit() calls (enterAction, singleSettings, workIsolationActive, ...).
-  + script.slice(script.indexOf('  function startDocsAudit('), script.indexOf('  function cancelRun('))
+  + script.slice(script.indexOf('  function startDocsAudit('), script.indexOf('  function updateSendButton('))
   // submit() lives in chat/queue/composer.js and resolves delegated model settings through these helpers.
-  + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function createAgentSettingControl('))
+  + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function agentFastMode('))
   + script.slice(script.indexOf('  function agentFastMode('), script.indexOf('  function modelVendor('));
 const actions = ['work', 'plan', 'verification', 'plan-work', 'work-verification', 'plan-work-verification'];
 
@@ -21,6 +21,8 @@ for (const action of actions) for (const goalEnabled of [false, true]) {
       inputFeedback: {}, prompt: { value: 'Current draft', focus() {} }, timeline: {}, followLatest: false,
       conversationClearing: false, conversationWorktree: undefined,
       chatEvidence: { context: () => undefined, clear() {} }, chatUserShell: { takeShellResults: () => [] },
+    // No answer block has a comment waiting in the composer.
+    chatBlockComments: { count: () => 0, compose: text => text, clear() {} },
       currentCapabilities: () => ({ goal: true }), createId: () => String(sent.length), pendingIntentAnswer: () => undefined,
       appendNotice() { throw Error('Unexpected notice'); }, saveComposerSettings() {}, renderAll() {}, resizePrompt() {}, persist() {},
       vscode: { postMessage(message) { sent.push(message); } }
@@ -60,6 +62,8 @@ for (const action of ['direct', ...actions]) {
       inputFeedback: {}, prompt: { value: '   ', focus() {} }, timeline: {}, followLatest: false,
       conversationClearing: false, conversationWorktree: undefined,
       chatEvidence: { context: () => undefined, clear() {} }, chatUserShell: { takeShellResults: () => [] },
+    // No answer block has a comment waiting in the composer.
+    chatBlockComments: { count: () => 0, compose: text => text, clear() {} },
       currentCapabilities: () => ({ goal: true }), createId: () => 'attachment-only', pendingIntentAnswer: () => undefined,
       appendNotice() { throw Error('Unexpected notice'); }, saveComposerSettings() {}, renderAll() {}, resizePrompt() {}, persist() {},
       vscode: { postMessage(message) { sent.push(message); } }

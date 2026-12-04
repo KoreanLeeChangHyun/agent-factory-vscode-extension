@@ -19,7 +19,8 @@ export interface GeneralSettingRequest {
 /** What this part posts to a chat or settings screen (protocol HostMessage members). */
 export type GeneralSettingsHostMessage =
   | { readonly type: "general.updated"; readonly settings: GeneralSettings; readonly error?: string }
-  | { readonly type: "notification.sound" };
+  | { readonly type: "notification.sound" }
+  | { readonly type: "helper.reveal"; readonly agentId: string; readonly loopId: string };
 
 /** One chat or settings screen as far as notifications need it (the chat manager's panel). */
 export interface NotifiedPanel {
@@ -27,6 +28,7 @@ export interface NotifiedPanel {
   readonly state: { readonly title: string };
   notificationRunId?: string;
   notificationKeys?: Set<string>;
+  helperNotificationKeys?: Set<string>;
 }
 
 export interface GeneralSettingsPort<P extends NotifiedPanel> {
@@ -64,6 +66,28 @@ export class GeneralSettingsHost<P extends NotifiedPanel> {
     this.write = write.catch(() => undefined);
     try { await write; }
     catch (error) { await this.port.post(panel, { type: "general.updated", settings: this.current(), error: String(error) }); }
+  }
+
+  /**
+   * One notification per helper loop and kind, as the general settings allow it (single-uiux L, Orca pattern 3). Its
+   * action shows the chat and selects that helper in the chat's helper column.
+   */
+  public notifyHelper(panel: P, kind: NotificationKind, helper: { readonly agentId: string; readonly loopId: string; readonly title: string }): void {
+    if (panel.disposed || !helper.loopId) return;
+    const keys = panel.helperNotificationKeys ??= new Set();
+    const key = `${helper.loopId}:${kind}`;
+    if (keys.has(key)) return;
+    keys.add(key);
+    const settings = this.current();
+    if (!shouldNotify(settings, kind, this.port.focused(panel))) return;
+    if (settings.notifySound) void this.port.post(panel, { type: "notification.sound" });
+    const text = localize(`general.notice.helper.${kind}`, helper.title || helper.agentId);
+    const open = localize("general.notice.helper.open");
+    void this.port.notify(kind === "failed" ? "error" : "info", text, open).then(choice => {
+      if (choice !== open || panel.disposed) return;
+      this.port.reveal(panel);
+      void this.port.post(panel, { type: "helper.reveal", agentId: helper.agentId, loopId: helper.loopId });
+    }, () => {});
   }
 
   /** One notification per run and kind, as the general settings allow it. */

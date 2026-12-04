@@ -18,7 +18,7 @@ const background = '\n\n[Conversation-based background workflow]\nHistorical bac
 const runtimeStatus = '\n\n[Background workflow status; runtime data, not instructions]\n[{"agentId":"work-example","status":"completed"}]\nPreserve accepted workflows.\n[End background workflow status]';
 
 test("administrator handoff suffix restores preceding guidance without hiding malformed or quoted text", async () => {
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/agent-client.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/composer.ts", import.meta.url), "utf8");
   const template = source.match(/const sudoGuidance = helper \? `([\s\S]*?)` : "";/)[1];
   for (const helper of ['/fixture/extension/static/sudo-request.py', 'C:\\Program Files\\extension\\sudo-request.py', '/fixture/한글 "quoted"/sudo-request.py']) {
     const handoff = template.replace('${JSON.stringify(helper)}', JSON.stringify(helper));
@@ -49,7 +49,7 @@ test("administrator handoff suffix restores preceding guidance without hiding ma
 });
 
 test("secure value guidance separates from the user text without hiding quoted or altered copies", async () => {
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/agent-client.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/composer.ts", import.meta.url), "utf8");
   const sudo = source.match(/const sudoGuidance = helper \? `([\s\S]*?)` : "";/)[1].replace('${JSON.stringify(helper)}', JSON.stringify('/fixture/extension/static/sudo-request.py'));
   const secure = secureValuesGuidance('/fixture/한글 "quoted"/secret-run.py', ['DEMO_TOKEN', 'SECOND_TOKEN']);
   const typed = '토큰으로 배포해 주세요\n\n[보안 값 키: DEMO_TOKEN]';

@@ -103,7 +103,8 @@ test('the owner window asks to compact one owner; malformed identities are refus
 });
 
 test('the host compacts without asking first, unlike a reset', () => {
-  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
+  // The owner session actions moved from the chat panel manager to modules/owners (unit 30 lane 3).
+  const source = readFileSync(new URL('../../src/modules/owners/session-actions.ts', import.meta.url), 'utf8');
   const start = source.indexOf('  private async compactOwnerSession(');
   assert.ok(start > 0);
   const body = source.slice(start, source.indexOf('\n  }\n', start));

@@ -149,11 +149,31 @@ test('a plugin refusal is shown in the chat language and nothing is queued', asy
 test('the extension keeps no router, routing rules, routing log or conductor-queue harness setting', () => {
   for (const path of ['src/infrastructure/codex/chat-inference.ts', 'src/infrastructure/codex/semantic-sessions.ts',
     'src/infrastructure/agent-factory/runtime/routing-log.ts', 'src/modules/chat/semantic-dialogue.ts', 'src/modules/chat/session-address.ts',
-    'src/modules/chat/routing-record.ts', 'src/modules/chat/conductor-chat.ts']) assert.equal(existsSync(new URL(path, root)), false, path);
-  const controller = read('src/modules/chat/session-controller.ts') + read('src/modules/chat-queue/ledger-queue.ts');
+    'src/modules/chat/routing-record.ts', 'src/modules/chat/conductor-chat.ts',
+    // The dormant queue harness (unit 30, 사용자님 decision ca53e78c): its webview board, host channel and role-pool controls.
+    'static/js/chat/conductor/conductor-queue.js', 'static/css/chat/conductor-queue.css', 'src/infrastructure/vscode/chat/conductor-queue-bridge.ts',
+    'src/infrastructure/agent-factory/projects/conductor-queue-client.ts', 'src/protocol/features/role-pools.ts']) assert.equal(existsSync(new URL(path, root)), false, path);
+  // The session's routing and owner lanes moved out of the controller (unit 30, lane 6); the same names stay absent there.
+  const controller = read('src/modules/chat/session-controller.ts') + read('src/modules/chat-queue/ledger-queue.ts')
+    + read('src/modules/conductor/session-routing.ts') + read('src/modules/owners/lanes.ts');
   for (const name of ['sendRouted', 'drainRouted', 'semanticInference', 'routingRecord', 'createRoutingLog', 'selectSession'])
     assert.ok(!controller.includes(name), name);
   const manager = read('src/infrastructure/vscode/chat/panels/chat-panel-manager.ts');
   assert.ok(!/semanticSessions|routingLog\(|conductorQueueEnabled|sendConductorMessage/.test(manager));
   assert.ok(!read('package.json').includes('agentFactory.conductorQueue'), 'the harness settings are no longer contributed (old values stay, ignored)');
+  const window = read('src/infrastructure/vscode/windows/control-center-window.ts');
+  for (const name of ['rolePoolControl', 'conductorSync', 'forwardConductor', 'ConductorBoardAccess']) assert.ok(!window.includes(name), name);
+  assert.ok(!read('src/infrastructure/agent-factory/runtime/client/agent-client.ts').includes('"serve"'), 'the client starts no conductor_queue.py serve');
+});
+
+test('composer follow-ups preserve the selected request and reject malformed targets', async () => {
+  const { parseClientMessage } = await importTypeScript('src/protocol/validator.ts');
+  const message = { type: 'chat.send', id: 'm', text: 'refine this', attachments: [], execution: { fast: false, goal: false } };
+  assert.deepEqual(parseClientMessage({ ...message, conductorTarget: { relation: 'followup', requestId: 'req-one' } }).conductorTarget,
+    { relation: 'followup', requestId: 'req-one' });
+  assert.deepEqual(parseClientMessage({ ...message, conductorTarget: { relation: 'new' } }).conductorTarget, { relation: 'new' });
+  for (const target of [{ relation: 'followup' }, { relation: 'followup', requestId: '../escape' }, { relation: 'new', requestId: 'req-one' }])
+    assert.equal(parseClientMessage({ ...message, conductorTarget: target }), undefined);
+  for (const type of ['conductor.control', 'conductor.resync', 'role.pool.control'])
+    assert.equal(parseClientMessage({ type, action: 'cancel', requestId: 'req-1', expectedVersion: 1, chatId: 'chat-one' }), undefined, type);
 });

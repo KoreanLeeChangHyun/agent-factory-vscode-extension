@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { localize } from "../../common/localization";
 import { diagnostics, describeError } from "../../common/diagnostics";
 import type { AttachmentReference } from "../../common/types/attachment";
-import type { ExecutionOptions, GoalAction } from "../../common/types/agent-runtime";
+import { wasRefusedBeforeSend, type ExecutionOptions, type GoalAction } from "../../common/types/agent-runtime";
 import type { MessageSubmission } from "../../protocol/messages";
 import { inputDispatchId, LedgerRefusal, pluginLedger, type LedgerBatch, type LedgerInput, type LedgerItem, type QueueLedger } from "./ledger";
 import { takeQueuedSend, type RoutedSend } from "./queued-withdrawal";
@@ -246,8 +246,11 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     return true;
   }
 
-  /** Observation failure is not a queue pause. Recheck the existing run before taking any unsent input. */
-  protected scheduleQueueRecovery(): void {
+  /**
+   * Observation failure is not a queue pause. Recheck the existing run before taking any unsent input. `retryAt` (epoch
+   * seconds) is when the ledger offers a batch whose send failed again (`retry_wait`); the check waits until then.
+   */
+  protected scheduleQueueRecovery(retryAt?: number): void {
     const uncertain = this.lanes.some(lane => lane.uncertain);
     if (this.disposed || (!uncertain && (this.busy || this.goalControlPending || this.pendingDecisionRunId)) ||
         (!this.queueLength && !uncertain) || this.queueRecoveryTimer) return;
@@ -256,7 +259,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
       void this.reconnect().catch(error => {
         if (!this.disposed) this.events.onError(errorMessage(error));
       });
-    }, this.options.pollIntervalMs ?? 1000);
+    }, Math.max(this.options.pollIntervalMs ?? 1000, retryAt ? Math.ceil(retryAt * 1000 - Date.now()) : 0));
     this.queueRecoveryTimer.unref();
   }
 
@@ -333,14 +336,15 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
    * The next batch: the ledger's for this window's Human inputs (waiting ones are recorded first), else the first input
    * alone. Inputs the ledger does not give stay waiting; `hold` says why nothing left.
    */
-  private async nextBatch(next: TItem[], priorityAnswer: boolean, answer: boolean, collect = false): Promise<{ readonly batch: TItem[]; readonly dispatchId?: string; readonly hold?: string }> {
+  private async nextBatch(next: TItem[], priorityAnswer: boolean, answer: boolean, collect = false): Promise<{ readonly batch: TItem[]; readonly dispatchId?: string; readonly hold?: string; readonly retryAt?: number }> {
     const ledger = this.ledgerFor(next[0] ?? this.queuedSends[0]) ?? (collect && !next.length && !this.queuedSends.length ? this.ledger() : undefined);
     const waiting = priorityAnswer ? next : [...next, ...this.queuedSends.filter(item => !next.includes(item))];
     const taken = ledger ? await this.ledgerTake(ledger, next, waiting as Waiting<TItem>[], answer) : undefined;
     if (taken) {
       const batch = taken.items.map(entry => this.carrier(entry));
       if (batch.length) this.events.onQueueChanged?.(this.queuedSends.length);
-      return { batch, ...(taken.dispatchId ? { dispatchId: taken.dispatchId } : {}), ...(taken.hold ? { hold: taken.hold } : {}) };
+      return { batch, ...(taken.dispatchId ? { dispatchId: taken.dispatchId } : {}), ...(taken.hold ? { hold: taken.hold } : {}),
+        ...(typeof taken.retryAt === "number" ? { retryAt: taken.retryAt } : {}) };
     }
     // Without the ledger each input leaves alone; an engine delivery always does.
     const before = this.queuedSends.length;
@@ -410,6 +414,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     const retainedCompletions: Promise<void>[] = [];
     let interrupted = false;
     let held: string | undefined;
+    let retryAt: number | undefined;
     while ((next.length || this.queuedSends.length || collect) && !this.disposed) {
       let started = false;
       let attempted = false;
@@ -443,7 +448,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
         collect = false;
         next = taken.batch;
         dispatchId = taken.dispatchId;
-        if (!next.length) { held = taken.hold; break; }
+        if (!next.length) { held = taken.hold; retryAt = taken.retryAt; break; }
         attempted = true;
         log.info("batch.dispatch", { agentId: this.agentId, size: next.length, messageIds: next.map(item => item.execution.messageId), taskMode: next[0]!.execution.taskMode,
           businessMode: next[0]!.execution.businessMode, priorityAnswer, dispatchId, remainingQueued: this.queuedSends.length });
@@ -454,8 +459,9 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
         this.batchInterrupted();
         log.error("batch.failed", { agentId: this.agentId, size: next.length, started, attempted, dispatchId, runId: this.currentRunId, error: describeError(error) });
         // A batch refused before `exec.py send` took it: the ledger records the start failure (a refusal of the send itself
-        // is recorded by the plugin). A batch whose send may have reached a run stays the ledger's to offer again.
-        if (dispatchId && !started && !this.dispatchHandedOver && this.agentId) {
+        // is recorded by the plugin). The client's own refusal comes after the hand-over but before `exec.py` ran. A batch
+        // whose send may have reached a run stays the ledger's to offer again, later each time (the plugin's retry wait).
+        if (dispatchId && !started && (!this.dispatchHandedOver || wasRefusedBeforeSend(error)) && this.agentId) {
           await this.ledger()?.startFailed(this.agentId, dispatchId, errorCode(error), errorMessage(error))
             .catch(failure => log.warn("queue.ledger.start-failed.unrecorded", { dispatchId, error: describeError(failure) }));
         }
@@ -512,7 +518,7 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     if (!this.disposed) this.emitRunning(false);
     this.sessionFreed();
     // Inputs another run or window holds wait for it: check again later. An open decision waits for its answer.
-    if (interrupted || (held && held !== "decision_pending")) this.scheduleQueueRecovery();
+    if (interrupted || (held && held !== "decision_pending")) this.scheduleQueueRecovery(retryAt);
     await Promise.all(retainedCompletions);
   }
 }

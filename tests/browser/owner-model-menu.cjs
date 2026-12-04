@@ -49,10 +49,13 @@ async function checkOwnerModelMenu(page) {
   const row = role => menu.locator(`.agent-model-row[data-agent-role="${role}"]`);
   const picker = role => row(role).locator('.model-picker-button');
   const effort = role => row(role).locator('input[data-field="reasoningEffort"]');
-  assert.deepEqual(await menu.locator('.agent-model-row').evaluateAll(rows => rows.map(item => [item.dataset.agentRole, item.querySelector('.agent-model-name').textContent,
+  assert.deepEqual(await menu.locator('.agent-model-row').evaluateAll(rows => rows.map(item => [item.dataset.agentRole, item.querySelector('.agent-model-name').innerText.trim(),
     item.querySelector('.model-picker-button').textContent, item.querySelector('.agent-reasoning-value').textContent, item.querySelector('.agent-model-name svg.agent-role-icon') !== null])),
   [['owner', '담당자', '기본값(세션 모델 유지)', '기본', true], ['workLight', '보조자 · 수정', '기본값(전역 설정 따름)', '기본', true],
     ['work', '보조자 · 개발', '기본값(전역 설정 따름)', '기본', true]], 'The composer rows, in its order, with the role icons');
+  // When a choice applies is a ? tip on the owner row (Human 2026-12-03, message d9579d68).
+  assert.equal(await row('owner').locator('.agent-model-name .af-help-tip-bubble').textContent(), '다음 질의부터 적용됩니다');
+  assert.equal(await menu.locator('.work-owner-model-note').count(), 0);
   assert.equal(await effort('owner').isDisabled(), false, 'An owner on the default can set an effort for its current model');
   assert.equal(await effort('work').isDisabled(), true, 'A helper on the default has no model to keep an effort for');
   assert.equal(await row('work').locator('.agent-reasoning-control').getAttribute('title'), '모델을 고르면 추론 강도를 정할 수 있습니다', 'The dimmed slider says why');

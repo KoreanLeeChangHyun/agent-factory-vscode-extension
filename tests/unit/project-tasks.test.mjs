@@ -6,6 +6,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { importTypeScript } from "../support/import-typescript.mjs";
 import { pluginVerdictScreen } from "../support/plugin-worker-verdict.mjs";
+import { usePluginRuns } from "../support/plugin-runs.mjs";
 
 async function writeLoop(agentsRoot, agent, loop, state) {
   const path = join(agentsRoot, agent, "loops", loop, "state.json");
@@ -43,7 +44,7 @@ test("delivered additions and revisions bind their exact runs to source messages
       taskBinding: { workflowId: "flow", taskId: "task" } }));
     await writeFile(join(directory, "request.md"), "Exact request for " + item.runId);
   }
-  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root));
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   const [entry] = await client.listProjectTasks(), runs = new Map(entry.tasks[0].runs.map(run => [run.runId, run]));
@@ -98,7 +99,7 @@ test("Main request views separate internal notifications and captured guidance w
     { raw: notification, binding: { description: "# Goal\n기록된 작업 목표", completionCriteria: "완료 기준" }, goal: "기록된 작업 목표" },
     { raw: legacy, role: 'work', binding: { description: legacy }, goal: '> 프로젝트 문서를 마이그레이션해 주세요.', completion: '> 변경한 문서와 해결하지 못한 충돌을 보고해 주세요.' }
   ];
-  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root));
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   for (const [index, fixture] of cases.entries()) {
@@ -192,7 +193,7 @@ test("request views and restored task history preserve A/A-1/A-2 and separate an
     await writeFile(join(directory, "request.md"), index ? "Exact delta " + index + "\n" : original);
   }
   await writeLoop(agentsRoot, "worker", "loop-B", { status: "completed", workAgentId: "worker", workflow: { id: "flow-B", title: "B", tasks: [{ ...task, id: "task-B", workRunId: undefined, userRevisionCount: 0 }] }, execution: { taskMode: "work" } });
-  const client = () => { const value = new AgentFactoryClient(join(root, "exec.py"), root); value.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
+  const client = () => { const value = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root)); value.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
     value.screen = pluginVerdictScreen(agentsRoot, join(root, "screen")); return value; };
   const parent = join(agentsRoot, "main", "runs", "source"); await mkdir(parent, { recursive: true });
   await writeFile(join(parent, "state.json"), JSON.stringify({ agentId: "main", runId: "source", role: "main" }));
@@ -243,7 +244,7 @@ test("project task history reads every conversation's briefs without driving loo
   });
   await writeLoop(agentsRoot, "work-three", "loop-bad", { status: "completed", workflow: { id: "../escape", title: "Bad", tasks: [] } });
   await mkdir(join(agentsRoot, "main-a", "runs"), { recursive: true });
-  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root));
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   const entries = await client.listProjectTasks();
@@ -282,7 +283,7 @@ test("control center projects accepted allocation, bound receipt and observed us
   const verificationReceipt={schemaVersion:"0.1.0",kind:"verification-receipt",runId:"run-verifying",verifiedWorkRunId:"run-center",verifiedRequestHash:"verify-hash",decision:"fail",findings:[{id:"finding-one",path:"src/view.ts",location:"result link",problem:"Wrong target",evidence:"Recorded source mismatch",correction:"Bind exact run",secret:"DO_NOT_PROJECT"}],secret:"DO_NOT_PROJECT"};
   await writeFile(join(verifyDir,"state.json"),JSON.stringify(verificationState));await writeFile(join(verifyDir,"receipt.json"),JSON.stringify(verificationReceipt));
 
-  const client=new AgentFactoryClient(join(root,"exec.py"),root);client.location=async()=>({home:root,projectId:"project-test",agentsRoot});client.screen=pluginVerdictScreen(agentsRoot,join(root,"screen"));
+  const client=usePluginRuns(new AgentFactoryClient(join(root,"exec.py"),root));client.location=async()=>({home:root,projectId:"project-test",agentsRoot});client.screen=pluginVerdictScreen(agentsRoot,join(root,"screen"));
   const [entry]=await client.listProjectTasks(); const task=entry.tasks[0],run=task.runs[0];
   assert.equal(entry.loopId,"loop-center");assert.equal(entry.mainAgentId,"main");assert.equal(task.allocation.inputs[0].revision,"revision-1");
   assert.deepEqual(run.usage,{inputTokens:100,cachedInputTokens:20,outputTokens:30,reasoningOutputTokens:10});assert.equal(run.receipt.outcome,"completed");assert.equal(run.handoff.epoch,2);
@@ -311,13 +312,13 @@ test("control center projects accepted allocation, bound receipt and observed us
 
   assert.equal(JSON.stringify(entry).includes("DO_NOT_PROJECT"),false);
   const records=await client.projectTaskRecords(entry.id,task.id); assert.ok(records.some(value=>value.name.endsWith("receipt.json")));assert.equal((await client.projectTaskRecords("unbound","task-center")).length,0);
-  state.receiptRequestHash="other"; state.tokenUsage={inputTokens:100};await writeFile(join(runDir,"state.json"),JSON.stringify(state));client.projectTaskCache.deleteWhere(()=>true);
+  state.receiptRequestHash="other"; state.tokenUsage={inputTokens:100};await writeFile(join(runDir,"state.json"),JSON.stringify(state));client.state.projectTaskCache.deleteWhere(()=>true);
   const fresh=(await client.listProjectTasks())[0].tasks[0].runs[0];assert.equal(fresh.receipt,undefined);assert.equal(fresh.usage.outputTokens,null);
-  verificationReceipt.verifiedWorkRunId="another-work";await writeFile(join(verifyDir,"receipt.json"),JSON.stringify(verificationReceipt));client.projectTaskCache.deleteWhere(()=>true);
+  verificationReceipt.verifiedWorkRunId="another-work";await writeFile(join(verifyDir,"receipt.json"),JSON.stringify(verificationReceipt));client.state.projectTaskCache.deleteWhere(()=>true);
   assert.equal((await client.listProjectTasks())[0].tasks[0].runs[1].verification,undefined,"A different Work target cannot supply a Verification decision");
-  verificationReceipt.verifiedWorkRunId="run-center";verificationReceipt.decision="pass";verificationReceipt.findings=[];await writeFile(join(verifyDir,"receipt.json"),JSON.stringify(verificationReceipt));client.projectTaskCache.deleteWhere(()=>true);
+  verificationReceipt.verifiedWorkRunId="run-center";verificationReceipt.decision="pass";verificationReceipt.findings=[];await writeFile(join(verifyDir,"receipt.json"),JSON.stringify(verificationReceipt));client.state.projectTaskCache.deleteWhere(()=>true);
   assert.equal((await client.listProjectTasks())[0].tasks[0].runs[1].verification.decision,"pass");
-  verificationReceipt.verifiedRequestHash="another-hash";await writeFile(join(verifyDir,"receipt.json"),JSON.stringify(verificationReceipt));client.projectTaskCache.deleteWhere(()=>true);
+  verificationReceipt.verifiedRequestHash="another-hash";await writeFile(join(verifyDir,"receipt.json"),JSON.stringify(verificationReceipt));client.state.projectTaskCache.deleteWhere(()=>true);
   assert.equal((await client.listProjectTasks())[0].tasks[0].runs[1].verification,undefined,"Hash-mismatched inspection evidence remains unconfirmed");
 
 });
@@ -334,24 +335,24 @@ test("worker projection distinguishes assigned missing runs, missing results, re
     {id:"task-unassigned",title:"Unassigned",workStatus:"pending"}]}});
   const state={agentId:"worker",runId:"run-result",role:"work",status:"completed",taskBinding:{workflowId:"flow-worker",taskId:"task-result"},resultPath:join(runDir,"result.md")};
   await writeFile(join(runDir,"state.json"),JSON.stringify(state));
-  const client=new AgentFactoryClient(join(root,"exec.py"),root);client.location=async()=>({home:root,projectId:"project-test",agentsRoot});client.screen=pluginVerdictScreen(agentsRoot,join(root,"screen"));
+  const client=usePluginRuns(new AgentFactoryClient(join(root,"exec.py"),root));client.location=async()=>({home:root,projectId:"project-test",agentsRoot});client.screen=pluginVerdictScreen(agentsRoot,join(root,"screen"));
   let tasks=(await client.listProjectTasks())[0].tasks;
   assert.equal(tasks[0].workAgentId,"worker");assert.deepEqual(tasks[0].runs,[]);
   assert.equal(tasks[2].workAgentId,undefined);assert.equal(tasks[1].verificationDisposition,"not-requested");
   assert.equal(tasks[1].runs[0].result.availability,"missing");
   assert.equal(tasks[1].runs[0].request.availability,"missing","A run without request.md says so");
   assert.deepEqual(tasks[1].integration,[{repository:"extension",phase:"integrated",mergeCommit:"merge-exact"}]);
-  await writeFile(join(runDir,"result.md"),"");client.projectTaskCache.deleteWhere(()=>true);
+  await writeFile(join(runDir,"result.md"),"");client.state.projectTaskCache.deleteWhere(()=>true);
   const emptyResult=(await client.listProjectTasks())[0].tasks[1].runs[0].result;
   assert.equal(emptyResult.availability,"recorded");assert.equal(emptyResult.summary,undefined,"An empty recorded file is distinct from a missing file");
-  state.resultPath=join(root,"outside.md");await writeFile(join(runDir,"state.json"),JSON.stringify(state));client.projectTaskCache.deleteWhere(()=>true);
+  state.resultPath=join(root,"outside.md");await writeFile(join(runDir,"state.json"),JSON.stringify(state));client.state.projectTaskCache.deleteWhere(()=>true);
   tasks=(await client.listProjectTasks())[0].tasks;assert.equal(tasks[1].runs[0].result.availability,"error");
-  state.taskBinding.taskId="other-task";await writeFile(join(runDir,"state.json"),JSON.stringify(state));client.projectTaskCache.deleteWhere(()=>true);
+  state.taskBinding.taskId="other-task";await writeFile(join(runDir,"state.json"),JSON.stringify(state));client.state.projectTaskCache.deleteWhere(()=>true);
   assert.deepEqual((await client.listProjectTasks())[0].tasks[1].runs,[],"A reused agent cannot attach another task's result");
-  state.taskBinding.taskId="task-result";state.role="verification";await writeFile(join(runDir,"state.json"),JSON.stringify(state));client.projectTaskCache.deleteWhere(()=>true);
+  state.taskBinding.taskId="task-result";state.role="verification";await writeFile(join(runDir,"state.json"),JSON.stringify(state));client.state.projectTaskCache.deleteWhere(()=>true);
   assert.deepEqual((await client.listProjectTasks())[0].tasks[1].runs,[],"An execution role mismatch cannot attach a result");
   await writeLoop(agentsRoot,"worker","loop-fallback",{status:"active",workAgentId:"worker-default",workflow:{id:"flow-fallback",title:"Explicit loop assignment",tasks:[{id:"task-default",title:"Awaiting dispatch",workStatus:"pending"}]}});
-  client.projectTaskCache.deleteWhere(()=>true);
+  client.state.projectTaskCache.deleteWhere(()=>true);
   const fallback=(await client.listProjectTasks()).find(entry=>entry.id==="flow-fallback").tasks[0];
   assert.equal(fallback.workAgentId,"worker-default");assert.deepEqual(fallback.runs,[],"An explicit assignment does not establish a running worker");
 });
@@ -359,7 +360,7 @@ test("worker projection distinguishes assigned missing runs, missing results, re
 test("team records are read through loop.py pages with one revision; a changed revision restarts and an older plugin is unsupported", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-team-")); t.after(() => rm(root, { recursive: true, force: true }));
-  const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root, process.execPath));
   client.location = async () => ({ home: join(root, "home"), projectId: "project-test", agentsRoot: join(root, "agents") });
   const log = join(root, "calls.jsonl"), mode = join(root, "mode.json");
   // A stand-in loop.py (run by node): serves the roster in 40-character pages; "change" makes the first continued page stale.
@@ -427,7 +428,7 @@ test("worker commands bind the exact running loop or start a same-session task; 
     if(argv.includes("--message")&&argv[argv.indexOf("--message")+1]==="fail"){console.log(JSON.stringify({kind:"error",error:{code:"steering_binding_invalid",message:"Addition must bind the current task and Work run"}}));process.exit(2);}
     console.log(JSON.stringify(argv[0]==="start"?{kind:"loop",loopId:"loop-created",status:"active"}:argv[0]==="remove-worker"?{kind:"project-domains-result",domains:{revision:3,domains:[],assignments:{},removedWorkers:{"worker-idle":{removedBy:{actor:"human",at:"t",source:"control-center"}}}}}:{kind:"loop",status:"cancelled"}));`;
   for (const name of ["loop.py", "domains.py"]) await writeFile(join(root, name), fake);
-  const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root, process.execPath));
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   // Which command applies is the plugin's verdict (unit E8): its own functions over these loops write the snapshots.
@@ -507,7 +508,7 @@ test("a rework revises the same accepted task with only the delta and never stee
     fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({argv,request:argv.includes("--request-file")?fs.readFileSync(file,"utf8"):null})+"\\n");
     console.log(JSON.stringify({kind:"loop",loopId:"loop-rework",status:"active"}));`;
   await writeFile(join(root, "loop.py"), fake);
-  const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root, process.execPath));
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   const calls = async () => (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
@@ -545,7 +546,7 @@ test("provider handoff runs loop.py handoff as the Human for an unfinished loop;
       verdicts:[{loopId:"loop-a",taskId:"task-a",title:"Task A",verdict:"stuck",state:"blocked",reasons:["no-progress",3],elapsedSeconds:10,idleSeconds:5,waitingSeconds:null,nextAction:"inspect",statePath:"/secret/state.json",line:"x"}]}));}
     else console.log(JSON.stringify({kind:"loop",status:"active",handoff:{id:"handoff-1",toAgentId:argv[argv.indexOf("--to-agent")+1],toModel:argv[argv.indexOf("--to-model")+1]}}));`;
   for (const name of ["loop.py", "operation_records.py"]) await writeFile(join(root, name), fake);
-  const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root, process.execPath));
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   const calls = async () => (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
@@ -596,16 +597,16 @@ test("the task list only reads loops; the plugin's background job heals them and
   const record = `import json, pathlib, sys\npathlib.Path(${JSON.stringify(operations)}).open("a").write(pathlib.Path(sys.argv[0]).name + " " + sys.argv[1] + "\\n")\n`;
   await writeFile(join(root, "loop.py"), record + `print(json.dumps({"status": "active"}))\n`);
   await writeFile(join(root, "background.py"), record + `print(json.dumps({"kind": "background", "job": sys.argv[1], "status": "done", "healed": 1}))\n`);
-  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root));
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   await client.listProjectTasks();
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal(await readFile(operations, "utf8").catch(() => ""), "", "reading the task list heals nothing");
-  assert.ok(client.projectTaskCache.entries.size, "the list is cached");
+  assert.ok(client.state.projectTaskCache.entries.size, "the list is cached");
   assert.deepEqual(await client.backgroundJob("heal"), { kind: "background", job: "heal", status: "done", healed: 1 });
   assert.equal(await readFile(operations, "utf8"), "background.py heal\n");
-  assert.equal(client.projectTaskCache.entries.size, 0, "a healed loop is read again by the next list");
+  assert.equal(client.state.projectTaskCache.entries.size, 0, "a healed loop is read again by the next list");
   await writeFile(join(root, "background.py"), "import sys\nprint('broken')\nsys.exit(3)\n");
   await assert.rejects(client.backgroundJob("sweep"), /background/);
 });
@@ -622,7 +623,7 @@ test("report lookup reads only runs that started after the runs they may continu
   await report("main-a", "run-20261028T170000000000Z-older000", parent);
   await mkdir(join(agentsRoot, "main-a", "runs", "run-20261028T160000000000Z-unreadable", "request.md"), { recursive: true });
   await report("main-a-c5", "run-20261028T182627271076Z-53a4c301", parent);
-  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root));
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   client.screen = pluginVerdictScreen(agentsRoot, join(root, "screen"));
   client.listSessions = async () => [{ agentId: "main-a" }, { agentId: "main-a-c5" }, { agentId: "main-other" }];

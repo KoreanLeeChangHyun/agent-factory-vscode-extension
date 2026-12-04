@@ -11,7 +11,10 @@ import ts from "typescript";
 const root = new URL("../../", import.meta.url);
 const messagesPath = "src/protocol/messages.ts";
 const validatorPath = "src/protocol/validator.ts";
-const panelManagerPath = "src/infrastructure/vscode/chat/panels/chat-panel-manager.ts";
+// The chat's message switch moved from the chat panel manager to its messages part (unit 30 lane 3); the owner window's
+// requests and the owner session actions are handled by parts outside src/modules/<feature>/host.ts.
+const panelMessagesPath = "src/infrastructure/vscode/chat/panels/messages.ts";
+const partHosts = ["src/infrastructure/vscode/chat/panels/control-center.ts", "src/modules/owners/session-actions.ts"];
 const contractPanelPath = "src/infrastructure/vscode/windows/contract-panel.ts";
 
 /** The chat webview: chat.js and its feature modules. Its requests go through parseClientMessage. */
@@ -126,8 +129,8 @@ const dynamicSends = {
   'static/js/chat/bot.js { type: "bot.prompt.save", ...botPromptPending }': ["bot.prompt.save"],
   // work-units.js: the click handlers of a loop over ["create", "merge", "refresh"].
   'static/js/chat/work-units.js { type: "worktree." + action }': ["worktree.create", "worktree.merge", "worktree.refresh"],
-  // task-flow.js: target holds only the validated task-deletion target fields.
-  'static/js/chat/helpers/task-flow.js { type: "task.delete", ...target }': ["task.delete"],
+  // task-actions.js (split from task-flow.js at unit 30): target holds only the validated task-deletion target fields.
+  'static/js/chat/helpers/task-actions.js { type: "task.delete", ...target }': ["task.delete"],
   // workers-view.js workerAction: `message` is one of the literal worker actions built by the worker detail.
   'static/js/chat/conductor/workers-view.js message': ["worker.command", "worker.stop", "worker.handoff"]
 };
@@ -309,13 +312,13 @@ test("every chat request type is sent, validated, handled and declared under the
   const accepted = unique(allowed).filter(type => parsed.includes(type));
   assertOnly("validator allow-list and parser cases disagree", [...difference(allowed, parsed), ...difference(parsed, allowed)], validatorListDisagreements);
 
-  const handler = find(parse(panelManagerPath), node => ts.isMethodDeclaration(node) && node.name.getText() === "handleMessage", "handleMessage");
+  const handler = find(parse(panelMessagesPath), node => ts.isMethodDeclaration(node) && node.name.getText() === "handle", "handleMessage");
   // The panel shell hands a feature's messages to that feature's host (src/modules/<feature>/host.ts, `handle`).
   const featureHosts = readdirSync(new URL("src/modules/", root), { withFileTypes: true })
     .filter(entry => entry.isDirectory() && readdirSync(new URL(`src/modules/${entry.name}/`, root)).includes("host.ts"))
     .map(entry => `src/modules/${entry.name}/host.ts`).sort();
   assert.ok(featureHosts.length > 0, "no feature host was found; update the extractor in this test");
-  const handled = unique([switchCases("handleMessage", handler, "message.type"), ...featureHosts.map(path => switchCases(path,
+  const handled = unique([switchCases("handleMessage", handler, "message.type"), ...[...featureHosts, ...partHosts].map(path => switchCases(path,
     find(parse(path), node => ts.isMethodDeclaration(node) && node.name.getText() === "handle", `${path} handle`), "message.type"))].flat());
   const declared = declaredTypes("ClientMessage");
 
@@ -329,7 +332,11 @@ test("every host message type is declared and handled by its chat or control-cen
   const chat = parse("static/js/chat.js");
   const listener = find(chat, node => ts.isCallExpression(node) && node.expression.getText() === "window.addEventListener"
     && literals(node.arguments[0])?.[0] === "message", "the chat message listener");
-  const dispatched = switchCases("chat message listener", listener, "message.type");
+  // The listener hands the boot script's own messages to the area handlers of chat/host-messages/ (unit 30).
+  const areas = ["setup", "conversation", "run"];
+  for (const area of areas) assert.match(listener.getText(), new RegExp(`chat${area[0].toUpperCase() + area.slice(1)}Messages\\.receive\\(message\\)`), `${area} messages are handed over`);
+  const dispatched = areas.flatMap(area => switchCases(`${area} host messages`, find(parse(`static/js/chat/host-messages/${area}-messages.js`),
+    node => ts.isFunctionDeclaration(node) && node.name?.text === "receive", `${area} receive`), "message.type"));
   // Feature modules branch again on the message they were handed.
   const compared = staticScripts().filter(isChatSource).flatMap(path => {
     // canPost compares outbound requests; only mount handles inbound configuration messages.

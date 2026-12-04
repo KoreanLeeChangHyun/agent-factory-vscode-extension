@@ -17,3 +17,5 @@ export { helperNumbersOf, taskEntryHelpers, unnumbered, workflowHelpers } from "
 export { readHelperReport } from "./report";
 export type { HelperReport } from "./report";
 export type { HelperNumbers } from "./numbers";
+export { HelpersHost, helperChanges } from "./host";
+export type { HelperChange, HelperChild, HelperConnection, HelperDelegation, HelperPanel, HelperRequest, HelperRuntime, HelpersPort } from "./host";

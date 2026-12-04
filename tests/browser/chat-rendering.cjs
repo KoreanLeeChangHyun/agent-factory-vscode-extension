@@ -45,11 +45,13 @@ const scenarios = [
   ['--session-models-only', page => require('./unified-work.cjs').checkSessionModels(page), true],
   ['--ui-ux-safety-only', page => require('./ui-ux-safety.cjs').checkUiUxSafety(page), false],
   ['--answer-copy-only', page => require('./answer-copy.cjs').checkAnswerCopy(page), true],
+  ['--block-comments-only', page => require('./block-comments.cjs').checkBlockComments(page), true],
   ['--pipeline-status-only', page => require('./pipeline-status.cjs').checkPipelineStatus(page), true],
   ['--output-presenter-only', page => require('./output-presenter.cjs').checkOutputPresenter(page), true],
   ['--message-flow-only', page => require('./output-presenter.cjs').checkMessageFlow(page), true],
   ['--conductor-flow-only', page => require('./conductor-flow.cjs').checkConductorFlow(page), true],
   ['--managed-state-only', page => require('./managed-state.cjs').checkManagedState(page), true],
+  ['--helper-column-only', page => require('./helper-column.cjs').checkHelperColumn(page), true],
   ['--status-placement-only', page => require('./status-placement.cjs').checkStatusPlacement(page), false],
   ['--model-label-only', page => require('./model-label.cjs').checkModelLabel(page), false],
   ['--chat-performance-only', page => require('./chat-performance.cjs').checkChatPerformance(page), false],
@@ -62,7 +64,6 @@ const scenarios = [
   ['--control-launcher-only', page => require('./control-launcher.cjs').checkControlLauncher(page), false],
   ['--request-format-only', page => require('./maestro.cjs').checkMaestro(page), false],
   ['--worker-row-motion-only', page => require('./maestro.cjs').checkWorkerRowMotionView(page), true],
-  ['--conductor-ui-only', page => require('./conductor-ui.cjs').checkConductorUI(page), false],
   ['--prompt-shortcuts-only', page => require('./prompt-shortcuts.cjs').checkPromptShortcuts(page), false],
   ['--variables-manager-only', page => require('./variables-manager.cjs').checkVariablesManager(page), true],
   ['--input-history-only', page => require('./input-history.cjs').checkInputHistory(page), true],
@@ -72,7 +73,6 @@ const scenarios = [
   ['--appearance-only', page => require('./appearance.cjs').checkAppearance(page), true],
   ['--queue-edit-only', page => require('./queue-edit.cjs').checkQueueEdit(page), false],
   ['--queue-assignment-only', page => require('./queue-assignment.cjs').checkQueueAssignment(page), true],
-  ['--conductor-queue-only', page => require('./conductor-queue.cjs').checkConductorQueue(page), false],
   ['--debug-bridge-only', page => require('./debug-bridge.cjs').checkDebugBridge(page), false],
   ['--queue-confirmation-only', page => checkQueueConfirmation(page), false],
   ['--companion-position-only', page => require('./companion.cjs').checkCompanionOverlay(page), true],
@@ -137,6 +137,7 @@ const scenarios = [
   ['--real-usage-only', page => require('./real-usage.cjs').renderRealUsage(page), true],
   ['--real-docs-only', page => require('./real-docs.cjs').renderRealDocs(page), true],
   ['--real-work-tree-only', page => require('./real-work-tree.cjs').renderRealWorkTree(page), true],
+  ['--real-helpers-only', page => require('./real-helpers.cjs').renderRealHelpers(page), true],
   ['--experience-only', page => require('./experience.cjs').checkExperience(page), true],
   ['--real-skill-sync-only', page => require('./experience.cjs').renderRealSkillSync(page), true],
   ['--docs-tree-state-only', page => require('./real-docs.cjs').checkDocumentTreeState(page), true],
@@ -242,7 +243,7 @@ async function main() {
       let html = fs.readFileSync(path.join(root, 'templates/secret-manager.html'), 'utf8');
       for (const [key, value] of Object.entries({ hostLanguage: url.searchParams.get('lang') === 'en' ? 'en' : 'ko', cspSource: "'self'", nonce: 'browser-regression',
         styleUri: '/static/css/secret-manager.css', focusScriptUri: '/static/js/focus-modality.js', localizationScriptUri: '/static/js/localization.js',
-        sealScriptUri: '/static/js/seal-for-host.js', scriptUri: '/static/js/secret-manager.js' })) html = html.replaceAll('{{' + key + '}}', value);
+        sealScriptUri: '/static/js/seal-for-host.js', scriptUri: '/static/js/secret-manager.js', helpTipScriptUri: '/static/js/shared/components/help-tip.js' })) html = html.replaceAll('{{' + key + '}}', value);
       response.setHeader('Content-Type', 'text/html');
       response.end(html.replace('</head>', '<link rel="stylesheet" href="/theme.css"></head>'));
     } else if (url.pathname === '/favicon.ico') {
@@ -623,6 +624,14 @@ async function main() {
       await page.evaluate(() => new Promise(requestAnimationFrame));
       await require('./settings-fit.cjs').openRecoveryPreferences(page);
       await page.locator('#settings-tab-keyboard').click();
+      // What the tab covers is a ? tip at its top, not a sentence (Human 2026-12-04, message 93597034).
+      const keyboardTip = page.locator('#settings-panel-keyboard .shortcut-panel-help .af-help-tip');
+      assert.equal(await page.locator('#settings-panel-keyboard > p.status-settings-hint[data-i18n]').count(), 0);
+      assert.equal(await keyboardTip.locator('.af-help-tip-bubble').getAttribute('data-i18n'), 'ui.keyboard.controls.in.this.chat');
+      await keyboardTip.locator('button').hover();
+      await keyboardTip.locator('.af-help-tip-bubble').waitFor();
+      await page.mouse.move(1, 1);
+      await keyboardTip.locator('.af-help-tip-bubble').waitFor({ state: 'hidden' });
       const record = async (action, keys) => {
         await page.locator('[data-shortcut-action="' + action + '"] .shortcut-change').click();
         assert.equal(await page.locator('[data-shortcut-action="' + action + '"]').getAttribute('data-recording'), 'listening');

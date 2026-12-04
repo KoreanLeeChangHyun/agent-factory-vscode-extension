@@ -45,7 +45,7 @@ async function checkSessionTabs(page) {
   // Without a mention the router chooses; "@" lists the sessions, and the chosen "@A02" sends to that session.
   const prompt = page.locator('#prompt');
   const sends = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'chat.send'));
-  assert.equal(await prompt.getAttribute('placeholder'), 'Agent Factory에 질문하세요', 'The router chooses where a message without a mention goes');
+  assert.equal(await prompt.getAttribute('placeholder'), '맡길 일이나 질문을 적어 주세요', 'The router chooses where a message without a mention goes');
   await prompt.fill('전체에서 보냄'); await prompt.press('Enter');
   assert.equal((await sends()).at(-1).execution.sessionTarget, undefined);
   assert.equal((await sends()).at(-1).execution.newSession, undefined);
@@ -234,7 +234,7 @@ async function checkSessionTabs(page) {
   await roomModal.waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#owner-room').isVisible(), false);
   assert.equal(await page.locator('#timeline').isVisible(), true, '← 대화로 leaves the conversation as it was');
-  assert.equal(await prompt.getAttribute('placeholder'), 'Agent Factory에 질문하세요');
+  assert.equal(await prompt.getAttribute('placeholder'), '맡길 일이나 질문을 적어 주세요');
 
   // A conductor chat's owner sessions work directly (messages 117a5866 and eabc2758).
   await emit({ type: 'host.initialize', panelId: 'session-tabs', agentId: 'main-chat', conversationId: 'conversation-tabs', role: 'main', title: '지휘자', conductorChat: true,

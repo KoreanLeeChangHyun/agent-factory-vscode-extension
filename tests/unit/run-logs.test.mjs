@@ -4,7 +4,11 @@ import { mkdtemp, mkdir, writeFile, appendFile, symlink, rm } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importTypeScript } from '../support/import-typescript.mjs';
-const { listLogRuns, readRunLogs } = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/logs.ts');
+import { pluginRunLogPorts } from '../support/plugin-run-logs.mjs';
+const logs = await importTypeScript('src/infrastructure/agent-factory/runtime/runs/logs.ts');
+// The screens read the runs through the plugin (screen.py log-*); here the plugin reads the test's agents directory.
+const listLogRuns = (root, ...rest) => logs.listLogRuns(pluginRunLogPorts(root), ...rest);
+const readRunLogs = (root, ...rest) => logs.readRunLogs(pluginRunLogPorts(root), ...rest);
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'af-log-reader-'));
   t.after(() => rm(root, { recursive: true, force: true }));

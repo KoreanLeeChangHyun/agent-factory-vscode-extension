@@ -432,17 +432,18 @@ button.act-row { cursor: pointer; }
 .act-detail .act-paths { color: var(--af-cli-muted); font-family: var(--vscode-editor-font-family, monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .act-detail .act-raw { margin: 0; color: var(--af-cli-foreground); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .act-summary { color: var(--af-cli-muted); white-space: normal; }
-/* A helper (보조자) the owner started: one open box with its report (Human 2026-11-12, proposal "작업 탭은 현재 수·상태,
-   결과는 채팅 박스"). The box stays grey like the managed card; only the state mark and text carry the state colour. */
-.helper-box { margin: 4px 0; padding: 4px 8px 6px 0; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); border-radius: 6px; min-width: 0; }
-.helper-list > .helper-box + .helper-box { margin-top: 6px; }
-.helper-head .act-target { flex: 0 1 auto; }
-.helper-head .act-meta { margin-left: auto; padding-left: 1ch; flex-shrink: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+/* A helper (보조자) the owner started: one line where it started — its state mark in the icon slot, its name and title
+   (single-uiux L; Human 2026-12-04, message 20ec37ed). Its report is in the helper column (chat/helper-column.css);
+   pressing the line selects it there. Only the mark carries the state colour. */
+.helper-line > .helper-head { border: 0; background: none; font: inherit; color: inherit; text-align: start; align-items: center; }
+.helper-line > .helper-head:hover .act-target-tail { text-decoration: underline; }
+.helper-line > .helper-head:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.helper-line .af-state-mark { position: absolute; left: 0; }
+.helper-head .act-target { flex: 1 1 auto; min-width: 0; }
+.helper-head .act-target-tail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .helper-role-icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .helper-row .act-target-tail { font-family: var(--vscode-font-family); }
-.helper-row[data-status="needs-human-decision"] .act-mark { visibility: visible; color: var(--af-cli-link); font-weight: 700; }
-.helper-row[data-status="needs-human-decision"] .act-icon { visibility: hidden; }
-.helper-box > .helper-detail { display: grid; gap: 0.25em; margin: 2px 0 0 var(--af-transcript-inset); }
+.helper-row.request-revealed > .helper-head { background: var(--vscode-editor-findMatchHighlightBackground, var(--af-hover-background)); }
 .helper-result { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .helper-result > :first-child { margin-top: 0; }
 .helper-result > :last-child { margin-bottom: 0; }
@@ -523,6 +524,10 @@ button.act-row { cursor: pointer; }
 .notice-mark {
   color: var(--notice-color);
   font-weight: 700; }
+/* A helper's notice selects that helper in the helper column (single-uiux L, Orca pattern 3). */
+.notice-helper-show { flex: none; border: 0; padding: 0; background: none; color: var(--af-cli-link); font: inherit; font-size: 0.92em; cursor: pointer; white-space: nowrap; }
+.notice-helper-show:hover { text-decoration: underline; }
+.notice-helper-show:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 /* A repeated notice is one line; how often and when it last came sit after its words, quiet (single-uiux audit #5). */
 .notice-repeat {
   flex: none;

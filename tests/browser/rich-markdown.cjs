@@ -223,16 +223,23 @@ async function checkStreamingParity(page) {
     clone.querySelectorAll('.answer-fork').forEach(button => button.remove());
     // Streaming choices are disabled until the authoritative answer completes.
     clone.querySelectorAll('button').forEach(button => button.removeAttribute('disabled'));
+    // Block comments (single-uiux Q) are deliberately offered only on the completed answer too: its first block becomes
+    // the answer's keyboard stop. Only those two attributes differ; the Markdown and its text stay the same.
+    clone.querySelectorAll('[data-comment-stop]').forEach(block => { block.removeAttribute('tabindex'); block.removeAttribute('data-comment-stop'); });
     return clone.innerHTML;
   });
+  const commentStops = () => body().locator('[data-comment-stop]').count();
   assert.equal(await body().locator('.task-flow[data-flow-id="flow-parity"]').count(), 1);
   assert.equal(await page.evaluate(() => window.sentMessages.filter(item => item.type === 'image.resolve').length), resolutions, 'Unchanged local images do not resolve again on every delta');
   const live = await snapshot();
+  assert.equal(await commentStops(), 0, 'A streaming answer offers no comment stop');
   await emit({ type: 'chat.assistant', runId, phase: 'final', text });
   await page.waitForFunction(() => window.saved.timeline.some(item => item.runId === 'stream-parity' && !item.streaming));
   assert.equal(await page.locator('#timeline .message-assistant').filter({ hasText: 'documentation' }).count(), 1);
   await resolveImage();
   assert.equal(await snapshot(), live, 'Completion keeps the same Markdown and controls');
+  await page.waitForFunction(() => document.querySelectorAll('#timeline .message-assistant:last-child [data-comment-stop]').length === 1);
+  assert.equal(await commentStops(), 1, 'The completed answer has one keyboard stop for block comments');
   assert.equal(await page.locator('#interview-dock .interview-choice').count(), 2, 'The completed question exposes both choices in the dock');
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(window.saved)));
   await page.reload();

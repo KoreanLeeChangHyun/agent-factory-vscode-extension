@@ -40,11 +40,13 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     weekly: calendar, weeklyRemaining: calendar, weeklyReset: calendar
   };
   // The status item shows its state by shape as well as colour (Orca pattern O2); idle and running keep the pulse.
+  // The shapes are the common state mark's, so the helper column and this item draw one state alike (single-uiux L).
+  const shapes = globalThis.AgentFactoryComponents.stateShapes;
   const RUN_STATE_ICONS = {
-    cancelling: [["path", "M5 5h6v6H5z"]],
-    decision: [["path", "M2.25 3.25h11.5v7.5H6.5l-3 2.5v-2.5H2.25z"], ["path", "M6.6 5.6a1.4 1.4 0 1 1 1.9 1.3c-.35.15-.5.4-.5.8M8 9.1v.1"]],
-    failed: [["circle", 8, 8, 6], ["path", "M8 4.75v3.75M8 10.85v.1"]],
-    offline: [["circle", 8, 8, 6], ["path", "M8 4.75v3.75M8 10.85v.1"]],
+    cancelling: shapes.cancelling,
+    decision: shapes.decision,
+    failed: shapes.failed,
+    offline: shapes.failed,
     helpers: people
   };
   function statusIcon(itemId, shapes = STATUS_ICONS[itemId]) {
@@ -348,8 +350,12 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     const preview = document.createElement("span");
     preview.className = "status-preview";
     preview.dataset.previewId = id;
-    preview.textContent = available ? statusLabel(id) : t("ui.status.item.unavailable");
-    if (!available) preview.title = t("ui.status.item.unavailable.hint");
+    if (available) { preview.textContent = statusLabel(id); return preview; }
+    // "Not shown now" says why in a ? tip next to it (live audit #20; help text becomes tips, Human 2026-12-03 d9579d68).
+    const text = document.createElement("span");
+    text.className = "status-preview-text";
+    text.textContent = t("ui.status.item.unavailable");
+    preview.append(text, globalThis.AgentFactoryComponents.helpTip(t("ui.status.item.unavailable.hint"), { label: t("ui.status.item.unavailable.why") }));
     return preview;
   }
 

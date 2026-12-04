@@ -1,0 +1,17 @@
+/* State mark: a run's state by shape and tone in the status icon box (single-uiux L, Orca pattern 2) — the spinner while
+   it works or starts, a bubble with ? when it asks, a circle with ! when it failed, a dot once it ended. Only the mark
+   carries the tone; its row keeps the theme's colours. JS: static/js/shared/components/state-mark.js. */
+.af-state-mark {
+  display: inline-grid; flex: none; place-items: center;
+  width: var(--af-state-mark-size); height: var(--af-state-mark-size);
+  color: var(--af-state-mark-tone, var(--af-tone-neutral));
+}
+.af-state-mark[data-tone="active"] { --af-state-mark-tone: var(--af-tone-active); }
+.af-state-mark[data-tone="success"] { --af-state-mark-tone: var(--af-tone-success); }
+.af-state-mark[data-tone="attention"] { --af-state-mark-tone: var(--af-tone-attention); }
+.af-state-mark[data-tone="error"] { --af-state-mark-tone: var(--af-tone-error); }
+.af-state-mark-glyph {
+  width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.5;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+@media (forced-colors: active) { .af-state-mark { color: CanvasText; } }

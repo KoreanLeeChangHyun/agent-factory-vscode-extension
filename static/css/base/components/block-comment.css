@@ -1,0 +1,59 @@
+/* Block comment (single-uiux package Q, Orca pattern 6): the comment action beside an answer's paragraph, list item,
+   table row or code block, the editor under it and the gathered list above the composer.
+   JS: static/js/shared/components/block-comment.js. No coloured border marks a commented block (Human 2026-12-03,
+   message dc5611dd); the hovered or focused block only takes the list hover background. */
+.af-comment-target { position: relative; border-radius: var(--af-control-radius-small); }
+.af-comment-target:is(:hover, :focus-visible, :focus-within) { background-color: var(--af-list-hover, var(--af-hover-background)); }
+.af-comment-target:focus-visible { outline: 1px solid var(--af-focus-color); outline-offset: 1px; }
+/* The action hangs after the block's last character from a zero-width anchor, so the block never reflows; a code block
+   takes it at its top-right corner. At the right edge the anchor turns it to sit before the last character. */
+.af-comment-anchor { position: relative; display: inline-block; width: 0; height: 1em; vertical-align: baseline; }
+.af-comment-anchor > .af-comment-trigger.af-icon-button {
+  position: absolute; top: 50%; left: var(--af-space-1); z-index: 1; transform: translateY(-50%);
+  width: 20px; height: 20px; min-width: 20px; max-width: none;
+  background-color: var(--vscode-editor-background, var(--af-card-background));
+  box-shadow: 0 0 0 1px var(--af-border);
+}
+.af-comment-anchor--before > .af-comment-trigger.af-icon-button { left: auto; right: var(--af-space-1); }
+.af-comment-anchor--corner { position: absolute; top: var(--af-space-1); right: var(--af-space-1); height: 20px; }
+.af-comment-anchor--corner > .af-comment-trigger.af-icon-button { top: 0; left: auto; right: 0; transform: none; }
+.af-comment-anchor > .af-comment-trigger.af-icon-button:hover { background-color: var(--af-hover-background); }
+.af-comment-icon {
+  width: var(--af-icon-size-small); height: var(--af-icon-size-small);
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+
+.af-comment-editor {
+  display: flex; flex-direction: column; gap: var(--af-space-1);
+  margin: var(--af-space-1) 0 var(--af-space-2); padding: var(--af-space-2);
+  background: var(--af-card-background); border: 1px solid var(--af-card-border); border-radius: var(--af-control-radius-small);
+  white-space: normal; font-family: var(--vscode-font-family, system-ui, sans-serif); font-size: var(--vscode-font-size, 13px);
+}
+.af-comment-input {
+  width: 100%; min-height: 48px; resize: vertical; box-sizing: border-box; padding: var(--af-space-1) var(--af-space-2);
+  color: var(--af-input-foreground); background: var(--af-input-background); border: 1px solid var(--af-input-border);
+  border-radius: var(--af-control-radius-small); font: inherit; line-height: 1.45;
+}
+.af-comment-input::placeholder { color: var(--af-input-placeholder); }
+.af-comment-input:focus { outline: 1px solid var(--af-focus-color); outline-offset: -1px; }
+.af-comment-actions { display: flex; flex-wrap: wrap; gap: var(--af-space-1); }
+
+.af-comment-quote {
+  display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding-left: var(--af-space-2); border-left: 2px solid var(--af-border); color: var(--af-muted); font-size: 12px;
+}
+.af-comment-source { margin-right: var(--af-space-1); }
+.af-comment-source::after { content: " ·"; }
+
+.af-comment-list { display: flex; flex-direction: column; gap: var(--af-space-1); min-width: 0; padding: var(--af-space-1) 10px; max-height: 40vh; overflow: auto; }
+.af-comment-list-head { color: var(--af-muted); font-size: 12px; }
+.af-comment-entries { display: flex; flex-direction: column; gap: var(--af-space-1); margin: 0; padding: 0; list-style: none; }
+.af-comment-entry {
+  display: flex; align-items: flex-start; gap: var(--af-space-2); min-width: 0; padding: var(--af-space-1) var(--af-space-2);
+  background: var(--af-card-background); border: 1px solid var(--af-card-border); border-radius: var(--af-control-radius-small);
+}
+.af-comment-entry-body { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.af-comment-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.af-comment-entry-actions { display: flex; flex: none; gap: 2px; }
+.af-comment-entry-actions[hidden] { display: none; }
+@media (forced-colors: active) { .af-comment-anchor > .af-comment-trigger.af-icon-button { box-shadow: none; border: 1px solid ButtonText; } }

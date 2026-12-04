@@ -280,9 +280,9 @@ test('the host shows the plugin\'s owner count: another chat\'s first owner past
   assert.equal(windows.sessionHidden('/p', 'main-two'), true, 'the second chat\'s first owner is hidden');
   assert.equal(windows.sessionHidden('/p', 'main-one'), false);
   assert.deepEqual(JSON.parse(JSON.stringify(windows.sessionIdentities('/p', 'two').map(item => item.number))), ['A03', 'A04'], 'the numbers are the plugin\'s record');
-  await windows.owners.saveLimit('/p', 3);
+  await windows.flowHost.owners.saveLimit('/p', 3);
   assert.equal(windows.sessionHidden('/p', 'main-two'), false, 'a larger owner count shows it again at the next decision');
   assert.equal(windows.sessionHidden('/p', 'main-two-c1'), true);
-  assert.equal(saved['agentFactory.controlCenter.flowSessionLimit']['/p'], 2, 'the window\'s old value is read, never rewritten');
+  assert.equal(saved['agentFactory.controlCenter.flowSessionLimit'], undefined, 'the window\'s old value is removed once the plugin records the limit (unit 30)');
   windows.dispose?.();
 });

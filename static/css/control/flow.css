@@ -167,7 +167,6 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 .work-controls .role-pools { min-width: 0; padding: 10px 0; max-height: none; overflow: visible; }
 .work-controls .role-pools summary { white-space: normal; overflow: visible; line-height: 1.6; }
 .work-controls .role-pools summary span { display: inline-block; }
-.work-controls .conductor-queue-board { max-height: none; min-width: 0; overflow: visible; margin: 10px 0; }
 .work-controls .performers-detail { border: 0; min-width: 0; }
 .work-controls .performers-detail, .work-controls .role-pool-groups { overflow-wrap: anywhere; }
 .work-related { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -607,7 +606,7 @@ body:not([data-control-view="flow"]) #control-tools > .work-owner-bar { display:
 .work-owner-model-menu { --af-control-radius: 0px; position: fixed; z-index: 6; display: flex; flex-direction: column; box-sizing: border-box; width: min(520px, calc(100vw - 8px)); max-height: calc(100vh - 8px); padding: 14px; overflow: auto; border-radius: 0; font-size: 12px;
   color: var(--af-menu-foreground); background-color: var(--af-menu-background); border: 1px solid var(--af-menu-border); box-shadow: var(--af-menu-shadow); animation: af-fade-in var(--af-motion-short) var(--af-ease-enter); }
 .work-owner-model-menu .agent-model-row { grid-template-columns: 124px minmax(0, 1.35fr) minmax(84px, 1fr); }
-.work-owner-model-note, .work-owner-model-empty { padding: 6px 4px 0; color: var(--vscode-descriptionForeground); font-size: 11px; }
+.work-owner-model-empty { padding: 6px 4px 0; color: var(--vscode-descriptionForeground); font-size: 11px; }
 .work-owner-model-empty { padding: 5px 9px; }
 
 /* Request stage activity dots (moved from static/css/loading.css by unit E12). */

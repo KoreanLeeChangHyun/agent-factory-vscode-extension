@@ -1,0 +1,14 @@
+/* Splitter: the drag handle on a column's edge (single-uiux L). It shows only on hover, drag and keyboard focus, in the
+   colour VS Code gives its own sashes. JS: static/js/shared/components/splitter.js. */
+.af-splitter {
+  position: absolute; inset-block: 0; z-index: 2; width: var(--af-splitter-width);
+  cursor: col-resize; touch-action: none; background: transparent;
+  transition: background-color 120ms var(--af-ease-standard, ease);
+}
+.af-splitter[data-edge="start"] { inset-inline-start: calc(var(--af-splitter-width) / -2); }
+.af-splitter[data-edge="end"] { inset-inline-end: calc(var(--af-splitter-width) / -2); }
+.af-splitter:hover, .af-splitter[data-dragging="true"], .af-splitter:focus-visible {
+  background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder)); outline: none;
+}
+@media (prefers-reduced-motion: reduce) { .af-splitter { transition: none; } }
+@media (forced-colors: active) { .af-splitter:hover, .af-splitter[data-dragging="true"], .af-splitter:focus-visible { background: Highlight; } }

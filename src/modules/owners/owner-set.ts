@@ -6,8 +6,8 @@
  * window keeps no rule of its own: it shows the plugin's values and sends the user's changes.
  *
  * The records the window kept before this unit (the flow store's owner numbers, closed owners and labels, and the
- * saved owner count `agentFactory.controlCenter.flowSessionLimit`) are handed to the plugin once (`adopt`); they are
- * read, never deleted.
+ * saved owner count `agentFactory.controlCenter.flowSessionLimit`) are handed to the plugin once (`adopt`). The flow
+ * store's fields stay (the window still shows them); the saved count is removed once the plugin records a limit (unit 30).
  */
 
 /** The window's owner count before a project recorded one (the plugin's DEFAULT_LIMIT, the old window default). */

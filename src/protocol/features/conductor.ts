@@ -1,16 +1,4 @@
-/** Conductor (refactoring unit E10, protocol split): the conductor queue board's feed entries. */
-
-export interface ConductorFeedEntry {
-  readonly id: number;
-  readonly chatId: string;
-  readonly kind: "chat" | "state" | "ops";
-  readonly key: string;
-  readonly version: number;
-  readonly payload: Record<string, unknown>;
-  readonly eventSeq: number;
-  readonly eventAt: number;
-  readonly appliedAt: number;
-}
+/** Conductor (refactoring unit E10, protocol split). */
 
 /** What the owner window shows of one open conductor chat's owners beyond its flow records. */
 export interface ConductorOwnerMarks {

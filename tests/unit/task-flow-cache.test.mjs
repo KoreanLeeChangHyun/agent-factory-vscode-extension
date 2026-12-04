@@ -51,7 +51,7 @@ const flow = (id, tasks, extra = {}) => ({ id, tasks, ...extra });
 function dismissView(state) {
   const sent = [];
   const context = { state, t: key => key, saves: 0, sent,
-    taskDeletesPending: new Set(), taskFlowSnapshot: undefined,
+    taskDeletesPending: new Set(), taskFlowSnapshot: undefined, forgetFlows() { context.taskFlowSnapshot = undefined; },
     validTaskFlowId: value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value),
     vscode: { postMessage: message => sent.push(message) }, runStageList: { dataset: {} },
     persist() { context.saves++; },

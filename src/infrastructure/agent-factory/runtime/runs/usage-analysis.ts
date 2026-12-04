@@ -1,74 +1,14 @@
-import { lstat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
-import type { LogIssue, LogRun, UsageRunAnalysis, UsageResource } from "../../../../protocol/messages";
-import { checkManagedComponents, isMissingFile, readManagedBytes } from "../managed-files";
+import type { LogIssue, LogRun, UsageRunAnalysis } from "../../../../protocol/messages";
 import { historyPresentation } from "../../../../modules/timeline";
-import { summarizeCommand, summarizeReadActivity } from "./events";
+import type { CatalogRun } from "./log-records";
 
-const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-const text = (value: unknown): string | undefined => typeof value === "string" ? value : undefined;
-const eventCache = new Map<string, { stamp: string; resources: UsageResource[]; partial: boolean }>();
+/**
+ * The usage screen's analysis of the runs in the plugin's catalog (`screen.py log-catalog --analysis`): the skills and
+ * documents each run's completed tool calls read, which the plugin derives from the run's provider events (plugin
+ * runtime/screen/run_logs.py `resource_events`; observable read requests, not proof that a document's instructions were
+ * applied), and the intent of each top-level Main request, derived here from its request text.
+ */
 const questionCache = new Map<string, { stamp: string; question?: UsageRunAnalysis["question"] }>();
-
-/** These are observable read requests, not proof that a document's instructions were applied. */
-function documentOperands(command: string): string[] {
-  command = summarizeCommand(command) || command;
-  if (command.includes("<<")) return [];
-  const paths: string[] = [];
-  let reading = false;
-  for (const token of command.matchAll(/"([^"\n]*)"|'([^'\n]*)'|([^\s;|&]+)|([;|&\n]+)/g)) {
-    if (token[4]) { reading = false; continue; }
-    const value = token[1] ?? token[2] ?? token[3] ?? "";
-    if (/^(?:.*\/)?(?:cat|head|tail|sed|awk)$/.test(value)) { reading = true; continue; }
-    if (reading && !value.startsWith("-") && !/[<>$`]/.test(value) && /\.(?:md|mdx|txt|rst|adoc|pdf|docx)$/i.test(value)) paths.push(value);
-  }
-  return [...new Set(paths)];
-}
-
-function argumentsOf(value: unknown): Record<string, unknown> {
-  if (typeof value === "string") { try { return object(JSON.parse(value)); } catch { return {}; } }
-  return object(value);
-}
-
-function resourceEvents(content: string): { resources: UsageResource[]; partial: boolean } {
-  const resources = new Map<string, UsageResource>(), seen = new Set<string>();
-  let partial = false;
-  const add = (name: string, kind: UsageResource["kind"], action: UsageResource["action"]) => {
-    const key = JSON.stringify([kind, action, name]);
-    const entry = resources.get(key) ?? { name, kind, action, count: 0 };
-    entry.count++; resources.set(key, entry);
-  };
-  const read = (path: string) => {
-    if (basename(path) === "SKILL.md") {
-      const summary = summarizeReadActivity("cat " + path);
-      add(summary?.replace(/^Read Skill · /, "") || basename(dirname(path)), "skill", "read");
-    } else if (/\.(?:md|mdx|txt|rst|adoc|pdf|docx)$/i.test(path)) add(path, "document", "read");
-  };
-  for (const line of content.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let event: Record<string, unknown>;
-    try { event = object(JSON.parse(line)); } catch { partial = true; continue; }
-    const item = object(event.item);
-    if (event.type !== "item.completed" || ["failed", "error"].includes(String(item.status)) || object(item.result).isError === true || typeof item.exit_code === "number" && item.exit_code !== 0) continue;
-    const id = text(item.id);
-    const identity = id && JSON.stringify([id, item.type, item.command, item.tool, item.arguments]);
-    if (identity && seen.has(identity)) continue;
-    if (identity) seen.add(identity);
-    if (item.type === "command_execution") {
-      for (const path of documentOperands(text(item.command) || "")) read(path);
-    } else if (item.type === "mcp_tool_call") {
-      const tool = (text(item.tool) || "").split(/[./]/).at(-1)?.toLowerCase();
-      const args = argumentsOf(item.arguments);
-      if (tool === "skill" && text(args.skill)) add(String(args.skill), "skill", "invoke");
-      else if (["read", "read_file"].includes(tool || "")) {
-        const path = text(args.file_path) || text(args.path); if (path) read(path);
-      } else if (["bash", "exec_command", "run_command"].includes(tool || "")) {
-        for (const path of documentOperands(text(args.command) || text(args.cmd) || "")) read(path);
-      }
-    }
-  }
-  return { resources: [...resources.values()], partial };
-}
 
 /** One primary intent per recorded user message; unmatched requests remain unclassified. */
 function questionCategory(value: string): string {
@@ -84,52 +24,40 @@ function questionCategory(value: string): string {
   return rules.find(([, pattern]) => pattern.test(value))?.[0] || "unclassified";
 }
 
-async function stamp(path: string): Promise<string> {
-  await checkManagedComponents(path);
-  const info = await lstat(path);
-  if (!info.isFile() || info.isSymbolicLink()) throw new Error("Unsafe analysis source");
-  return [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(":");
-}
-
-/** Called only on an explicit analysis request; unchanged sources reuse compact derived observations. */
-export async function readUsageAnalysis(agentsRoot: string, runs: readonly LogRun[]): Promise<{ runs: UsageRunAnalysis[]; issues: LogIssue[] }> {
+/** Called only on an explicit analysis request; an unchanged request (same plugin stamp) reuses its derived intent. */
+export function readUsageAnalysis(catalog: readonly CatalogRun[], runs: readonly LogRun[]): { runs: UsageRunAnalysis[]; issues: LogIssue[] } {
   const result: UsageRunAnalysis[] = [], issues: LogIssue[] = [];
+  const entries = new Map(catalog.map(entry => [entry.agentId + "/" + entry.runId, entry]));
   for (const run of runs) {
-    const directory = join(agentsRoot, run.agentId, "runs", run.runId);
+    const entry = entries.get(run.agentId + "/" + run.runId);
     const analysis: UsageRunAnalysis = { agentId: run.agentId, runId: run.runId, resources: [], resourceState: "missing" };
-    const events = join(directory, "events.jsonl");
-    try {
-      const identity = await stamp(events);
-      let cached = eventCache.get(events);
-      if (cached?.stamp !== identity) {
-        cached = { stamp: identity, ...resourceEvents((await readManagedBytes(events, Infinity)).toString("utf8")) };
-        eventCache.set(events, cached);
-      }
-      analysis.resources = cached.resources;
-      analysis.resourceState = cached.partial ? "partial" : "observed";
-    } catch (error) {
-      issues.push({ agentId: run.agentId, runId: run.runId, source: "events.jsonl", status: isMissingFile(error) ? "missing" : "error" });
+    const events = entry?.analysis;
+    if (events?.status === "recorded") {
+      analysis.resources = events.resources;
+      analysis.resourceState = events.partial ? "partial" : "observed";
+    } else if (events) {
+      issues.push({ agentId: run.agentId, runId: run.runId, source: events.source, status: events.status });
     }
-    if (run.role === "main" && !run.parentRunId) {
-      const path = join(directory, "request.md");
-      try {
-        const identity = await stamp(path);
-        let cached = questionCache.get(path);
-        if (cached?.stamp !== identity) {
-          const raw = (await readManagedBytes(path, Infinity)).toString("utf8");
+    if (run.role === "main" && !run.parentRunId && entry) {
+      const request = entry.request;
+      if (request.status === "recorded") {
+        const key = run.agentId + "/" + run.runId;
+        let cached = questionCache.get(key);
+        if (cached?.stamp !== request.stamp) {
+          const raw = request.text;
           const presented = historyPresentation(raw, "direct", false);
           const source = presented.text.trim();
           const messageId = /\n\[Message reference: ([^\s;\]]+); receivedAt: [^\]\n]+\]/.exec(raw)?.[1];
-          cached = { stamp: identity, ...(!presented.submission.backgroundContinuation && source ? {
+          cached = { stamp: request.stamp, ...(!presented.submission.backgroundContinuation && source ? {
             question: { id: messageId || run.agentId + "/" + run.runId, category: questionCategory(source) }
           } : {}) };
-          questionCache.set(path, cached);
+          questionCache.set(key, cached);
         }
         analysis.question = cached.question;
         analysis.questionState = "observed";
-      } catch (error) {
+      } else {
         analysis.questionState = "missing";
-        issues.push({ agentId: run.agentId, runId: run.runId, source: "request.md", status: isMissingFile(error) ? "missing" : "error" });
+        issues.push({ agentId: run.agentId, runId: run.runId, source: request.source, status: request.status });
       }
     }
     result.push(analysis);

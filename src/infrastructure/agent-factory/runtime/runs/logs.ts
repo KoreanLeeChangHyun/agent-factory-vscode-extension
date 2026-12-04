@@ -1,39 +1,39 @@
 import { stripMarkdownLinks } from "../../../../common/plain-text";
 import { runStatus } from "../../../../common/run-status";
 import { runMeasurement } from "./measurements";
-import { readdir, lstat } from "node:fs/promises";
-import { join } from "node:path";
-import { checkManagedComponents, isMissingFile, readManagedBytes } from "../managed-files";
 import { MANAGED_ID } from "../records/records";
 import { fileStep, providerStep, traceStep, wireStep, type LogStep } from "./log-steps";
 import { historyPresentation } from "../../../../modules/timeline";
 import { resultHighlight, resultSummaryLine } from "../../projects/project-tasks";
 import { readUsageAnalysis } from "./usage-analysis";
+import { logCatalog, logRecords, logRequests, type RecordKind, type RunDocument, type RunLogPorts, type RunRecords } from "./log-records";
 
 import type { LogRun, LogIssue, LogRow, LogCatalog, LogPage, RunLogQuery } from "../../../../protocol/messages";
 export type { LogCatalog, LogPage } from "../../../../protocol/messages";
+export type { RunLogPorts } from "./log-records";
 export type LogQuery = RunLogQuery;
 interface Observation { at?: string; durationMs?: number }
-const sources = ["request.md", "state.json", "events.jsonl", "trace.jsonl", "provider.jsonl", "receipt.json", "result.md", "trace-error.json"];
+/** Runs whose sources the whole-project view asks the plugin for at once, after the newest run alone. */
+const PAGE_BATCH = 4;
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string | undefined => typeof value === "string" ? value : undefined;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
-async function directories(path: string): Promise<string[]> {
-  await checkManagedComponents(path);
-  try { return (await readdir(path, { withFileTypes: true })).filter(entry => entry.isDirectory() && MANAGED_ID.test(entry.name)).map(entry => entry.name); }
-  catch (error) { if (isMissingFile(error)) return []; throw error; }
-}
 const previews = new Map<string, { stamp: string; title?: string; summary?: string; issue?: string }>();
 const excerpt = (value: string | undefined) => stripMarkdownLinks(value ?? "").replace(/[*`]/g, "").replace(/\s+/g, " ").trim().slice(0, 240) || undefined;
-/** Cache only source excerpts, invalidated by file identity/metadata; never cache full requests or reports. */
-async function runPreview(path: string, kind: "request" | "result", main: boolean) {
-  await checkManagedComponents(path);
-  const info = await lstat(path);
-  if (!info.isFile() || info.isSymbolicLink()) throw new Error("Unsafe run document");
-  const stamp = [info.ino, info.size, info.mtimeMs, info.ctimeMs, kind, main].join(":");
-  const cached = previews.get(path);
+/** Thrown for a document the plugin could not read; `source` names it in the issue. */
+class DocumentError extends Error { constructor(readonly document: Exclude<RunDocument, { status: "recorded" }>) { super(document.status === "error" ? document.error : "missing"); } }
+const missing = (error: unknown) => error instanceof DocumentError && error.document.status === "missing";
+function recorded(document: RunDocument): Extract<RunDocument, { status: "recorded" }> {
+  if (document.status !== "recorded") throw new DocumentError(document);
+  return document;
+}
+/** Cache only source excerpts, invalidated by the plugin's file stamp; never cache full requests or reports. */
+function runPreview(key: string, document: RunDocument, kind: "request" | "result", main: boolean) {
+  const found = recorded(document);
+  const stamp = [found.stamp, kind, main].join(":");
+  const cached = previews.get(key + "/" + kind);
   if (cached?.stamp === stamp) return cached;
-  const raw = (await readManagedBytes(path, Infinity)).toString("utf8");
+  const raw = found.text;
   let value: { stamp: string; title?: string; summary?: string; issue?: string } = { stamp };
   if (kind === "request") {
     const presented = main ? historyPresentation(raw, "direct", false) : undefined;
@@ -46,66 +46,58 @@ async function runPreview(path: string, kind: "request" | "result", main: boolea
       issue: excerpt(raw.split(/\r?\n/).map(line => line.replace(/^(?:[-*+]\s+|#{1,6}\s+)/, "").trim())
         .find(line => /차단|거부|실패|오류|permission|denied|error|failed/i.test(line) && !/^오류 기록[:：]/.test(line))) };
   }
-  previews.set(path, value); return value;
+  previews.set(key + "/" + kind, value); return value;
 }
-/** Only the host-bound runtime root is accepted; UI input never supplies paths. */
-export async function listLogRuns(agentsRoot: string, includeAnalysis = false): Promise<LogCatalog> {
-  const runs: LogRun[] = [], issues: LogIssue[] = [];
-  for (const agentId of await directories(agentsRoot)) {
-    let ids: string[];
-    try { ids = await directories(join(agentsRoot, agentId, "runs")); }
-    catch (error) { issues.push({ agentId, source: "runs", status: "error", error: errorText(error) }); continue; }
-    for (const runId of ids) {
-      const run: LogRun = { agentId, runId };
+/** The plugin reads the runs of the host-bound project only; UI input never supplies paths. */
+export async function listLogRuns(ports: RunLogPorts, includeAnalysis = false): Promise<LogCatalog> {
+  const catalog = await logCatalog(ports, includeAnalysis);
+  const runs: LogRun[] = [], issues: LogIssue[] = [...catalog.issues];
+  for (const entry of catalog.runs) {
+    const { agentId, runId } = entry;
+    const run: LogRun = { agentId, runId };
+    try {
+      const state = record(JSON.parse(recorded(entry.state).text));
+      if (state.agentId !== agentId || state.runId !== runId) throw new Error("Run identity mismatch");
+      let receipt: Record<string, unknown> | undefined;
+      try { receipt = record(JSON.parse(recorded(entry.receipt).text)); }
+      catch (error) { if (!missing(error)) issues.push({ agentId, runId, source: entry.receipt.source, status: "error", error: errorText(error) }); }
+      run.measurement = runMeasurement(state, receipt);
+      const binding = record(state.taskBinding ?? record(state.dispatchTuple).taskBinding);
+      Object.assign(run, { role: text(state.role), status: text(state.status), title: text(binding.title), workflowId: text(binding.workflowId), taskId: text(binding.taskId),
+        parentAgentId: text(state.parentAgentId), parentRunId: text(state.parentRunId), at: text(state.startedAt) || text(state.createdAt) || text(state.updatedAt), finishedAt: text(state.finishedAt) });
+      if (!run.title) try {
+        run.title = runPreview(agentId + "/" + runId, entry.request, "request", run.role === "main").title;
+      } catch (error) { if (!missing(error)) issues.push({ agentId, runId, source: entry.request.source, status: "error", error: errorText(error) }); }
+      const failure = record(state.error);
+      run.issue = excerpt(text(failure.message) || text(state.error));
       try {
-        const state = record(JSON.parse((await readManagedBytes(join(agentsRoot, agentId, "runs", runId, "state.json"), Infinity)).toString("utf8")));
-        if (state.agentId !== agentId || state.runId !== runId) throw new Error("Run identity mismatch");
-        let receipt: Record<string, unknown> | undefined;
-        try { receipt = record(JSON.parse((await readManagedBytes(join(agentsRoot, agentId, "runs", runId, "receipt.json"), Infinity)).toString("utf8"))); }
-        catch (error) { if (!isMissingFile(error)) issues.push({ agentId, runId, source: "receipt.json", status: "error", error: errorText(error) }); }
-        run.measurement = runMeasurement(state, receipt);
-        const binding = record(state.taskBinding ?? record(state.dispatchTuple).taskBinding);
-        Object.assign(run, { role: text(state.role), status: text(state.status), title: text(binding.title), workflowId: text(binding.workflowId), taskId: text(binding.taskId),
-          parentAgentId: text(state.parentAgentId), parentRunId: text(state.parentRunId), at: text(state.startedAt) || text(state.createdAt) || text(state.updatedAt), finishedAt: text(state.finishedAt) });
-        if (!run.title) try {
-          run.title = (await runPreview(join(agentsRoot, agentId, "runs", runId, "request.md"), "request", run.role === "main")).title;
-        } catch (error) { if (!isMissingFile(error)) issues.push({ agentId, runId, source: "request.md", status: "error", error: errorText(error) }); }
-        const failure = record(state.error);
-        run.issue = excerpt(text(failure.message) || text(state.error));
-        try {
-          const preview = await runPreview(join(agentsRoot, agentId, "runs", runId, "result.md"), "result", run.role === "main");
-          run.summary = preview.summary; run.resultAvailable = true;
-          if (failure.code === "agent_reported_failure" || !run.issue) run.issue = preview.issue;
-        } catch (error) {
-          run.resultAvailable = false;
-          if (!isMissingFile(error)) issues.push({ agentId, runId, source: "result.md", status: "error", error: errorText(error) });
-        }
-      } catch (error) { issues.push({ agentId, runId, source: "state.json", status: isMissingFile(error) ? "missing" : "error", error: isMissingFile(error) ? undefined : errorText(error) }); }
-      runs.push(run);
-    }
+        const preview = runPreview(agentId + "/" + runId, entry.result, "result", run.role === "main");
+        run.summary = preview.summary; run.resultAvailable = true;
+        if (failure.code === "agent_reported_failure" || !run.issue) run.issue = preview.issue;
+      } catch (error) {
+        run.resultAvailable = false;
+        if (!missing(error)) issues.push({ agentId, runId, source: entry.result.source, status: "error", error: errorText(error) });
+      }
+    } catch (error) { issues.push({ agentId, runId, source: entry.state.source, status: missing(error) ? "missing" : "error", error: missing(error) ? undefined : errorText(error) }); }
+    runs.push(run);
   }
   runs.sort((a, b) => (b.at || b.runId).localeCompare(a.at || a.runId) || a.agentId.localeCompare(b.agentId));
   if (includeAnalysis) {
-    const analysis = await readUsageAnalysis(agentsRoot, runs);
+    const analysis = readUsageAnalysis(catalog.runs, runs);
     return { runs, issues: [...issues, ...analysis.issues], analysis: analysis.runs };
   }
   return { runs, issues };
 }
 
 /**
- * A request is a run ID, or the chat message reference its conductor run recorded in request.md.
+ * A request is a run ID, or the chat message reference its conductor run recorded in its request.
  * The result names that run and every run it started (recursively), so one ID shows the whole request.
  */
-async function requestRuns(agentsRoot: string, runs: readonly LogRun[], request: string): Promise<ReadonlySet<string>> {
+async function requestRuns(ports: RunLogPorts, runs: readonly LogRun[], request: string): Promise<ReadonlySet<string>> {
   let roots = runs.filter(run => run.runId === request);
   if (!roots.length) {
-    const reference = `Message reference: ${request};`;
-    for (const run of runs) {
-      if (run.parentRunId) continue;
-      try {
-        if ((await readManagedBytes(join(agentsRoot, run.agentId, "runs", run.runId, "request.md"), Infinity)).toString("utf8").includes(reference)) roots.push(run);
-      } catch { /* A run without its request file cannot match. */ }
-    }
+    const referenced = new Set((await logRequests(ports, request)).map(run => run.agentId + "/" + run.runId));
+    roots = runs.filter(run => !run.parentRunId && referenced.has(run.agentId + "/" + run.runId));
   }
   const keys = new Set(roots.map(run => run.agentId + "/" + run.runId));
   for (let grown = true; grown;) {
@@ -116,7 +108,7 @@ async function requestRuns(agentsRoot: string, runs: readonly LogRun[], request:
 }
 
 /** Pagination limits rendering only; filtering examines every selected source, without truncating bodies. */
-export async function readRunLogs(agentsRoot: string, query: LogQuery, only?: ReadonlySet<string>, known?: LogCatalog): Promise<LogPage> {
+export async function readRunLogs(ports: RunLogPorts, query: LogQuery, only?: ReadonlySet<string>, known?: LogCatalog, read?: readonly RunRecords[]): Promise<LogPage> {
   for (const id of [query.agentId, query.runId, query.workflowId, query.taskId, query.request]) if (id !== undefined && !MANAGED_ID.test(id)) throw new Error("Invalid log identity");
   for (const key of ["provider", "model", "runFrom", "runTo"] as const) {
     const value = query[key];
@@ -125,16 +117,20 @@ export async function readRunLogs(agentsRoot: string, query: LogQuery, only?: Re
   if (query.providers !== undefined && (query.provider !== undefined || !Array.isArray(query.providers)
     || query.providers.some(value => typeof value !== "string" || value.length > 4096 || value.includes("\0")))) throw new Error("Invalid usage provider scope");
   if (query.runFrom && query.runTo && Date.parse(query.runFrom) >= Date.parse(query.runTo)) throw new Error("Invalid usage log window");
-  const catalog = known ?? await listLogRuns(agentsRoot);
-  if (query.request) return readRunLogs(agentsRoot, { ...query, request: undefined }, await requestRuns(agentsRoot, catalog.runs, query.request), catalog);
+  const catalog = known ?? await listLogRuns(ports);
+  if (query.request) return readRunLogs(ports, { ...query, request: undefined }, await requestRuns(ports, catalog.runs, query.request), catalog);
   // The whole project: newest runs first, each in its own order, reading only as many runs as this page needs.
   // Content filters (search, event, severity, time) still scan everything so their totals stay exact.
   if (!only && !query.all && !query.agentId && !query.runId && !query.workflowId && !query.taskId && !query.search && !query.event && !query.errorsOnly && !query.from && !query.to && query.provider === undefined && query.providers === undefined && query.model === undefined && !query.runFrom && !query.runTo) {
     const offset = Math.max(0, query.offset || 0), end = offset + 100, rows: LogRow[] = [], issues: LogIssue[] = [];
-    for (const run of catalog.runs) {
-      const page = await readRunLogs(agentsRoot, { ...query, all: true }, new Set([run.agentId + "/" + run.runId]), catalog);
-      rows.push(...page.rows); issues.push(...page.issues);
-      if (rows.length > end) break;
+    for (let start = 0; start < catalog.runs.length && rows.length <= end; start += start ? PAGE_BATCH : 1) {
+      const batch = catalog.runs.slice(start, start + (start ? PAGE_BATCH : 1));
+      const sources = await logRecords(ports, batch, { lowLevel: !!query.raw });
+      for (const run of batch) {
+        const page = await readRunLogs(ports, { ...query, all: true }, new Set([run.agentId + "/" + run.runId]), catalog, sources);
+        rows.push(...page.rows); issues.push(...page.issues);
+        if (rows.length > end) break;
+      }
     }
     return { rows: rows.slice(offset, end), issues, ...(rows.length > end ? { next: end } : {}) };
   }
@@ -154,16 +150,16 @@ export async function readRunLogs(agentsRoot: string, query: LogQuery, only?: Re
   const keys = new Set(selected.map(run => run.agentId + "/" + run.runId));
   const issues = catalog.issues.filter(issue => !issue.runId || keys.has(issue.agentId + "/" + issue.runId));
   const rows: LogRow[] = [];
-  const add = (run: LogRun, source: string, line: number, body: string, value: unknown, fallbackAt?: string, step?: LogStep, observed?: Observation) => {
+  const add = (run: LogRun, kind: RecordKind, source: string, line: number, body: string, value: unknown, fallbackAt?: string, step?: LogStep, observed?: Observation) => {
     const item = record(value);
     const recordedAt = text(item.observedAt) || text(item.timestamp) || text(item.at) || text(item.updatedAt) || text(item.createdAt) || observed?.at;
     const at = recordedAt || fallbackAt;
-    const timeKind = recordedAt ? "recorded" : source === "request.md" ? "run-start" : "file-modified";
+    const timeKind = recordedAt ? "recorded" : kind === "request" ? "run-start" : "file-modified";
     const event = text(item.event) || text(item.type) || text(item.stage) || source;
     const payload = record(item.item), message = record(item.message);
     const failed = item.error || payload.error || message.error || [item.status, payload.status].some(status => runStatus.logFailure.includes(String(status)))
       || [item.exit_code, payload.exit_code].some(code => typeof code === "number" && code !== 0);
-    const severity = (text(item.severity) || (failed || /fail|error|reject/i.test(event) || source === "trace-error.json" ? "ERROR" : "INFO")).toUpperCase();
+    const severity = (text(item.severity) || (failed || /fail|error|reject/i.test(event) || kind === "trace-error" ? "ERROR" : "INFO")).toUpperCase();
     if (query.errorsOnly && !["ERROR", "FATAL", "CRITICAL"].includes(severity)) return;
     // Low-level records stay out of the step view unless requested or matched by a full-text search.
     if (step?.raw && !query.raw && !query.search) return;
@@ -176,68 +172,42 @@ export async function readRunLogs(agentsRoot: string, query: LogQuery, only?: Re
       ...(step ? { kind: severity === "ERROR" && step.kind !== "error" ? "error" : step.kind, ...(step.summary ? { summary: step.summary } : {}), ...(step.tokens ? { tokens: step.tokens } : {}), ...(step.raw ? { raw: true } : {}) } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}) });
   };
+  const ranks = new Map<string, number>();
+  const records = new Map((read ?? await logRecords(ports, selected, { search: query.search, event: query.event, errorsOnly: query.errorsOnly, lowLevel: !!(query.raw || query.search) }))
+    .map(entry => [entry.agentId + "/" + entry.runId, entry]));
   for (const run of selected) {
-    const directory = join(agentsRoot, run.agentId, "runs", run.runId);
-    let snapshots: string[] = [];
-    try {
-      await checkManagedComponents(directory);
-      snapshots = (await readdir(directory)).filter(name => /^(prompt|evidence)-[a-f0-9]{32}\.json$/.test(name));
-    } catch (error) { if (!isMissingFile(error)) issues.push({ agentId: run.agentId, runId: run.runId, source: "snapshots", status: "error", error: errorText(error) }); }
-    const contents = new Map<string, Promise<string>>();
-    const load = (source: string) => {
-      if (!contents.has(source)) contents.set(source, readManagedBytes(join(agentsRoot, run.agentId, "runs", run.runId, source), Infinity).then(bytes => bytes.toString("utf8")));
-      return contents.get(source)!;
-    };
-    // The runtime trace records when each provider event arrived (by byte offset); events.jsonl itself has no timestamps.
-    const observations = new Map<number, Observation>();
-    try {
-      for (const line of (await load("trace.jsonl")).split("\n")) {
-        let item: Record<string, unknown>;
-        try { item = record(JSON.parse(line)); } catch { continue; }
-        const data = record(item.data), origin = record(data.source);
-        if (item.event !== "provider.event" || !String(origin.path || "").endsWith("/events.jsonl") || typeof origin.offsetBytes !== "number") continue;
-        const durationMs = typeof data.observedItemDurationMs === "number" ? data.observedItemDurationMs : undefined;
-        observations.set(origin.offsetBytes, { at: text(item.observedAt), ...(durationMs !== undefined ? { durationMs } : {}) });
-      }
-    } catch { /* Reported with the trace source below. */ }
-    for (const source of [...sources, ...snapshots]) {
-      const path = join(agentsRoot, run.agentId, "runs", run.runId, source);
+    const entry = records.get(run.agentId + "/" + run.runId);
+    if (!entry) continue;
+    if (entry.snapshots) issues.push({ agentId: run.agentId, runId: run.runId, source: "snapshots", status: "error", error: entry.snapshots.error });
+    for (const found of entry.sources) {
+      const source = found.source;
+      ranks.set(source, found.rank);
       try {
-        const content = await load(source);
-        if (source.endsWith(".jsonl")) {
-          const lines = content.split("\n");
-          const parsed = lines.map(line => { try { return line.trim() ? { value: JSON.parse(line) as unknown } : undefined; } catch { return { failed: true as const }; } });
-          const completed = new Set(parsed.flatMap(entry => {
-            const item = record(entry && "value" in entry ? entry.value : undefined);
-            return item.type === "item.completed" && typeof record(item.item).id === "string" ? [record(item.item).id as string] : [];
-          }));
-          let offset = 0;
-          for (let i = 0; i < lines.length; i++) {
-            const line = lines[i]!, entry = parsed[i], start = offset;
-            offset += Buffer.byteLength(line, "utf8") + 1;
-            if (!entry) continue;
-            if ("value" in entry) {
-              const event = text(record(entry.value).event) || text(record(entry.value).type) || "";
-              const step = source === "trace.jsonl" ? traceStep(event, entry.value) : source === "provider.jsonl" ? wireStep(entry.value) : source === "events.jsonl" ? providerStep(entry.value, completed) : undefined;
-              add(run, source, i + 1, line, entry.value, undefined, step, source === "events.jsonl" ? observations.get(start) : undefined);
+        if (found.status !== "recorded") throw new DocumentError(found.status === "error" ? { source, status: "error", error: found.error ?? "" } : { source, status: "missing" });
+        if (found.lines) {
+          const completed = new Set(found.completed ?? []);
+          for (const { line, text: body, observed, tail } of found.lines) {
+            let value: unknown;
+            try { value = JSON.parse(body); } catch {
+              issues.push({ agentId: run.agentId, runId: run.runId, source: `${source}:${line}`, status: tail ? "pending" : "error", error: tail ? undefined : "Invalid JSON record" });
+              if (!tail) add(run, found.record, source, line, body, { event: "log.parse.error", severity: "ERROR" }, undefined, { kind: "error" });
               continue;
             }
-            const pending = i === lines.length - 1 && !content.endsWith("\n");
-            issues.push({ agentId: run.agentId, runId: run.runId, source: `${source}:${i + 1}`, status: pending ? "pending" : "error", error: pending ? undefined : "Invalid JSON record" });
-            if (!pending) add(run, source, i + 1, line, { event: "log.parse.error", severity: "ERROR" }, undefined, { kind: "error" });
+            const event = text(record(value).event) || text(record(value).type) || "";
+            const step = found.record === "trace" ? traceStep(event, value) : found.record === "provider" ? wireStep(value) : found.record === "events" ? providerStep(value, completed) : undefined;
+            add(run, found.record, source, line, body, value, undefined, step, found.record === "events" ? observed : undefined);
           }
-        } else if (content) {
-          const value = source.endsWith(".json") ? JSON.parse(content) : {};
-          const fallback = source === "request.md" ? run.at : (await lstat(path)).mtime.toISOString();
-          add(run, source, 1, content, value, fallback, fileStep(source, content, value));
+        } else if (found.text) {
+          const value = source.endsWith(".json") ? JSON.parse(found.text) : {};
+          const fallback = found.record === "request" ? run.at : found.modifiedAt;
+          add(run, found.record, source, 1, found.text, value, fallback, fileStep(found.record, found.text, value));
         }
       } catch (error) {
-        // A missing file is reported only where it should exist: trace-error.json, provider.jsonl and trace.jsonl (absent in older runs) are optional,
-        // and a run that has not finished has no receipt or result yet.
-        // Receipts and results belong to delegated (work/verification) runs; conductor runs answer in their own reply.
+        // The plugin says where a missing source should exist: receipts and results belong to delegated
+        // (work/verification) runs once they finished; conductor runs answer in their own reply.
         const finished = runStatus.stopped.includes(String(run.status)) && run.role !== "main";
-        const expected = !["trace-error.json", "provider.jsonl", "trace.jsonl"].includes(source) && (finished || !["receipt.json", "result.md"].includes(source));
-        if (!isMissingFile(error) || expected) issues.push({ agentId: run.agentId, runId: run.runId, source, status: isMissingFile(error) ? "missing" : "error", error: isMissingFile(error) ? undefined : errorText(error) });
+        const expected = found.expected === "always" || (found.expected === "when-finished" && finished);
+        if (!missing(error) || expected) issues.push({ agentId: run.agentId, runId: run.runId, source, status: missing(error) ? "missing" : "error", error: missing(error) ? undefined : errorText(error) });
       }
     }
   }
@@ -259,7 +229,7 @@ export async function readRunLogs(agentsRoot: string, query: LogQuery, only?: Re
     order.set(row, Number.isFinite(own) ? own : inherited);
     previous = { key, at: order.get(row)! };
   }
-  const rank = (source: string) => { const index = sources.indexOf(source); return index < 0 ? sources.length : index; };
+  const rank = (source: string) => ranks.get(source) ?? 0;
   rows.sort((a, b) => (order.get(a)! - order.get(b)!) || (a.agentId + a.runId).localeCompare(b.agentId + b.runId) || (rank(a.source) - rank(b.source)) || a.line - b.line);
   if (query.all) return { rows, total: rows.length, issues };
   const offset = Math.max(0, query.offset || 0), end = offset + 100;

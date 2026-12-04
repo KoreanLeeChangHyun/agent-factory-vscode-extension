@@ -9,7 +9,7 @@ import type { AttachmentReference } from "../../common/types/attachment";
 import type { ExecutionOptions } from "../../common/types/agent-runtime";
 
 /** Why the ledger holds an agent's waiting inputs now (P10 `HOLDS`). */
-export type LedgerHold = "run_active" | "dispatch_pending" | "goal_control_pending" | "decision_pending";
+export type LedgerHold = "run_active" | "dispatch_pending" | "goal_control_pending" | "decision_pending" | "retry_wait";
 
 /** One input as the ledger keeps it. */
 export interface LedgerItem {
@@ -32,6 +32,8 @@ export interface LedgerBatch {
   readonly hold?: LedgerHold | null;
   readonly items: readonly LedgerItem[];
   readonly recovered?: boolean;
+  /** With `retry_wait`: when (epoch seconds) the ledger offers the batch whose send failed again. */
+  readonly retryAt?: number;
 }
 
 /** An input this host records in the ledger. */

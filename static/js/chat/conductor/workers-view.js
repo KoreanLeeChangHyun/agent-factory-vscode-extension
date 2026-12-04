@@ -162,7 +162,10 @@ globalThis.AgentFactoryChat.maestroWorkerView = function (c) {
     loop.disabled = model.disabled = reason.disabled = send.disabled = busy || !models.length;
     form.append(reasonLabel, reason);
     if (c.handoffModelsError) { const problem = c.node("p", c.t("maestro.handoffModelsFailed", c.handoffModelsError), "maestro-error"); problem.setAttribute("role", "alert"); form.append(problem); }
-    form.append(c.node("p", c.t("maestro.handoffNote"), "maestro-freshness maestro-command-target"), send);
+    // What the handoff does is a ? tip beside its button (Human 2026-12-03, message d9579d68), not a line above it.
+    const submit = c.node("div", undefined, "maestro-handoff-submit");
+    submit.append(globalThis.AgentFactoryComponents.helpTip(c.t("maestro.handoffNote"), { label: c.t("helpTip.label") }), send);
+    form.append(submit);
     form.addEventListener("submit", event => {
       event.preventDefault();
       const target = movable.find(value => value.entry.loopId === loop.value);

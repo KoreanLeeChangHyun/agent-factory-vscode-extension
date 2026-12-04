@@ -298,12 +298,10 @@ globalThis.AgentFactoryChat.activities = function (host) {
     detail.append(verdict); container.append(detail);
   }
 
-  // A helper (보조자) the owner started is one open box in the owner's conversation (Human 2026-11-12, proposal "작업 탭은
-  // 현재 수·상태, 결과는 채팅 박스"; it replaces the folded line of 2026-11-10 "보조자 호출 표시"). The head names it
-  // (role icon, A04-1 · 탐색), what it works on, its state, what it does now and how long; the body is its report: the
-  // result once it ends, its question or failure, or what it does while it works; the request, the report file and the log
-  // are links. Nothing folds inside. Its progress never streams into the conversation; only this box changes. The box stays
-  // grey; only the state mark and text carry the state colour.
+  // A helper (보조자) the owner started: in the conversation one line where it started (state mark, name, title), its
+  // report in the helper column beside the conversation (Human 2026-12-04, message 20ec37ed: the Orca layout; it replaces
+  // the open box of 2026-11-12). Nothing folds inside. Its progress never streams into the conversation. Rows stay grey;
+  // only the state mark carries the state colour.
   function helperPhase(status) {
     if (globalThis.AgentFactoryRunStatus.failure.includes(status)) return "failed";
     if (globalThis.AgentFactoryRunStatus.helperDone.includes(status)) return "completed";
@@ -314,69 +312,97 @@ globalThis.AgentFactoryChat.activities = function (host) {
     const icon = icons ? icons.svg(icons.roles[role] || "performers", "act-icon helper-role-icon") : element("span", "", "act-icon helper-role-icon");
     return icon;
   }
-  function renderHelper(container, managed, view, identity) {
+  // What a helper's timeline line and the helper column's detail both show (single-uiux L): its state as a mark kind and
+  // a name, its title, what it does now, and why it failed.
+  function helperFacts(managed, view, identity) {
     const info = view.details || {}, current = info.current, task = info.tasks?.[0];
     const status = view.status, phase = helperPhase(status), attention = status === "needs-human-decision";
-    container.classList.add("act-list", "helper-list");
-    container.setAttribute("role", "list");
-    const wrap = element("div", undefined, "act-row-wrap helper-row helper-box");
-    wrap.setAttribute("role", "listitem");
-    Object.assign(wrap.dataset, { kind: "helper", phase, rowKey: "helper:" + (managed.runId || managed.agentId), helperAgent: managed.agentId, status });
-    const head = element("div", undefined, "act-row helper-head");
     const running = phase === "started" && !attention;
-    const mark = element("span", attention ? "?" : phase === "failed" ? "!" : "", "act-mark");
-    mark.setAttribute("aria-hidden", "true");
-    if (running) { mark.classList.add("is-running"); mark.append(globalThis.AgentFactoryComponents.spinner()); }
-    const name = [identity.name, identity.kind].filter(Boolean).join(" · ");
-    const title = view.title || task?.title || "";
-    const target = element("span", undefined, "act-target");
-    target.append(element("span", managedExcerpt(title, 80), "act-target-tail"));
-    const label = status === "active" ? t("ui.in.progress") : status === "runtime-error" ? t("ui.runtime.error") : chatAgents.childAgentStatusLabel(status);
-    const meta = element("span", undefined, "act-meta");
-    meta.append(label);
-    const activity = running && (current?.activity || current?.progressKey) ? managedExcerpt(current.activity || t(current.progressKey), 60) : "";
-    if (activity) meta.append(" · " + t("helper.now", activity));
-    const start = Date.parse(current?.startedAt), finish = Date.parse(current?.finishedAt);
-    if (Number.isFinite(start) && (running || Number.isFinite(finish) && finish >= start)) {
-      const time = element("span", "", "task-flow-progress helper-elapsed");
-      time.dataset.durationStart = String(start);
-      if (!running) time.dataset.durationEnd = String(finish);
-      host.chatTaskFlow.updateTaskDuration(time);
-      meta.append(" · ", time);
-      if (running) host.chatTaskFlow.startTaskDurationTimer();
-    }
-    head.append(mark, helperIcon(identity.role || "work"), element("span", name, "act-verb"), target, meta);
-    head.setAttribute("aria-label", [name, title, label, activity].filter(Boolean).join(", "));
-    head.title = [name + (title ? " · " + title : ""), [label, activity].filter(Boolean).join(" · "), [current?.provider, current?.model].filter(Boolean).join(" · "), managed.agentId].filter(Boolean).join("\n");
-    wrap.append(head);
-    // The report: the result's summary once it ends; otherwise its question, its failure, or what it does now.
+    // A loop whose run the runtime has not started yet (no run, or an accepted, queued or starting one) is starting.
+    const starting = running && (!current?.runId || globalThis.AgentFactoryRunStatus.helperStarting.includes(current.status));
+    const kind = attention ? "question" : phase === "failed" ? "failed" : phase === "completed" ? (status === "completed" ? "done" : "stopped")
+      : starting ? "starting" : "working";
+    const label = starting ? t("helper.starting") : status === "active" ? t("ui.in.progress") : status === "runtime-error" ? t("ui.runtime.error")
+      : chatAgents.childAgentStatusLabel(status);
     const reason = info.reason || current?.card?.error;
     const failure = phase === "failed" ? (!reason ? t("card.failureUnknown") : reason === "managed child did not complete" ? t("card.childIncomplete") : reason) : "";
-    const detail = element("div", undefined, "act-detail helper-detail");
-    const result = current?.card?.result;
+    return { info, current, task, status, phase, attention, running, starting, kind, label, failure,
+      name: [identity.name, identity.kind].filter(Boolean).join(" · "), title: view.title || task?.title || "",
+      activity: running && (current?.activity || current?.progressKey) ? current.activity || t(current.progressKey) : "",
+      rowKey: "helper:" + (managed.runId || managed.agentId) };
+  }
+  // How long it has worked, or worked before it ended; the task-flow timer moves the running ones.
+  function helperElapsed(current, running) {
+    const start = Date.parse(current?.startedAt), finish = Date.parse(current?.finishedAt);
+    if (!Number.isFinite(start) || !(running || Number.isFinite(finish) && finish >= start)) return undefined;
+    const time = element("span", "", "task-flow-progress helper-elapsed");
+    time.dataset.durationStart = String(start);
+    if (!running) time.dataset.durationEnd = String(finish);
+    host.chatTaskFlow.updateTaskDuration(time);
+    if (running) host.chatTaskFlow.startTaskDurationTimer();
+    return time;
+  }
+  // In the conversation a helper stays where it started as one line: its state mark, name and title. Its report moved to
+  // the helper column (Human 2026-12-04, message 20ec37ed, Orca layout); pressing the line selects it there.
+  function renderHelper(container, managed, view, identity) {
+    const facts = helperFacts(managed, view, identity);
+    container.classList.add("act-list", "helper-list");
+    container.setAttribute("role", "list");
+    const wrap = element("div", undefined, "act-row-wrap helper-row helper-line");
+    wrap.setAttribute("role", "listitem");
+    Object.assign(wrap.dataset, { kind: "helper", phase: facts.phase, rowKey: facts.rowKey, helperAgent: managed.agentId, status: facts.status });
+    const head = element("button", undefined, "act-row helper-head");
+    head.type = "button";
+    const target = element("span", undefined, "act-target");
+    target.append(element("span", facts.title, "act-target-tail"));
+    head.append(globalThis.AgentFactoryComponents.stateMark({ kind: facts.kind, label: facts.label }), element("span", facts.name, "act-verb"), target);
+    head.setAttribute("aria-label", [facts.name, facts.title, facts.label, t("helper.column.show")].filter(Boolean).join(", "));
+    head.title = [facts.name + (facts.title ? " · " + facts.title : ""), facts.label, managed.agentId].filter(Boolean).join("\n");
+    head.addEventListener("click", () => host.chatHelperColumn?.select(facts.rowKey, { reveal: true, read: true }));
+    wrap.append(head);
+    container.append(wrap);
+  }
+  // The helper column's detail of one helper: its state and time, name and whole title, then its report — the result once it
+  // ends, its question, its failure, or what it does now (said once, single-uiux #9) — and the links to its documents.
+  function renderHelperDetail(container, managed, view, identity) {
+    const facts = helperFacts(managed, view, identity), { info, current, task } = facts;
+    Object.assign(container.dataset, { helperAgent: managed.agentId, rowKey: facts.rowKey, status: facts.status, kind: facts.kind });
+    const state = element("div", undefined, "helper-detail-state");
+    state.append(globalThis.AgentFactoryComponents.stateMark({ kind: facts.kind, label: facts.label }), element("span", facts.label, "helper-detail-label"));
+    const time = helperElapsed(current, facts.running);
+    if (time) state.append(element("span", "·", "helper-detail-separator"), time);
+    const model = [current?.provider, current?.model].filter(Boolean).join(" · ");
+    if (model) state.append(element("span", "·", "helper-detail-separator"), element("span", model, "helper-detail-model"));
+    const name = element("div", undefined, "helper-detail-name");
+    name.append(helperIcon(identity.role || "work"), element("span", facts.name));
+    name.title = managed.agentId;
+    const title = element("h3", facts.title, "helper-detail-title");
     const body = element("div", undefined, "helper-result");
+    const result = current?.card?.result;
     if (result?.summary) host.chatMarkdown.renderAssistantMarkdown(body, result.summary);
-    else if (attention && info.question) { body.classList.add("helper-question"); host.chatMarkdown.renderAssistantMarkdown(body, info.question); }
-    else if (failure) { body.classList.add("helper-failure"); body.textContent = failure; }
-    else if (running) body.textContent = current?.activity || (current?.progressKey ? t(current.progressKey) : t("helper.working"));
+    else if (facts.attention && info.question) { body.classList.add("helper-question"); host.chatMarkdown.renderAssistantMarkdown(body, info.question); }
+    else if (facts.failure) { body.classList.add("helper-failure"); body.textContent = facts.failure; }
+    else if (facts.running) body.textContent = facts.starting ? t("helper.starting.detail") : facts.activity || t("helper.working");
     else if (result) body.textContent = t("card.result." + result.availability);
-    else body.textContent = label;
-    detail.append(body);
+    else body.textContent = facts.label;
     const links = element("div", undefined, "helper-links");
     const link = (text, send) => { const item = element("button", text, "helper-link"); item.type = "button"; item.addEventListener("click", send); links.append(item); };
     const work = task?.work;
     if (info.workflowId && task?.id && work?.agentId && work.runId) {
       link(t("helper.request"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "request", agentId: work.agentId, runId: work.runId }));
-      if (phase !== "started") link(t("helper.report"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "result", agentId: work.agentId, runId: work.runId }));
+      if (facts.phase !== "started") link(t("helper.report"), () => vscode.postMessage({ type: "project.task.open", workflowId: info.workflowId, taskId: task.id, target: "result", agentId: work.agentId, runId: work.runId }));
     }
-    if (current?.agentId && current?.runId) link(t("logs.open"), () => vscode.postMessage({ type: "control.logs.open", agentId: current.agentId, runId: current.runId }));
-    if (links.childElementCount) detail.append(links);
-    wrap.append(detail);
-    container.append(wrap);
+    if (current?.agentId && current?.runId) {
+      link(t("logs.open"), () => vscode.postMessage({ type: "control.logs.open", agentId: current.agentId, runId: current.runId }));
+      link(t("helper.open.chat"), () => vscode.postMessage({ type: "agent.open", agentId: current.agentId, runId: current.runId }));
+    }
+    container.append(state, name, title, body);
+    if (links.childElementCount) container.append(links);
+    return facts;
   }
 
   return {
-    renderDecisionActions, renderManagedAgent, renderHelper,
+    renderDecisionActions, renderManagedAgent, renderHelper, renderHelperDetail, helperFacts,
     renderCommandError
   };
 };

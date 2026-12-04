@@ -177,7 +177,7 @@ function managerFixture(inTurn, teamSend) {
   const posted = [], sent = [], recorded = [];
   const managed = { panel: { webview: { postMessage: async message => { posted.push(message); return true; } } },
     state: { panelId: 'chat', title: '지휘자', role: 'main', projectRoot: '/project', agentId: 'main-chat' }, controller: { sessionInTurn: inTurn } };
-  manager.flowSessionRole = () => 'conductor';
+  manager.conductors.flowSessionRole = () => 'conductor';
   manager.ensureController = async () => {};
   manager.connectPanelRuntime = async () => ({ available: true, client: { teamSend: async (agentId, text) => { if (teamSend) await teamSend(agentId); sent.push([agentId, text]); } } });
   const entries = new Map();
@@ -190,35 +190,36 @@ const copy = (id, sessionTarget, extra = {}) => ({ type: 'chat.send', id, text: 
 
 test('a working owner reads its "@전체" copy at once and exactly once; an idle owner starts with it the ordinary way', async () => {
   const { manager, managed, posted, sent, recorded } = managerFixture(agentId => agentId === 'main-chat-c1');
-  assert.equal(await manager.deliverEveryoneMention(managed, copy('msg-a02', 'main-chat-c1')), true);
+  assert.equal(await manager.owners.deliverEveryone(managed, copy('msg-a02', 'main-chat-c1')), true);
   assert.deepEqual(sent.map(([agentId]) => agentId), ['main-chat-c1']);
   assert.match(sent[0][1], /"message":"@전체 현재 진행 상태 보고"/);
   assert.deepEqual(recorded, [['enqueue', 'msg-a02'], ['started', 'msg-a02']], 'Recorded as accepted, so a reload never sends it again');
   assert.deepEqual(posted.map(message => [message.type, message.id, message.text]), [['chat.started', 'msg-a02', '@전체 현재 진행 상태 보고']], 'The chat shows the user message as delivered');
-  assert.equal(await manager.deliverEveryoneMention(managed, copy('msg-a02', 'main-chat-c1')), true, 'A repeated copy is answered from the record');
+  assert.equal(await manager.owners.deliverEveryone(managed, copy('msg-a02', 'main-chat-c1')), true, 'A repeated copy is answered from the record');
   assert.equal(sent.length, 1, 'and never delivered twice');
   for (const [id, target, extra] of [['msg-a01', 'main-chat'], ['msg-a03', 'main-chat-c2'], ['msg-file', 'main-chat-c1', { attachmentsOf: true }]]) {
     const message = copy(id, target);
     if (extra) message.attachments = [{ kind: 'file', id: 'f1', name: 'a.txt' }];
-    assert.equal(await manager.deliverEveryoneMention(managed, message), false, id + ' takes the ordinary start or queue');
+    assert.equal(await manager.owners.deliverEveryone(managed, message), false, id + ' takes the ordinary start or queue');
   }
   assert.equal(sent.length, 1, 'An idle owner and a copy with attachments are not sent as team messages');
   managed.state = { ...managed.state, role: 'performer' };
-  assert.equal(await manager.deliverEveryoneMention(managed, copy('msg-b', 'main-chat-c1')), false, 'Only a conductor chat has owners');
+  assert.equal(await manager.owners.deliverEveryone(managed, copy('msg-b', 'main-chat-c1')), false, 'Only a conductor chat has owners');
 });
 
 test('a failed mid-turn delivery falls back to the ordinary path once', async () => {
   const { manager, managed, posted, sent } = managerFixture(() => true, async () => { throw new Error('messages unavailable'); });
-  assert.equal(await manager.deliverEveryoneMention(managed, copy('msg-a02', 'main-chat-c1')), false);
+  assert.equal(await manager.owners.deliverEveryone(managed, copy('msg-a02', 'main-chat-c1')), false);
   assert.deepEqual([sent, posted], [[], []]);
 });
 
 test('the chat sends a "@전체" copy to a working owner before the ordinary send', async () => {
   const { readFileSync } = await import('node:fs');
-  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts', import.meta.url), 'utf8');
-  const handler = source.slice(source.indexOf('      case "chat.send": {'), source.indexOf('      case "decision.approve":'));
-  const intercept = handler.indexOf('if (message.execution.everyone && await this.deliverEveryoneMention(managed, message)) return;');
-  assert.ok(intercept > 0 && intercept < handler.indexOf('this.chatQueue.accept('));
+  // The chat's message switch moved from the chat panel manager to messages.ts (unit 30 lane 3).
+  const source = readFileSync(new URL('../../src/infrastructure/vscode/chat/panels/messages.ts', import.meta.url), 'utf8');
+  const handler = source.slice(source.indexOf('      case "chat.send": {'), source.indexOf('      case "agent.preset.field": {'));
+  const intercept = handler.indexOf('if (message.execution.everyone && await this.host.owners.deliverEveryone(managed, message)) return;');
+  assert.ok(intercept > 0 && intercept < handler.indexOf('this.host.chatQueue.accept('));
   assert.ok(!handler.includes('sendConductorMessage'), 'the conductor-queue harness ingest was removed (unit E8)');
   assert.doesNotMatch(source, /owners\.notice|postNotices|announceNotice/, 'No announcement path remains');
   const client = readFileSync(new URL('../../src/infrastructure/agent-factory/runtime/client/agent-client.ts', import.meta.url), 'utf8');

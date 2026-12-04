@@ -224,6 +224,7 @@ test("the client reports the advertised capability and each run's recorded profi
   await writeFile(reference, JSON.stringify({ parentAgentId: "main-parent", parentRunId: "run-current", agentId: "work-hidden", runId: "run-child" }));
   const child = async document => {
     await writeFile(state, JSON.stringify({ status: "running", executionOptions: settings, ...document }));
+    client.runRecords.clear(); // A hand write leaves no change mark (unit 30 마무리 lane 2).
     const sessions = await client.listChildSessions("main-parent", "run-current");
     assert.equal(sessions.length, 1);
     assert.deepEqual([sessions[0].agentId, sessions[0].runId, sessions[0].model, sessions[0].reasoningEffort], ["work-hidden", "run-child", "gpt-same", "high"]);
@@ -443,7 +444,7 @@ test("Explorer and Scribe have their own model settings, falling back to the Wor
   }
   const script = await readChatSource();
   const start = script.indexOf("  // Optional Work profiles start from another role's settings");
-  const section = script.slice(start, script.indexOf("  function createAgentSettingControl(", start));
+  const section = script.slice(start, script.indexOf("  function agentFastMode(", start));
   const context = { state: { role: "main", agentModels: { work: { model: "gpt-expert", reasoningEffort: "high" }, workLight: { model: "gpt-worker", reasoningEffort: "low" }, scribe: { reasoningEffort: "medium" } } },
     agentFastMode: () => false, modelRoute: () => "claude", fastCapable: () => false };
   runInNewContext(section, context);
@@ -469,7 +470,7 @@ test("the periodic documents check validates on the protocol and sends the plugi
   assert.equal(parseClientMessage({ type: "docsAudit.set", interval: "hourly" }), undefined);
   assert.deepEqual(parseClientMessage({ type: "docsAudit.started" }), { type: "docsAudit.started" });
   const script = await readChatSource();
-  assert.match(script, /submit\("orchestrate", "normal", false, state\.docsAuditRequest, true\)/, "a scheduled check always goes through the Main orchestrator runtime");
+  assert.match(script, /submit\("orchestrate", "normal", false, (?:host\.)?state\.docsAuditRequest, true\)/, "a scheduled check always goes through the Main orchestrator runtime");
   assert.doesNotMatch(script, /t\("docs\.audit\.request"\)/, "the request text comes from the plugin");
 });
 

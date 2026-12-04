@@ -530,6 +530,15 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         text.textContent = guide ? t(guide.key, ...guide.values) : shown;
         if (guide) text.title = shown;
         content.append(mark, text);
+        // A helper's question, failure or end selects that helper in the helper column (single-uiux L, Orca pattern 3).
+        if (typeof event.helper?.key === "string") {
+          const show = document.createElement("button");
+          show.type = "button";
+          show.className = "notice-helper-show";
+          show.textContent = t("helper.column.show");
+          show.addEventListener("click", () => host.chatHelperColumn?.select(event.helper.key, { reveal: true, read: true }));
+          content.append(show);
+        }
         if (event.count > 1) {
           const repeat = document.createElement("span");
           repeat.className = "notice-repeat";
@@ -682,6 +691,6 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     return t("ui.in.progress");
   }
 
-  return { connect, nameDocument, isDuplicateCancellation, collapseCancellationNotices, appendNotice, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, secureMessage, displayUserText, renderAll, eventVersion, submissionFromExecution, renderSubmission, hasTranscriptSelection, scheduleTimelineRender, renderTimeline, createActivityPhase,
+  return { connect, nameDocument, helperIdentity, isDuplicateCancellation, collapseCancellationNotices, appendNotice, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, secureMessage, displayUserText, renderAll, eventVersion, submissionFromExecution, renderSubmission, hasTranscriptSelection, scheduleTimelineRender, renderTimeline, createActivityPhase,
     get messageElements() { return messageElements; }, get messageViewStates() { return messageViewStates; }, get pendingPreviews() { return entries.pendingPreviews; } };
 };

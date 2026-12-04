@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pluginDesignation, recordedConductors, type ConductorDesignation, type ConductorFlow, type DemotedConductor, type DesignationChange, type DesignationPort } from "./designation";
 import type { LedgerCommand } from "../chat-queue/index";
+import { forgetProjectEntries, type OldKeyStore } from "../../common/old-keys";
 
-/** The designation this workspace kept before unit E8 (VS Code workspace state). Read once to import; never deleted. */
+/** The designation this workspace kept before unit E8 (VS Code workspace state). Read to import; removed once the plugin holds a record (unit 30). */
 export const CONDUCTOR_CHATS_KEY = "agentFactory.mainChat.conductorChats";
 export const CONDUCTOR_ENABLED_KEY = "agentFactory.mainChat.conductorEnabled";
 
@@ -13,8 +14,8 @@ export interface DesignationHost {
   command(projectRoot: string): Promise<LedgerCommand | undefined>;
   /** The owner window's flow records of the project (`agentFactory.controlCenter.messageFlows`). */
   flows(projectRoot: string): readonly ConductorFlow[];
-  /** Workspace state, read for the designation kept before unit E8. */
-  saved<T>(key: string): T | undefined;
+  /** Workspace state, holding the designation kept before unit E8 until the plugin has a record. */
+  kept(): OldKeyStore | undefined;
   /** The chat's Main session when the chat list or an open tab knows it. */
   agentOf(chatId: string): string | undefined;
   /** Whether the chat is open or in the chat list and was not deleted. */
@@ -45,7 +46,8 @@ async function withFlowsFile<T>(flows: readonly unknown[], use: (path: string) =
  * Import: a project the plugin has no record for, whose workspace kept a designation before unit E8
  * (`agentFactory.mainChat.conductorChats`, `conductorEnabled`), gets it recorded once, ON or OFF as it was; the flow
  * records' conductor chats (`recordedConductors`) go with it, so an earlier recorded conductor still wins. The old
- * workspace keys are read until the plugin answers and are never deleted (removing them is a finishing decision).
+ * workspace keys are read until the plugin answers; once the plugin holds a record for the project (imported now or
+ * before), the project's entries are removed (unit 30, 사용자님 2026-12-03, message 8a5f46ba). Without a record they stay.
  * While the runtime cannot be reached, ON opens the earliest recorded conductor for display only and the request is
  * recorded by the next `repair`.
  */
@@ -63,7 +65,7 @@ export class ConductorDesignations {
     const asked = this.pending.get(projectRoot);
     if (asked) return asked.chatId ?? this.shown.get(projectRoot)?.chatId ?? undefined;
     if (this.shown.has(projectRoot)) return this.shown.get(projectRoot)?.chatId ?? undefined;
-    const kept = this.host.saved<Record<string, string>>(CONDUCTOR_CHATS_KEY)?.[projectRoot];
+    const kept = this.host.kept()?.get<Record<string, string>>(CONDUCTOR_CHATS_KEY)?.[projectRoot];
     return typeof kept === "string" ? kept : undefined;
   }
 
@@ -72,7 +74,7 @@ export class ConductorDesignations {
     const asked = this.pending.get(projectRoot);
     if (asked) return asked.enabled;
     if (this.shown.has(projectRoot)) return this.shown.get(projectRoot)?.enabled ?? false;
-    return this.host.saved<Record<string, boolean>>(CONDUCTOR_ENABLED_KEY)?.[projectRoot];
+    return this.host.kept()?.get<Record<string, boolean>>(CONDUCTOR_ENABLED_KEY)?.[projectRoot];
   }
 
   /** Reads the plugin's record once per project (importing the old designation), so `chatId`/`enabled` show it. */
@@ -86,6 +88,8 @@ export class ConductorDesignations {
         if (!port) return undefined;
         const current = await port.read() ?? await this.importKept(projectRoot, port);
         this.shown.set(projectRoot, current);
+        // The plugin's record answers from now on; a failed removal leaves the keys for the next start.
+        if (current) await forgetProjectEntries(this.host.kept(), [CONDUCTOR_CHATS_KEY, CONDUCTOR_ENABLED_KEY], projectRoot).catch(() => undefined);
         return current;
       }).finally(() => this.reads.delete(projectRoot));
       this.reads.set(projectRoot, reading);
@@ -155,9 +159,9 @@ export class ConductorDesignations {
   }
 
   private async importKept(projectRoot: string, port: DesignationPort): Promise<ConductorDesignation | null> {
-    const chatId = this.host.saved<Record<string, string>>(CONDUCTOR_CHATS_KEY)?.[projectRoot];
+    const chatId = this.host.kept()?.get<Record<string, string>>(CONDUCTOR_CHATS_KEY)?.[projectRoot];
     if (typeof chatId !== "string" || !chatId) return null;
-    const enabled = this.host.saved<Record<string, boolean>>(CONDUCTOR_ENABLED_KEY)?.[projectRoot] ?? this.host.listed(chatId, projectRoot);
+    const enabled = this.host.kept()?.get<Record<string, boolean>>(CONDUCTOR_ENABLED_KEY)?.[projectRoot] ?? this.host.listed(chatId, projectRoot);
     let current = await this.apply(projectRoot, port.on(chatId, this.host.agentOf(chatId), this.host.flows(projectRoot), this.host.deleted()));
     if (!enabled) current = await this.apply(projectRoot, port.off());
     return current;

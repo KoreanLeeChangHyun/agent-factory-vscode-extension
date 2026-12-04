@@ -1,0 +1,23 @@
+/* List row: one selectable line — state mark, a label that never wraps, a one-line title with an ellipsis, quiet meta and
+   an unread mark (single-uiux L). Selection and hover use the theme's list colours; no coloured border marks a state.
+   JS: static/js/shared/components/list-row.js. */
+.af-list-row {
+  display: flex; align-items: center; gap: var(--af-status-gap);
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: var(--af-list-row-height);
+  padding: 0 var(--af-space-2); border: 0; border-radius: var(--af-control-radius-small);
+  background: transparent; color: var(--af-foreground); font: inherit; text-align: start; cursor: pointer;
+}
+.af-list-row:hover { background: var(--vscode-list-hoverBackground, var(--af-hover-background)); }
+.af-list-row[aria-selected="true"] {
+  background: var(--vscode-list-inactiveSelectionBackground, var(--af-hover-background));
+  color: var(--vscode-list-inactiveSelectionForeground, var(--af-foreground));
+}
+.af-list-row:focus-visible { outline: 1px solid var(--af-focus-color, var(--vscode-focusBorder)); outline-offset: -1px; }
+.af-list-row-label { flex: none; color: var(--af-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.af-list-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-list-row-meta { flex: none; color: var(--af-muted); white-space: nowrap; font-size: .92em; font-variant-numeric: tabular-nums; }
+.af-list-row[data-unread="true"] .af-list-row-title { font-weight: 600; }
+.af-list-row-unread { margin-inline-start: calc(var(--af-space-1) - var(--af-status-gap)); }
+@media (forced-colors: active) {
+  .af-list-row[aria-selected="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+}

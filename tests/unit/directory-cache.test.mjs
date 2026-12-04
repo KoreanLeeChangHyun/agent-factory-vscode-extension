@@ -9,21 +9,21 @@ const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'af-directory-cache-'));
   const client = new AgentFactoryClient('/unused', root);
-  t.after(async () => { client.observedChildRuns.dispose(); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { client.state.observedChildRuns.dispose(); await rm(root, { recursive: true, force: true }); });
   return { root, client };
 }
 test('directory cache updates avoid whole-cache scans and preserve directory eviction', async t => {
   const { root, client } = await fixture(t);
   let traversals = 0;
-  const values = client.directorySnapshots.values.bind(client.directorySnapshots);
-  client.directorySnapshots.values = function* () { for (const entry of values()) { traversals++; yield entry; } };
+  const values = client.state.directorySnapshots.values.bind(client.state.directorySnapshots);
+  client.state.directorySnapshots.values = function* () { for (const entry of values()) { traversals++; yield entry; } };
   for (let i = 0; i < 1030; i++) {
     const path = join(root, String(i));
     await mkdir(path);
     assert.deepEqual(await client.managedDirectoryEntries(path), []);
   }
-  assert.equal(client.directorySnapshots.size, 1024);
-  assert.equal(client.directorySnapshots.has(join(root, '0')), false);
+  assert.equal(client.state.directorySnapshots.size, 1024);
+  assert.equal(client.state.directorySnapshots.has(join(root, '0')), false);
   assert.equal(traversals, 0, `cache entries revisited while updating: ${traversals}`);
 });
 test('directory cache tracks refresh, additions, deletions and total entry eviction', async t => {
@@ -39,21 +39,21 @@ test('directory cache tracks refresh, additions, deletions and total entry evict
   }
   assert.equal((await client.managedDirectoryEntries(a)).length, 5100);
   assert.equal((await client.managedDirectoryEntries(b)).length, 5100);
-  assert.equal(client.directorySnapshots.has(a), false);
-  assert.equal(client.directorySnapshots.has(b), true);
+  assert.equal(client.state.directorySnapshots.has(a), false);
+  assert.equal(client.state.directorySnapshots.has(b), true);
   now += 10001;
   assert.equal((await client.managedDirectoryEntries(b)).length, 5100);
-  assert.equal(client.directorySnapshotEntries, 5100);
+  assert.equal(client.state.directorySnapshotEntries, 5100);
   await writeFile(join(b, 'new'), '');
   assert.equal((await client.managedDirectoryEntries(b)).length, 5101);
   await rm(join(b, 'new'));
   assert.equal((await client.managedDirectoryEntries(b)).length, 5100);
-  assert.equal(client.directorySnapshotEntries, 5100);
+  assert.equal(client.state.directorySnapshotEntries, 5100);
   await rm(b, { recursive: true });
   await assert.rejects(client.managedDirectoryEntries(b), { code: 'ENOENT' });
   await mkdir(b);
   assert.deepEqual(await client.managedDirectoryEntries(b), []);
-  assert.equal(client.directorySnapshotEntries, 0);
+  assert.equal(client.state.directorySnapshotEntries, 0);
 });
 
 // Cache lifecycle uses injected notifications; the runtime adapter suite covers

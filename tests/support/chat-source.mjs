@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { isContext, runInContext, runInNewContext } from "node:vm";
+import { createContext, isContext, runInContext, runInNewContext } from "node:vm";
 
 const directory = new URL("../../static/js/", import.meta.url);
 /** The shared rule script every webview page loads before its feature scripts (templates/*.html). */
@@ -51,8 +51,24 @@ function lexicalBinding(context, key) {
   try { return runInContext(key, context); } catch { return undefined; }
 }
 
+// The common component scripts (static/js/shared/components) in the order templates/chat.html loads them, before
+// the chat feature scripts. Harnesses run them in their own context so a feature that draws a component
+// (AgentFactoryComponents.helpTip, .badge, …) meets the same globals it meets on the real page.
+const componentScripts = [...readFileSync(new URL("../../templates/chat.html", import.meta.url), "utf8")
+  .matchAll(/src="\{\{chatModuleBaseUri\}\}\/(shared\/components\/[a-z-]+\.js)"/g)]
+  .map(match => ({ name: match[1], source: readFileSync(new URL(match[1], directory), "utf8") }));
+
+/** Loads the common components into a harness context unless the harness supplies its own. */
+function withComponents(context) {
+  if ("AgentFactoryComponents" in context) return context;
+  const sandbox = isContext(context) ? context : createContext(context);
+  for (const script of componentScripts) runInContext(script.source, sandbox, { filename: script.name });
+  return sandbox;
+}
+
 export function withChatFeatures(context) {
   if (!("AgentFactoryRunStatus" in context)) context.AgentFactoryRunStatus = AgentFactoryRunStatus;
+  withComponents(context);
   for (const name of [...featureInstances, "host"]) {
     if (name in context) continue;
     context[name] = new Proxy({}, {

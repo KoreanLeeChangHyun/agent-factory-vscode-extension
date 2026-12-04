@@ -106,8 +106,6 @@ const clientMessageTypes = new Set([
   "handoff.models.request",
   "worker.order",
   "worker.visibility",
-  "conductor.control",
-  "conductor.resync",
   "project.task.open",
   "control.center.open",
   "control.logs.open",
@@ -353,32 +351,6 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
         !unfinished.every(run => isRecord(run) && isRuntimeId(run.agentId) && isRuntimeId(run.runId)))) return undefined;
       return { type: value.type, ...(value.pendingMessageIds ? { pendingMessageIds: value.pendingMessageIds as string[] } : {}), ...(pendingRequests ? { pendingRequests } : {}),
         ...(unfinished?.length ? { unfinishedRuns: (unfinished as { agentId: string; runId: string }[]).map(run => ({ agentId: run.agentId, runId: run.runId })) } : {}) };
-    }
-    case "conductor.resync":
-      return { type: value.type };
-    case "conductor.control": {
-      // Exact runtime identifiers and the version the Human saw; the runtime decides the transition.
-      if (!["cancel", "approve", "resolve-input", "answer-worker", "answer-question", "resolve-area", "integrate-workspace", "cleanup-workspace", "revise"].includes(String(value.action))) return undefined;
-      const optional = (key: "requestId" | "delegationId" | "inputId" | "questionId") => value[key] === undefined ? {} : isRuntimeId(value[key]) ? { [key]: value[key] as string } : undefined;
-      const ids = [optional("requestId"), optional("delegationId"), optional("inputId"), optional("questionId")];
-      if (ids.some(id => id === undefined)) return undefined;
-      if (value.relation !== undefined && value.relation !== "new" && value.relation !== "followup") return undefined;
-      if (value.expectedVersion !== undefined && (!Number.isSafeInteger(value.expectedVersion) || Number(value.expectedVersion) < 1)) return undefined;
-      if (value.action === "resolve-input" ? !value.inputId || !value.relation : value.action === "resolve-area" ? !value.inputId : value.expectedVersion === undefined || (!value.requestId && !value.delegationId)) return undefined;
-      if (value.area !== undefined && (!isRecord(value.area) || !isRuntimeId(value.area.domainId))) return undefined;
-      if (value.action === "resolve-area" && !isRecord(value.area)) return undefined;
-      // The control center names the chat of the row it acts on; a chat panel always uses its own chat.
-      if (value.chatId !== undefined && (typeof value.chatId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(value.chatId))) return undefined;
-      if (value.action === "answer-worker" && (!value.delegationId || typeof value.text !== "string" || !value.text.trim())) return undefined;
-      if (value.action === "answer-question" && (!value.requestId || !value.questionId || typeof value.text !== "string" || !value.text.trim())) return undefined;
-      if (["integrate-workspace", "cleanup-workspace"].includes(String(value.action)) && !value.delegationId) return undefined;
-      // An explicit change of direction names the original request and the version the Human saw.
-      if (value.action === "revise" && (!value.requestId || value.delegationId !== undefined || typeof value.text !== "string" || !value.text.trim())) return undefined;
-      return { type: value.type, ...(["answer-worker", "answer-question", "revise"].includes(String(value.action)) ? { text: value.text as string } : {}), action: value.action as "cancel" | "approve" | "resolve-input" | "answer-worker" | "answer-question" | "resolve-area" | "integrate-workspace" | "cleanup-workspace" | "revise", ...Object.assign({}, ...ids),
-        ...(isRecord(value.area) ? { area: { domainId: value.area.domainId as string } } : {}),
-        ...(value.chatId !== undefined ? { chatId: value.chatId as string } : {}),
-        ...(value.relation ? { relation: value.relation as "new" | "followup" } : {}),
-        ...(value.expectedVersion !== undefined ? { expectedVersion: Number(value.expectedVersion) } : {}) };
     }
     case "queue.remove":
       if (typeof value.id !== "string" || !value.id || value.id.length > 200 || (value.restore !== undefined && typeof value.restore !== "boolean") ||

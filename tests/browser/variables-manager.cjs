@@ -58,7 +58,17 @@ async function checkVariablesManager(chat) {
   assert.deepEqual((await sent('secret.list')).length, 1);
   assert.equal(await tab('shortcuts').getAttribute('aria-selected'), 'true', 'without a saved tab, prompt shortcuts come first');
   assert.equal(await page.locator('#variables-panel-secrets').isHidden(), true);
-  assert.equal(await page.locator('#variables-panel-shortcuts .variables-hint').innerText(), '채팅 입력창에서 /로 넣습니다.');
+  // Help text is a ? tip beside the Add button (Human 2026-12-03, message d9579d68), described to screen readers.
+  const helpTip = panel => page.locator(`#variables-panel-${panel} .af-help-tip`);
+  assert.equal(await page.locator('.variables-hint').count(), 0, 'no help sentence stays on screen');
+  assert.equal(await helpTip('shortcuts').locator('.af-help-tip-bubble').textContent(), '채팅 입력창에서 /로 넣습니다.');
+  assert.equal(await helpTip('shortcuts').locator('.af-help-tip-bubble').isVisible(), false, 'the tip is closed until asked');
+  assert.equal(await helpTip('shortcuts').locator('button').getAttribute('aria-label'), '도움말');
+  assert.equal(await helpTip('shortcuts').locator('button').getAttribute('aria-describedby'), 'shortcut-help');
+  await helpTip('shortcuts').locator('button').hover();
+  await helpTip('shortcuts').locator('.af-help-tip-bubble').waitFor();
+  await page.mouse.move(0, 0);
+  await helpTip('shortcuts').locator('.af-help-tip-bubble').waitFor({ state: 'hidden' });
 
   await post({ type: 'promptShortcuts.result', shortcuts: SHORTCUTS });
   await post({ type: 'secret.entries', entries: KEYS });
@@ -169,7 +179,14 @@ async function checkVariablesManager(chat) {
   // A chat's "$" menu asks for the key tab; its "/" menu for the shortcut tab.
   await post({ type: 'variables.section', section: 'secrets' });
   assert.equal(await tab('secrets').getAttribute('aria-selected'), 'true');
-  assert.equal(await page.locator('#variables-panel-secrets .variables-hint').innerText(), '채팅 입력창에서 $로 첨부합니다.');
+  assert.equal(await helpTip('secrets').locator('.af-help-tip-bubble').textContent(), '채팅 입력창에서 $로 첨부합니다.');
+  // Keyboard focus opens the tip; focus moved by script after a pointer does not, so arrive with Tab like a keyboard user.
+  await helpTip('secrets').locator('button').focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await helpTip('secrets').locator('.af-help-tip-bubble').waitFor();
+  await page.keyboard.press('Escape');
+  await helpTip('secrets').locator('.af-help-tip-bubble').waitFor({ state: 'hidden' });
 
   // The key tab keeps the former window: add form, table, value replacement, deletion and dragging.
   assert.deepEqual(await page.locator('#secret-rows .secret-name').allTextContents(), KEYS.map(key => key.name));

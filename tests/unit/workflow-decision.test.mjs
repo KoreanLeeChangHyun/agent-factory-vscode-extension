@@ -9,6 +9,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { importTypeScript } from "../support/import-typescript.mjs";
 import { pluginVerdictScreen } from "../support/plugin-worker-verdict.mjs";
+import { locationOf, usePluginRuns } from "../support/plugin-runs.mjs";
 
 const runtimeHome = await mkdtemp(join(tmpdir(), "af-workflow-decision-home-"));
 process.env.AGENT_FACTORY_HOME = runtimeHome;
@@ -127,11 +128,11 @@ test("child sessions carry their run's acceptance time and keep the list order o
   await mkdir(join(runs, "run-b"), { recursive: true });
   await writeFile(join(runs, "run-a", "state.json"), JSON.stringify({ status: "completed", acceptedAt: "2026-10-03T10:00:00Z", updatedAt: "2026-10-03T10:05:00Z" }));
   await writeFile(join(runs, "run-b", "state.json"), JSON.stringify({ status: "running", updatedAt: "2026-10-03T10:06:00Z" }));
-  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root));
   client.location = async () => ({ home: runtimeHome, projectId: "project-test", agentsRoot: agentsRoot(root) });
   assert.equal((await client.latestRunInfo("work-timed", "run-a")).dispatchedAt, "2026-10-03T10:00:00Z");
   assert.equal("dispatchedAt" in await client.latestRunInfo("work-timed", "run-b"), false, "a run state without the field adds none");
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/agent-client.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/children.ts", import.meta.url), "utf8");
   assert.match(source, /\.\.\.\(latest\.dispatchedAt \? \{ dispatchedAt: latest\.dispatchedAt \} : \{\}\)/);
   assert.match(source, /return agents\.sort\(\(left, right\) => \(right\.updatedAt \?\? ""\)\.localeCompare\(left\.updatedAt \?\? ""\)\);/,
     "the child-session list stays sorted by updatedAt for the other views");
@@ -251,6 +252,7 @@ test("task stop binds the Loop to this Main and refuses multi-task scope", async
 
 test("workflow stage identity uses only its own captured run, including historical stages", async () => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
+  const { presentWorkflow } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/workflows.ts");
   const client = new AgentFactoryClient("/unused", "/fixture");
   const calls = [];
   client.latestRunInfo = async (agent, run) => {
@@ -261,7 +263,7 @@ test("workflow stage identity uses only its own captured run, including historic
   const snapshot = { workAgentId: "worker", verificationAgentId: "verifier", workflow: { tasks: [
     { workRunId: "run-old", verificationRunId: "verify-old" }, {}, { workRunId: "run-missing" }
   ] } };
-  await client.presentWorkflow(snapshot, {}, "main", "parent");
+  await presentWorkflow(client, snapshot, {}, "main", "parent");
   assert.deepEqual(calls, [["worker", "run-old"], ["worker", "run-missing"], ["verifier", "verify-old"]]);
   assert.deepEqual(snapshot.workflow.tasks, [
     { workRunId: "run-old", verificationRunId: "verify-old", workModel: "captured-old", verificationModel: "captured-verifier", workProfile: "workLight" },
@@ -269,36 +271,54 @@ test("workflow stage identity uses only its own captured run, including historic
   ]);
 });
 
-test('card evidence requires exact run and receipt binding and preserves result failures', async t => {
+// Card evidence is the plugin's (`screen.py runs --card`, plugin/tests/runtime/test_screen_runs.py); the client shows it
+// for an ended run it reads by exact identity (unit 30 마무리 lane 2).
+async function cardClient(t, prefix) {
   const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
-  const root = await mkdtemp(join(tmpdir(), 'af-card-evidence-'));
+  const root = await mkdtemp(join(tmpdir(), prefix));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const client = new AgentFactoryClient('/unused', root);
-  client.managedPath = async (...parts) => join(root, ...parts);
-  const directory = join(root, 'worker', 'runs', 'run-one');
-  await mkdir(directory, { recursive: true });
-  const state = { agentId: 'worker', runId: 'run-one', role: 'work', status: 'completed', requestHash: 'hash',
-    resultPath: join(directory, 'result.md'), updatedAt: '2026-10-15T10:01:00Z' };
-  await writeFile(state.resultPath, '# Result\n\nFixed the recorded task.\n');
-  await writeFile(join(directory, 'receipt.json'), JSON.stringify({ runId: 'run-one', requestHash: 'hash', outcome: 'completed', tests: { run: true, reason: '12 checks passed' } }));
-  const evidence = await client.runCardEvidence(state, 'worker', 'run-one');
+  const agents = join(root, 'home', 'projects', 'project-test', 'agents');
+  const client = usePluginRuns(new AgentFactoryClient('/unused', root));
+  client.location = async () => locationOf(agents);
+  const write = async (agentId, runId, state, files = {}) => {
+    const directory = join(agents, agentId, 'runs', runId);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, 'state.json'), JSON.stringify({ agentId, runId, ...state }));
+    for (const [name, text] of Object.entries(files)) await writeFile(join(directory, name), text);
+    client.runRecords.clear();
+    return directory;
+  };
+  return { client, write };
+}
+
+test('card evidence requires exact run and receipt binding and preserves result failures', async t => {
+  const { client, write } = await cardClient(t, 'af-card-evidence-');
+  const state = { role: 'work', status: 'completed', requestHash: 'hash', updatedAt: '2026-10-15T10:01:00Z' };
+  const receipt = JSON.stringify({ runId: 'run-one', requestHash: 'hash', outcome: 'completed', tests: { run: true, reason: '12 checks passed' } });
+  let directory = await write('worker', 'run-one', state, { 'result.md': '# Result\n\nFixed the recorded task.\n', 'receipt.json': receipt });
+  await write('worker', 'run-one', { ...state, resultPath: join(directory, 'result.md') });
+  const evidence = (await client.latestRunInfo('worker', 'run-one')).card;
   assert.equal(evidence.result.summary, 'Fixed the recorded task.');
   assert.equal(evidence.receipt.checks, '12 checks passed');
   assert.equal(evidence.verification, undefined, 'Work completion is not verification pass');
-  assert.equal(await client.runCardEvidence(state, 'worker', 'another-run'), undefined);
-  assert.equal((await client.runCardEvidence({ ...state, requestHash: 'different' }, 'worker', 'run-one')).receipt, undefined);
-  await rm(state.resultPath);
-  assert.equal((await client.runCardEvidence(state, 'worker', 'run-one')).result.availability, 'missing');
-  assert.equal((await client.runCardEvidence({ ...state, resultPath: '/elsewhere/result.md' }, 'worker', 'run-one')).result.availability, 'error');
+  directory = await write('worker', 'another-run', { ...state, runId: 'run-one', resultPath: join(directory, 'result.md') }, { 'receipt.json': receipt });
+  assert.equal((await client.latestRunInfo('worker', 'another-run')).card, undefined, 'a state naming another run gets no card');
+  await write('worker', 'run-one', { ...state, requestHash: 'different', resultPath: join(directory, '..', 'run-one', 'result.md') });
+  assert.equal((await client.latestRunInfo('worker', 'run-one')).card.receipt, undefined);
+  await rm(join(directory, '..', 'run-one', 'result.md'));
+  await write('worker', 'run-one', { ...state, resultPath: join(directory, '..', 'run-one', 'result.md') });
+  assert.equal((await client.latestRunInfo('worker', 'run-one')).card.result.availability, 'missing');
+  await write('worker', 'run-one', { ...state, resultPath: '/elsewhere/result.md' });
+  assert.equal((await client.latestRunInfo('worker', 'run-one')).card.result.availability, 'error');
 });
 
-test('matching verification receipt is separate evidence and identifies the inspected work run', async () => {
-  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
-  const client = new AgentFactoryClient('/unused', '/fixture');
-  client.managedPath = async (...parts) => parts.join('/');
-  client.cachedRunState = async () => ({ schemaVersion: '0.1.0', kind: 'verification-receipt', runId: 'verify-run',
+test('matching verification receipt is separate evidence and identifies the inspected work run', async t => {
+  const { client, write } = await cardClient(t, 'af-card-verification-');
+  const receipt = JSON.stringify({ schemaVersion: '0.1.0', kind: 'verification-receipt', runId: 'verify-run',
     verifiedRequestHash: 'hash', verifiedWorkRunId: 'work-run', decision: 'pass', findings: [] });
-  const state = { agentId: 'verifier', runId: 'verify-run', role: 'verification', status: 'completed', requestHash: 'hash', verifiedWorkRunId: 'work-run' };
-  assert.equal((await client.runCardEvidence(state, 'verifier', 'verify-run')).verification.decision, 'pass');
-  assert.equal((await client.runCardEvidence({ ...state, verifiedWorkRunId: 'different-work' }, 'verifier', 'verify-run'))?.verification, undefined);
+  const state = { role: 'verification', status: 'completed', requestHash: 'hash', verifiedWorkRunId: 'work-run' };
+  await write('verifier', 'verify-run', state, { 'receipt.json': receipt });
+  assert.equal((await client.latestRunInfo('verifier', 'verify-run')).card.verification.decision, 'pass');
+  await write('verifier', 'verify-run', { ...state, verifiedWorkRunId: 'different-work' });
+  assert.equal((await client.latestRunInfo('verifier', 'verify-run')).card?.verification, undefined);
 });

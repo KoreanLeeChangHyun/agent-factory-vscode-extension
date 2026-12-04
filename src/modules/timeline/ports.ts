@@ -3,58 +3,12 @@
  *
  * The message shapes are structural copies of the protocol's (`MessageSubmission`, `conversation.history`): importing
  * protocol/messages.ts here would put this module into the protocol ↔ runtime client import cycle. The manager's port
- * passes them on as host messages, as the chat-panels module does (unit E6).
+ * passes them on as host messages, as the chat-panels module does (unit E6). The restored page's shapes live in
+ * common/types/agent-runtime.ts (unit 30, lane 2), where the protocol reads them too.
  */
-import type { TaskMode } from "../../common/types/agent-runtime";
-import type { BusinessMode, InterviewQuestion } from "../../common/types/business-mode";
-import type { GeneratedImage } from "../../common/types/generated-image";
 
-/** How a restored user message was submitted (protocol `MessageSubmission`). */
-export interface HistorySubmission {
-  readonly backgroundContinuation?: boolean;
-  readonly runId?: string;
-  readonly acceptedAt?: string;
-  readonly taskMode: TaskMode;
-  readonly businessMode: BusinessMode;
-  readonly goal: boolean;
-  readonly guidance?: string;
-}
-
-/** An attachment a restored user message was sent with, as its recorded reference block names it (no identity). */
-export interface HistoryAttachmentReference {
-  readonly kind: "file" | "folder" | "image";
-  readonly name: string;
-  readonly uri?: string;
-  readonly mediaType?: string;
-  readonly size?: number;
-}
-
-/** A restored message's attachment as the webview shows it; an image staged by this chat keeps its staged identity. */
-export interface HistoryAttachment extends HistoryAttachmentReference { readonly id: string }
-
-/** One restored timeline message. */
-export interface HistoryMessage {
-  readonly type: "user" | "assistant" | "interview";
-  readonly secureInput?: boolean;
-  readonly id: string;
-  readonly runId: string;
-  readonly text: string;
-  readonly question?: InterviewQuestion;
-  readonly phase?: "final";
-  readonly submission?: HistorySubmission;
-  readonly capturedRequest?: string;
-  readonly attachments?: readonly HistoryAttachment[];
-  readonly images?: readonly GeneratedImage[];
-  /** The chat's Main session that holds this message, set by the host when it merges the chat's sessions. */
-  readonly agentId?: string;
-}
-
-/** One page of restored conversation, oldest message first. */
-export interface ConversationHistory {
-  readonly conversationId?: string;
-  readonly nextBefore?: string;
-  readonly messages: readonly HistoryMessage[];
-}
+export type { ConversationHistory, HistoryAttachment, HistoryAttachmentReference, HistoryMessage, HistorySubmission } from "../../common/types/agent-runtime";
+import type { ConversationHistory } from "../../common/types/agent-runtime";
 
 /** The runtime client's history reads the timeline host uses. */
 export interface HistoryClient {

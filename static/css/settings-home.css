@@ -39,6 +39,12 @@ body.settings-home { --maestro-separator: var(--af-border); height: 100dvh; over
 .settings-home #factory-bot, .settings-home #companion-dock, .settings-home #factory-bot-reply { display: none !important; }
 .settings-home #general-permissions .agent-permissions-row, .settings-home .general-language { margin-block: 4px; }
 .settings-home #settings-panel-general .general-section { margin: 6px 0 0; padding-top: 6px; }
+/* General tab: every row shares one label column and one control column on the same left edge, and the rows stay
+   within a readable width, so a label sits next to its control at any window width (live audit #19). */
+.settings-home #settings-panel-general { --general-columns: minmax(96px, 200px) minmax(0, 1fr); }
+.settings-home #settings-panel-general > :is(.general-section-title, .general-language, .general-section) { width: 100%; max-width: 680px; margin-inline: 0; box-sizing: border-box; }
+.settings-home :is(.general-language, #general-permissions .agent-permissions-row) { grid-template-columns: var(--general-columns); margin-inline: 0; }
+.settings-home :is(.general-language > select, #general-permissions .agent-permissions-row > select, #general-permissions .docs-audit-controls) { grid-column: 2; }
 .settings-home .general-notify-columns { gap: 4px 12px; }
 .settings-home .general-notify-row { min-height: 26px; }
 .settings-home #global-agent-settings .agent-settings-heading { align-items: center; gap: 6px; margin-bottom: 6px; }
@@ -96,9 +102,10 @@ body.settings-home { --maestro-separator: var(--af-border); height: 100dvh; over
 /* Use complete setting rows in roomy editors; keep the shared frame and short-screen packing. */
 @media (min-width: 641px) and (min-height: 561px) {
   .settings-home .general-notify-columns { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 4px; }
-  .settings-home .general-notify-row { min-height: 36px; padding-block: 2px; border-bottom: 1px solid var(--af-border); }
+  .settings-home .general-notify-row { display: grid; grid-template-columns: var(--general-columns); gap: 8px 16px; min-height: 36px; padding-block: 2px; border-bottom: 1px solid var(--af-border); }
   .settings-home .general-notify-row:last-child { border-bottom: 0; }
-  .settings-home .general-notify-label { order: -1; flex: 1; }
+  .settings-home .general-notify-label { order: -1; }
+  .settings-home .general-notify-row > .general-switch { justify-self: start; }
   .settings-home #settings-panel-providers .provider-settings { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .settings-home #settings-panel-providers .provider-row { gap: 4px; padding: 6px 8px; }
   /* Every card, the Agent Factory card and its software rows included, shares the version and path columns. */

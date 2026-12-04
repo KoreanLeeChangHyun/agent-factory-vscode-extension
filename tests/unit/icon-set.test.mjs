@@ -27,7 +27,7 @@ test("the editor tab icon files are generated from the shared set", function () 
   for (const [file, content] of Object.entries(tabIconFiles())) {
     assert.equal(read(`static/images/${file}`), content, `${file} is stale: run node scripts/generate-icons.mjs`);
   }
-  const views = /CONTROL_CENTER_VIEWS = \[([^\]]+)\]/.exec(read("src/infrastructure/vscode/windows/control-center-window.ts"))[1]
+  const views = /CONTROL_CENTER_VIEWS = \[([^\]]+)\]/.exec(read("src/modules/control-center/views.ts"))[1]
     .match(/"([a-z]+)"/g).map(view => view.slice(1, -1));
   for (const view of views) {
     const icon = view === "flow" ? "owners" : view;

@@ -115,7 +115,8 @@ test("preview rendering opens only host-owned attachment identifiers and drops b
 });
 
 test("sent image history retains host files while releasing only the composer budget", async function () {
-  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url), "utf8");
+  // The chat queue's ports moved from the chat panel manager to features.ts (unit 30 lane 3).
+  const panel = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/features.ts", import.meta.url), "utf8");
   const queueHost = await readFile(new URL("../../src/modules/chat-queue/host.ts", import.meta.url), "utf8");
   const webview = await readChatSource();
   // The queue host releases the composer images once a run took the input; the panel port deletes them.
@@ -139,10 +140,10 @@ test("image staging accepts counts and sizes above the former ceilings", async f
 });
 
 test("runtime adapter uses a versioned file contract for both submit and send", async function () {
-  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/agent-client.ts", import.meta.url), "utf8");
+  const source = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/client/composer.ts", import.meta.url), "utf8");
   assert.match(source, /schemaVersion: "0\.1\.0", kind: "agent-input"/);
-  assert.match(source, /this\.inputCommand\(\[\s*"submit"/);
-  assert.match(source, /this\.inputCommand\(\[\s*"send"/);
+  assert.match(source, /client\.inputCommand\(\[\s*"submit"/);
+  assert.match(source, /client\.inputCommand\(\[\s*"send"/);
   assert.match(source, /"--input-file", contractPath/);
   assert.match(source, /rm\(directory, \{ recursive: true, force: true \}\)/);
 });

@@ -1,4 +1,5 @@
 import type { DocsAuditAction, DocsAuditRecord, DocsAuditSchedule, DocsAuditView } from "../../common/types/docs-audit";
+import { forgetProjectEntries, type OldKeyStore } from "../../common/old-keys";
 
 /** The plugin calls the documents check needs, from the project's runtime client. */
 export interface DocsAuditClient {
@@ -9,8 +10,10 @@ export interface DocsAuditClient {
 
 export interface DocsAuditPorts {
   client(root: string): Promise<DocsAuditClient | undefined>;
-  /** The schedule and records the extension stored before unit E10; handed to the plugin once (`docs-audit-import`). */
-  legacy(root: string): { readonly schedule?: unknown; readonly records: readonly DocsAuditRecord[] } | undefined;
+  /** Workspace state, holding the schedule and records the extension stored before unit E10 until the plugin has them. */
+  kept(): OldKeyStore | undefined;
+  /** The projects this workspace's chats belong to; the old schedule was one for all of them. */
+  projects(): readonly string[];
   documentsChanged(root: string): void;
 }
 
@@ -18,6 +21,8 @@ export interface DocsAuditPorts {
 export interface DocsAuditCandidate { readonly panelId: string; readonly root: string }
 
 const OFF: DocsAuditSchedule = { interval: "off" };
+/** The extension's stored schedule (one per workspace) and records (per project) before unit E10. */
+const KEPT_SCHEDULE_KEY = "agentFactory.mainChat.docsAudit", KEPT_RECORDS_KEY = "agentFactory.mainChat.docsAudit.records";
 const LANGUAGES = ["en", "ko"] as const;
 
 /**
@@ -28,6 +33,8 @@ const LANGUAGES = ["en", "ko"] as const;
 export class DocsAudit {
   private readonly views = new Map<string, DocsAuditView>();
   private readonly imported = new Set<string>();
+  /** Projects whose import the plugin answered: it holds their record, taken now or before. */
+  private readonly confirmed = new Set<string>();
   /** The chat a due check was offered to; only its send is recorded as the check. */
   private offeredTo?: string;
   private offeredAt = 0;
@@ -45,8 +52,17 @@ export class DocsAudit {
     const client = await this.ports.client(root).catch(() => undefined);
     if (!client?.docsAudit) return undefined;
     if (!this.imported.has(root)) {
-      const legacy = this.ports.legacy(root);
-      if (legacy) await client.docsAudit("docs-audit-import", { ...(legacy.schedule ? { schedule: legacy.schedule } : {}), records: legacy.records });
+      const kept = this.ports.kept(), schedule = kept?.get<unknown>(KEPT_SCHEDULE_KEY);
+      const records = kept?.get<Record<string, readonly DocsAuditRecord[]>>(KEPT_RECORDS_KEY)?.[root] ?? [];
+      if (schedule || records.length) {
+        const answer = await client.docsAudit("docs-audit-import", { ...(schedule ? { schedule } : {}), records });
+        // `imported` true or false: the plugin holds the project's record, so the old entries go (사용자님 2026-12-03,
+        // message 8a5f46ba). A failed removal leaves them for the next start.
+        if (typeof answer.imported === "boolean") {
+          this.confirmed.add(root);
+          await this.forgetKept(kept, root).catch(() => undefined);
+        }
+      }
       this.imported.add(root);
     }
     return this.remember(root, await client.docsAudit("docs-audit", language ? { language } : {}));
@@ -122,6 +138,13 @@ export class DocsAudit {
         : record.submissionFailed ? "failed" : failed.has(record.agentId) ? "unavailable" : "pending";
       return { ...accepted, status };
     }));
+  }
+
+  /** The project's old records go; the workspace's old schedule goes once every project it knows has its record. */
+  private async forgetKept(kept: OldKeyStore | undefined, root: string): Promise<void> {
+    await forgetProjectEntries(kept, [KEPT_RECORDS_KEY], root);
+    const known = new Set([...this.ports.projects(), ...Object.keys(kept?.get<Record<string, unknown>>(KEPT_RECORDS_KEY) ?? {})]);
+    if (kept?.get(KEPT_SCHEDULE_KEY) !== undefined && [...known].every(project => this.confirmed.has(project))) await kept.update(KEPT_SCHEDULE_KEY, undefined);
   }
 
   private remember(root: string, view: DocsAuditView): DocsAuditView {

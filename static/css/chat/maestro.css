@@ -114,6 +114,7 @@
 .maestro-handoff-form { padding-top: 4px; }
 .maestro-handoff-form > h4 { grid-column: 1 / -1; margin: 0; font-size: 12px; }
 .maestro-handoff-form textarea { min-height: 44px; }
+.maestro-handoff-submit { grid-column: 2; display: flex; align-items: center; gap: var(--af-space-1); }
 /* Supervision report: one row per verdict, text first; the dot reuses the task status colours, no coloured borders. */
 .maestro-supervision-counts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; }
 .maestro-supervision-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }

@@ -1,6 +1,7 @@
 import type { AgentModels } from "./agent-models";
 import type { AgentPermissions } from "./agent-permissions";
-import type { BusinessMode, InterviewAnswerSelection } from "./business-mode";
+import type { BusinessMode, InterviewAnswerSelection, InterviewQuestion } from "./business-mode";
+import type { GeneratedImage } from "./generated-image";
 
 /** Latest account-wide limit windows reported by one provider, independent of any chat's context. */
 export interface AccountLimits {
@@ -58,6 +59,19 @@ export type ExecutionMode = "cli-default" | "workspace-write" | "danger-full-acc
 /** Runtime exec.py dispatch identity; distinct from agent/run identifiers. */
 // Strict end-of-input matches Python fullmatch (JS `$` also accepts a final newline).
 export const DISPATCH_ID = /^dispatch-[A-Za-z0-9][A-Za-z0-9._:-]{0,127}(?![\s\S])/;
+
+/**
+ * The client refused the input before `exec.py` ran (the runtime does not support one of its settings): no run can have
+ * taken it, so the queue ledger records the batch's start failure at once instead of offering it again (defect #5:
+ * 2026-12-02 a refused report was sent 344 times in four minutes).
+ */
+export function refusedBeforeSend(message: string): Error {
+  return Object.assign(new Error(message), { code: "runtime_unsupported", refusedBeforeSend: true });
+}
+
+export function wasRefusedBeforeSend(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && (error as { refusedBeforeSend?: unknown }).refusedBeforeSend === true);
+}
 
 export interface ExecutionOptions {
   readonly documentContext?: import("./document-context").DocumentContext;
@@ -146,6 +160,11 @@ export interface SavedConversation {
   readonly conversationId: string | null;
   readonly startedAt: string;
   readonly runCount: number;
+  /**
+   * The Human's messages in the conversation, oldest first, separated from their recorded guidance (single-uiux H):
+   * the list shows the first as the conversation's title and searches them all. Absent from older plugins.
+   */
+  readonly questions?: readonly string[];
 }
 
 export interface WorktreeRepository {
@@ -184,4 +203,51 @@ export interface WorktreeOptions {
   readonly executionMode?: ExecutionMode;
   /** Selects the provider when the worktree creates the conversation's first session. */
   readonly model?: string;
+}
+
+/** How a restored user message was submitted (protocol `MessageSubmission`). */
+export interface HistorySubmission {
+  readonly backgroundContinuation?: boolean;
+  readonly runId?: string;
+  readonly acceptedAt?: string;
+  readonly taskMode: TaskMode;
+  readonly businessMode: BusinessMode;
+  readonly goal: boolean;
+  readonly guidance?: string;
+}
+
+/** An attachment a restored user message was sent with, as its recorded reference block names it (no identity). */
+export interface HistoryAttachmentReference {
+  readonly kind: "file" | "folder" | "image";
+  readonly name: string;
+  readonly uri?: string;
+  readonly mediaType?: string;
+  readonly size?: number;
+}
+
+/** A restored message's attachment as the webview shows it; an image staged by this chat keeps its staged identity. */
+export interface HistoryAttachment extends HistoryAttachmentReference { readonly id: string }
+
+/** One restored timeline message. */
+export interface HistoryMessage {
+  readonly type: "user" | "assistant" | "interview";
+  readonly secureInput?: boolean;
+  readonly id: string;
+  readonly runId: string;
+  readonly text: string;
+  readonly question?: InterviewQuestion;
+  readonly phase?: "final";
+  readonly submission?: HistorySubmission;
+  readonly capturedRequest?: string;
+  readonly attachments?: readonly HistoryAttachment[];
+  readonly images?: readonly GeneratedImage[];
+  /** The chat's Main session that holds this message, set by the host when it merges the chat's sessions. */
+  readonly agentId?: string;
+}
+
+/** One page of restored conversation, oldest message first. */
+export interface ConversationHistory {
+  readonly conversationId?: string;
+  readonly nextBefore?: string;
+  readonly messages: readonly HistoryMessage[];
 }

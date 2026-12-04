@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { build } from "esbuild";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -68,17 +68,15 @@ test("an already connected runtime follows Python selection and automatic reset 
   const { api } = fixture();
   const root = await mkdtemp(join(tmpdir(), "af-python-selection-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, "conductor_queue.py"), "");
   const client = new api.AgentFactoryClient(join(root, "exec.py"), "/bound/project", "/old/python");
-  client.location = async () => ({ home: "/runtime-home", projectId: "bound-project" });
-  const before = await client.conductorQueueCommand();
+  // Every plugin command the client starts runs under this Python (the queue harness command was removed in unit 30).
+  const before = client.pythonCommand;
   api.configureFactorySoftware({ python: "/new/environment/python" });
-  const after = await client.conductorQueueCommand();
-  assert.equal(before.executable, "/old/python");
-  assert.equal(after.executable, "/new/environment/python");
-  assert.equal(JSON.stringify(before.args), JSON.stringify(after.args));
+  assert.equal(before, "/old/python");
+  assert.equal(client.pythonCommand, "/new/environment/python");
+  assert.equal(client.projectRoot, "/bound/project", "the project binding is unchanged");
   api.configureFactorySoftware({ python: "" });
-  assert.equal((await client.conductorQueueCommand()).executable, api.defaultPythonCommand());
+  assert.equal(client.pythonCommand, api.defaultPythonCommand());
 });
 
 test("host file selection, cancellation and dependency-only rescan preserve settings correctly", async () => {

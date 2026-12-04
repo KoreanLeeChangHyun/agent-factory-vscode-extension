@@ -17,9 +17,13 @@ async function checkQueryActions(page) {
     return module.exports;
   }
   const { ControlCenterWindows } = await load('src/infrastructure/vscode/windows/control-center-window.ts');
+  const { pluginOwnerSet } = await load('src/modules/owners/index.ts');
+  const { pluginOwnerCommands } = await import('../support/plugin-owners.mjs');
+  const owners = pluginOwnerCommands();
   const { ChatPanelManager } = await load('src/infrastructure/vscode/chat/panels/chat-panel-manager.ts');
   const data = new Map(), store = { get: key => data.get(key), async update(key, value) { data.set(key, value); } };
   const controller = new ControlCenterWindows({}, async () => [], async () => {}, undefined, store);
+  controller.setOwnerSetPort(async project => project === root ? pluginOwnerSet(owners.command) : undefined);
   const { ChatPanelsHost } = await load('src/modules/chat-panels/index.ts');
   const manager = Object.create(ChatPanelManager.prototype);
   const chatPanels = new ChatPanelsHost({ store: () => store, workspaceRoots: () => [], panels: () => manager.panels.values() });
@@ -64,7 +68,7 @@ async function checkQueryActions(page) {
     await emit(chat, { type: 'conversation.history', agentId: 'main-actions', history: { conversationId: 'original', messages: timeline.slice(40), nextBefore: 'run-40' } });
     controller.recordFlow(root, 'chat-actions', '지휘자', { route: { messageId: 'q0', request: '질의 확인 테스트 0', producer: 'host', revision: 1, agentId: 'main-actions', status: 'completed' } }, 'conductor');
     controller.recordFlow(root, 'chat-actions', '지휘자', { output: { id: 'answer', producer: 'host', revision: 1, runs: [{ agentId: 'main-actions', runId: 'run-0', messageIds: ['q0'], request: '질의 확인 테스트 0', status: 'completed', final: true, text: '답변' }] } }, 'conductor');
-    await controller.deliverFlows(root, center);
+    await controller.flowHost.deliverFlows(root, center);
     const row = page.locator('.work-list [data-kind="request"]'), confirm = row.getByRole('button', { name: '확인 완료', exact: true });
     assert.equal(await confirm.count(), 0, 'Completed requests no longer expose a manual review button');
     await row.locator('.work-query-title').waitFor();
@@ -91,13 +95,13 @@ async function checkQueryActions(page) {
     assert.equal(notices.length, 2, 'A deleted conversation produces one short native toast');
     // Retained host API still accepts an acknowledgement from older clients.
     assert.equal(controller.acknowledgeRequest(root, 'chat-actions', 'q0'), true);
-    await controller.saveFlows();
+    await controller.flowHost.saveFlows();
     assert.equal(controller.trackedRequests(root)[0].stage, 'completed');
     assert.ok(data.get('agentFactory.controlCenter.messageFlows')[root][0].acknowledged.q0);
     assert.equal(messages.filter(message => message.type === 'requests.acknowledge').length, 0, 'The current UI never sends the retired action');
     await page.locator('.work-list').screenshot({ path: path.join(evidence, 'confirmed.png') });
     fs.writeFileSync(path.join(evidence, 'outcomes.json'), JSON.stringify({ environment: 'Browser with production host controllers; VS Code adapters mocked', messages, notices, persisted: data.get('agentFactory.controlCenter.messageFlows') }, null, 2));
-  } finally { controller.centers.clear(); controller.dispose(); await chat.close(); }
+  } finally { controller.centers.clear(); controller.dispose(); owners.dispose(); await chat.close(); }
 }
 
 module.exports = { checkQueryActions };

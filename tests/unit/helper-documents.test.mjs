@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createTypeScriptBuilder, importTypeScript } from "../support/import-typescript.mjs";
+import { usePluginRuns } from "../support/plugin-runs.mjs";
 
 // The owner window shows a helper's request and report together in a modal (Human 2026-11-18, message 993f673e; before,
 // 2026-11-16, message 83787851, each opened in an editor). The webview sends only the helper and run IDs; the host takes
@@ -142,7 +143,7 @@ test("the runtime reader resolves only an existing run file inside the managed r
   await writeFile(join(run, "request.md"), "# 요청서\n");
   const outside = join(root, "outside", "runs", "run-2"); await mkdir(outside, { recursive: true }); await writeFile(join(outside, "result.md"), "secret");
   await symlink(join(root, "outside"), join(agentsRoot, "linked"));
-  const client = new AgentFactoryClient(join(root, "exec.py"), root, process.execPath);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root, process.execPath));
   client.location = async () => ({ home: root, projectId: "project-test", agentsRoot });
   assert.equal(await client.teamRunDocument("helper-1", "run-1", "request"), join(run, "request.md"));
   assert.equal(await client.teamRunDocument("helper-1", "run-1", "result"), undefined, "A report not written yet is absent");

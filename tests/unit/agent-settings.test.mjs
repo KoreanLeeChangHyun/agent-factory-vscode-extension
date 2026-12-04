@@ -38,7 +38,7 @@ test('scope writes reject unknown roles, fields, unsafe models and effort',()=>{
 test('chat uses only its copied settings after defaults change',()=>{
   const sent=[];
   const ctx={state:{role:'main',model:'chat-main',reasoning:'high',fastMode:true,agentModels:{work:{model:'gpt-project-work',reasoningEffort:'low',fast:true},verification:{model:'claude-review',reasoningEffort:'medium',fast:true}},agentDefaults:{project:{work:{model:'changed'}}}},normalizeAgentFastModes:()=>({}),vscode:{postMessage:m=>sent.push(m)}};
-  runInNewContext(section('  function normalizeModelFastModes(', '  function normalizeModel(')+section('  function agentSettingRole(', '  function renderAgentDefaults(')+section('  function saveComposerSettings()', '  function contextStatusLabel('),ctx);
+  runInNewContext(section('  function normalizeModelFastModes(', '  function normalizeModel(')+section('  function agentSettingRole(', '  function renderAgentDefaults(')+section('  function saveComposerSettings()', '  return {'),ctx);
   const run=s=>runInNewContext(s,ctx);
   assert.equal(run('effectiveAgentValue("main","model")'),'chat-main');
   run('saveComposerSettings()'); assert.equal(sent[0].model,'chat-main');

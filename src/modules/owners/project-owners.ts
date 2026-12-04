@@ -5,6 +5,10 @@
  * hidden owners, the display and whether "+" may add an owner. It decides none of these; the plugin does.
  */
 import { DEFAULT_OWNER_LIMIT, ShownOwnerSet, type OwnerDisplay, type OwnerSetOwner, type OwnerSetPort } from "./owner-set";
+import { forgetProjectEntries, type OldKeyStore } from "../../common/old-keys";
+
+/** The owner count per project the window saved before the plugin kept one (VS Code global state). */
+export const OLD_OWNER_COUNT_KEY = "agentFactory.controlCenter.flowSessionLimit";
 
 /** What the window recorded of one chat (the flow store's record), as far as owners need it. */
 export interface OwnerChatRecord {
@@ -22,8 +26,8 @@ export interface OwnerSession { readonly agentId: string; readonly number?: stri
 export interface ProjectOwnersHost {
   /** The chats the window recorded for the project. */
   chats(root: string): readonly OwnerChatRecord[];
-  /** The owner count the window saved before the plugin kept one. */
-  savedCount(root: string): number | undefined;
+  /** The store holding the owner count the window saved before the plugin kept one (`OLD_OWNER_COUNT_KEY`). */
+  kept(): OldKeyStore | undefined;
   /** The project's owner set changed. */
   changed(root: string): void;
   /** The error a change reports when the plugin cannot be reached. */
@@ -88,9 +92,12 @@ export class ProjectOwners {
       const primary = chatPrimary(chat);
       return primary ? [{ primary, numbers: chat.sessionNumbers ?? {}, closed: Object.keys(chat.closedSessions ?? {}), labels: chat.sessionLabels ?? {} }] : [];
     });
-    const saved = this.host.savedCount(root);
+    const saved = this.host.kept()?.get<Record<string, number>>(OLD_OWNER_COUNT_KEY)?.[root];
     try {
       await set.adopt({ ...(Number.isSafeInteger(saved) && saved! > 0 ? { count: saved } : {}), chats });
+      // The plugin's limit answers from now on (사용자님 2026-12-03, message 8a5f46ba): the old count goes. Without a
+      // recorded limit it stays for the next start.
+      if (saved !== undefined && set.current()?.limit.recorded) await forgetProjectEntries(this.host.kept(), [OLD_OWNER_COUNT_KEY], root).catch(error => this.host.warn("owners.count.forget.failed", { error }));
       await this.numberRecorded(root);
     } catch (error) {
       this.host.warn("owners.adopt.failed", { error });

@@ -156,15 +156,27 @@ test('host picker, per-file imports, clipboard limits, lookup and insertion keep
   const root = await temporary(t), attachments = new NoteAttachmentStore(root), store = new NoteStore(storage(), storage());
   const source = join(root, 'image.png'); await writeFile(source, image);
   const initial = await store.save('workspace', { id: 'one', title: 'Note', body: 'Original text', revision: 0 });
-  const sourceCode = await readFile(new URL('../../src/infrastructure/vscode/windows/control-center-window.ts', import.meta.url), 'utf8');
-  const start = sourceCode.indexOf('  private async noteAttachmentMessage('), end = sourceCode.indexOf('\n  public ', start);
-  const noteStart = sourceCode.indexOf('  private async noteMessage('), noteEnd = sourceCode.indexOf('\n  private async noteAttachmentMessage(', noteStart);
+  const sourceCode = await readFile(new URL('../../src/modules/control-center/notes.ts', import.meta.url), 'utf8');
+  const start = sourceCode.indexOf('export class NotesHost');
   const uri = path => ({ fsPath: path, toString: () => 'file://' + path });
   const context = { join, Buffer, localize: key => key, describeError: error => error.message,
     vscode: { env: {}, window: {}, commands: {}, Uri: { file: uri, parse: value => uri(decodeURIComponent(new URL(value).pathname)) } } };
-  runInNewContext(ts.transpileModule('class Center {' + sourceCode.slice(noteStart, noteEnd) + sourceCode.slice(start, end) + '} globalThis.center = new Center();', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  runInNewContext(ts.transpileModule(sourceCode.slice(start).replace('export class', 'class') + ' globalThis.NotesHost = NotesHost;', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  // The window's notes port (control-center-window.ts notesHost) over the stubbed editor API.
+  const { vscode } = context;
+  let notes;
+  context.center = new context.NotesHost({
+    notes: () => notes,
+    insert: (root, text, source, files) => notes.insert(root, text, source, files.map(file => ({ uri: vscode.Uri.file(file.path), name: file.name }))),
+    pickFiles: async title => (await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFolders: false, canSelectFiles: true, title }))?.map(file => file.toString()),
+    remote: () => Boolean(vscode.env.remoteName),
+    uriPath: value => vscode.Uri.parse(value, true).fsPath,
+    openFile: async path => { await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path), { preview: true }); },
+    saveAs: async path => (await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path) }))?.fsPath,
+    notice: async () => {}
+  });
   const inserted = [];
-  context.center.notes = { store, attachments, insert: async (...args) => { inserted.push(args); } };
+  notes = { store, attachments, insert: async (...args) => { inserted.push(args); } };
   const messages = [], center = { panel: { webview: { async postMessage(message) { messages.push(message); } } } };
   const reference = { scope: 'workspace', id: 'one', requestId: 'request-one' };
   context.vscode.window.showOpenDialog = async () => undefined;

@@ -23,7 +23,6 @@
   "src/protocol/messages.ts -> src/core/config/agent-settings.ts",
   "src/protocol/messages.ts -> src/core/config/types.ts",
   "src/protocol/messages.ts -> src/infrastructure/agent-factory/providers/setup/detection.ts",
-  "src/protocol/messages.ts -> src/infrastructure/agent-factory/runtime/client/agent-client.ts",
   "src/protocol/messages.ts -> src/infrastructure/vscode/settings/provider-settings.ts",
   "src/protocol/messages.ts -> src/modules/chat/chat-state.ts",
   "src/protocol/messages.ts -> src/modules/chat/message-flow.ts",
@@ -31,23 +30,12 @@
   "src/protocol/validator.ts -> src/core/config/agent-settings.ts",
   "src/protocol/validator.ts -> src/core/config/types.ts"
  ],
- "cycles": [
-  "src/infrastructure/agent-factory/plugin/tool-catalog.ts <-> src/infrastructure/agent-factory/projects/project-tasks.ts <-> src/infrastructure/agent-factory/projects/team-presentation.ts <-> src/infrastructure/agent-factory/runtime/client/agent-client.ts <-> src/infrastructure/agent-factory/runtime/project-sessions.ts <-> src/infrastructure/agent-factory/runtime/records/records.ts <-> src/infrastructure/agent-factory/runtime/records/types.ts <-> src/infrastructure/agent-factory/runtime/request-presentation.ts <-> src/infrastructure/agent-factory/runtime/runs/events.ts <-> src/infrastructure/agent-factory/runtime/runs/log-steps.ts <-> src/infrastructure/agent-factory/runtime/runs/logs.ts <-> src/infrastructure/agent-factory/runtime/runs/measurements.ts <-> src/infrastructure/agent-factory/runtime/runs/usage-analysis.ts <-> src/protocol/messages.ts"
- ],
+ "cycles": [],
  "statusSets": [],
  "crossScripts": [],
  "strayFiles": [],
  "missingEntries": [],
- "sizes": {
-  "src/infrastructure/agent-factory/runtime/client/agent-client.ts": 2595,
-  "src/infrastructure/vscode/chat/panels/chat-panel-manager.ts": 4269,
-  "src/infrastructure/vscode/windows/control-center-window.ts": 1662,
-  "src/modules/chat/session-controller.ts": 1561,
-  "static/js/chat.js": 2949,
-  "static/js/chat/composer-settings/agent-settings.js": 1025,
-  "static/js/chat/composer-settings/providers.js": 826,
-  "static/js/chat/helpers/task-flow.js": 927
- },
+ "sizes": {},
  "prefixGroups": {
   "src/common/types/agent-*": 3,
   "static/js/archify-*": 3
@@ -57,13 +45,6 @@
   "static/js": 27,
   "static/js/chat": 20
  },
- "runtimeRecords": {
-  "src/infrastructure/agent-factory/runtime/client/agent-client.ts": 36,
-  "src/infrastructure/agent-factory/runtime/runs/log-steps.ts": 3,
-  "src/infrastructure/agent-factory/runtime/runs/logs.ts": 17,
-  "src/infrastructure/agent-factory/runtime/runs/usage-analysis.ts": 4,
-  "src/infrastructure/vscode/windows/control-center-window.ts": 1,
-  "src/modules/chat/delegation-guidance.ts": 1
- },
+ "runtimeRecords": {},
  "note": "Recorded debt of refactoring phase 1 (2026-12-01). Entries may only be removed; see docs/skills/design-workspace-architecture."
 }

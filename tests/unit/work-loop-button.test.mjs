@@ -7,9 +7,9 @@ import { readChatSource } from "../support/chat-source.mjs";
 const script = await readChatSource();
 const submit = script.slice(script.indexOf("  function submit("), script.indexOf("  return { submit,"))
   // The chat.js action helpers submit() calls (enterAction, singleSettings, workIsolationActive, ...).
-  + script.slice(script.indexOf("  function startDocsAudit("), script.indexOf("  function cancelRun("))
+  + script.slice(script.indexOf("  function startDocsAudit("), script.indexOf("  function updateSendButton("))
   // submit() lives in chat/queue/composer.js and resolves delegated model settings through these helpers.
-  + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function createAgentSettingControl('))
+  + script.slice(script.indexOf('  function agentSettingRole('), script.indexOf('  function agentFastMode('))
   + script.slice(script.indexOf('  function agentFastMode('), script.indexOf('  function modelVendor('));
 const controls = script.slice(script.indexOf("  function updateSendButton()"), script.indexOf("  function updateRunControls()"));
 
@@ -30,6 +30,8 @@ function harness(overrides = {}, text = "오류 수정") {
     appendNotice: (level, text) => notices.push({ level, text }), vscode: { postMessage: message => sent.push(message) },
     // No evidence is selected in the composer.
     chatEvidence: { context: () => undefined, clear() {} }, chatUserShell: { takeShellResults: () => [] },
+    // No answer block has a comment waiting in the composer.
+    chatBlockComments: { count: () => 0, compose: text => text, clear() {} },
     workLoopButton: {}, sendButton: {}
   };
   runInNewContext(submit + controls, context);
@@ -216,9 +218,10 @@ test("ordinary submission ignores stale Goal selection and native Goal updates",
 
 test("host derives the objective from chat text and rejects blank goals before dispatch", async () => {
   const { transform } = await import("esbuild");
-  const hostSource = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url), "utf8");
-  const method = hostSource.slice(hostSource.indexOf("  private async sendChat("), hostSource.indexOf("  private statusItemsWrite:"));
-  const { code } = await transform(method.replace("private async sendChat(", "async function sendChat("), { loader: "ts" });
+  // The send moved from the chat panel manager to its sessions part (unit 30 lane 3); it reads the manager as `this.host`.
+  const hostSource = await readFile(new URL("../../src/infrastructure/vscode/chat/sessions.ts", import.meta.url), "utf8");
+  const method = hostSource.slice(hostSource.indexOf("  public async sendChat("), hostSource.indexOf("  public async migrateChatSession("));
+  const { code } = await transform(method.replace("public async sendChat(", "async function sendChat("), { loader: "ts" });
   const sendChat = runInNewContext(code + "\nsendChat;", { taskExecution: () => ({}) });
   const calls = [];
   let isolation = false;
@@ -228,7 +231,7 @@ test("host derives the objective from chat text and rejects blank goals before d
     state: { role: "main", panelId: "panel" },
     controller: { async send(text, attachments, execution, onStarted) { calls.push(execution); onStarted(); } }
   };
-  const send = (text, execution) => sendChat.call(host, managed, text, [], execution, "id", "workspace-write", false);
+  const send = (text, execution) => sendChat.call({ host, providerSwitch: host.providerSwitch }, managed, text, [], execution, "id", "workspace-write", false);
   await send(" Current composer goal ", { goal: true, goalObjective: "Stale hidden objective", proposalReferences: ["1-1"] });
   assert.equal(calls[0].goalObjective, "Current composer goal");
   // Proposal numbers were removed (message f95610ed): the host appends no proposal reference block.

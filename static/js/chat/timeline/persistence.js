@@ -97,6 +97,7 @@ globalThis.AgentFactoryChat.persistence = function (host) {
       verifiedWorkRunId: state.verifiedWorkRunId,
       draft: state.draft,
       evidenceSelections: state.evidenceSelections,
+      blockComments: state.blockComments,
       secureKeyReferences: state.secureKeyReferences,
       autoScroll: state.autoScroll,
       orchestrateMode: state.orchestrateMode,
@@ -107,6 +108,7 @@ globalThis.AgentFactoryChat.persistence = function (host) {
       botPosition: state.botPosition,
       botAnimations: state.botAnimations,
       botCare: state.botCare,
+      helperColumn: state.helperColumn,
       attachments: state.attachments.filter(function (attachment) {
         return !attachment.pending && !attachment.previewUri?.startsWith("blob:");
       }).map(function (attachment) {

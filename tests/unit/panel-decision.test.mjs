@@ -172,12 +172,12 @@ test("conversation transition finishes while the completion notification remains
     } }
   };
   try {
-    const transition = manager.transitionConversation(managed);
+    const transition = manager.sessions.transitionConversation(managed);
     // Drain the reset's asynchronous work without dismissing its notification.
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(managed.sessionTransition, undefined);
     await transition;
-    await manager.transitionConversation(managed);
+    await manager.sessions.transitionConversation(managed);
     assert.equal(resetCount, 2);
     assert.equal(refreshCount, 2);
     assert.deepEqual(posted.map(message => message.type), ["conversation.clearing", "conversation.cleared", "capabilities.updated", "conversation.clearing", "conversation.clearing", "conversation.cleared", "capabilities.updated", "conversation.clearing"]);
@@ -297,7 +297,7 @@ test("conversation clear publishes its boundary before a racing chat is promoted
   const posted = [];
   // chat.send refreshes worktree state first; report no runtime instead of failing that probe.
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: false }));
-  manager.clearConversation = async managed => {
+  manager.sessions.clearConversation = async managed => {
     await boundaryReady;
     managed.state.conversationId = "conversation-new";
     await manager.post(managed.panel, { type: "conversation.cleared", conversationId: "conversation-new" });
@@ -1005,7 +1005,7 @@ test('six same-worker tasks reach the panel intact after reconnect', async () =>
       async listChildSessions() { return agents; }, async advanceWorkflows() { return [structuredClone(workflow)]; }
     } }));
     manager.scheduleAgentList = () => {};
-    manager.collectReports = async () => {};
+    manager.helpers.collectReports = async () => {};
     await manager.sendAgentList({ state: { agentId: 'main-six' }, panel: { webview: {
       async postMessage(message) { messages.push(message); return true; }
     } } });
@@ -1124,11 +1124,11 @@ test('clear progress covers slow preflight, blocks duplicates and ends on failur
     state: { role: 'main', agentId: 'main-test' },
     panel: { webview: { async postMessage(message) { posted.push(message); return true; } } }
   };
-  const transition = manager.transitionConversation(managed);
+  const transition = manager.sessions.transitionConversation(managed);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(posted[0].type, 'conversation.clearing');
   assert.equal(posted[0].busy, true);
-  const duplicate = manager.transitionConversation(managed);
+  const duplicate = manager.sessions.transitionConversation(managed);
   assert.equal(attempts, 1);
   rejectPreflight(new Error('preflight unavailable'));
   await Promise.all([transition, duplicate]);
@@ -1553,7 +1553,7 @@ async function pendingActionFixture(options) {
     await f.outbox.fail(id, { kind: 'dispatch', message: 'routing failed', at: new Date().toISOString() });
     store.record(chatId, 'Original chat', { route: { messageId: id, producer: 'host', revision: 1, status: 'failed', request: id, ...extra } });
   }
-  const act = (id, action, project = root) => f.manager.workChatMessage(project, center, { type: 'work.pending.action', chatId, messageId: id, action });
+  const act = (id, action, project = root) => f.manager.centers.workChatMessage(project, center, { type: 'work.pending.action', chatId, messageId: id, action });
   return { ...f, store, replies, root, chatId, center, failed, act };
 }
 
@@ -1933,7 +1933,7 @@ test("chats with messages still waiting resume in the background after a restart
   manager.restoreProjectBinding = state => state;
   manager.openSidebarAgent = async (state, background) => { opened.push([state.panelId, background]); };
   manager.savedAgents = () => stored.get("agentFactory.sidebarAgents.v1");
-  manager.pendingDelegation = async () => false;
+  manager.helpers.pendingDelegation = async () => false;
   await manager.resumePendingQueues();
   assert.deepEqual(opened, [["panel-waiting", true]], "only the chat with waiting messages opens, without taking focus");
   manager.liveDuplicate = state => state.panelId === "panel-waiting";
@@ -1958,26 +1958,26 @@ test("delegated work of the current conversation that is running or unreported r
   };
   const manager = new module.exports.ChatPanelManager({ workspaceState: memory, globalState: memory }, {}, () => [], async () => ({ available: true, client }));
   const state = { panelId: "panel", projectRoot: "/project", agentId: "main-one", role: "main", conversationId: "primary-conversation" };
-  assert.equal(await manager.pendingDelegation(state), false, "nothing delegated");
+  assert.equal(await manager.helpers.pendingDelegation(state), false, "nothing delegated");
   flows = [{ loopId: "loop-1", parentAgentId: "main-one-c1", parentConversationId: "lane-conversation", status: "active", workAgentId: "explore-1", updatedAt: "2026-12-03T01:00:00Z" }];
   agents = [{ agentId: "explore-1", runId: "run-x", parentAgentId: "main-one-c1", status: "running" }];
-  assert.equal(await manager.pendingDelegation(state), true, "an internal session's running workflow");
+  assert.equal(await manager.helpers.pendingDelegation(state), true, "an internal session's running workflow");
   flows[0].status = "completed";
   flows[0].updatedAt = "2026-12-03T01:05:00Z";
   reportsAt = "2026-12-03T01:04:00Z";
-  assert.equal(await manager.pendingDelegation(state), true, "finished after the last report job");
+  assert.equal(await manager.helpers.pendingDelegation(state), true, "finished after the last report job");
   reportsAt = "2026-12-03T01:05:10Z";
   ledger = [{ dispatchId: "dispatch-report-1-1", status: "queued", execution: { deliveryId: "dispatch-report-1-1" } }];
-  assert.equal(await manager.pendingDelegation(state), true, "reported to the ledger but not taken yet");
+  assert.equal(await manager.helpers.pendingDelegation(state), true, "reported to the ledger but not taken yet");
   ledger = [];
-  assert.equal(await manager.pendingDelegation(state), false, "reported and taken");
+  assert.equal(await manager.helpers.pendingDelegation(state), false, "reported and taken");
   // 2026-10-18: Main sent the result back (result alignment); the loop ended again with a new Work run.
   flows[0].updatedAt = "2026-12-03T01:09:00Z";
-  assert.equal(await manager.pendingDelegation(state), true, "the revised run's report is still due");
+  assert.equal(await manager.helpers.pendingDelegation(state), true, "the revised run's report is still due");
   reportsAt = "2026-12-03T01:09:10Z";
-  assert.equal(await manager.pendingDelegation(state), false, "and is reported");
+  assert.equal(await manager.helpers.pendingDelegation(state), false, "and is reported");
   flows.push({ loopId: "loop-old", parentAgentId: "main-one", parentConversationId: "earlier-conversation", status: "active" });
-  assert.equal(await manager.pendingDelegation(state), false, "an earlier conversation's work does not reopen the chat");
+  assert.equal(await manager.helpers.pendingDelegation(state), false, "an earlier conversation's work does not reopen the chat");
   agents.push({ agentId: "work-legacy", runId: "run-l", parentAgentId: "main-one", status: "running" });
-  assert.equal(await manager.pendingDelegation(state), true, "a running legacy child");
+  assert.equal(await manager.helpers.pendingDelegation(state), true, "a running legacy child");
 });

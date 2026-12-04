@@ -293,7 +293,6 @@ export const MOVES = {
   // D12 (unit E8): the conductor screen scripts into static/js/chat/conductor/.
   "static/js/chat/maestro.js": "static/js/chat/conductor/maestro.js",
   "static/js/chat/conductor-ui.js": "static/js/chat/conductor/conductor-ui.js",
-  "static/js/chat/conductor-queue.js": "static/js/chat/conductor/conductor-queue.js",
   // D12 (unit E9): the owners' room and mentions into static/js/chat/owners/, the owner window into static/js/control/owners/.
   "static/js/chat/owner-room.js": "static/js/chat/owners/owner-room.js",
   "static/js/chat/session-mentions.js": "static/js/chat/owners/session-mentions.js",

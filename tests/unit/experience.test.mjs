@@ -141,7 +141,7 @@ test("control center binds searches and selections to its own project and only s
     stageEvidence: async (...args) => { staged.push(args); return true; }
   };
   const windows = new module.exports.ControlCenterWindows({}, async () => [], async () => {}, undefined,
-    undefined, undefined, undefined, undefined, undefined, access);
+    undefined, undefined, undefined, undefined, access);
   const center = { closed: false, panel: { webview: { postMessage: async reply => replies.push(reply) } } };
   // The documents tab's requests answer through modules/control-center documents.ts (unit E10).
   const route = (root, target, message) => windows.documentRequests.handle(root, message, reply => target.closed ? Promise.resolve() : target.panel.webview.postMessage(reply));

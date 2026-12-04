@@ -208,12 +208,12 @@
   display: flex;
   align-items: center; }
 .composer-actions-start > .session-picker { display: contents; }
-.composer-actions-start :is(.icon-button, .utility-button, .setting-button, .mode-button) {
+.composer-actions-start :is(.icon-button, .utility-button, .setting-button, .mode-button, #conversation-clear-button) {
   height: 30px;
   flex-shrink: 0;
   line-height: 16px;
   white-space: nowrap; }
-.composer-actions-start :is(.icon-button, .utility-button) { width: 30px; }
+.composer-actions-start :is(.icon-button, .utility-button, #conversation-clear-button) { width: 30px; }
 .composer-actions-start .toggle-control > span { line-height: 16px; }
 .composer-actions-start .toggle-icon { flex-shrink: 0; }
 .composer-actions-start button > svg { display: block; }

@@ -8,7 +8,7 @@ globalThis.AgentFactoryChat.composer = function (host) {
   "use strict";
 
   const {
-    state, t, vscode, prompt, inputFeedback,
+    state, t, vscode, prompt, inputFeedback, chatBlockComments,
     chatSessionTabs, chatSessionMentions, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
     chatAgentSettings, chatSecureInput,
     taskModeNames, enterAction, currentCapabilities, singleSettings, workIsolationActive, appendNotice, secureMessage,
@@ -99,6 +99,7 @@ globalThis.AgentFactoryChat.composer = function (host) {
           state.attachments = attachments.slice(); prompt.value = draft;
           try { sent = submit(action, workflow, asGoal) === true || sent; } finally { submit.fanout = undefined; }
         }
+        if (sent) chatBlockComments?.clear();
         return sent;
       }
     }
@@ -115,14 +116,16 @@ globalThis.AgentFactoryChat.composer = function (host) {
     if (!Object.hasOwn(taskModeNames(), action)) action = "direct";
     if (action === "direct") action = enterAction();
     const userText = choiceAnswer ?? (state.secureKeyReferences?.length ? chatSecureInput.withReferences(prompt.value.trim()) : prompt.value.trim());
-    if (!userText && state.attachments.length === 0) {
+    // Comments on answer blocks (single-uiux Q) go with this message, before the text; they alone are enough to send.
+    const comments = choiceAnswer === null && !docsAudit ? chatBlockComments?.count() || 0 : 0;
+    if (!userText && state.attachments.length === 0 && !comments) {
       inputFeedback.textContent = t("ui.enter.what.you.want.help.with.include.the.target.and.desired.result.for.example.fix.the.login.error.in.this.file");
       inputFeedback.hidden = false;
       prompt.focus();
       return;
     }
     inputFeedback.hidden = true;
-    let text = userText;
+    let text = comments ? chatBlockComments.compose(userText) : userText;
     const goal = state.role === "main" && action !== "verification" && currentCapabilities().goal === true && asGoal === true;
     if (goal && (!text)) {
       inputFeedback.textContent = t("ui.describe.the.goal.you.want.to.achieve.for.example.make.the.attached.page.usable.on.mobile");
@@ -185,8 +188,8 @@ globalThis.AgentFactoryChat.composer = function (host) {
         ...(submit.fanout ? { sessionTarget: submit.fanout.agentId, ...(submit.fanout.numbers.length > 1 ? { mentionGroup: submit.fanout.numbers } : {}),
           ...(submit.fanout.everyone ? { everyone: true } : {}) }
           : state.role === "main" && submit.resendTo ? { sessionTarget: submit.resendTo }
-          : state.role === "main" && choiceAnswer === null && !intentAnswer && chatSessionMentions.target?.(text)
-            ? { sessionTarget: chatSessionMentions.target?.(text) }
+          : state.role === "main" && choiceAnswer === null && !intentAnswer && chatSessionMentions.target?.(userText)
+            ? { sessionTarget: chatSessionMentions.target?.(userText) }
           : state.role === "main" && !intentAnswer && chatInterview.activeInterviewOwner?.()
             ? { sessionTarget: chatInterview.activeInterviewOwner?.(), interviewTarget: true } : {})
       }
@@ -205,6 +208,7 @@ globalThis.AgentFactoryChat.composer = function (host) {
       state.secureKeyReferences = [];
       state.attachments = [];
       if (!docsAudit) chatEvidence.clear();
+      if (comments && !submit.fanout) chatBlockComments.clear();
       prompt.value = "";
     }
     host.followLatest = true;

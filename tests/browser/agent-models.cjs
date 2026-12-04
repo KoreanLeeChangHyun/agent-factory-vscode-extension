@@ -256,10 +256,18 @@ async function checkAgentModels(page) {
   await page.locator('#ui-language').selectOption('ko');
   const common = page.locator('[data-setting="permissions"]');
   await common.selectOption('bypass');
-  assert.equal(await page.locator('#agent-permissions-description').isVisible(), false);
+  // The mode's explanation is a ? tip beside the heading (Human 2026-12-03, message d9579d68); bypass has none.
+  const permissionTip = page.locator('.agent-permissions-heading .af-help-tip');
+  assert.equal(await permissionTip.isVisible(), false);
   assert.equal(await page.getByText('Disable sandbox restrictions and approval prompts.', { exact: true }).count(), 0);
   await common.selectOption('workspace-write');
-  assert.equal(await page.locator('#agent-permissions-description').isVisible(), true);
+  assert.equal(await permissionTip.isVisible(), true);
+  assert.equal(await page.locator('#agent-permissions-description').isVisible(), false, 'the explanation waits for hover or focus');
+  assert.equal(await page.locator('#agent-permissions-description').textContent(), '작업 공간 내 쓰기를 허용하며, 그 외 작업은 호스트 승인 정책을 따릅니다.');
+  assert.equal(await common.getAttribute('aria-describedby'), 'agent-permissions-description');
+  await permissionTip.locator('button').hover();
+  await page.locator('#agent-permissions-description').waitFor();
+  await page.mouse.move(0, 0);
   await page.keyboard.press('Escape');
   await page.locator('#prompt').fill('Shared permission snapshot');
   await page.locator('#prompt').press('Enter');

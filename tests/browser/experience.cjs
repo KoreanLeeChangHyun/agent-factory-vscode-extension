@@ -175,7 +175,9 @@ print(json.dumps({**binding,'projectRoot':str(root)}))
     await page.setViewportSize({ width: 420, height: 850 });
     assert.match(await page.locator('.docs-view').innerText(), /변경 검토 필요/);
     assert.equal(await page.locator('[data-sync-reconcile]').innerText(), '백업하고 정본으로 맞추기');
-    assert.match(await page.locator('[data-sync-resolve]').innerText(), /사본 쪽 변경을 백업한 뒤 docs\/skills 기준으로 다시 만듭니다\. 정본은 바뀌지 않습니다\./);
+    // What the action does is a ? tip beside it (Human 2026-12-03, message d9579d68).
+    assert.doesNotMatch(await page.locator('[data-sync-resolve]').innerText(), /사본 쪽 변경을 백업/);
+    assert.equal(await page.locator('[data-sync-resolve] .af-help-tip-bubble').textContent(), '사본 쪽 변경을 백업한 뒤 docs/skills 기준으로 다시 만듭니다. 정본은 바뀌지 않습니다.');
     await page.locator('.sync-file summary').click();
     assert.match(await page.locator('.sync-file').innerText(), /사본 독립 변경/);
     assert.equal(await page.locator('.sync-file img').count(), 0);

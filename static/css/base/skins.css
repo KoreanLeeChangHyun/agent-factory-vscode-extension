@@ -85,6 +85,7 @@
 /* Existing stroked UI icons share the same rendering contract. */
 .utility-button svg,
 .icon-button svg,
+#conversation-clear-button svg,
 .send-button svg,
 .setting-button .chevron-icon,
 .question-copy-icon,

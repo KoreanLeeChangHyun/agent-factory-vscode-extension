@@ -17,6 +17,50 @@ async function checkConversationHistory(page) {
   await emit({ type: 'conversations.list', conversations: [] });
   assert.equal(await page.locator('#conversation-history-list .history-empty').textContent(), 'No conversation history.');
   assert.ok(await page.locator('#conversation-history-list .history-empty').evaluate(el => el.getBoundingClientRect().height) > 0);
+  // single-uiux H: each conversation is titled by its first message and searched like the quick jump.
+  assert.equal(await page.locator('#conversation-history-search').isHidden(), true, 'no search over an empty list');
+  await emit({ type: 'conversations.list', error: 'fixture failure', conversations: [] });
+  const sentBefore = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'conversations.request').length);
+  await page.locator('#conversation-history-list .af-empty-action').click();
+  assert.equal(await page.evaluate(() => window.sentMessages.filter(m => m.type === 'conversations.request').length), sentBefore + 1, 'a failed list retries');
+  assert.equal(await page.locator('#conversation-history-list .af-skeleton').count(), 1);
+  await emit({ type: 'conversations.list', conversations: [
+    { conversationId: 'conv-new', startedAt: '2026-11-02T10:00:00Z', runCount: 3, questions: ['Rename the modal title', 'Keep the footer'] },
+    { conversationId: 'conv-old', startedAt: '2026-11-01T10:00:00Z', runCount: 2, questions: ['Fix the sidebar', 'Open the modal on click'] },
+    { conversationId: null, startedAt: '2026-10-01T10:00:00Z', runCount: 1 }] });
+  const titles = () => page.locator('.conversation-history-title').allTextContents();
+  const olderDate = await page.evaluate(() => new Date('2026-10-01T10:00:00Z').toLocaleString());
+  assert.deepEqual(await titles(), ['Rename the modal title', 'Fix the sidebar', olderDate + ' · 1 requests'], 'an older plugin keeps the date title');
+  assert.match(await page.locator('.conversation-history-entry').first().locator('.conversation-history-meta').textContent(), / · 3 requests$/);
+  assert.equal(await page.locator('#conversation-history-count').textContent(), '3 conversations');
+  const title = page.locator('.conversation-history-title').first();
+  assert.equal(await title.evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap', 'a title is one line');
+  await page.locator('#conversation-history-search').fill('MODAL');
+  assert.deepEqual(await titles(), ['Rename the modal title', 'Fix the sidebar']);
+  assert.equal(await page.locator('#conversation-history-count').textContent(), '2 matches · 3 conversations');
+  assert.deepEqual(await page.locator('.conversation-history-entry mark').allTextContents(), ['modal', 'modal']);
+  assert.equal(await page.locator('.conversation-history-match').textContent(), 'Open the modal on click', 'a later message match is shown');
+  await page.locator('#conversation-history-search').press('ArrowDown');
+  assert.equal(await page.locator('.conversation-history-entry').first().evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.locator('.conversation-history-entry').nth(1).evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.locator('#conversation-history-search').evaluate(el => el === document.activeElement), true, 'up from the first result returns to the search');
+  await page.locator('#conversation-history-search').fill('nothing here');
+  assert.equal(await page.locator('#conversation-history-list .af-empty-text').textContent(), 'No conversation matches “nothing here”.');
+  await page.locator('#conversation-history-list .af-empty-action').click();
+  assert.equal(await page.locator('#conversation-history-search').inputValue(), '');
+  assert.equal(await page.locator('#question-menu').isVisible(), true, 'clearing the search keeps the list open');
+  assert.equal(await page.locator('.conversation-history-entry').count(), 3);
+  await page.locator('#conversation-history-search').fill('footer');
+  await page.locator('#conversation-history-search').press('Enter');
+  assert.equal(await page.locator('#conversation-reader').isVisible(), true, 'Enter opens the first result');
+  assert.equal((await page.evaluate(() => window.sentMessages.filter(m => m.type === 'conversation.read').at(-1))).conversationId, 'conv-new');
+  await page.keyboard.press('Escape');
+  await page.locator('#question-button').click();
+  await page.locator('#question-tab-history').click();
+  await page.locator('#conversation-history-search').fill('');
   await page.locator('#question-tab-history').press('ArrowLeft');
   assert.equal(await page.locator('#question-tab-questions').getAttribute('aria-selected'), 'true');
   await page.locator('#question-tab-questions').press('End');

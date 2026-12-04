@@ -69,7 +69,7 @@ test("a new draft keeps the project selected at creation before its first runtim
     vscode.workspace.workspaceFolders = [{ uri: { fsPath: "/projects/A" } }];
     await f.manager.openDraft();
     vscode.workspace.workspaceFolders = [{ uri: { fsPath: "/projects/B" } }, { uri: { fsPath: "/projects/A" } }];
-    await f.manager.createController(draft);
+    await f.manager.sessions.createController(draft);
     assert.equal(draft.state.projectRoot, "/projects/A");
     assert.deepEqual(calls, ["/projects/A"]);
     draft.controller.dispose();
@@ -154,7 +154,7 @@ test("an unavailable project lookup cannot authorize rebinding an old panel", as
 test("a draft opened without folders captures the first successfully connected project", async () => {
   const f = fixture(async () => ({ available: true, projectRoot: "/projects/B", client: {} })), target = managed(null);
   target.controller = undefined;
-  await f.manager.createController(target);
+  await f.manager.sessions.createController(target);
   assert.equal(target.state.projectRoot, "/projects/B");
   assert.equal(f.storage.get(`agentFactory.panel.project.${target.state.panelId}`), "/projects/B");
   target.controller.dispose();
@@ -252,7 +252,7 @@ test("a stale Resume list cannot rebind a session already deleted in the same pr
   f.manager.restoreConversationHistory = async () => {};
   f.storage.set("agentFactory.sidebar.agents", [deleted.state]);
   await f.manager.deleteSidebarAgent(deleted.state);
-  await f.manager.selectSession(draft, "same-main");
+  await f.manager.sessions.selectSession(draft, "same-main");
   assert.equal(draft.state.agentId, undefined);
   assert.equal(f.storage.get("agentFactory.sidebar.agents").length, 0);
 });
@@ -284,7 +284,7 @@ test("closing a panel during controller setup prevents the runtime reset", async
   let resets = 0;
   f.manager.ensureController = () => gate.promise;
   target.controller.resetConversation = async () => { resets++; return { conversationId: "new-conversation" }; };
-  const pending = f.manager.clearConversation(target);
+  const pending = f.manager.sessions.clearConversation(target);
   await tick();
   target.disposed = true;
   gate.resolve([]);
@@ -350,7 +350,7 @@ test("session list and selection remain within the panel's project after workspa
   f.manager.reconnectController = async () => {};
   target.controller.dispose = () => {};
   await f.manager.chatPanels.sendSessionList(target);
-  await f.manager.selectSession(target, "selected");
+  await f.manager.sessions.selectSession(target, "selected");
   assert.equal(foreign.panel.reveals, 0);
   assert.equal(target.state.agentId, "selected");
   assert.deepEqual(calls, ["/projects/B", "/projects/B"]);
@@ -362,7 +362,7 @@ test("a late reset result cannot replace the state of a disposed panel", async (
   f.manager.ensureController = async () => {};
   target.runtimeClient = { async listChildSessions() { return []; } };
   target.controller.resetConversation = () => gate.promise;
-  const pending = f.manager.clearConversation(target);
+  const pending = f.manager.sessions.clearConversation(target);
   await tick();
   target.disposed = true;
   gate.resolve({ conversationId: "orphaned-result" });
@@ -374,7 +374,7 @@ test("a late reset result cannot replace the state of a disposed panel", async (
 test("late agent refresh failures stay outside a newly selected conversation", async () => {
   const gate = deferred(), f = fixture(), target = managed();
   target.runtimeClient = {};
-  f.manager.sharedAgentRefresh = () => gate.promise;
+  f.manager.helpers.sharedRefresh = () => gate.promise;
   const pending = ChatPanelManager.prototype.sendAgentList.call(f.manager, target);
   await tick();
   target.state = { ...target.state, conversationId: "conversation-new" };
@@ -393,7 +393,7 @@ test("control center opens the bound project window without revealing Main or ch
   f.manager.panels.set(target.state.panelId, target);
   const original = structuredClone(target.state);
   const opens=[];
-  f.manager.controlCenters={async open(root,selection){opens.push({root,selection});}};
+  f.manager.centers.current={async open(root,selection){opens.push({root,selection});}};
   await f.manager.openControlCenter(target.state);
   assert.deepEqual(target.state, original);
   assert.equal(target.panel.reveals, 0);
@@ -405,7 +405,7 @@ test("record navigation is bound to an existing task and cannot dispatch work", 
   const f = fixture(), target = managed();
   f.manager.panels.set(target.state.panelId, target);
   const entry = {id:"flow-one",mainAgentId:"same-main",tasks:[{id:"task-one",runs:[{role:"work",agentId:"existing-work",runId:"run-exact"}]}]};
-  f.manager.controlCenterRuntime = async () => ({available:true,client:{async listProjectTasks(){return [entry];}}});
+  f.manager.centers.runtime = async () => ({available:true,client:{async listProjectTasks(){return [entry];}}});
   f.manager.sidebarAgents = async () => [{state:target.state}];
   let opened;
   f.manager.openChildAgent = async (owner,agentId,runId) => {opened={owner,agentId,runId};};
@@ -429,7 +429,7 @@ test("work request navigation opens the exact recorded run's request.md and says
   const f=fixture(), target=managed();f.manager.panels.set(target.state.panelId,target);
   const entry={id:"flow-request",tasks:[{id:"task-request",runs:[{role:"work",agentId:"worker-exact",runId:"run-one",request:{availability:"recorded"},result:{availability:"recorded"}},
     {role:"work",agentId:"worker-exact",runId:"run-two",request:{availability:"missing"}}]}]};
-  f.manager.controlCenterRuntime=async()=>({available:true,client:{async listProjectTasks(){return [entry];},async projectTaskRecords(){return [
+  f.manager.centers.runtime=async()=>({available:true,client:{async listProjectTasks(){return [entry];},async projectTaskRecords(){return [
     {name:"work · run-one · request.md",path:"/managed/worker-exact/run-one/request.md"},{name:"work · run-one · result.md",path:"/managed/worker-exact/run-one/result.md"}];}}});
   const oldOpen=vscode.workspace.openTextDocument, oldShow=vscode.window.showTextDocument;
   const opened=[];vscode.workspace.openTextDocument=async uri=>uri;vscode.window.showTextDocument=async document=>opened.push(document.fsPath);
@@ -447,7 +447,7 @@ test("work request navigation opens the exact recorded run's request.md and says
 test("original result navigation validates both recorded agent and run without opening Main", async () => {
   const f=fixture(), target=managed();f.manager.panels.set(target.state.panelId,target);
   const entry={id:"flow-result",tasks:[{id:"task-result",runs:[{role:"work",agentId:"worker-exact",runId:"run-result",result:{availability:"recorded"}}]}]};
-  f.manager.controlCenterRuntime=async()=>({available:true,client:{async listProjectTasks(){return [entry];},async projectTaskRecords(){return [{name:"work · run-result · result.md",path:"/managed/worker-exact/run-result/result.md"}];}}});
+  f.manager.centers.runtime=async()=>({available:true,client:{async listProjectTasks(){return [entry];},async projectTaskRecords(){return [{name:"work · run-result · result.md",path:"/managed/worker-exact/run-result/result.md"}];}}});
   const oldOpen=vscode.workspace.openTextDocument, oldShow=vscode.window.showTextDocument;
   const opened=[];vscode.workspace.openTextDocument=async uri=>uri;vscode.window.showTextDocument=async document=>opened.push(document.fsPath);
   const request={type:"project.task.open",workflowId:"flow-result",taskId:"task-result",target:"result",agentId:"worker-exact",runId:"run-result"};
@@ -524,7 +524,7 @@ test("dashboard chat navigation reopens a saved conductor in the bound project",
   const state = { panelId: "saved-conductor", agentId: "main-decision", projectRoot: "/projects/A", role: "main" };
   f.manager.sidebarAgents = async () => [{ state: { ...state, projectRoot: "/projects/B" } }, { state }];
   f.manager.openSidebarAgent = async saved => { opened.push(saved); };
-  f.manager.controlCenterClient = async () => { throw new Error("A saved conductor must not be opened as a performer"); };
-  await f.manager.openPerformerChat("/projects/A", "main-decision", "run-decision");
+  f.manager.centers.client = async () => { throw new Error("A saved conductor must not be opened as a performer"); };
+  await f.manager.centers.openPerformerChat("/projects/A", "main-decision", "run-decision");
   assert.deepEqual(opened, [state]);
 });

@@ -254,13 +254,13 @@ test('the conductor screen settles a request whose flow record lost the report, 
   const module = { exports: {} }, require = createRequire(import.meta.url);
   vm.runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: name => name === 'vscode' ? {} : require(name), console, process, Buffer, setTimeout, clearTimeout });
   const host = new module.exports.ControlCenterWindows({ localResourceRoots: [], render: async () => '' }, async () => [], async () => {});
-  host.flows.set('/project', new MessageFlowStore(a04Store(false).snapshot()));
-  host.requestEntries.set('/project', { readAt: Date.now(), entries: a04Entries() });
+  host.flowHost.flows.set('/project', new MessageFlowStore(a04Store(false).snapshot()));
+  host.flowHost.requestEntries.set('/project', { readAt: Date.now(), entries: a04Entries() });
   assert.equal(host.trackedRequests('/project')[0].reason, 'awaiting-report');
   const asked = [];
   host.team = { async runStatus() { return 'completed'; },
     async reportRuns(_root, conductor, parents) { asked.push([conductor, ...parents]); return { [A04.request]: { agentId: A04.conductor, runId: A04.report } }; } };
-  await host.settleFlows('/project', { ready: true, closed: false, panel: { webview: { postMessage: () => Promise.resolve(true) } } }, true);
+  await host.flowHost.settleFlows('/project', { ready: true, closed: false, panel: { webview: { postMessage: () => Promise.resolve(true) } } }, true);
   assert.deepEqual(asked, [['main-0775bfe4-fca2-43cd-8c7c-ac8725c06554', A04.request]], 'The conductor is asked by the run that delegated the work');
   const tracked = host.trackedRequests('/project')[0];
   assert.deepEqual([tracked.stage, tracked.reason], ['result-check', 'result-reported']);

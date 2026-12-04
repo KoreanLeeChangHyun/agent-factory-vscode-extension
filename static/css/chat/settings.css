@@ -57,7 +57,8 @@
 .agent-fast-toggle:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
 .agent-fast-toggle .toggle-icon { width: 28px; height: 18px; flex: 0 0 auto; stroke-width: 1.5; }
 .agent-fast-control { min-width: 0; }
-.agent-fast-placeholder { min-width: 0; min-height: 74px; visibility: hidden; }
+/* A model without Fast keeps the column; its ? tip says why (live audit #20). An empty placeholder stays blank. */
+.agent-fast-placeholder { display: flex; align-items: center; min-width: 0; min-height: 74px; }
 .agent-fast-control .agent-fast-toggle { width: fit-content; min-width: 72px; justify-self: center; padding-inline: 4px; gap: 6px; white-space: nowrap; }
 .agent-fast-control .agent-fast-toggle > span { font-size: 10px; line-height: 16px; white-space: nowrap; }
 :is(.agent-model-menu, #settings-panel-agents, #settings-panel-bot, #settings-panel-keyboard, #settings-panel-providers, #general-permissions, .general-language, #image-converter, #unit-create-dialog, .maestro-filters) select { width: 100%; height: var(--settings-control-height, var(--af-control-height)); font-size: 12px; }
@@ -148,10 +149,8 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
 .provider-path-edit input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 
 .agent-permissions-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--vscode-panel-border, #ffffff20); }
-.agent-permissions-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 9px; gap: 8px; }
+.agent-permissions-heading { display: flex; align-items: center; margin-bottom: 9px; gap: var(--af-space-1); }
 .agent-permissions-heading strong { font-size: 12px; font-weight: 500; }
-.agent-permissions-heading span { font-size: 11px; color: var(--af-muted); }
-.agent-permissions-row p { margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--af-muted); }
 @media (max-width: 560px) {
   /* Narrow menus retain the shared window height and scroll overflowing rows. */
   .agent-model-menu { grid-auto-rows: max-content; }
@@ -186,7 +185,7 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
 }
 
 .agent-permissions-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 88px; column-gap: 10px; }
-.agent-permissions-heading, .agent-permissions-row p { grid-column: 1 / -1; }
+.agent-permissions-heading { grid-column: 1 / -1; }
 .agent-permissions-row > select { grid-column: 1; }
 @media (max-width: 480px) {
   .agent-permissions-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -314,7 +313,6 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
 
 .aligned-settings .agent-permissions-heading { display: contents; }
 .aligned-settings .agent-permissions-heading strong { grid-column: 1; grid-row: 1; }
-.aligned-settings .agent-permissions-heading span { grid-column: 3 / -1; grid-row: 1; justify-self: end; font-size: 11px; }
 .aligned-settings .agent-permissions-row { align-items: center; }
 .aligned-settings .agent-permissions-row > select { grid-column: 2; grid-row: 1; }
 .aligned-settings .agent-permissions-row p { grid-column: 2 / -1; }
@@ -322,13 +320,12 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
   .aligned-settings .agent-permissions-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .aligned-settings .agent-permissions-row > select { grid-column: 1; grid-row: 2; }
   .aligned-settings .agent-permissions-heading strong { grid-column: 1; }
-  .aligned-settings .agent-permissions-heading span { grid-column: 2; }
   .aligned-settings .agent-permissions-row p { grid-column: 1 / -1; }
 }
 
 /* General settings share one three-column grid: labels in column 1, selects across columns 2–3, notifications one per column. */
 #general-permissions .agent-permissions-row, .general-language { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; align-items: center; margin: 12px 4px; padding: 0; border: 0; }
-#general-permissions .agent-permissions-heading { display: block; grid-column: 1; grid-row: 1; margin: 0; }
+#general-permissions .agent-permissions-heading { display: flex; align-items: center; gap: var(--af-space-1); grid-column: 1; grid-row: 1; margin: 0; }
 #general-permissions .agent-permissions-row > select, .general-language > select { grid-column: 2 / -1; grid-row: 1; }
 #general-permissions .agent-permissions-row p { grid-column: 1 / -1; margin: 0; font-size: 11px; }
 #general-permissions .docs-audit-controls { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }
@@ -480,7 +477,6 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
 :is(#model-menu, #global-agent-settings) :is(#agent-preset-save, #agent-preset-rename-save):disabled { opacity: .45; cursor: default; }
 
 /* The conductor composer's note under the Conductor row: owners keep their own models. */
-.agent-settings-note { padding: 6px 4px 0; color: var(--af-muted); font-size: 11px; overflow-wrap: anywhere; }
 
 .agent-captured-run {
   min-width: 0;
@@ -536,7 +532,7 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
   .aligned-settings .agent-model-row > .agent-model-picker { grid-column: 1; grid-row: 2; }
   .aligned-settings .agent-model-row > .agent-reasoning-control { grid-column: 2; grid-row: 2; }
   .aligned-settings .agent-model-row > :is(.agent-fast-control, .agent-fast-placeholder) { grid-column: 2; grid-row: 1; min-height: 24px; }
-  .aligned-settings .agent-model-row > .agent-fast-control { display: flex; justify-content: flex-end; }
+  .aligned-settings .agent-model-row > :is(.agent-fast-control, .agent-fast-placeholder) { display: flex; justify-content: flex-end; }
   .aligned-settings .agent-fast-toggle { min-height: 24px; }
   .aligned-settings .agent-model-caption { display: block; visibility: visible; margin: 0; font-size: 10px; }
   .aligned-settings .agent-model-picker > .agent-model-caption { display: block; }
@@ -566,7 +562,7 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
 :is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-fast-toggle { min-width: 28px; min-height: 26px; padding: 0; }
 :is(#global-agent-settings, #model-menu, .work-owner-model-menu) :is(.agent-fast-control, .agent-fast-placeholder) { min-height: 26px; justify-content: center; }
 @container (max-width: 560px) {
-  :is(#global-agent-settings, #model-menu) .agent-model-row > .agent-fast-control { justify-content: flex-end; }
+  :is(#global-agent-settings, #model-menu) .agent-model-row > :is(.agent-fast-control, .agent-fast-placeholder) { justify-content: flex-end; }
 }
 @media (forced-colors: active) {
   :is(#global-agent-settings, #model-menu, .work-owner-model-menu) .agent-model-row { border-bottom-color: CanvasText; }

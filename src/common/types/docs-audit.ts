@@ -20,6 +20,8 @@ export interface DocsAuditView {
   readonly records: readonly DocsAuditRecord[];
   /** `docs-audit-record` only: false when the check was not due, so it is not recorded. */
   readonly accepted?: boolean;
+  /** `docs-audit-import` only: true when taken now, false when the project already had a record (later imports change nothing). */
+  readonly imported?: boolean;
 }
 export interface DocsAuditRecord {
   readonly messageId: string;

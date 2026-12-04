@@ -199,7 +199,7 @@ test("a composer save keeps another provider's Conductor model in a provider-bou
   const vm = await import("node:vm");
   const { modelProvider } = await importTypeScript("src/infrastructure/vscode/chat/panels/managed-panel.ts");
   const source = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/chat-panel-manager.ts", import.meta.url), "utf8");
-  const start = source.indexOf("  private async assertAgentSettingsCompatible(");
+  const start = source.indexOf("  public async assertAgentSettingsCompatible(");
   const methods = source.slice(start, source.indexOf("  /** Maestro selected in a provider-bound chat", start));
   const { code } = await transform(`class Host {\n${methods}\n}`, { loader: "ts" });
   const Host = vm.runInNewContext(code + "\nHost;", { modelProvider, localize: key => key, Error });
@@ -210,7 +210,9 @@ test("a composer save keeps another provider's Conductor model in a provider-bou
   const conductor = { main: { model: "gpt-6.1-sol", reasoningEffort: "high" } };
   await assert.rejects(host.assertAgentSettingsCompatible(managed, conductor), /ui\.model\.provider\.fixed/, "a set applied to the chat still keeps its provider");
   await host.assertAgentSettingsCompatible(managed, conductor, false);
-  const save = source.slice(source.indexOf('      case "composer.settings": {'), source.indexOf('      case "goal.control":'));
+  // The chat's message switch moved to the manager's messages part (unit 30 lane 3).
+  const messages = await readFile(new URL("../../src/infrastructure/vscode/chat/panels/messages.ts", import.meta.url), "utf8");
+  const save = messages.slice(messages.indexOf('      case "composer.settings": {'), messages.indexOf('      case "goal.control":'));
   assert.match(save, /assertAgentSettingsCompatible\(managed, \{[\s\S]*?\}, false\)/, "the composer save skips the provider check");
 });
 

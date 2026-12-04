@@ -26,10 +26,10 @@ async function checkQuickJump(page) {
     { id: 'jump-a2', runId: 'jump-r2', type: 'assistant', phase: 'final', text: 'Gamma is done.' }
   ] } });
   await page.waitForSelector('[data-id="jump-a2"]');
-  // A helper box as the timeline draws it under the answer that started it (its reading stays with unit E7).
+  // A helper line as the timeline draws it under the answer that started it, in a chat without a helper column.
   await page.evaluate(() => {
     const row = document.createElement('div');
-    row.className = 'act-row-wrap helper-row helper-box';
+    row.className = 'act-row-wrap helper-row helper-line';
     Object.assign(row.dataset, { kind: 'helper', rowKey: 'helper:jump-helper-run', helperAgent: 'jump-helper' });
     const head = document.createElement('div');
     head.className = 'act-row helper-head';

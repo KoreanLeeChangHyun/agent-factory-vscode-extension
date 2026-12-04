@@ -13,6 +13,7 @@ import { pluginVerdictScreen } from "../support/plugin-worker-verdict.mjs";
 import { readChatSource } from "../support/chat-source.mjs";
 import { eventsHeader, publishRunEvents, screenRootOf } from "../support/screen-events.mjs";
 import { withLedger } from "../support/queue-ledger.mjs";
+import { locationOf, usePluginRuns } from "../support/plugin-runs.mjs";
 
 const runtimeTestHome = await mkdtemp(join(tmpdir(), "af-extension-home-"));
 process.env.AGENT_FACTORY_HOME = runtimeTestHome;
@@ -33,9 +34,10 @@ test("historical execution labels read exact runtime metadata without substituti
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
   assert.deepEqual(await client.runExecution("main-test", "run-old"), state.executionOptions);
   assert.equal(await readFile(path, "utf8"), JSON.stringify(state), "Reading labels never rewrites runtime state");
-  await writeFile(path, JSON.stringify({ ...state, executionOptions: {} }));
+  // A state written by hand leaves no change mark for the plugin's projection; the client forgets what it read.
+  await writeFile(path, JSON.stringify({ ...state, executionOptions: {} })); client.runRecords.clear();
   assert.deepEqual(await client.runExecution("main-test", "run-old"), {});
-  await writeFile(path, JSON.stringify({ ...state, runId: "run-new" }));
+  await writeFile(path, JSON.stringify({ ...state, runId: "run-new" })); client.runRecords.clear();
   await assert.rejects(client.runExecution("main-test", "run-old"), /Invalid execution metadata binding/);
   await assert.rejects(client.runExecution("main-test", "run-missing"));
 });
@@ -212,7 +214,9 @@ test("conversation history restores ordered durable messages and honors reset bo
   assert.equal(restored.messages.length, 3);
   assert.deepEqual(restored.messages.map(item => item.type), ["user", "interview", "assistant"]);
   assert.deepEqual(restored.messages[1].question, question);
-  assert.deepEqual(await client.conversations("main-history"), [{ conversationId: null, startedAt: "run-001", runCount: 2 }]);
+  // single-uiux H: the real screen.py lists each finished run's request, which titles and searches the chat's list.
+  assert.deepEqual(await client.conversations("main-history"), [{ conversationId: null, startedAt: "run-001", runCount: 2,
+    questions: ["question run-001", "question run-002"] }]);
   const archived = await client.history("main-history", { limit: 2, conversationId: null, before: "run-003" });
   assert.deepEqual(archived.messages.map(item => item.text), ["question run-001", "answer run-001", "question run-002", "answer run-002"]);
   assert.equal(JSON.parse(await readFile(sessionPath, "utf8")).conversationId, "conversation-new");
@@ -261,7 +265,9 @@ test("failed results expose provider errors and retain fallback diagnostics", as
   const runRoot = join(agentsRoot(root), "main-test/runs/run-test");
   await mkdir(runRoot, { recursive: true });
   const error = { code: "codex_failed", message: "codex exec exited with 1" };
-  await writeFile(join(runRoot, "state.json"), JSON.stringify({ status: "failed", error }));
+  // A run's state names its agent and run; the plugin reads the report of a run whose state does (unit 30 lane 2).
+  const identity = { agentId: "main-test", runId: "run-test" };
+  await writeFile(join(runRoot, "state.json"), JSON.stringify({ ...identity, status: "failed", error }));
   const client = new AgentFactoryClient(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, root);
   const result = () => client.result("main-test", "run-test");
   assert.deepEqual((await result()).error, error);
@@ -282,11 +288,11 @@ test("failed results expose provider errors and retain fallback diagnostics", as
   publishRunEvents(agentsRoot(root), root, "main-test", "run-test");
   assert.deepEqual((await result()).error, error);
   await appendFile(eventsPath, "\n");
-  await writeFile(join(runRoot, "state.json"), JSON.stringify({ status: "completed" }));
+  await writeFile(join(runRoot, "state.json"), JSON.stringify({ ...identity, status: "completed" }));
   await writeFile(join(runRoot, "result.md"), "done");
   assert.deepEqual(await result(), { status: "completed", text: "done" });
   const specific = { code: "execution_preflight_failed", message: "preflight failed" };
-  await writeFile(join(runRoot, "state.json"), JSON.stringify({ status: "failed", error: specific }));
+  await writeFile(join(runRoot, "state.json"), JSON.stringify({ ...identity, status: "failed", error: specific }));
   assert.deepEqual((await result()).error, specific);
 });
 
@@ -1475,7 +1481,12 @@ test("runtime reads reject symlink ancestors and arbitrary result paths", async 
   const external = join(root, "external");
   await mkdir(external);
   await writeFile(join(external, "result.md"), "outside");
-  await assert.rejects(client.readManagedResult(join(external, "result.md"), "main-test", "run-fake"), /outside the expected scope/);
+  // A result path the runtime names must be the run's own report, as the plugin reads it from the run's folder.
+  const command = client.command.bind(client);
+  client.command = async args => args[0] === "result"
+    ? { schemaVersion: "0.1.0", kind: "result", run: { status: "completed", resultPath: join(external, "result.md") } } : command(args);
+  await assert.rejects(client.result("main-test", "run-fake"), /outside the expected scope/);
+  client.command = command;
   // The live display reads screen snapshots (unit E3); a symlinked ancestor of one is refused as before.
   await writeFile(join(external, "run-fake.jsonl"), JSON.stringify(eventsHeader("main-test", "run-fake")) + "\n");
   await mkdir(join(screenRootOf(agentsRoot(root)), "events"), { recursive: true });
@@ -1897,7 +1908,7 @@ test("a run without a child index lists the children the plugin's run records na
     { agentId: "../escape", runId: "run-x", parentAgentId: "main-parent", parentRunId: "run-old" }] }));
   await copyFile(new URL("../fixtures/fake-exec.py", import.meta.url).pathname, join(root, "exec.py"));
   await writeFile(join(root, "background.py"), `import pathlib, sys\npathlib.Path(${JSON.stringify(calls)}).open("a").write(" ".join(sys.argv[1:4]) + "\\n")\nprint(pathlib.Path(${JSON.stringify(records)}).read_text())\n`);
-  const client = new AgentFactoryClient(join(root, "exec.py"), root);
+  const client = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root));
   client.location = async () => ({ home: runtimeTestHome, projectId: "project-test", agentsRoot: directory });
   const all = await client.listChildSessions("main-parent");
   assert.deepEqual(all.map(child => [child.agentId, child.runId, child.parentRunId, child.taskMode]), [["work-hidden", "run-child", "run-old", "work-verification"]]);
@@ -1907,7 +1918,7 @@ test("a run without a child index lists the children the plugin's run records na
   await assert.rejects(client.listChildSessions("main-parent", "../run-old"));
   // A plugin without the command lists the indexed children only.
   await writeFile(join(root, "background.py"), "import sys\nsys.exit(2)\n");
-  const fresh = new AgentFactoryClient(join(root, "exec.py"), root);
+  const fresh = usePluginRuns(new AgentFactoryClient(join(root, "exec.py"), root));
   fresh.location = client.location;
   assert.deepEqual(await fresh.listChildSessions("main-parent"), []);
 });
@@ -2149,8 +2160,8 @@ test("cancelled results with diagnostics retain error severity", async () => {
 test("runtime result carries only explicit decision metadata for pending decisions", async () => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused", "/unused");
-  client.readManagedResult = async () => "Which target?";
-  client.readGeneratedImages = async () => [];
+  // The plugin reads the run's own report (`screen.py runs --result`).
+  client.runRecords.documents = async () => ({ runs: [{ found: true, result: { availability: "recorded", text: "Which target?", path: "/unused/result.md" } }], loops: [] });
   for (const status of ["completed", "needs-human-decision"]) {
     for (const decisionKind of [undefined, "approval", "clarification", "unknown"]) {
       client.command = async () => ({ run: { status, resultPath: "/unused/result.md", decisionKind } });
@@ -2174,7 +2185,7 @@ test('workflow monitor reconciles only owned loops with the captured parent bind
     await mkdir(loopRoot, { recursive: true });
     await writeFile(join(loopRoot, 'state.json'), JSON.stringify({ workflow: { id: 'flow' }, status: 'active', parentStatePath: parent }));
     await writeFile(join(root, 'loop.py'), `import json, os, pathlib, sys\npathlib.Path(${JSON.stringify(operations)}).open('a').write(sys.argv[1] + '\\n')\nprint(json.dumps({'kind':'work-verification-loop','loopId':'loop-one','status':'active','parent':os.environ.get('AGENT_FACTORY_PARENT_STATE'),'policy':json.loads(os.environ['AGENT_FACTORY_EXECUTION_POLICY']),'operation':sys.argv[1]}))\n`);
-    const client = new AgentFactoryClient(join(root, 'exec.py'), root);
+    const client = usePluginRuns(new AgentFactoryClient(join(root, 'exec.py'), root));
     client.location = async () => ({ home: runtimeTestHome, projectId: 'project-test', agentsRoot: directory });
     // The loops and their parent run come from the plugin's project snapshot (unit 30), written by its own functions.
     client.screen = pluginVerdictScreen(directory, join(root, 'screen'));
@@ -2183,7 +2194,7 @@ test('workflow monitor reconciles only owned loops with the captured parent bind
     await client.advanceWorkflows('main-owner', children, false);
     // The chat only reads a loop's status; a loop that lost its driver is the plugin's `background.py heal` (unit E7).
     assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status']);
-    [...client.workflowSnapshots.values()][0].observedAt -= 1001;
+    [...client.state.workflowSnapshots.values()][0].observedAt -= 1001;
     await client.advanceWorkflows('main-owner', children, false);
     assert.deepEqual((await readFile(operations, 'utf8')).trim().split('\n'), ['status', 'status']);
     // The parent run's own progress is not the loop's: only the parent the snapshot names (identity, policy) is compared.
@@ -2252,7 +2263,7 @@ state['operation'] = sys.argv[1]
 print(json.dumps(state))
 `);
   const connect = () => {
-    const client = new AgentFactoryClient(join(root, 'exec.py'), root);
+    const client = usePluginRuns(new AgentFactoryClient(join(root, 'exec.py'), root));
     client.location = async () => ({ home: runtimeTestHome, projectId: 'project-test', agentsRoot: directory });
     client.screen = pluginVerdictScreen(directory, join(root, 'screen'));
     return client;
@@ -2349,13 +2360,15 @@ test("cached run discovery observes new runs and changed state", async (t) => {
   await writeFile(join(runs, "run-a/state.json"), JSON.stringify({ status: "running" }));
   assert.equal((await client.latestRunInfo("main-test")).runId, "run-a");
   assert.equal((await client.latestRunInfo("main-test")).status, "running");
-  await writeFile(join(runs, "run-a/state.json"), JSON.stringify({ status: "completed" }));
+  // The plugin's projection is kept while the agent's snapshot is unchanged; a runtime write leaves a change mark that
+  // publishes a new revision. These hand writes leave none, so the client forgets what it read after each.
+  await writeFile(join(runs, "run-a/state.json"), JSON.stringify({ status: "completed" })); client.runRecords.clear();
   assert.equal((await client.latestRunInfo("main-test")).status, "completed");
   await mkdir(join(runs, "run-z"));
-  await writeFile(join(runs, "run-z/state.json"), JSON.stringify({ status: "accepted" }));
+  await writeFile(join(runs, "run-z/state.json"), JSON.stringify({ status: "accepted" })); client.runRecords.clear();
   assert.equal((await client.latestRunInfo("main-test")).runId, "run-z");
   assert.equal((await client.latestRunInfo("main-test", "run-a")).status, "completed");
-  await rm(join(runs, "run-z"), { recursive: true });
+  await rm(join(runs, "run-z"), { recursive: true }); client.runRecords.clear();
   assert.equal((await client.latestRunInfo("main-test")).runId, "run-a");
 });
 
@@ -2414,7 +2427,7 @@ test("structured child references work without parent logs or a project-wide lis
   await writeFile(join(directory, "work-index/session.json"), JSON.stringify({ agentId: "work-index", role: "work" }));
   await writeFile(join(child, "state.json"), JSON.stringify({ agentId: "work-index", runId: "run-child", status: "completed", parentAgentId: "main-index", parentRunId: "run-parent" }));
   const client = new AgentFactoryClient("/unused", root);
-  client.location = async () => ({ agentsRoot: directory });
+  usePluginRuns(client); client.location = async () => locationOf(directory);
   client.listAgentsDocument = async () => { throw new Error("Unexpected global scan"); };
   const children = await client.listChildSessions("main-index");
   assert.equal(children.length, 1);
@@ -2430,7 +2443,7 @@ test("cached legacy directory discovers a new child index and rejects later syml
   const directory = agentsRoot(root), parent = join(directory, "main-index", "runs", "run-parent");
   await mkdir(parent, { recursive: true });
   const client = new AgentFactoryClient("/unused", root);
-  client.location = async () => ({ agentsRoot: directory });
+  usePluginRuns(client); client.location = async () => locationOf(directory);
   assert.equal((await client.discoverChildAgents("main-index")).size, 0);
   await mkdir(join(parent, "children"));
   await writeFile(join(parent, "children/work-one.json"), JSON.stringify({ parentAgentId: "main-index", parentRunId: "run-parent", agentId: "work-one", runId: "run-child" }));
@@ -2482,12 +2495,12 @@ test('observed relationship cache rereads only changed runs and survives watcher
   const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
   const root = await mkdtemp(join(tmpdir(), 'af-observed-relations-'));
   const directory = agentsRoot(root), client = new AgentFactoryClient('/unused', root);
-  client.location = async () => ({ agentsRoot: directory });
-  t.after(async () => { client.observedChildRuns.dispose(); await rm(root, { recursive: true, force: true }); });
+  usePluginRuns(client); client.location = async () => locationOf(directory);
+  t.after(async () => { client.state.observedChildRuns.dispose(); await rm(root, { recursive: true, force: true }); });
   // Resource exhaustion must exercise fresh inspection, as the production cache does.
   let watcherUnavailable = false;
-  const createWatcher = client.observedChildRuns.createWatcher;
-  client.observedChildRuns.createWatcher = (...args) => {
+  const createWatcher = client.state.observedChildRuns.createWatcher;
+  client.state.observedChildRuns.createWatcher = (...args) => {
     try { return createWatcher(...args); }
     catch (error) {
       if (!['ENOSPC', 'EMFILE', 'ENOSYS'].includes(error.code)) throw error;
@@ -2513,7 +2526,7 @@ test('observed relationship cache rereads only changed runs and survives watcher
   do { result = await client.discoverChildAgents('main-one'); if (result.get('work-1')?.runId === 'child-after') break; await new Promise(r => setTimeout(r, 5)); } while (Date.now() < deadline);
   assert.equal(result.get('work-1').runId, 'child-after');
   assert.deepEqual([...new Set(reads)], watcherUnavailable ? [...files].reverse() : [files[1]]);
-  client.observedChildRuns.dispose(); reads = [];
+  client.state.observedChildRuns.dispose(); reads = [];
   assert.equal((await client.discoverChildAgents('main-one')).size, 3);
   assert.equal(reads.length, 3, 'lost watchers must fall back to fresh inspection');
 });
@@ -2526,8 +2539,9 @@ test('child run status stays fresh and rejects invalid state files through the s
   await mkdir(run, { recursive: true });
   const path = join(run, 'state.json');
   const client = new AgentFactoryClient('/unused', root);
-  client.location = async () => ({ agentsRoot: directory });
-  const read = () => client.latestRunInfo('work-one', 'run-one');
+  usePluginRuns(client); client.location = async () => locationOf(directory);
+  // These hand writes leave no change mark for the plugin's projection; each read forgets what was read before.
+  const read = () => { client.runRecords.clear(); return client.latestRunInfo('work-one', 'run-one'); };
   await writeFile(path, JSON.stringify({ status: 'running' }));
   assert.equal((await read()).status, 'running');
   await writeFile(path, JSON.stringify({ status: 'completed' }));
@@ -2545,7 +2559,8 @@ test('child run status stays fresh and rejects invalid state files through the s
   await rm(path, { recursive: true });
   await writeFile(join(root, 'outside.json'), JSON.stringify({ status: 'completed' }));
   await symlink(join(root, 'outside.json'), path);
-  await assert.rejects(read(), /[Uu]nsafe/);
+  // The plugin never reads through a linked record: the run has no readable state.
+  assert.equal((await read()).status, 'unknown');
 });
 
 test('state snapshots bound both record count and source bytes across replacement and eviction', async t => {
@@ -2554,9 +2569,9 @@ test('state snapshots bound both record count and source bytes across replacemen
   t.after(() => rm(root, { recursive: true, force: true }));
   const client = new AgentFactoryClient('/unused', root);
   const verifyBudget = () => {
-    assert.ok(client.runStateSnapshots.size <= 2048);
-    assert.ok(client.runStateSnapshotBytes <= 8 * 1024 * 1024);
-    assert.equal(client.runStateSnapshotBytes, [...client.runStateSnapshots.values()].reduce((sum, entry) => sum + entry.bytes, 0));
+    assert.ok(client.state.runStateSnapshots.size <= 2048);
+    assert.ok(client.state.runStateSnapshotBytes <= 8 * 1024 * 1024);
+    assert.equal(client.state.runStateSnapshotBytes, [...client.state.runStateSnapshots.values()].reduce((sum, entry) => sum + entry.bytes, 0));
   };
   for (let i = 0; i < 2050; i++) {
     const path = join(root, `state-${i}.json`);
@@ -2564,8 +2579,8 @@ test('state snapshots bound both record count and source bytes across replacemen
     assert.equal((await client.cachedRunState(path)).index, i);
   }
   verifyBudget();
-  assert.equal(client.runStateSnapshots.size, 2048);
-  assert.equal(client.runStateSnapshots.has(join(root, 'state-0.json')), false);
+  assert.equal(client.state.runStateSnapshots.size, 2048);
+  assert.equal(client.state.runStateSnapshots.has(join(root, 'state-0.json')), false);
   for (let i = 0; i < 40; i++) {
     const path = join(root, `large-${i}.json`);
     await writeFile(path, JSON.stringify({ status: 'running', padding: '가'.repeat(80000) }));
@@ -2578,7 +2593,7 @@ test('state snapshots bound both record count and source bytes across replacemen
   verifyBudget();
   await writeFile(path, 'x'.repeat(256 * 1024 + 1));
   assert.equal(await client.cachedRunState(path), undefined);
-  assert.equal(client.runStateSnapshots.has(path), false);
+  assert.equal(client.state.runStateSnapshots.has(path), false);
   verifyBudget();
 });
 
@@ -2590,7 +2605,7 @@ test('task chat resolves exact historical models, profiles and missing values wi
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = agentsRoot(root);
   const client = new AgentFactoryClient('/unused', root);
-  client.location = async () => ({ agentsRoot: directory });
+  usePluginRuns(client); client.location = async () => locationOf(directory);
   client.listAgentsDocument = async () => ({ agents: [{ agentId: 'work-one', role: 'work', model: 'current-profile' }, { agentId: 'verify-one', role: 'verification' }] });
   for (const [agentId, runId, model, workProfile] of [['work-one', 'run-old', 'captured-old', 'workLight'], ['work-one', 'run-new', 'captured-new', 'work'], ['verify-one', 'run-v', undefined, undefined]]) {
     const path = join(directory, agentId, 'runs', runId, 'state.json');
@@ -2710,7 +2725,9 @@ test("child history indexes more than 500 parent runs and 1000 children", async 
   client.discoverChildAgents = async () => new Map(Array.from({ length: 1001 }, (_, i) => [
     `work-${i}`, { runId: `run-${i}`, pending: false }
   ]));
-  client.cachedRunState = async path => ({ agentId: path.split("/")[0], role: "work" });
+  // Sessions come from one plugin `runs` call per refresh.
+  client.runRecords.fetch = async ({ sessions }) => ({ runs: new Map(), latest: new Map(),
+    sessions: new Map(sessions.map(agentId => [agentId, { session: { agentId, role: "work" } }])) });
   client.latestRunInfo = async (agentId, runId) => ({ status: "completed", runId,
     taskBinding: { taskId: agentId, description: "원문😀".repeat(100) } });
   const children = await client.listChildSessions("main-history");
@@ -2723,12 +2740,12 @@ test("child task indexing preserves a description larger than the metadata cache
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-long-task-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const directory = join(root, "work-one", "runs", "run-one");
+  const agents = agentsRoot(root), directory = join(agents, "work-one", "runs", "run-one");
   await mkdir(directory, { recursive: true });
   const taskBinding = { taskId: "task-one", title: "큰 작업", description: "한글😀".repeat(100000) };
-  await writeFile(join(directory, "state.json"), JSON.stringify({ status: "failed", taskBinding }));
-  const client = new AgentFactoryClient("/unused/exec.py", root);
-  client.managedPath = async (...parts) => join(root, ...parts);
+  await writeFile(join(directory, "state.json"), JSON.stringify({ agentId: "work-one", runId: "run-one", status: "failed", taskBinding }));
+  const client = usePluginRuns(new AgentFactoryClient("/unused/exec.py", root));
+  client.location = async () => locationOf(agents);
   const captured = await client.latestRunInfo("work-one", "run-one");
   assert.equal(captured.status, "failed");
   assert.deepEqual(captured.taskBinding, taskBinding);
@@ -2737,34 +2754,37 @@ test("child task indexing preserves a description larger than the metadata cache
 
 test("child activity follows exact run events, partial appends and terminal state", async t => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
+  const { childProgressKey } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/children.ts");
   const root = await mkdtemp(join(tmpdir(), "af-child-progress-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const client = new AgentFactoryClient("/unused", root);
-  client.managedPath = async (agent, _runs, run, name) => name ? join(root, agent + "-" + run + "-" + name) : root;
-  const file = join(root, "worker-run-one-events.jsonl");
-  const phase = () => client.childProgressKey("worker", "run-one");
-  assert.equal(await phase(), "ui.working");
+  const directory = agentsRoot(root), run = join(directory, "worker", "runs", "run-one");
+  await mkdir(run, { recursive: true });
+  const client = usePluginRuns(new AgentFactoryClient("/unused", root));
+  client.location = async () => locationOf(directory);
+  // A child's phase follows the run's events snapshot, which the plugin writes from the run's log as its worker does (E3).
+  const file = join(run, "events.jsonl");
+  const phase = async () => { publishRunEvents(directory, root, "worker", "run-one"); return childProgressKey(client, "worker", "run-one"); };
+  assert.equal(await childProgressKey(client, "worker", "run-one"), "ui.working");
   const append = event => appendFile(file, JSON.stringify(event) + "\n");
   await append({ type: "turn.started" });
   assert.equal(await phase(), "flow.activity.analyzing");
-  await append({ type: "item.started", item: { type: "reasoning", text: "private" } });
+  await append({ type: "item.started", item: { id: "reasoning-1", type: "reasoning", text: "private" } });
   assert.equal(await phase(), "flow.activity.reasoning");
-  await appendFile(file, '{"type":"item.started","item":{"type":"command_execution"}');
+  await appendFile(file, '{"type":"item.started","item":{"id":"command-1","type":"command_execution"}');
   assert.equal(await phase(), "flow.activity.reasoning", "Incomplete events do not change the phase");
   await appendFile(file, '}\n');
   assert.equal(await phase(), "ui.running.command");
-  await append({ type: "item.completed", item: { type: "command_execution", exit_code: 0 } });
+  await append({ type: "item.completed", item: { id: "command-1", type: "command_execution", exit_code: 0 } });
   assert.equal(await phase(), "ui.analyzing.results");
-  assert.equal(await client.childProgressKey("worker", "run-two"), "ui.working", "No phase leaks to another run");
-  await append({ type: "item.completed", item: { type: "mcp_tool_call", error: { message: "failed" } } });
+  assert.equal(await childProgressKey(client, "worker", "run-two"), "ui.working", "No phase leaks to another run");
+  await append({ type: "item.completed", item: { id: "tool-1", type: "mcp_tool_call", error: { message: "failed" } } });
   assert.equal(await phase(), "ui.checking.connected.tool.failure");
-  await writeFile(file, JSON.stringify({ type: "turn.started" }) + "\n");
-  assert.equal(await phase(), "flow.activity.analyzing", "Truncated logs reset the cache");
-  const state = join(root, "worker-run-one-state.json");
-  await writeFile(state, JSON.stringify({ status: "running" }));
-  assert.equal((await client.latestRunInfo("worker", "run-one")).progressKey, "flow.activity.analyzing");
+  // A running run's latest run info carries the phase; an ended one none. Hand writes leave no change mark.
+  const state = join(run, "state.json");
+  await writeFile(state, JSON.stringify({ status: "running" })); client.runRecords.clear();
+  assert.equal((await client.latestRunInfo("worker", "run-one")).progressKey, "ui.checking.connected.tool.failure");
   for (const status of ["completed", "failed", "cancelled", "needs-human-decision"]) {
-    await writeFile(state, JSON.stringify({ status }));
+    await writeFile(state, JSON.stringify({ status })); client.runRecords.clear();
     assert.equal((await client.latestRunInfo("worker", "run-one")).progressKey, undefined);
   }
 });
@@ -2809,12 +2829,15 @@ test("a running run's latest action is its newest session timeline row, without 
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const root = await mkdtemp(join(tmpdir(), "af-child-action-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const client = new AgentFactoryClient("/unused", root);
-  client.managedPath = async (agent, _runs, run, name) => name ? join(root, agent + "-" + run + "-" + name) : root;
-  const file = join(root, "worker-run-one-events.jsonl");
+  const directory = agentsRoot(root), run = join(directory, "worker", "runs", "run-one");
+  await mkdir(run, { recursive: true });
+  const client = usePluginRuns(new AgentFactoryClient("/unused", root));
+  client.location = async () => locationOf(directory);
+  // The latest action follows the run's events snapshot, written by the plugin from the run's log (unit E3).
+  const file = join(run, "events.jsonl");
   const action = () => client.childLatestActivity("worker", "run-one");
   assert.equal(await action(), undefined, "No events: no action");
-  const append = event => appendFile(file, JSON.stringify(event) + "\n");
+  const append = async event => { await appendFile(file, JSON.stringify(event) + "\n"); publishRunEvents(directory, root, "worker", "run-one"); };
   await append({ type: "turn.started" });
   await append({ type: "native.commentary", text: "private commentary" });
   assert.equal(await action(), undefined, "Phases and commentary are not actions");

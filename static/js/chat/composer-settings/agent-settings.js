@@ -181,118 +181,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     const extra = (state.agentModels?.[role]?.candidates || []).slice(1);
     if (extra.length) saveCandidates(role, extra.filter(item => item.model !== state.agentModels[role].model));
   }
-  function createAgentSettingControl(role, label, field, current, onChange, lockRoute = true) {
-    const wrapper = document.createElement(field === "fast" ? "div" : "label");
-    const fieldLabel = field === "model" ? t("ui.model") : field === "reasoningEffort" ? t("ui.reasoning") : t("ui.fast");
-    const caption = document.createElement("span");
-    caption.className = "agent-model-caption";
-    caption.textContent = fieldLabel;
-    wrapper.append(caption);
-    if (field === "fast") {
-      wrapper.classList.add("agent-fast-control");
-      const control = fastModeButton.cloneNode(true);
-      control.removeAttribute("id");
-      control.removeAttribute("hidden");
-      control.dataset.role = role;
-      control.dataset.field = field;
-      const value = control.querySelector("span");
-      value?.removeAttribute("id");
-      const update = () => {
-        control.setAttribute("aria-pressed", String(current === true));
-        control.setAttribute("aria-label", label + " " + (current === true ? t("ui.fast.mode.on") : t("ui.fast.mode.off")));
-        control.title = t("ui.fast") + " · " + t(current === true ? "ui.on" : "ui.off");
-        // With no column headings the switch names itself; its position and the tooltip carry on/off (2026-10-18).
-        if (value) value.textContent = t("ui.fast");
-      };
-      control.disabled = lockRoute && (role === "main" || role === "direct") && currentCapabilities().fast !== true;
-      control.addEventListener("click", function (event) {
-        event.stopPropagation();
-        if (control.disabled) return;
-        current = current !== true;
-        update();
-        onChange(current);
-      });
-      update();
-      wrapper.append(control);
-      return wrapper;
-    }
-    const explicitValues = field === "model" ? [...new Set([...settingOptions.model, current].filter(value => typeof value === "string" && value.length > 0 &&
-      (!SEMANTIC_ROLES.includes(role) || value === current || modelRoute(value) !== "antigravity") &&
-      (!IMAGE_ROLES.includes(role) || modelVendor(value) !== "anthropic")))] : settingOptions.reasoning.filter(Boolean);
-    const values = explicitValues;
-    const isReasoning = field === "reasoningEffort";
-    const control = document.createElement(isReasoning ? "input" : "button");
-    control.dataset.role = role;
-    control.dataset.field = field;
-    control.setAttribute("aria-label", label + " " + fieldLabel);
-    const output = document.createElement("span");
-    let slider;
-    let progress;
-    if (isReasoning) {
-      wrapper.classList.add("agent-reasoning-control");
-      output.className = "agent-reasoning-value";
-      control.type = "range";
-      control.min = "0";
-      control.max = String(values.length - 1);
-      control.step = "1";
-      control.value = String(Math.max(0, values.indexOf(current || "")));
-      wrapper.append(output);
-      slider = document.createElement("span");
-      slider.className = "agent-reasoning-slider";
-      progress = document.createElement("progress");
-      progress.max = values.length - 1;
-      progress.setAttribute("aria-hidden", "true");
-      const ticks = document.createElement("span");
-      ticks.className = "agent-reasoning-ticks";
-      ticks.setAttribute("aria-hidden", "true");
-      for (const value of values) {
-        const tick = document.createElement("span");
-        tick.title = reasoningDisplayLabel(value);
-        ticks.append(tick);
-      }
-      slider.append(progress, ticks);
-    } else {
-      control.type = "button";
-      control.id = "agent-model-" + role + "-" + createId();
-      renderModelPicker(wrapper, control, values, current || "", lockRoute && role === "main" ? lockedProvider() : undefined);
-    }
-    const selectedValue = () => isReasoning ? values[Number(control.value)] : control.value;
-    const showEffort = () => {
-      if (!isReasoning) return;
-      const value = selectedValue();
-      const ultra = value === "max";
-      wrapper.classList.toggle("is-ultra", ultra);
-      output.textContent = ultra ? "ULTRA" : value && uiLocale() === "en" ? value.toUpperCase() : reasoningDisplayLabel(value);
-      output.title = ultra ? t("ui.ultra.max.reasoning.effort") : reasoningDisplayLabel(value);
-      control.setAttribute("aria-valuetext", reasoningDisplayLabel(value));
-      progress.value = Number(control.value);
-    };
-    showEffort();
-    control.disabled = lockRoute && currentCapabilities()[isReasoning ? "reasoning" : "model"] !== true;
-    if (isReasoning) {
-      control.addEventListener("input", function () {
-        if (control.disabled) return;
-        showEffort();
-      });
-      control.addEventListener("change", function () {
-        if (control.disabled) return;
-        showEffort();
-        onChange(selectedValue());
-      });
-    } else control.addEventListener("change", function () {
-      if (control.disabled) return;
-      onChange(selectedValue());
-    });
-    if (slider) {
-      slider.append(control);
-      wrapper.append(slider);
-    } else if (!control.classList.contains("model-picker-button")) wrapper.append(control);
-    return wrapper;
-  }
-
-  // Vendor tabs group a long catalog. A route is the CLI that runs the model: Codex, Claude Code
-  // or Antigravity (gemini-* and antigravity/<id>, which may be another vendor's model).
-  const MODEL_VENDORS = [["openai", "OpenAI"], ["anthropic", "Anthropic"], ["google", "Google"]];
   function agentFastMode(role, model, fallback = false) {
     return model && typeof state.agentFastModes?.[agentSettingRole(role)]?.[model] === "boolean" ? state.agentFastModes[agentSettingRole(role)][model] : fallback === true;
   }
@@ -314,8 +202,16 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
     if (!model) return false;
     const route = modelRoute(model);
     if (route === "codex") return !fastProviders || fastProviders.includes("codex");
-    return route === "claude" && fastProviders?.includes("claude") === true
-      && /^claude-opus(?:-(?:5-5|5|4-8))?(?:$|\[|-\d{8})/.test(model);
+    return route === "claude" && fastProviders?.includes("claude") === true && fastModel(model);
+  }
+  const fastModel = model => /^claude-opus(?:-(?:5-5|5|4-8))?(?:$|\[|-\d{8})/.test(model);
+  // Why a row has no Fast switch, by the same rules as fastCapable; shown in the row's ? tip (live audit #20).
+  function fastUnavailableReason(model) {
+    if (!model) return "";
+    const route = modelRoute(model);
+    if (route === "codex") return t("ui.fast.unavailable.codex");
+    if (route === "antigravity") return t("ui.fast.unavailable.antigravity");
+    return t(fastModel(model) ? "ui.fast.unavailable.claude.credits" : "ui.fast.unavailable.claude.model");
   }
   // A runtime that can move a conversation to another provider leaves every provider selectable (Human 2026-11-10).
   function lockedProvider() {
@@ -344,128 +240,6 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   function hasStartedModelConversation() {
     return Boolean(state.running || state.pendingRequests?.some(item => !item.rejected) ||
       state.startedMessageIds?.length || state.timeline?.some(item => item.type === "user" || item.type === "assistant"));
-  }
-
-  // Only the bound Conductor row is provider-locked; the direct row selects its provider independently.
-  function renderModelPicker(wrapper, control, values, current, locked) {
-    const models = values.filter(Boolean);
-    wrapper.classList.add("agent-model-picker");
-    const popup = document.createElement("div");
-    popup.className = "model-picker-popup";
-    popup.hidden = true;
-    const tabs = document.createElement("div");
-    tabs.className = "model-vendor-tabs";
-    tabs.setAttribute("role", "tablist");
-    tabs.setAttribute("aria-label", t("ui.model.vendor"));
-    // A current model of a vendor the row does not offer (a Designer row cannot use Anthropic) opens on the first offered vendor.
-    let active = current && models.some(m => modelVendor(m) === modelVendor(current)) ? modelVendor(current) : (MODEL_VENDORS.find(([vendor]) => models.some(m => modelVendor(m) === vendor)) || MODEL_VENDORS[0])[0];
-    let selectedModel = current || "";
-    const list = document.createElement("div");
-    list.className = "model-picker-list";
-    list.id = control.id + "-list";
-    list.setAttribute("role", "listbox");
-    control.className = "model-picker-button";
-    control.value = selectedModel;
-    control.setAttribute("role", "combobox");
-    control.setAttribute("aria-haspopup", "dialog");
-    control.setAttribute("aria-controls", list.id);
-    control.setAttribute("aria-expanded", "false");
-    const close = (focus = false) => {
-      popup.hidden = true;
-      control.setAttribute("aria-expanded", "false");
-      if (focus) control.focus();
-    };
-    const open = () => {
-      if (control.disabled) return;
-      popup.hidden = false;
-      control.setAttribute("aria-expanded", "true");
-      show();
-      const box = control.getBoundingClientRect();
-      const width = Math.min(Math.max(box.width, 250), window.innerWidth - 16);
-      popup.style.left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8)) + "px";
-      popup.style.width = width + "px";
-      popup.style.bottom = Math.max(8, window.innerHeight - box.top + 4) + "px";
-      popup.style.maxHeight = Math.max(72, box.top - 12) + "px";
-      list.style.maxHeight = Math.max(32, box.top - 60) + "px";
-      (list.querySelector('[aria-selected="true"]') || list.querySelector("button:not(:disabled)"))?.focus();
-    };
-    const show = () => {
-      for (const tab of tabs.children) {
-        const selected = tab.dataset.vendor === active;
-        tab.setAttribute("aria-selected", String(selected));
-        tab.tabIndex = selected ? 0 : -1;
-      }
-      list.replaceChildren();
-      for (const model of models.filter(item => modelVendor(item) === active).sort(globalThis.AgentFactoryModelOrder)) {
-        const option = document.createElement("button");
-        option.type = "button";
-        option.className = "model-picker-option";
-        option.dataset.value = model;
-        option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", String(model === selectedModel));
-        option.textContent = modelOptionLabel(model);
-        option.disabled = Boolean(locked && modelRoute(model) !== locked && model !== current);
-        option.addEventListener("click", event => {
-          event.stopPropagation();
-          if (option.disabled) return;
-          selectedModel = model;
-          control.value = model;
-          control.textContent = modelOptionLabel(model);
-          control.title = modelOptionLabel(model);
-          active = modelVendor(model);
-          close(true);
-          control.dispatchEvent(new Event("change"));
-        });
-        list.append(option);
-      }
-    };
-    for (const [vendor, name] of MODEL_VENDORS) {
-      const tab = document.createElement("button");
-      tab.type = "button";
-      tab.className = "model-vendor-tab";
-      tab.dataset.vendor = vendor;
-      tab.setAttribute("role", "tab");
-      tab.setAttribute("aria-controls", list.id);
-      tab.textContent = name;
-      tab.disabled = !models.some(model => modelVendor(model) === vendor && (!locked || modelRoute(model) === locked || model === current));
-      tab.addEventListener("click", event => {
-        event.stopPropagation();
-        if (tab.disabled || control.disabled) return;
-        active = vendor;
-        show();
-        list.querySelector("button:not(:disabled)")?.focus();
-      });
-      tab.addEventListener("keydown", event => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-        event.preventDefault();
-        const enabled = [...tabs.children].filter(item => !item.disabled);
-        const index = enabled.indexOf(tab);
-        const next = event.key === "Home" ? enabled[0] : event.key === "End" ? enabled.at(-1)
-          : enabled[(index + (event.key === "ArrowRight" ? 1 : -1) + enabled.length) % enabled.length];
-        next?.click();
-        next?.focus();
-      });
-      tabs.append(tab);
-    }
-    control.textContent = selectedModel ? modelOptionLabel(selectedModel) : t("preset.unconfigured");
-    control.title = selectedModel ? modelOptionLabel(selectedModel) : "";
-    control.addEventListener("click", () => popup.hidden ? open() : close(false));
-    popup.addEventListener("keydown", event => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); return; }
-      if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key) || !event.target.classList.contains("model-picker-option")) return;
-      event.preventDefault();
-      const enabled = [...list.querySelectorAll("button:not(:disabled)")];
-      const index = enabled.indexOf(event.target);
-      const next = event.key === "Home" ? enabled[0] : event.key === "End" ? enabled.at(-1)
-        : enabled[(index + (event.key === "ArrowDown" ? 1 : -1) + enabled.length) % enabled.length];
-      next?.focus();
-    });
-    wrapper.addEventListener("focusout", event => {
-      if (!wrapper.contains(event.relatedTarget)) close(false);
-    });
-    show();
-    popup.append(tabs, list);
-    wrapper.append(control, popup);
   }
 
   function agentSettingsApplyError(values) {
@@ -589,7 +363,7 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
         };
         const selectedModel = inherited("model");
         const current = field === "fast" ? modelFastModeFromSettings(values, role, selectedModel, SEMANTIC_ROLES.includes(role) || role === "direct" ? inherited(field) : values?.[role]?.fast) : inherited(field);
-        if (field === "fast" && !fastCapable(selectedModel)) { row.append(createFastPlaceholder()); continue; }
+        if (field === "fast" && !fastCapable(selectedModel)) { row.append(createFastPlaceholder(selectedModel)); continue; }
         row.append(createAgentSettingControl(role, t("ui.role." + role), field, current, value => {
           const nextSettings = field === "fast"
             ? {...(values || {}), fastByRoleModel: {...values?.fastByRoleModel, [role]: {...values?.fastByRoleModel?.[role], [selectedModel]: value === true}}}
@@ -623,10 +397,13 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   function modelFastModeFromSettings(settings, role, model, fallback = false) {
     return model && typeof settings?.fastByRoleModel?.[role]?.[model] === "boolean" ? settings.fastByRoleModel[role][model] : fallback === true;
   }
-  function createFastPlaceholder() {
+  // A row whose model has no Fast keeps the column and says why in a ? tip instead of an unexplained gap.
+  function createFastPlaceholder(model) {
     const placeholder = document.createElement("div");
     placeholder.className = "agent-fast-placeholder";
-    placeholder.setAttribute("aria-hidden", "true");
+    const reason = fastUnavailableReason(model);
+    if (reason) placeholder.append(globalThis.AgentFactoryComponents.helpTip(reason, { label: t("ui.fast.unavailable") }));
+    else placeholder.setAttribute("aria-hidden", "true");
     return placeholder;
   }
   let agentPresetBusy = false;
@@ -739,22 +516,27 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
   // The rows have no group headings (message c84f435c), so a helper row keeps its full name, "보조자 · 탐색".
   const rowName = role => t("ui.role." + role);
 
+  const statusLines = ["agent-progress", "input-feedback"].map(id => document.getElementById(id)).filter(Boolean);
   function positionModelMenu() {
     if (modelMenu.hidden) return;
-    const anchor = host.modelButton.closest(".composer-actions").getBoundingClientRect();
     const frame = document.querySelector(".composer").getBoundingClientRect();
+    // The menu opens above the run status line ("실행 실패", "입력 대기 중"…) and the input notice when they show,
+    // so the state stays readable while models are chosen (live audit #16).
+    const top = Math.min(host.modelButton.closest(".composer-actions").getBoundingClientRect().top,
+      ...statusLines.filter(line => !line.hidden && line.getClientRects().length).map(line => line.getBoundingClientRect().top));
     const margin = 12, gap = 8;
     modelMenu.style.width = frame.width + "px";
     modelMenu.style.maxWidth = frame.width + "px";
     modelMenu.style.left = frame.left + "px";
-    modelMenu.style.bottom = (window.innerHeight - anchor.top + gap) + "px";
-    modelMenu.style.maxHeight = Math.max(0, anchor.top - gap - margin) + "px";
+    modelMenu.style.bottom = (window.innerHeight - top + gap) + "px";
+    modelMenu.style.maxHeight = Math.max(0, top - gap - margin) + "px";
   }
   window.addEventListener("resize", positionModelMenu);
   const modelPositionObserver = new ResizeObserver(positionModelMenu);
   modelPositionObserver.observe(host.modelButton);
   modelPositionObserver.observe(document.querySelector(".composer-region"));
   modelPositionObserver.observe(document.getElementById("status-bar"));
+  for (const line of statusLines) modelPositionObserver.observe(line);
 
 
   function renderModelSettings(menu, _preserveScope = false, globalEditor = false) {
@@ -847,13 +629,15 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       legend.className = "agent-model-name";
       legend.textContent = state.role !== "main" && state.capturedRun ? t("ui.next.message.model") : label;
       legend.prepend(createAgentRoleIcon(state.role === "main" ? role : state.role));
+      // Owners keep their own models (Human 2026-11-30): a ? tip on the Conductor row says it sets the Conductor only.
+      if (state.role === "main" && state.conductorChat === true && role === "router") legend.append(globalThis.AgentFactoryComponents.helpTip(t("ui.conductor.ownerModels"), { label: t("helpTip.label") }));
       row.append(legend);
       for (const field of ["model", "reasoningEffort", "fast"]) {
         const own = role === "main" ? (field === "model" ? state.model : field === "reasoningEffort" ? state.reasoning : state.fastMode) : state.agentModels?.[role]?.[field];
         // Optional Work profiles start from their fallback role (Worker from Expert, Explorer/Scribe from Worker), never from Main's model.
         const current = field === "fast" ? effectiveAgentValue(role, field) : own || effectiveAgentValue(role, field) || inheritedAgentValue(role, field);
         const selectedModel = field === "model" ? current : effectiveAgentValue(role, "model") || inheritedAgentValue(role, "model");
-        if (field === "fast" && !fastCapable(selectedModel)) { row.append(createFastPlaceholder()); continue; }
+        if (field === "fast" && !fastCapable(selectedModel)) { row.append(createFastPlaceholder(selectedModel)); continue; }
         row.append(createAgentSettingControl(role, label, field, current, value => {
           state.agentSettingsScope = "chat";
           state.agentSettingsSet = "Chat";
@@ -884,132 +668,21 @@ globalThis.AgentFactoryChat.agentSettings = function (host) {
       section.append(row);
 
     }
-    // Owners keep their own models (Human 2026-11-30): the Conductor row says it sets the Conductor only.
-    if (state.role === "main" && state.conductorChat === true) {
-      const note = document.createElement("div");
-      note.className = "agent-settings-note";
-      note.textContent = t("ui.conductor.ownerModels");
-      section.append(note);
-    }
     menu.append(presetNode("agent-preset-content"));
     restoreFocus();
   }
 
-  // The Human's per-project periodic documents check; each check is a read-only Explorer report.
-  function createDocsAuditSetting() {
-    const row = document.createElement("div");
-    row.className = "agent-permissions-row";
-    const legend = document.createElement("div");
-    legend.className = "agent-permissions-heading";
-    const name = document.createElement("strong");
-    name.textContent = t("ui.docs.audit");
-    legend.append(name);
-    const select = document.createElement("select");
-    select.dataset.setting = "docs-audit";
-    select.setAttribute("aria-label", t("ui.docs.audit"));
-    for (const value of ["off", "daily", "weekly", "custom"]) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = t("ui.docs.audit." + value);
-      option.selected = value === (state.docsAuditInterval || "off");
-      select.append(option);
-    }
-    const controls = document.createElement("div");
-    controls.className = "docs-audit-controls";
-    const save = () => {
-      if ([...controls.querySelectorAll("input")].some(input => !input.reportValidity())) return;
-      const interval = select.value;
-      const time = controls.querySelector('[data-setting="docs-audit-time"]')?.value;
-      const weekday = controls.querySelector('[data-setting="docs-audit-weekday"]')?.value;
-      const hours = controls.querySelector('[data-setting="docs-audit-hours"]')?.value;
-      state.docsAuditInterval = interval;
-      state.docsAuditPending = false;
-      state.docsAuditSchedule = { interval, ...(time ? { time } : {}), ...(weekday !== undefined ? { weekday: Number(weekday) } : {}), ...(hours !== undefined ? { hours: Number(hours) } : {}) };
-      vscode.postMessage({ ...state.docsAuditSchedule, type: "docsAudit.set" });
-    };
-    const field = (key, input) => {
-      const label = document.createElement("label");
-      const caption = document.createElement("span");
-      caption.textContent = t("ui.docs.audit." + key);
-      input.dataset.setting = "docs-audit-" + key;
-      input.setAttribute("aria-label", caption.textContent);
-      input.addEventListener("change", save);
-      label.append(caption, input); controls.append(label);
-    };
-    const renderControls = () => {
-      controls.replaceChildren();
-      controls.hidden = select.value === "off";
-      const schedule = state.docsAuditSchedule || {};
-      if (select.value === "daily" || select.value === "weekly") {
-        const time = document.createElement("input");
-        // A legacy elapsed schedule has no clock time until the user chooses one.
-        time.type = "time"; time.required = true; time.value = schedule.time || (schedule.interval === select.value ? "" : "09:00");
-        field("time", time);
-        if (select.value === "weekly") {
-          const weekday = document.createElement("select");
-          for (let day = 0; day < 7; day++) {
-            const option = document.createElement("option");
-            option.value = String(day); option.textContent = t("ui.docs.audit.weekday." + day);
-            option.selected = day === (schedule.weekday ?? 1); weekday.append(option);
-          }
-          field("weekday", weekday);
-        }
-      } else if (select.value === "custom") {
-        const hours = document.createElement("input");
-        hours.type = "number"; hours.min = "1"; hours.step = "1"; hours.required = true; hours.value = String(schedule.hours || 3);
-        field("hours", hours);
-      }
-    };
-    select.addEventListener("change", () => { renderControls(); save(); });
-    renderControls();
-    row.append(legend, select, controls);
-    return row;
-  }
+  // The row controls and the model picker live in model-picker.js (unit 30).
+  const { createAgentSettingControl } = globalThis.AgentFactoryChat.modelPicker({
+    t, fastModeButton, currentCapabilities, settingOptions, reasoningDisplayLabel, createId, uiLocale,
+    semanticRoles: SEMANTIC_ROLES, imageRoles: IMAGE_ROLES, modelRoute, modelVendor, modelOptionLabel, lockedProvider
+  });
 
-  function renderGeneralSettings() {
-    const menu = document.getElementById("general-permissions");
-    menu.replaceChildren();
-    if (state.role === "main") {
-      const title = document.createElement("strong");
-      title.className = "general-section-title";
-      title.textContent = t("general.execution");
-      menu.append(title);
-      const row = document.createElement("div");
-      row.className = "agent-permissions-row";
-      const legend = document.createElement("div");
-      legend.className = "agent-permissions-heading";
-      const name = document.createElement("strong");
-      name.textContent = t("ui.permissions");
-      legend.append(name);
-      const select = document.createElement("select");
-      select.dataset.setting = "permissions";
-      select.setAttribute("aria-label", t("ui.execution.permissions"));
-      for (const value of settingOptions.execution) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = executionModeName(value);
-        option.selected = value === (state.executionMode ?? "cli-default");
-        select.append(option);
-      }
-      const help = document.createElement("p");
-      help.id = "agent-permissions-description";
-      select.setAttribute("aria-describedby", help.id);
-      const explain = () => { help.textContent = executionModeExplanation(select.value); help.hidden = !help.textContent; };
-      explain();
-      select.disabled = state.running;
-      select.addEventListener("change", function () {
-        if (state.running) return;
-        state.executionMode = select.value;
-        vscode.postMessage({ type: "execution.select", mode: select.value });
-        explain(); renderStatusBar(); persist(); saveComposerSettings();
-      });
-      row.append(legend, select, help);
-      menu.append(row);
-      menu.append(createDocsAuditSetting());
-    }
-    if (state.role === "main") renderModelSettings(document.getElementById("global-agent-settings"), true, true);
-    host.chatProviders.renderProviderSettings();
-  }
+  // Execution permissions and the documents check rows live in general-permissions.js (unit 30).
+  const { renderGeneralSettings } = globalThis.AgentFactoryChat.generalPermissions({
+    state, t, vscode, settingOptions, executionModeName, executionModeExplanation, renderStatusBar, persist, saveComposerSettings,
+    renderModelSettings, get chatProviders() { return host.chatProviders; }
+  });
 
   return {
     get agentPresetBusy() { return agentPresetBusy; },

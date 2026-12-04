@@ -71,9 +71,6 @@
   } };
   const center = globalThis.AgentFactoryChat.maestro({ state, t, vscode: workVscode, persist, language, inline: true,
     onClose() { workDetail?.close(); }, onNavigate(item) { workDetail?.select(item, true, "controls"); } });
-  // The conductor queue section reads the same projection rows and versions as the chats.
-  const conductorQueue = globalThis.AgentFactoryChat.conductorQueue({ state: { timeline: [] }, t, vscode: workVscode, renderAll() {}, persist() {},
-    renderAssistant() {}, boardContainer: document.getElementById("conductor-queue-workers"), showWorkers: true, contextual: true });
   const rolePools = globalThis.AgentFactoryRolePools?.({ container: document.getElementById("role-pools"), vscode: workVscode, language, contextual: true });
   const performers = globalThis.AgentFactoryPerformers?.({ container: document.getElementById("performers"), vscode: workVscode, language, contextual: true });
   const workspace = document.getElementById("maestro-workspace");
@@ -130,7 +127,7 @@
   const flows = globalThis.AgentFactoryControlFlow({ container: flowSection, vscode: documentVscode, t, show: showFlows, teamRooms, saved: flowCollapsed, sessionCount: flowSessionCount, persistSessionCount(value) { flowSessionCount = value; persist(); vscode.postMessage({ type: "control.flow.sessionLimit", count: value }); }, onSessionDisplay(value) { flowSessionCount = value.count; persist(); }, perSession: flowPerSession, persistPerSession(value) { flowPerSession = value; persist(); }, openDetail(item, tab) { workDetail?.select(item, true, tab); }, onModel(model) { workDetail?.update(model); },
     persist(value) { flowCollapsed = value; persist(); vscode.postMessage({ type: "control.flow.collapsed", ids: value }); } });
   workDetail = globalThis.AgentFactoryWorkDetail({ container: flowSection, vscode, t, language, saved: saved.work, persist,
-    onSelection(item) { center.showControls(item); performers?.setContext(item); rolePools?.setContext(item); conductorQueue.setContext(item); },
+    onSelection(item) { center.showControls(item); performers?.setContext(item); rolePools?.setContext(item); },
     onClose() { state.centerDetailOpen = false; } });
   // The conductor tools share the header row with the refresh button.
   const flowTools = flows.toolbar;
@@ -235,8 +232,6 @@
       center.workerOrderResult(message);
     } else if (message.type === "host.notice") {
       center.showNotice(message.text);
-    } else if (message.type === "conductor.state" || message.type === "conductor.snapshot" || message.type === "conductor.feed") {
-      conductorQueue.receive(message);
     }
   });
   // The tab's loading screen (src/infrastructure/vscode/webview-loading.ts) stays until the screen shown has drawn
