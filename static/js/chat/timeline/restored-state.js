@@ -146,7 +146,11 @@ globalThis.AgentFactoryChat.restoredState = function (host) {
     return { parentAgentId: value.parentAgentId, agentId: value.agentId, runId: value.runId,
       ...(typeof value.model === "string" && value.model.trim() ? { model: value.model } : {}),
       ...(typeof value.reasoningEffort === "string" && value.reasoningEffort.trim() ? { reasoningEffort: value.reasoningEffort } : {}),
-      ...(["work", "workLight", "explore", "scribe", "designer"].includes(value.workProfile) ? { workProfile: value.workProfile } : {}) };
+      ...(["work", "workLight", "explore", "scribe", "designer"].includes(value.workProfile) ? { workProfile: value.workProfile } : {}),
+      // The run's recorded status and the plugin's judgement the helper window's header reads (helper screens L7).
+      ...(typeof value.status === "string" && value.status.trim() ? { status: value.status } : {}),
+      ...(value.judgement && ["active", "ended", "decisionOpen"].every(name => typeof value.judgement[name] === "boolean")
+        ? { judgement: { active: value.judgement.active, ended: value.judgement.ended, decisionOpen: value.judgement.decisionOpen } } : {}) };
   }
 
   function normalizeModelFastModes(value) {

@@ -28,11 +28,10 @@
   background: var(--af-muted); }
 
 /* Running dot: a soft breathing core with two staggered rings radiating outward; transforms only, so the row never shifts. */
-.agent-progress.is-progressing .run-status-pulse, .task-flow-state[data-pulse="true"] > .run-status-pulse {
+.agent-progress.is-progressing .run-status-pulse {
   background: var(--run-status-active-color); }
 
-.agent-progress.is-progressing .run-status-pulse::before, .agent-progress.is-progressing .run-status-pulse::after,
-.task-flow-state[data-pulse="true"] > .run-status-pulse::before, .task-flow-state[data-pulse="true"] > .run-status-pulse::after {
+.agent-progress.is-progressing .run-status-pulse::before, .agent-progress.is-progressing .run-status-pulse::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -92,43 +91,19 @@
     -webkit-text-fill-color: currentColor; }
 }
 
-/* Ordered task snapshots shared by the conversation and task-status panel. */
-.task-flow { margin: 10px 0; padding: 12px; min-width: 0; }
-.task-flow > strong { display: block; margin-bottom: 12px; overflow-wrap: anywhere; }
-.task-flow-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 8px; min-width: 0; font-size: 11px; }
-.task-flow-summary > * { overflow-wrap: anywhere; min-width: 0; }
-.task-flow-summary-assignments { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.task-flow-current { margin: 0 0 12px; overflow-wrap: anywhere; font-size: 12px; }
-.task-flow-list { list-style: none; margin: 0; padding: 2px 2px 8px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 22px; overflow-x: auto; }
-/* The live panel uses the available width as a compact, vertically stacked task list. */
-
-.task-flow-step { position: relative; min-width: 0; padding: 0; border-radius: 6px; background: var(--vscode-editor-background); }
-.task-flow-step + .task-flow-step::before { content: ""; position: absolute; left: -22px; top: calc(50% - 1px); width: 22px; height: 2px; background: var(--af-muted); opacity: .5; }
-.task-flow-step + .task-flow-step::after { content: ""; position: absolute; left: -9px; top: calc(50% - 4px); width: 6px; height: 6px; border-right: 2px solid var(--af-muted); border-bottom: 2px solid var(--af-muted); transform: rotate(-45deg); }
-.task-flow-disclosure { min-width: 0; }
-.task-flow-disclosure > summary {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto 12px;
-  min-height: 40px;
-  padding: 8px;
-  align-items: center;
-  gap: 8px;
-  list-style: none;
-  cursor: pointer; }
-.task-flow-disclosure > summary::-webkit-details-marker { display: none; }
-.task-flow-disclosure > summary::after { content: "›"; grid-column: 4; justify-self: center; color: var(--af-muted); }
-.task-flow-disclosure[open] > summary::after { transform: rotate(90deg); }
-.task-flow-disclosure > summary:focus-visible {--af-focus-offset: -2px; border-radius: 6px; }
-.task-flow-number { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--vscode-widget-border, #666); border-radius: 50%; font-size: 11px; }
-.task-flow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-flow-state { grid-column: 3; color: var(--af-muted); font-size: 11px; white-space: nowrap; }
-
-.task-flow-step:is([data-status="running"], [data-status="verifying"]) { outline: 1px solid var(--vscode-focusBorder, #007acc); }
-
-/* Progress is carried by the status dot; titles keep the readable foreground. */
-
-.task-flow-step[data-status="failed"] .task-flow-state { color: var(--vscode-errorForeground); }
-.task-flow-step[data-status="completed"] .task-flow-number { border-color: var(--vscode-testing-iconPassed, #73c991); }
+/* Task cards (helper screens HF, H5): the task list Main announced, in the conversation. Each task is the common list row
+   with its state mark (af-list-row, af-state-mark), the same row the helper column shows a helper with; badges count the
+   tasks and their states. The card keeps the theme's surface and border; no state colours a border or an outline.
+   JS: static/js/chat/helpers/task-flow.js. */
+.task-flow { display: grid; gap: var(--af-space-1); margin: 10px 0; padding: var(--af-space-1); min-width: 0; }
+.task-flow-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--af-space-1); min-width: 0; padding: var(--af-space-1) var(--af-space-2) 0; }
+.task-flow-title { flex: 1 1 12ch; min-width: 0; margin-inline-end: var(--af-space-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--af-foreground); font-weight: 600; }
+.task-flow-list { display: grid; min-width: 0; }
+/* A task with no helper or run to show is still read in full: its state is information, not a disabled action. */
+.task-flow-task[aria-disabled="true"] { opacity: 1; cursor: default; }
+.task-flow-task[aria-disabled="true"]:hover { background: transparent; }
+.task-flow-current { margin: 0; padding: 0 var(--af-space-2); overflow-wrap: anywhere; font-size: 12px; }
+.task-flow-close { justify-self: start; margin-inline-start: var(--af-space-2); }
 
 .task-history { min-width: 0; border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border)); margin-top: 5px; padding-top: 5px; }
 .task-history > summary { list-style: none; cursor: pointer; align-items: center; gap: 10px; }
@@ -156,26 +131,9 @@
 /* Task history and contracts: one flyout, two tabs; the frame stays fixed and each panel scrolls. */
 .task-history-list.is-flyout { display: flex; flex-direction: column; overflow: hidden; padding: 0 5px 5px; }
 
-.task-flow-detail { display: grid; gap: 8px; padding: 0 8px 10px 40px; min-width: 0; }
-.task-flow-description { font-size: 11px; min-width: 0; }
-.task-flow-description strong { display: block; margin-bottom: 6px; color: var(--af-muted); font-weight: 500; }
-.task-flow-description div { white-space: pre-wrap; overflow-wrap: anywhere; }
-.task-flow-detail .task-flow-open { justify-self: start; }
-.task-flow-single { min-width: 0; overflow: hidden; border: 1px solid var(--vscode-focusBorder, #007acc); border-radius: 8px; background: var(--vscode-editor-background); }
-.task-flow-single > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto 12px; gap: 8px; align-items: center; min-width: 0; padding: 10px; cursor: pointer; list-style: none; }
-.task-flow-single > summary::-webkit-details-marker { display: none; }
-.task-flow-single > summary::after { content: "›"; grid-column: 3; justify-self: center; color: var(--af-muted); }
-.task-flow-single[open] > summary::after { transform: rotate(90deg); }
-.task-flow-single > summary:focus-visible {--af-focus-offset: -2px; }
-.task-flow-single-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.task-flow-single .task-flow-state { grid-column: auto; flex: 0 0 auto; }
-.task-flow-assignments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; min-width: 0; }
-.task-flow-assignment { padding: 2px 6px; border: 1px solid var(--vscode-widget-border, #666); border-radius: 999px; color: var(--af-muted); font-size: 10px; white-space: nowrap; }
-.task-flow-assignment[data-assigned="true"] { border-color: color-mix(in srgb, var(--vscode-testing-iconPassed, #73c991) 65%, var(--vscode-widget-border, #666)); color: var(--af-foreground); }
-.task-flow-single .task-flow-detail { padding: 0 10px 10px; }
 /* Revision-limit decision: neutral surface like the cards around it; no status colour or coloured border. */
 .task-flow-decision { display: grid; gap: 8px; min-width: 0; margin-top: 6px; padding: 10px; border: 1px solid var(--vscode-widget-border, #555); border-radius: 8px; background: var(--vscode-editor-background); font-size: 12px; }
-.task-flow > .task-flow-decision { margin: 0 0 8px; }
+.task-flow > .task-flow-decision { margin: 0 var(--af-space-1); }
 .task-flow-decision-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
 .task-flow-decision-title { font-weight: 500; }
 .task-flow-decision-revisions, .task-flow-decision-count { color: var(--af-muted); font-size: 11px; white-space: nowrap; }
@@ -188,14 +146,6 @@
 
 .task-flow-decision-action:focus-visible {--af-focus-offset: 1px; }
 .task-flow-decision-action:disabled { opacity: .55; cursor: default; }
-@media (max-width: 420px) {
-  .task-flow-single > summary { grid-template-columns: minmax(0, 1fr) 12px; }
-  .task-flow-single > summary::after { grid-column: 2; grid-row: 1; }
-  .task-flow-assignments { grid-column: 1 / -1; justify-content: flex-start; }
-}
-
-.task-flow-open { grid-column: 1 / -1; justify-self: start; max-width: 100%; white-space: normal; }
-
 #contract-list-list { overflow-y: auto; overflow-x: hidden; box-sizing: border-box; }
 #contract-list-list .contract-list-entry { display: flex; flex-direction: column; align-items: stretch; gap: 4px; white-space: normal; padding: 10px; min-width: 0; border-radius: 4px; }
 .contract-list-entry + .contract-list-entry { border-top: 1px solid var(--vscode-panel-border, #454545); }
@@ -203,104 +153,4 @@
 .contract-list-metadata { font-size: 11px; color: var(--af-muted); overflow-wrap: anywhere; }
 
 .task-flow-stop-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; grid-column: 2 / -1; grid-row: 2; }
-.task-flow-single .task-flow-stop-controls { grid-column: 1 / -1; grid-row: 3; }
 .task-flow-stop-error { color: var(--vscode-errorForeground); font-size: 11px; overflow-wrap: anywhere; min-width: 0; }
-
-/* Readable text carries the meaning; a small theme-coloured dot marks the state. */
-
-/* Override the old accent text: status text keeps the theme's readable foreground. */
-
-/* While its run executes, the row's dot is the header's pulse element in the row's status colour. */
-
-/* One shared grid: content-sized identity columns align across every live task row. */
-#run-details { container: task-rows / inline-size; }
-/* The history list is a narrower flyout; it keeps one-line rows until it is genuinely narrow. */
-
-/* Expanded details occupy their own full-width line below the row. */
-
-/* Divided rows, no cards: only hover, focus and expansion tint the background. */
-
-/* The disclosure chevron leads the row. */
-
-/* Title leads; role and model recede to supporting tones. */
-.task-flow-row > :is(.task-flow-single-title, .task-flow-name) {
-  grid-column: 2; grid-row: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--af-foreground); font-size: 12px; font-weight: 600; }
-.task-flow-row > .task-flow-agent {
-  grid-column: 3; grid-row: 1; justify-self: start; min-width: 0; max-width: 100%;
-  padding: 0 6px; border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #666) 70%, transparent);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default;
-  color: var(--af-muted); font-size: 10px; line-height: 14px; }
-
-/* Role tint: text only, kept clear of the blue/green/red status colours; the border stays neutral. */
-/* Each recorded role has its own hue (purple, cyan, yellow, magenta, orange), kept clear of the blue/green/red status colours. */
-
-.task-flow-row > button.task-flow-agent { cursor: pointer; background: transparent; font-family: inherit; }
-.task-flow-row > button.task-flow-agent:focus-visible {--af-focus-offset: 1px; }
-.task-flow-row > .task-flow-model {
-  grid-column: 3; grid-row: 2; min-width: 0; max-width: 16ch;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--af-muted); font-size: 11px; }
-.task-flow-row > .task-flow-state { grid-column: 5; grid-row: 1; }
-
-/* Two lines per task: title | worker | verifier | status | action, then activity | worker model | verifier model | steps. */
-
-.task-flow-row > .task-flow-agent[data-stage="verification"] { grid-column: 4; }
-.task-flow-row > .task-flow-model[data-stage="verification"] { grid-column: 4; }
-.task-flow-row > :is(.task-flow-agent, .task-flow-model)[data-waiting="true"] { opacity: .55; }
-.task-flow-row > .task-flow-activity {
-  grid-column: 2; grid-row: 2; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--af-muted); font-size: 11px; }
-/* Steps sit under the status text, past its dot. */
-.task-flow-row > .task-flow-progress {
-  grid-column: 5; grid-row: 2; padding-inline-start: 13px;
-  color: var(--af-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* A running stage's model carries Main's working text scan. */
-
-/* One action slot: stop while the task is active, then delete; whichever applies stays visible. */
-.task-flow-row > .task-flow-stop-controls {
-  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center;
-  grid-column: 6; grid-row: 1; align-self: center; justify-self: end; gap: 4px; min-width: 0; }
-.task-flow-stop-controls > button { min-width: 0; white-space: nowrap; }
-/* The second-line icon sits under the stop/delete action, in the same column. */
-.task-flow-row > .task-flow-session {
-  grid-column: 6; grid-row: 2; justify-self: end; align-self: center;
-  display: inline-grid; place-items: center; width: 22px; height: 16px; padding: 0;
-  border: 0; border-radius: 4px; background: transparent; color: var(--af-muted); }
-.task-flow-row > .task-flow-session svg {width: var(--af-icon-size-small);height: var(--af-icon-size-small); }
-.task-flow-row > button.task-flow-session { cursor: pointer; }
-.task-flow-row > button.task-flow-session:hover { color: var(--vscode-icon-foreground, var(--af-foreground)); background: var(--af-hover-background); }
-.task-flow-row > button.task-flow-session:focus-visible {--af-focus-offset: -1px; }
-.task-flow-row > .task-flow-stop-error { grid-column: 2 / -1; grid-row: 3; contain: inline-size; }
-.task-flow-row :is(.task-flow-dismiss, .task-flow-stop) {
-  display: inline-grid; place-items: center; width: 22px; height: 16px; padding: 0;
-  border: 0; border-radius: 4px; background: transparent; color: var(--vscode-icon-foreground, var(--af-foreground));
-  cursor: pointer; }
-.task-flow-row .task-flow-stop svg { width: 12px; height: 12px; fill: currentColor; stroke: none; }
-.task-flow-row .task-flow-stop:disabled { opacity: .45; cursor: default; }
-.task-flow-row .task-flow-stop:not(:disabled):hover { background: var(--af-hover-background); }
-.task-flow-row .task-flow-stop:focus-visible {--af-focus-offset: -1px; }
-.task-flow-row .task-flow-dismiss svg {width: var(--af-icon-size-small);height: var(--af-icon-size-small); }
-.task-flow-row .task-flow-dismiss { color: var(--af-muted); }
-.task-flow-row .task-flow-dismiss:hover { color: var(--vscode-icon-foreground, var(--af-foreground)); background: var(--af-hover-background); }
-.task-flow-row .task-flow-dismiss:focus-visible {--af-focus-offset: -1px; }
-
-/* Narrow panels: title and action, the activity line, then status | worker | verifier over steps | models. */
-@container task-rows (max-width: 520px), task-history (max-width: 360px) {
-  /* Status, worker and verifier take their content width; a flexible gap precedes the action slot. */
-
-  .task-flow-row > :is(.task-flow-single-title, .task-flow-name) { grid-column: 2 / 6; }
-  .task-flow-row > .task-flow-stop-controls { grid-column: 6; grid-row: 1; }
-  .task-flow-row > .task-flow-session { grid-column: 6; grid-row: 2; }
-  .task-flow-row > .task-flow-activity { grid-column: 2 / 6; grid-row: 2; }
-  .task-flow-row > .task-flow-state { grid-column: 2; grid-row: 3; justify-self: start; }
-  .task-flow-row > .task-flow-progress { grid-column: 2; grid-row: 4; }
-  .task-flow-row > .task-flow-agent { grid-column: 3; grid-row: 3; }
-  .task-flow-row > .task-flow-model { grid-column: 3; grid-row: 4; max-width: 10ch; }
-  .task-flow-row > .task-flow-agent { max-width: 10ch; }
-  .task-flow-row > .task-flow-stop-error { grid-row: 5; }
-  .task-flow-row > :is(.task-flow-agent, .task-flow-model)[data-stage="verification"] { grid-column: 4; }
-
-}

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { readChatSource, runChatInNewContext as runInNewContext } from "../support/chat-source.mjs";
 
 const source = await readChatSource();
@@ -32,7 +33,9 @@ test('task-flow aggregation reuses unchanged histories and invalidates all input
   assert.equal(context.getFlows().length, 0);
 });
 
-const workflowState = source.slice(source.indexOf('  function workflowEnded('), source.indexOf('  function childTaskName('));
+// The plugin's judgement and the one reading of it (state-mark.js runState) that every card rule below uses.
+const runStateSource = source.slice(source.indexOf('  function judgedValues('), source.indexOf('  // Announced flows stay first'));
+const workflowState = runStateSource + source.slice(source.indexOf('  function workflowEnded('), source.indexOf('  function childTaskName('));
 test('only terminal driver states mark an engine workflow as ended', () => {
   const context = {};
   runInNewContext(workflowState + '\nglobalThis.ended = workflowEnded;', context);
@@ -43,6 +46,9 @@ test('only terminal driver states mark an engine workflow as ended', () => {
     assert.equal(context.ended({ engine: true, engineStatus: status }), false, String(status));
   }
   assert.equal(context.ended({ engine: false, engineStatus: 'completed' }), false, 'direct cards follow their exact run state');
+  // The plugin's judgement wins over the recorded status (H8).
+  assert.equal(context.ended({ engine: true, engineStatus: 'needs-human-decision', judgement: { active: false, ended: true, decisionOpen: false } }), true);
+  assert.equal(context.ended({ engine: true, engineStatus: 'completed', judgement: { active: true, ended: false, decisionOpen: false } }), false);
 });
 
 const dismissal = source.slice(source.indexOf('  function createTaskDismiss('), source.indexOf('  function taskStopKey('));
@@ -105,7 +111,7 @@ test('confirmed deletion removes both stages and stale snapshots, keeps Main pro
   assert.deepEqual(Array.from(restored.state.taskFlows[0].tasks, task => task.id), ['other']);
 });
 
-const slotSource = source.slice(source.indexOf('  function liveTaskStatus('), source.indexOf('  function summarizeTaskFlow('))
+const slotSource = source.slice(source.indexOf('  function liveTaskStatus('), source.indexOf('  function recordedWorkProfile('))
   + source.slice(source.indexOf('  function createTaskDismiss('), source.indexOf('  function finishTaskStop('))
   + workflowState;
 function slotView(state) {
@@ -182,36 +188,49 @@ test('a stage row never offers delete while another stage of its task is active'
   assert.deepEqual(slot(flow, [work, verify]).buttons, ['task-flow-dismiss'], 'single-task summary shows delete once ended');
 });
 
-const badgeSource = source.slice(source.indexOf('  function createTaskStatus('), source.indexOf('  function createSingleTaskFlowCard('));
-test('status badges preserve runtime data and distinguish exact lifecycle, waiting and Verification outcomes', () => {
-  const state = { childAgents: [] };
-  const context = { state, t: key => key, acceptedTaskAgent: () => true,
-    document: { createElement() { return { dataset: {}, attributes: {}, setAttribute(k, v) { this.attributes[k] = v; } }; } } };
-  runInNewContext(badgeSource, context);
-  const task = { title: 'Fixture', sessionAgentId: 'worker', sessionRunId: 'run-one', sessionRole: 'work', status: 'pending' };
-  for (const observed of ['accepted', 'queued', 'starting', 'cancelling']) {
-    state.childAgents = [{ agentId: 'worker', runId: 'run-one', status: observed }];
-    const before = JSON.stringify({ state, task });
-    const label = context.createTaskStatus(task, {}, 'pending', true);
-    assert.equal(label.textContent, 'flow.display.' + observed);
-    assert.equal(label.dataset.observedStatus, observed);
-    assert.equal(label.attributes.role, 'status');
-    assert.equal(JSON.stringify({ state, task }), before);
-  }
-  state.childAgents = [{ agentId: 'worker', runId: 'different-run', status: 'starting' }];
-  assert.equal(context.createTaskStatus(task, {}, 'pending', true).textContent, 'flow.status.pending', 'Another run cannot supply lifecycle');
-  state.childAgents = [];
-  assert.equal(context.createTaskStatus({ status: 'pending' }, {}, 'pending', true).textContent, 'flow.status.pending', 'Unassigned waiting is not fabricated preparation');
-  assert.equal(context.createTaskStatus(task, {}, 'completed', true).title, 'flow.status.detail.completed', 'Work completion is not a verification pass');
-  const verify = { ...task, sessionRole: 'verification' };
-  assert.equal(context.createTaskStatus(verify, {}, 'completed', true).textContent, 'flow.display.verification.completed');
-  assert.equal(context.createTaskStatus(verify, {}, 'completed', true).title, 'flow.status.detail.verification.completed');
-  assert.equal(context.createTaskStatus(task, {}, 'blocked', true).textContent, 'flow.status.blocked');
-  assert.equal(context.createTaskStatus(task, { engineStatus: 'needs-human-decision' }, 'blocked', true).textContent, 'flow.display.needs-human-decision');
-  assert.equal(context.createTaskStatus({ ...task, id: 'current' }, { engineStatus: 'needs-human-decision', decisionTaskId: 'current' }, 'running', true).textContent, 'flow.display.needs-human-decision');
-  assert.equal(context.createTaskStatus({ ...task, id: 'later' }, { engineStatus: 'needs-human-decision', decisionTaskId: 'current' }, 'pending', true).textContent, 'flow.status.pending', 'A different task does not inherit the loop decision');
-  assert.equal(context.createTaskStatus({ ...task, id: 'current' }, { engineStatus: 'needs-human-decision', decisionTaskId: 'current' }, 'completed', true).textContent, 'flow.status.completed', 'A finished Work does not inherit a later decision');
-  state.childAgents = [{ agentId: 'worker', runId: 'run-one', status: 'needs-human-decision' }];
-  assert.equal(context.createTaskStatus(task, {}, 'blocked', true).textContent, 'flow.display.needs-human-decision');
-  assert.equal(context.createTaskStatus(task, {}, 'running', false).textContent, 'flow.status.running', 'Historical rendering is unchanged');
+const stateSource = workflowState + source.slice(source.indexOf('  function liveTaskStatus('), source.indexOf('  function recordedWorkProfile('))
+  + source.slice(source.indexOf('  function logicalTasks('), source.indexOf('  // One task: the helper column'));
+test('a task card reads the loop the task is on, else its run, else its recorded status, never changing them', () => {
+  const state = { childAgents: [], workflows: [] };
+  const context = { state, acceptedTaskAgent: agent => Boolean(agent.runId), validTaskFlowId: value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) };
+  // The page loads the execution references before the chat; the loop's current run is read through them (managedView).
+  runInNewContext(readFileSync(new URL('../../static/js/execution-references.js', import.meta.url), 'utf8') + stateSource, context);
+  const work = { id: 'task-one', title: 'Task', sessionRole: 'work', sessionAgentId: 'worker', sessionRunId: 'run-one', status: 'running' };
+  const loop = (engineStatus, extra = {}) => ({ id: 'flow', engine: true, loopId: 'loop-one', workAgentId: 'worker', engineStatus, integrationTaskId: 'task-one', tasks: [work], ...extra });
+  const read = (flow, stages = flow.tasks) => {
+    const before = JSON.stringify({ state, flow });
+    const shown = context.taskState(flow, stages);
+    assert.equal(JSON.stringify({ state, flow }), before, 'reading a state changes nothing');
+    return [shown.kind, shown.labelKey];
+  };
+  state.workflows = [{ loopId: 'loop-one', workAgentId: 'worker', status: 'active', workflow: { id: 'flow', index: 0, tasks: [{ id: 'task-one', workRunId: 'run-one', workStatus: 'running' }] } }];
+  state.childAgents = [{ agentId: 'worker', runId: 'run-one', role: 'work', status: 'running' }];
+  assert.deepEqual(read(loop('active')), ['working', 'conductorFlow.status.running']);
+  state.childAgents[0].status = 'starting';
+  assert.deepEqual(read(loop('active')), ['starting', 'helper.starting'], 'a loop at work names its current run, starting until it runs');
+  assert.deepEqual(read(loop('needs-human-decision')), ['question', 'conductorFlow.phase.input']);
+  assert.deepEqual(read(loop('needs-human-decision', { judgement: { active: false, ended: true, decisionOpen: false } })), ['stopped', 'runState.released'],
+    'the plugin judgement wins: an ended loop leaves its question unanswerable');
+  assert.deepEqual(read(loop('runtime-error')), ['failed', 'conductorFlow.status.failed']);
+  assert.deepEqual(read(loop('completed')), ['done', 'conductorFlow.status.completed']);
+  // A task the loop is not on reads its own stage; one left behind by an ended loop no longer waits.
+  const later = { id: 'task-two', title: 'Later', sessionRole: 'work', status: 'pending' };
+  assert.deepEqual(read(loop('active', { tasks: [work, later] }), [later]), ['waiting', 'conductorFlow.status.waiting']);
+  assert.deepEqual(read(loop('cancelled', { tasks: [work, later] }), [later]), ['stopped', 'conductorFlow.status.cancelled']);
+  // A dispatched run reads its own state and judgement; another run cannot supply it.
+  const run = { id: 'run-task', title: 'Run', agentId: 'worker', runId: 'run-one', status: 'pending' };
+  state.childAgents = [{ agentId: 'worker', runId: 'run-one', role: 'work', status: 'failed' }];
+  assert.deepEqual(read({ id: 'direct', tasks: [run] }), ['failed', 'conductorFlow.status.failed']);
+  state.childAgents = [{ agentId: 'worker', runId: 'run-one', role: 'work', status: 'needs-human-decision', judgement: { active: false, ended: false, decisionOpen: true } }];
+  assert.deepEqual(read({ id: 'direct', tasks: [run] }), ['question', 'conductorFlow.phase.input']);
+  state.childAgents = [{ agentId: 'worker', runId: 'other-run', role: 'work', status: 'running' }];
+  assert.deepEqual(read({ id: 'direct', tasks: [run] }), ['waiting', 'conductorFlow.status.waiting']);
+  // An announced task with no run reads what Main recorded.
+  assert.deepEqual(read({ id: 'plan', tasks: [{ id: 'a', title: 'A', status: 'completed' }] }), ['done', 'conductorFlow.status.completed']);
+  // Work completed: the task shows its Verification stage.
+  const verify = { id: 'task-one.verify', taskId: 'task-one', title: 'Task', sessionRole: 'verification', sessionAgentId: 'verifier', sessionRunId: 'verify-one', status: 'verifying' };
+  state.childAgents = [{ agentId: 'verifier', runId: 'verify-one', role: 'verification', status: 'running' }];
+  const staged = { id: 'direct', tasks: [{ ...work, id: 'task-one.work', taskId: 'task-one', status: 'completed' }, verify] };
+  assert.equal(context.taskState(staged, staged.tasks).selected, verify);
+  assert.deepEqual(read(staged), ['working', 'conductorFlow.status.running']);
 });

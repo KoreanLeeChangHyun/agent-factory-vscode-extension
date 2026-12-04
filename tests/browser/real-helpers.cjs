@@ -6,11 +6,14 @@ const { artifactDirectory } = require('../support/artifact-output.cjs');
 // layout is judged on what the user's own sessions show. Not a check: it needs input and writes captures to look at.
 //   AF_REAL_HELPERS  JSON { agentId, history: { conversationId?, messages }, agents, workflows, helperNumbers }, the chat's
 //                    history page and the host's `agents.list` body as the extension client reads them
-//   AF_REAL_SCENE    wide | question | failed | unread | starting | jump | notify | restore (default wide); notify lists the
-//                    helpers as recorded, then the question scene's change, so the chat tells the change
+//   AF_REAL_SCENE    wide | question | failed | unread | starting | jump | notify | restore | bench | scroll (default wide); notify
+//                    lists the helpers as recorded, then the question scene's change, so the chat tells the change; bench
+//                    prints the helper column's render times instead of a capture (benchColumn)
+//   AF_REAL_COLUMN_SCRIPT  another helper-column.js to serve in place of the current one
 //   AF_REAL_WIDTH / AF_REAL_HEIGHT, AF_REAL_THEME (dark | light | high-contrast), AF_REAL_OUT (the PNG to write),
 //   AF_REAL_SAVED (JSON merged into the saved chat state), AF_REAL_CLICK (a selector to press before the capture)
-// The question, failed and starting scenes change one real helper's state the way the runtime records it, because the
+// The question, failed and starting scenes change one real helper's state the way the runtime records it (a question with its
+// id, hash and time as tasks/decisions.py writes them), because the
 // records hold no helper in that state; the report of each capture says which helper was changed.
 const THEMES = {
   dark: { '--vscode-foreground': '#cccccc', '--vscode-editor-foreground': '#cccccc', '--vscode-editor-background': '#1f1f1f', '--vscode-editorWidget-background': '#202020',
@@ -56,7 +59,7 @@ function deriveScene(data, scene) {
   };
   const changed = [];
   if (['question', 'jump', 'notify'].includes(scene)) changed.push(change(active[1] || workflows[0], 'running', { status: 'needs-human-decision', phase: 'needs-human-decision', childStatus: 'needs-human-decision',
-    pendingDecision: { status: 'pending', question: '작성기 위 보조자 줄에 질문 수를 칩으로 보일까요, 아니면 질문마다 칩 하나씩 보일까요?' } }));
+    pendingDecision: { id: 'decision-scene', questionHash: 'a'.repeat(64), status: 'pending', createdAt: new Date(Date.now() - 4 * 60000).toISOString(), question: '작성기 위 보조자 줄에 질문 수를 칩으로 보일까요, 아니면 질문마다 칩 하나씩 보일까요?' } }));
   if (scene === 'failed') changed.push(change(active[2] || workflows[1], 'failed', { status: 'failed', phase: 'ended', childStatus: 'failed',
     terminalReason: { message: 'npm run check:boundaries failed: static/js/chat.js 801 lines (limit 800)' } }));
   if (scene === 'starting') changed.push(change(active[3] || workflows[2], 'pending', { status: 'active', phase: 'work-starting', childStatus: 'starting' }));
@@ -77,6 +80,88 @@ function liveTimeline(messages, workflows) {
   return timeline;
 }
 
+// Runs in the page before its scripts: each helper column render the host's messages start is timed with the layout it
+// leaves (a layout before it settles what earlier work left, so only the column's own is counted).
+function timeColumnRenders() {
+  const times = window.helperColumnRenderTimes = [];
+  const chat = window.AgentFactoryChat = window.AgentFactoryChat || {};
+  let factory;
+  Object.defineProperty(chat, 'helperColumn', { configurable: true, set: value => { factory = value; }, get: () => factory && (host => {
+    const api = factory(host), render = api.render;
+    api.render = (...args) => {
+      void document.body.offsetHeight;
+      const start = performance.now();
+      const result = render(...args);
+      void document.body.offsetHeight;
+      times.push(performance.now() - start);
+      return result;
+    };
+    return api;
+  }) });
+}
+
+// The helper column's render time on the same work before and after (helper-ux HC, H3; rule-performance 3): rounds of
+// the chat's agents.list (a) as recorded, (b) with one other helper at work whose activity changes each round, (c) with the
+// shown helper at work and its activity changing. The detail of the helper with the longest report is read scrolled
+// halfway down meanwhile; whether it stayed there through every round is reported (H2).
+//   AF_REAL_BENCH_ROUNDS (default 40), AF_REAL_BENCH_SCALE (copies of the recorded helpers under new loop IDs, default 1)
+function benchColumn(page, data) {
+  return page.evaluate(async ({ data, rounds, scale }) => {
+    const flows = [];
+    for (let copy = 0; copy < scale; copy++) for (const flow of data.workflows) flows.push(copy ? { ...flow, loopId: flow.loopId + '-copy' + copy } : flow);
+    const send = workflows => window.dispatchEvent(new MessageEvent('message', { data: { type: 'agents.list', agents: data.agents, workflows: structuredClone(workflows),
+      workflowsComplete: true, helperNumbers: data.helperNumbers } }));
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+    const at = flow => ({ ...flow, status: 'active', phase: 'work', workflow: { ...flow.workflow, tasks: flow.workflow.tasks.map((task, index) => index ? task
+      : { ...task, workStatus: 'running', workRun: { ...task.workRun, status: 'running', finishedAt: undefined, card: undefined, startedAt: new Date(Date.now() - 60000).toISOString() } }) } });
+    const working = (target, round) => flows.map(flow => {
+      if (flow.loopId !== target.loopId) return flow;
+      const changed = at(flow);
+      changed.workflow.tasks[0].workRun.activity = 'Reading part ' + round + ' of the change.';
+      return changed;
+    });
+    const detail = document.getElementById('helper-column-detail');
+    const pick = key => document.querySelector('#helper-column-list [data-helper-key="' + CSS.escape(key) + '"]')?.click();
+    // The helper whose detail overflows the most (the longest report as drawn) is the one read meanwhile.
+    send(flows);
+    await settle();
+    let longest, overflow = -1;
+    for (const flow of data.workflows) {
+      pick('helper:' + flow.loopId);
+      if (detail.scrollHeight - detail.clientHeight > overflow) { overflow = detail.scrollHeight - detail.clientHeight; longest = flow; }
+    }
+    const rows = document.querySelectorAll('#helper-column-list .af-list-row').length;
+    const measure = async (name, workflows, key) => {
+      send(flows);
+      await settle();
+      pick('helper:' + key);
+      await settle();
+      const top = Math.floor((detail.scrollHeight - detail.clientHeight) / 2);
+      detail.scrollTop = top;
+      const list = document.getElementById('helper-column-list');
+      list.scrollTop = list.scrollHeight;
+      const listTop = list.scrollTop, kept = [], listKept = [];
+      window.helperColumnRenderTimes.length = 0;
+      for (let round = 0; round < rounds; round++) {
+        send(workflows(round));
+        kept.push(detail.scrollTop);
+        listKept.push(list.scrollTop);
+        await settle();
+      }
+      const times = [...window.helperColumnRenderTimes].sort((left, right) => left - right);
+      const quantile = share => Number(times[Math.min(times.length - 1, Math.floor(times.length * share))].toFixed(3));
+      return { name, renders: times.length, medianMs: quantile(0.5), p95Ms: quantile(0.95), totalMs: Number(times.reduce((sum, time) => sum + time, 0).toFixed(1)),
+        scrollTop: top, scrollable: detail.scrollHeight > detail.clientHeight, scrollKept: kept.every(value => Math.abs(value - top) <= 1), scrollAfter: [...new Set(kept)].slice(0, 5),
+        listScrollTop: listTop, listScrollKept: listKept.every(value => Math.abs(value - listTop) <= 1) };
+    };
+    const other = flows.find(flow => flow.loopId !== longest.loopId);
+    return { helpers: flows.length, rows, longest: longest.loopId, overflow, results: [
+      await measure('refresh-as-recorded', () => flows, longest.loopId),
+      await measure('other-helper-progress', round => working(other, round), longest.loopId),
+      await measure('shown-helper-progress', round => working(longest, round), longest.loopId)] };
+  }, { data, rounds: Number(process.env.AF_REAL_BENCH_ROUNDS) || 40, scale: Number(process.env.AF_REAL_BENCH_SCALE) || 1 });
+}
+
 async function renderRealHelpers(page) {
   const file = process.env.AF_REAL_HELPERS;
   if (!file) throw new Error('Set AF_REAL_HELPERS to the JSON of a chat history page and its agents.list');
@@ -90,6 +175,10 @@ async function renderRealHelpers(page) {
   const saved = { panelId: 'real-helpers', role: 'main', agentId: data.agentId, conversationId: data.history.conversationId, runtimeAvailable: true, botVisible: false,
     timeline: restored ? [] : liveTimeline(messages, workflows), ...(process.env.AF_REAL_SAVED ? JSON.parse(process.env.AF_REAL_SAVED) : {}) };
   await page.evaluate(saved => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify(saved)), saved);
+  // AF_REAL_COLUMN_SCRIPT: another helper-column.js to serve (an earlier version, to measure before and after alike).
+  if (process.env.AF_REAL_COLUMN_SCRIPT) await page.route('**/static/js/chat/helpers/helper-column.js', route =>
+    route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(process.env.AF_REAL_COLUMN_SCRIPT, 'utf8') }));
+  if (scene === 'bench') await page.addInitScript(timeColumnRenders);
   // The user's own UI language; the bot stays out of the way of the composer and the column.
   await page.goto(new URL('/?lang=ko', page.url()).href);
   // AF_REAL_EXTRA_CSS: rules to add to the page (e.g. ones another session's unfinished change removed), named in the report.
@@ -114,6 +203,19 @@ async function renderRealHelpers(page) {
   if (scene === 'notify') await emit({ type: 'agents.list', agents: data.agents, workflows: data.workflows, workflowsComplete: true, helperNumbers: data.helperNumbers });
   await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true, helperNumbers: data.helperNumbers });
   await page.evaluate(() => document.fonts.ready);
+  if (scene === 'bench') { console.log(JSON.stringify(await benchColumn(page, data))); return; }
+  // scroll: the longest drawn report is read halfway down when the next refresh arrives (H2); the capture shows where it is.
+  if (scene === 'scroll') console.log(JSON.stringify(await page.evaluate(message => {
+    const detail = document.getElementById('helper-column-detail');
+    const rows = [...document.querySelectorAll('#helper-column-list .af-list-row')];
+    let longest, overflow = -1;
+    for (const row of rows) { row.click(); if (detail.scrollHeight - detail.clientHeight > overflow) { overflow = detail.scrollHeight - detail.clientHeight; longest = row; } }
+    longest.click();
+    longest.scrollIntoView({ block: 'nearest' });
+    const top = detail.scrollTop = Math.floor(overflow / 2);
+    window.dispatchEvent(new MessageEvent('message', { data: message }));
+    return { helper: longest.dataset.helperKey, overflow, scrolledTo: top, afterRefresh: detail.scrollTop };
+  }, { type: 'agents.list', agents, workflows, workflowsComplete: true, helperNumbers: data.helperNumbers })));
   if (scene === 'jump') {
     // Alt+Shift+J (G1) finds a helper by its title; Enter goes to it.
     const title = workflows.find(flow => flow.status === 'needs-human-decision')?.workflow.title || workflows[0].workflow.title;

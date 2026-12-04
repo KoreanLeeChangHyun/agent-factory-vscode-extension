@@ -44,6 +44,7 @@
     t, vscode, applySyntaxHighlighting: chatSyntax.applySyntaxHighlighting,
     get state() { return state; }
   });
+  const chatHelperSession = globalThis.AgentFactoryChat.helperSession({ t, chatMarkdown, get state() { return state; }, get followLatest() { return followLatest; }, set followLatest(value) { followLatest = value; } });
   const timeline = document.getElementById("timeline");
   const jumpToBottom = document.getElementById("jump-to-bottom");
   const chatTerminal = globalThis.AgentFactoryChat.terminal({
@@ -255,7 +256,7 @@
     get chatAttachments() { return chatAttachments; },
     get chatSecureInput() { return chatSecureInput; },
     get chatPendingQueue() { return chatPendingQueue; },
-    get chatActivities() { return chatActivities; }, get chatHelperColumn() { return chatHelperColumn; },
+    get chatActivities() { return chatActivities; }, get chatHelperColumn() { return chatHelperColumn; }, chatHelperSession,
     get chatInterview() { return chatInterview; },
     get chatSessionTabs() { return chatSessionTabs; },
     get chatSessionMentions() { return chatSessionMentions; },
@@ -327,8 +328,8 @@
     modelButton, safeCountOrUndefined, currentCapabilities, safePercentOrUndefined,
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
-    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction, singleSettings, conducting, conductorAllTab,
-    get statusDragId() { return statusDragId; },
+    formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction, singleSettings, conducting, conductorAllTab, chatHelperSession,
+    get chatHelperColumn() { return chatHelperColumn; }, get statusDragId() { return statusDragId; },
     set statusDragId(value) { statusDragId = value; },
     get statusRenderPending() { return statusRenderPending; },
     set statusRenderPending(value) { statusRenderPending = value; },
@@ -351,8 +352,7 @@
     if (target) vscode.postMessage({ type: "control.center.open", workflowId: target.dataset.maestroWorkflow, taskId: target.dataset.maestroTask });
   });
   const chatTaskFlow = globalThis.AgentFactoryChat.taskFlow({
-    indexedTimeline: chatTimeline.indexedTimeline, state, t, vscode,
-    persist, childAgentStatusLabel: chatAgents.childAgentStatusLabel
+    indexedTimeline: chatTimeline.indexedTimeline, state, t, uiLocale, vscode, persist, get chatHelperColumn() { return chatHelperColumn; }
   });
   let contractListMessage;
   // Long-term contracts, each with the number of task briefs (short-term contracts) bound to it.
@@ -447,7 +447,7 @@
     state, t, uiLocale, vscode, chatTerminal, taskModeNames, chatAgents, chatTaskFlow, chatMarkdown, get chatHelperColumn() { return chatHelperColumn; }
   });
   // The soloist's helpers beside the conversation (single-uiux L, chat/helpers/helper-column.js).
-  const chatHelperColumn = globalThis.AgentFactoryChat.helperColumn({ state, t, persist, uiLocale, chatActivities, chatTaskFlow, helperIdentity: chatTimeline.helperIdentity,
+  const chatHelperColumn = globalThis.AgentFactoryChat.helperColumn({ state, t, persist, uiLocale, vscode, chatActivities, chatTaskFlow, helperIdentity: chatTimeline.helperIdentity,
     appendNotice: chatTimeline.appendNotice, enabled: () => !settingsHome && state.role === "main" && state.conductorChat !== true });
   // The interview (unit E2) names the session of a reply through submit.resendTo before it calls submit; both reach
   // the composer's own submit, which is created below once the features it reads exist.
@@ -771,7 +771,7 @@
   });
   const chatConversationMessages = globalThis.AgentFactoryChat.conversationMessages({
     chatAgents, chatEvidence, chatHistory, chatNavigation, chatOutputPresenter, chatOwnerRoom, chatPendingQueue,
-    chatRequestTracker, chatSessionTabs, chatStatusBar, chatTaskFlow, chatTimeline, persist, prompt, chatHelperColumn,
+    chatRequestTracker, chatSessionTabs, chatStatusBar, chatTaskFlow, chatTimeline, persist, prompt, chatHelperColumn, chatHelperSession,
     renderContractList, renderRunStatus, resetConversationState, resizePrompt, setConversationClearing, state,
     syncOwnerRoom, updateExecutionControl, updateModeControls, updateSendButton,
     get contractListMessage() { return contractListMessage; }, set contractListMessage(value) { contractListMessage = value; },

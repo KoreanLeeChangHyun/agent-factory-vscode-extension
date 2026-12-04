@@ -32,6 +32,7 @@ export class DecisionsHost<Panel extends DecisionPanel, Client extends WorkflowD
         return;
       // These actions share one asynchronous conversation boundary and replay guard.
       case "workflow.close":
+      case "workflow.restart":
       case "workflow.answer":
       case "workflow.decision":
         await this.workflow(panel, message);
@@ -56,6 +57,10 @@ export class DecisionsHost<Panel extends DecisionPanel, Client extends WorkflowD
       if (message.type === "workflow.close") {
         if (!connection.available || !connection.client.closeWorkflow) throw new Error("Workflow closure is unavailable in this runtime");
         snapshot = await connection.client.closeWorkflow(agentId, message.workAgentId, message.loopId);
+      } else if (message.type === "workflow.restart") {
+        // helper-ux HP L17: the plugin allows it only for a failed task (`canRestart`) and starts it once per failure.
+        if (!connection.available || !connection.client.restartWorkflow) throw new Error("Task restart is unavailable in this runtime");
+        snapshot = await connection.client.restartWorkflow(agentId, message.workAgentId, message.loopId);
       } else if (message.type === "workflow.answer") {
         if (!connection.available || !connection.client.answerWorkflow) throw new Error("Workflow answers are unavailable in this runtime");
         snapshot = await connection.client.answerWorkflow(agentId, message.workAgentId, message.loopId, message.decisionId, message.questionHash, message.answer);

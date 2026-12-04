@@ -46,14 +46,15 @@ async function checkFinishedHelpers(page) {
     if (media) fs.copyFileSync(path.join(out, name + '.png'), path.join(media, name + '__v1.png'));
   };
 
-  // 1. On opening, the column holds the helpers at work and the failed one; A04-1, ended before, is not there.
+  // 1. On opening, the column holds the failed helper first (live audit L3), then the helpers at work; A04-1, ended
+  // before, is not there.
   await open();
   await emit(tasks('running', 'running'));
   await column.locator('[data-kind="helper"]').first().waitFor();
   assert.deepEqual(await progress(), [
+    ['A04-4 · 개발 · 화면 검사 · 실패 · 2분', 'failed', true],
     ['A04-2 · 개발 · 보조자 요청서·보고서 바로 보기 · 진행 중 · 13분', 'running', false],
-    ['A04-3 · 탐색 · 이전 변경 조사 · 진행 중 · 12분', 'running', false],
-    ['A04-4 · 개발 · 화면 검사 · 실패 · 2분', 'failed', true]], JSON.stringify(await progress()));
+    ['A04-3 · 탐색 · 이전 변경 조사 · 진행 중 · 12분', 'running', false]], JSON.stringify(await progress()));
 
   // 2. × closes the failed helper; the closing is saved with the folds and holds through a repaint and a reopened screen.
   const failed = column.locator('[data-kind="helper"][data-state-tone="failed"]');
@@ -76,7 +77,7 @@ async function checkFinishedHelpers(page) {
   await ended.waitFor();
   const endedAt = Date.now();
   assert.match(await ended.locator('.work-helper-text').textContent(), /^A04-2 · 개발 · .* · 완료/);
-  assert.equal(await ended.locator('.work-state-svg path').getAttribute('d'), 'M3 8l3 3 7-7', 'It carries the ✓ mark');
+  assert.equal(await ended.locator('.af-state-mark').getAttribute('data-kind'), 'done', 'It carries the shared done mark (shared/components/state-mark.js)');
   await page.waitForTimeout(4000);
   assert.equal(await ended.count(), 1, 'Still there after four seconds');
   await emit(tasks('completed', 'running'));

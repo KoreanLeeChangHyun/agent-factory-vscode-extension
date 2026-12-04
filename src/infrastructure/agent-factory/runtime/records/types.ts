@@ -168,6 +168,8 @@ export interface ChildAgentSession {
   readonly runId?: string;
   readonly role: "work" | "verification";
   readonly status: string;
+  /** The plugin's judgement of this run when its agent snapshot shows it with the same status (helper screens L7). */
+  readonly judgement?: { readonly active: boolean; readonly ended: boolean; readonly decisionOpen: boolean };
   readonly model?: string;
   readonly reasoningEffort?: string;
   /** Recorded by the runtime at dispatch; absent on runs that predate the record. */

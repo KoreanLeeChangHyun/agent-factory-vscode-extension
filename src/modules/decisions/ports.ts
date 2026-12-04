@@ -13,10 +13,11 @@ export type DecisionRequest =
   | { readonly type: "decision.approve"; readonly runId: string; readonly language?: "ko" | "en" }
   | { readonly type: "queue.answer" }
   | { readonly type: "workflow.close"; readonly workAgentId: string; readonly loopId: string }
+  | { readonly type: "workflow.restart"; readonly workAgentId: string; readonly loopId: string }
   | { readonly type: "workflow.decision"; readonly workAgentId: string; readonly loopId: string; readonly decision: "continue" | "stop" }
   | { readonly type: "workflow.answer"; readonly workAgentId: string; readonly loopId: string; readonly decisionId: string; readonly questionHash: string; readonly answer: string };
 
-export const DECISION_REQUESTS: readonly DecisionRequest["type"][] = ["decision.approve", "queue.answer", "workflow.close", "workflow.decision", "workflow.answer"];
+export const DECISION_REQUESTS: readonly DecisionRequest["type"][] = ["decision.approve", "queue.answer", "workflow.close", "workflow.restart", "workflow.decision", "workflow.answer"];
 
 /** The host messages the decisions module posts. */
 export type DecisionMessage =
@@ -33,6 +34,7 @@ export interface DecisionController {
 /** The plugin commands of a task loop's decision (`loop.py close|answer|extend-revisions`). */
 export interface WorkflowDecisionClient {
   closeWorkflow?(mainAgentId: string, workAgentId: string, loopId: string): Promise<Record<string, unknown>>;
+  restartWorkflow?(mainAgentId: string, workAgentId: string, loopId: string): Promise<Record<string, unknown>>;
   answerWorkflow?(mainAgentId: string, workAgentId: string, loopId: string, decisionId: string, questionHash: string, answer: string): Promise<Record<string, unknown>>;
   decideRevisionLimit?(mainAgentId: string, workAgentId: string, loopId: string, decision: "continue" | "stop"): Promise<Record<string, unknown>>;
 }

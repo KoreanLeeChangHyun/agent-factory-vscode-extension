@@ -5,7 +5,7 @@ import { readChatSource, runChatInNewContext as runInNewContext } from "../suppo
 
 const script = await readChatSource();
 const between = (start, end) => script.slice(script.indexOf(start), script.indexOf(end));
-const source = between("  function recordedWorkProfile(", "  function createSingleTaskFlowCard(")
+const source = between("  function recordedWorkProfile(", "  function updateTaskDuration(")
   + between("  function extractTaskFlows(", "  function liveTaskStatus(");
 
 function panel(state, announced = []) {
@@ -122,7 +122,7 @@ test("the decision view offers exactly continue and stop and both sides add the 
   assert.deepEqual([...view.matchAll(/for \(const decision of (\[[^\]]+\])\)/g)].map(match => JSON.parse(match[1])), [["continue", "stop"]]);
   assert.match(view, /type: "workflow\.decision", workAgentId: flow\.workAgentId, loopId: flow\.loopId, decision \}/);
   assert.doesNotMatch(view, /skip|finish/i, "accepting a failed Verification stays an explicit runtime command");
-  assert.match(script, /const decision = live && flow\.pause && state\.role === "main";/, "only a live Main panel offers the decision");
+  assert.match(script, /if \(flow\.pause && state\.role === "main"\) \{/, "only Main's card offers the decision");
   const client = await readFile(new URL("../../src/infrastructure/agent-factory/runtime/records/types.ts", import.meta.url), "utf8");
   assert.equal(script.match(/const REVISION_LIMIT_EXTENSION = (\d+);/)[1], "3");
   assert.equal(client.match(/export const REVISION_LIMIT_EXTENSION = (\d+);/)[1], "3");

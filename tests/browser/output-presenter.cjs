@@ -475,11 +475,12 @@ async function checkHistoricalEmptySessions(page) {
   await emit({ type: 'control.flow.snapshot', chats });
   await emit({ type: 'project.tasks', entries: [], team: { status: 'ok', workers: [] } });
   const rows = page.locator('.flow-graph .work-session[data-kind="conductor"]');
-  assert.equal(await rows.count(), 2, 'Only sessions with a user query appear; soloist and internal records do not create waiting rows');
+  // A soloist session with a user query is listed too (live audit L1); internal records never are.
+  assert.equal(await rows.count(), 3, 'Only sessions with a user query appear; internal records do not create waiting rows');
   assert.equal(await page.locator('.flow-graph [data-session-id^="main-internal-"]').count(), 0);
   const titles = await rows.locator('.work-session-name').allTextContents();
-  // Both sessions remain distinct even though their saved names match.
-  assert.equal(new Set(titles).size, 2);
+  // Every session remains distinct even though their saved names match.
+  assert.equal(new Set(titles).size, 3);
   const recorded = await page.evaluate(chats => {
     const model = window.AgentFactoryConductorFlowModel({ chats });
     return { sessions: model.nodes.filter(item => item.kind === 'conductor').length,

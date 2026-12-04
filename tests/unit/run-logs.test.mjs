@@ -22,6 +22,7 @@ test('log catalogue preserves exact historical identity and source availability'
   await writeFile(join(run, 'trace.jsonl'), JSON.stringify({ observedAt: '2026-10-15T10:01:00Z', event: 'delivery.failed', data: { error: 'denied' } }) + '\n');
   const catalog = await listLogRuns(root);
   assert.equal(catalog.runs[0].taskId, 'task-one');
+  assert.equal(catalog.runs[0].profile, undefined, 'A run without a recorded profile names none');
   const page = await readRunLogs(root, { agentId: 'worker-one', runId: 'run-old' });
   assert.ok(page.rows.some(row => row.source === 'request.md' && row.body.includes('<script>')));
   assert.ok(page.issues.some(issue => issue.source === 'events.jsonl' && issue.status === 'missing'));
@@ -287,4 +288,12 @@ test('dashboard log scope matches provider, model and run start without dropping
     assert.equal(parseClientMessage({ ...request, ...bad }), undefined);
     assert.equal(parseClientMessage({ type: 'logs.read.request', requestId: 1, query: { ...scope, ...bad } }), undefined);
   }
+});
+test('a helper run names its recorded work profile, and its log rows carry it (helper screens L6)', async t => {
+  const { root, run } = await fixture(t);
+  await writeFile(join(run, 'state.json'), JSON.stringify({ agentId: 'worker-one', runId: 'run-old', status: 'completed', role: 'work', workProfile: 'explore', startedAt: '2026-10-15T10:00:00Z' }));
+  await writeFile(join(run, 'request.md'), 'Explore the helper screens');
+  assert.equal((await listLogRuns(root)).runs[0].profile, 'explore');
+  const page = await readRunLogs(root, { agentId: 'worker-one', runId: 'run-old' });
+  assert.ok(page.rows.length && page.rows.every(row => row.profile === 'explore' && row.role === 'work'));
 });

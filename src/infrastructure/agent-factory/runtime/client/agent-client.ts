@@ -14,7 +14,7 @@ import { localize } from "../../../../common/localization";
 import type { ExperienceAction, ExperienceInput } from "../../../../common/types/document-context";
 import type { DecisionVerdict } from "../../../../common/types/decision";
 import type { DocsAuditAction, DocsAuditView } from "../../../../common/types/docs-audit";
-import type { ScreenQueueItem } from "../../../../common/types/screen-snapshot";
+import type { OrphanQuestion, ScreenQueueItem } from "../../../../common/types/screen-snapshot";
 import {
   DISPATCH_ID,
   TASK_MODES,
@@ -29,7 +29,7 @@ import { pluginRuntimeEnvironment } from "../../plugin/development-plugin";
 import { pluginRootOf } from "../../plugin/plugin-locator";
 import { readToolCatalog } from "../../plugin/tool-catalog";
 import { antigravityExecutable, claudeExecutable, codexExecutable, defaultPythonCommand, runtimePythonCommand } from "../../providers/setup/process-environment";
-import { ScreenClient } from "../../screen/screen-client";
+import { ScreenClient, type SnapshotMismatch } from "../../screen/screen-client";
 import { noteHandoffEnvironment } from "../../../vscode/brokers/note-broker";
 import { secretHandoffEnvironment } from "../../../vscode/brokers/secret-broker";
 import { sudoHandoffEnvironment } from "../../../vscode/brokers/sudo-broker";
@@ -148,6 +148,13 @@ export interface AgentRuntimeClient {
   deleteAgent?(agentId: string, options?: { readonly withTasks?: boolean }): Promise<Record<string, unknown>>;
   previewAgentDeletion?(agentId: string): Promise<{ readonly tasks: number }>;
   closeWorkflow?(mainAgentId: string, workAgentId: string, loopId: string): Promise<Record<string, unknown>>;
+  /** Starts a failed task of this Main conversation again (`loop.py restart`, `canRestart`, helper-ux HP L17). */
+  restartWorkflow?(mainAgentId: string, workAgentId: string, loopId: string): Promise<Record<string, unknown>>;
+  /** Task questions no chat can answer (project snapshot `orphanQuestions`, helper-ux HP L4) and ending one's wait. */
+  orphanQuestions?(): Promise<readonly OrphanQuestion[]>;
+  closeOrphanQuestion?(workAgentId: string, loopId: string): Promise<Record<string, unknown>>;
+  /** The project snapshot lacks a part this extension needs even from its own plugin (helper-ux HP L2). */
+  screenMismatch?(): SnapshotMismatch | undefined;
   decideRevisionLimit?(mainAgentId: string, workAgentId: string, loopId: string, decision: RevisionLimitDecision): Promise<Record<string, unknown>>;
   answerWorkflow?(mainAgentId: string, workAgentId: string, loopId: string, decisionId: string, questionHash: string, answer: string): Promise<Record<string, unknown>>;
   advanceWorkflows?(mainAgentId: string, agents: readonly ChildAgentSession[], drive?: boolean): Promise<readonly Record<string, unknown>[]>;
@@ -322,6 +329,10 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   // Task workflows, the task list and deletions (workflows.ts).
   public stopTask(mainAgentId: string, target: TaskStopTarget) { return workflows.stopTask(this, mainAgentId, target); }
   public closeWorkflow(mainAgentId: string, workAgentId: string, loopId: string) { return workflows.closeWorkflow(this, mainAgentId, workAgentId, loopId); }
+  public restartWorkflow(mainAgentId: string, workAgentId: string, loopId: string) { return workflows.restartWorkflow(this, mainAgentId, workAgentId, loopId); }
+  public orphanQuestions(): Promise<readonly OrphanQuestion[]> { return this.screen.orphanQuestions(); }
+  public closeOrphanQuestion(workAgentId: string, loopId: string) { return workflows.closeOrphanQuestion(this, workAgentId, loopId); }
+  public screenMismatch(): SnapshotMismatch | undefined { return this.screen.mismatch("project"); }
   public decideRevisionLimit(mainAgentId: string, workAgentId: string, loopId: string, decision: RevisionLimitDecision) { return workflows.decideRevisionLimit(this, mainAgentId, workAgentId, loopId, decision); }
   public answerWorkflow(mainAgentId: string, workAgentId: string, loopId: string, decisionId: string, questionHash: string, answer: string) { return workflows.answerWorkflow(this, mainAgentId, workAgentId, loopId, decisionId, questionHash, answer); }
   public advanceWorkflows(mainAgentId: string, agents: readonly ChildAgentSession[], drive = true) { return workflows.advanceWorkflows(this, mainAgentId, agents, drive); }

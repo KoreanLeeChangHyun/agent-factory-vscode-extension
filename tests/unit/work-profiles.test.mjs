@@ -279,7 +279,7 @@ test("a referenced agent without a session file does not re-read the full list o
 test("the task panel shows the recorded profile and never infers one for unrecorded runs", async () => {
   const script = await readChatSource();
   const between = (start, end) => script.slice(script.indexOf(start), script.indexOf(end));
-  const source = between("  function recordedWorkProfile(", "  function createSingleTaskFlowCard(")
+  const source = between("  function recordedWorkProfile(", "  function updateTaskDuration(")
     + between("  function extractTaskFlows(", "  function liveTaskStatus(");
   const same = { model: "gpt-same", reasoningEffort: "high" };
   const panel = (agentModels, childAgents, workflows = []) => {
@@ -498,7 +498,7 @@ test("a completed Scribe loop shows its draft review decision in the task status
   assert.equal(review({ status: "active", draftReview: { status: "pending", paths: [] } }), undefined);
   assert.equal(review({ status: "completed", draftReview: { status: "merged" } }), undefined);
   assert.equal(review({ status: "completed" }), undefined);
-  assert.match(script, /label\.textContent = t\("flow\.review\." \+ review\.status\)/);
+  assert.match(script, /if \(own && flow\.draftReview\) return \{ text: t\("flow\.review\." \+ flow\.draftReview\.status\)/);
 });
 
 test("allocation evidence guidance requires an explicit installed runtime capability", async () => {

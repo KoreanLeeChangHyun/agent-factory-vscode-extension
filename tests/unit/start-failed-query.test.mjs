@@ -52,6 +52,8 @@ function flowOf(routes, outputs = []) {
 function viewModel(chats, tracked = []) {
   const context = vm.createContext({ globalThis: undefined, AgentFactoryRunStatus, Date, JSON, Map, Set, Math, Number, String, Array, Object, Boolean, RegExp });
   context.globalThis = context;
+  // The flow model reads helper runs through the shared run-state adapter (state-mark.js), loaded before it as on the page.
+  vm.runInContext(readFileSync(new URL('../../static/js/shared/components/state-mark.js', import.meta.url), 'utf8'), context);
   vm.runInContext(readFileSync(new URL('../../static/js/control/flow/model.js', import.meta.url), 'utf8'), context);
   return { model: context.AgentFactoryConductorFlowModel({ chats, tracked }), status: context.AgentFactoryConductorFlowStatus };
 }

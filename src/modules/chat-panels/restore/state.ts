@@ -16,6 +16,10 @@ export interface CapturedAgentRun {
   readonly model?: string;
   readonly reasoningEffort?: string;
   readonly workProfile?: WorkProfile;
+  /** The run's recorded status and the plugin's judgement when the window opened it; the helper window's header and
+   *  status item read them until the window observes the run itself (helper screens L7). */
+  readonly status?: string;
+  readonly judgement?: { readonly active: boolean; readonly ended: boolean; readonly decisionOpen: boolean };
 }
 
 export interface ChatPanelState {
@@ -276,5 +280,12 @@ export function readCapturedRun(value: unknown, agentId: unknown): CapturedAgent
   return { parentAgentId: value.parentAgentId as string, agentId: value.agentId as string, runId: value.runId as string,
     ...(readNonEmptyString(value.model) ? { model: readNonEmptyString(value.model) } : {}),
     ...(readNonEmptyString(value.reasoningEffort) ? { reasoningEffort: readNonEmptyString(value.reasoningEffort) } : {}),
-    ...(parseWorkProfile(value.workProfile) ? { workProfile: parseWorkProfile(value.workProfile) } : {}) };
+    ...(parseWorkProfile(value.workProfile) ? { workProfile: parseWorkProfile(value.workProfile) } : {}),
+    ...(readNonEmptyString(value.status) ? { status: readNonEmptyString(value.status) } : {}),
+    ...(readJudgement(value.judgement) ? { judgement: readJudgement(value.judgement) } : {}) };
+}
+
+function readJudgement(value: unknown): CapturedAgentRun["judgement"] {
+  if (!isRecord(value) || !["active", "ended", "decisionOpen"].every(name => typeof value[name] === "boolean")) return undefined;
+  return { active: value.active as boolean, ended: value.ended as boolean, decisionOpen: value.decisionOpen as boolean };
 }

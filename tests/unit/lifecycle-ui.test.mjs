@@ -6,12 +6,6 @@ import { importTypeScript } from "../support/import-typescript.mjs";
 
 const source = await readFile(new URL("../../static/js/chat/helpers/task-flow.js", import.meta.url), "utf8");
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
-function element(tag) {
-  return { tag, dataset: {}, children: [], listeners: {}, value: "", attributes: {},
-    append(...items) { this.children.push(...items); },
-    setAttribute(name, value) { this.attributes[name] = value; },
-    addEventListener(name, fn) { this.listeners[name] = fn; } };
-}
 
 test("workflow answer compatibility still validates exact decision identity without an inline card form", async () => {
   const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
@@ -24,12 +18,15 @@ test("workflow answer compatibility still validates exact decision identity with
 });
 
 test("preserved or partial integration never uses the overall completed label", () => {
-  const context = { document: { createElement: element }, t: key => key, state: { childAgents: [] } };
-  runInNewContext(section("  function createTaskStatus(", "  function trackDisclosureState("), context);
+  const context = { t: key => key };
+  runInNewContext(section("  function finishedLabel(", "  function createTaskRow("), context);
+  const work = { id: "task-1", sessionRole: "work" }, done = { kind: "done", selected: work };
   for (const integration of ["preserved", "partial", "checking"]) {
-    const label = context.createTaskStatus({ id: "task-1", sessionRole: "work" },
-      { integrationTaskId: "task-1", completion: { integration } }, "completed", true);
-    assert.equal(label.textContent, "flow.integration." + integration);
-    assert.equal(label.dataset.observedStatus, "integration-" + integration);
+    assert.equal(context.finishedLabel({ integrationTaskId: "task-1", completion: { integration } }, work, done).text, "flow.integration." + integration);
   }
+  assert.equal(context.finishedLabel({ integrationTaskId: "task-1", completion: { integration: "completed" } }, work, done), undefined);
+  assert.equal(context.finishedLabel({ integrationTaskId: "task-1", completion: { integration: "partial" } }, work, { kind: "working", selected: work }), undefined,
+    "a task at work is not named by its integration");
+  assert.equal(context.finishedLabel({ integrationTaskId: "task-1", completion: { integration: "partial" } }, work,
+    { kind: "done", selected: { id: "task-1", sessionRole: "verification" } }), undefined, "a Verification stage is not the integration");
 });

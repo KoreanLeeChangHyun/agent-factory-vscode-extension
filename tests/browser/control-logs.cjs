@@ -71,7 +71,11 @@ exports.checkControlLogs = async function (page) {
   request = await latest('logs.read.request');
   await emit({ ...response, requestId: request.requestId, rows: [{ ...row('row-current', '전달 명령서와 도구 실행 결과 원문입니다.\n' + '기록 내용 '.repeat(100)), agentId: 'main-a', runId: 'run-exact-old' }], issues: [] });
   const before = request.requestId;
+  const catalogReads = () => page.evaluate(() => window.sentMessages.filter(item => item.type === 'logs.runs.request').length);
+  const catalogsBeforePoll = await catalogReads();
   await page.waitForFunction(before => window.sentMessages.filter(item => item.type === 'logs.read.request').at(-1)?.requestId > before, before, { timeout: 10000 });
+  // The poll follows the page only; the run catalogue is not read again on every tick (helper screens L19).
+  assert.equal(await catalogReads(), catalogsBeforePoll, 'The 5 s poll reads the page, not the run catalogue');
   request = await latest('logs.read.request');
   await emit({ ...response, requestId: request.requestId, rows: [{ ...row('row-current', '전달 명령서와 도구 실행 결과 원문입니다.\n' + '기록 내용 '.repeat(100)), agentId: 'main-a', runId: 'run-exact-old' }], issues: [] });
   await view.locator('.logs-row summary').click();
@@ -93,6 +97,25 @@ exports.checkControlLogs = async function (page) {
   request = await latest('logs.read.request');
   await emit({ type: 'logs.page', requestId: request.requestId, rows: steps, total: steps.length, issues: [] });
   assert.equal(await view.getByRole('button', { name: 'AI용 JSONL 복사', exact: true }).count(), 0);
+  // A helper's run reads as its profile, the actor column never runs into the next one, and a step recorded at the run's
+  // start shows no "0 ms" (helper screens L6, L18).
+  const helperRow = (id, line, fields) => ({ ...step(id, line, fields), agentId: 'helper-x', runId: 'run-helper', role: 'work', profile: 'explore' });
+  request = await latest('logs.read.request');
+  await emit({ type: 'logs.page', requestId: request.requestId, total: 2, issues: [], rows: [
+    helperRow('h-1', 1, { source: 'request.md', event: 'request.md', kind: 'request', summary: '보조자 화면 UI 코드 전수 분석', at: '2026-10-15T10:01:01Z' }),
+    helperRow('h-2', 2, { kind: 'tool', summary: 'git status --short', at: '2026-10-15T10:01:01Z' })] });
+  assert.match(await view.locator('.logs-run-head').first().innerText(), /보조자 · 탐색/);
+  assert.deepEqual(await view.locator('.logs-role').allInnerTexts(), ['보조자 · 탐색', '보조자 · 탐색']);
+  assert.deepEqual(await view.locator('.logs-duration').allInnerTexts(), ['', ''], 'Steps recorded at the same moment show no 0 ms');
+  for (const width of [1000, 465]) {
+    await page.setViewportSize({ width, height: 900 });
+    const overlap = await view.locator('.logs-row summary').first().evaluate(summary => {
+      const role = summary.querySelector('.logs-role'), next = summary.querySelector('.logs-summary');
+      return role.offsetParent && getComputedStyle(role).display !== 'none' ? role.getBoundingClientRect().left + role.scrollWidth > next.getBoundingClientRect().left + 1 && role.scrollWidth > role.clientWidth + 1 ? 'clipped' : role.getBoundingClientRect().right > next.getBoundingClientRect().left + 1 ? 'overlap' : 'ok' : 'hidden';
+    });
+    assert.ok(['ok', 'clipped', 'hidden'].includes(overlap), 'The actor column stays inside its column at ' + width + 'px: ' + overlap);
+  }
+  await page.setViewportSize({ width: 1000, height: 556 });
   const refresh = page.locator('.dashboard-refresh');
   assert.equal(await refresh.innerText(), '');
   assert.equal(await refresh.locator('svg').count(), 1);

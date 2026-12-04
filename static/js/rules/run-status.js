@@ -73,9 +73,11 @@
     // host's, read from the plugin's screen snapshots; these only name what the item shows.
     chatStatus: {
       /** States of the status item: the first that holds is shown. */
-      order: ["cancelling", "decision", "running", "failed", "offline", "helpers", "idle"],
+      // helperQuestion/helperFailed: an owner's helpers wait for an answer or failed; ended: a helper window's run is over
+      // (helper screens L7).
+      order: ["cancelling", "decision", "running", "failed", "offline", "helperQuestion", "helperFailed", "helpers", "ended", "idle"],
       /** States that ask for 사용자님's attention or an action. */
-      attention: ["decision", "failed", "offline"],
+      attention: ["decision", "failed", "offline", "helperQuestion", "helperFailed"],
       /** States of work in progress. */
       working: ["running", "helpers"]
     },
@@ -95,6 +97,18 @@
         ["completed", ["completed"]], ["ended", ["failed", "cancelled"]], ["unknown", ["unknown"]]],
       /** Recorded run states with their own label. */
       recordedLabels: ["running", "failed", "cancelled", "unknown"]
+    },
+
+    // One reading of a helper run for every helper screen (shared/components/state-mark.js runState; helper screens H1/H8).
+    runState: {
+      /** A run at work. */
+      working: ["running", "planning", "streaming", "cancelling", "cancel-requested", "awaiting-synthesis", "verifying", "active"],
+      /** A run that waits on something other than 사용자님. */
+      waiting: ["waiting", "pending", "ready", "dispatched", "held", "blocked", "awaiting-answer", "queued-for-instance", "delegated", "awaiting-workers"],
+      /** A run that asks 사용자님. */
+      question: ["needs-human-decision", "awaiting-approval"],
+      /** Ended without a result and without a failure. */
+      stopped: ["cancelled", "skipped"]
     },
 
     /** Task states a task flow block may record. */

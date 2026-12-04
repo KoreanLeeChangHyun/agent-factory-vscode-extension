@@ -245,7 +245,10 @@ export async function childRun(client: ClientCore, mainAgentId: string, agentId:
   });
   const agent = readRecordOrUndefined(session);
   if (!agent) return undefined;
-  return { ...captured, agentId, role: agent.role as "work" | "verification" };
+  // The plugin's judgement goes with the status it judged; a snapshot that shows another status says nothing of this one.
+  const shown = await client.screen.run(agentId, runId).catch(() => undefined);
+  const judgement = shown?.status === captured.status ? shown.judgement : undefined;
+  return { ...captured, agentId, role: agent.role as "work" | "verification", ...(judgement ? { judgement } : {}) };
 }
 
 /** The newest timeline row of one running child run (undefined before its first action); missing events never hide it. */

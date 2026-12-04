@@ -205,9 +205,9 @@ async function checkOwnerWindowSmooth(page) {
   // The window as the reader sees it by default: five queries per owner.
   await page.locator('[data-flow-focus="session-question-limit"]').fill('5');
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
-  // Helper kinds carry their own colour (Human 2026-11-16, message f25251c6).
+  // Helper kinds are told by their word, not by a colour per kind (helper screens H4; Human 2026-12-03, message 3bd26b1a).
   const roleColors = await page.evaluate(() => [...new Set([...document.querySelectorAll('.work-helper[data-helper-role]')].map(row => row.dataset.helperRole + '=' + getComputedStyle(row.querySelector('.work-helper-name')).color))]);
-  if (new Set(roleColors.map(value => value.split('=')[1])).size < 3) throw new Error('helper kinds share a colour: ' + roleColors.join(', '));
+  if (new Set(roleColors.map(value => value.split('=')[0])).size < 3 || new Set(roleColors.map(value => value.split('=')[1])).size !== 1) throw new Error('helper kinds should share the theme colour: ' + roleColors.join(', '));
   await page.screenshot({ path: path.join(artifactDirectory('media', process.env.AF_OWNER_SMOOTH_DIR), 'owner-window-smooth.png') });
 }
 

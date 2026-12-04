@@ -8,7 +8,8 @@
 import type { ExecutionOptions } from "../../common/types/agent-runtime";
 import { describeError, diagnostics } from "../../common/diagnostics";
 import { runStatus } from "../../common/run-status";
-import type { ScreenQueueItem } from "../../common/types/screen-snapshot";
+import type { OrphanQuestion, ScreenQueueItem } from "../../common/types/screen-snapshot";
+import { localize } from "../../common/localization";
 import type { WorkProfile } from "../../common/types/agent-models";
 import type { TaskStopTarget } from "../../common/types/agent-runtime";
 import type { ChatPanelState } from "../chat-panels/index";
@@ -58,6 +59,11 @@ export interface HelperRuntime<A extends HelperChild> {
   stopTask?(mainAgentId: string, target: { readonly type: "task.stop" } & TaskStopTarget): Promise<Record<string, unknown> | undefined>;
   deleteTask?(mainAgentId: string, workflowId: string, taskId: string): Promise<Record<string, unknown>>;
   listProjectTasks?(): Promise<readonly { readonly id: string; readonly mainAgentId?: string; readonly tasks: readonly { readonly id: string }[] }[]>;
+  /** Task questions no chat can answer and ending one's wait (helper-ux HP L4). */
+  orphanQuestions?(): Promise<readonly OrphanQuestion[]>;
+  closeOrphanQuestion?(workAgentId: string, loopId: string): Promise<Record<string, unknown>>;
+  /** The project snapshot lacks a part this extension needs even from its own plugin (helper-ux HP L2). */
+  screenMismatch?(): { readonly pluginVersion: string | null; readonly missing: readonly string[] } | undefined;
 }
 
 /** A helper loop whose state changed to one the chat tells 사용자님 about (single-uiux L, Orca pattern 3). */
@@ -114,17 +120,18 @@ export interface HelperPanel {
 /** The chat's requests this part answers (protocol ClientMessage members of the same shape; the module does not import the protocol). */
 export type HelperRequest = { readonly type: "agents.request" } | { readonly type: "project.tasks.request" }
   | { readonly type: "task.delete"; readonly workflowId: string; readonly taskId: string; readonly mainAgentId?: string }
-  | ({ readonly type: "task.stop" } & TaskStopTarget);
+  | ({ readonly type: "task.stop" } & TaskStopTarget)
+  | { readonly type: "task.orphan.close"; readonly workAgentId: string; readonly loopId: string };
 
 /** What this part posts to a chat (protocol HostMessage members of the same shape). */
 export type HelperMessage =
   | { readonly type: "agents.list"; readonly agents: readonly HelperChild[]; readonly workflows?: readonly Record<string, unknown>[];
       readonly workflowsComplete?: boolean; readonly helperNumbers?: Readonly<Record<string, Readonly<Record<string, number>>>> }
-  | { readonly type: "host.notice"; readonly level: "error"; readonly text: string }
+  | { readonly type: "host.notice"; readonly level: "error" | "warning"; readonly text: string }
   | { readonly type: "task.delete.result"; readonly mainAgentId: string; readonly workflowId: string; readonly taskId: string; readonly error?: string }
   | { readonly type: "task.stop.result"; readonly workflowId: string; readonly taskId: string; readonly error?: string }
-  | { readonly type: "project.tasks"; readonly entries: readonly unknown[]; readonly error?: string };
-const HANDLED: ReadonlySet<string> = new Set<HelperRequest["type"]>(["agents.request", "task.delete", "task.stop", "project.tasks.request"]);
+  | { readonly type: "project.tasks"; readonly entries: readonly unknown[]; readonly error?: string; readonly orphanQuestions?: readonly OrphanQuestion[] };
+const HANDLED: ReadonlySet<string> = new Set<HelperRequest["type"]>(["agents.request", "task.delete", "task.stop", "project.tasks.request", "task.orphan.close"]);
 
 export interface HelpersPort<P extends HelperPanel, C extends HelperRuntime<HelperChild>> {
   panels(): Iterable<P>;
@@ -164,6 +171,8 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
   }>>>();
   private readonly deletesPending = new Set<string>();
   private readonly stopsPending = new Set<string>();
+  /** The chats already told that the plugin is older than the extension, by the plugin version they were told about. */
+  private readonly mismatchTold = new WeakMap<P, string>();
 
   public constructor(private readonly host: HelpersPort<P, C>) {}
 
@@ -175,6 +184,7 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
       case "task.delete": await this.deleteTask(managed, message); return;
       case "task.stop": await this.stopTask(managed, message); return;
       case "project.tasks.request": await this.projectTasks(managed); return;
+      case "task.orphan.close": await this.closeOrphan(managed, message); return;
     }
   }
 
@@ -197,6 +207,7 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
       const connection = await this.host.connect(managed);
       if (!connection.available) return;
       const { agents, workflows } = await this.sharedRefresh(connection.client, agentId);
+      await this.tellMismatch(managed, connection.client);
       if (managed.disposed || managed.sessionTransition || managed.state.agentId !== agentId ||
           managed.state.conversationId !== conversationId || managed.state.projectRoot !== projectRoot || historyRevision !== this.host.historyRevision(managed.state)) return;
       managed.activeChildRuns = agents;
@@ -462,14 +473,44 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
     } finally { this.stopsPending.delete(key); }
   }
 
+  /**
+   * Once per chat and plugin version: the plugin wrote a project snapshot without a part this extension needs (helper-ux
+   * HP L2), so helpers of loops it does not bind to their chat are missing. Said instead of showing an empty list silently.
+   */
+  private async tellMismatch(managed: P, client: C): Promise<void> {
+    const mismatch = client.screenMismatch?.();
+    if (!mismatch) return;
+    const version = mismatch.pluginVersion ?? "?";
+    if (this.mismatchTold.get(managed) === version) return;
+    this.mismatchTold.set(managed, version);
+    hostLog.warn("screen.snapshot.mismatch", { pluginVersion: version, missing: mismatch.missing.join(",") });
+    await this.host.post(managed, { type: "host.notice", level: "warning", text: localize("screen.snapshot.mismatch", version) });
+  }
+
+  /** The Human ends the wait of a task question no chat can answer (helper-ux HP L4); the task list is read again. */
+  private async closeOrphan(managed: P, message: Extract<HelperRequest, { type: "task.orphan.close" }>): Promise<void> {
+    const key = this.host.identity(managed.state) + "/orphan/" + message.workAgentId + "/" + message.loopId;
+    if (this.stopsPending.has(key)) return;
+    this.stopsPending.add(key);
+    try {
+      const connection = await this.host.connect(managed);
+      if (!connection.available || !connection.client.closeOrphanQuestion) throw new Error("Closing a task question is unavailable in this runtime");
+      await connection.client.closeOrphanQuestion(message.workAgentId, message.loopId);
+      if (!managed.disposed) await this.projectTasks(managed);
+    } catch (error) {
+      if (!managed.disposed) await this.host.post(managed, { type: "host.notice", level: "error", text: String(error) });
+    } finally { this.stopsPending.delete(key); }
+  }
+
   private async projectTasks(managed: P): Promise<void> {
     const historyRevision = this.host.historyRevision(managed.state), projectRoot = managed.state.projectRoot;
     try {
       const connection = await this.host.connect(managed);
       if (!connection.available) throw new Error(connection.diagnostic);
-      const entries = await connection.client.listProjectTasks?.() ?? [];
+      const [entries, orphanQuestions] = await Promise.all([connection.client.listProjectTasks?.() ?? [],
+        connection.client.orphanQuestions?.().catch(() => undefined)]);
       if (managed.disposed || managed.state.projectRoot !== projectRoot || historyRevision !== this.host.historyRevision(managed.state)) return;
-      await this.host.post(managed, { type: "project.tasks", entries });
+      await this.host.post(managed, { type: "project.tasks", entries, ...(orphanQuestions?.length ? { orphanQuestions } : {}) });
     } catch (error) {
       if (managed.disposed || managed.state.projectRoot !== projectRoot || historyRevision !== this.host.historyRevision(managed.state)) return;
       await this.host.post(managed, { type: "project.tasks", entries: [], error: String(error) });

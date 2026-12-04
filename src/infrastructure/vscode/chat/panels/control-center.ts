@@ -549,7 +549,8 @@ export class ChatCenters {
       ...(child.workProfile ? { workProfile: child.workProfile } : {}) };
     const state: ChatPanelState = {
       ...createDraftChatState(this.host.newChatPreferences(child.role)),
-      title: `${child.role === "work" ? "Work agent" : "Verification agent"} · ${child.agentId}`,
+      // The helper's kind in the UI language ("보조자 · 개발", "Helper · Verify"; helper screens H6).
+      title: `${localize(child.role === "work" ? "ui.role.work" : "ui.role.verification")} · ${child.agentId}`,
       agentId: child.agentId, projectRoot, capturedRun, role: child.role,
       ...(child.verifiedWorkRunId ? { verifiedWorkRunId: child.verifiedWorkRunId } : {})
     };

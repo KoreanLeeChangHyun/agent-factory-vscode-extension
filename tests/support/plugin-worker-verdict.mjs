@@ -4,7 +4,8 @@
  * project snapshot's `workflows[].actions` from the loop states under `agentsRoot`, with the plugin's own functions.
  * Every refresh (also `--project-only`, unit 30) writes the project snapshot's workflows (`screen.project.workflow`) and
  * the task list (`screen.tasks.build`) the same way. Both are written past their `freshUntil`, so the client asks again
- * at every read and sees the records the test changed meanwhile.
+ * at every read and sees the records the test changed meanwhile. Both name this plugin's contract parts (`features`) and
+ * the project snapshot its orphaned questions (helper-ux HP L2, L4).
  */
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
@@ -45,9 +46,11 @@ if agent:
     states = [loop for _path, loop in by_worker.get(agent, [])]
     actions = {"workerCommand": commands.worker_command(states)} if states else {}
     (screen / "agents" / (agent + ".json")).write_text(json.dumps({**header, "kind": "agent", "agentId": agent, "actions": actions}))
-(screen / "project.json").write_text(json.dumps({**shared, "kind": "project", "conductors": [], "workflows": workflows}))
+from contracts.screen import FEATURES  # The contract parts this plugin names (helper-ux HP L2).
+(screen / "project.json").write_text(json.dumps({**shared, "kind": "project", "features": list(FEATURES["project"]), "conductors": [], "workflows": workflows,
+                                                 "orphanQuestions": project.orphan_questions([loop for loops in by_worker.values() for loop in loops], workflows)}))
 body, _active = tasks.build(SimpleNamespace(agents_root=agents))
-(screen / "tasks.json").write_text(json.dumps({**shared, "kind": "tasks", **body}))
+(screen / "tasks.json").write_text(json.dumps({**shared, "kind": "tasks", "features": list(FEATURES["tasks"]), **body}))
 print(json.dumps({"schemaVersion": 1, "kind": "screen-refresh", "written": [], "checkedAgents": 1}))
 `;
 

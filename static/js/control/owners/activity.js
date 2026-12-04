@@ -109,5 +109,25 @@ globalThis.AgentFactoryOwnerActivity = function (options) {
     // time is written into the line's existing text (no restarted beat, no announcement every second).
     return { ...activity, extras: suffix, steady: [activity.text, ...extras.map(part => part === elapsed ? "⏱" : part)].filter(Boolean).join(" · "), text: [activity.text, suffix].filter(Boolean).join(" · ") };
   }
-  return { oneLine, lineText, helperWait, arrow, currentActivity };
+  // A soloist chat's session (live audit L1) is listed with its queries and helpers; the owner window's actions (role,
+  // model, stop, cancel, reset, close, "+") act on a conductor chat's owners only.
+  const soloist = item => item.sessionRole === "soloist";
+  const time = value => new Date(typeof value === "number" ? value * 1000 : value || 0).getTime() || 0;
+  const lastQuery = branch => { const query = branch.queries?.at(-1); return query ? Math.max(Number(query.runStartedAt) || 0, time(query.queryAt), time(query.updatedAt)) : 0; };
+  const LIVE = ["running", "waiting", "waiting-worker", "needs-human-decision"];
+  const atWork = branch => (branch.queries || []).some(query => LIVE.includes(query.status) || (query.workers || []).some(worker => LIVE.includes(worker.status)));
+  // Sessions are listed by their fixed number (A01, A02, …), which the Human uses to address them (2026-11-08, message
+  // 1082973c); a soloist chat's sessions (S001, …) follow the owners. Sorts `branches` in place for the caller's other lists.
+  // A closed owner session leaves the sessions and waits in the closed group to be reopened (Human 2026-11-10, message
+  // 79079e3b). Soloist sessions are not the plugin's owners, so the owner set does not pick them: those at work or waiting
+  // for the Human always show, then the latest ones up to the same count.
+  function visibleSessions(branches, ownerIds, count) {
+    const order = value => { const match = /^([AS])(\d+)$/.exec(value || ""); return match ? (match[1] === "A" ? 0 : 1e6) + Number(match[2]) : Infinity; };
+    branches.sort((a, b) => order(a.item.sessionNumber) - order(b.item.sessionNumber) || 0);
+    const owned = branches.filter(branch => !soloist(branch.item) && !branch.item.sessionClosed && (!ownerIds || ownerIds.includes(branch.item.agentId))).slice(0, count);
+    const soloists = branches.filter(branch => soloist(branch.item) && !branch.item.sessionClosed);
+    const recent = new Set([...soloists].sort((a, b) => lastQuery(b) - lastQuery(a)).slice(0, count));
+    return [...owned, ...soloists.filter(branch => recent.has(branch) || atWork(branch))];
+  }
+  return { oneLine, lineText, helperWait, arrow, currentActivity, soloist, visibleSessions };
 };

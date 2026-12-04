@@ -18,6 +18,16 @@
 .af-list-row-meta { flex: none; color: var(--af-muted); white-space: nowrap; font-size: .92em; font-variant-numeric: tabular-nums; }
 .af-list-row[data-unread="true"] .af-list-row-title { font-weight: 600; }
 .af-list-row-unread { margin-inline-start: calc(var(--af-space-1) - var(--af-status-gap)); }
+/* Two lines: titles that differ only near their end (helper-ux HC, L11) keep that end in view. */
+.af-list-row--two-lines { padding-block: 3px; }
+.af-list-row--two-lines .af-list-row-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.35;
+}
+/* High contrast themes paint the selection black on black; the theme's own selection outline marks it (helper-ux HC, L15).
+   An inset line, so the focus outline still shows beside it. */
+:is(body.vscode-high-contrast, body.vscode-high-contrast-light) .af-list-row[aria-selected="true"] {
+  box-shadow: inset 0 0 0 1px var(--vscode-list-focusAndSelectionOutline, var(--vscode-contrastActiveBorder, CanvasText));
+}
 @media (forced-colors: active) {
   .af-list-row[aria-selected="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
 }

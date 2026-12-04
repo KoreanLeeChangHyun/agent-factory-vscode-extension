@@ -91,16 +91,40 @@ globalThis.AgentFactoryChat.timeline = function (host) {
   }
 
   // A helper is named after the owner session that started it: A04-1 is A04's first helper (Human 2026-11-10, proposal
-  // "보조자 호출 표시"). The owner and number come from the loop's own record; the host numbers them for every screen.
+  // "보조자 호출 표시"). The owner and number come from the loop's own record; the host numbers them for every screen, and
+  // every screen names them with one rule (shared/components/state-mark.js helperName; helper screens L5).
   function helperIdentity(managed, view) {
     const loop = (state.workflows || []).find(flow => flow.loopId === managed.runId && flow.workAgentId === managed.agentId);
     const owner = typeof loop?.parentAgentId === "string" ? loop.parentAgentId : undefined;
-    const number = owner ? state.helperNumbers?.[owner]?.[managed.agentId] : undefined;
-    const ownerNumber = owner ? chatSessionTabs.label?.(owner) : undefined;
-    const name = !Number.isSafeInteger(number) ? t("helper.unnumbered") : ownerNumber ? ownerNumber + "-" + number : t("helper.numbered", number);
-    const profile = loop?.workflow?.tasks?.[0]?.workProfile || view?.details?.current?.workProfile;
-    const kindKey = "helper.kind." + (profile || "work");
-    return { name, kind: t(kindKey) === kindKey ? "" : t(kindKey), role: profile || "work" };
+    const { name, kind, role } = globalThis.AgentFactoryComponents.helperName({
+      number: owner ? state.helperNumbers?.[owner]?.[managed.agentId] : undefined,
+      ownerNumber: owner ? chatSessionTabs.label?.(owner) : undefined,
+      profile: loop?.workflow?.tasks?.[0]?.workProfile || view?.details?.current?.workProfile }, t);
+    return { name, kind, role };
+  }
+
+  // A reopened conversation's history holds its messages without the commands that started helpers, while the helpers'
+  // loops still name the run that started them (helper screens L8). An owner run with helpers and no command in the chat
+  // gets one line for them, after its message (else before its first event), so the timeline shows them as the column
+  // does. The line is the same object while the run needs it, so its message is not drawn again.
+  const restoredStarts = new Map();
+  function withRestoredHelperStarts(events, timeline) {
+    const commanded = new Set(timeline.filter(event => event.type === "activity" && event.category === "command").map(event => /^run-[^:]+(?=:)/.exec(event.id || "")?.[0]));
+    const owners = new Set((state.workflows || []).filter(flow => typeof flow.parentRunId === "string" && /^run-[^:]+$/.test(flow.parentRunId) &&
+      typeof flow.workAgentId === "string" && typeof flow.loopId === "string").map(flow => flow.parentRunId).filter(runId => !commanded.has(runId)));
+    for (const runId of restoredStarts.keys()) if (!owners.has(runId)) restoredStarts.delete(runId);
+    if (!owners.size) return events;
+    const result = [], placed = new Set();
+    for (const event of events) {
+      const runId = event.runId || event.submission?.runId;
+      const owner = owners.has(runId) && !placed.has(runId);
+      if (owner) placed.add(runId);
+      if (!restoredStarts.has(runId) && owner) restoredStarts.set(runId, { type: "activity", id: runId + ":restored-helpers", runId, category: "command", phase: "completed", text: "", restoredHelpers: true });
+      if (owner && event.type !== "user") result.push(restoredStarts.get(runId));
+      result.push(event);
+      if (owner && event.type === "user") result.push(restoredStarts.get(runId));
+    }
+    return result;
   }
 
   // Helpers an owner run started, found from the loops' own records (parentRunId) rather than the command text: an owner
@@ -118,7 +142,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     for (const flow of loops) {
       const own = commands.filter(event => runOf(event) === flow.parentRunId);
       const names = event => [event.text, event.output].some(text => typeof text === "string" && text.includes(flow.workAgentId));
-      const event = own.find(names) || own.filter(event => /loop\.py[\s\S]*\bstart\b/.test(event.text || "") && !/--help\b/.test(event.text || "")).at(-1);
+      const event = own.find(names) || own.filter(event => /loop\.py[\s\S]*\bstart\b/.test(event.text || "") && !/--help\b/.test(event.text || "")).at(-1)
+        || own.find(event => event.restoredHelpers === true);
       if (!event) continue;
       if (!byEvent.has(event.id)) byEvent.set(event.id, []);
       byEvent.get(event.id).push({ kind: "loop", agentId: flow.workAgentId, runId: flow.loopId, action: "start", observedStatus: flow.status,
@@ -257,7 +282,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     const end = endIndex > 0 ? endIndex : projectedTimeline.length;
     const start = Math.max(0, end - 200);
     const pageEvents = projectedTimeline.slice(start, end);
-    const visibleEvents = chatOutputPresenter.groupRelatedTimeline?.(pageEvents, projectedTimeline) || pageEvents;
+    const visibleEvents = withRestoredHelperStarts(chatOutputPresenter.groupRelatedTimeline?.(pageEvents, projectedTimeline) || pageEvents, projectedTimeline);
     const retainedIds = new Set();
     // A message leaving the page keeps its view state for when it returns.
     const retireMessage = (id, element) => {
@@ -411,6 +436,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         const view = globalThis.agentFactoryExecutionReferences.managedView(managed, state.childAgents, state.workflows);
         return { managed, view, identity: helperIdentity(managed, view) };
       });
+      // A restored line whose helpers another command already shows has nothing to show.
+      if (event.restoredHelpers && !startedHelpers.length) continue;
       retainedIds.add(event.id);
       const existing = existingMessages.get(event.id);
       const threadInfo = chatOutputPresenter.threadInfo?.(event);
@@ -430,7 +457,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         managedGroup ? JSON.stringify(managedView) : null,
         managedGroup?.managed.kind === "loop" ? JSON.stringify(helperIdentity(managedGroup.managed, managedView)) : null,
         startedHelpers.length ? JSON.stringify(startedHelpers) : null,
-        event.type === "activity" && event.phase === "started" ? state.running : null];
+        event.type === "activity" && event.phase === "started" ? state.running : null,
+        event.type === "assistant" ? chatTaskFlow.cardKey(event.text) : null];
       const previousKey = existing && messageRenderKeys.get(existing);
       if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
         if (previousMessage.nextElementSibling !== existing) previousMessage.after(existing);
@@ -576,6 +604,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         chatActivities.renderManagedAgent(content, managedGroup.managed, managedGroup.events, managedView);
       } else if (event.type === "shell") {
         chatUserShell.renderShell(content, event, message);
+      } else if (event.type === "user" && host.chatHelperSession?.renderHelperRequest?.(content, displayUserText(event))) {
+        // A helper window draws its owner's brief as Markdown (helper screens L16).
       } else if (event.type === "user") {
         chatSecureInput.renderUserText(content, displayUserText(event));
         if (state.role === "main" && !secureMessage(event)) chatSessionMentions.highlight?.(content);

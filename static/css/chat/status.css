@@ -55,8 +55,10 @@
 .status-item[data-state="running"] .status-icon,
 .status-item[data-state="helpers"] .status-icon { color: var(--vscode-progressBar-background); }
 .status-item[data-state="decision"] .status-icon,
+.status-item[data-state="helperQuestion"] .status-icon,
 .status-item[data-state="offline"] .status-icon { color: var(--vscode-editorWarning-foreground); }
-.status-item[data-state="failed"] .status-icon { color: var(--vscode-editorError-foreground); }
+.status-item[data-state="failed"] .status-icon,
+.status-item[data-state="helperFailed"] .status-icon { color: var(--vscode-editorError-foreground); }
 
 .status-item.work-unit-activity {
   cursor: pointer; }
@@ -298,3 +300,14 @@
 .status-settings #shortcut-bindings dd > .shortcut-confirm:not(:disabled) { border-color: transparent; background: var(--af-primary-background); color: var(--af-primary-foreground); }
 .status-settings #shortcut-bindings dd > .shortcut-confirm:hover:not(:disabled) { background: var(--af-primary-hover); }
 .status-settings #shortcut-bindings dd > button:focus-visible {--af-focus-offset: 2px; }
+
+/* Helper session window (helper screens L7, L16): one line above the conversation says which helper this is, the state of
+   the run it shows (the status item's reading) and its model; it wraps in a narrow window instead of clipping. */
+.timeline-region:has(> .helper-session-header) { grid-template-rows: auto minmax(0, 1fr); }
+.helper-session-header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; padding: 4px 12px; border-bottom: 1px solid var(--vscode-panel-border); color: var(--af-muted); font-size: 12px; line-height: 18px; }
+.helper-session-header > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.helper-session-header > * + *::before { content: "·"; margin-inline-end: 8px; color: var(--af-muted); }
+.helper-session-state { display: inline-flex; align-items: center; gap: 6px; color: var(--af-foreground); }
+.helper-session-name { color: var(--af-foreground); }
+/* The owner's brief reads as Markdown, laid out like an answer rather than as preformatted text. */
+.message-user .message-content.helper-session-request { white-space: normal; }

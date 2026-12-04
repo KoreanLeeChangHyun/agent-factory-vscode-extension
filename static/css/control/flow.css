@@ -345,6 +345,21 @@ button.work-helper-count:hover:not(:disabled) { background: var(--vscode-list-ho
   border-bottom-color: transparent;
   border-radius: 2px;
 }
+/* The model on the band reads in the band's text colour, as an owner's model button does; the provider's colour is for
+   plain rows (live audit L15: orange text on the band). */
+.work-tree.work-queries .work-owner > .work-group .work-run-model { color: inherit; }
+/* High contrast keeps the theme's own colours (live audit L15: a blue band with orange text): the header reads in the
+   foreground on the editor background, outlined by the theme's contrast border. */
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .work-tree.work-queries .work-owner > .work-group {
+  background: var(--vscode-editor-background);
+  color: var(--vscode-foreground);
+  --vscode-descriptionForeground: var(--vscode-foreground);
+  outline: 1px solid var(--vscode-contrastBorder, var(--vscode-foreground));
+  outline-offset: -1px;
+}
+@media (forced-colors: active) {
+  .work-tree.work-queries .work-owner > .work-group { background: Canvas; color: CanvasText; --vscode-descriptionForeground: CanvasText; outline: 1px solid CanvasText; outline-offset: -1px; }
+}
 /* The body: query lines on the left, the helpers at work on the right, apart by a faint line (Human 2026-11-14). The helper
    column is as wide as its longest line and no wider than 40% (Human 2026-11-15, "보조자 칸 폭 줄이기"); without a working
    helper there is no column or line and the queries use the full width. */
@@ -363,15 +378,10 @@ button.work-helper-count:hover:not(:disabled) { background: var(--vscode-list-ho
 .work-tree.work-queries .work-helper-text { display: flex; color: var(--vscode-foreground); cursor: inherit; }
 .work-tree.work-queries .work-helper-text > :is(.work-helper-name, .work-helper-state) { flex: none; white-space: pre; }
 /* Helper kinds by colour (Human 2026-11-16, message f25251c6): the name and the working dots carry it; the text stays readable. */
-.work-tree.work-queries .work-helper[data-helper-role] { --helper-color: var(--vscode-descriptionForeground); }
-.work-tree.work-queries .work-helper[data-helper-role="work"] { --helper-color: var(--vscode-charts-blue, #3794ff); }
-.work-tree.work-queries .work-helper[data-helper-role="workLight"] { --helper-color: var(--vscode-charts-green, #89d185); }
-.work-tree.work-queries .work-helper[data-helper-role="explore"] { --helper-color: var(--vscode-charts-purple, #b180d7); }
-.work-tree.work-queries .work-helper[data-helper-role="scribe"] { --helper-color: var(--vscode-charts-yellow, #cca700); }
-.work-tree.work-queries .work-helper[data-helper-role="verification"] { --helper-color: var(--vscode-charts-orange, #d18616); }
-.work-tree.work-queries .work-helper[data-helper-role="designer"] { --helper-color: var(--vscode-terminal-ansiMagenta, #d670d6); }
-.work-tree.work-queries .work-helper[data-helper-role] .work-helper-name { color: var(--helper-color); font-weight: 600; }
-.work-tree.work-queries .work-helper[data-helper-role] .work-pulse > i { background: var(--helper-color); }
+.work-tree.work-queries .work-helper .work-helper-name { color: var(--vscode-foreground); font-weight: 600; }
+/* One state mark per helper (shared/components/state-mark.js); only the mark carries the tone, the row keeps the theme's
+   colours and the helper kind is told by its word, not a colour per kind (helper screens H4, Human 2026-12-03 3bd26b1a). */
+.work-tree.work-queries .work-helper .work-query-icon > .af-state-mark { vertical-align: middle; }
 .work-tree.work-queries .work-helper-task { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-tree.work-queries .work-helper:not([data-linked]) { cursor: default; }
 .work-tree.work-queries .work-helper-more { height: var(--work-row-height); box-sizing: border-box; padding-inline-start: calc(var(--work-base) + var(--work-query-status-width) + 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: 11px; line-height: var(--work-row-height); }

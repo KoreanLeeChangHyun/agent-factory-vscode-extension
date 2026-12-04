@@ -9,6 +9,13 @@ import type { GeneratedImage } from "./generated-image";
 /** The schema version of each kind this extension draws. A reader also accepts the version just before it. */
 export const SCREEN_SCHEMA_VERSIONS = { agent: 1, history: 1, events: 1, project: 1, tasks: 1 } as const;
 
+/**
+ * The optional contract parts (plugin `contracts.screen.FEATURES`) this extension needs of each kind (helper-ux HP). A
+ * snapshot that does not name one was written by an older plugin: it is published again, and when this extension's
+ * plugin cannot provide it either the screens say the versions do not match instead of drawing nothing.
+ */
+export const SCREEN_FEATURES = { project: ["workflowParent"] } as const;
+
 /** The common header of every snapshot. */
 export interface ScreenHeader {
   readonly kind: string;
@@ -18,6 +25,8 @@ export interface ScreenHeader {
   readonly freshUntil: string | null;
   readonly pluginVersion: string | null;
   readonly projectId: string;
+  /** The optional contract parts the writer always provides (helper-ux HP); absent from older plugins' snapshots. */
+  readonly features?: readonly string[];
 }
 
 /** One finished run of a history page, with what the timeline shows of it. */
@@ -173,18 +182,34 @@ export interface ProjectWorkflow {
   readonly updatedAt?: string | null;
   readonly createdAt?: string;
   readonly currentTaskId?: string | null;
+  /** The Main run that started the loop; null when it has none here (always present with feature `workflowParent`). */
   readonly parent?: {
     readonly agentId: string;
     readonly runId: string;
     readonly statePath: string;
     readonly conversationId?: string | null;
     readonly executionPolicy?: Readonly<Record<string, unknown>>;
-  };
+  } | null;
   readonly decisionQuestions?: Readonly<Record<string, { readonly questionHash: string; readonly taskId?: string | null; readonly runId?: string | null }>>;
   /** The workflow's task IDs (lane 2 of unit 30). */
   readonly taskIds?: readonly string[];
   /** The loop's captured Work model, effort, approval policy, profile and execution policy (lane 2 of unit 30). */
   readonly execution?: Readonly<Record<string, unknown>>;
+  readonly actions?: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * A task question no chat can answer because the Main run that started its loop is gone (project snapshot
+ * `orphanQuestions`, helper-ux HP L4). `canClose` ends the wait with `loop.py close`, which keeps every record.
+ */
+export interface OrphanQuestion {
+  readonly loopId: string;
+  readonly workAgentId: string;
+  readonly workflowId?: string | null;
+  readonly title?: string | null;
+  readonly mainAgentId?: string | null;
+  readonly since?: string | null;
+  readonly reason: string;
   readonly actions?: Readonly<Record<string, unknown>>;
 }
 

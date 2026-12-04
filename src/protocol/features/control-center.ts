@@ -202,6 +202,8 @@ export interface RunMeasurement {
 export interface LogRun {
   measurement?: RunMeasurement;
   agentId: string; runId: string; role?: string; status?: string; title?: string;
+  /** The helper's work profile (work, workLight, explore, scribe, designer) as its run state records it. */
+  profile?: string;
   /** Source excerpts for the dashboard; complete documents remain available through exact run links. */
   summary?: string; issue?: string; resultAvailable?: boolean; finishedAt?: string;
   workflowId?: string; taskId?: string; parentAgentId?: string; parentRunId?: string; at?: string;

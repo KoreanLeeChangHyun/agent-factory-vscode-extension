@@ -2624,6 +2624,36 @@ test('task chat resolves exact historical models, profiles and missing values wi
   assert.equal(await client.childRun('main-owner', 'work-one', '../run'), undefined);
 });
 
+test('a helper window captures its run status with the plugin judgement of that same status (helper screens L7)', async t => {
+  const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
+  const { restoreChatState } = await importTypeScript('src/modules/chat/chat-state.ts');
+  const root = await mkdtemp(join(tmpdir(), 'af-chat-judgement-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = agentsRoot(root);
+  const client = new AgentFactoryClient('/unused', root);
+  usePluginRuns(client); client.location = async () => locationOf(directory);
+  client.listAgentsDocument = async () => ({ agents: [{ agentId: 'work-one', role: 'work' }] });
+  const path = join(directory, 'work-one', 'runs', 'run-q', 'state.json');
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify({ status: 'needs-human-decision', parentAgentId: 'main-owner', workProfile: 'explore' }));
+  const judgement = { active: false, ended: true, decisionOpen: false };
+  let shown = { runId: 'run-q', status: 'needs-human-decision', judgement };
+  client.screen.run = async (agentId, runId) => agentId === 'work-one' && runId === shown.runId ? shown : undefined;
+  let captured = await client.childRun('main-owner', 'work-one', 'run-q');
+  assert.equal(captured.status, 'needs-human-decision'); assert.deepEqual(captured.judgement, judgement);
+  // A snapshot that shows the run with another status says nothing of the recorded one.
+  shown = { runId: 'run-q', status: 'running', judgement: { active: true, ended: false, decisionOpen: false } };
+  captured = await client.childRun('main-owner', 'work-one', 'run-q');
+  assert.equal(captured.judgement, undefined);
+  client.screen.run = async () => { throw new Error('snapshot unreadable'); };
+  assert.equal((await client.childRun('main-owner', 'work-one', 'run-q')).judgement, undefined, 'An unreadable snapshot leaves the recorded status alone');
+  // The window keeps them across a reload; malformed values are dropped.
+  const snapshot = { parentAgentId: 'main-owner', agentId: 'work-one', runId: 'run-q', workProfile: 'explore', status: 'needs-human-decision', judgement };
+  assert.deepEqual(restoreChatState({ agentId: 'work-one', role: 'work', capturedRun: snapshot }).capturedRun, snapshot);
+  const malformed = restoreChatState({ agentId: 'work-one', role: 'work', capturedRun: { ...snapshot, status: '', judgement: { active: 'no' } } }).capturedRun;
+  assert.equal(malformed.status, undefined); assert.equal(malformed.judgement, undefined);
+});
+
 test("conversation reset and first send refresh the Main session provider lock", async () => {
   const { AgentFactoryClient } = await importTypeScript("src/infrastructure/agent-factory/runtime/client/agent-client.ts");
   const client = new AgentFactoryClient("/unused/exec.py", "/unused/project");

@@ -56,6 +56,25 @@ async function checkRunStateStatus(page) {
   await post({ type: 'run.state', running: false });
   await post({ type: 'agents.list', agents: [helper('helper-a', 'completed'), helper('helper-b', 'completed')], workflows: [], workflowsComplete: true });
   assert.deepEqual([(await status()).text, (await status()).state], ['대기', 'idle']);
+
+  // Helper screens L7: helpers waiting for an answer or failed lead the item, counted as the helper column counts them.
+  const loop = (id, status, extra = {}) => ({ loopId: 'loop-' + id, workAgentId: 'helper-' + id, taskMode: 'work', status, parentAgentId: 'main-run-state',
+    dispatchedAt: '2026-12-04T10:0' + id + ':00Z', updatedAt: '2026-12-04T10:1' + id + ':00Z',
+    workflow: { id: 'flow-' + id, title: 'Helper task ' + id, index: 0, tasks: [{ id: 'task-' + id, title: 'Helper task ' + id, workRunId: 'run-' + id,
+      workStatus: status === 'failed' ? 'failed' : 'running', workRun: { agentId: 'helper-' + id, runId: 'run-' + id, role: 'work', status: status === 'failed' ? 'failed' : 'running', workProfile: 'explore' } }] }, ...extra });
+  const question = loop(1, 'needs-human-decision', { pendingDecision: { status: 'pending', question: 'Which file?' } }), failure = loop(2, 'failed');
+  await post({ type: 'agents.list', agents: [], workflows: [question, failure], workflowsComplete: true });
+  assert.deepEqual([(await status()).text, (await status()).state], ['보조자 질문 대기 1명 · 보조자 실패 1명', 'helperQuestion']);
+  assert.match((await status()).title, /보조자 1명이 사용자님 답을 기다립니다/);
+  assert.match((await status()).title, /보조자 1명이 실패했습니다/);
+  assert.equal(await page.locator('#status-bar [data-item-id="status"] svg path').count() >= 2, true, 'A question has the speech-bubble glyph');
+  await post({ type: 'agents.list', agents: [], workflows: [failure], workflowsComplete: true });
+  assert.deepEqual([(await status()).text, (await status()).state], ['보조자 실패 1명', 'helperFailed']);
+  await post({ type: 'run.state', running: true });
+  assert.equal((await status()).text, '실행 중 · 보조자 실패 1명', 'A new run still names the failed helper');
+  await post({ type: 'run.state', running: false });
+  await post({ type: 'agents.list', agents: [], workflows: [], workflowsComplete: true });
+  assert.deepEqual([(await status()).text, (await status()).state], ['대기', 'idle']);
 }
 
 module.exports = { checkRunStateStatus };

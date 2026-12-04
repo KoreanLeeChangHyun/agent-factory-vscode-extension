@@ -1,11 +1,11 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
-// A task row's actions: stop while it runs, delete its stored history after it ended, and open the session of the stage
-// now shown (split from task-flow.js at unit 30). The task-flow card passes its flow rules and lets it drop its cache.
+// A task's actions: stop while it runs and delete its stored history after it ended (split from task-flow.js at unit 30);
+// the helper column's detail shows them. The task-flow card passes its flow rules and lets it drop its cache.
 globalThis.AgentFactoryChat.taskActions = function (host) {
   "use strict";
 
   const {
-    state, t, vscode, persist, validTaskFlowId, liveTaskStatus, acceptedTaskAgent, workflowEnded, replaceTaskFlowBlocks, forgetFlows
+    state, t, vscode, persist, validTaskFlowId, liveTaskStatus, workflowEnded, replaceTaskFlowBlocks, forgetFlows
   } = host;
 
   const taskStopsPending = new Set();
@@ -120,33 +120,6 @@ globalThis.AgentFactoryChat.taskActions = function (host) {
       container.append(error);
     }
   }
-  // Second-line icon under stop/delete: opens the session of the stage now shown (Verification once Work completed).
-  function appendTaskSessionIcon(container, flow, stages, live) {
-    if (!live || state.role !== "main") return;
-    const { selected, agentId, runId, agent } = taskStopTarget(flow, stages);
-    const canOpen = validTaskFlowId(agentId) && validTaskFlowId(runId) && Boolean(selected.sessionRunId || (agent && acceptedTaskAgent(agent)));
-    const control = document.createElement(canOpen ? "button" : "span");
-    control.className = "task-flow-session";
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "0 0 16 16");
-    icon.setAttribute("aria-hidden", "true");
-    icon.setAttribute("focusable", "false");
-    const bubble = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    bubble.setAttribute("d", "M3 3.5h10a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1H7l-3 2.5V11H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1ZM5 7h.01M8 7h.01M11 7h.01");
-    icon.append(bubble);
-    control.append(icon);
-    if (canOpen) {
-      control.type = "button";
-      const label = stages[0].title + t("ui.open.session");
-      control.title = label;
-      control.setAttribute("aria-label", label);
-      control.addEventListener("click", event => {
-        event.preventDefault(); event.stopPropagation();
-        vscode.postMessage({ type: "agent.open", agentId, runId });
-      });
-    } else control.setAttribute("aria-hidden", "true");
-    container.append(control);
-  }
   function createTaskStop(flow, stages) {
     const { work, agentId, runId, agent, key } = taskStopTarget(flow, stages);
     const taskId = work.taskId || work.id;
@@ -185,5 +158,5 @@ globalThis.AgentFactoryChat.taskActions = function (host) {
     else taskStopErrors.delete(key);
   }
 
-  return { appendTaskAction, appendTaskSessionIcon, finishTaskDelete, finishTaskStop };
+  return { appendTaskAction, finishTaskDelete, finishTaskStop };
 };

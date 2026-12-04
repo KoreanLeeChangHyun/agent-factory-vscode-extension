@@ -1,11 +1,13 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
+// Task cards in the conversation (helper screens HF): the task list Main announced, each task shown in its state now —
+// the loop's or the run's, as the plugin judges it (`judgement`, read through AgentFactoryComponents.runState, H8) —
+// with the common state mark, badge and list row the helper column uses (H5). Pressing a task shows its helper in the
+// helper column (or opens its run's chat); nothing folds inside the card.
 globalThis.AgentFactoryChat.taskFlow = function (host) {
   "use strict";
 
-  const {
-    indexedTimeline, state, t, vscode,
-    childAgentStatusLabel, persist
-  } = host;
+  const { indexedTimeline, state, t, uiLocale, vscode, persist } = host;
+  const components = globalThis.AgentFactoryComponents || {};
 
   document.addEventListener("visibilitychange", function () {
     refreshTaskDurations();
@@ -58,9 +60,9 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     for (const agent of state.childAgents.slice().reverse()) {
       const binding = agent.taskBinding;
       if (!acceptedTaskAgent(agent) || !binding) continue;
+      // `status` keeps the task-flow vocabulary of saved cards; what the card shows is the run's own state (taskState).
       const task = { id: binding.taskId, title: binding.title, description: binding.description,
-        status: agent.status === "completed" ? "completed" : agent.status === "needs-human-decision" ? "blocked" :
-          globalThis.AgentFactoryRunStatus.unsuccessful.includes(agent.status) ? agent.status : agent.status === "running" ? (agent.role === "verification" ? "verifying" : "running") : "pending",
+        status: taskFlowStatus(agent),
         agentId: agent.agentId, runId: agent.runId, sessionRole: agent.role,
         ...(typeof agent.model === "string" && agent.model.trim() ? { model: agent.model } : {}) };
       if (recordedWorkProfile(agent.workProfile)) task.workProfile = agent.workProfile;
@@ -96,11 +98,15 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
       if (!extractTaskFlows("```task-flow\n" + JSON.stringify(candidate) + "\n```").flows.length) continue;
       const pause = revisionLimitPause(snapshot);
       const review = draftReview(snapshot);
+      // Whether the loop goes on, ended or asks is the plugin's judgement when the snapshot carries it (H8).
+      const judgement = judgedValues(snapshot.judgement);
+      const loopState = runStateOf(snapshot.status, judgement);
       flows.set(workflow.id, { ...candidate, engine: true, loopId: snapshot.loopId, workAgentId: snapshot.workAgentId, closable: snapshot.status === "runtime-error", engineStatus: snapshot.status, stopPending: snapshot.stopPending === true,
+        ...(judgement ? { judgement } : {}),
         pendingDecision: snapshot.pendingDecision?.status === "pending" ? snapshot.pendingDecision : undefined,
         completion: snapshot.completion,
         integrationTaskId: workflow.tasks[workflow.index ?? 0]?.id,
-        ...(snapshot.status === "needs-human-decision" && (workflow.tasks.length === 1 || Number.isInteger(workflow.index))
+        ...(loopState.kind === "question" && (workflow.tasks.length === 1 || Number.isInteger(workflow.index))
           ? { decisionTaskId: workflow.tasks[workflow.index ?? 0]?.id } : {}),
         ...(pause ? { pause } : {}), ...(review ? { draftReview: review } : {}) });
       // A loop's start outlives its revisions and repair runs, so it wins over any single run's time.
@@ -112,6 +118,21 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
   }
   function validDispatchTime(value) {
     return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value);
+  }
+  // The plugin's judgement values ({active, ended, decisionOpen}) when a snapshot carries all three.
+  function judgedValues(value) {
+    return value && typeof value === "object" && ["active", "ended", "decisionOpen"].every(name => typeof value[name] === "boolean")
+      ? { active: value.active, ended: value.ended, decisionOpen: value.decisionOpen } : undefined;
+  }
+  // One reading of a run's or a loop's state for every helper screen (shared/components/state-mark.js runState).
+  function runStateOf(status, judgement) {
+    return globalThis.AgentFactoryComponents.runState({ status, judgement });
+  }
+  // The task-flow vocabulary a saved card keeps for an accepted run.
+  function taskFlowStatus(agent) {
+    const kind = runStateOf(agent.status, judgedValues(agent.judgement)).kind;
+    return kind === "working" ? (agent.role === "verification" ? "verifying" : "running") : kind === "question" ? "blocked"
+      : kind === "done" ? "completed" : kind === "failed" ? "failed" : kind === "stopped" ? "cancelled" : "pending";
   }
   // Announced flows stay first in their announced order. Dispatched cards follow, oldest dispatch first with the
   // flow identifier as tie-break; the time is kept on the flow so a restored panel orders them the same way.
@@ -170,49 +191,21 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     let status = task.status;
     const agent = task.agentId && task.runId && state.childAgents.find(agent => agent.agentId === task.agentId && agent.runId === task.runId);
     if (agent && status !== "completed") {
-      if (globalThis.AgentFactoryRunStatus.unsuccessful.includes(agent.status)) status = agent.status;
-      else if (agent.status === "needs-human-decision") status = "blocked";
-      else if (agent.status === "running") status = agent.role === "verification" ? "verifying" : "running";
+      const kind = runStateOf(agent.status, judgedValues(agent.judgement)).kind;
+      if (kind === "failed") status = "failed";
+      else if (kind === "stopped") status = "cancelled";
+      else if (kind === "question") status = "blocked";
+      else if (kind === "working" && agent.status !== "cancelling") status = agent.role === "verification" ? "verifying" : "running";
       // A finished child is not proof that the whole task passed verification.
       else if (["running", "verifying"].includes(status)) status = "pending";
     }
     return status;
   }
-  function summarizeTaskFlow(flow, live) {
-    const groups = new Map();
-    const assignments = { workLight: new Set(), work: new Set(), explore: new Set(), scribe: new Set(), designer: new Set(), unrecorded: new Set() };
-    for (const task of flow.tasks) {
-      const id = task.taskId || task.id;
-      if (!groups.has(id)) groups.set(id, []);
-      groups.get(id).push(task);
-      const worker = task.sessionAgentId || task.agentId;
-      if (worker && task.sessionRole !== "verification") {
-        assignments[workProfileForTask(task) || "unrecorded"].add(worker);
-      }
-    }
-    const counts = { pending: 0, running: 0, verifying: 0, completed: 0, blocked: 0, failed: 0, cancelled: 0 };
-    const current = [];
-    const statusOf = task => live ? liveTaskStatus(task) : task.status;
-    for (const stages of groups.values()) {
-      const work = stages.find(task => task.sessionRole !== "verification") || stages[0];
-      const verification = stages.find(task => task.sessionRole === "verification");
-      // A finished Work stage still waits for its selected Verification stage.
-      const selected = statusOf(work) === "completed" && verification ? verification : work;
-      const status = statusOf(selected);
-      if (Object.hasOwn(counts, status)) counts[status] += 1;
-      if (["running", "verifying"].includes(status)) current.push(t("flow.summary.current.task", work.title, t("flow.status." + status)));
-    }
-    return { total: groups.size,
-      assignments: Object.fromEntries(Object.entries(assignments).map(([profile, agents]) => [profile, agents.size])), counts, current };
-  }
   function recordedWorkProfile(value) {
     return Object.hasOwn(PROFILE_ROLES, value) ? value : undefined;
   }
-  // Each recorded Work profile's role name in labels, counts and the role tint.
+  // Each recorded Work profile's role name in labels and counts.
   const PROFILE_ROLES = { work: "expert", workLight: "worker", explore: "explorer", scribe: "scribe", designer: "designer" };
-  function openSessionKey(profile) {
-    return profile === "workLight" ? "flow.open.work.session" : "flow.open." + PROFILE_ROLES[profile] + ".session";
-  }
   function workProfileForTask(task) {
     const agentId = task.sessionAgentId || task.agentId;
     const runId = task.sessionRunId || task.runId;
@@ -222,107 +215,9 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     // settings and settings change later, so a task without a record is shown as "no record", never guessed.
     return recordedWorkProfile(agent?.workProfile) || recordedWorkProfile(task.workProfile);
   }
-  // Identity comes from this exact accepted run, never from the next composer settings.
-  // `stage` places the tag and model in the worker or verifier column; `running` animates the model like Main's.
-  function appendTaskIdentity(summary, task, stage = "work", running = false) {
-    summary.classList.add("task-flow-row");
-    const agentId = task.sessionAgentId || task.agentId;
-    const runId = task.sessionRunId || task.runId;
-    const agent = validTaskFlowId(runId) && state.childAgents.find(candidate => candidate.agentId === agentId &&
-      candidate.runId === runId && acceptedTaskAgent(candidate));
-    const profile = workProfileForTask(task);
-    const role = task.sessionRole || agent?.role;
-    // Expert and worker tags are plain labels (their session opens from the row icon); only the verifier tag opens a chat.
-    const canOpen = state.role === "main" && (stage === "verification" || role === "verification") &&
-      validTaskFlowId(agentId) && validTaskFlowId(runId) && Boolean(task.sessionRunId || agent);
-    const assignment = document.createElement(canOpen ? "button" : "span");
-    assignment.className = "task-flow-assignment task-flow-agent";
-    assignment.dataset.assigned = String(Boolean(agentId && (profile || role === "verification")));
-    const key = stage === "verification" || role === "verification" ? "ui.verification.role" : !agentId ? "flow.role.unassigned"
-      : profile ? "flow.role." + PROFILE_ROLES[profile] : "flow.role.unavailable";
-    assignment.textContent = t(key);
-    assignment.title = agentId || assignment.textContent;
-    if (agentId && role !== "verification" && !profile) assignment.dataset.unrecorded = "true";
-    // A subtle text tint distinguishes the recorded role; the label still carries the meaning.
-    if (agentId && (role === "verification" || profile)) assignment.dataset.agentRole = role === "verification" ? "verifier" : PROFILE_ROLES[profile];
-    if (canOpen) {
-      assignment.type = "button";
-      assignment.setAttribute("aria-label", task.title + " · " + assignment.textContent + t("ui.open.session"));
-      assignment.addEventListener("click", event => {
-        event.preventDefault(); event.stopPropagation();
-        vscode.postMessage({ type: "agent.open", agentId, runId });
-      });
-    }
-    const model = document.createElement("span");
-    model.className = "task-flow-model";
-    const captured = agent?.model || (task.sessionRunId ? task.model : undefined);
-    model.textContent = typeof captured === "string" && captured.trim() ? captured : t("flow.model.unavailable");
-    model.title = model.textContent;
-    model.dataset.animationKey = JSON.stringify(["model", task.taskId || task.id, agentId, runId, stage, model.textContent]);
-    assignment.dataset.stage = model.dataset.stage = stage;
-    model.dataset.running = String(running);
-    // A stage whose run has not started yet (a Verification awaiting its Work) is shown dimmed.
-    if (!runId) {
-      assignment.dataset.waiting = model.dataset.waiting = "true";
-      model.textContent = "—";
-    }
-    summary.append(assignment, model);
-  }
-  function taskStageAgent(task) {
-    const agentId = task.sessionAgentId || task.agentId;
-    const runId = task.sessionRunId || task.runId;
-    return agentId && runId ? state.childAgents.find(agent => agent.agentId === agentId && agent.runId === runId) : undefined;
-  }
-  function taskStageRunning(task, flow) {
-    return ["running", "verifying"].includes(liveTaskStatus(task)) &&
-      taskHasActiveWorker(task, flow);
-  }
-  // Two lines per task: title | worker | verifier | status | action, then activity | models | steps.
-  function appendTaskColumns(summary, flow, stages, selected, label, live) {
-    const work = stages.find(task => task.sessionRole !== "verification") || stages[0];
-    const verification = stages.find(task => task.sessionRole === "verification");
-    appendTaskIdentity(summary, work, "work", live && taskStageRunning(work, flow));
-    if (verification) appendTaskIdentity(summary, verification, "verification", live && taskStageRunning(verification, flow));
-    summary.append(label);
-    if (!live) return;
-    // Use only this stage's run; never show a previous stage's phase as current.
-    const agent = taskStageAgent(selected);
-    const status = agent?.status || liveTaskStatus(selected);
-    const activityText = status === "running" || status === "verifying"
-      ? t(agent?.progressKey || "ui.working") : agent ? childAgentStatusLabel(status) : t("flow.status." + status);
-    const activity = document.createElement("span");
-    activity.className = "task-flow-activity";
-    activity.textContent = activityText;
-    activity.title = activityText;
-    activity.setAttribute("aria-label", t("flow.activity.label", activityText));
-    summary.append(activity);
-    const recorded = agent?.planProgress;
-    const steps = document.createElement("span");
-    steps.className = "task-flow-progress";
-    if (recorded && Number.isInteger(recorded.completed) && Number.isInteger(recorded.total) &&
-        recorded.total > 0 && recorded.completed >= 0 && recorded.completed <= recorded.total) {
-      steps.textContent = recorded.completed + "/" + recorded.total;
-      steps.title = t("flow.progress", recorded.completed, recorded.total);
-      steps.setAttribute("aria-label", steps.title);
-    } else {
-      // Use this exact stage's run, never dispatch/update times or another stage's clock.
-      const timedAgent = taskStageAgent(selected);
-      const start = Date.parse(timedAgent?.startedAt);
-      const finish = Date.parse(timedAgent?.finishedAt);
-      const running = ["running", "verifying", "cancelling"].includes(timedAgent?.status);
-      const end = running ? Date.now() : finish;
-      if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
-        steps.dataset.durationStart = String(start);
-        if (!running) steps.dataset.durationEnd = String(end);
-        updateTaskDuration(steps);
-        if (running) startTaskDurationTimer();
-      } else {
-        steps.textContent = "—";
-        steps.title = t("flow.duration.missing");
-        steps.setAttribute("aria-label", steps.title);
-      }
-    }
-    summary.append(steps);
+  // Whole seconds and the reader's local time in a duration's tip, never the raw UTC record.
+  function localTime(value) {
+    return new Date(value).toLocaleString(typeof uiLocale === "function" ? uiLocale() : undefined);
   }
   function updateTaskDuration(node) {
     const start = Number(node.dataset.durationStart);
@@ -333,8 +228,8 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
       : t("flow.duration.hours", Math.round(seconds / 360) / 10);
     if (node.textContent !== text) node.textContent = text;
     node.title = node.dataset.durationEnd === undefined
-      ? t("flow.duration.elapsed", seconds, new Date(start).toISOString())
-      : t("flow.duration.finished", seconds, new Date(start).toISOString(), new Date(end).toISOString());
+      ? t("flow.duration.elapsed", Math.floor(seconds), localTime(start))
+      : t("flow.duration.finished", Math.floor(seconds), localTime(start), localTime(end));
     node.setAttribute("aria-label", node.title);
   }
   let taskDurationTimer;
@@ -351,295 +246,157 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     if (!taskDurationTimer && !document.hidden) taskDurationTimer = window.setInterval(refreshTaskDurations, 1000);
   }
 
-  function taskHasActiveWorker(task, flow) {
-    if (flow?.engine && flow.engineStatus !== "active") return false;
+  // The stages of each task in the order Main listed them; Work and its Verification share one task.
+  function logicalTasks(flow) {
+    const tasks = new Map();
+    for (const task of flow.tasks) {
+      const id = task.taskId || task.id;
+      if (!tasks.has(id)) tasks.set(id, []);
+      tasks.get(id).push(task);
+    }
+    return [...tasks.values()];
+  }
+  function stageRun(task) {
     const agentId = task.sessionAgentId || task.agentId;
     const runId = task.sessionRunId || task.runId;
-    if (!agentId || !runId) return false;
-    return state.childAgents.some(agent => agent.agentId === agentId && agent.runId === runId &&
-      agent.status === "running" && acceptedTaskAgent(agent));
+    const agent = agentId && runId ? state.childAgents.find(candidate => candidate.agentId === agentId && candidate.runId === runId) : undefined;
+    return { agentId, runId, agent };
   }
-  // Presentation only: preserve the task/loop status and use only this exact run's observed lifecycle.
-  function createTaskStatus(task, flow, status, live) {
-    const label = document.createElement("span");
-    label.className = "task-flow-state";
-    label.textContent = t("flow.status." + status);
-    if (!live) return label;
-    const agentId = task.sessionAgentId || task.agentId;
-    const runId = task.sessionRunId || task.runId;
-    const agent = agentId && runId && state.childAgents.find(candidate => candidate.agentId === agentId &&
-      candidate.runId === runId && acceptedTaskAgent(candidate));
-    let observed = status;
-    if (["pending", "running", "verifying"].includes(status) &&
-      ["accepted", "queued", "starting", "cancelling"].includes(agent?.status)) observed = agent.status;
-    if (["pending", "running", "verifying", "blocked"].includes(status) &&
-      (agent?.status === "needs-human-decision" || (flow.engineStatus === "needs-human-decision" &&
-        (status === "blocked" || flow.decisionTaskId === (task.taskId || task.id))))) {
-      observed = "needs-human-decision";
-    }
-    const verification = (task.sessionRole || agent?.role) === "verification";
-    const integration = !verification && observed === "completed" &&
-      flow.integrationTaskId === (task.taskId || task.id) &&
-      ["checking", "partial", "preserved"].includes(flow.completion?.integration) ? flow.completion.integration : undefined;
-    label.dataset.observedStatus = observed;
-    label.textContent = t(observed === "completed" && verification ? "flow.display.verification.completed"
-      : ["accepted", "queued", "starting", "cancelling", "needs-human-decision"].includes(observed)
-        ? "flow.display." + observed : "flow.status." + observed);
-    if (integration) {
-      label.textContent = t("flow.integration." + integration);
-      label.dataset.observedStatus = "integration-" + integration;
-    }
-    // A legacy recorded Human decision on a Scribe draft stays visible in the status column.
-    const review = !verification && observed === "completed" && flow.integrationTaskId === (task.taskId || task.id) ? flow.draftReview : undefined;
-    if (review) {
-      label.textContent = t("flow.review." + review.status);
-      label.dataset.observedStatus = "review-" + review.status;
-    }
-    // A row whose run is actually executing uses the workflow header's pulse: breathing core and staggered rings.
-    if (["running", "verifying"].includes(observed) && taskStageRunning(task, flow)) {
-      const pulse = document.createElement("span");
-      pulse.className = "run-status-pulse";
-      pulse.dataset.animationKey = JSON.stringify(["pulse", task.taskId || task.id, agentId, runId, task.sessionRole || agent?.role]);
-      pulse.setAttribute("aria-hidden", "true");
-      label.dataset.pulse = "true";
-      label.prepend(pulse);
-    }
-    const detail = review ? t("flow.review.detail", review.paths.join(", ") || "—")
-      : t(observed === "completed" ? "flow.status.detail." + (verification ? "verification.completed" : "completed")
-        : "flow.status.detail." + observed);
-    label.title = detail;
-    label.setAttribute("aria-label", label.textContent + " · " + detail);
-    label.setAttribute("role", "status");
-    label.setAttribute("aria-live", "polite");
-    label.setAttribute("aria-atomic", "true");
-    return label;
-  }
-  function trackDisclosureState(disclosure, summary) {
-    summary.setAttribute("aria-expanded", String(disclosure.open));
-    disclosure.addEventListener("toggle", () => summary.setAttribute("aria-expanded", String(disclosure.open)));
-  }
-  function createSingleTaskFlowCard(flow, stages, live) {
+  // A task's state now, as the helper column shows a helper (activities.js helperFacts): the loop's judgement for the
+  // task the loop is on, the run's for a dispatched run, otherwise the task's recorded status. A loop at work names its
+  // current run: starting until the runtime started it. Returns runState's { kind, labelKey } and the shown stage.
+  function taskState(flow, stages) {
     const work = stages.find(task => task.sessionRole !== "verification") || stages[0];
     const verification = stages.find(task => task.sessionRole === "verification");
     const selected = liveTaskStatus(work) === "completed" && verification ? verification : work;
-    const status = live ? liveTaskStatus(selected) : selected.status;
-    const disclosure = document.createElement("details");
-    disclosure.className = "task-flow-single";
-    disclosure.dataset.status = status;
-    disclosure.dataset.taskId = work.taskId || work.id;
-    disclosure.dataset.workerActive = String(taskHasActiveWorker(selected, flow));
-    disclosure.dataset.animationKey = JSON.stringify(["row", work.taskId || work.id,
-      selected.sessionAgentId || selected.agentId, selected.sessionRunId || selected.runId, selected.sessionRole]);
-    if (work.sessionRunId || work.runId) disclosure.dataset.runId = work.sessionRunId || work.runId;
-    if (["running", "verifying"].includes(status)) disclosure.setAttribute("aria-current", "step");
-    const summary = document.createElement("summary");
-    const title = document.createElement("strong");
-    title.className = "task-flow-single-title";
-    title.textContent = work.title;
-    title.title = work.title;
-    const label = createTaskStatus(selected, flow, status, live);
-    summary.append(title);
-    appendTaskColumns(summary, flow, stages, selected, label, live);
-    appendTaskAction(summary, flow, stages, live);
-    appendTaskSessionIcon(summary, flow, stages, live);
-    disclosure.append(summary);
-    trackDisclosureState(disclosure, summary);
-    const detail = document.createElement("div");
-    detail.className = "task-flow-detail";
-    if (work.description) {
-      const descriptionBlock = document.createElement("div");
-      descriptionBlock.className = "task-flow-description";
-      const detailHeading = document.createElement("strong");
-      detailHeading.textContent = t("flow.request.details");
-      const description = document.createElement("div");
-      description.textContent = work.description;
-      descriptionBlock.append(detailHeading, description);
-      detail.append(descriptionBlock);
+    const run = stageRun(selected);
+    const id = work.taskId || work.id;
+    if (flow.engine && flow.integrationTaskId === id) {
+      const loop = runStateOf(flow.engineStatus, flow.judgement);
+      if (loop.kind !== "working" && loop.kind !== "starting") return { ...loop, selected };
+      // The loop's current run as the helper column reads it (execution-references.js managedView).
+      const current = globalThis.agentFactoryExecutionReferences?.managedView({ kind: "loop", agentId: flow.workAgentId, runId: flow.loopId },
+        state.childAgents, state.workflows || []).details.current;
+      const starting = !current?.runId || globalThis.AgentFactoryRunStatus.helperStarting.includes(current.status);
+      return { ...runStateOf(starting ? "starting" : "running"), selected };
     }
-    for (const task of stages) {
-      const agentId = task.sessionAgentId || task.agentId;
-      const runId = task.sessionRunId || task.runId;
-      if (!validTaskFlowId(agentId) || !validTaskFlowId(runId)) continue;
-      const agent = state.childAgents.find(candidate => candidate.agentId === agentId && candidate.runId === runId && acceptedTaskAgent(candidate));
-      if (!task.sessionRunId && !agent) continue;
-      const role = task.sessionRole || agent?.role;
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "task-flow-open setting-button";
-      const profile = role === "verification" ? undefined : workProfileForTask(task);
-      open.textContent = role === "verification" ? t("flow.open.verification.session")
-        : profile ? t(openSessionKey(profile))
-        : t("flow.assignment.unrecorded") + t("ui.open.session");
-      open.setAttribute("aria-label", work.title + " · " + open.textContent);
-      open.title = agentId;
-      open.addEventListener("click", function () { vscode.postMessage({ type: "agent.open", agentId, runId }); });
-      detail.append(open);
-    }
-    if (detail.childElementCount) disclosure.append(detail);
-    return disclosure;
+    if (run.agent && acceptedTaskAgent(run.agent)) return { ...runStateOf(run.agent.status, judgedValues(run.agent.judgement)), selected };
+    // A loop that ended leaves its unfinished tasks behind; they no longer wait for anything.
+    const recorded = runStateOf(liveTaskStatus(selected));
+    if (flow.engine && workflowEnded(flow) && ["working", "starting", "waiting", "question"].includes(recorded.kind)) return { ...runStateOf("cancelled"), selected };
+    return { ...recorded, selected };
   }
-  function createTaskFlow(flow, live = false) {
+  // The helper a task belongs to: its loop in the helper column, or the exact run whose chat it opens.
+  function taskTarget(flow, selected) {
+    if (flow.engine && validTaskFlowId(flow.loopId) && state.workflows?.some(snapshot => snapshot.loopId === flow.loopId)) {
+      return { helperKey: "helper:" + flow.loopId };
+    }
+    const { agentId, runId, agent } = stageRun(selected);
+    return validTaskFlowId(agentId) && validTaskFlowId(runId) && (selected.sessionRunId || (agent && acceptedTaskAgent(agent)))
+      ? { agentId, runId } : undefined;
+  }
+  // One task: the helper column's row — state mark, its number among several, title (whole title and request in its tip)
+  // and state name.
+  // The name a finished Work task's state gets on its row: an integration still checked, partial or preserved, or a legacy
+  // recorded decision on a Scribe draft, says so instead of "completed". The mark keeps the shared name.
+  function finishedLabel(flow, work, shown) {
+    const own = shown.kind === "done" && shown.selected.sessionRole !== "verification" && flow.integrationTaskId === (work.taskId || work.id);
+    if (own && ["checking", "partial", "preserved"].includes(flow.completion?.integration)) return { text: t("flow.integration." + flow.completion.integration) };
+    if (own && flow.draftReview) return { text: t("flow.review." + flow.draftReview.status), detail: t("flow.review.detail", flow.draftReview.paths.join(", ") || "—") };
+    return undefined;
+  }
+  function createTaskRow(flow, stages, index, numbered) {
+    const work = stages.find(task => task.sessionRole !== "verification") || stages[0];
+    const shown = taskState(flow, stages);
+    const label = t(shown.labelKey), finished = finishedLabel(flow, work, shown), name = finished?.text || label;
+    const tip = [work.title, name, finished?.detail, typeof work.description === "string" ? work.description.trim().slice(0, 400) : ""].filter(Boolean).join("\n");
+    const row = components.listRow({ key: work.taskId || work.id, mark: components.stateMark({ kind: shown.kind, label }), label: numbered ? String(index + 1) : "",
+      title: work.title, meta: name, tip });
+    row.classList.add("task-flow-task");
+    Object.assign(row.dataset, { taskId: work.taskId || work.id, kind: shown.kind });
+    const target = taskTarget(flow, shown.selected);
+    row.setAttribute("aria-label", [work.title, name].join(", "));
+    if (!target) {
+      row.setAttribute("aria-disabled", "true");
+      return row;
+    }
+    if (target.helperKey) row.dataset.helperKey = target.helperKey;
+    row.addEventListener("click", () => {
+      if (target.helperKey) host.chatHelperColumn?.select(target.helperKey, { reveal: true, read: true });
+      else vscode.postMessage({ type: "agent.open", agentId: target.agentId, runId: target.runId });
+    });
+    return row;
+  }
+  // What changes a card: each announced flow's task states now and its loop's decision. A message whose text holds a
+  // card is drawn again when this changes (timeline.js render key); other messages never read it.
+  let cardKeyCache;
+  function cardKey(text) {
+    if (typeof text !== "string" || !text.includes("```task-flow")) return null;
+    const flows = currentTaskFlows();
+    if (cardKeyCache?.flows === flows && cardKeyCache.role === state.role) return cardKeyCache.key;
+    const key = JSON.stringify(flows.map(flow => [flow.id, flow.loopId, flow.closable, flow.completion?.integration, flow.pause ? workflowDecisionsPending.has(flow.loopId) : null,
+      flow.pause?.findings?.length, flow.draftReview?.status, logicalTasks(flow).map(stages => { const shown = taskState(flow, stages); return [shown.kind, shown.labelKey, Boolean(taskTarget(flow, shown.selected))]; })]));
+    cardKeyCache = { flows, role: state.role, key };
+    return key;
+  }
+  function createTaskFlow(announced) {
+    // The card lists the tasks Main announced; their state is the loop's or run's now when the chat knows it.
+    const flow = currentTaskFlows().find(candidate => candidate.id === announced.id) || announced;
     const section = document.createElement("section");
     section.className = "task-flow";
     section.dataset.flowId = flow.id;
     section.setAttribute("aria-label", flow.title);
-    const totals = summarizeTaskFlow(flow, live);
-    const logicalTasks = new Map();
-    for (const task of flow.tasks) {
-      const id = task.taskId || task.id;
-      if (!logicalTasks.has(id)) logicalTasks.set(id, []);
-      logicalTasks.get(id).push(task);
+    const tasks = logicalTasks(flow);
+    const states = tasks.map(stages => taskState(flow, stages));
+    // A brief of one task already titled by it shows the task alone.
+    const single = tasks.length === 1 && tasks[0][0].title === flow.title;
+    if (!single) {
+      const header = document.createElement("div");
+      header.className = "task-flow-header";
+      const title = document.createElement("span");
+      title.className = "task-flow-title";
+      title.textContent = flow.title;
+      title.title = flow.title;
+      header.append(title, components.badge(t("flow.task.count", tasks.length)));
+      // Several tasks in one state are counted together, as the helper column's header counts its helpers.
+      const counts = new Map();
+      for (const shown of states) counts.set(shown.kind, { shown, count: (counts.get(shown.kind)?.count || 0) + 1 });
+      for (const { shown, count } of counts.values()) {
+        const tone = { working: "active", starting: "active", question: "attention", failed: "error", done: "success" }[shown.kind];
+        header.append(components.badge(t("flow.summary.count", t(shown.labelKey), count), tone ? { tone } : {}));
+      }
+      for (const [profile, role] of Object.entries(PROFILE_ROLES)) {
+        const workers = new Set(flow.tasks.filter(task => task.sessionRole !== "verification" && workProfileForTask(task) === profile)
+          .map(task => task.sessionAgentId || task.agentId).filter(Boolean));
+        if (workers.size) header.append(components.badge(t("flow.assignment." + role + ".count", workers.size)));
+      }
+      section.append(header);
     }
-    const decision = live && flow.pause && state.role === "main";
-    if (live && totals.total === 1) {
-      section.classList.add("task-flow-single-container");
-      section.append(createSingleTaskFlowCard(flow, logicalTasks.values().next().value, live));
-      if (decision) section.append(createRevisionLimitDecision(flow, flow.tasks[0].title));
-      if (flow.completion) section.append(createIntegrationOutcome(flow));
-      return section;
-    }
-    const title = document.createElement("strong");
-    title.textContent = flow.title;
-    section.append(title);
-    if (live && flow.closable && state.role === "main") {
+    if (flow.closable && state.role === "main") {
       const close = document.createElement("button");
       close.type = "button";
+      close.className = "task-flow-close";
       close.textContent = t("flow.close.failed");
       close.addEventListener("click", () => {
         vscode.postMessage({ type: "workflow.close", workAgentId: flow.workAgentId, loopId: flow.loopId });
       });
       section.append(close);
     }
-    const summary = document.createElement("div");
-    summary.className = "task-flow-summary";
-    summary.setAttribute("role", "group");
-    summary.setAttribute("aria-label", t("flow.summary.label"));
-    const size = document.createElement("strong");
-    size.className = "task-flow-total";
-    size.textContent = t("flow.task.count", totals.total);
-    const assignments = document.createElement("span");
-    assignments.className = "task-flow-assignments task-flow-summary-assignments";
-    // Worker and Expert always show; Explorer, Scribe and Designer only when the flow assigned them.
-    for (const profile of ["workLight", "work", "explore", "scribe", "designer"]) {
-      const count = totals.assignments[profile];
-      if (!count && (profile === "explore" || profile === "scribe" || profile === "designer")) continue;
-      const badge = document.createElement("span");
-      badge.className = "task-flow-assignment";
-      badge.dataset.assigned = String(count > 0);
-      badge.textContent = count > 0
-        ? t("flow.assignment." + PROFILE_ROLES[profile] + ".count", count)
-        : t("flow.assignment." + PROFILE_ROLES[profile] + ".unassigned");
-      assignments.append(badge);
-    }
-    if (totals.assignments.unrecorded > 0) {
-      const badge = document.createElement("span");
-      badge.className = "task-flow-assignment";
-      badge.dataset.assigned = "false";
-      badge.dataset.unrecorded = "true";
-      badge.textContent = t("flow.assignment.unrecorded.count", totals.assignments.unrecorded);
-      assignments.append(badge);
-    }
-    summary.append(size, assignments);
-    for (const [status, count] of Object.entries(totals.counts)) {
-      if (count === 0) continue;
-      const metric = document.createElement("span");
-      metric.dataset.summaryStatus = status;
-      metric.textContent = t("flow.summary.count", t("flow.status." + status), count);
-      summary.append(metric);
-    }
-    const current = document.createElement("p");
-    current.className = "task-flow-current";
-    current.textContent = totals.current.length ? t("flow.summary.current", totals.current.join(" · ")) : t("flow.summary.current.none");
-    if (live) {
-      current.setAttribute("role", "status");
-      current.setAttribute("aria-live", "polite");
-      current.setAttribute("aria-atomic", "true");
-    }
-    section.append(summary, current);
-    if (live && flow.completion) section.append(createIntegrationOutcome(flow));
-    if (decision) {
+    if (flow.completion) section.append(createIntegrationOutcome(flow));
+    if (flow.pause && state.role === "main") {
       const paused = flow.tasks.find(task => (task.taskId || task.id) === flow.pause.taskId) || flow.tasks[0];
       section.append(createRevisionLimitDecision(flow, paused.title));
     }
-    const list = document.createElement("ol");
+    const list = document.createElement("div");
     list.className = "task-flow-list";
-    // Live rows are logical tasks whose Work and Verification share one row; snapshots keep each stage.
-    const rows = live ? [...logicalTasks.values()].map(stages => ({ task: stages.find(stage => stage.sessionRole !== "verification") || stages[0], stages }))
-      : flow.tasks.map(task => ({ task, stages: [task] }));
-    rows.forEach(function ({ task, stages }, index) {
-      const verificationStage = stages.find(stage => stage !== task && stage.sessionRole === "verification");
-      const selected = live && verificationStage && liveTaskStatus(task) === "completed" ? verificationStage : task;
-      const status = live ? liveTaskStatus(selected) : task.status;
-      const item = document.createElement("li");
-      item.className = "task-flow-step";
-      item.dataset.status = status;
-      item.dataset.taskId = task.taskId || task.id;
-      item.dataset.workerActive = String(taskHasActiveWorker(selected, flow));
-      item.dataset.animationKey = JSON.stringify(["row", task.taskId || task.id,
-        selected.sessionAgentId || selected.agentId, selected.sessionRunId || selected.runId, selected.sessionRole]);
-      if (task.sessionRunId || task.runId) item.dataset.runId = task.sessionRunId || task.runId;
-      if (["running", "verifying"].includes(status)) item.setAttribute("aria-current", "step");
-      const disclosure = document.createElement("details");
-      disclosure.className = "task-flow-disclosure";
-      const taskSummary = document.createElement("summary");
-      const marker = document.createElement("span");
-      marker.className = "task-flow-number";
-      marker.textContent = String(index + 1);
-      const name = document.createElement("span");
-      name.className = "task-flow-name";
-      name.textContent = task.title;
-      name.title = task.title;
-      const label = createTaskStatus(selected, flow, status, live);
-      if (live) {
-        taskSummary.append(name);
-        appendTaskColumns(taskSummary, flow, stages, selected, label, live);
-      } else taskSummary.append(marker, name, label);
-      appendTaskAction(taskSummary, flow, stages, live);
-      appendTaskSessionIcon(taskSummary, flow, stages, live);
-      disclosure.append(taskSummary);
-      if (live) trackDisclosureState(disclosure, taskSummary);
-      const detail = document.createElement("div");
-      detail.className = "task-flow-detail";
-      if (flow.engine) {
-        const center = document.createElement("button");
-        center.type = "button";
-        center.textContent = t("maestro.center");
-        center.dataset.maestroWorkflow = flow.id;
-        center.dataset.maestroTask = task.taskId || task.id;
-        detail.append(center);
-      }
-      if (task.description) {
-        const descriptionBlock = document.createElement("div");
-        descriptionBlock.className = "task-flow-description";
-        const heading = document.createElement("strong");
-        heading.textContent = t("flow.request.details");
-        const description = document.createElement("div");
-        description.textContent = task.description;
-        descriptionBlock.append(heading, description);
-        detail.append(descriptionBlock);
-      }
-      for (const stage of stages) {
-        const agentId = stage.sessionAgentId || stage.agentId;
-        const runId = stage.sessionRunId || stage.runId;
-        if (!validTaskFlowId(agentId) || !validTaskFlowId(runId)) continue;
-        const agent = state.childAgents.find(agent => agent.agentId === agentId && agent.runId === runId && acceptedTaskAgent(agent));
-        if (!stage.sessionRunId && !agent) continue;
-        const role = stage.sessionRole || agent?.role;
-        const open = document.createElement("button");
-        open.type = "button";
-        open.className = "task-flow-open setting-button";
-        const profile = role === "verification" ? undefined : workProfileForTask(stage);
-        open.textContent = role === "verification" ? t("flow.open.verification.session")
-          : profile ? t(openSessionKey(profile))
-          : t("flow.assignment.unrecorded") + t("ui.open.session");
-        open.setAttribute("aria-label", task.title + " · " + open.textContent);
-        open.title = agentId;
-        open.addEventListener("click", function () { vscode.postMessage({ type: "agent.open", agentId, runId }); });
-        detail.append(open);
-      }
-      if (detail.childElementCount) disclosure.append(detail);
-      item.append(disclosure);
-      list.append(item);
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", flow.title);
+    tasks.forEach((stages, index) => list.append(createTaskRow(flow, stages, index, tasks.length > 1)));
+    list.addEventListener("keydown", event => {
+      if (!["ArrowDown", "ArrowUp"].includes(event.key) || !event.target.closest?.(".af-list-row")) return;
+      const rows = [...list.querySelectorAll(".af-list-row")];
+      const next = rows[rows.indexOf(event.target.closest(".af-list-row")) + (event.key === "ArrowDown" ? 1 : -1)];
+      if (next) { event.preventDefault(); next.focus(); }
     });
     section.append(list);
     return section;
@@ -728,7 +485,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
   // Loops can retain pending stage snapshots after their driver has reached a
   // terminal state. That driver state wins: this panel is only for live workflows.
   function workflowEnded(flow) {
-    return Boolean(flow.engine && globalThis.AgentFactoryRunStatus.terminalOrError.includes(flow.engineStatus));
+    return Boolean(flow.engine && ["failed", "done", "stopped"].includes(runStateOf(flow.engineStatus, flow.judgement).kind));
   }
   function childTaskName(agent) {
     const title = agent.taskBinding?.title;
@@ -744,15 +501,15 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     return t("ui.task.name.unavailable");
   }
 
-  // Stop, delete and open-session controls of a task row live in task-actions.js (unit 30).
-  const { appendTaskAction, appendTaskSessionIcon, finishTaskDelete, finishTaskStop } = globalThis.AgentFactoryChat.taskActions({
-    state, t, vscode, persist, validTaskFlowId, liveTaskStatus, acceptedTaskAgent, workflowEnded, replaceTaskFlowBlocks,
+  // Stop and delete controls of a task live in task-actions.js (unit 30).
+  const { appendTaskAction, finishTaskDelete, finishTaskStop } = globalThis.AgentFactoryChat.taskActions({
+    state, t, vscode, persist, validTaskFlowId, liveTaskStatus, workflowEnded, replaceTaskFlowBlocks,
     forgetFlows: () => { taskFlowSnapshot = undefined; }
   });
 
   return {
     currentTaskFlows, workflowDecisionsPending, finishTaskStop, finishTaskDelete, extractTaskFlows,
-    releaseWorkflowDecisions, taskFlowParseCache, createTaskFlow,
+    releaseWorkflowDecisions, taskFlowParseCache, createTaskFlow, cardKey,
     childTaskName, updateTaskDuration, startTaskDurationTimer, appendTaskAction
   };
 };

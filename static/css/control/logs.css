@@ -10,13 +10,13 @@
 .logs-row { border-top: 1px solid var(--vscode-panel-border); padding: 5px 0; }
 /* One step per line: time, kind, event, summary (truncated), then duration/tokens; the full record opens below. */
 /* Fixed columns: arrow · time · kind · role · what happened · duration/severity. Every row lines up. */
-.logs-row > summary { display: grid; grid-template-columns: 10px 6.5em 5.5em 4em minmax(0, 1fr) auto 4.5em auto; align-items: baseline; column-gap: 8px; cursor: pointer; font-size: 12px; min-width: 0; white-space: nowrap; }
+/* The actor column fits "보조자 · 탐색" and clips longer names with an ellipsis instead of running into the next column. */
+.logs-row > summary { display: grid; grid-template-columns: 10px 6.5em 5.5em 7.5em minmax(0, 1fr) auto 4.5em auto; align-items: baseline; column-gap: 8px; cursor: pointer; font-size: 12px; min-width: 0; white-space: nowrap; }
 .logs-row > summary > * { min-width: 0; }
 .logs-time { color: var(--af-muted); font-variant-numeric: tabular-nums; }
 .logs-kind { box-sizing: border-box; width: 100%; padding: 0 6px; border-radius: 3px; background: var(--vscode-badge-background, #ffffff14); color: var(--vscode-badge-foreground, inherit); font-size: 11px; text-align: center; }
 .logs-row[data-kind="error"] .logs-kind { color: var(--vscode-errorForeground); }
-.logs-role { color: var(--af-muted); }
-.logs-role { min-width: 3.5em; }
+.logs-role { color: var(--af-muted); overflow: hidden; text-overflow: ellipsis; }
 .logs-summary { flex: 1 1 10em !important; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .logs-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--af-muted); font-variant-numeric: tabular-nums; }
 .logs-row > summary > .logs-meta { flex-shrink: 1; }

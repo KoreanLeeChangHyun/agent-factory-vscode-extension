@@ -63,7 +63,8 @@ export async function listLogRuns(ports: RunLogPorts, includeAnalysis = false): 
       catch (error) { if (!missing(error)) issues.push({ agentId, runId, source: entry.receipt.source, status: "error", error: errorText(error) }); }
       run.measurement = runMeasurement(state, receipt);
       const binding = record(state.taskBinding ?? record(state.dispatchTuple).taskBinding);
-      Object.assign(run, { role: text(state.role), status: text(state.status), title: text(binding.title), workflowId: text(binding.workflowId), taskId: text(binding.taskId),
+      // A helper run names its profile (explore, scribe, ...) so the logs say which kind of helper it is (helper screens L6).
+      Object.assign(run, { role: text(state.role), profile: text(state.workProfile), status: text(state.status), title: text(binding.title), workflowId: text(binding.workflowId), taskId: text(binding.taskId),
         parentAgentId: text(state.parentAgentId), parentRunId: text(state.parentRunId), at: text(state.startedAt) || text(state.createdAt) || text(state.updatedAt), finishedAt: text(state.finishedAt) });
       if (!run.title) try {
         run.title = runPreview(agentId + "/" + runId, entry.request, "request", run.role === "main").title;

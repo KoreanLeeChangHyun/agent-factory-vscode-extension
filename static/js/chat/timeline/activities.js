@@ -302,11 +302,6 @@ globalThis.AgentFactoryChat.activities = function (host) {
   // report in the helper column beside the conversation (Human 2026-12-04, message 20ec37ed: the Orca layout; it replaces
   // the open box of 2026-11-12). Nothing folds inside. Its progress never streams into the conversation. Rows stay grey;
   // only the state mark carries the state colour.
-  function helperPhase(status) {
-    if (globalThis.AgentFactoryRunStatus.failure.includes(status)) return "failed";
-    if (globalThis.AgentFactoryRunStatus.helperDone.includes(status)) return "completed";
-    return "started";
-  }
   function helperIcon(role) {
     const icons = globalThis.AgentFactoryIcons;
     const icon = icons ? icons.svg(icons.roles[role] || "performers", "act-icon helper-role-icon") : element("span", "", "act-icon helper-role-icon");
@@ -316,14 +311,16 @@ globalThis.AgentFactoryChat.activities = function (host) {
   // a name, its title, what it does now, and why it failed.
   function helperFacts(managed, view, identity) {
     const info = view.details || {}, current = info.current, task = info.tasks?.[0];
-    const status = view.status, phase = helperPhase(status), attention = status === "needs-human-decision";
-    const running = phase === "started" && !attention;
-    // A loop whose run the runtime has not started yet (no run, or an accepted, queued or starting one) is starting.
-    const starting = running && (!current?.runId || globalThis.AgentFactoryRunStatus.helperStarting.includes(current.status));
-    const kind = attention ? "question" : phase === "failed" ? "failed" : phase === "completed" ? (status === "completed" ? "done" : "stopped")
-      : starting ? "starting" : "working";
-    const label = starting ? t("helper.starting") : status === "active" ? t("ui.in.progress") : status === "runtime-error" ? t("ui.runtime.error")
-      : chatAgents.childAgentStatusLabel(status);
+    const status = view.status;
+    // The state mark and its name are the one reading every helper screen shows (shared/components/state-mark.js runState; the chat's
+    // task cards read a task the loop is on the same way, chat/helpers/task-flow.js taskState). A loop at work names its
+    // current run: starting while the runtime has not started it (no run, or an accepted, queued or starting one).
+    const loop = globalThis.AgentFactoryComponents.runState({ status, judgement: view.judgement });
+    const working = loop.kind === "working" || loop.kind === "starting";
+    const starting = working && (!current?.runId || globalThis.AgentFactoryRunStatus.helperStarting.includes(current.status));
+    const shown = working ? globalThis.AgentFactoryComponents.runState({ status: starting ? "starting" : "running" }) : loop;
+    const kind = shown.kind, label = t(shown.labelKey), attention = kind === "question", running = working;
+    const phase = kind === "failed" ? "failed" : ["done", "stopped"].includes(kind) ? "completed" : "started";
     const reason = info.reason || current?.card?.error;
     const failure = phase === "failed" ? (!reason ? t("card.failureUnknown") : reason === "managed child did not complete" ? t("card.childIncomplete") : reason) : "";
     return { info, current, task, status, phase, attention, running, starting, kind, label, failure,

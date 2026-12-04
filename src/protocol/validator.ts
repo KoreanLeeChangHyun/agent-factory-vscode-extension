@@ -151,6 +151,8 @@ const clientMessageTypes = new Set([
   "task.stop",
   "task.delete",
   "workflow.close",
+  "workflow.restart",
+  "task.orphan.close",
   "workflow.decision",
   "workflow.answer",
   "agent.open",
@@ -411,6 +413,8 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
           : { agentId: value.agentId as string, runId: value.runId as string }) };
     }
     case "workflow.close":
+    case "workflow.restart":
+    case "task.orphan.close":
       if (![value.workAgentId, value.loopId].every(isRuntimeId)) return undefined;
       return { type: value.type, workAgentId: value.workAgentId as string, loopId: value.loopId as string };
     case "workflow.answer":

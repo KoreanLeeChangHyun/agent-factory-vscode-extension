@@ -137,7 +137,11 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     element.textContent = text; element.dataset.flowFocus = "graph-action:" + text; element.addEventListener("click", action); return element;
   }
   const displayStatus = globalThis.AgentFactoryConductorFlowStatus;
+  const SYMBOLS = { running: "◌", completed: "✓", failed: "!", waiting: "◔", input: "?" };
   function stateOf(item) {
+    // A helper run reads its state from the shared adapter (shared/components/state-mark.js runState, helper screens H1/H9), the same
+    // reading the work tree and the chat's helper column show.
+    if (item.runState) return { label: t(item.runState.labelKey), tone: item.runState.tone, kind: item.runState.kind, symbol: SYMBOLS[item.runState.tone] || "·" };
     const stage = item.tracked?.stage || item.recordedStatus || item.status;
     if (stage === "needs-human-decision" || item.tracked?.next === "user" && ["interviewing", "planning"].includes(stage)) {
       return { label: t("conductorFlow.phase.input"), tone: "input", symbol: "?" };
@@ -147,7 +151,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
     if (stage === "waiting-internal" && item.tracked?.next === "conductor") return { label: t("conductorFlow.phase.report"), tone: "waiting", symbol: "◔" };
     if (["waiting-internal", "waiting-worker"].includes(stage)) return { label: t("conductorFlow.phase.performers"), tone: "running", symbol: "◌" };
     const tone = displayStatus(item);
-    return { label: t("conductorFlow.status." + tone), tone, symbol: ({ running: "◌", completed: "✓", failed: "!", waiting: "◔" })[tone] || "·" };
+    return { label: t("conductorFlow.status." + tone), tone, symbol: SYMBOLS[tone] || "·" };
   }
   const statusText = item => stateOf(item).label;
   const symbolOf = item => stateOf(item).symbol;

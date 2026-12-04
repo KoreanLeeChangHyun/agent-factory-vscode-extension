@@ -13,4 +13,10 @@
 html[data-af-hidden="true"] .af-spinner { animation-play-state: paused; }
 /* Reduced motion keeps the arc still: the track and arc still read as "in progress". */
 @media (prefers-reduced-motion: reduce) { .af-spinner { animation: none; } }
+/* High contrast themes: the faint track and thin arc vanish on black, so both take the theme's contrast colours (helper-ux
+   HC, L15). */
+:is(body.vscode-high-contrast, body.vscode-high-contrast-light) .af-spinner {
+  border-width: max(var(--af-spinner-stroke), 2px); border-color: var(--vscode-contrastBorder, GrayText);
+  border-top-color: var(--vscode-contrastActiveBorder, currentColor);
+}
 @media (forced-colors: active) { .af-spinner { forced-color-adjust: none; border-color: GrayText; border-top-color: CanvasText; } }

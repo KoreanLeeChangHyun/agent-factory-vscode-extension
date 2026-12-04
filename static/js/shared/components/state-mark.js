@@ -46,7 +46,89 @@
     return mark;
   }
 
+  // Run state (helper screens HT: H1, H8, H9): the one reading of a helper run's state that every helper screen shows —
+  // the control center's work tree and flow graph, and the chat's helper column and task cards. The plugin judges a run
+  // (`judgement` {active, ended, decisionOpen} on the `tasks` snapshot's runs and the agent snapshot's runs, the same
+  // functions its commands use); this only names what that judgement looks like: the mark kind above, the flow status the
+  // control center groups by, its tone and the label key. Without a judgement (an older snapshot, a chat record) the
+  // run's recorded status is read with the same rules (rules/run-status.js `runState`). No DOM: the flow model and its
+  // unit tests load this file as they load rules/run-status.js.
+  //   runState({ status, judgement }) -> { kind, flow, tone, labelKey }
+  //     kind      working | starting | question | failed | done | stopped | waiting | unknown (the last two draw the dot)
+  //     flow      running | waiting | needs-human-decision | failed | completed | cancelled | unknown
+  //     tone      the graph's tone: running | waiting | input | failed | completed | cancelled | unknown
+  //     labelKey  localization key of the state's name
+  const KINDS = Object.freeze({
+    working: Object.freeze({ flow: "running", tone: "running", labelKey: "conductorFlow.status.running" }),
+    starting: Object.freeze({ flow: "waiting", tone: "waiting", labelKey: "helper.starting" }),
+    waiting: Object.freeze({ flow: "waiting", tone: "waiting", labelKey: "conductorFlow.status.waiting" }),
+    question: Object.freeze({ flow: "needs-human-decision", tone: "input", labelKey: "conductorFlow.phase.input" }),
+    failed: Object.freeze({ flow: "failed", tone: "failed", labelKey: "conductorFlow.status.failed" }),
+    done: Object.freeze({ flow: "completed", tone: "completed", labelKey: "conductorFlow.status.completed" }),
+    // Cancelled by someone, or a question nothing can answer any more (the loop that asked it ended).
+    stopped: Object.freeze({ flow: "cancelled", tone: "cancelled", labelKey: "conductorFlow.status.cancelled" }),
+    unknown: Object.freeze({ flow: "unknown", tone: "unknown", labelKey: "conductorFlow.status.unknown" })
+  });
+  // The recorded statuses of each reading live with the other status sets (rules/run-status.js `runState`).
+  const rules = () => root.AgentFactoryRunStatus;
+
+  function kindOfStatus(status) {
+    const { runState: sets, helperStarting, failure } = rules();
+    if (sets.question.includes(status)) return "question";
+    if (helperStarting.includes(status)) return "starting";
+    if (sets.working.includes(status)) return "working";
+    if (sets.waiting.includes(status)) return "waiting";
+    if (failure.includes(status)) return "failed";
+    if (status === "completed") return "done";
+    if (sets.stopped.includes(status)) return "stopped";
+    return "unknown";
+  }
+  function judged(judgement) {
+    return judgement && typeof judgement === "object" && ["active", "ended", "decisionOpen"].every(name => typeof judgement[name] === "boolean");
+  }
+  function kindOf(status, judgement) {
+    if (!judged(judgement)) return kindOfStatus(status);
+    if (judgement.decisionOpen) return "question";
+    if (judgement.active) return rules().helperStarting.includes(status) ? "starting" : "working";
+    if (judgement.ended) {
+      const recorded = kindOfStatus(status);
+      // An ended run that was asking: no live loop holds it, so nobody can answer; it is over, not waiting for 사용자님.
+      return ["failed", "done", "stopped"].includes(recorded) ? recorded : "stopped";
+    }
+    // Neither at work, ended nor asking (a superseded question): it waits on its owner.
+    const recorded = kindOfStatus(status);
+    return recorded === "question" ? "waiting" : recorded;
+  }
+  /** input: { status, judgement } of one run (a plugin snapshot run, or a recorded status alone). */
+  function runState(input) {
+    const { status, judgement } = input || {};
+    const kind = kindOf(status, judgement);
+    // The question the ended loop left behind is named as such, not as a cancellation.
+    const released = kind === "stopped" && rules().runState.question.includes(status);
+    return { kind, ...KINDS[kind], ...(released ? { labelKey: "runState.released" } : {}) };
+  }
+
+  // Helper name (helper screens HT, live audit L5): the one name every helper screen gives a helper — the chat's helper
+  // column and timeline, the control center's work tree and the logs (observed 2026-12-04: "탐색 …", "보조자 15 · 탐색",
+  // "A01-15 · 탐색" and "보조자 · 개발" for one helper). A helper is named after the owner session that started it (A04-1,
+  // S001-3; Human 2026-11-10, proposal "보조자 호출 표시"), "보조자 N" while the owner has no number and "보조자" while the
+  // helper has none; its kind is its work profile's name. Each screen passes what its records hold: the number from the
+  // host's helperNumbers (keyed by owner agent, then helper agent), the owner's session number and the run's profile.
+  //   helperName({ number, ownerNumber, profile, role }, t) -> { name, kind, role, label }
+  //     role   "verification" for a Verification run, else the work profile (explore, work, workLight, scribe, designer)
+  //     label  name and kind together, "A04-1 · 탐색"
+  function helperName(input, t) {
+    const { number, ownerNumber, profile, role } = input || {};
+    const name = !Number.isSafeInteger(number) ? t("helper.unnumbered") : ownerNumber ? ownerNumber + "-" + number : t("helper.numbered", number);
+    const named = role === "verification" ? "verification" : profile || "work", key = "helper.kind." + named;
+    const kind = t(key) === key ? "" : t(key);
+    return { name, kind, role: named, label: [name, kind].filter(Boolean).join(" · ") };
+  }
+
+  components.helperName = helperName;
   components.stateShapes = SHAPES;
+  components.runStateKinds = KINDS;
+  components.runState = runState;
   components.stateGlyph = stateGlyph;
   components.stateMark = stateMark;
 })(globalThis);

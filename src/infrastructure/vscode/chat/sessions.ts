@@ -534,7 +534,8 @@ export class PanelSessions {
     return { parentAgentId: selected.parentAgentId, agentId: child.agentId, runId: child.runId,
       ...(child.model ? { model: child.model } : {}),
       ...(child.reasoningEffort ? { reasoningEffort: child.reasoningEffort } : {}),
-      ...(child.workProfile ? { workProfile: child.workProfile } : {}) };
+      ...(child.workProfile ? { workProfile: child.workProfile } : {}),
+      ...capturedState(child) };
   }
 
   /** Open a new chat that continues this conversation from the end of one finished run (contract WC-cli-feature-parity F04). */
@@ -584,7 +585,7 @@ export class PanelSessions {
       const capturedRun = child.runId ? { parentAgentId: child.parentAgentId ?? managed.state.agentId, agentId: child.agentId, runId: child.runId,
         ...(child.model ? { model: child.model } : {}),
         ...(child.reasoningEffort ? { reasoningEffort: child.reasoningEffort } : {}),
-        ...(child.workProfile ? { workProfile: child.workProfile } : {}) } : undefined;
+        ...(child.workProfile ? { workProfile: child.workProfile } : {}), ...capturedState(child) } : undefined;
       const existing = [...this.host.panels.values()].find(candidate =>
         !candidate.disposed && this.host.sameProject(candidate.state, managed.state) && candidate.state.agentId === child.agentId);
       if (existing) {
@@ -692,4 +693,9 @@ export class PanelSessions {
 export function ledgerCommand(client: AgentRuntimeClient): LedgerCommand | undefined {
   const command = (client as { queueCommand?: LedgerCommand }).queueCommand;
   return command && (args => command.call(client, args));
+}
+
+/** The run's state a helper window shows at its top: the recorded status and the plugin's judgement (helper screens L7). */
+function capturedState(child: ChildAgentSession): Pick<CapturedAgentRun, "status" | "judgement"> {
+  return { ...(child.status && child.status !== "unknown" ? { status: child.status } : {}), ...(child.judgement ? { judgement: child.judgement } : {}) };
 }

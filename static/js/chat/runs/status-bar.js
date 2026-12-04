@@ -46,6 +46,8 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     cancelling: shapes.cancelling,
     decision: shapes.decision,
     failed: shapes.failed,
+    helperQuestion: shapes.decision,
+    helperFailed: shapes.failed,
     offline: shapes.failed,
     helpers: people
   };
@@ -67,6 +69,8 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
 
   function renderStatusBar() {
     if (chatBot.botRenderKey !== chatBot.factoryBotKey()) chatBot.renderFactoryBot();
+    // The helper window's header says the same state as the status item below (helper screens L7).
+    host.chatHelperSession?.renderHeader?.();
     if (host.statusDragId) { host.statusRenderPending = true; return; }
     const focusedId = statusBar.contains(document.activeElement) ? document.activeElement.dataset.itemId : undefined;
     const catalog = statusCatalog();
@@ -544,30 +548,47 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   // The status item says one state, the first of rules/run-status.js chatStatus.order that holds, and adds the helpers
   // still working and the queued messages unless their own items are shown (single-chat package C, 2026-12-03). The
   // facts are the host's: the run's observed status (whose failure the progress line shows too), the pending decision
-  // and the helper agents of the plugin's screen snapshots.
+  // and the helper agents of the plugin's screen snapshots. An owner's chat also says how many of its helpers wait for an
+  // answer or failed, counted as the helper column counts them; a helper's own window says the state of the run it shows
+  // (helper screens L7).
   const RUN_STATE_LABELS = { cancelling: "ui.cancellation.requested", decision: "ui.awaiting.input", running: "ui.running.73989d",
-    failed: "feedback.failed", offline: "ui.offline", helpers: "ui.status.helpers.working", idle: "ui.idle" };
+    failed: "feedback.failed", offline: "ui.offline", helperQuestion: "ui.status.helpers.question", helperFailed: "ui.status.helpers.failed",
+    helpers: "ui.status.helpers.working", idle: "ui.idle" };
   const RUN_STATE_NOTES = { cancelling: "ui.cancellation.requested.note", running: "ui.status.note.running", failed: "ui.status.note.failed",
-    helpers: "ui.status.note.helpers" };
+    helperQuestion: "ui.status.note.helpers.question", helperFailed: "ui.status.note.helpers.failed", helpers: "ui.status.note.helpers" };
+  const RUN_STATE_COUNTS = { helperQuestion: "asking", helperFailed: "failing", helpers: "helpers" };
   function runState() {
     const helpers = state.workUnitsKnown ? safeCountOrUndefined(state.workUnits.activeUnits) ?? 0 : 0;
-    const holds = { cancelling: state.cancellationRequested, decision: Boolean(state.pendingDecisionRunId), running: state.running,
-      failed: !state.running && state.chatFeedback === "failed", offline: !state.runtimeAvailable, helpers: helpers > 0, idle: true };
+    const counts = state.role === "main" ? host.chatHelperColumn?.counts?.() : undefined;
+    const asking = safeCountOrUndefined(counts?.question) ?? 0, failing = safeCountOrUndefined(counts?.failed) ?? 0;
+    const session = host.chatHelperSession?.sessionState?.();
+    const holds = { cancelling: state.cancellationRequested, decision: Boolean(state.pendingDecisionRunId) || session?.kind === "question",
+      running: state.running || ["working", "starting"].includes(session?.kind),
+      failed: (!state.running && state.chatFeedback === "failed") || session?.kind === "failed", offline: !state.runtimeAvailable,
+      helperQuestion: asking > 0, helperFailed: failing > 0, helpers: helpers > 0, ended: ["done", "stopped"].includes(session?.kind), idle: true };
     const shown = activeStatusItems().filter(statusItemAvailable);
-    const run = { state: globalThis.AgentFactoryRunStatus.chatStatus.order.find(id => holds[id]),
-      helpers: shown.includes("agents") ? 0 : helpers, queued: shown.includes("queue") ? 0 : queuedCount() };
+    const run = { state: globalThis.AgentFactoryRunStatus.chatStatus.order.find(id => holds[id]), asking, failing,
+      helpers: shown.includes("agents") ? 0 : helpers, queued: shown.includes("queue") ? 0 : queuedCount(),
+      ...(session ? { session: session.labelKey } : {}) };
     return run;
   }
   function runStateLabel(run) {
-    const parts = [t(RUN_STATE_LABELS[run.state], run.helpers)];
-    if (run.helpers > 0 && run.state !== "helpers") parts.push(t("ui.status.helpers", run.helpers));
+    const parts = [run.state === "ended" ? t(run.session) : t(RUN_STATE_LABELS[run.state], run[RUN_STATE_COUNTS[run.state]])];
+    // Helpers that need 사용자님 come before the ones still at work, whatever state leads.
+    if (run.asking > 0 && run.state !== "helperQuestion") parts.push(t("ui.status.helpers.question", run.asking));
+    if (run.failing > 0 && run.state !== "helperFailed") parts.push(t("ui.status.helpers.failed", run.failing));
+    // Beside helpers that need 사용자님, the ones still at work are said to be working.
+    if (run.helpers > 0 && run.state !== "helpers") parts.push(t(["helperQuestion", "helperFailed"].includes(run.state) ? "ui.status.helpers.working" : "ui.status.helpers", run.helpers));
     if (run.queued > 0) parts.push(t("ui.status.queued", run.queued));
     // Idle says nothing the counts beside it do not.
     return (run.state === "idle" && parts.length > 1 ? parts.slice(1) : parts).join(" · ");
   }
   function runStateTitle(run) {
     const note = RUN_STATE_NOTES[run.state];
-    return [statusCatalog().status[1], note && t(note, run.helpers), run.queued > 0 && t("ui.status.note.queued", run.queued)].filter(Boolean).join("\n");
+    return [statusCatalog().status[1], note && t(note, run[RUN_STATE_COUNTS[run.state]] ?? run.helpers),
+      run.asking > 0 && run.state !== "helperQuestion" && t("ui.status.note.helpers.question", run.asking),
+      run.failing > 0 && run.state !== "helperFailed" && t("ui.status.note.helpers.failed", run.failing),
+      run.queued > 0 && t("ui.status.note.queued", run.queued)].filter(Boolean).join("\n");
   }
   // Each second of a run changes only the elapsed item's text, so its leading icon stays.
   function tickElapsed() {

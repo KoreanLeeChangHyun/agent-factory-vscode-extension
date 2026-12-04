@@ -18,6 +18,7 @@ import type * as ContractsTypes from "./features/control-center";
 import type * as SudoBrokerTypes from "./features/brokers";
 import type * as ChatStateTypes from "../modules/chat/chat-state";
 import type * as CliThemeTypes from "./features/composer-settings";
+import type { OrphanQuestion } from "../common/types/screen-snapshot";
 import type * as ProviderDetectionTypes from "../infrastructure/agent-factory/providers/setup/detection";
 import type * as ProviderSettingsTypes from "../infrastructure/vscode/settings/provider-settings";
 import type * as ProviderVersionCatalogTypes from "./features/composer-settings";
@@ -199,6 +200,8 @@ export type ClientMessage =
   | ({ readonly type: "task.stop" } & AgentRuntimeTypes.TaskStopTarget)
   | { readonly type: "task.delete"; readonly workflowId: string; readonly taskId: string; readonly mainAgentId?: string }
   | { readonly type: "workflow.close"; readonly workAgentId: string; readonly loopId: string }
+  | { readonly type: "workflow.restart"; readonly workAgentId: string; readonly loopId: string }
+  | { readonly type: "task.orphan.close"; readonly workAgentId: string; readonly loopId: string }
   | { readonly type: "workflow.decision"; readonly workAgentId: string; readonly loopId: string; readonly decision: "continue" | "stop" }
   | { readonly type: "workflow.answer"; readonly workAgentId: string; readonly loopId: string; readonly decisionId: string; readonly questionHash: string; readonly answer: string }
   | { readonly type: "conversations.request" }
@@ -239,7 +242,7 @@ export type HostMessage =
   | { readonly type: "interview.question"; readonly question: InterviewQuestion; readonly runId?: string }
   | { readonly type: "agent.preset.field.result"; readonly error?: string }
   | { readonly type: "contracts.list"; readonly contracts: readonly ContractsTypes.ContractEntry[]; readonly error?: string }
-  | { readonly type: "project.tasks"; readonly entries: readonly ProjectTaskEntry[]; readonly error?: string; readonly helperNumbers?: Readonly<Record<string, Readonly<Record<string, number>>>>; readonly ownerContext?: Readonly<Record<string, { readonly usedTokens: number; readonly contextWindowTokens: number }>>; readonly workerOrder?: readonly string[]; readonly hiddenWorkers?: readonly string[]; readonly modelAliases?: Readonly<Record<string, string>> }
+  | { readonly type: "project.tasks"; readonly entries: readonly ProjectTaskEntry[]; readonly error?: string; readonly orphanQuestions?: readonly OrphanQuestion[]; readonly helperNumbers?: Readonly<Record<string, Readonly<Record<string, number>>>>; readonly ownerContext?: Readonly<Record<string, { readonly usedTokens: number; readonly contextWindowTokens: number }>>; readonly workerOrder?: readonly string[]; readonly hiddenWorkers?: readonly string[]; readonly modelAliases?: Readonly<Record<string, string>> }
   | { readonly type: "request.view"; readonly view: RequestView }
   /** Owners' pending reservations of their own later starts. */
   | { readonly type: "chat.reservations"; readonly reservations: readonly { readonly id: string; readonly owner: string; readonly dueAt: string; readonly note: string; readonly importance?: "high" | "normal" | "low" }[] }

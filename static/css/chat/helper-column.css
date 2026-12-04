@@ -24,7 +24,9 @@
   padding: var(--af-space-1); border-bottom: 1px solid var(--af-border);
 }
 .helper-column-list .af-list-row.request-revealed { background: var(--vscode-list-activeSelectionBackground, var(--af-hover-background)); }
-.helper-column-detail { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--af-space-3); outline: none; }
+/* The detail keeps its scrollbar's room (as the conversation does), so a report that grows past the height while it is read
+   does not wrap again and move under the reader (helper-ux HC, H2). */
+.helper-column-detail { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--af-space-3); outline: none; --af-scrollbar-gutter: stable; }
 .helper-detail-panel { display: grid; gap: var(--af-space-2); min-width: 0; }
 .helper-detail-state { display: flex; align-items: center; gap: var(--af-space-1); flex-wrap: wrap; color: var(--af-muted); font-size: .92em; }
 .helper-detail-state > .af-state-mark { margin-inline-end: var(--af-space-1); }
@@ -35,18 +37,19 @@
 .helper-detail-panel .helper-result { line-height: 1.5; }
 .helper-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--af-space-2); }
 .helper-detail-name .act-icon { position: static; flex: none; }
-/* The task row's stop and delete (task-actions.js) read as small labelled buttons here. */
-.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) {
-  display: inline-flex; align-items: center; gap: var(--af-space-1); height: var(--af-button-height-small); padding: 0 var(--af-space-2);
-  border: 1px solid var(--af-border); border-radius: var(--af-control-radius-small); background: transparent; color: var(--af-foreground);
-  font: inherit; font-size: .92em; cursor: pointer;
-}
+/* Its documents, sessions and actions are the common small buttons (helper-ux HC, L17); stop and delete keep the task
+   row's icon and show their name beside it. */
+.helper-detail-panel .helper-links { gap: var(--af-space-1); }
+.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) { display: inline-flex; align-items: center; gap: var(--af-space-1); }
 .helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss)::after { content: attr(data-label); }
 .helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) svg { width: 12px; height: 12px; }
 .helper-detail-actions .task-flow-stop svg { fill: currentColor; stroke: none; }
 .helper-detail-actions .task-flow-dismiss svg { fill: none; stroke: currentColor; stroke-width: 1.2; }
-.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss):not(:disabled):hover { background: var(--vscode-list-hoverBackground, var(--af-hover-background)); }
-.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss):disabled { opacity: .5; cursor: default; }
+.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss):disabled { opacity: .5; }
+/* The result in short (L10) and the answer to a question (L4). */
+.helper-receipt { display: flex; flex-wrap: wrap; gap: var(--af-space-1); color: var(--af-muted); font-size: .92em; }
+.helper-answer { display: grid; gap: var(--af-space-1); justify-items: end; }
+.helper-answer-field { box-sizing: border-box; width: 100%; min-height: 4.5em; resize: vertical; font: inherit; }
 .helper-detail-actions .task-flow-stop-error { flex-basis: 100%; }
 
 /* The helper strip above the composer (narrow only): chips that open a helper over the conversation. */

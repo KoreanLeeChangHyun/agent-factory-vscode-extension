@@ -247,6 +247,8 @@
       : [selected?.work, selected?.verification].find(run => run?.agentId === managed.agentId && run.runId === managed.runId));
     return {
       status: loop?.status || child?.status || taskStatus || managed.observedStatus || "unknown",
+      // The plugin's judgement of the loop or run when its snapshot carries one (state-mark.js runState reads it first, H8).
+      ...((loop || child)?.judgement ? { judgement: (loop || child).judgement } : {}),
       title: typeof title === "string" && title.trim() ? title : undefined,
       taskMode: loop?.taskMode || managed.taskMode,
       confirmed: Boolean(loop || child || task),

@@ -13,9 +13,9 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { SCREEN_SCHEMA_VERSIONS, type AgentDecisionFields, type AgentHistoryFields, type AgentQueueFields, type AgentRunFields, type AgentRunSummary,
-  type EventsHeader, type HistoryConversation, type HistorySnapshot, type ProjectWorkflow, type ScreenEvent, type ScreenQueueItem,
-  type TasksSnapshot } from "../../../common/types/screen-snapshot";
+import { SCREEN_FEATURES, SCREEN_SCHEMA_VERSIONS, type AgentDecisionFields, type AgentHistoryFields, type AgentQueueFields, type AgentRunFields, type AgentRunSummary,
+  type EventsHeader, type HistoryConversation, type HistorySnapshot, type OrphanQuestion, type ProjectWorkflow, type ScreenEvent,
+  type ScreenQueueItem, type TasksSnapshot } from "../../../common/types/screen-snapshot";
 import type { DecisionVerdict } from "../../../common/types/decision";
 import { isMissingFile, readManagedBytes } from "../runtime/managed-files";
 import { helperNumbersOf, unnumbered, type HelperNumbers } from "../../../modules/helpers";
@@ -63,6 +63,23 @@ const POSITIONS = 64;
 type Compatibility = "current" | "previous" | "unsupported";
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+/**
+ * A project-wide snapshot without a contract part this extension needs (an older plugin wrote it, helper-ux HP L2): the
+ * plugin and the version it names, and the parts it lacks.
+ */
+export interface SnapshotMismatch {
+  readonly kind: string;
+  readonly pluginVersion: string | null;
+  readonly missing: readonly string[];
+}
+
+/** The contract parts (`SCREEN_FEATURES`) a snapshot of this kind does not name. */
+export function missingFeatures(document: Record<string, unknown>): readonly string[] {
+  const needed: readonly string[] = SCREEN_FEATURES[document.kind as keyof typeof SCREEN_FEATURES] ?? [];
+  const named = Array.isArray(document.features) ? document.features : [];
+  return needed.filter(name => !named.includes(name));
+}
+
 /** A helper the project snapshot does not number yet brings it up to date at most this often (unit E7). */
 const PROJECT_REFRESH_MS = 30_000;
 /** Rereads when another window replaced the page between its write and this read. */
@@ -148,6 +165,8 @@ export class ScreenClient {
   private readonly positions = new Map<string, { readonly identity: string; readonly offset: number; readonly seq: number; readonly header: EventsHeader }>();
 
   private projectRefreshedAt = -Infinity;
+  /** Each project-wide kind whose snapshot lacked a needed part after this extension's plugin published it, and when. */
+  private readonly mismatches = new Map<string, { readonly at: number; readonly mismatch: SnapshotMismatch }>();
   /** Each agent's last conversation list and the history basis it was read under. */
   private readonly conversationLists = new Map<string, { readonly basis: string; readonly conversations: readonly HistoryConversation[] }>();
 
@@ -207,8 +226,28 @@ export class ScreenClient {
     return workflows.filter((entry): entry is ProjectWorkflow => typeof record(entry)?.loopId === "string" && typeof record(entry)?.workAgentId === "string");
   }
 
+  /**
+   * The orphaned task questions of the project snapshot (helper-ux HP L4): loops waiting for an answer no chat can give.
+   * Empty when there are none or the plugin does not list them.
+   */
+  public async orphanQuestions(): Promise<readonly OrphanQuestion[]> {
+    const document = await this.sharedSnapshot("project", async () => !(await this.pendingMarks()).includes("project"));
+    const found = Array.isArray(document?.orphanQuestions) ? document.orphanQuestions : [];
+    return found.filter((entry): entry is OrphanQuestion => typeof record(entry)?.loopId === "string"
+      && typeof record(entry)?.workAgentId === "string" && typeof record(entry)?.reason === "string");
+  }
+
+  /**
+   * The project-wide snapshot of this kind lacks a contract part this extension needs even after this extension's
+   * plugin published it (helper-ux HP L2): the plugin is older than the extension. Undefined when it does not.
+   */
+  public mismatch(kind: "project" | "tasks" = "project"): SnapshotMismatch | undefined {
+    return this.mismatches.get(kind)?.mismatch;
+  }
+
   /** A project-wide snapshot: as published when current, else after the plugin publishes it (a failed publish shows the
-   * last published one, if any). */
+   * last published one, if any). A snapshot without a needed contract part (an older plugin wrote it) is not current;
+   * when this extension's plugin cannot add the part either, it is read as it is and asked again at most every 30 s. */
   private async sharedSnapshot(kind: "project" | "tasks", current: () => Promise<boolean>): Promise<Record<string, unknown> | undefined> {
     const read = async () => {
       let document: Record<string, unknown> | undefined;
@@ -218,16 +257,26 @@ export class ScreenClient {
     };
     const shown = await read();
     const fresh = typeof shown?.freshUntil === "string" ? Date.parse(shown.freshUntil) : undefined;
-    if (shown && (fresh === undefined || fresh >= this.now()) && await current()) return shown;
-    // Agent IDs never hold ":", so this queue key is the project's own.
-    const output = await this.queued(":project", () => this.ports.run(["refresh", "--project-only"]));
+    const known = this.mismatches.get(kind);
+    const complete = shown !== undefined && (!missingFeatures(shown).length
+      || (known !== undefined && this.now() - known.at < PROJECT_REFRESH_MS && known.mismatch.pluginVersion === (shown.pluginVersion ?? null)));
+    if (shown && complete && (fresh === undefined || fresh >= this.now()) && await current()) return shown;
+    // Agent IDs never hold ":", so this queue key is the project's own. A snapshot without a needed part is rebuilt even
+    // when the plugin finds it fresh: an older plugin's snapshot may be fresh by its own clock.
+    const force = shown !== undefined && missingFeatures(shown).length > 0;
+    const output = await this.queued(":project", () => this.ports.run(["refresh", "--project-only", ...(force ? ["--force"] : [])]));
     if (output.exitCode !== 0 && !shown) {
       let result: Record<string, unknown> | undefined;
       try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
       const error = record(result?.error);
       throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid screen refresh response.");
     }
-    return read();
+    const published = await read();
+    const missing = published ? missingFeatures(published) : [];
+    if (published && missing.length) {
+      this.mismatches.set(kind, { at: this.now(), mismatch: { kind, pluginVersion: typeof published.pluginVersion === "string" ? published.pluginVersion : null, missing } });
+    } else if (published) this.mismatches.delete(kind);
+    return published;
   }
 
   /** The change marks waiting to be published (`screen/.changes`). */

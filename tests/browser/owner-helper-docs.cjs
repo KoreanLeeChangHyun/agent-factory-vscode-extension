@@ -46,7 +46,7 @@ async function checkOwnerHelperDocs(page) {
   const docs = await working.locator('.work-helper-doc').evaluateAll(buttons => buttons.map(button => ({ title: button.title,
     disabled: button.getAttribute('aria-disabled'), label: button.getAttribute('aria-label'), popup: button.getAttribute('aria-haspopup'), svg: button.querySelectorAll('svg path').length })));
   assert.deepEqual(docs, [{ title: 'A04-3 요청·결과', disabled: null, label: 'A04-3 요청·결과', popup: 'dialog', svg: 1 }], JSON.stringify(docs));
-  assert.equal(await working.getAttribute('data-helper-role'), 'work', 'The helper keeps its kind colour');
+  assert.equal(await working.getAttribute('data-helper-role'), 'work', 'The helper keeps its kind');
   const placement = await working.evaluate(row => { const head = row.querySelector('.work-session-head').getBoundingClientRect(), docs = row.querySelector('.work-helper-docs').getBoundingClientRect(), text = row.querySelector('.work-helper-text').getBoundingClientRect();
     return { end: Math.round(head.right - docs.right), after: docs.left >= text.right - 0.5, height: Math.round(row.getBoundingClientRect().height) }; });
   assert.ok(placement.end <= 4 && placement.after && placement.height === 18, 'The mark ends the line, after its text, on one 18px line: ' + JSON.stringify(placement));

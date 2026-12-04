@@ -38,6 +38,11 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     if (globalThis.AgentFactoryRunStatus.flow.kept.includes(status)) return status;
     return "unknown";
   };
+  // A helper run's state (shared/components/state-mark.js runState); an unread task list leaves an unfinished run unconfirmed.
+  const helperState = (status, judgement) => {
+    const shown = globalThis.AgentFactoryComponents.runState({ status, judgement });
+    return tasksError && !["done", "failed", "stopped"].includes(shown.kind) ? globalThis.AgentFactoryComponents.runState({ status: "unknown" }) : shown;
+  };
   const aggregate = values => globalThis.AgentFactoryRunStatus.flow.aggregate.find(status => values.includes(status)) || "unknown";
   const newest = (...values) => values.filter(value => value != null && Number.isFinite(new Date(typeof value === "number" ? value * 1000 : value).getTime()))
     .sort((a, b) => new Date(typeof b === "number" ? b * 1000 : b) - new Date(typeof a === "number" ? a * 1000 : a))[0];
@@ -208,11 +213,14 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       for (const run of taskRuns) {
         const linkedRequests = requestsOfRun(run), requests = linkedRequests.length ? linkedRequests : [taskId];
         const live = team?.status === "ok" ? team.workers?.find(worker => worker.agentId === run.agentId && worker.latestRun?.runId === run.runId)?.latestRun : undefined;
-        const state = tasksError && !terminal(run.status) ? "unknown" : statusOf(live?.status || run.status);
+        // One reading of the run for the tree, the graph and the chat (helper screens H1, H8): the plugin's judgement of
+        // the status it judged; a newer live status is read by the same rules (shared/components/state-mark.js runState).
+        const shown = helperState(live?.status || run.status, (live?.status || run.status) === run.status ? run.judgement : undefined);
+        const state = shown.flow;
         // A helper is named after the owner session that called it (A04-1): its number among that owner's helpers.
         const helperNumber = helperNumbers[entry.mainAgentId]?.[run.agentId];
         const worker = add({ id: key("run", run.agentId, run.runId), kind: run.role === "verification" ? "verification" : "performer", rank: 3,
-          title: task.title, status: state, requests, agentId: run.agentId, runId: run.runId, identity: run.agentId,
+          title: task.title, status: state, runState: shown, requests, agentId: run.agentId, runId: run.runId, identity: run.agentId,
           ...(Number.isSafeInteger(helperNumber) ? { helperNumber } : {}), workProfile: run.role === "verification" ? "verification" : run.workProfile,
           model: run.model, provider: run.provider, context: contextOf(run.context),
           workflowId: entry.id, taskId: task.id, progressKey: live?.progressKey, resultRecorded: run.result?.availability === "recorded" || Boolean(run.receipt) || live?.report === "present", resultText: run.result?.summary,
@@ -313,9 +321,9 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
   for (const worker of team?.status === "ok" ? team.workers || [] : []) {
     const run = worker.latestRun;
     if (run?.runId && nodes.has(key("run", worker.agentId, run.runId))) continue;
-    const id = run?.runId ? key("run", worker.agentId, run.runId) : key("worker", worker.agentId);
+    const id = run?.runId ? key("run", worker.agentId, run.runId) : key("worker", worker.agentId), shown = helperState(run?.status, run?.judgement);
     add({ id, kind: worker.role === "verification" ? "verification" : "performer", rank: 3,
-      title: worker.current?.[0]?.title || worker.agentId, status: tasksError && !terminal(statusOf(run?.status)) ? "unknown" : statusOf(run?.status), requests: [id],
+      title: worker.current?.[0]?.title || worker.agentId, status: shown.flow, runState: shown, requests: [id],
       agentId: worker.agentId, runId: run?.runId, identity: worker.agentId,
       relationship: "unconfirmed", detail: "", updatedAt: run?.updatedAt });
   }
@@ -472,7 +480,9 @@ globalThis.AgentFactoryWorkTree = function (view) {
   function sessions(flows) {
     const owners = new Map(), unassigned = [];
     for (const group of view.groups) if (group.owner?.registeredSession) owners.set(group.owner.id, { owner: group.owner, flows: new Map() });
-    for (const flow of flows.filter(flow => !["report", "domain"].includes(flow.root.kind) && !["soloist", "performer"].includes(flow.root.sessionRole) && !flow.owners.some(owner => ["soloist", "performer"].includes(owner.sessionRole)))) {
+    // A soloist session owns its queries and helpers as a conductor's owner does (live audit L1, 2026-12-04: the tree read
+    // "질의가 없습니다" while a soloist's two helpers ran); a helper's own session (performer) is listed under its owner.
+    for (const flow of flows.filter(flow => !["report", "domain"].includes(flow.root.kind) && flow.root.sessionRole !== "performer" && !flow.owners.some(owner => owner.sessionRole === "performer"))) {
       const conductors = flow.owners.filter(owner => owner.kind === "conductor");
       if (!conductors.length) {
         const status = globalThis.AgentFactoryRunStatus.flow.routing.includes(flow.root.routing?.status) ? flow.root.routing.status : "unknown";

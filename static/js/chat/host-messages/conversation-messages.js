@@ -196,6 +196,7 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
           }
           state.historyBrowsing = false;
           chatTimeline.scheduleTimelineRender();
+          host.chatHelperSession?.helperHistoryReceived?.();
           updateModeControls();
           persist(false);
           chatRequestTracker.historyLoaded();

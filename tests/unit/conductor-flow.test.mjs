@@ -7,6 +7,8 @@ import { createRequire } from "node:module";
 import { AgentFactoryRunStatus } from "../support/chat-source.mjs";
 
 const context = vm.createContext({ AgentFactoryRunStatus });
+// The flow model reads helper runs through the shared run-state adapter (state-mark.js), loaded before it as on the page.
+vm.runInContext(await readFile(new URL("../../static/js/shared/components/state-mark.js", import.meta.url), "utf8"), context);
 vm.runInContext(await readFile(new URL("../../static/js/control/flow/model.js", import.meta.url), "utf8"), context);
 const build = input => JSON.parse(JSON.stringify(context.AgentFactoryConductorFlowModel(input)));
 const route = (messageId, agentId = "main-a") => ({ messageId, agentId, request: messageId, status: "completed" });
@@ -549,7 +551,7 @@ test('source messages honor explicit conversation continuations but never ambigu
   assert.ok(ambiguous[0].queries.every(query => query.workers.length === 0), 'Ambiguous message identities cannot assign a performer by guess');
 });
 
-test('soloist sessions leave the tree while a conductor’s direct replies stay assigned to it', () => {
+test('soloist sessions keep their queries in the tree and a conductor’s direct replies stay assigned to it', () => {
   const snapshot = chat([{ ...run('direct', 'm1'), taskMode: 'direct' }]); snapshot.routes = [route('m1')];
   snapshot.sessionRole = 'conductor';
   const owner = tree(build({ chats: [snapshot] }))[0];
@@ -558,10 +560,22 @@ test('soloist sessions leave the tree while a conductor’s direct replies stay 
   assert.deepEqual(owner.children[0].item.workers, []);
   assert.equal(owner.children[0].item.status, 'completed', 'An absent performer does not turn a direct answer into waiting or failure');
   assert.equal(owner.queries[0].resultText, 'Answer');
+  // A soloist session owns its queries as an owner does (live audit L1, 2026-12-04: the tree read "질의가 없습니다" while a
+  // soloist's helpers ran).
   snapshot.sessionRole = 'soloist';
-  const model = build({ chats: [snapshot] });
-  assert.deepEqual(tree(model), [], 'The same display name and execution mode cannot create a soloist layer');
-  assert.ok(model.nodes.some(node => node.resultText === 'Answer'), 'Hiding a session preserves its recorded result');
+  const solo = tree(build({ chats: [snapshot] }));
+  assert.deepEqual(solo.map(branch => [branch.item.sessionRole, branch.queries.length, branch.queries[0].resultText]), [['soloist', 1, 'Answer']]);
+});
+
+test('every helper screen names a helper the same way', () => {
+  const t = (key, ...values) => ({ 'helper.unnumbered': 'Helper', 'helper.numbered': 'Helper {0}', 'helper.kind.explore': 'Explore', 'helper.kind.work': 'Build',
+    'helper.kind.verification': 'Verify' })[key]?.replace('{0}', values[0]) ?? key;
+  const name = input => JSON.parse(JSON.stringify(context.AgentFactoryComponents.helperName(input, t)));
+  assert.deepEqual(name({ number: 15, ownerNumber: 'A01', profile: 'explore' }), { name: 'A01-15', kind: 'Explore', role: 'explore', label: 'A01-15 · Explore' });
+  assert.deepEqual(name({ number: 3, ownerNumber: 'S001' }), { name: 'S001-3', kind: 'Build', role: 'work', label: 'S001-3 · Build' }, 'A soloist session numbers its helpers too');
+  assert.equal(name({ number: 15, profile: 'explore' }).label, 'Helper 15 · Explore', 'An owner without a number');
+  assert.equal(name({ ownerNumber: 'A01', profile: 'work', role: 'verification' }).label, 'Helper · Verify', 'A helper without a number; Verification by its role');
+  assert.equal(name({ number: 2, profile: 'unknown-profile' }).label, 'Helper 2', 'An unknown profile adds no word');
 });
 
 test('a Work agent’s own chat is not drawn as a conductor session row', () => {
