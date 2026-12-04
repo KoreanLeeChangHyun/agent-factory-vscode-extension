@@ -47,7 +47,7 @@
   }
 
   // Run state (helper screens HT: H1, H8, H9): the one reading of a helper run's state that every helper screen shows —
-  // the control center's work tree and flow graph, and the chat's helper column and task cards. The plugin judges a run
+  // the control center's work tree and flow graph, and the chat's helper dock and task cards. The plugin judges a run
   // (`judgement` {active, ended, decisionOpen} on the `tasks` snapshot's runs and the agent snapshot's runs, the same
   // functions its commands use); this only names what that judgement looks like: the mark kind above, the flow status the
   // control center groups by, its tone and the label key. Without a judgement (an older snapshot, a chat record) the

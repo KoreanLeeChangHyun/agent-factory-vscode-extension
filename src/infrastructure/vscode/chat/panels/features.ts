@@ -167,6 +167,9 @@ export function ownerRoom(host: FeaturesHost): OwnerRoomHost<ManagedPanel, Extra
   return new OwnerRoomHost({
     panels: () => host.panels.values(),
     conductor: managed => host.conductors.flowSessionRole(managed.state) === "conductor",
+    single: managed => host.conductors.flowSessionRole(managed.state) === "soloist",
+    chatNames: managed => Object.fromEntries([...host.savedAgents(), ...[...host.panels.values()].map(item => item.state)]
+      .filter(state => state.agentId && state.title && host.sameProject(state, managed.state)).map(state => [state.agentId!, state.title])),
     team: async managed => { const connection = await host.connectPanelRuntime(managed); return connection.available ? connection.client : undefined; },
     post: (managed, message) => host.post(managed.panel, message),
     controller: managed => managed.controller,
@@ -302,7 +305,21 @@ export function ownerSessions(host: FeaturesHost): OwnerSessionActions<ManagedPa
     cancelQuery: (managed, messageId) => host.chatQueue.cancelQuery(managed, messageId),
     setModel: (managed, request) => host.ownerModels.setOwnerModel(managed, request.agentId, request.role ?? "owner", request.model, request.reasoningEffort),
     requestRoom: managed => host.owners.requestRoom(managed),
-    confirm: (text, detail, ...actions) => Promise.resolve(vscode.window.showWarningMessage(text, { modal: true, detail }, ...actions))
+    confirm: (text, detail, ...actions) => Promise.resolve(vscode.window.showWarningMessage(text, { modal: true, detail }, ...actions)),
+    pick: async (placeHolder, items) => (await vscode.window.showQuickPick(items.map(item => ({ label: item.label, description: item.description, item })), { placeHolder }))?.item.value,
+    // A detached owner keeps its session: its single chat opens on it, with the model it ran on (사용자님 2026-12-05).
+    openSingle: (projectRoot, agentId, title, model) => host.openSidebarAgent({ ...createDraftChatState(host.newChatPreferences("main")), agentId, role: "main",
+      projectRoot, title, ...(model?.model ? { model: model.model } : {}), ...(model?.reasoningEffort ? { reasoning: model.reasoningEffort } : {}) }),
+    restoreHistory: async managed => {
+      const connection = await host.connectPanelRuntime(managed);
+      if (connection.available) await host.restoreConversationHistory(managed, connection.client);
+    },
+    sessionRuns: async (managed, agentId) => {
+      const connection = await host.connectPanelRuntime(managed);
+      if (!connection.available || !connection.client.history) return [];
+      return [...new Set((await connection.client.history(agentId, { limit: 200 })).messages.map(message => message.runId))];
+    },
+    closePanel: managed => managed.panel.dispose()
   });
 }
 

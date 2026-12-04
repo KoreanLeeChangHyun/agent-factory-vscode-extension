@@ -299,7 +299,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
   }
 
   // A helper (보조자) the owner started: in the conversation one line where it started (state mark, name, title), its
-  // report in the helper column beside the conversation (Human 2026-12-04, message 20ec37ed: the Orca layout; it replaces
+  // report in the helper dock above the composer (Human 2026-12-05; first the Orca column of 2026-12-04, which replaced
   // the open box of 2026-11-12). Nothing folds inside. Its progress never streams into the conversation. Rows stay grey;
   // only the state mark carries the state colour.
   function helperIcon(role) {
@@ -307,7 +307,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
     const icon = icons ? icons.svg(icons.roles[role] || "performers", "act-icon helper-role-icon") : element("span", "", "act-icon helper-role-icon");
     return icon;
   }
-  // What a helper's timeline line and the helper column's detail both show (single-uiux L): its state as a mark kind and
+  // What a helper's timeline line and the helper dock's detail both show (single-uiux L): its state as a mark kind and
   // a name, its title, what it does now, and why it failed.
   function helperFacts(managed, view, identity) {
     const info = view.details || {}, current = info.current, task = info.tasks?.[0];
@@ -340,7 +340,7 @@ globalThis.AgentFactoryChat.activities = function (host) {
     return time;
   }
   // In the conversation a helper stays where it started as one line: its state mark, name and title. Its report moved to
-  // the helper column (Human 2026-12-04, message 20ec37ed, Orca layout); pressing the line selects it there.
+  // the helper dock above the composer (Human 2026-12-05); pressing the line opens it there.
   function renderHelper(container, managed, view, identity) {
     const facts = helperFacts(managed, view, identity);
     container.classList.add("act-list", "helper-list");
@@ -355,11 +355,11 @@ globalThis.AgentFactoryChat.activities = function (host) {
     head.append(globalThis.AgentFactoryComponents.stateMark({ kind: facts.kind, label: facts.label }), element("span", facts.name, "act-verb"), target);
     head.setAttribute("aria-label", [facts.name, facts.title, facts.label, t("helper.column.show")].filter(Boolean).join(", "));
     head.title = [facts.name + (facts.title ? " · " + facts.title : ""), facts.label, managed.agentId].filter(Boolean).join("\n");
-    head.addEventListener("click", () => host.chatHelperColumn?.select(facts.rowKey, { reveal: true, read: true }));
+    head.addEventListener("click", () => host.chatHelperDock?.select(facts.rowKey, { reveal: true, read: true }));
     wrap.append(head);
     container.append(wrap);
   }
-  // The helper column's detail of one helper: its state and time, name and whole title, then its report — the result once it
+  // The helper dock's detail of one helper: its state and time, name and whole title, then its report — the result once it
   // ends, its question, its failure, or what it does now (said once, single-uiux #9) — and the links to its documents.
   function renderHelperDetail(container, managed, view, identity) {
     const facts = helperFacts(managed, view, identity), { info, current, task } = facts;

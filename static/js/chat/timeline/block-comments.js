@@ -107,7 +107,7 @@ globalThis.AgentFactoryChat.blockComments = function (host) {
   function editorPlace(block, scope) {
     if (block.tagName === "LI") return { parent: block, before: null };
     // A row's editor goes after its table; a table or code block may sit in a wrapper of its own (scrolling, code head).
-    let part = block.tagName === "TR" ? block.closest("table") : block;
+    let part = block.tagName === "TR" ? block.closest("table") : block.tagName === "PRE" ? block.closest(".code-block") || block : block;
     while (part.parentElement && part.parentElement !== scope && part.parentElement.childElementCount === 1
       && !part.parentElement.matches(".markdown-body, .work-doc-markdown, .helper-result")) part = part.parentElement;
     return { parent: part.parentElement, before: part.nextSibling };

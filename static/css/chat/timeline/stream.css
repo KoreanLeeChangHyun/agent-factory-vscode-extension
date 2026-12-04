@@ -1,0 +1,313 @@
+/* The conversation stream (Orca chat match, stream lane 2026-12-05): its messages, the activity rows of tools, commands
+   and reads, and notices, moved out of timeline.css and linked just before it (templates/chat.html, control-center.html). */
+.message {
+  position: relative;
+  /* Transcript items must scroll, not shrink below their rendered content. */
+  flex-shrink: 0;
+  width: 100%;
+  margin: 0 0 1em;
+  line-height: 1.5;
+  /* Skip style/layout/paint for off-screen messages; a new message otherwise
+     restyles and relayouts the whole mounted page. Sizes are remembered once
+     rendered, and the clip margin keeps focus outlines visible. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+  overflow-clip-margin: 4px; }
+/* One reading column (Orca chat match): on a wide view the stream keeps a readable measure, centred, so an answer's line
+   or a row is not as wide as the window; a narrow view uses its whole width. The composer may use the same measure. */
+.chat-shell, .timeline { --af-stream-measure: 1000px; }
+.timeline > .message { max-width: var(--af-stream-measure); margin-inline: auto; }
+
+/* A turn starts at the Human's message: more room above it than between the entries of one turn. */
+.message-user {
+  margin-bottom: 0.6em;
+  padding: 6px 40px 6px 0;
+  min-height: 38px;
+  background: var(--af-cli-user-background); }
+.timeline > .message-user:not(:first-of-type) { margin-top: 0.75em; }
+
+/* The stream's one time pattern (timeline.js streamTime): a short local time, quiet, at the top right of the Human's
+   message and of a final answer, and at the end of a notice; the full time is its name and tip. */
+.stream-time {
+  color: var(--af-cli-muted);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none; }
+.stream-time-full { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.message-user > .stream-time { float: right; margin-left: 2ch; line-height: calc(1.5em / 0.85); }
+.message-user:has(> .message-edit) > .stream-time { margin-right: calc(var(--af-icon-button-size) + var(--af-space-1)); }
+/* An answer's time sits just left of its copy rail (timeline.css .answer-copy-rail: right 6px, one icon button each). */
+.message-assistant > .stream-time {
+  position: absolute; top: 0; right: calc(6px + var(--af-icon-button-size) + var(--af-space-2)); z-index: 1;
+  line-height: calc(var(--af-icon-button-size) / 0.85); }
+.message-assistant:has(> .answer-copy-inline) > .stream-time { top: -3px; }
+.message-assistant:has(> .answer-fork-host) > .stream-time { right: calc(6px + 2 * var(--af-icon-button-size) + var(--af-space-2)); }
+.notice-repeat > .stream-time { font-size: inherit; }
+/* Beside an answer's first line the time and copy action share it; the line keeps clear of both. */
+.message:has(> .stream-time) > .answer-copy-inline .answer-copy-clear { padding-right: calc(38px + var(--stream-time-chars, 5) * 0.85ch + var(--af-space-2)); }
+.message:has(> .stream-time) > .answer-fork-host.answer-copy-inline .answer-copy-clear { padding-right: calc(64px + var(--stream-time-chars, 5) * 0.85ch + var(--af-space-2)); }
+/* Narration between a turn's rows keeps its copy action out of the way until it is pointed at or focused. */
+.message-commentary .answer-copy-rail { opacity: 0; transition: opacity var(--af-motion-short) var(--af-ease-standard); }
+.message-commentary:is(:hover, :focus-within) .answer-copy-rail { opacity: 1; }
+
+.transcript-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2ch;
+  height: 1.5em;
+  color: var(--af-cli-muted); }
+
+.message-user .transcript-marker { top: 0.25em; }
+
+.message-user .message-content,
+.message-assistant .message-content {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+
+.message-user .message-content {
+  padding-left: var(--af-transcript-inset); }
+
+.message-heading {
+  display: flex;
+  min-height: 1.5em;
+  align-items: center; }
+
+.message-kind { color: var(--af-cli-foreground); font: inherit; }
+
+.message-phase {
+  width: 2ch;
+  height: 1.5em;
+  flex: 0 0 2ch;
+  color: var(--af-cli-muted); }
+
+.message-phase-completed { color: var(--af-cli-success); }
+
+.message-phase-failed { color: var(--af-cli-failure); }
+
+.message-assistant .markdown-body {
+  white-space: normal; }
+
+.message-notice .message-content {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 0;
+  color: var(--af-cli-muted); }
+
+.message-activity {
+  margin-bottom: 0.5em;
+  color: var(--af-cli-muted);
+  font-size: inherit;
+  line-height: 1.5; }
+
+.message-activity .message-content {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+
+.message-activity > .message-content:not(.terminal-command-content):not(.git-diff-content):not(.act-list):not(.managed-agent-card) {
+  padding-left: var(--af-transcript-inset); }
+
+.message-activity-command .message-content {
+  color: var(--af-cli-foreground);
+  font-family: var(--vscode-editor-font-family, monospace); }
+
+/* Tracking rows: one action per line; only raw command, output, diff or summary folds. */
+.message.message-activity-row { margin-bottom: 0; }
+.message-activity-row + .message:not(.message-activity-row) { margin-top: 0.5em; }
+/* The icon or state mark hangs in the list-marker column, one character clear of the verb (Orca chat match: the state
+   reads in the row — spinner while running, the icon when done, "!" and the failed verb when it failed). */
+.act-list { --af-transcript-inset: calc(1em + 1ch); }
+.message-activity-row > .message-content.act-list {
+  min-width: 0;
+  margin-left: calc(var(--af-list-inset) - var(--af-transcript-inset));
+  white-space: normal; }
+/* Indent the icon/state into the list-marker column and align verbs with list text. */
+.act-row-wrap { --act-target-start: calc(var(--af-transcript-inset) + var(--act-verb-width, 0px) + 0.75ch); position: relative; min-width: 0; }
+
+.act-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  /* Verb, target and result share one text baseline; the icon and mark are centred separately. */
+  align-items: baseline;
+  gap: 0.75ch;
+  padding: 0 0 0 var(--af-transcript-inset);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap; }
+button.act-row { cursor: pointer; }
+.act-row:hover { color: var(--af-cli-foreground); }
+.act-row:focus-visible {--af-focus-offset: 1px; }
+
+.act-mark { position: absolute; left: 0; align-self: center; width: 1em; text-align: center; visibility: hidden; }
+.act-mark.is-running,
+.act-row-wrap[data-phase="failed"] .act-mark { visibility: visible; }
+.act-mark.is-running + .act-icon,
+.act-row-wrap[data-phase="failed"] .act-icon { visibility: hidden; }
+.act-row-wrap[data-phase="failed"] .act-mark { color: var(--af-cli-failure); font-weight: 700; }
+/* A running row shows the common spinner (activity-rows.js and the helper box of timeline/activities.js, units E12 and
+   E3) in the link colour of its verb. */
+.act-mark.is-running { color: var(--af-cli-link); }
+.act-mark .af-spinner { vertical-align: -0.1em; }
+
+.act-icon {
+  position: absolute;
+  left: 0;
+  align-self: center;width: 1em;height: 1em; }
+/* Consecutive rows share their longest verb's width (set by activity-rows.js), so targets start in one column. */
+.act-verb { flex: 0 0 auto; min-width: var(--act-verb-width, 0); color: var(--af-cli-foreground); }
+.act-row-wrap[data-phase="started"] .act-verb { color: var(--af-cli-link); }
+.act-row-wrap[data-phase="failed"] .act-verb { color: var(--af-cli-failure); }
+/* Paths show their names only; full paths open in the detail. */
+.act-target {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--vscode-editor-font-family, monospace); }
+.act-target > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.act-target-head { flex: 0 100 auto; }
+.act-target-tail { flex: 0 1 auto; }
+.act-scope { flex: 0 1000 auto; color: var(--af-cli-muted); }
+.act-meta {
+  flex: 0 0 auto;
+  color: var(--af-cli-muted);
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums; }
+.act-result-compact { display: none; }
+@media (max-width: 560px) {
+  .act-result-full { display: none; }
+  .act-result-compact { display: inline; }
+}
+.act-error {
+  display: block;
+  overflow: hidden;
+  padding-left: var(--act-target-start);
+  color: color-mix(in srgb, var(--af-cli-failure) 70%, var(--af-cli-foreground));
+  text-overflow: ellipsis;
+  white-space: nowrap; }
+.act-detail { margin: 0 0 0.25em var(--act-target-start); min-width: 0; }
+.act-detail[hidden] { display: none; }
+.act-detail .act-paths { color: var(--af-cli-muted); font-family: var(--vscode-editor-font-family, monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.act-detail .act-raw { margin: 0; color: var(--af-cli-foreground); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The row's one disclosure shows the whole output (activity-rows.js appendOutput); it wraps and grows with the
+   conversation, with no nested vertical scroll (timeline.css .terminal-command-output). */
+.act-output.is-empty > .terminal-command-output { font-style: italic; }
+.act-summary { color: var(--af-cli-muted); white-space: normal; }
+/* A helper (보조자) the owner started: one line where it started — its state mark in the icon slot, its name and title
+   (single-uiux L; Human 2026-12-04, message 20ec37ed). Its report is in the helper dock above the composer
+   (chat/helper-dock.css, Human 2026-12-05); pressing the line opens it there. Only the mark carries the state colour. */
+.helper-line > .helper-head { border: 0; background: none; font: inherit; color: inherit; text-align: start; align-items: center; }
+.helper-line > .helper-head:hover .act-target-tail { text-decoration: underline; }
+.helper-line > .helper-head:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.helper-line .af-state-mark { position: absolute; left: 0; }
+.helper-head .act-target { flex: 1 1 auto; min-width: 0; }
+.helper-head .act-target-tail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.helper-role-icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.helper-row .act-target-tail { font-family: var(--vscode-font-family); }
+.helper-row.request-revealed > .helper-head { background: var(--vscode-editor-findMatchHighlightBackground, var(--af-hover-background)); }
+.helper-result { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.helper-result > :first-child { margin-top: 0; }
+.helper-result > :last-child { margin-bottom: 0; }
+.helper-result.helper-failure { color: color-mix(in srgb, var(--af-cli-failure) 70%, var(--af-cli-foreground)); }
+.helper-links { display: flex; flex-wrap: wrap; gap: 0.25em 1.5ch; }
+.helper-link { border: 0; padding: 0; background: none; color: var(--af-cli-link); font: inherit; font-size: 0.92em; cursor: pointer; }
+.helper-link:hover { text-decoration: underline; }
+.helper-link:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.act-tooltip {
+  position: fixed;
+  z-index: 40;
+  max-width: min(60ch, calc(100vw - 8px));
+  max-height: 12em;
+  overflow: hidden;
+  padding: 4px 8px;
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-panel-border, #454545));
+  background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background, #252526));
+  color: var(--vscode-editorHoverWidget-foreground, var(--af-foreground));
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.92em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none; }
+.act-tooltip[hidden] { display: none; }
+
+.message-activity-tool {
+  --activity-heading-color: var(--af-cli-foreground); }
+
+/* Status dot, label and tool identifier share one row; long identifiers truncate. */
+.message.message-activity-tool:not(.message-compaction) {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 1ch; }
+
+.message.message-activity-tool:not(.message-compaction) > .message-heading {
+  flex: 0 0 auto;
+  white-space: nowrap; }
+
+.message.message-activity-tool:not(.message-compaction) > .message-content {
+  flex: 1 1 auto;
+  padding-left: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis; }
+
+.message-activity .message-kind {
+  color: var(--activity-heading-color, var(--af-cli-foreground)); }
+
+.message.message-activity.message-compaction > .message-content {
+  display: flex;
+  align-items: center;
+  gap: var(--af-status-gap);
+  padding-left: 0;
+  font-size: 12px;
+  line-height: 20px; }
+
+/* The status icon box: the common spinner while compacting (timeline.js), then ✓ or !. */
+.compaction-indicator {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 var(--af-status-icon-size);
+  width: var(--af-status-icon-size);
+  height: var(--af-status-icon-size);
+  line-height: var(--af-status-icon-size);
+  color: var(--af-muted); }
+
+.message-notice[data-level="warning"] {
+  --notice-color: var(--vscode-editorWarning-foreground, #cca700); }
+
+.message-notice[data-level="cancelled"] {
+  --notice-color: var(--vscode-editorWarning-foreground, #cca700); }
+
+.message-notice[data-level="error"] {
+  --notice-color: var(--vscode-editorError-foreground, #f14c4c); }
+
+.notice-mark {
+  color: var(--notice-color);
+  font-weight: 700; }
+/* A helper's notice selects that helper in the helper column (single-uiux L, Orca pattern 3). */
+.notice-helper-show { flex: none; border: 0; padding: 0; background: none; color: var(--af-cli-link); font: inherit; font-size: 0.92em; cursor: pointer; white-space: nowrap; }
+.notice-helper-show:hover { text-decoration: underline; }
+.notice-helper-show:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+/* A repeated notice is one line; how often and when it last came sit after its words, quiet (single-uiux audit #5). */
+.notice-repeat {
+  flex: none;
+  color: var(--af-cli-muted);
+  font-size: 0.92em;
+  white-space: nowrap; }
+
+.message-notice:is([data-level="warning"], [data-level="cancelled"], [data-level="error"]) .message-content {
+  color: color-mix(in srgb, var(--notice-color) 75%, var(--af-cli-foreground)); }
+
+.message-user:focus-visible,
+.message-user.message-jump-target {--af-focus-offset: 3px; }

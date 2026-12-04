@@ -104,7 +104,8 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     // Completion-only events still know their start when the provider reported a duration.
     const startedAt = Number.isFinite(event.startedAt) ? event.startedAt
       : Number.isFinite(event.completedAt) && Number.isFinite(event.durationMs) ? event.completedAt - event.durationMs : undefined;
-    if (startedAt !== undefined) lines.push(t("activity.tooltip.started", new Date(startedAt).toLocaleTimeString()));
+    // The full time of the conversation's one time pattern (activity-model.js timeText).
+    if (startedAt !== undefined) lines.push(t("activity.tooltip.started", model.timeText(startedAt, document.documentElement.lang || undefined).full));
     const took = eventDuration(event);
     if (took !== undefined && row.phase !== "started") lines.push(t("activity.tooltip.duration", duration(took)));
     if (Number.isInteger(event.exitCode) && event.exitCode !== 0) lines.push(t("activity.tooltip.exit", event.exitCode));
@@ -115,8 +116,27 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     return lines.join("\n");
   }
 
+  // A row's detail is its one disclosure (Orca chat match, stream lane): the whole command and the whole output show in
+  // it, the output in a bounded scroll box, never behind a second fold or a "show full command" toggle (rule-ui-design:
+  // no fold inside an opened fold). The shared terminal block is built aside and only its full output is kept.
+  function appendOutput(detail, output) {
+    if (typeof output !== "string") return;
+    const scratch = document.createElement("div");
+    chatTerminal.renderCommandOutput(scratch, output, false);
+    const details = scratch.querySelector(".terminal-output-details");
+    if (details) chatTerminal.lazyCommandOutputs.get(details)?.();
+    const full = details?.querySelector(".terminal-command-output");
+    if (!full) return;
+    const block = document.createElement("div");
+    block.className = "act-output";
+    block.classList.toggle("is-empty", !output);
+    block.append(full);
+    detail.append(block);
+  }
+
   function renderDetail(detail, event, row) {
-    const paths = fullPaths(row);
+    // A command shows itself whole below, so the words it was read as are not listed again.
+    const paths = row.detail === "command" ? [] : fullPaths(row);
     if (paths.length) {
       const list = document.createElement("div");
       list.className = "act-paths";
@@ -129,7 +149,10 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     }
     if (row.detail === "command") {
       chatTerminal.renderTerminalCommand(detail, event.text, event.phase);
-      chatTerminal.renderCommandOutput(detail, event.output, false);
+      const command = detail.querySelector(".bash-command-text");
+      if (command) command.classList.add("is-expanded");
+      detail.querySelector(".bash-command-toggle")?.remove();
+      appendOutput(detail, event.output);
     } else if (row.detail === "diff") {
       chatSyntax.renderGitDiff(detail, row.diff, row.target, event.phase);
     } else if (row.detail === "summary") {
@@ -142,7 +165,7 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
       text.className = "act-raw";
       text.textContent = [event.text, event.scope].filter(Boolean).join("\n");
       detail.append(text);
-      if (typeof event.output === "string" && event.output) chatTerminal.renderCommandOutput(detail, event.output, false);
+      if (typeof event.output === "string" && event.output) appendOutput(detail, event.output);
     }
   }
 
@@ -351,8 +374,9 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     document.querySelector("[aria-describedby='activity-tooltip']")?.removeAttribute("aria-describedby");
   }
 
+  // A row's tip, or a shown time's full date and time (activity-model.js timeStamp).
   function showTooltip(row) {
-    const text = tooltips.get(row);
+    const text = tooltips.get(row) ?? row.querySelector?.(":scope > .stream-time-full")?.textContent;
     if (!text || !row.isConnected) return;
     if (!tooltip) {
       tooltip = document.createElement("div");
@@ -375,13 +399,13 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
   }
 
   timeline.addEventListener("pointerover", function (event) {
-    const row = event.target.closest?.(".act-row");
+    const row = event.target.closest?.(".act-row, .stream-time");
     if (!row || row.contains(event.relatedTarget)) return;
     hideTooltip();
     tooltipTimer = setTimeout(function () { showTooltip(row); }, 500);
   });
   timeline.addEventListener("pointerout", function (event) {
-    const row = event.target.closest?.(".act-row");
+    const row = event.target.closest?.(".act-row, .stream-time");
     if (row && !row.contains(event.relatedTarget)) hideTooltip();
   });
   timeline.addEventListener("focusin", function (event) {
@@ -392,7 +416,7 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
   timeline.addEventListener("focusout", hideTooltip);
   timeline.addEventListener("scroll", function () {
     const focused = document.activeElement?.closest?.(".act-row:focus-visible");
-    const row = focused || timeline.querySelector(".act-row:hover");
+    const row = focused || timeline.querySelector(".act-row:hover, .stream-time:hover");
     if (row && timeline.contains(row)) {
       const bounds = timeline.getBoundingClientRect(), rect = row.getBoundingClientRect();
       if (rect.bottom > bounds.top && rect.top < bounds.bottom) {

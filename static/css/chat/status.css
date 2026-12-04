@@ -51,6 +51,10 @@
 .runtime-offline .status-indicator { color: var(--vscode-editorWarning-foreground); }
 .work-unit-activity[data-active="true"] .status-indicator { color: var(--vscode-progressBar-background); }
 
+/* While the progress line above the composer tells the run, the status item that would only repeat it steps aside, so the
+   two lines never say the same thing (orca-keys, area 6). It returns when the line clears or has more to add. */
+body:has(#agent-progress:not([hidden])) .status-item[data-progress-echo] { display: none; }
+
 /* The status item's state colours only its icon; its shape changes too (chat/runs/status-bar.js RUN_STATE_ICONS). */
 .status-item[data-state="running"] .status-icon,
 .status-item[data-state="helpers"] .status-icon { color: var(--vscode-progressBar-background); }

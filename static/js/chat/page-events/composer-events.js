@@ -108,10 +108,16 @@ globalThis.AgentFactoryChat.composerEvents = function (host) {
   });
   prompt.addEventListener("blur", function () { persist(); });
 
+  // The prompt's keys as one flow, in Orca's order (orca-keys, area 5): an open picker (prompt shortcuts, @mentions,
+  // secure keys) answers its own keys; an IME composition ends before anything is sent; then the new-line key, the
+  // input recall and the configured send key. The bot key and shell mode run before this in capture (global-keys.js).
   let compositionSendPending = false;
+  const pickerOpen = () => chatPromptShortcuts.open || chatSessionMentions.open || chatSecureKeyPicker.open;
   prompt.addEventListener("keydown", function (event) {
-    if (chatShortcuts.shortcuts.send === "Enter" && !chatPromptShortcuts.open && !chatSessionMentions.open && !chatSecureKeyPicker.open &&
-      chatShortcuts.shortcutFromEvent(event) === "Enter" &&
+    const binding = chatShortcuts.shortcutFromEvent(event), keys = chatShortcuts.shortcuts;
+    // The send key that ends a composition (the last Hangul syllable) commits it and then sends once. This holds for a
+    // rebound send key too (Mod+Enter, Alt+Enter), which otherwise did nothing until pressed a second time.
+    if (keys.send && keys.send.split("+").at(-1) === "Enter" && binding === keys.send && !pickerOpen() &&
       (compositionSendPending || chatShortcuts.shortcutComposing(event))) {
       event.preventDefault();
       if (event.repeat || compositionSendPending) return;
@@ -126,12 +132,14 @@ globalThis.AgentFactoryChat.composerEvents = function (host) {
       }, 0);
       return;
     }
-    if (chatShortcuts.shortcuts.newLine !== "Shift+Enter" && !chatShortcuts.shortcutComposing(event) && chatShortcuts.shortcutFromEvent(event) === "Shift+Enter" &&
-      !chatShortcuts.shortcutActions.some(action => action.scope === "prompt" && chatShortcuts.shortcuts[action.id] === "Shift+Enter")) {
+    if (chatShortcuts.shortcutComposing(event)) return;
+    // Shift+Enter rebound away from new line and given to no prompt action does nothing rather than a native new line.
+    if (keys.newLine !== "Shift+Enter" && binding === "Shift+Enter" &&
+      !chatShortcuts.shortcutActions.some(action => action.scope === "prompt" && keys[action.id] === "Shift+Enter")) {
       event.preventDefault();
       return;
     }
-    if (chatShortcuts.shortcuts.newLine !== "Shift+Enter" && chatShortcuts.matchesShortcut(event, chatShortcuts.shortcuts.newLine)) {
+    if (keys.newLine !== "Shift+Enter" && chatShortcuts.matchesShortcut(event, keys.newLine)) {
       event.preventDefault();
       if (!document.execCommand("insertText", false, "\n")) {
         prompt.setRangeText("\n", prompt.selectionStart, prompt.selectionEnd, "end");
@@ -139,29 +147,24 @@ globalThis.AgentFactoryChat.composerEvents = function (host) {
       }
       return;
     }
-    const recall = chatShortcuts.matchesShortcut(event, chatShortcuts.shortcuts.inputPrevious) ? -1
-      : chatShortcuts.matchesShortcut(event, chatShortcuts.shortcuts.inputNext) ? 1 : 0;
+    const recall = chatShortcuts.matchesShortcut(event, keys.inputPrevious) ? -1
+      : chatShortcuts.matchesShortcut(event, keys.inputNext) ? 1 : 0;
     if (recall && chatInputHistory.move(recall)) {
       event.preventDefault();
       return;
     }
-    if (
-      chatShortcuts.matchesShortcut(event, chatShortcuts.shortcuts.send) &&
-      !event.isComposing &&
-      !event.nativeEvent?.isComposing
-    ) {
+    if (chatShortcuts.matchesShortcut(event, keys.send)) {
       event.preventDefault();
       if (!event.repeat) chatComposer.submit();
     }
   });
 
+  // Sending or stopping with the button leaves the caret in the composer, so the next message is typed at once (Orca).
   sendButton.addEventListener("click", function () {
-    if (chatUserShell.shellActive()) { chatUserShell.runShell(); return; }
-    if (state.running && !hasComposerContent()) {
-      cancelRun();
-    } else {
-      chatComposer.submit();
-    }
+    if (chatUserShell.shellActive()) chatUserShell.runShell();
+    else if (state.running && !hasComposerContent()) cancelRun();
+    else chatComposer.submit();
+    if (!prompt.disabled && document.activeElement !== prompt) prompt.focus({ preventScroll: true });
   });
   attachButton.addEventListener("click", function () {
     chatAgents.closeAgentsMenu();

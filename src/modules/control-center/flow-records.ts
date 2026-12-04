@@ -191,6 +191,11 @@ export class FlowRecordsHost {
     return this.owners.sessions(root, this.chat(root, chatId));
   }
 
+  /** A conductor chat's held target (`#N`, the plugin's owner set); undefined for automatic assignment. */
+  public sessionTarget(root: string, chatId: string): { readonly agentId: string; readonly number: string } | undefined {
+    return this.owners.target(root, this.chat(root, chatId));
+  }
+
   /** The owners the window shows (the plugin's `shown`, `hidden`, limit and "+" verdict). */
   public sessionDisplay(root: string): { count: number; agentIds: string[]; open: number; canAdd: boolean } {
     const { count, agentIds, open, canAdd } = this.owners.display(root);
@@ -481,7 +486,7 @@ export class FlowRecordsHost {
     const posted = center.flowPosted;
     if (!force && posted && posted.display === display && posted.chats.length === chats.length && posted.chats.every((chat, index) => chat === chats[index])) return undefined;
     center.flowPosted = { chats, display };
-    return Promise.resolve(center.panel.webview.postMessage({ type: "control.flow.snapshot", sessionDisplay, chats: chats.map(chat => this.owners.shown(root, chat)) }));
+    return Promise.resolve(center.panel.webview.postMessage({ type: "control.flow.snapshot", sessionDisplay, chats: this.owners.regroup(chats).map(chat => this.owners.shown(root, chat)) }));
   }
 
   /** `force` answers a screen that just loaded or asked to refresh: it receives everything, even when nothing changed. */

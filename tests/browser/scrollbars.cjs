@@ -41,13 +41,11 @@ async function checkScrollbars(page) {
   await page.setViewportSize({ width: 795, height: 600 });
   // Exercise real diff styles with long output in both dimensions.
   await page.locator('#timeline').evaluate(node => {
-    const details = document.createElement('details');
-    details.className = 'git-diff-preview'; details.open = true;
-    const summary = document.createElement('summary'); summary.textContent = 'Long output';
-    const pre = document.createElement('pre'); pre.id = 'scrollbar-output-fixture';
+    // The diff view of an opened edit row (chat/syntax.js), bounded in height and scrolling inside itself.
+    const pre = document.createElement('pre'); pre.id = 'scrollbar-output-fixture'; pre.className = 'git-diff-view';
     const code = document.createElement('code');
     code.textContent = Array.from({ length: 100 }, () => 'long output '.repeat(100)).join('\n');
-    pre.append(code); details.append(summary, pre); node.replaceChildren(details);
+    pre.append(code); node.replaceChildren(pre);
     const spacer = document.createElement('div'); spacer.style.cssText = 'min-height:2000px;flex-shrink:0';
     node.append(spacer); node.scrollTop = 0;
   });

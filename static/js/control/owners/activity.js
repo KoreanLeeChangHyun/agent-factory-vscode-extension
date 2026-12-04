@@ -109,6 +109,43 @@ globalThis.AgentFactoryOwnerActivity = function (options) {
     // time is written into the line's existing text (no restarted beat, no announcement every second).
     return { ...activity, extras: suffix, steady: [activity.text, ...extras.map(part => part === elapsed ? "⏱" : part)].filter(Boolean).join(" · "), text: [activity.text, suffix].filter(Boolean).join(" · ") };
   }
+  // A finished query's outcome (Human 2026-11-14, messages 99effb0f and a0ea1f29: answered only, changed, changed with
+  // its own checks passed, or a separate Verification pass) stays on its line as data-outcome and its words.
+  /**
+   * The finished query's outcome from the owner's own report and its helpers' receipts and verdicts. Records from before
+   * the report keep the plain completed mark; unfinished queries keep their state.
+   */
+  function queryOutcome(query, state) {
+    if (state.tone !== "completed") return state;
+    const helpers = query.workers || [], own = query.outcome, reported = helpers.filter(helper => Number.isFinite(helper.changedPaths));
+    if (helpers.some(helper => helper.verdict === "pass")) return { ...state, outcome: "verified", label: t("work.outcome.verified") };
+    if (!own && !reported.length) return state;
+    const files = (own?.changedPaths?.length || 0) + reported.reduce((sum, helper) => sum + helper.changedPaths, 0);
+    if (!files) return { ...state, outcome: "answered", label: t("work.outcome.answered") };
+    const detail = t("work.outcome.files", files);
+    if (own?.checks === "failed") return { ...state, tone: "failed", outcome: "changed", label: t("work.outcome.checksFailed"), detail };
+    const checked = own ? own.checks === "passed" : reported.some(helper => helper.changedPaths && helper.checksRun);
+    return { ...state, outcome: checked ? "checked" : "changed", label: t(checked ? "work.outcome.checked" : "work.outcome.changed"), detail };
+  }
+  // The model and reasoning effort an owner or a query ran with, for tooltips, and the provider a model belongs to.
+  function modelDetails(item) {
+    const effort = item.reasoningEffort;
+    const reasoning = ["none", "low", "medium", "high", "xhigh"].includes(effort) ? t("ui." + effort) : effort;
+    return t("work.model.details", item.model || t("work.model.unknown"), reasoning || t("work.model.unknown"));
+  }
+  function providerOf(item) {
+    const provider = item.provider || (/^claude-/.test(item.model) ? "claude" : /^(gpt-|codex-)/.test(item.model) ? "codex" : /^gemini-/.test(item.model) ? "antigravity" : "");
+    return provider === "agy" ? "antigravity" : provider;
+  }
+  // How long the helper has worked: until now while it runs, until it finished afterwards.
+  function helperDuration(helper, running) {
+    const start = time(helper.startedAt), end = running ? Date.now() : time(helper.finishedAt);
+    if (!start || !end || end < start) return "";
+    // The chat's helper line counts the same way (task-flow.js updateTaskDuration).
+    const seconds = (end - start) / 1000;
+    return seconds < 60 ? t("duration.seconds", Math.floor(seconds)) : seconds < 3600 ? t("flow.duration.minutes", Math.floor(seconds / 60))
+      : t("flow.duration.hours", Math.round(seconds / 360) / 10);
+  }
   // A soloist chat's session (live audit L1) is listed with its queries and helpers; the owner window's actions (role,
   // model, stop, cancel, reset, close, "+") act on a conductor chat's owners only.
   const soloist = item => item.sessionRole === "soloist";
@@ -129,5 +166,5 @@ globalThis.AgentFactoryOwnerActivity = function (options) {
     const recent = new Set([...soloists].sort((a, b) => lastQuery(b) - lastQuery(a)).slice(0, count));
     return [...owned, ...soloists.filter(branch => recent.has(branch) || atWork(branch))];
   }
-  return { oneLine, lineText, helperWait, arrow, currentActivity, soloist, visibleSessions };
+  return { oneLine, lineText, helperWait, arrow, currentActivity, queryOutcome, modelDetails, providerOf, time, helperDuration, soloist, visibleSessions };
 };

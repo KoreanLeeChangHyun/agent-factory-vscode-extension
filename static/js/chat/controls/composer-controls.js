@@ -97,6 +97,10 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     sendIcon.toggleAttribute("hidden", stopsRun || goalActive);
     goalSendIcon.toggleAttribute("hidden", stopsRun || !goalActive);
     stopIcon.toggleAttribute("hidden", !host.state.running || queuesMessage);
+    // One primary button in one place for send, queue, goal and stop (Orca's shared primary button): only its icon and name
+    // change, so the action never moves or changes weight while a run starts or ends.
+    const sendState = stopsRun ? "stop" : queuesMessage ? "queue" : goalActive ? "goal" : "send";
+    if (sendButton.dataset.state !== sendState) sendButton.dataset.state = sendState;
     // What this input will be captured with, read from the same state the submission uses.
     if (host.state.role === "main" && !stopsRun) {
       const performing = singleSettings();
@@ -193,6 +197,105 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     // Switching between conductor and performer mode switches which status bar the settings edit.
     host.chatStatusBar.renderStatusCatalog();
     renderChatRole();
+    scheduleToolbarFit();
+  }
+
+  // The toolbar keeps one row at every width (Orca's toolbar overflow): when its controls do not fit, the lowest-priority
+  // ones move into the "more" menu in this order, and come back in reverse order when there is room. The nodes themselves
+  // move, so their ids, handlers, names and saved state stay as they are; the model label shortens last.
+  const toolbar = document.querySelector(".composer-actions");
+  const toolbarStart = toolbar?.querySelector(".composer-actions-start");
+  const toolbarEnd = toolbar?.querySelector(".composer-actions-end");
+  const more = toolbarStart?.querySelector(".composer-more");
+  const moreButton = document.getElementById("composer-more-button");
+  const moreMenu = document.getElementById("composer-more-menu");
+  const overflowOrder = !more ? [] : ["auto-scroll-button", "work-isolation-button", "conversation-clear-button"].map(id => document.getElementById(id)).filter(Boolean);
+  const overflowHomes = new Map(overflowOrder.map(node => { const home = document.createComment(node.id); node.before(home); return [node, home]; }));
+  let toolbarFitFrame;
+
+  function scheduleToolbarFit() {
+    if (more && toolbarFitFrame === undefined) toolbarFitFrame = requestAnimationFrame(fitToolbar);
+  }
+
+  // Widths are summed from the start group's boxes, so an open menu (absolutely placed) never reads as a crowded toolbar.
+  function startGroupFits() {
+    const style = getComputedStyle(toolbar), gap = parseFloat(getComputedStyle(toolbarStart).columnGap) || 0;
+    const available = toolbar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - toolbarEnd.getBoundingClientRect().width - (parseFloat(style.columnGap) || 0);
+    let used = 0, count = 0;
+    for (const child of toolbarStart.children) {
+      const childStyle = getComputedStyle(child);
+      if (childStyle.display === "none" || childStyle.display === "contents" || childStyle.position === "absolute") continue;
+      used += child.getBoundingClientRect().width;
+      count++;
+    }
+    return used + gap * Math.max(0, count - 1) <= available + 0.5;
+  }
+
+  function fitToolbar() {
+    toolbarFitFrame = undefined;
+    if (!toolbar.clientWidth) return;
+    const focused = document.activeElement;
+    for (const node of overflowOrder) if (node.parentElement === moreMenu) overflowHomes.get(node).after(node);
+    more.hidden = true;
+    toolbarStart.classList.add("is-measuring");
+    if (!startGroupFits()) {
+      more.hidden = false;
+      for (const node of overflowOrder) {
+        if (node.hidden) continue;
+        moreMenu.append(node);
+        if (startGroupFits()) break;
+      }
+    }
+    toolbarStart.classList.remove("is-measuring");
+    more.hidden = !overflowOrder.some(node => node.parentElement === moreMenu && !node.hidden);
+    if (more.hidden) closeMoreMenu(false);
+    if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+  }
+
+  function openMoreMenu() {
+    host.closeSettingMenu(false);
+    moreMenu.hidden = false;
+    moreButton.setAttribute("aria-expanded", "true");
+    moreMenu.querySelector("button:not(:disabled):not([hidden])")?.focus();
+  }
+
+  function closeMoreMenu(restoreFocus) {
+    if (!moreMenu || moreMenu.hidden) return;
+    moreMenu.hidden = true;
+    moreButton.setAttribute("aria-expanded", "false");
+    if (restoreFocus) moreButton.focus();
+  }
+
+  if (more) {
+    new ResizeObserver(scheduleToolbarFit).observe(toolbar);
+    // The model label changes width when the model or reasoning changes.
+    new ResizeObserver(scheduleToolbarFit).observe(modelButton);
+    moreButton.addEventListener("click", () => moreMenu.hidden ? openMoreMenu() : closeMoreMenu(true));
+    // Switches stay open to show their new state; Clear acts on the conversation, so the menu closes after it.
+    moreMenu.addEventListener("click", event => { if (event.target.closest("#conversation-clear-button")) closeMoreMenu(false); });
+    // Esc closes only this menu: the composer's own Esc (stop) must not run from inside it.
+    more.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || moreMenu.hidden) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeMoreMenu(true);
+    });
+    document.addEventListener("pointerdown", event => { if (!moreMenu.hidden && !more.contains(event.target)) closeMoreMenu(false); }, true);
+    scheduleToolbarFit();
+  }
+
+  // The status row floats over the conversation's bottom padding so a run starting or ending moves nothing; when it
+  // reaches past that padding (an expanded queue), the jump button and scrolled-into-view lines stop above it.
+  const statusRow = document.querySelector(".composer-topline");
+  const timelineRegion = document.querySelector(".timeline-region");
+  const shell = document.querySelector(".chat-shell");
+  if (statusRow && timelineRegion && shell) {
+    const syncStatusOverlap = () => {
+      const overlap = Math.max(0, Math.round(timelineRegion.getBoundingClientRect().bottom - statusRow.getBoundingClientRect().top));
+      shell.style.setProperty("--af-status-overlap", overlap + "px");
+    };
+    new ResizeObserver(syncStatusOverlap).observe(statusRow);
+    new ResizeObserver(syncStatusOverlap).observe(timelineRegion);
   }
 
   // The welcome art, its text and the tab icon name the chat's role: the Conductor leads an ensemble, a performer
@@ -238,6 +341,7 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     host.closeSettingMenu(false);
     host.chatNavigation.closeSessionMenu(false);
     host.chatNavigation.closeQuestionMenu(false);
+    closeMoreMenu(false);
     host.openSettingId = setting;
     if (setting === "model") vscode.postMessage({ type: "models.request" });
     if (setting === "worktree" && host.state.role === "main") host.chatWorkUnits.requestDeployTargets();

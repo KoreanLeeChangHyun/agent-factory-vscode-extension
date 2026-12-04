@@ -11,6 +11,8 @@ globalThis.AgentFactoryChat.transcriptEvents = function (host) {
   } = host;
 
   document.addEventListener("keydown", function (event) {
+    // Escape that cancels an IME composition belongs to the IME: it neither closes a menu nor stops the run (orca-keys).
+    if (event.key === "Escape" && (event.isComposing || event.keyCode === 229)) return;
     if (event.key === "Escape") {
       // The open dialog owns Escape; background menus/history must not consume it.
       if (document.querySelector("dialog[open]")) return;
@@ -45,8 +47,9 @@ globalThis.AgentFactoryChat.transcriptEvents = function (host) {
         chatAgents.closeAgentsMenu();
         return;
       }
-      // The open owners' room takes Escape before it can cancel a run; a closed room leaves it alone.
-      if (chatSessionTabs.room?.()) {
+      // The open owners' room (or a single chat's one-to-one room) takes Escape before it can cancel a run; a closed room
+      // leaves it alone.
+      if (chatSessionTabs.roomShown?.()) {
         event.preventDefault();
         closeOwnerRoom();
         return;
@@ -54,6 +57,11 @@ globalThis.AgentFactoryChat.transcriptEvents = function (host) {
       event.preventDefault();
       // A fresh press retries a cancellation that did not stop the run.
       if (!event.repeat) cancelRun(true);
+      // After a stop from the transcript or the composer's buttons the caret returns to the composer; focus in another
+      // control (a helper, a setting) stays where it is.
+      const focused = document.activeElement;
+      if (state.running && !prompt.disabled && (!focused || focused === document.body || focused.closest("#timeline, .composer")) &&
+        !focused?.matches?.("input, textarea, select, [contenteditable]")) prompt.focus({ preventScroll: true });
     }
   });
 

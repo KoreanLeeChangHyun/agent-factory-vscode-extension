@@ -1,6 +1,6 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // A task's actions: stop while it runs and delete its stored history after it ended (split from task-flow.js at unit 30);
-// the helper column's detail shows them. The task-flow card passes its flow rules and lets it drop its cache.
+// the helper dock's detail shows them. The task-flow card passes its flow rules and lets it drop its cache.
 globalThis.AgentFactoryChat.taskActions = function (host) {
   "use strict";
 

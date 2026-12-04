@@ -70,7 +70,7 @@ export class GeneralSettingsHost<P extends NotifiedPanel> {
 
   /**
    * One notification per helper loop and kind, as the general settings allow it (single-uiux L, Orca pattern 3). Its
-   * action shows the chat and selects that helper in the chat's helper column.
+   * action shows the chat and opens that helper in the chat's helper dock.
    */
   public notifyHelper(panel: P, kind: NotificationKind, helper: { readonly agentId: string; readonly loopId: string; readonly title: string }): void {
     if (panel.disposed || !helper.loopId) return;

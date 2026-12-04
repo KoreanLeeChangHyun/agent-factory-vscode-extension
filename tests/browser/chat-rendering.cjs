@@ -39,6 +39,8 @@ const scenarios = [
   ['--session-tabs-only', page => require('./session-tabs.cjs').checkSessionTabs(page), true],
   ['--assignment-front-only', page => require('./session-tabs.cjs').checkAssignmentFront(page), true],
   ['--owner-room-button-only', page => require('./owner-room-button.cjs').checkOwnerRoomButton(page), true],
+  ['--direct-room-only', page => require('./direct-room.cjs').checkDirectRoom(page), true],
+  ['--real-direct-only', page => require('./direct-room.cjs').checkRealDirect(page), true],
   ['--owner-compact-only', page => require('./owner-compact.cjs').checkOwnerCompact(page), true],
   ['--owner-stop-cancel-only', page => require('./owner-stop-cancel.cjs').checkOwnerStopCancel(page), true],
   ['--owner-model-menu-only', page => require('./owner-model-menu.cjs').checkOwnerModelMenu(page), true],
@@ -52,8 +54,8 @@ const scenarios = [
   ['--conductor-flow-only', page => require('./conductor-flow.cjs').checkConductorFlow(page), true],
   ['--helper-state-parity-only', page => require('./helper-state-parity.cjs').checkHelperStateParity(page), true],
   ['--managed-state-only', page => require('./managed-state.cjs').checkManagedState(page), true],
-  ['--helper-column-only', page => require('./helper-column.cjs').checkHelperColumn(page), true],
-  ['--helper-column-actions-only', page => require('./helper-column.cjs').checkHelperColumnActions(page), true],
+  ['--helper-dock-only', page => require('./helper-dock.cjs').checkHelperDock(page), true],
+  ['--helper-dock-actions-only', page => require('./helper-dock.cjs').checkHelperDockActions(page), true],
   ['--task-flow-cards-only', page => require('./task-flow-cards.cjs').checkTaskFlowCards(page), true],
   ['--restored-helpers-only', page => require('./restored-helpers.cjs').checkRestoredHelpers(page), true],
   ['--status-placement-only', page => require('./status-placement.cjs').checkStatusPlacement(page), false],
@@ -161,6 +163,8 @@ const scenarios = [
   ['--agent-models-only', page => checkAgentModels(page), true],
   ['--semantic-settings-only', page => require('./agent-models.cjs').checkSemanticSettings(page), true],
   ['--conductor-composer-models-only', page => require('./conductor-composer-models.cjs').checkConductorComposerModels(page), true],
+  ['--owner-target-only', page => require('./owner-target.cjs').checkOwnerTarget(page), true],
+  ['--join-chat-only', page => require('./join-chat.cjs').checkJoinChat(page), true],
   ['--reasoning-slider-only', page => checkReasoningSlider(page), true],
   ['--factory-rendering-only', page => checkFactoryRendering(page), true],
   ['--image-composer-only', page => checkImageComposer(page), true],
@@ -678,12 +682,16 @@ async function main() {
       await page.locator('#prompt').press('Enter');
       assert.equal(await count(), before);
       assert.match(await page.locator('#prompt').inputValue(), /\n/);
+      // The rebound send key that ends an IME composition (the last Hangul syllable) commits it and sends once, as Enter
+      // does (orca-keys, area 5: one key flow for the configured send key); a held key sends nothing more.
       await page.locator('#prompt').dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true });
-      assert.equal(await count(), before);
+      await page.waitForFunction(expected => window.sentMessages.filter(m => m.type === 'chat.send').length === expected, before + 1);
+      assert.equal((await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1).text)).trim(), 'shortcut test');
+      await page.locator('#prompt').fill('shortcut test');
       await page.locator('#prompt').dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, repeat: true, bubbles: true });
-      assert.equal(await count(), before);
-      await page.locator('#prompt').press('Control+Enter');
       assert.equal(await count(), before + 1);
+      await page.locator('#prompt').press('Control+Enter');
+      assert.equal(await count(), before + 2);
       await require('./settings-fit.cjs').openRecoveryPreferences(page);
       await page.locator('#settings-tab-keyboard').click();
       await record('newLine', 'Alt+Enter');
@@ -718,7 +726,7 @@ async function main() {
       assert.equal(await page.locator('#prompt').inputValue(), 'a\n', 'Rebound new line inserts a line');
       await page.locator('#prompt').fill('interview shortcut');
       await page.locator('#prompt').press('Alt+Shift+I');
-      assert.equal(await count(), before + 1, 'the former menu keys no longer send');
+      assert.equal(await count(), before + 2, 'the former menu keys no longer send');
       await page.keyboard.press('Alt+Shift+H');
       assert.equal(await page.locator('#question-menu').isVisible(), true, 'History shortcut opens the integrated list panel');
       assert.equal(await page.locator('#question-tab-history').getAttribute('aria-selected'), 'true', 'History shortcut selects the conversation history tab');
@@ -878,6 +886,12 @@ async function main() {
     assert.equal(await unknown.textContent(), '<raw> preserved\n');
     assert.equal(await unknown.locator('span').count(), 0);
     assert.ok(await page.locator('code.language-python span').count() > 0);
+    // A code block sits in a frame with its language and a copy action; long code scrolls inside the frame.
+    const python = page.locator('[data-id="fences"] .code-block').first();
+    assert.equal(await python.locator('.code-block-language').textContent(), 'python');
+    assert.deepEqual(await python.locator('pre').evaluate(pre => [getComputedStyle(pre).overflowY, getComputedStyle(pre).maxHeight !== 'none']), ['auto', true]);
+    await python.locator('.code-block-copy').click();
+    assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: 'print("hello")' });
     assert.match(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /'wasm-unsafe-eval'/);
 
     const command = page.locator('[data-id="long"]');
@@ -892,9 +906,10 @@ async function main() {
     assert.equal(await checksumCard.locator('.syntax-code').textContent(), checksumCommand);
     assert.equal(await checksumCard.locator('.message-phase').getAttribute('aria-label'), '성공');
     assert.ok(await checksumCard.evaluate(element => element.scrollWidth <= element.clientWidth));
-    await checksumCard.locator('.bash-command-toggle').click();
-    assert.equal(await checksumCard.locator('.bash-command-toggle').getAttribute('aria-expanded'), 'true');
-    assert.match(await checksumCard.locator('.terminal-output-preview').textContent(), /path-errors\.md/);
+    // The row's one detail shows the whole command and its output; no expand button or fold inside it (orca-stream).
+    assert.equal(await checksumCard.locator('.bash-command-toggle, details').count(), 0);
+    assert.equal(await checksumCard.locator('.bash-command-text').evaluate(element => element.classList.contains('is-expanded')), true);
+    assert.match(await checksumCard.locator('.act-output').textContent(), /path-errors\.md/);
     if (process.argv.includes(inlineScenarios.terminalCommands)) {
       await checkAutoScroll(page);
       assert.deepEqual(errors, []);
@@ -902,17 +917,16 @@ async function main() {
     }
 
     assert.equal(await shortCommand.locator('.bash-command-toggle').isHidden(), true);
-    assert.equal(await command.locator('.bash-command-toggle').isVisible(), true);
-    await command.locator('.bash-command-toggle').click();
-    await command.locator('summary').click();
-    await file.locator('summary').click();
-    await command.locator('.bash-command-toggle').focus();
+    // An opened command row is the one disclosure: its whole command and output, with no toggle or fold inside it.
+    assert.equal(await command.locator('.bash-command-toggle, details').count(), 0);
+    await command.locator('.act-row').focus();
     const checkDisclosures = async () => {
-      assert.equal(await command.locator('.bash-command-toggle').getAttribute('aria-expanded'), 'true');
-      assert.equal(await command.locator('.bash-command-toggle').isVisible(), true);
-      assert.equal(await command.locator('details').evaluate(element => element.open), true);
-      assert.equal(await file.locator('details').evaluate(element => element.open), true);
-      assert.equal(await command.locator('.bash-command-toggle').evaluate(element => document.activeElement === element), true);
+      assert.equal(await command.locator('.act-row').getAttribute('aria-expanded'), 'true');
+      assert.equal(await command.locator('.act-output').isVisible(), true);
+      // The opened edit row keeps its diff view through re-renders (the row is the diff's only fold).
+      assert.equal(await file.locator('.act-row').first().getAttribute('aria-expanded'), 'true');
+      assert.equal(await file.locator('.git-diff-view').isVisible(), true);
+      assert.equal(await command.locator('.act-row').evaluate(element => document.activeElement === element), true);
     };
     await emit({ type: 'run.activity', id: 'long', category: 'command', phase: 'completed', text: longCommand, output: 'one\ntwo\nthree\nfour\nfive' });
     await checkDisclosures();
@@ -921,19 +935,26 @@ async function main() {
     await page.evaluate(() => { document.body.className = 'vscode-light'; });
     await page.waitForFunction(() => Array.from(document.querySelectorAll('.syntax-code span')).some(element => element.style.color === 'rgb(30, 102, 245)'));
     await checkDisclosures();
-    await command.locator('summary').focus();
+    await command.locator('.act-row').focus();
     await emit({ type: 'chat.assistant', phase: 'commentary', text: 'More progress' });
-    assert.equal(await command.locator('summary').evaluate(element => document.activeElement === element), true);
+    assert.equal(await command.locator('.act-row').evaluate(element => document.activeElement === element), true);
     await page.evaluate(() => { document.body.className = 'vscode-dark'; });
     await page.waitForFunction(() => Array.from(document.querySelectorAll('.syntax-code span')).some(element => element.style.color === 'rgb(137, 180, 250)'));
-    assert.equal(await command.locator('summary').evaluate(element => document.activeElement === element), true);
-    assert.equal(await command.locator('details').evaluate(element => element.open), true);
+    assert.equal(await command.locator('.act-row').evaluate(element => document.activeElement === element), true);
+    assert.equal(await command.locator('.act-row').getAttribute('aria-expanded'), 'true');
     await page.waitForFunction(() => Array.from(document.querySelectorAll('.git-diff-source')).filter(element => element.textContent.includes('continuation')).every(element => Array.from(element.querySelectorAll('span')).some(token => token.textContent.includes('continuation') && token.style.color === 'rgb(166, 227, 161)')));
     const continuations = await file.locator('.git-diff-source').evaluateAll(elements => elements.filter(element => element.textContent.includes('continuation')).map(element => Array.from(element.querySelectorAll('span')).map(token => ({ text: token.textContent, color: token.style.color }))));
     assert.equal(continuations.length, 2);
     for (const tokens of continuations) assert.ok(tokens.some(token => token.text.includes('continuation') && token.color === 'rgb(166, 227, 161)'));
     assert.deepEqual(await file.locator('.git-diff-line-number').allTextContents(), ['1', '2', '1', '2', '20', '30']);
-    assert.equal(await file.locator('details code').textContent(), diff.replaceAll('\n', ''));
+    // The opened row is the one fold: its whole diff shows in one bounded view that scrolls inside itself, each hunk under
+    // its @@ header and each line with its number and sign (single-uiux Orca lane code, 2026-12-05).
+    assert.equal(await file.locator('.act-detail details').count(), 0);
+    assert.deepEqual(await file.locator('.git-diff-view .git-diff-hunk').allTextContents(), ['@@ -1,2 +1,2 @@', '@@ -20 +30 @@']);
+    assert.deepEqual(await file.locator('.git-diff-view .git-diff-sign').allTextContents(), ['-', '-', '+', '+', '-', '+']);
+    assert.deepEqual(await file.locator('.git-diff-view .git-diff-source').allTextContents(),
+      diff.split('\n').filter(line => /^[+-](?![+-]{2} )/.test(line)).map(line => line.slice(1)));
+    assert.deepEqual(await file.locator('.git-diff-view').evaluate(view => [getComputedStyle(view).overflowY, view.tabIndex]), ['auto', 0]);
 
     // Fence aliases and shebang inference must reach the displayed DOM.
     for (const language of ['py', 'ts', 'shell']) {
@@ -959,8 +980,8 @@ async function main() {
 
     const multi = page.locator('[data-id="multi-diff"]');
     assert.deepEqual(await multi.locator('.act-row .act-target').allTextContents(), ['example.py', 'app.ts'], 'Each changed file has its own row');
-    for (const summary of await multi.locator('summary').all()) await summary.click();
-    assert.equal((await multi.locator('details code').allTextContents()).join(''), (diff + secondDiff).replaceAll('\n', ''));
+    assert.equal(await multi.locator('details').count(), 0, 'Each file row shows its diff without a second fold');
+    assert.deepEqual(await multi.locator('.git-diff-view .git-diff-hunk').allTextContents(), ['@@ -1,2 +1,2 @@', '@@ -20 +30 @@', '@@ -1 +1 @@']);
     assert.deepEqual(await multi.locator('.git-diff-line-number').allTextContents(), ['1', '2', '1', '2', '20', '30', '1', '1']);
     assert.ok(await multi.locator('.git-diff-source span').count() > 8);
 
@@ -1014,8 +1035,8 @@ async function main() {
     assert.equal(await page.locator('code.language-rust span, code.language-rust unsafe').count(), 0);
     await page.evaluate(() => { window.agentFactorySyntaxHighlighter.highlight = window.originalHighlight; });
     await emit({ type: 'run.activity', id: 'long', category: 'command', phase: 'completed', text: longCommand, output: Array.from({ length: 100 }, (_, index) => 'Output line ' + index).join('\n') });
-    const fullOutput = command.locator('details .terminal-command-output');
-    assert.equal(await command.locator('details').evaluate(element => element.open), true);
+    const fullOutput = command.locator('.act-output .terminal-command-output');
+    assert.equal(await command.locator('.act-row').getAttribute('aria-expanded'), 'true');
     const outputGeometry = await fullOutput.evaluate(element => ({
       height: element.clientHeight, scrollHeight: element.scrollHeight, overflowY: getComputedStyle(element).overflowY
     }));
@@ -1024,22 +1045,21 @@ async function main() {
     const jsonOutput = JSON.stringify({ value: 'x'.repeat(3000) });
     await emit({ type: 'run.activity', id: 'single-line-output', category: 'command', phase: 'completed', text: 'read json', output: jsonOutput });
     const jsonResult = page.locator('[data-id="single-line-output"]');
-    await page.waitForFunction(() => !document.querySelector('[data-id="single-line-output"] details').hidden);
-    const previewGeometry = await jsonResult.locator('.terminal-output-preview').evaluate(element => ({
-      height: element.clientHeight, lineHeight: parseFloat(getComputedStyle(element).lineHeight), overflowY: getComputedStyle(element).overflowY
-    }));
-    assert.ok(previewGeometry.height <= previewGeometry.lineHeight * 3 + 1);
-    assert.equal(previewGeometry.overflowY, 'hidden');
-    await jsonResult.locator('summary').click();
-    assert.equal(await jsonResult.locator('details .terminal-command-output').textContent(), jsonOutput);
-    assert.equal(await jsonResult.locator('details .terminal-command-output').evaluate(element => element.scrollHeight <= element.clientHeight + 1), true, 'expanded JSON has no nested vertical scroll');
+    // The opened row shows the whole JSON at once: no preview, no fold inside it and no nested vertical scroll.
+    const jsonOutputView = jsonResult.locator('.act-output .terminal-command-output');
+    await jsonOutputView.waitFor();
+    assert.equal(await jsonResult.locator('details, .terminal-output-preview').count(), 0);
+    assert.equal(await jsonOutputView.textContent(), jsonOutput);
+    assert.equal(await jsonOutputView.evaluate(element => element.scrollHeight <= element.clientHeight + 1), true, 'expanded JSON has no nested vertical scroll');
+    // The same holds at any width: a resize neither adds nor removes a fold.
+    const resizingOutput = JSON.stringify({ value: 'x'.repeat(180) });
     await page.setViewportSize({ width: 1200, height: 900 });
-    await emit({ type: 'run.activity', id: 'resizing-output', category: 'command', phase: 'completed', text: 'read json', output: JSON.stringify({ value: 'x'.repeat(180) }) });
-    await page.waitForFunction(() => document.querySelector('[data-id="resizing-output"] details').hidden);
-    await page.setViewportSize({ width: 390, height: 900 });
-    await page.waitForFunction(() => !document.querySelector('[data-id="resizing-output"] details').hidden);
-    await page.setViewportSize({ width: 1200, height: 900 });
-    await page.waitForFunction(() => document.querySelector('[data-id="resizing-output"] details').hidden);
+    await emit({ type: 'run.activity', id: 'resizing-output', category: 'command', phase: 'completed', text: 'read json', output: resizingOutput });
+    for (const width of [1200, 390, 1200]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.locator('[data-id="resizing-output"] .act-output .terminal-command-output').textContent(), resizingOutput);
+      assert.equal(await page.locator('[data-id="resizing-output"] details').count(), 0);
+    }
     await emit({ type: 'run.activity', id: 'skill-reference-card', category: 'command', phase: 'completed', text: 'cat /home/test/.codex/plugins/cache/agent-factory/agent-factory/1.0.0/skills/convention/references/communication.md', output: '# Human communication' });
     const skillCard = page.locator('[data-id="skill-reference-card"] .act-row-wrap[data-kind="skill"]');
     assert.equal(await skillCard.locator('.act-target').textContent(), 'agent-factory:convention');

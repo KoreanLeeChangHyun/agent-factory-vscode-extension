@@ -265,7 +265,7 @@ export type HostMessage =
   | { readonly type: "branch.updated"; readonly branch?: string }
   | { readonly type: "goal.updated"; readonly goal: AgentRuntimeTypes.NativeGoal | null; readonly error?: string }
   | { readonly type: "notification.sound" }
-  /** A helper notification's action: select that helper in the chat's helper column (single-uiux L). */
+  /** A helper notification's action: open that helper in the chat's helper dock (single-uiux L; above the composer since 2026-12-05). */
   | { readonly type: "helper.reveal"; readonly agentId: string; readonly loopId: string }
   | { readonly type: "capabilities.updated"; readonly capabilities: { readonly submit: AgentRuntimeTypes.ExecutionCapabilities; readonly send: AgentRuntimeTypes.ExecutionCapabilities } }
   | { readonly type: "models.list"; readonly models: readonly string[];
@@ -434,7 +434,9 @@ export type HostMessage =
   | { readonly type: "chat.route"; readonly route: OutputPresenterTypes.MessageRoute }
   | { readonly type: "chat.sessions"; readonly sessions: readonly { readonly visible?: boolean; readonly agentId: string; readonly number?: string; readonly role?: string; readonly model?: string; readonly migrating?: boolean }[];
       /** The work tab's owner-session count and whether the open owner sessions have reached it. */
-      readonly limit?: { readonly count: number; readonly full: boolean } }
+      readonly limit?: { readonly count: number; readonly full: boolean };
+      /** The chat's held `#N` target (the plugin's owner set); null for automatic assignment (`#0`). */
+      readonly target?: { readonly agentId: string; readonly number: string } | null }
   | { readonly type: "control.flow.snapshot"; readonly chats: readonly MessageFlowTypes.ConversationFlow[] }
   /** Tracked requests (one host computation shared by the conductor screen and the chat) and a request to reveal one. */
   | { readonly type: "requests.state"; readonly requests: readonly RequestLedgerTypes.TrackedRequest[] }

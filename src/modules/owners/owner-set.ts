@@ -31,6 +31,24 @@ export interface OwnerSetChat {
   /** The chat's primary Main session. */
   readonly primary: string;
   readonly owners: readonly OwnerSetOwner[];
+  /**
+   * The chat's held target (`#N`, 사용자님 2026-12-05, messages 4d4c56fe and a37eb250): the owner its messages go to until
+   * the Human sends `#0` or another `#N`. Absent: automatic assignment (`#0`).
+   */
+  readonly target?: OwnerTarget;
+  /** Sessions of other chats (or singles) that joined this chat as owners (사용자님 2026-12-05, single ↔ owner). */
+  readonly joined?: readonly string[];
+  /** This chat's own `-c<N>` sessions that left it as singles. */
+  readonly detached?: readonly string[];
+}
+
+/** An owner a conductor chat's messages are held to (`conductor_queue.py target`). */
+export interface OwnerTarget { readonly agentId: string; readonly number: string }
+
+/** Reads a held target as the plugin writes it (`{ agentId, number }` or null). */
+export function readOwnerTarget(value: unknown): OwnerTarget | undefined {
+  const found = record(value);
+  return found && typeof found.agentId === "string" && typeof found.number === "string" ? { agentId: found.agentId, number: found.number } : undefined;
 }
 
 /** The plugin's owner set (`messages.py owners`, the project snapshot's `owners`). */
@@ -78,7 +96,9 @@ export function readOwnerSetView(value: unknown): OwnerSetView | undefined {
         ...(typeof owner.label === "string" ? { label: owner.label } : {}), closed: owner.closed === true,
         ...(typeof owner.closedAt === "string" ? { closedAt: owner.closedAt } : {}), hidden: owner.hidden === true, started: owner.started === true }];
     });
-    return [{ room: chat.room, primary: chat.primary, owners }];
+    const target = readOwnerTarget(chat.target), joined = strings(chat.joined), detached = strings(chat.detached);
+    return [{ room: chat.room, primary: chat.primary, owners, ...(target ? { target } : {}), ...(joined.length ? { joined } : {}),
+      ...(detached.length ? { detached } : {}) }];
   });
   return { limit: { count, recorded: limit?.recorded === true && count !== null }, open: typeof view.open === "number" ? view.open : 0,
     shown: strings(view.shown), hidden: strings(view.hidden), canAddOwner: verdict(record(view.actions)?.canAddOwner), chats };

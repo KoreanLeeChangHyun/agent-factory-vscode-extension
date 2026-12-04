@@ -266,7 +266,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   assert.equal(await page.getByLabel('세션당 질의 수', { exact: true }).inputValue(), '5');
   const conductor = graph.locator('[data-kind="conductor"]');
   const queryRow = graph.locator('[data-kind="request"]');
-  assert.equal(await conductor.locator('.work-run-model').evaluate(el => el.firstChild.textContent), '모델 6-astra');
+  assert.equal(await conductor.locator('.work-run-model').evaluate(el => el.firstChild.textContent), '6-astra');
   assert.match(await conductor.locator('.work-run-model').getAttribute('title'), /gpt-6-astra\n추론 수준: 높음/);
   assert.equal(await conductor.locator('.work-session-head > .work-row-menu').count(), 0, 'Conductor rows show no conversation/execution/result buttons');
   assert.match(await queryRow.locator('.work-query-title').getAttribute('title'), /모델: gpt-6-astra\n추론 수준: 높음/);
@@ -522,7 +522,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await graph.locator('[data-kind="query-group"] .work-fold').click();
   assert.equal(await followupRows.count(), 2);
   assert.deepEqual(await followupRows.locator('.work-query-title').allTextContents(), ['같은 내용의 요청', '같은 내용의 요청']);
-  assert.equal(await graph.locator('[data-kind="conductor"] .work-run-model').evaluate(el => el.firstChild.textContent), '모델 opus-5.5');
+  assert.equal(await graph.locator('[data-kind="conductor"] .work-run-model').evaluate(el => el.firstChild.textContent), 'opus-5.5');
   assert.deepEqual(await followupRows.locator('.work-performer-name').allTextContents(), ['전문가', '탐색자'], 'Each query uses the profile of its own performer execution');
   await checkColumns(followupRows, 8);
   assert.deepEqual(await followupRows.locator('.work-run-model').allTextContents(), ['opus-5.5', '6-sol'], 'Each query uses the model of its own performer run');
@@ -579,7 +579,7 @@ async function checkUnifiedWork(page, { labelsOnly = false } = {}) {
   await emit({ type: 'control.flow.snapshot', chats: manyChats });
   assert.equal(await graph.locator('.work-session').count(), 12, 'The default shows the latest five queries below each conductor');
   const manySessions = graph.locator('[data-kind="conductor"]');
-  assert.deepEqual(await manySessions.locator('.work-run-model').allTextContents(), ['모델 -', '모델 -'], 'No recorded model uses a dash, never a routing or current setting');
+  assert.deepEqual(await manySessions.locator('.work-run-model').allTextContents(), ['-', '-'], 'No recorded model uses a dash, never a routing or current setting');
   assert.deepEqual(await manySessions.locator('.work-session-name').allTextContents(), ['같은 세션 이름', '같은 세션 이름'], 'Session names omit internal identifiers');
   assert.deepEqual(await manySessions.evaluateAll(rows => rows.map(row => row.dataset.sessionId)), [primary, primary + '-c1'], 'The same chat keeps a separate branch for each actual conductor session');
   assert.ok((await manySessions.last().locator('.work-session-name').getAttribute('title')).includes(primary + '-c1'), 'The exact session identity remains available in the tooltip');
@@ -729,25 +729,25 @@ async function checkSessionModels(page) {
   await snapshot();
   const row = page.locator('[data-kind="conductor"]');
   const model = row.locator('.work-run-model');
-  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 6-astra', 'A later execution without metadata keeps the session model visible');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), '6-astra', 'A later execution without metadata keeps the session model visible');
   assert.match(await model.getAttribute('title'), /gpt-6-astra\n추론 수준: 높음/);
   assert.equal(await model.getAttribute('data-unrecorded'), null);
   assert.match(await page.locator('.work-query-title').filter({ hasText: '모델 정보 없는 후속 실행' }).getAttribute('title'), /모델: 미확인/);
   await page.screenshot({ path: path.join(artifactDirectory('unified-work'), 'session-model-retained.png'), animations: 'disabled' });
   chat.outputs.reverse(); await snapshot();
-  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 6-astra', 'Restored outputs can arrive in reverse order');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), '6-astra', 'Restored outputs can arrive in reverse order');
   await page.reload();
   await emit({ type: 'control.center.project', view: 'flow' });
   await emit({ type: 'project.tasks', entries: [], modelAliases: { 'gpt-6-astra': '6-astra', 'claude-opus-5-5': 'opus-5.5' } });
   await snapshot();
-  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 6-astra', 'Restoring the screen preserves the last recorded model');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), '6-astra', 'Restoring the screen preserves the last recorded model');
   Object.assign(outputs.find(output => output.id === 'unknown').runs[0], { model: 'claude-opus-5-5', reasoningEffort: 'medium' });
   await snapshot();
-  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 opus-5.5', 'A newly recorded model replaces the earlier model');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), 'opus-5.5', 'A newly recorded model replaces the earlier model');
   assert.match(await model.getAttribute('title'), /claude-opus-5-5\n추론 수준: 보통/);
   for (const output of outputs) delete output.runs[0].model;
   await snapshot();
-  assert.equal(await model.evaluate(el => el.firstChild.textContent), '모델 -', 'A session with no model evidence remains unknown');
+  assert.equal(await model.evaluate(el => el.firstChild.textContent), '-', 'A session with no model evidence remains unknown');
   console.log('Session model retention, restored ordering, updates and unknown execution details passed.');
 }
 async function checkOwnerSessionLimit(page) {

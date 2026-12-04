@@ -229,9 +229,14 @@
     return stripAnsi(text).split("\n").map(line => line.trim()).filter(Boolean);
   }
 
+  const DIAGNOSTIC = /(?:\b[\w.]*Error\s*:|\b(?:error|exception|fatal|failed|failure)\b|\b(?:no such file or directory|permission denied|command not found|no module named|cannot (?:open|access))\b)/i;
   /** Prefer diagnostics over file contents printed after a command failed. */
   function errorLine(event) {
+    // A provider may report the whole output as the error (observed 2026-12-03: a README printed before "command not
+    // found"); its diagnostic line, not the first printed line, says why the row failed.
     const reported = meaningfulLines(event.error).filter(line => !/^Exit code \d+$/.test(line));
+    const reportedDiagnostic = reported.length > 1 ? reported.filter(line => DIAGNOSTIC.test(line)) : [];
+    if (reportedDiagnostic.length) return reportedDiagnostic[reportedDiagnostic.length - 1];
     if (reported.length) return reported[0];
     const outcome = globalThis.agentFactoryExecutionReferences?.commandOutcome?.(event);
     if (outcome?.detail) return outcome.detail;
@@ -239,7 +244,7 @@
     // Mixed output can contain a shell error followed by a successfully read JSON
     // file. Its closing brace (or a property) is not an explanation of the failure.
     const isContent = line => /[\p{L}\p{N}]/u.test(line) && !/^["'].*["']\s*:/.test(line);
-    const diagnostic = output.filter(line => isContent(line) && /(?:\b[\w.]*Error\s*:|\b(?:error|exception|fatal|failed|failure)\b|\b(?:no such file or directory|permission denied|command not found|cannot (?:open|access))\b)/i.test(line));
+    const diagnostic = output.filter(line => isContent(line) && DIAGNOSTIC.test(line));
     if (diagnostic.length) return diagnostic[diagnostic.length - 1];
     const last = output[output.length - 1];
     return last && isContent(last) ? last : "";
@@ -418,5 +423,38 @@
     return { kind: row.kind, phase: row.phase, text, full };
   }
 
-  globalThis.agentFactoryActivityRows = Object.freeze({ shellWords, shortCommand, classifyCommand, splitDiff, pageTarget, errorLine, describe, splitPaths, shortPaths, durationText, headline, ICONS });
+  /**
+   * The conversation's one time pattern (Orca chat match, stream lane, 2026-12-05): a short local time — with the date
+   * when it is not today — and the full date and time for the accessible name and the tip. Returns undefined without a time.
+   */
+  function timeText(value, locale, now = Date.now()) {
+    const ms = typeof value === "string" ? Date.parse(value) : value;
+    if (!Number.isFinite(ms)) return undefined;
+    const date = new Date(ms), clock = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+    const today = date.toDateString() === new Date(now).toDateString();
+    return { iso: date.toISOString(), short: date.toLocaleString(locale, today ? clock : { month: "numeric", day: "numeric", ...clock }),
+      full: date.toLocaleString(locale, { year: "numeric", month: "long", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }) };
+  }
+
+  /**
+   * `<time datetime>` showing the short time; screen readers read the full time (a visually hidden part), and the timeline's
+   * row tip shows it on hover (activity-rows.js). Undefined without a time.
+   */
+  function timeStamp(value, locale, className = "stream-time") {
+    const text = timeText(value, locale);
+    if (!text) return undefined;
+    const time = document.createElement("time");
+    time.className = className;
+    time.dateTime = text.iso;
+    const shown = document.createElement("span");
+    shown.setAttribute("aria-hidden", "true");
+    shown.textContent = text.short;
+    const full = document.createElement("span");
+    full.className = "stream-time-full";
+    full.textContent = text.full;
+    time.append(shown, full);
+    return time;
+  }
+
+  globalThis.agentFactoryActivityRows = Object.freeze({ shellWords, shortCommand, classifyCommand, splitDiff, pageTarget, errorLine, describe, splitPaths, shortPaths, durationText, headline, timeText, timeStamp, ICONS });
 })();

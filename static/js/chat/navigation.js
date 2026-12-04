@@ -188,8 +188,8 @@ globalThis.AgentFactoryChat.navigation = function (host) {
   }
   // A long answer shows the words around its first match.
   function snippet(text, query) { return textMatch.snippet(text, query, uiLocale()); }
-  // Every helper of the chat from the helper column's list, drawn in the timeline or not (single-uiux L); a drawn one keeps
-  // its place after its owner's message. A chat without the column (a conductor chat) finds the helper lines drawn.
+  // Every helper of the chat from the helper dock's list, drawn in the timeline or not (single-uiux L); a drawn one keeps
+  // its place after its owner's message. A chat without the dock (a conductor chat) finds the helper lines drawn.
   function helperEntries(positions) {
     const seen = new Set();
     const drawn = [...document.querySelectorAll("#timeline .helper-row[data-row-key]")].flatMap(row => {
@@ -202,7 +202,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
       const position = positions.get(ownerId);
       return [{ kind: "helper", key: "helper:" + rowKey, rowKey, ownerId, label, words: label + "\n" + (row.dataset.helperAgent || ""), order: (position ?? Number.MAX_SAFE_INTEGER) + 0.5 }];
     });
-    const listed = host.chatHelperColumn?.jumpEntries() || [];
+    const listed = host.chatHelperDock?.jumpEntries() || [];
     if (!listed.length) return drawn;
     const places = new Map(drawn.map(entry => [entry.rowKey, entry]));
     return listed.map(entry => ({ kind: "helper", key: "helper:" + entry.key, rowKey: entry.key, ownerId: places.get(entry.key)?.ownerId, label: entry.label,
@@ -418,10 +418,10 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     }, 1200);
   }
 
-  // A helper goes to the helper column; without the column, to its line in the timeline (its owner's message is drawn
+  // A helper goes to the helper dock; without the dock, to its line in the timeline (its owner's message is drawn
   // first when the line went out of the page window).
   function jumpToHelper(entry) {
-    if (host.chatHelperColumn?.select(entry.rowKey, { reveal: true, read: true })) return;
+    if (host.chatHelperDock?.select(entry.rowKey, { reveal: true, read: true })) return;
     const find = () => [...document.querySelectorAll("#timeline .helper-row")].find(row => row.dataset.rowKey === entry.rowKey);
     let row = find();
     if (!row && entry.ownerId) { jumpToEntry(entry.ownerId); row = find(); }
@@ -496,6 +496,9 @@ globalThis.AgentFactoryChat.navigation = function (host) {
   }
 
   function updateQuestionControl() {
+    // A single chat's one-to-one button (chat.js) shows once the chat is known to be a single with a session.
+    const direct = document.getElementById("direct-button");
+    if (direct) direct.hidden = !(state.role === "main" && state.conductorChat === false && state.agentId);
     // A conductor chat's two-bubble button opens the owners' room instead (Human 2026-11-15, message 99d1efd1).
     if (state.role === "main" && state.conductorChat === true) {
       const open = document.querySelector(".timeline-region")?.classList.contains("owner-room-open") === true;

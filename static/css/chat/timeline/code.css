@@ -1,0 +1,142 @@
+/* Code in the chat: fenced code blocks of an answer (timeline/markdown.js) and the diff of an opened edit row
+   (chat/syntax.js renderGitDiff). Both sit in the same neutral frame so code reads apart from prose, and both keep a
+   bounded height and scroll inside themselves, so a long block never pushes the conversation away. */
+
+.markdown-body .code-block,
+.git-diff-view {
+  border: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent);
+  border-radius: 4px;
+  background: var(--vscode-textCodeBlock-background, color-mix(in srgb, var(--af-cli-foreground) 5%, transparent)); }
+
+/* Code blocks: a head line with the language and the copy action, then the code. */
+.markdown-body .code-block {
+  position: relative;
+  min-width: 0;
+  margin: 0 0 1em; }
+
+.markdown-body .code-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--af-space-2, 8px);
+  min-height: var(--af-icon-button-size, 24px);
+  padding: 0 2px 0 0.9em;
+  border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent);
+  color: var(--af-cli-muted);
+  font-size: 0.9em;
+  user-select: none; }
+
+.markdown-body .code-block-language {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap; }
+
+.markdown-body .code-block-copy { flex: 0 0 auto; }
+.code-block-copy-icon {
+  width: var(--af-icon-size-small, 14px);
+  height: var(--af-icon-size-small, 14px);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round; }
+
+.markdown-body .code-block > pre {
+  max-height: min(24em, 50vh);
+  margin: 0;
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent; }
+
+/* Diffs: the opened edit row is the one fold; its whole change shows in one bounded view. */
+.git-diff-overview {
+  display: flex;
+  align-items: flex-start;
+  color: var(--af-cli-foreground); }
+
+.git-diff-stats,
+.git-diff-file-stats {
+  color: var(--af-cli-foreground); }
+
+.git-diff-files {
+  display: grid;
+  margin: 0 0 0.5em 2ch;
+  gap: 0;
+  font-family: var(--vscode-editor-font-family, monospace); }
+
+.git-diff-file {
+  display: flex;
+  min-width: 0;
+  gap: 1ch; }
+
+.git-diff-file > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap; }
+
+.act-detail .git-diff-overview { display: none; }
+/* Keep file paths under their targets, but give the diff the full row width. */
+.act-detail.git-diff-content { margin-left: 0; }
+.act-detail.git-diff-content > .act-paths { margin-left: var(--act-target-start); }
+
+.git-diff-view {
+  max-height: min(24em, 50vh);
+  margin: 0.25em 0 0.5em;
+  padding: 0.25em 0;
+  overflow: auto;
+  font: inherit;
+  line-height: 1.45;
+  white-space: pre; }
+
+.git-diff-view:focus-visible {
+  outline: 1px solid var(--af-focus-color, var(--vscode-focusBorder));
+  outline-offset: -1px; }
+
+.git-diff-view > code {
+  display: block;
+  min-width: max-content;
+  font: inherit;
+  white-space: pre; }
+
+.git-diff-line {
+  display: block;
+  padding: 0 1ch 0 0; }
+
+.git-diff-source { color: var(--af-cli-foreground); }
+
+.git-diff-line-number {
+  display: inline-block;
+  min-width: 4ch;
+  padding: 0 1ch 0 0.5ch;
+  color: var(--af-cli-muted);
+  text-align: right;
+  user-select: none; }
+
+/* The sign column tells an added or removed line apart without its tint (high contrast keeps little of it). */
+.git-diff-sign {
+  display: inline-block;
+  width: 2ch;
+  font-weight: 600; }
+
+.git-diff-addition { background: var(--af-cli-addition-background); }
+.git-diff-deletion { background: var(--af-cli-deletion-background); }
+.git-diff-count-addition,
+.git-diff-addition .git-diff-sign { color: var(--af-cli-addition); }
+.git-diff-count-deletion,
+.git-diff-deletion .git-diff-sign { color: var(--af-cli-deletion); }
+
+/* A hunk header marks a new place in the file, so a jump in the line numbers is not read as adjacent lines. */
+.git-diff-hunk {
+  padding: 0 1ch 0 0.5ch;
+  color: var(--af-cli-muted); }
+.git-diff-line + .git-diff-hunk {
+  margin-top: 0.25em;
+  border-top: 1px dashed color-mix(in srgb, var(--vscode-panel-border) 80%, transparent); }
+
+.git-diff-file-header {
+  display: block;
+  padding: 0.25em 1ch 0.25em 0.5ch;
+  color: var(--af-cli-foreground);
+  font-weight: 600; }
+.git-diff-line + .git-diff-file-header { margin-top: 0.5em; }

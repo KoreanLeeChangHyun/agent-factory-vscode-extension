@@ -1,0 +1,54 @@
+/* The helper dock (Human 2026-12-05: "클로드 코드 처럼 인터뷰 위치에 있는게 맞을거 같음"; it replaces the right-hand helper column of
+   single-uiux L). At every width a soloist chat with helpers shows them in one box directly above the composer and above an
+   open interview question, drawn like the interview dock. Its height is bounded so the conversation keeps its room: the
+   list scrolls inside it, and a helper's detail takes the list's place with a back button.
+   JS: static/js/chat/helpers/helper-dock.js; rows and marks are the common list-row and state-mark. */
+.helper-dock {
+  --af-helper-dock-rows: 5;
+  display: flex; flex-direction: column; min-width: 0; margin: 0 0 8px; overflow: hidden;
+  border: var(--af-composer-border); border-radius: var(--af-composer-radius); background: var(--af-composer-background);
+}
+.helper-dock[hidden], .helper-dock [hidden] { display: none; }
+.helper-dock-header {
+  display: flex; align-items: center; gap: var(--af-space-2); flex: none; min-width: 0;
+  min-height: 28px; padding: 0 var(--af-space-2); border-bottom: 1px solid var(--af-border);
+}
+.helper-dock-title { margin: 0; color: var(--af-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.helper-dock-counts { display: flex; flex-wrap: nowrap; gap: var(--af-space-1); min-width: 0; overflow: hidden; }
+.helper-dock-back { flex: none; margin-inline-start: calc(var(--af-space-1) * -1); }
+.helper-dock-back svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* About five rows stay in view (fewer on a short window); the rest scroll. */
+.helper-dock-list {
+  max-height: min(28vh, calc(var(--af-list-row-height) * var(--af-helper-dock-rows) + 8px)); overflow-y: auto;
+  padding: var(--af-space-1);
+}
+/* The detail keeps its scrollbar's room (as the conversation does), so a report that grows past the height while it is read
+   does not wrap again and move under the reader (helper-ux HC, H2). */
+.helper-dock-detail {
+  max-height: min(40vh, 320px); overflow-y: auto; padding: var(--af-space-2) var(--af-space-3); outline: none; --af-scrollbar-gutter: stable;
+}
+.helper-detail-panel { display: grid; gap: var(--af-space-2); min-width: 0; }
+.helper-detail-state { display: flex; align-items: center; gap: var(--af-space-1); flex-wrap: wrap; color: var(--af-muted); font-size: .92em; }
+.helper-detail-state > .af-state-mark { margin-inline-end: var(--af-space-1); }
+.helper-detail-label { color: var(--af-foreground); }
+.helper-detail-name { display: flex; align-items: center; gap: var(--af-space-1); color: var(--af-muted); font-size: .92em; }
+.helper-detail-name .act-icon { width: 14px; height: 14px; }
+.helper-detail-title { margin: 0; font-size: 1em; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.helper-detail-panel .helper-result { line-height: 1.5; }
+.helper-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--af-space-2); }
+.helper-detail-name .act-icon { position: static; flex: none; }
+/* Its documents, sessions and actions are the common small buttons (helper-ux HC, L17); stop and delete keep the task
+   row's icon and show their name beside it. */
+.helper-detail-panel .helper-links { gap: var(--af-space-1); }
+.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) { display: inline-flex; align-items: center; gap: var(--af-space-1); }
+.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss)::after { content: attr(data-label); }
+.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) svg { width: 12px; height: 12px; }
+.helper-detail-actions .task-flow-stop svg { fill: currentColor; stroke: none; }
+.helper-detail-actions .task-flow-dismiss svg { fill: none; stroke: currentColor; stroke-width: 1.2; }
+.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss):disabled { opacity: .5; }
+/* The result in short (L10) and the answer to a question (L4). */
+.helper-receipt { display: flex; flex-wrap: wrap; gap: var(--af-space-1); color: var(--af-muted); font-size: .92em; }
+.helper-answer { display: grid; gap: var(--af-space-1); justify-items: end; }
+.helper-answer-field { box-sizing: border-box; width: 100%; min-height: 4.5em; resize: vertical; font: inherit; }
+.helper-detail-actions .task-flow-stop-error { flex-basis: 100%; }
+@media (forced-colors: active) { .helper-dock, .helper-dock-header { border-color: CanvasText; } }

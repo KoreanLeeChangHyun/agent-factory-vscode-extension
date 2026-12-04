@@ -43,10 +43,31 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
     if (!chatTimeline.hasTranscriptSelection() && host.readerAnchor && Math.abs(timeline.scrollTop - host.readerAnchor.scrollTop) < 1) keepAnchor(host.readerAnchor);
     host.readerAnchor = captureAnchor();
   });
-  function updateJumpToBottom() {
-    const hidden = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop <= 24;
+  // The jump to the latest message is offered only for new output below the reader (orca-keys, area 5: Orca shows "Jump to
+  // latest" only then). Reading old history upward with nothing new offers none; reaching the bottom clears it. `away` is the
+  // reader's place before a change, so output that pushes the bottom down is judged from where the reader was.
+  let outputBelow = false, away = false;
+  function setAway(distance) {
+    away = distance > 24;
+    if (!away) outputBelow = false;
+    const hidden = !away || !outputBelow;
     if (jumpToBottom.hidden !== hidden) jumpToBottom.hidden = hidden;
-    if (hidden) countNewMessages(0);
+    if (!away) countNewMessages(0);
+  }
+  function updateJumpToBottom() {
+    setAway(timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop);
+  }
+  // An entry placed after the reader's anchor (or appended at the end) is below them. Judged by document order, not
+  // layout: reading positions while entries are added forced a layout before the anchor correction and moved the reader.
+  function placedBelow(node) {
+    const anchor = host.readerAnchor?.element;
+    if (anchor?.isConnected && anchor !== node) return Boolean(anchor.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return !node.nextElementSibling;
+  }
+  // Every move this module makes goes to the bottom. Only the reader's own upward move (wheel, keys, scrollbar, find)
+  // pauses following: the scroll handler reads a move away from the bottom, never a move to it, as the reader's.
+  function scrollToLatest() {
+    timeline.scrollTop = timeline.scrollHeight;
   }
   // While the reader is away from the bottom, newly added timeline entries are counted on the jump button.
   let unseenMessages = 0;
@@ -74,7 +95,7 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
   let submissionRevealPending = false;
   function revealSubmittedMessage() {
     submissionRevealPending = true;
-    timeline.scrollTop = timeline.scrollHeight;
+    scrollToLatest();
     timelineScrollTop = timeline.scrollTop;
     timelineScrollHeight = timeline.scrollHeight;
     // Content visibility replaces estimated heights over subsequent paints. Correct only
@@ -82,7 +103,7 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
     let frames = 4;
     function settleSubmission() {
       if (host.followLatest && !chatTimeline.hasTranscriptSelection() && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop > 1) {
-        timeline.scrollTop = timeline.scrollHeight;
+        scrollToLatest();
       }
       if (--frames > 0) requestAnimationFrame(settleSubmission);
       else submissionRevealPending = false;
@@ -130,22 +151,32 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
           // The same 24px as the jump button's notion of the bottom: an entry starting in the bottom padding is not yet read.
           if (node.getBoundingClientRect().top >= bottom - 24) below++;
         }
-        if (below) countNewMessages(unseenMessages + below);
+        if (below) { outputBelow = true; countNewMessages(unseenMessages + below); }
         return;
       }
-      if (jumpToBottom.hidden || followingLatest()) { for (const record of records) for (const node of record.addedNodes) if (node.nodeType === 1) seenMessages.add(node); return; }
+      if (followingLatest()) {
+        for (const record of records) for (const node of record.addedNodes) if (node.nodeType === 1) { seenMessages.add(node); if (node.dataset?.id) seenMessageIds.add(node.dataset.id); }
+        return;
+      }
+      // Not following: a message never seen before (by id; a re-rendered entry keeps its id) placed below the reader is new
+      // output there. Entries mounted above (older history) are not.
       let added = 0;
       for (const record of records) for (const node of record.addedNodes) {
-        if (node.nodeType !== 1 || !node.classList?.contains("message") || seenMessages.has(node)) continue;
+        if (node.nodeType !== 1 || !node.classList?.contains("message")) continue;
+        const known = Boolean(node.dataset.id) && seenMessageIds.has(node.dataset.id);
+        if (node.dataset.id) seenMessageIds.add(node.dataset.id);
+        if (!known && placedBelow(node)) outputBelow = true;
+        if (seenMessages.has(node)) continue;
         seenMessages.add(node);
-        added++;
+        // Entries that arrive while the reader is still at the bottom (automatic scrolling off) are offered without a count.
+        if (away) added++;
       }
       if (added) countNewMessages(unseenMessages + added);
     }).observe(timeline, { childList: true });
     jumpToBottom.addEventListener("click", function () {
       host.followLatest = true;
       updateAutoScrollControl();
-      timeline.scrollTop = timeline.scrollHeight;
+      scrollToLatest();
       prompt.focus({ preventScroll: true });
       updateJumpToBottom();
     });
@@ -178,22 +209,20 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
       timelineScrollHeight = contentHeight;
       host.readerAnchor = readerOwnsScroll() ? undefined : captureAnchor();
       updateAutoScrollControl();
-      const hidden = distance <= 24;
-      if (jumpToBottom.hidden !== hidden) jumpToBottom.hidden = hidden;
-      if (hidden) countNewMessages(0);
+      setAway(distance);
     }, { passive: true });
     timeline.addEventListener("toggle", updateJumpToBottom, true);
     timeline.addEventListener("load", updateJumpToBottom, true);
     timelineViewportHeight = timeline.clientHeight;
     new ResizeObserver(function () {
       timelineViewportHeight = timeline.clientHeight;
-      if (followingLatest() && !chatTimeline.hasTranscriptSelection()) timeline.scrollTop = timeline.scrollHeight;
+      if (followingLatest() && !chatTimeline.hasTranscriptSelection()) scrollToLatest();
       updateAutoScrollControl();
       updateJumpToBottom();
     }).observe(timeline);
     // Entries also grow without a render (highlighting, images, opened rows); following keeps the bottom for them too.
     const timelineContentObserver = new ResizeObserver(function () {
-      if (followingLatest() && !chatTimeline.hasTranscriptSelection() && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop > 1) timeline.scrollTop = timeline.scrollHeight;
+      if (followingLatest() && !chatTimeline.hasTranscriptSelection() && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop > 1) scrollToLatest();
       updateJumpToBottom();
     });
     for (const child of timeline.children) timelineContentObserver.observe(child);
@@ -203,6 +232,10 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
         for (const node of record.addedNodes) if (node.nodeType === 1) timelineContentObserver.observe(node);
         for (const node of record.removedNodes) if (node.nodeType === 1) timelineContentObserver.unobserve(node);
       }
+      // Text streamed into the last entry while the reader is away is new output below. Sizes alone are not: entries
+      // skipped by content-visibility change size as they leave the view.
+      const last = timeline.lastElementChild;
+      if (away && !followingLatest() && last && records.some(record => record.target !== timeline && last.contains(record.target))) outputBelow = true;
       // Reading the scroll position forces a layout of the whole timeline; streaming and highlighting
       // mutate it many times per frame, so measure once in the next frame instead of after every batch.
       if (jumpToBottomFrame === undefined) jumpToBottomFrame = requestAnimationFrame(function () {
@@ -216,7 +249,7 @@ globalThis.AgentFactoryChat.scrollFollow = function (host) {
       cancelAnimationFrame(host.autoScrollFrame);
       if (state.autoScroll) {
         host.followLatest = true;
-        timeline.scrollTop = timeline.scrollHeight;
+        scrollToLatest();
       }
       updateAutoScrollControl();
       persist();

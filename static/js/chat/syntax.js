@@ -43,25 +43,7 @@ globalThis.AgentFactoryChat.syntax = function (host) {
       });
     }
     if (files.length !== 1) container.append(list);
-    renderInlineDiff(container, diff);
-
-    const details = document.createElement("details");
-    details.className = "git-diff-preview";
-    details.open = false;
-    const summary = document.createElement("summary");
-    summary.textContent = t("ui.view.git.diff");
-    const pre = document.createElement("pre");
-    const code = document.createElement("code");
-    diff.split("\n").forEach(function (line) {
-      const span = document.createElement("span");
-      span.className = gitDiffLineClass(line);
-      span.textContent = line || " ";
-      code.append(span);
-    });
-    pre.append(code);
-    details.append(summary, pre);
-    container.append(details);
-    void applyDiffSyntaxHighlighting(code, diff);
+    renderDiffView(container, diff, files.length > 1);
   }
   function createDiffCount(text, kind) {
     const count = document.createElement("span");
@@ -69,30 +51,39 @@ globalThis.AgentFactoryChat.syntax = function (host) {
     count.textContent = text;
     return count;
   }
-  function renderInlineDiff(container, diff) {
-    const preview = document.createElement("pre");
-    preview.className = "git-diff-inline";
+  // The whole change in one view of bounded height that scrolls inside itself (Orca's diff card). The activity row is
+  // already the one fold, so the full diff is not hidden behind a second one. Each hunk keeps its @@ header, so a jump in
+  // the line numbers reads as a new place in the file; a line carries its number and its +/- sign as well as its tint.
+  function renderDiffView(container, diff, multipleFiles) {
+    const view = document.createElement("pre");
+    view.className = "git-diff-view";
+    // A view that scrolls is reachable by keyboard; the arrow keys then scroll it.
+    view.tabIndex = 0;
+    view.setAttribute("aria-label", t("ui.view.git.diff"));
+    const code = document.createElement("code");
     let oldLine = 0;
     let newLine = 0;
     let inHunk = false;
-    let shown = 0;
-    const multipleFiles = parseGitDiff(diff).length > 1;
     for (const [lineIndex, line] of diff.split("\n").entries()) {
       const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
       if (hunk) {
         oldLine = Number(hunk[1]);
         newLine = Number(hunk[2]);
         inHunk = true;
+        const header = document.createElement("span");
+        header.className = "git-diff-line git-diff-hunk";
+        header.textContent = line;
+        code.append(header);
         continue;
       }
       if (line.startsWith("diff --git ")) {
         inHunk = false;
-        if (multipleFiles && shown < 12) {
+        if (multipleFiles) {
           const file = document.createElement("span");
-          file.className = "git-diff-inline-file";
+          file.className = "git-diff-file-header";
           const match = line.match(/^diff --git a\/(.+) b\/(.+)$/);
           file.textContent = match ? match[2] : line.slice(11);
-          preview.append(file);
+          code.append(file);
         }
         continue;
       }
@@ -100,7 +91,6 @@ globalThis.AgentFactoryChat.syntax = function (host) {
       const number = line.startsWith("-") ? oldLine : newLine;
       if (!line.startsWith("+")) oldLine++;
       if (!line.startsWith("-")) newLine++;
-      if (shown++ >= 12) continue;
       const row = document.createElement("span");
       row.className = "git-diff-line" + (line.startsWith("+") ? " git-diff-addition" : line.startsWith("-") ? " git-diff-deletion" : "");
       const gutter = document.createElement("span");
@@ -114,26 +104,18 @@ globalThis.AgentFactoryChat.syntax = function (host) {
       source.textContent = line.slice(1);
       row.append(gutter, sign, source);
       source.dataset.diffIndex = String(lineIndex);
-      preview.append(row);
+      code.append(row);
     }
-    if (shown > 12) {
-      const more = document.createElement("span");
-      more.className = "git-diff-more";
-      more.textContent = t("diff.more", shown - 12);
-      preview.append(more);
-    }
-    if (shown > 0) {
-      container.append(preview);
-      void applyDiffSyntaxHighlighting(preview, diff, true);
-    }
+    if (!code.querySelector("[data-diff-index]")) return;
+    view.append(code);
+    container.append(view);
+    void applyDiffSyntaxHighlighting(code, diff);
   }
-  async function applyDiffSyntaxHighlighting(code, diff, inline) {
+  async function applyDiffSyntaxHighlighting(code, diff) {
     const highlighter = globalThis.agentFactorySyntaxHighlighter;
     if (!highlighter) return;
     const revision = syntaxRevision;
-    const elements = inline
-      ? new Map(Array.from(code.querySelectorAll("[data-diff-index]")).map(function (element) { return [Number(element.dataset.diffIndex), element]; }))
-      : new Map(Array.from(code.children).map(function (element, index) { return [index, element]; }));
+    const elements = new Map(Array.from(code.querySelectorAll("[data-diff-index]")).map(function (element) { return [Number(element.dataset.diffIndex), element]; }));
     const sections = [];
     let path = "";
     let section;
@@ -152,11 +134,8 @@ globalThis.AgentFactoryChat.syntax = function (host) {
     await Promise.all(sections.map(async function (item) {
       const language = highlighter.languageForPath(item.path);
       if (!language || !item.entries.some(function (entry) { return elements.has(entry.index); })) return;
-      const lastVisible = inline ? Math.max(...item.entries.filter(function (entry) { return elements.has(entry.index); }).map(function (entry) { return entry.index; })) : Infinity;
       await Promise.all(["old", "new"].map(async function (side) {
-        const entries = item.entries.filter(function (entry) {
-          return entry.index <= lastVisible && entry.prefix !== (side === "old" ? "+" : "-");
-        });
+        const entries = item.entries.filter(function (entry) { return entry.prefix !== (side === "old" ? "+" : "-"); });
         if (entries.length === 0) return;
         try {
           const highlighted = await highlighter.highlight(entries.map(function (entry) { return entry.text; }).join("\n"), language, currentSyntaxThemeClass() !== "light", isHighContrast());
@@ -164,7 +143,7 @@ globalThis.AgentFactoryChat.syntax = function (host) {
           entries.forEach(function (entry, index) {
             const element = elements.get(entry.index);
             const tokens = highlighted[index];
-            if (element && tokens && (side === "new" || entry.prefix === "-")) renderHighlightedTokens(element, tokens, inline ? "" : entry.prefix);
+            if (element && tokens && (side === "new" || entry.prefix === "-")) renderHighlightedTokens(element, tokens);
           });
         } catch {
         }
@@ -193,8 +172,8 @@ globalThis.AgentFactoryChat.syntax = function (host) {
       // The original text is the progressive fallback when highlighting fails.
     }
   }
-  function renderHighlightedTokens(element, tokens, prefix) {
-    element.replaceChildren(document.createTextNode(prefix));
+  function renderHighlightedTokens(element, tokens) {
+    element.replaceChildren();
     appendHighlightedTokens(element, tokens);
   }
   function appendHighlightedTokens(container, tokens) {
@@ -257,13 +236,6 @@ globalThis.AgentFactoryChat.syntax = function (host) {
     });
     return files;
   }
-  function gitDiffLineClass(line) {
-    if (line.startsWith("+") && !line.startsWith("+++")) return "git-diff-line git-diff-addition";
-    if (line.startsWith("-") && !line.startsWith("---")) return "git-diff-line git-diff-deletion";
-    if (line.startsWith("@@")) return "git-diff-line git-diff-hunk";
-    return "git-diff-line";
-  }
-
   return {
     applySyntaxHighlighting,
     get syntaxRevision() { return syntaxRevision; },

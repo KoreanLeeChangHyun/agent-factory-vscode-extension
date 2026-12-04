@@ -15,9 +15,10 @@
  *                   demoted conductors shown as soloists, its fixed name and the flow records' role
  *   session-routing.ts  a chat session's routing among its owner sessions: the routing state, the topic index, delivery
  *                   of what the ledger holds to a free session, `reroute`; the session's options and lanes
+ *   membership.ts   which chat a session belongs to now: the plugin's record of sessions moved between single and owner
  */
 export { pluginRouter, routingMessage, routingSelection, routingFallback, routerModel, RoutingRefusal } from "./routing";
-export type { ConductorRouter, RoutingDecision, RoutingMessage, RoutingMethod, RoutingMove, RoutingOwner, RoutingReasonCode, RoutingResult, RoutingState } from "./routing";
+export type { ConductorRouter, SessionMove, SessionMoveResult, RoutingDecision, RoutingMessage, RoutingMethod, RoutingMove, RoutingOwner, RoutingReasonCode, RoutingResult, RoutingState } from "./routing";
 export { CONDUCTOR_CHAT_TITLE, DEMOTED_CONDUCTOR_TITLE, chooseConductorChat, conductorRenameRefusal, pluginDesignation, recordedConductors } from "./designation";
 export type { ConductorDesignation, ConductorFlow, DemotedConductor, DesignationChange, DesignationPort, RecordedConductor } from "./designation";
 export { ConductorDesignations, CONDUCTOR_CHATS_KEY, CONDUCTOR_ENABLED_KEY } from "./shown-designation";
@@ -25,4 +26,6 @@ export type { DesignationHost } from "./shown-designation";
 export { ConductorChats } from "./chats";
 export type { ConductorChatPanel, ConductorChatsPort, FlowSessionRole } from "./chats";
 export { RoutedSessions, internalSessionPrimary, isInternalMainSession } from "./session-routing";
+export { detachedSession, joinedPrimary, joinedSessions, recordMovedSessions } from "./membership";
+export type { MovedSessions } from "./membership";
 export type { LaneSend, RouteChange, RoutedItem, RoutedOutput, RoutedRun, RoutingEvents, RoutingRuntime, SessionLane, SessionOptions } from "./session-routing";

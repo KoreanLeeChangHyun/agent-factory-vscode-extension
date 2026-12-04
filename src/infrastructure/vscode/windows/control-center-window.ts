@@ -152,7 +152,7 @@ export class ControlCenterWindows implements vscode.Disposable {
    * The owner window's add, close and room requests for a conductor chat (Human 2026-11-15: the chat's session tabs moved
    * to the owner window); the chats carry them out as their own requests.
    */
-  private ownerSessions?: (root: string, request: Extract<ClientMessage, { type: "work.session.add" | "work.session.close" | "work.session.reset" | "work.session.compact" | "work.session.stop" | "work.session.model" | "work.query.cancel" | "work.room.open" }>) => Promise<void>;
+  private ownerSessions?: (root: string, request: Extract<ClientMessage, { type: "work.session.add" | "work.session.close" | "work.session.reset" | "work.session.compact" | "work.session.detach" | "work.session.stop" | "work.session.model" | "work.query.cancel" | "work.room.open" }>) => Promise<void>;
   public setOwnerSessionBridge(bridge: NonNullable<ControlCenterWindows["ownerSessions"]>): void { this.ownerSessions = bridge; }
   /** Each conductor chat's primary session, called owners and reservations, read from the chats. */
   public ownerMarks?: (root: string) => readonly ConductorOwnerMarks[];
@@ -199,6 +199,7 @@ export class ControlCenterWindows implements vscode.Disposable {
   public sessionIdentities(root: string, chatId: string): ReturnType<FlowRecordsHost["sessionIdentities"]> { return this.flowHost.sessionIdentities(root, chatId); }
   /** The owners the window shows (the plugin's `shown`, `hidden`, limit and "+" verdict). */
   public sessionDisplay(root: string): ReturnType<FlowRecordsHost["sessionDisplay"]> { return this.flowHost.sessionDisplay(root); }
+  public sessionTarget(root: string, chatId: string): ReturnType<FlowRecordsHost["sessionTarget"]> { return this.flowHost.sessionTarget(root, chatId); }
   /** Whether this open owner session is past the project's owner count ("숨긴 담당자"): the plugin's `hidden`, as last read. */
   public sessionHidden(root: string, agentId: string): boolean { return this.flowHost.owners.hidden(root, agentId); }
   /** Whether the plugin refuses another owner now (`canAddOwner`, the project's owner limit). */
@@ -521,7 +522,7 @@ export class ControlCenterWindows implements vscode.Disposable {
         return;
       }
       if ((message.type === "work.session.add" || message.type === "work.session.close" || message.type === "work.session.reset" || message.type === "work.session.compact"
-        || message.type === "work.session.stop" || message.type === "work.session.model" || message.type === "work.query.cancel" || message.type === "work.room.open") && view === "flow") {
+        || message.type === "work.session.detach" || message.type === "work.session.stop" || message.type === "work.session.model" || message.type === "work.query.cancel" || message.type === "work.room.open") && view === "flow") {
         void (this.ownerSessions?.(root, message) ?? Promise.reject(new Error(localize("requests.chatClosed")))).catch(error => this.notice(center, error));
         return;
       }

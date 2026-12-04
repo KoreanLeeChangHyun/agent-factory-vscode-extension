@@ -35,7 +35,7 @@ async function checkOwnerModelMenu(page) {
   const modelButton = number => ownerArea(number).locator('.work-session-head > button.work-owner-model');
   await modelButton('A02').waitFor();
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity), null, { timeout: 15000 });
-  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), '모델 sonnet-5.5', 'An owner on the default shows its latest model as before');
+  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), 'sonnet-5.5', 'An owner on the default shows its latest model as before');
   assert.equal(await modelButton('A02').getAttribute('aria-haspopup'), 'dialog');
   assert.equal(await modelButton('A02').getAttribute('aria-expanded'), 'false');
 
@@ -132,14 +132,14 @@ async function checkOwnerModelMenu(page) {
   // The host keeps the choice; the header shows it, the other owners keep theirs.
   await marks({ 'main-chat-c1': { model: 'claude-opus-5-5' } });
   await page.waitForFunction(() => [...document.querySelectorAll('.work-owner-model')].some(button => button.dataset.own === 'true'));
-  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), '모델 opus-5.5');
+  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), 'opus-5.5');
   assert.equal(await modelButton('A02').getAttribute('data-own'), 'true');
   assert.equal(await modelButton('A02').evaluate(button => getComputedStyle(button).textDecorationLine), 'underline', 'An own model is marked on the header');
   assert.equal(await modelButton('A01').evaluate(button => getComputedStyle(button).textDecorationLine), 'none');
   assert.match(await modelButton('A02').getAttribute('title'), /claude-opus-5-5\n추론 수준: 기본\nA02에 따로 고른 모델입니다\. 다음 질의부터 적용됩니다\./);
-  assert.equal(await modelButton('A01').evaluate(el => el.firstChild.textContent), '모델 opus-5.5');
+  assert.equal(await modelButton('A01').evaluate(el => el.firstChild.textContent), 'opus-5.5');
   assert.equal(await modelButton('A01').getAttribute('data-own'), null);
-  assert.equal(await modelButton('A03').evaluate(el => el.firstChild.textContent), '모델 6-astra');
+  assert.equal(await modelButton('A03').evaluate(el => el.firstChild.textContent), '6-astra');
 
   // A reasoning effort for the chosen model, on the composer's slider.
   await modelButton('A02').click(); await menu.waitFor();
@@ -163,20 +163,20 @@ async function checkOwnerModelMenu(page) {
   const owned = { model: 'claude-opus-5-5', reasoningEffort: 'high', helpers: { work: { model: 'claude-sonnet-5-5' } } };
   await marks({ 'main-chat-c1': owned });
   await page.waitForFunction(() => document.querySelector('.work-owner-model[data-helpers]'));
-  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), '모델 opus-5.5', 'The header names only the owner model (message 1e56f39c)');
+  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), 'opus-5.5', 'The header names only the owner model (message 1e56f39c)');
   assert.match(await modelButton('A02').getAttribute('title'), /\n개발 보조자: claude-sonnet-5-5\n/, 'The helper model the owner chose is read on hover');
   // The chat's own helper models show on every owner, dimmed; an owner's own choice replaces its kind's and is not dimmed.
   await emit({ type: 'control.flow.owners', chats: [{ chatId: 'chat-main', primaryAgentId: 'main-chat', mentioned: [], reservations: [], models,
     sessionModels: { 'main-chat-c1': owned }, helperDefaults: { work: { model: 'claude-opus-5-5' }, workLight: { model: 'claude-haiku-5-5' } } }] });
   await page.waitForFunction(() => /수정 보조자: claude-haiku-5-5/.test(document.querySelector('.work-owner-model')?.title || ''));
-  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), '모델 opus-5.5');
+  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), 'opus-5.5');
   assert.match(await modelButton('A02').getAttribute('title'), /\n수정 보조자: claude-haiku-5-5\n개발 보조자: claude-sonnet-5-5\n/);
   assert.match(await modelButton('A01').getAttribute('title'), /\n수정 보조자: claude-haiku-5-5\n개발 보조자: claude-opus-5-5\n/, 'An owner without a choice shows the chat\'s helper models on hover');
   if (process.env.AF_OWNER_MODEL_SHOWN_SHOT) await tree.screenshot({ path: process.env.AF_OWNER_MODEL_SHOWN_SHOT });
   await marks({ 'main-chat-c1': owned });
   await page.waitForFunction(() => !/수정 보조자/.test(document.querySelector('.work-owner-model')?.title || ''));
   assert.match(await modelButton('A02').getAttribute('title'), /\n개발 보조자: claude-sonnet-5-5\n/);
-  assert.equal(await modelButton('A01').evaluate(el => el.firstChild.textContent), '모델 opus-5.5', 'Other owners keep theirs');
+  assert.equal(await modelButton('A01').evaluate(el => el.firstChild.textContent), 'opus-5.5', 'Other owners keep theirs');
   await modelButton('A02').click(); await menu.waitFor();
   assert.deepEqual((await listOf('work')).options.filter(([, selected]) => selected === 'true'), [['claude-sonnet-5-5', 'true']]);
   await page.keyboard.press('Escape');
@@ -216,7 +216,7 @@ async function checkOwnerModelMenu(page) {
   await page.keyboard.press('Escape');
   await marks({ 'main-chat-c1': { model: 'claude-opus-5-5', reasoningEffort: 'high', helpers: { workLight: { model: 'gpt-6-luna' } } } });
   await page.waitForFunction(() => /gpt-6-luna/.test(document.querySelector('.work-owner-model[data-helpers]')?.title || ''));
-  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), '모델 opus-5.5');
+  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), 'opus-5.5');
 
   // A Codex owner starts on OpenAI and can switch providers without changing another owner.
   await modelButton('A03').click(); await menu.waitFor();
@@ -232,7 +232,7 @@ async function checkOwnerModelMenu(page) {
   await row('owner').locator('.model-vendor-tab', { hasText: 'OpenAI' }).click();
   await row('owner').locator('.model-picker-option', { hasText: 'gpt-6-astra' }).click();
   assert.deepEqual((await sent('work.session.model')).at(-1), { type: 'work.session.model', chatId: 'chat-main', agentId: 'main-chat-c2', model: 'gpt-6-astra' });
-  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), '모델 opus-5.5', 'Another owner keeps its settings');
+  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), 'opus-5.5', 'Another owner keeps its settings');
   await page.keyboard.press('Escape');
 
   // Back to the default.
@@ -243,10 +243,10 @@ async function checkOwnerModelMenu(page) {
   await page.keyboard.press('Escape');
   await marks({ 'main-chat-c1': { helpers: { workLight: { model: 'gpt-6-luna' } } } });
   await page.waitForFunction(() => !document.querySelector('.work-owner-model[data-own="true"]'));
-  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), '모델 sonnet-5.5', 'The default shows the latest model again; the helper keeps its own');
+  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), 'sonnet-5.5', 'The default shows the latest model again; the helper keeps its own');
   await marks({});
   await page.waitForFunction(() => !document.querySelector('.work-owner-model[data-helpers]'));
-  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), '모델 sonnet-5.5');
+  assert.equal(await modelButton('A02').evaluate(el => el.firstChild.textContent), 'sonnet-5.5');
   // The Human's reported situation (docs/artifact/media/owner-model-menu-reported__v1.png): the models detected there, a
   // Claude owner on the default and its helpers on the chat's settings; the owner's list open, then the composer's.
   const reported = ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-haiku-4-5-20251001', 'claude-sonnet-5',

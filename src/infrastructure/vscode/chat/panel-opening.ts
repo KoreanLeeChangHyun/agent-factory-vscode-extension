@@ -9,7 +9,7 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import { describeError, diagnostics } from "../../../common/diagnostics";
 import { localize } from "../../../common/localization";
-import { CONDUCTOR_CHAT_TITLE, conductorRenameRefusal } from "../../../modules/conductor/index";
+import { CONDUCTOR_CHAT_TITLE, conductorRenameRefusal, joinedPrimary } from "../../../modules/conductor/index";
 import { createDraftChatState, restoreChatState, LAST_CHAT_KEY, type ChatPanelState } from "../../../modules/chat-panels/index";
 import type { AgentRuntimeClient } from "../../agent-factory/runtime/client/agent-client";
 import { ensureAgentPresets } from "../settings/agent-settings-store";
@@ -48,6 +48,7 @@ export class PanelOpening {
 
   public async openSidebarAgent(state: ChatPanelState, background = false): Promise<void> {
     state = this.host.restoreProjectBinding(state);
+    state = this.joinedChat(state);
     if (this.host.isConductorChat(state) && !this.host.conductors.enabled(state.projectRoot)) return;
     if (this.host.removedChat(state) || this.host.deletingPanels.has(state.panelId)) return;
     state = await this.host.chatPanels.binding.recover(state);
@@ -58,6 +59,19 @@ export class PanelOpening {
     const operation = this.openSidebarPanel(state, background);
     this.openingChats.set(key, operation);
     try { await operation; } finally { if (this.openingChats.get(key) === operation) this.openingChats.delete(key); }
+  }
+
+  /**
+   * A single that joined a conductor chat answers there now (사용자님 2026-12-05, messages 54b69f92 and 27b4de82): opening
+   * its old chat from the list or the history opens that conductor chat instead.
+   */
+  private joinedChat(state: ChatPanelState): ChatPanelState {
+    const primary = state.agentId && !this.host.isConductorChat(state) ? joinedPrimary(state.agentId) : undefined;
+    if (!primary) return state;
+    const conductor = [...this.host.panels.values()].find(panel => !panel.disposed && this.host.sameProject(panel.state, state) && panel.state.agentId === primary)?.state
+      ?? this.host.savedAgents().find(saved => this.host.sameProject(saved, state) && saved.agentId === primary);
+    if (conductor) hostLog.info("chat.open.joined", { agentId: state.agentId, primary });
+    return conductor ?? state;
   }
 
   private async openSidebarPanel(state: ChatPanelState, background: boolean): Promise<void> {

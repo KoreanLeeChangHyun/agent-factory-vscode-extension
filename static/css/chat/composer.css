@@ -29,12 +29,15 @@
   padding: 10px 12px 12px;
   background: var(--af-chat-background); }
 
+/* One compact row of 32px chips for files and images alike (Orca's attachment strip): previews never grow the composer by
+   more than one row, the row scrolls sideways when it is full, and a thumbnail still opens its attachment. */
 .attachment-list {
   display: flex;
+  align-items: center;
   width: 100%;
   min-height: 0;
-  margin: 0 0 10px;
-  gap: 8px;
+  margin: 0 0 8px;
+  gap: 6px;
   overflow-x: auto; }
 
 .attachment-list:empty {
@@ -43,76 +46,51 @@
 .attachment-chip {
   position: relative;
   display: inline-flex;
+  box-sizing: border-box;
+  height: 32px;
   max-width: 240px;
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
-  padding: 5px 7px 5px 9px;
+  padding: 0 3px 0 9px;
   border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
   border-radius: 8px;
-  background: var(--vscode-editorWidget-background); }
+  background: var(--vscode-editorWidget-background);
+  font-size: 12px; }
 
 .attachment-image {
-  display: block;
-  width: 104px;
-  height: 104px;
-  padding: 0;
-  overflow: hidden;
-  border-radius: 12px;
-  background: var(--vscode-editorWidget-background); }
+  padding-inline-start: 3px; }
 
 .attachment-preview {
   display: block;
-  width: 100%;
-  height: 100%;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
   object-fit: cover; }
 
 .attachment-preview[role="button"] {
   cursor: pointer; }
 
-.attachment-image .attachment-chip-name {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  padding: 16px 8px 7px;
-  color: #fff;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72));
-  font-size: 11px; }
-
-.attachment-image .attachment-remove {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.62);
-  line-height: 18px; }
-
-.attachment-image .attachment-remove:hover {
-  color: #fff;
-  background: rgba(0, 0, 0, 0.82); }
-
-/* The common large spinner (attachments.js), centred on the image in white over the preview. */
+/* The common spinner (attachments.js) at the thumbnail's size, centred on it while the preview loads. */
 .attachment-image .attachment-loading {
+  --af-spinner-size: 14px;
   position: absolute;
   top: 50%;
-  left: 50%;
-  margin: calc(var(--af-spinner-size-large) / -2) 0 0 calc(var(--af-spinner-size-large) / -2);
-  color: #fff; }
+  left: calc(3px + 12px);
+  margin: -7px 0 0 -7px; }
 
-.attachment-image.preview-failed .attachment-chip-name {
-  top: 0;
-  display: flex;
-  align-items: center;
-  background: transparent;
-  color: var(--af-foreground); }
+.attachment-image.preview-failed .attachment-preview {
+  display: none; }
 
 .attachment-chip-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap; }
 
 .attachment-remove {
+  flex: none;
   width: 19px;
   height: 19px;
   padding: 0;
@@ -194,12 +172,50 @@
 /* The send group's visible edge sits on the shared right inset rather than the toolbar box edge. */
 .composer-actions > .composer-actions-end { padding-inline-end: calc(var(--af-composer-controls-end) - var(--af-composer-toolbar-edge)); }
 
+/* One row at every width (Orca's toolbar overflow): when the controls do not fit, composer-controls.js moves the
+   lowest-priority ones into the "more" menu, and the model label shortens last. The toolbar never wraps, so a narrow
+   composer keeps its height. */
 .composer-actions-start {
+  flex: 1 1 auto;
   min-width: 0;
-  flex-wrap: wrap; }
+  flex-wrap: nowrap; }
+.composer-actions-start > .agent-settings-control { flex: 0 1 auto; min-width: 0; }
+.composer-actions-start.is-measuring > .agent-settings-control { flex-shrink: 0; }
+#model-button { display: flex; align-items: center; max-width: 100%; min-width: 0; }
+#model-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#model-button .chevron-icon { flex: none; }
 
-/* The send controls keep their size; narrow toolbars wrap the start group instead of pushing send out. */
+/* The send controls keep their size. */
 .composer-actions > .composer-actions-end { flex: 0 0 auto; }
+
+.composer-more { position: relative; display: flex; align-items: center; flex: none; }
+.composer-more[hidden] { display: none; }
+#composer-more-button svg { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; }
+/* The overflow menu opens above its button like the composer's other menus; the controls in it keep their own look and
+   read as one labelled row each. */
+.composer-more-menu {
+  position: absolute;
+  z-index: 12;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  box-sizing: border-box;
+  min-width: 168px;
+  padding: 4px;
+  border: 1px solid var(--af-menu-border);
+  border-radius: var(--af-control-radius);
+  color: var(--af-menu-foreground);
+  background: var(--af-menu-background);
+  box-shadow: 0 4px 14px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3)); }
+.composer-more-menu[hidden] { display: none; }
+.composer-more-menu > .toggle-control { justify-content: flex-start; width: 100%; padding: 0 8px; }
+.composer-more-menu > .toggle-control > span:first-child { margin-inline-end: auto; }
+.composer-more-menu > #conversation-clear-button { display: flex; flex-direction: row-reverse; justify-content: space-between; width: 100%; padding: 0 8px; }
+.composer-more-menu > #conversation-clear-button::after { content: attr(aria-label); font-size: 12px; }
 
 /* Keep mixed text, toggle and icon controls on the same toolbar centerline. */
 .composer-actions-start > .setting-control,
@@ -208,12 +224,12 @@
   display: flex;
   align-items: center; }
 .composer-actions-start > .session-picker { display: contents; }
-.composer-actions-start :is(.icon-button, .utility-button, .setting-button, .mode-button, #conversation-clear-button) {
+.composer-actions-start :is(.icon-button, .utility-button, .setting-button, .mode-button, #conversation-clear-button, #composer-more-button) {
   height: 30px;
   flex-shrink: 0;
   line-height: 16px;
   white-space: nowrap; }
-.composer-actions-start :is(.icon-button, .utility-button, #conversation-clear-button) { width: 30px; }
+.composer-actions-start :is(.icon-button, .utility-button, #conversation-clear-button, #composer-more-button) { width: 30px; }
 .composer-actions-start .toggle-control > span { line-height: 16px; }
 .composer-actions-start .toggle-icon { flex-shrink: 0; }
 .composer-actions-start button > svg { display: block; }
@@ -237,14 +253,20 @@
   background: transparent;
   font-size: 20px; }
 
-/* Only an available send uses the shared primary action colour. */
-.composer-actions .send-button:enabled:not(.is-running) {
+/* Send, queue, goal and stop are one primary action in one place (Orca's shared primary button, data-state in
+   composer-controls.js): only the icon and the name change, never its colour or weight. A theme's contrast border rings it
+   inside its own box. */
+.composer-actions .send-button.circular-action {
   color: var(--af-primary-foreground);
-  background: var(--af-primary-background); }
+  background: var(--af-primary-background);
+  box-shadow: inset 0 0 0 1px var(--vscode-contrastBorder, transparent); }
 
-.composer-actions .send-button:enabled:not(.is-running):hover {
+.composer-actions .send-button.circular-action:enabled:hover {
   color: var(--af-primary-foreground);
   background: var(--af-primary-hover); }
+
+/* Stop reads by its shape: a filled square. */
+#stop-icon rect { fill: currentColor; }
 
 .setting-button,
 .mode-button {
@@ -316,6 +338,8 @@
 /* Selected switches share the send action's theme palette and paired foreground. */
 .mode-button.toggle-control[aria-pressed="true"] .toggle-icon rect { fill: var(--af-option-active-background); stroke: var(--af-option-active-border); }
 .mode-button.toggle-control[aria-pressed="true"] .toggle-thumb { fill: var(--af-option-active-foreground); }
+/* A high-contrast theme's button colour is its background, so an on switch's track takes the theme's contrast border. */
+.vscode-high-contrast .mode-button.toggle-control[aria-pressed="true"] .toggle-icon rect { stroke: var(--vscode-contrastBorder, currentColor); }
 .composer-actions :is(.mode-button, .setting-button, button.circular-action):focus-visible {--af-focus-offset: 1px; }
 .mode-button.toggle-control:disabled { opacity: var(--af-disabled-opacity); cursor: default; }
 /* Conductor/Performer: one button that names only the current mode; each click switches to the other (Human requests
@@ -423,13 +447,15 @@
 .toggle-control[aria-pressed="true"] .toggle-thumb { transform: translateX(10px); }
 .toggle-control[aria-pressed="true"] { box-shadow: none; }
 
+/* Input feedback takes the status row's place instead of adding a row, so an error never pushes the conversation up; it
+   goes when the draft changes (page-events/composer-events.js) and the run status shows again. */
 .input-feedback {
-  flex: 1 1 100%;
+  flex: 1 1 0;
   min-width: 0;
   margin: 0;
   padding: 4px var(--af-composer-content-inset);
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 16px;
   overflow-wrap: anywhere;
   color: var(--af-foreground); }
 .input-feedback[hidden] { display: none; }
@@ -442,6 +468,7 @@
   flex: 0 0 16px;
   color: var(--af-muted); }
 .toggle-control .scroll-state-icon[data-state="following"] { color: var(--af-option-active-border); }
+.vscode-high-contrast .toggle-control .scroll-state-icon[data-state="following"] { color: var(--vscode-contrastBorder, currentColor); }
 .toggle-control .scroll-state-icon[hidden] { display: none; }
 
 @media (forced-colors: active) {
@@ -499,7 +526,18 @@
 
 /* One status line above the composer: progress at the start, queued count at the end, on the prompt text edges. */
 .composer-topline { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+/* The status row floats in the gap between the conversation and the composer (the transcript's bottom padding and the
+   region's top padding) instead of taking layout height: a run starting, ending or clearing, or input feedback, never moves
+   the conversation or the prompt, and an idle composer has no empty row. Longer content (wrapped feedback, an open queue)
+   grows upward over the transcript on the chat background. */
+.composer-region { position: relative; }
+.composer-topline { position: absolute; z-index: 3; left: 12px; right: 12px; bottom: calc(100% - 10px); background: var(--af-chat-background); }
+@media (max-width: 560px) { .composer-topline { left: 8px; right: 8px; } }
 .composer-topline:has(> .agent-progress-dock > .agent-progress:not([hidden]), > .pending-queue-toggle:not([hidden]), > .input-feedback:not([hidden])) { padding-bottom: 4px; }
+.composer-topline:has(> .input-feedback:not([hidden])) > .agent-progress-dock { display: none; }
+/* composer-controls.js measures how far the floating row reaches into the conversation region. */
+.chat-shell #timeline { scroll-padding-bottom: var(--af-status-overlap, 0px); }
+.chat-shell .jump-to-bottom { bottom: calc(3px + var(--af-status-overlap, 0px)); }
 .composer-topline:has(.run-status.is-expanded) { flex-wrap: wrap; }
 
 .deploy-controls .setting-option { width: 100%; }
@@ -682,109 +720,6 @@
 .composer-evidence-entry > button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 #pending-message-queue .pending-queue-detail { margin: 0 0 2px; font-size: 11px; }
 
-/* The latest interview stays above the composer until it ends; it folds to one line and its arrows show earlier
-   questions. Answered questions remain one line in the timeline. */
-.interview-dock {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0 0 8px;
-  padding: 0 10px 10px;
-  border: var(--af-composer-border);
-  border-radius: var(--af-composer-radius);
-  background: var(--af-composer-background); }
-.interview-dock[hidden] { display: none; }
-.interview-dock.is-folded { padding-bottom: 6px; gap: 6px; }
-.interview-dock-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  margin: 0 -10px;
-  padding: 4px 6px 4px 6px;
-  border-bottom: 1px solid var(--af-border); }
-.interview-dock-fold {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 5px;
-  color: var(--af-foreground);
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer; }
-.interview-dock-fold:hover { background: var(--af-hover-background); }
-.interview-dock-fold::before {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin: 0 2px;
-  border-right: 1.5px solid var(--af-muted);
-  border-bottom: 1.5px solid var(--af-muted);
-  transform: rotate(45deg) translateY(-2px); }
-.interview-dock.is-folded .interview-dock-fold::before { transform: rotate(-45deg); }
-.interview-dock-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--af-muted); font-size: 12px; font-weight: 600; }
-/* Progress and the recommended mark are common badges; buttons are common icon and ghost buttons (unit E12). */
-.interview-dock-question { margin: 0; min-width: 0; color: var(--af-foreground); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-.interview-dock.is-folded .interview-dock-question { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; color: var(--af-muted); }
-.interview-dock-decision-required { font-weight: 400; }
-.interview-dock-answer-link { padding: 0; border: 0; color: var(--vscode-textLink-foreground); background: none; font: inherit; cursor: pointer; }
-.interview-dock-answer-link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); text-decoration: underline; }
-.interview-dock-navigation { display: flex; flex: none; gap: 2px; }
-/* The arrows match the header's other text buttons: no theme button border, the same muted colour and hover. */
-.interview-dock-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-/* The interview's own two-line reply box (Human 2026-11-15, message 8e5591d1). */
-.interview-dock-input {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: calc(2 * 1.5em + 10px);
-  max-height: calc(6 * 1.5em + 10px);
-  padding: 5px 8px;
-  border: 1px solid var(--af-border);
-  border-radius: 6px;
-  color: var(--af-foreground);
-  background: var(--af-input-background, var(--vscode-input-background));
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  resize: vertical; }
-.interview-dock-input:focus { outline: none; border-color: var(--af-focus-color); }
-.interview-dock-input:disabled { opacity: var(--af-disabled-opacity); }
-.interview-dock-input::placeholder { color: var(--af-muted); }
-/* The answer's one place: a labelled row with its own send button, apart from the main composer (single-chat audit #11). */
-.interview-dock-reply { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
-.interview-dock-reply-label { flex: none; align-self: center; color: var(--af-muted); font-size: 12px; font-weight: 600; }
-.interview-dock-reply .interview-dock-input { flex: 1 1 auto; width: auto; min-width: 0; }
-.interview-dock-send { flex: none; }
-.interview-dock-table th,
-.interview-dock-table td { padding: 4px 8px; border: 1px solid var(--af-border); text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
-.interview-dock-table th { color: var(--af-muted); font-weight: 600; white-space: nowrap; }
-.interview-dock-table th:first-child,
-.interview-dock-table td.interview-dock-choice { width: 1%; text-align: center; white-space: nowrap; }
-.interview-dock-table tr.is-chosen td { background: var(--af-selected-background); color: var(--af-selected-foreground); }
-.interview-dock-label { width: 28%; color: var(--af-foreground); font-weight: 600; }
-.interview-dock-label-content { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; }
-.interview-dock-option-name { min-width: 0; word-break: keep-all; }
-.interview-dock-decision { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--af-muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
-.interview-dock-actions { display: flex; flex: none; gap: 2px; }
-
-/* Interview visibility is independent of cancellation; the picker remains available when closed. */
-.interview-picker { max-width: 100%; margin: 4px 0; }
-.interview-dock-header .interview-picker { flex: 0 1 180px; min-width: 80px; width: auto; margin: 0; font-size: 12px; white-space: nowrap; }
-.interview-picker[hidden] { display: none; }
-
-
-@media (max-width: 520px) {
-  .interview-dock-header { flex-wrap: wrap; }
-  .interview-dock-fold { flex: 1 1 110px; }
-  .interview-dock-header .interview-picker { flex-basis: 140px; }
-}
 
 
 #interview-button[hidden] { display: none; }
@@ -805,70 +740,6 @@
   font-weight: 600;
   line-height: 1.55; }
 .shell-mode-mark[hidden] { display: none; }
-/* The interview window with no interview in progress (Human 2026-11-15, message 5303f26f). */
-.interview-dock-empty { margin: 0; padding: 8px 12px; color: var(--af-muted); font-size: 12px; }
-
-/* Composer status line glyphs and the waiting-messages wave (moved from static/css/loading.css by unit E12; the loading
-   states became base/components/loading.css). */
-html[data-af-hidden="true"] .agent-progress .run-status-label::after { animation-play-state: paused; }
-
-/* Chat status line: the run glyph shows work leaving a hub for several targets. Packets reach their targets only while
-   the run is observed running ("dispatch"); before that ("hold") they gather at the hub over dashed lanes and hollow
-   targets, so waiting never reads as assigned. The 20×12 box keeps the hub on the composer border like the old dot. */
-.agent-progress .run-status-pulse.run-flow {
-  width: 20px; height: 12px; border-radius: 0; background: transparent; overflow: visible;
-  color: var(--run-status-text-color); }
-.agent-progress .run-status-pulse.run-flow::before, .agent-progress .run-status-pulse.run-flow::after { content: none; }
-.agent-progress .run-status-pulse.run-flow { animation: none; }
-.run-flow-glyph { display: block; width: 20px; height: 12px; overflow: visible; }
-.run-flow-glyph * { transform-box: view-box; }
-/* Single execution has a rounded rotating arc, without the conductor's outgoing lanes or targets.
-   A chat keeps one mode, so the single glyph uses its own 12px box and the label sits one gap after the arc. */
-.run-single-glyph { display: none; width: var(--af-status-icon-size); height: var(--af-status-icon-size); overflow: visible; }
-.agent-progress[data-glyph="single"] .run-status-pulse.run-flow { width: var(--af-status-icon-size); }
-.agent-progress[data-glyph="single"] .run-flow-glyph { display: none; }
-.agent-progress[data-glyph="single"] .run-single-glyph { display: block; }
-.run-single-ring { fill: none; stroke: currentColor; stroke-width: var(--af-spinner-stroke); opacity: .22; }
-.run-single-orbit { fill: none; stroke: currentColor; stroke-width: var(--af-spinner-stroke); stroke-linecap: round; stroke-dasharray: 10 24.56; }
-.run-single-core { fill: currentColor; }
-.run-single-ring, .run-single-orbit { display: none; }
-.run-single-orbit { transform-box: view-box; transform-origin: 6px 6px; }
-.agent-progress[data-flow="single"] .run-flow { color: var(--run-status-active-color); }
-.agent-progress[data-flow="single"] :is(.run-single-ring, .run-single-orbit) { display: block; }
-.agent-progress[data-flow="single"] .run-single-core { display: none; }
-/* The single glyph is the spinner component drawn in SVG (its track and arc follow --af-spinner-*): it turns with the
-   shared af-spin period, and while waiting its core pulses like a status dot. */
-.agent-progress[data-flow="single"] .run-single-orbit { animation: af-spin var(--af-spin-period) linear infinite; }
-.agent-progress[data-flow="hold"] .run-single-core { animation: af-status-pulse var(--af-pulse-period) ease-in-out infinite; transform-origin: 6px 6px; transform-box: view-box; }
-.run-flow-lane { fill: none; stroke: currentColor; stroke-width: .9; stroke-linecap: round; opacity: .35; stroke-dasharray: 1.4 1.6; }
-.run-flow-target { fill: none; stroke: currentColor; stroke-width: .9; opacity: .6; }
-.run-flow-hub { fill: currentColor; transform-origin: 3px 6px; }
-.run-flow-packet { fill: currentColor; opacity: 0; }
-.agent-progress[data-flow="dispatch"] .run-flow, .agent-progress[data-flow="decision"] .run-flow-hub { color: var(--run-status-active-color); }
-.agent-progress[data-flow="dispatch"] .run-flow-lane { stroke-dasharray: none; opacity: .45; }
-.agent-progress[data-flow="dispatch"] .run-flow-target { fill: currentColor; stroke: none; opacity: .4; transform-origin: 17.6px 6px; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(2) { transform-origin: 17.6px 1.8px; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(4) { transform-origin: 17.6px 10.2px; }
-
-@keyframes af-flow-hub { 0%, 100% { transform: scale(.82); } 50% { transform: scale(1.06); } }
-@keyframes af-flow-dispatch-a { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.6px, -4.2px); opacity: 1; } 62%, 100% { transform: translate(12.6px, -4.2px); opacity: 0; } }
-@keyframes af-flow-dispatch-b { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.6px, 0); opacity: 1; } 62%, 100% { transform: translate(12.6px, 0); opacity: 0; } }
-@keyframes af-flow-dispatch-c { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.6px, 4.2px); opacity: 1; } 62%, 100% { transform: translate(12.6px, 4.2px); opacity: 0; } }
-@keyframes af-flow-receive { 0%, 50%, 100% { opacity: .4; transform: scale(1); } 58% { opacity: 1; transform: scale(1.35); } 75% { opacity: .75; transform: scale(1); } }
-/* Waiting: a packet steps off the hub and returns; it never travels a lane. */
-@keyframes af-flow-hold { 0%, 100% { transform: translate(0, 0); opacity: 0; } 35% { transform: translate(2.6px, 0); opacity: .9; } 65% { transform: translate(2.6px, 0); opacity: .9; } }
-
-.agent-progress[data-flow="dispatch"] .run-flow-hub, .agent-progress[data-flow="hold"] .run-flow-hub { animation: af-flow-hub calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-packet-a { animation: af-flow-dispatch-a calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-packet-b { animation: af-flow-dispatch-b calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-packet-c { animation: af-flow-dispatch-c calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(2) { animation: af-flow-receive calc(1.8s * var(--af-motion-scale, 1)) ease-out infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(3) { animation: af-flow-receive calc(1.8s * var(--af-motion-scale, 1)) ease-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="dispatch"] .run-flow-target:nth-child(4) { animation: af-flow-receive calc(1.8s * var(--af-motion-scale, 1)) ease-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="hold"] .run-flow-packet { animation: af-flow-hold calc(2.4s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="hold"] .run-flow-packet-b { animation-delay: calc(.8s * var(--af-motion-scale, 1)); }
-.agent-progress[data-flow="hold"] .run-flow-packet-c { animation-delay: calc(1.6s * var(--af-motion-scale, 1)); }
-
 /* Queued messages: a soft wave across three round dots; failed ones stand still. */
 .queue-flow { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; }
 .queue-flow i { display: block; width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: .65; }
@@ -877,37 +748,3 @@ html[data-af-hidden="true"] .agent-progress .run-status-label::after { animation
 .pending-queue-toggle[data-flow="waiting"] .queue-flow i { animation: af-queue-wait calc(1.5s * var(--af-motion-scale, 1)) ease-in-out calc(-1.5s * var(--af-motion-scale, 1)) infinite; }
 .pending-queue-toggle[data-flow="waiting"] .queue-flow i:nth-child(2) { animation-delay: calc(-1.3s * var(--af-motion-scale, 1)); }
 .pending-queue-toggle[data-flow="waiting"] .queue-flow i:nth-child(3) { animation-delay: calc(-1.1s * var(--af-motion-scale, 1)); }
-
-/* Router/Output keeps the legacy status decoration still; the queue wave never changes its count. */
-.pipeline-screen #run-status .run-status-pulse,
-.pipeline-screen #run-status .run-status-pulse::before,
-.pipeline-screen #run-status .run-status-pulse::after,
-.pipeline-screen #run-status .task-flow-model { animation: none !important; }
-.agent-progress[data-flow="collect"] .run-flow { color: var(--run-status-active-color); }
-.agent-progress[data-flow="collect"] .run-flow-hub { transform-origin: 17.3px 6px; }
-.agent-progress[data-flow="collect"] .run-flow-lane { stroke-dasharray: none; }
-@keyframes af-flow-collect-a { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.4px, 4.2px); opacity: 1; } 62%, 100% { transform: translate(12.4px, 4.2px); opacity: 0; } }
-@keyframes af-flow-collect-b { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.4px, 0); opacity: 1; } 62%, 100% { transform: translate(12.4px, 0); opacity: 0; } }
-@keyframes af-flow-collect-c { 0% { transform: translate(0, 0); opacity: 0; } 8% { opacity: 1; } 55% { transform: translate(12.4px, -4.2px); opacity: 1; } 62%, 100% { transform: translate(12.4px, -4.2px); opacity: 0; } }
-.agent-progress[data-flow="collect"] .run-flow-hub { animation: af-flow-hub calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="collect"] .run-flow-packet-a { animation: af-flow-collect-a calc(1.8s * var(--af-motion-scale, 1)) ease-in-out infinite; }
-.agent-progress[data-flow="collect"] .run-flow-packet-b { animation: af-flow-collect-b calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(.6s * var(--af-motion-scale, 1)) infinite; }
-.agent-progress[data-flow="collect"] .run-flow-packet-c { animation: af-flow-collect-c calc(1.8s * var(--af-motion-scale, 1)) ease-in-out calc(1.2s * var(--af-motion-scale, 1)) infinite; }
-
-html[data-af-hidden="true"] :is(.run-flow-glyph *, .run-single-glyph *, .queue-flow i) { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) {
-  .run-flow-glyph *, .run-single-glyph *, .queue-flow i { animation: none !important; }
-  /* Still glyphs keep the meaning: dispatch shows a packet on each lane, hold keeps one beside the hub. */
-  .agent-progress[data-flow="dispatch"] .run-flow-packet-a { opacity: 1; transform: translate(8px, -2.7px); }
-  .agent-progress[data-flow="dispatch"] .run-flow-packet-b { opacity: 1; transform: translate(8px, 0); }
-  .agent-progress[data-flow="dispatch"] .run-flow-packet-c { opacity: 1; transform: translate(8px, 2.7px); }
-  .agent-progress[data-flow="hold"] .run-flow-packet-a { opacity: .9; transform: translate(2.6px, 0); }
-  .agent-progress[data-flow="collect"] .run-flow-packet-a { opacity: 1; transform: translate(8px, 2.7px); }
-  .agent-progress[data-flow="collect"] .run-flow-packet-b { opacity: 1; transform: translate(8px, 0); }
-  .agent-progress[data-flow="collect"] .run-flow-packet-c { opacity: 1; transform: translate(8px, -2.7px); }
-}
-@media (forced-colors: active) {
-  .run-flow-glyph, .run-single-glyph { forced-color-adjust: none; color: CanvasText; }
-  .agent-progress:is([data-flow="dispatch"], [data-flow="collect"], [data-flow="single"]) :is(.run-flow-glyph, .run-single-glyph) { color: Highlight; }
-  .queue-flow i { forced-color-adjust: none; background: CanvasText; }
-}

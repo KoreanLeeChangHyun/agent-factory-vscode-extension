@@ -1,8 +1,8 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // Task cards in the conversation (helper screens HF): the task list Main announced, each task shown in its state now —
 // the loop's or the run's, as the plugin judges it (`judgement`, read through AgentFactoryComponents.runState, H8) —
-// with the common state mark, badge and list row the helper column uses (H5). Pressing a task shows its helper in the
-// helper column (or opens its run's chat); nothing folds inside the card.
+// with the common state mark, badge and list row the helper dock uses (H5). Pressing a task shows its helper in the
+// helper dock (or opens its run's chat); nothing folds inside the card.
 globalThis.AgentFactoryChat.taskFlow = function (host) {
   "use strict";
 
@@ -262,7 +262,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     const agent = agentId && runId ? state.childAgents.find(candidate => candidate.agentId === agentId && candidate.runId === runId) : undefined;
     return { agentId, runId, agent };
   }
-  // A task's state now, as the helper column shows a helper (activities.js helperFacts): the loop's judgement for the
+  // A task's state now, as the helper dock shows a helper (activities.js helperFacts): the loop's judgement for the
   // task the loop is on, the run's for a dispatched run, otherwise the task's recorded status. A loop at work names its
   // current run: starting until the runtime started it. Returns runState's { kind, labelKey } and the shown stage.
   function taskState(flow, stages) {
@@ -274,7 +274,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     if (flow.engine && flow.integrationTaskId === id) {
       const loop = runStateOf(flow.engineStatus, flow.judgement);
       if (loop.kind !== "working" && loop.kind !== "starting") return { ...loop, selected };
-      // The loop's current run as the helper column reads it (execution-references.js managedView).
+      // The loop's current run as the helper dock reads it (execution-references.js managedView).
       const current = globalThis.agentFactoryExecutionReferences?.managedView({ kind: "loop", agentId: flow.workAgentId, runId: flow.loopId },
         state.childAgents, state.workflows || []).details.current;
       const starting = !current?.runId || globalThis.AgentFactoryRunStatus.helperStarting.includes(current.status);
@@ -286,7 +286,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     if (flow.engine && workflowEnded(flow) && ["working", "starting", "waiting", "question"].includes(recorded.kind)) return { ...runStateOf("cancelled"), selected };
     return { ...recorded, selected };
   }
-  // The helper a task belongs to: its loop in the helper column, or the exact run whose chat it opens.
+  // The helper a task belongs to: its loop in the helper dock, or the exact run whose chat it opens.
   function taskTarget(flow, selected) {
     if (flow.engine && validTaskFlowId(flow.loopId) && state.workflows?.some(snapshot => snapshot.loopId === flow.loopId)) {
       return { helperKey: "helper:" + flow.loopId };
@@ -295,7 +295,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     return validTaskFlowId(agentId) && validTaskFlowId(runId) && (selected.sessionRunId || (agent && acceptedTaskAgent(agent)))
       ? { agentId, runId } : undefined;
   }
-  // One task: the helper column's row — state mark, its number among several, title (whole title and request in its tip)
+  // One task: the helper dock's row — state mark, its number among several, title (whole title and request in its tip)
   // and state name.
   // The name a finished Work task's state gets on its row: an integration still checked, partial or preserved, or a legacy
   // recorded decision on a Scribe draft, says so instead of "completed". The mark keeps the shared name.
@@ -322,7 +322,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
     }
     if (target.helperKey) row.dataset.helperKey = target.helperKey;
     row.addEventListener("click", () => {
-      if (target.helperKey) host.chatHelperColumn?.select(target.helperKey, { reveal: true, read: true });
+      if (target.helperKey) host.chatHelperDock?.select(target.helperKey, { reveal: true, read: true });
       else vscode.postMessage({ type: "agent.open", agentId: target.agentId, runId: target.runId });
     });
     return row;
@@ -358,7 +358,7 @@ globalThis.AgentFactoryChat.taskFlow = function (host) {
       title.textContent = flow.title;
       title.title = flow.title;
       header.append(title, components.badge(t("flow.task.count", tasks.length)));
-      // Several tasks in one state are counted together, as the helper column's header counts its helpers.
+      // Several tasks in one state are counted together, as the helper dock's header counts its helpers.
       const counts = new Map();
       for (const shown of states) counts.set(shown.kind, { shown, count: (counts.get(shown.kind)?.count || 0) + 1 });
       for (const { shown, count } of counts.values()) {

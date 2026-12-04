@@ -18,8 +18,14 @@ const log = diagnostics("host.chat");
 export type OwnerRequest =
   | { readonly type: "owners.room.request" }
   | { readonly type: "owners.reservation.cancel"; readonly id: string }
-  | { readonly type: "owners.room.post"; readonly text: string };
-const HANDLED: ReadonlySet<string> = new Set<OwnerRequest["type"]>(["owners.room.request", "owners.reservation.cancel", "owners.room.post"]);
+  | { readonly type: "owners.room.post"; readonly text: string }
+  | { readonly type: "direct.request"; readonly with?: string };
+const HANDLED: ReadonlySet<string> = new Set<OwnerRequest["type"]>(["owners.room.request", "owners.reservation.cancel", "owners.room.post", "direct.request"]);
+
+/** One of a single chat's one-to-one conversations, as the plugin lists it (`messages.py dms`). */
+export interface DirectSummary {
+  readonly with: string; readonly entries: number; readonly lastAt?: string; readonly lastFrom?: string; readonly lastText?: string;
+}
 
 /** A room entry as the plugin answers it; the project room's claims and changes name the sessions they involve. */
 export interface OwnerRoomPost extends OwnerRoomEntry { readonly sessions?: readonly string[] }
@@ -37,6 +43,8 @@ export interface OwnerEveryoneCopy {
 export type OwnerHostMessage<E> =
   | { readonly type: "owners.room.show" }
   | { readonly type: "owners.room.result"; readonly room: string; readonly entries?: readonly E[]; readonly error?: string }
+  | { readonly type: "direct.result"; readonly self: string; readonly with?: string; readonly names: Readonly<Record<string, string>>;
+      readonly conversations?: readonly DirectSummary[]; readonly entries?: readonly E[]; readonly error?: string }
   | { readonly type: "chat.reservations"; readonly reservations: readonly OwnerReservation[] }
   | { readonly type: "host.notice"; readonly level: "info"; readonly text: string };
 
@@ -55,6 +63,8 @@ export interface OwnerChatPanel {
 export interface OwnerTeamClient<E extends OwnerRoomPost> {
   teamRoom?(room: string): Promise<{ readonly entries: readonly E[] }>;
   teamPost?(room: string, text: string): Promise<void>;
+  teamDirects?(agentId: string): Promise<{ readonly conversations: readonly DirectSummary[] }>;
+  teamDirect?(agentId: string, other: string): Promise<{ readonly entries: readonly E[] }>;
   teamSend?(agentId: string, text: string): Promise<void>;
   teamReservations?(room: string): Promise<readonly OwnerReservation[]>;
   teamReservationCancel?(room: string, id: string): Promise<void>;
@@ -72,6 +82,10 @@ export interface OwnerRoomHostPort<P extends OwnerChatPanel, M extends OwnerEver
   panels(): Iterable<P>;
   /** Whether the chat is a conductor chat (only those have owners). */
   conductor(panel: P): boolean;
+  /** Whether the chat is a single chat (a Main chat that is not the conductor's), whose session talks one to one. */
+  single(panel: P): boolean;
+  /** The chat names this window knows for the sessions of the chat's project, by agent id. */
+  chatNames(panel: P): Readonly<Record<string, string>>;
   /** The chat's runtime team commands; undefined when the runtime cannot be reached. */
   team(panel: P): Promise<OwnerTeamClient<E> | undefined>;
   post(panel: P, message: OwnerHostMessage<E>): Promise<unknown>;
@@ -120,6 +134,30 @@ export class OwnerRoomHost<P extends OwnerChatPanel, M extends OwnerEveryoneCopy
       case "owners.room.post":
         await this.postToRoom(panel, message.text);
         return;
+      case "direct.request":
+        await this.postDirect(panel, message.with);
+        return;
+    }
+  }
+
+  /**
+   * A single chat's one-to-one conversations (Human 2026-12-05, message 54b69f92): the list of them, or the conversation
+   * with one session as both sides see it. Who talks to whom and where it is kept are the plugin's (`messages.py dms|dm`).
+   */
+  private async postDirect(panel: P, other: string | undefined): Promise<void> {
+    const self = panel.state.agentId;
+    if (!self || !panel.state.projectRoot || !this.host.single(panel)) return;
+    const reply = { type: "direct.result" as const, self, names: this.host.chatNames(panel), ...(other ? { with: other } : {}) };
+    const client = await this.host.team(panel);
+    if (!client?.teamDirects || !client.teamDirect) {
+      await this.host.post(panel, { ...reply, error: localize("ownerRoom.unavailable") });
+      return;
+    }
+    try {
+      await this.host.post(panel, other ? { ...reply, entries: (await client.teamDirect(self, other)).entries }
+        : { ...reply, conversations: (await client.teamDirects(self)).conversations });
+    } catch (error) {
+      await this.host.post(panel, { ...reply, error: String(error) });
     }
   }
 

@@ -191,6 +191,10 @@ export interface AgentRuntimeClient {
   teamRooms?(): Promise<readonly TeamRoomSummary[]>;
   /** One team room's members and entries, read for display (messages.py room). */
   teamRoom?(room: string): Promise<TeamRoomContent>;
+  /** A session's one-to-one conversations with Main sessions of other chats (messages.py dms). */
+  teamDirects?(agentId: string): Promise<rooms.TeamDirects>;
+  /** A session's one-to-one conversation with another session (messages.py dm). */
+  teamDirect?(agentId: string, other: string): Promise<TeamRoomContent>;
   /** Posts the user's own text to a room. */
   teamPost?(room: string, text: string): Promise<void>;
   /** Sends the user's own message to one agent (messages.py send); a working agent receives it between its tool calls. */
@@ -374,6 +378,8 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public teamRooms(): Promise<readonly TeamRoomSummary[]> { return rooms.teamRooms(this); }
   public teamReservations(room: string): Promise<readonly OwnerMentionsTypes.OwnerReservation[]> { return rooms.teamReservations(this, room); }
   public teamRoom(room: string): Promise<TeamRoomContent> { return rooms.teamRoom(this, room); }
+  public teamDirects(agentId: string): Promise<rooms.TeamDirects> { return rooms.teamDirects(this, agentId); }
+  public teamDirect(agentId: string, other: string): Promise<TeamRoomContent> { return rooms.teamDirect(this, agentId, other); }
   public async teamReservationCancel(room: string, id: string): Promise<void> {
     await this.pluginCommand("messages.py", ["unreserve", "--room", room, "--id", id, "--actor", "human"]);
   }

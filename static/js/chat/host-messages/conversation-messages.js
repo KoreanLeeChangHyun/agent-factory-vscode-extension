@@ -5,8 +5,8 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
   "use strict";
 
   const {
-    chatAgents, chatEvidence, chatHistory, chatNavigation, chatOutputPresenter, chatOwnerRoom, chatPendingQueue,
-    chatRequestTracker, chatSessionTabs, chatStatusBar, chatTaskFlow, chatTimeline, persist, prompt, chatHelperColumn,
+    chatAgents, chatEvidence, chatHistory, chatNavigation, chatOutputPresenter, chatOwnerRoom, chatOwnerTarget, chatPendingQueue,
+    chatRequestTracker, chatSessionTabs, chatStatusBar, chatTaskFlow, chatTimeline, persist, prompt, chatHelperDock,
     renderContractList, renderRunStatus, resetConversationState, resizePrompt, setConversationClearing, state,
     syncOwnerRoom, updateExecutionControl, updateModeControls, updateSendButton
   } = host;
@@ -202,6 +202,15 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
           chatRequestTracker.historyLoaded();
         }
         break;
+      case "timeline.forget": {
+        // A session that left this conductor chat as a single (사용자님 2026-12-05): its questions and answers show in its
+        // own chat now, so this chat no longer shows them.
+        const runs = new Set(Array.isArray(message.runIds) ? message.runIds : []);
+        state.timeline = state.timeline.filter(item => item.agentId !== message.agentId && !(item.runId && runs.has(item.runId)));
+        chatTimeline.scheduleTimelineRender();
+        persist(false);
+        break;
+      }
       case "sessions.open":
         chatNavigation.openSessionMenu();
         break;
@@ -216,8 +225,8 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
         chatTimeline.scheduleTimelineRender();
         break;
       case "helper.reveal":
-        // A helper notification's action (single-uiux L): the helper column selects that helper.
-        if (!chatHelperColumn.select("helper:" + message.loopId, { reveal: true, read: true })) chatHelperColumn.select(message.agentId, { reveal: true, read: true });
+        // A helper notification's action (single-uiux L): the helper dock selects that helper.
+        if (!chatHelperDock.select("helper:" + message.loopId, { reveal: true, read: true })) chatHelperDock.select(message.agentId, { reveal: true, read: true });
         break;
       case "agents.list":
         state.workUnitsKnown = Array.isArray(message.agents);
@@ -239,7 +248,7 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
         state.childAgents = Array.isArray(message.agents) ? message.agents.filter(chatAgents.isChildAgent) : [];
         state.workUnits = chatAgents.summarizeChildAgents(state.childAgents);
         chatAgents.renderAgentsList();
-        chatHelperColumn.render();
+        chatHelperDock.render();
         renderRunStatus();
         chatTimeline.scheduleTimelineRender();
         chatStatusBar.renderStatusBar();
@@ -252,7 +261,11 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
         break;
       case "chat.sessions":
         chatSessionTabs.receive(message.sessions);
+        chatOwnerTarget?.receive(message.target);
         syncOwnerRoom();
+        break;
+      case "conductor.target.result":
+        chatOwnerTarget?.result(message);
         break;
       case "session.added": {
         // The owner window added a session: its first message is written to it by a mention (Human 2026-11-15), so the
@@ -271,6 +284,7 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
         chatSessionTabs.showRoom?.(true);
         break;
       case "owners.room.result":
+      case "direct.result":
         chatOwnerRoom?.receive(message);
         break;
       case "chat.reservations":

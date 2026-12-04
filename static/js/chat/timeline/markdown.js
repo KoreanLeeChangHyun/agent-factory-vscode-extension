@@ -7,7 +7,7 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   } = host;
 
   const markdown = typeof globalThis.markdownit === "function"
-    ? globalThis.markdownit({ html: false, linkify: true, typographer: false }).use(markdownMath).use(markdownSafeMarkup).use(markdownCjkEmphasis)
+    ? globalThis.markdownit({ html: false, linkify: true, typographer: false }).use(markdownMath).use(markdownSafeMarkup).use(markdownCjkEmphasis).use(markdownCodeBlocks)
     : undefined;
   // Heavy renderers load beside markdown-it only when a message needs them.
   const vendorBase = document.querySelector('script[src*="markdown-it.min.js"]')?.src;
@@ -120,6 +120,43 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     const fragment = document.createElement("div");
     renderAssistantMarkdown(fragment, text, environment);
     container.append(...fragment.childNodes);
+  }
+  // A fenced or indented code block sits in a frame with a head line (its language, and a copy action that
+  // finishAssistantMarkdown adds), so code reads apart from prose; long code scrolls inside the frame (markdown.css).
+  // A Mermaid fence stays bare: renderMermaid replaces it with the diagram.
+  function markdownCodeBlocks(md) {
+    for (const name of ["fence", "code_block"]) {
+      const render = md.renderer.rules[name];
+      md.renderer.rules[name] = function (tokens, index, options, environment, self) {
+        const html = render(tokens, index, options, environment, self);
+        const language = name === "fence" ? md.utils.unescapeAll(tokens[index].info).trim().split(/\s+/)[0] : "";
+        if (language === "mermaid") return html;
+        return '<div class="code-block"><div class="code-block-head"><span class="code-block-language">' +
+          md.utils.escapeHtml(language) + "</span></div>" + html + "</div>\n";
+      };
+    }
+  }
+  function codeCopyButton(block) {
+    const label = t("ui.copy");
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    icon.classList.add("code-block-copy-icon");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M9 9h12v12H9z M6 15H3V3h12v3");
+    icon.append(path);
+    const components = globalThis.AgentFactoryComponents;
+    const button = components?.iconButton
+      ? components.iconButton({ className: "code-block-copy", ariaLabel: label, icon })
+      : Object.assign(document.createElement("button"), { type: "button", className: "af-icon-button code-block-copy", title: label });
+    if (!button.childElementCount) button.append(icon);
+    button.setAttribute("aria-label", label);
+    button.addEventListener("click", function (event) {
+      event.stopPropagation();
+      const text = block.querySelector("pre > code")?.textContent.replace(/\n$/, "");
+      if (text) vscode.postMessage({ type: "message.copy", text });
+    });
+    return button;
   }
   // Math is tokenized before Markdown escapes so TeX backslashes survive; KaTeX renders MathML, which needs no inline styles under the CSP.
   function markdownMath(md) {
@@ -341,6 +378,9 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       img.dataset.localImage = href;
       img.removeAttribute("src");
       vscode.postMessage({ type: "image.resolve", href });
+    }
+    for (const head of container.querySelectorAll(".code-block > .code-block-head")) {
+      if (!head.querySelector(".code-block-copy")) head.append(codeCopyButton(head.parentElement));
     }
     for (const code of container.querySelectorAll("pre > code")) {
       if (code.dataset.highlighted === "true" || code.dataset.mermaid) continue;

@@ -32,7 +32,7 @@ async function checkWorkQueries(page) {
   await tree.locator('[data-kind="conductor"]').first().waitFor();
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity), null, { timeout: 15000 });
   const sessions = () => tree.locator('[data-kind="conductor"]').evaluateAll(items => items.map(item => ({
-    name: item.querySelector('.work-session-name').textContent, count: item.querySelector('.work-query-count').textContent,
+    name: item.querySelector('.work-session-name').textContent, count: item.querySelector('.work-query-count').getAttribute('aria-label'),
     // The query lines in view: every query is listed, and the owner's scroll area shows "세션당 질의 수" of them.
     queries: [...document.querySelectorAll('[data-kind="request"]')].filter(row => row.dataset.parentKey === item.dataset.treeKey).filter(row => {
       const area = row.closest('.work-owner-scroll')?.getBoundingClientRect(), box = row.getBoundingClientRect();
@@ -56,7 +56,7 @@ async function checkWorkQueries(page) {
   // One owner area: header, activity line and the shown query lines, then a 4px gap to the next owner; no box border
   // (Human 2026-11-13, "담당자 마다 영역 구분이 명확하게"; 2026-11-14, "박스형태 … 별론것 같은데") and no reserved
   // empty lines (Human 2026-11-14, "불필요한 여백 없애고").
-  const ownerBox = lines => 18 * (lines + 2) + 4;
+  const ownerBox = lines => 26 + 22 * (lines + 1) + 4;
   assert.equal(await sessionSpacing(), ownerBox(2), 'Two queries take two lines under the owner header and activity line, no empty room');
   await toolbar.locator('[data-flow-focus="session-question-limit"]').fill('8');
   assert.equal(await sessionSpacing(), ownerBox(2), 'A larger query setting adds no empty room');
@@ -80,16 +80,16 @@ async function checkWorkQueries(page) {
       guides: [...document.querySelectorAll('[data-tree-key]')].flatMap(row => ['::before', '::after'].map(part => getComputedStyle(row, part).content)),
       boxes: boxes.map(box => [box.borderTopWidth, box.borderRightWidth, box.borderBottomWidth, box.borderLeftWidth]),
       headerBackground: getComputedStyle(session).backgroundColor, bodyBackground: body.backgroundColor,
-      sessionState: session.querySelectorAll('.work-state').length, completed: query.querySelectorAll('.work-query-icon').length,
+      sessionState: session.querySelectorAll('.work-state').length, ownerDot: session.querySelectorAll('.work-owner-state > .af-status-dot').length, completed: query.querySelectorAll('.work-query-icon .af-state-mark').length,
       muted: getComputedStyle(query.querySelector('.work-query-meta')).color };
   });
-  assert.equal(design.sessionHeight, 18); assert.equal(design.queryHeight, 18, 'Rows are compressed to 18px');
-  assert.equal(design.kind, undefined, 'The header does not repeat "담당자" before the number (message 1e56f39c)'); assert.equal(design.model, '모델 6-astra · 높음', 'The header names the reasoning effort with the model (message fddd88f2)');
+  assert.equal(design.sessionHeight, 26); assert.equal(design.queryHeight, 22, 'Compact rows: a 26px header and 22px lines (Human 2026-12-05, message 7ca7b728)');
+  assert.equal(design.kind, undefined, 'The header does not repeat "담당자" before the number (message 1e56f39c)'); assert.equal(design.model, '6-astra · 높음', 'The header names the reasoning effort with the model (message fddd88f2)');
   // Name | number | model | count line up as columns although the model names differ in width (message 3fe51a43).
   const starts = await page.evaluate(() => [...document.querySelectorAll('[data-kind="conductor"] > .work-session-head')].map(head =>
     ['.work-session-name', '.work-run-model', '.work-query-count'].map(selector => Math.round(head.querySelector(selector).getBoundingClientRect().left * 2) / 2)));
   assert.equal(starts.length, 2); assert.deepEqual(starts[0], starts[1], 'Header columns start at the same place in every session: ' + JSON.stringify(starts));
-  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.work-run-model')].map(model => model.textContent)), ['모델 opus-5.5 · 보통', '모델 6-astra · 높음']);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.work-run-model')].map(model => model.textContent)), ['opus-5.5 · 보통', '6-astra · 높음']);
   // No tree: no guides, branch lines or indentation (Human 2026-11-13, "트리는 없애야하나?").
   assert.ok(design.guides.every(content => content === 'none'), 'No row draws a tree guide or branch line: ' + JSON.stringify(design.guides));
   // No box around an owner; its header's light band and the gap keep owners apart, without state colours (rule-ui-design).
@@ -100,7 +100,7 @@ async function checkWorkQueries(page) {
   assert.deepEqual(gaps, [4], 'A clear gap separates owners');
   const indent = () => page.evaluate(() => [...document.querySelectorAll('.work-owner')].flatMap(box => {
     const fold = box.querySelector('[data-kind="conductor"] .work-fold').getBoundingClientRect().left;
-    return [...box.querySelectorAll('[data-kind="request"] .work-query-text, [data-kind="activity"] .work-activity-head')].map(el => Math.round(el.getBoundingClientRect().left - fold));
+    return [...box.querySelectorAll('[data-kind="request"] .work-query-status, [data-kind="activity"] .work-activity-head')].map(el => Math.round(el.getBoundingClientRect().left - fold));
   }));
   for (const offset of await indent()) assert.ok(Math.abs(offset) <= 2, 'Query lines start under the owner\'s fold button, without indentation: ' + offset);
   const textStart = () => page.evaluate(() => [...document.querySelectorAll('.work-owner')].filter(box => box.querySelector('[data-kind="request"]')).map(box =>
@@ -117,7 +117,18 @@ async function checkWorkQueries(page) {
   for (const row of alignment) for (const part of row.parts) {
     assert.ok(Math.abs(part.middle - (row.row - 0.5)) <= 0.75, 'Row parts share the row centre: ' + JSON.stringify(row));
   }
-  assert.equal(design.sessionState, 0, 'The session header shows no state; each query shows its own'); assert.equal(design.completed, 0, 'A query line has no leading mark (message 016995e5)');
+  assert.equal(design.sessionState, 0, 'The session header shows no state tag'); assert.equal(design.ownerDot, 1, 'The header leads with the owner\'s one state dot (Human 2026-12-05)');
+  assert.equal(design.completed, 1, 'A query line leads with its state mark (Human 2026-12-05, message 7ca7b728)');
+  // Icons, not characters, and every one named (Human 2026-12-05, message 3eae2f79): a button or image without a name, a
+  // drawn icon left visible to assistive technology, or a ×, → or ✓ written as text fails.
+  const named = await page.evaluate(() => {
+    const owners = [...document.querySelectorAll('.work-owner')];
+    const all = selector => owners.flatMap(box => [...box.querySelectorAll(selector)]);
+    return { unnamed: all('button, [role="img"]').filter(el => !(el.getAttribute('aria-label') || el.textContent.trim())).map(el => el.className),
+      loudIcons: all('svg').filter(icon => icon.getAttribute('aria-hidden') !== 'true').length,
+      characters: owners.flatMap(box => { const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), found = []; while (walker.nextNode()) if (/[×→✓]/u.test(walker.currentNode.textContent)) found.push(walker.currentNode.textContent); return found; }) };
+  });
+  assert.deepEqual(named, { unnamed: [], loudIcons: 0, characters: [] }, 'Every owner icon is an SVG with a name: ' + JSON.stringify(named));
   await tree.locator('.work-query-title', { hasText: '화면 질의 7' }).click();
   const reveal = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'requests.reveal').at(-1));
   assert.equal(reveal.chatId, 'chat-ui'); assert.equal(reveal.messageId, 'chat-ui-m6');
@@ -133,7 +144,7 @@ async function checkWorkQueries(page) {
   const helperRow = ownerArea('A02').locator('.work-owner-helpers [data-kind="helper"]');
   assert.equal(await helperRow.count(), 1);
   assert.equal(await helperRow.locator('.work-helper-text').textContent(), 'A02-1 · 탐색 · 수행자 작업 · 진행 중 · 3분');
-  assert.equal(await helperRow.evaluate(row => row.getBoundingClientRect().height), 18, 'A helper line is one 18px line');
+  assert.equal(await helperRow.evaluate(row => row.getBoundingClientRect().height), 22, 'A helper line is one 22px line');
   const helperTitle = await helperRow.getAttribute('title');
   for (const part of ['A02-1 · 탐색 · 수행자 작업', 'sonnet-5.5 · 3분', 'worker-a']) assert.ok(helperTitle.includes(part), 'The helper tooltip keeps ' + part + ': ' + helperTitle);
   // An owner without working helpers still keeps its helper column, empty and without a placeholder (Human 2026-11-18,
@@ -164,7 +175,7 @@ async function checkWorkQueries(page) {
   const roleInput = firstSession.locator('.work-role-editor input');
   assert.ok(await roleInput.evaluate(input => document.activeElement === input), 'The role editor takes focus');
   assert.equal(await firstSession.getAttribute('aria-expanded'), 'true', 'Opening the editor does not fold the session');
-  assert.equal(Math.round((await firstSession.boundingBox()).height), 18, 'The editor fits the 18px header');
+  assert.equal(Math.round((await firstSession.boundingBox()).height), 26, 'The editor fits the 26px header');
   await roleInput.fill('문서 관리');
   await roleInput.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
   const roleSaves = () => page.evaluate(() => window.sentMessages.filter(message => message.type === 'work.session.label'));
@@ -203,12 +214,21 @@ async function checkWorkQueries(page) {
   assert.deepEqual((await sessions())[1].queries, ['화면 질의 6', '화면 질의 7'], 'The per-session count limits the shown queries');
   assert.equal((await sessions())[1].count, '질의 7', 'The header keeps the total query count');
   assert.equal(await sessionSpacing(), ownerBox(2), 'A full session needs no extra empty space');
-  // Older queries are scrolled to inside each owner, with no visible scrollbar (Human 2026-11-30, message b3bc1ad2).
+  // Older queries are scrolled to inside each owner (Human 2026-11-30, message b3bc1ad2: no scrollbar shows at rest). The
+  // theme's thin bar shows only while the lines are pointed at (Human 2026-12-05, message 7ca7b728); its place is kept, so
+  // showing it moves no text.
   const uiArea = tree.locator('[data-kind="conductor"]', { hasText: 'A02' }).locator('xpath=..').locator('.work-owner-scroll');
   const areaState = () => uiArea.evaluate(area => ({ rows: area.querySelectorAll('[data-kind="request"]').length, height: area.clientHeight, full: area.scrollHeight,
-    top: area.scrollTop, bar: area.offsetWidth - area.clientWidth, width: getComputedStyle(area).scrollbarWidth, webkit: getComputedStyle(area, '::-webkit-scrollbar').display }));
-  assert.deepEqual(await areaState(), { rows: 7, height: 36, full: 126, top: 90, bar: 0, width: 'none', webkit: 'none' },
-    'Every query is listed, two lines show, the newest at the end, and no scrollbar takes room or shows');
+    top: area.scrollTop, width: getComputedStyle(area).scrollbarWidth, gutter: getComputedStyle(area).scrollbarGutter, color: getComputedStyle(area).scrollbarColor,
+    titleWidth: area.querySelector('.work-query-title').getBoundingClientRect().width }));
+  await page.mouse.move(0, 0);
+  const resting = await areaState();
+  assert.deepEqual({ ...resting, titleWidth: undefined }, { rows: 7, height: 44, full: 154, top: 110, width: 'thin', gutter: 'stable', color: 'rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)', titleWidth: undefined },
+    'Every query is listed, two lines show, the newest at the end, and the thin bar is clear at rest');
+  await uiArea.hover();
+  const pointed = await areaState();
+  assert.notEqual(pointed.color, resting.color, 'Pointing at the lines shows the theme\'s scrollbar');
+  assert.equal(pointed.titleWidth, resting.titleWidth, 'Showing the bar moves no text');
   await uiArea.hover(); await page.mouse.wheel(0, -1000);
   await page.waitForFunction(() => document.querySelectorAll('.work-owner-scroll')[1]?.scrollTop === 0);
   assert.deepEqual((await sessions())[1].queries, ['화면 질의 1', '화면 질의 2'], 'The wheel reaches the oldest queries inside the owner');
@@ -245,7 +265,7 @@ async function checkWorkQueries(page) {
   await session.focus(); await session.press('ArrowLeft');
   assert.equal(await session.getAttribute('aria-expanded'), 'false');
   assert.deepEqual((await sessions())[0].queries, [], 'A folded session hides its queries');
-  assert.equal(await sessionSpacing(), 18 + 4, 'Folding leaves only the owner header');
+  assert.equal(await sessionSpacing(), 26 + 4, 'Folding leaves only the owner header');
   assert.equal(await session.locator('xpath=..').locator('[data-kind="activity"]').count(), 0, 'A folded owner hides its activity line with its queries');
   assert.ok(await session.evaluate(element => document.activeElement === element), 'Folding keeps focus on the session row');
   await page.screenshot({ path: path.join(out, 'work-queries-folded.png') });
@@ -357,7 +377,7 @@ async function checkWorkQueries(page) {
   assert.equal(await activityLine('A03').locator('.work-activity-icon, svg').count(), 0, 'The activity line has no progress mark, running or not');
   const cut = await activityLine('A03').evaluate(row => { const text = row.querySelector('.work-activity-text'), style = getComputedStyle(text);
     return { height: row.getBoundingClientRect().height, overflow: text.scrollWidth > text.clientWidth, ellipsis: style.textOverflow, wrap: style.whiteSpace, title: row.title, label: row.getAttribute('aria-label') }; });
-  assert.deepEqual([cut.height, cut.overflow, cut.ellipsis, cut.wrap], [18, true, 'ellipsis', 'nowrap'], 'A long activity stays one line with an ellipsis');
+  assert.deepEqual([cut.height, cut.overflow, cut.ellipsis, cut.wrap], [22, true, 'ellipsis', 'nowrap'], 'A long activity stays one line with an ellipsis');
   assert.ok(cut.title.startsWith(long), 'Pointing shows the whole sentence'); assert.ok(cut.label.startsWith('A03 현재 활동: ' + long));
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
   // Reached with the keyboard, as a keyboard user does: from the newest query, one line down.
@@ -365,7 +385,7 @@ async function checkWorkQueries(page) {
   await newest.focus(); await newest.press('ArrowDown');
   assert.ok(await focusedLine.evaluate(row => document.activeElement === row), 'The activity line is the keyboard stop under the newest query');
   const opened = await focusedLine.evaluate(row => { const box = row.querySelector('.work-activity-text').getBoundingClientRect(); return { wrap: getComputedStyle(row.querySelector('.work-activity-text')).whiteSpace, height: box.height, row: row.getBoundingClientRect().height }; });
-  assert.equal(opened.wrap, 'normal'); assert.ok(opened.height > 18 && opened.row === 18, 'Focus shows the whole sentence over the line without moving the list: ' + JSON.stringify(opened));
+  assert.equal(opened.wrap, 'normal'); assert.ok(opened.height > 22 && opened.row === 22, 'Focus shows the whole sentence over the line without moving the list: ' + JSON.stringify(opened));
   await page.screenshot({ path: path.join(out, 'work-queries-activity.png') });
   await focusedLine.press('ArrowLeft');
   assert.ok(await tree.locator('[data-kind="conductor"]', { hasText: 'A03' }).evaluate(row => document.activeElement === row), 'ArrowLeft moves from the activity line to its owner');
@@ -430,7 +450,7 @@ async function checkWorkQueries(page) {
     const column = row.closest('.work-owner-helpers').getBoundingClientRect(), task = row.querySelector('.work-helper-task'), state = row.querySelector('.work-helper-state');
     return { cut: task.scrollWidth > task.clientWidth, state: state.textContent, inside: state.getBoundingClientRect().right <= column.right + 0.5, height: row.getBoundingClientRect().height };
   });
-  assert.deepEqual(longHelper, { cut: true, state: ' · 진행 중 · 4분', inside: true, height: 18 }, 'Only the task title is cut: ' + JSON.stringify(longHelper));
+  assert.deepEqual(longHelper, { cut: true, state: ' · 진행 중 · 4분', inside: true, height: 22 }, 'Only the task title is cut: ' + JSON.stringify(longHelper));
 
   // A finished query's SVG mark says what was done (Human 2026-11-14, messages 99effb0f and a0ea1f29): answered only,
   // changed, changed with its own checks passed, or a separate Verification pass. A record without the report keeps the check.
@@ -447,9 +467,13 @@ async function checkWorkQueries(page) {
     { request: '검사한 질의', status: 'completed', outcome: { changedPaths: ['a.js'], checks: 'passed' } },
     { request: '검증한 질의', status: 'completed', outcome: { changedPaths: ['a.js'], checks: 'passed' } },
     { request: '보조자가 구현한 질의', status: 'completed' }]));
-  // A query line carries no mark (Human 2026-11-15, message 016995e5); its outcome stays on the row.
-  const outcomes = await ownerArea('A04').locator('[data-kind="request"]').evaluateAll(rows => rows.map(row => [row.dataset.outcome || '', row.querySelectorAll('.work-query-icon, svg').length]));
-  assert.deepEqual(outcomes, [['', 0], ['answered', 0], ['changed', 0], ['checked', 0], ['verified', 0], ['checked', 0]], JSON.stringify(outcomes));
+  // A query line leads with its one state mark (Human 2026-12-05, message 7ca7b728); its outcome stays on the row, and its
+  // word is written only when it adds to the mark (a plain "완료" is not).
+  const outcomes = await ownerArea('A04').locator('[data-kind="request"]').evaluateAll(rows => rows.map(row => [row.dataset.outcome || '', row.querySelectorAll('.work-query-icon .af-state-mark').length,
+    row.querySelector('.work-query-outcome')?.textContent || '']));
+  assert.deepEqual(outcomes.map(([outcome, marks]) => [outcome, marks]), [['', 1], ['answered', 1], ['changed', 1], ['checked', 1], ['verified', 1], ['checked', 1]], JSON.stringify(outcomes));
+  assert.equal(outcomes[0][2], '', 'A plain completed query writes no word beside its mark');
+  assert.ok(outcomes.slice(1).every(([, , word]) => word), 'An outcome that adds to the mark keeps its word: ' + JSON.stringify(outcomes));
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
   await ownerArea('A04').screenshot({ path: path.join(out, 'work-queries-outcomes.png') });
   // The idle line says what the owner did last, in the chat's activity words, on that one line (message a2b2dde5).
@@ -480,7 +504,8 @@ async function checkWorkQueries(page) {
   await emit(helpersOf('chat-act-run0', ['h-1', '화면 수정', 1], ['h-2', '자료 조사', 2]));
   const waitRow = ownerArea('A03').locator('[data-kind="request"]').first(), ownRow = ownerArea('A03').locator('[data-kind="request"]').nth(1);
   await waitRow.locator('.work-query-helpers').waitFor();
-  assert.equal(await waitRow.locator('.work-query-helpers').textContent(), '→ A03-1, A03-2', 'The waiting query names its helpers at its end');
+  assert.deepEqual([await waitRow.locator('.work-query-helpers').textContent(), await waitRow.locator('.work-query-helpers').getAttribute('aria-label'), await waitRow.locator('.work-query-helpers svg').count()],
+    ['A03-1, A03-2', '→ A03-1, A03-2', 1], 'The waiting query names its helpers at its end after an arrow icon (Human 2026-12-05, 3eae2f79)');
   assert.deepEqual([await waitRow.getAttribute('data-state-tone'), await ownRow.getAttribute('data-state-tone')], ['waiting', 'running'], 'Only the query the owner works on keeps the running state');
   assert.equal(await ownerArea('A03').locator('[data-kind="request"][data-state-tone="running"]').count(), 1, 'One spinning query');
   // Who works shows in the animation (Human 2026-11-15): the turning ring is the owner's own work, three dots lighting up in
@@ -502,7 +527,7 @@ async function checkWorkQueries(page) {
   assert.ok(still.dots.length >= 3 && still.dots.every(opacity => opacity === '1'), 'The helpers\' dots stay as full still dots: ' + JSON.stringify(still));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   assert.equal(await ownRow.locator('.work-query-helpers').count(), 0, 'The query the owner works on names no helper');
-  assert.equal(await waitRow.evaluate(row => row.getBoundingClientRect().height), 18, 'The arrow keeps the one 18px line');
+  assert.equal(await waitRow.evaluate(row => row.getBoundingClientRect().height), 22, 'The arrow keeps the one 22px line');
   assert.equal(await activityText('A03'), '직접 처리하고 있습니다', 'The owner\'s own work leads the activity line');
   assert.equal(await ownerArea('A03').locator('.work-owner-helpers [data-kind="helper"]').count(), 2, 'Both helpers are listed on the right');
   await page.setViewportSize({ width: 900, height: 700 });
@@ -512,7 +537,8 @@ async function checkWorkQueries(page) {
   await replace(waitingChat('completed'));
   await emit(helpersOf('chat-act-run0', ['h-1', '화면 수정', 1], ['h-2', '자료 조사', 2]));
   await waitRow.locator('.work-query-helpers').waitFor();
-  assert.equal(await activityText('A03'), '진행 중 · → A03-1, A03-2', 'A waiting owner names the helpers it waits for');
+  assert.equal(await activityText('A03'), '진행 중 · A03-1, A03-2', 'A waiting owner names the helpers it waits for');
+  assert.equal(await activityLine('A03').locator('.work-activity-detail .work-arrow-icon').count(), 1, 'An arrow icon, not a character, leads the helpers (Human 2026-12-05, 3eae2f79)');
   assert.equal(await ownerArea('A03').locator('[data-kind="request"][data-state-tone="running"]').count(), 0, 'Nothing spins when the owner itself has nothing running');
   assert.equal(await ownerArea('A03').locator('[data-kind="activity"]').getAttribute('data-helper-wait'), '', 'The line that waits for helpers takes their colour too');
   // A helper asking for input or waiting keeps its own mark, not the working dots.

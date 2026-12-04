@@ -189,7 +189,7 @@ test('a stage row never offers delete while another stage of its task is active'
 });
 
 const stateSource = workflowState + source.slice(source.indexOf('  function liveTaskStatus('), source.indexOf('  function recordedWorkProfile('))
-  + source.slice(source.indexOf('  function logicalTasks('), source.indexOf('  // One task: the helper column'));
+  + source.slice(source.indexOf('  function logicalTasks('), source.indexOf('  // One task: the helper dock'));
 test('a task card reads the loop the task is on, else its run, else its recorded status, never changing them', () => {
   const state = { childAgents: [], workflows: [] };
   const context = { state, acceptedTaskAgent: agent => Boolean(agent.runId), validTaskFlowId: value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) };

@@ -101,6 +101,7 @@ const clientMessageTypes = new Set([
   "team.run.result",
   "team.room.request",
   "owners.room.request",
+  "direct.request",
   "owners.room.post",
   "owners.reservation.cancel",
   "handoff.models.request",
@@ -133,10 +134,13 @@ const clientMessageTypes = new Set([
   "session.compact",
   "session.reopen",
   "session.add",
+  "session.join",
+  "conductor.target",
   "work.session.add",
   "work.session.close",
   "work.session.reset",
   "work.session.compact",
+  "work.session.detach",
   "work.session.stop",
   "work.session.model",
   "work.query.cancel",
@@ -448,12 +452,15 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "session.close":
     case "session.reset":
     case "session.compact": return parseOwnersMessage(value);
-    case "session.add": return parseOwnersMessage(value);
+    case "session.add":
+    case "session.join": return parseOwnersMessage(value);
+    case "conductor.target": return parseOwnersMessage(value);
     case "work.session.add":
     case "work.room.open": return parseOwnersMessage(value);
     case "work.session.close":
     case "work.session.reset":
     case "work.session.compact":
+    case "work.session.detach":
     case "work.session.stop": return parseOwnersMessage(value);
     case "work.session.model": return parseOwnersMessage(value);
     case "work.query.cancel": return parseOwnersMessage(value);
@@ -534,6 +541,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "team.run.result": return parseControlCenterMessage(value);
     case "team.room.request": return parseControlCenterMessage(value);
     case "owners.room.request": return parseOwnersMessage(value);
+    case "direct.request": return parseOwnersMessage(value);
     case "owners.reservation.cancel": return parseOwnersMessage(value);
     case "owners.room.post": return parseOwnersMessage(value);
     case "worker.visibility":

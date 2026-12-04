@@ -47,11 +47,11 @@ async function checkFactoryRendering(page) {
   }
   assert.equal(await page.locator('[data-id="factory-plan"] .managed-agent-card').evaluate(el => getComputedStyle(el).borderTopStyle), 'solid');
   assert.equal(await page.locator('[data-id="factory-util"] > .message-content').evaluate(el => getComputedStyle(el).borderTopStyle), 'none');
-  // Ordinary commands are tracking rows; their output opens from the row.
+  // Ordinary commands are tracking rows; their output opens with the row's one detail, no fold inside it.
   await page.locator('[data-id="plain-test"] .act-row').click();
-  const ordinaryDetails = page.locator('[data-id="plain-test"] .terminal-output-details');
-  await ordinaryDetails.locator('summary').click();
+  const ordinaryDetails = page.locator('[data-id="plain-test"] .act-detail .act-output');
   assert.match(await ordinaryDetails.textContent(), /OK/);
+  assert.equal(await page.locator('[data-id="plain-test"] .act-detail details').count(), 0);
   assert.equal(await page.locator('[data-id="plain-failure"] .act-row-wrap').getAttribute('data-phase'), 'failed');
   assert.equal(await page.locator('[data-id="plain-failure"] .act-error').textContent(), 'Broken link');
   // A utility's lifecycle updates one item; it does not append another card.

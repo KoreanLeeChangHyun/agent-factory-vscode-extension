@@ -204,6 +204,12 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     // Captured guidance remains in submission records; conversation displays Human text only.
   }
 
+  // The conversation's one time pattern (activity-model.js timeStamp, Orca chat match): the Human's messages, final answers
+  // and notices carry `<time datetime>` with a short local time, and the full time as its name and tip.
+  function streamTime(value) {
+    return globalThis.agentFactoryActivityRows.timeStamp(value, uiLocale());
+  }
+
   function hasTranscriptSelection() {
     if (host.transcriptPointerId !== undefined) return true;
     const selection = window.getSelection();
@@ -422,6 +428,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     const assistantContext = JSON.stringify([state.role, state.childAgents.map(agent => [agent.agentId, agent.role])]);
     const commandContexts = new Map(state.childAgents.map(agent => [agent.agentId, JSON.stringify(agent)]));
     let previousSession;
+    // A shown time names its date once it is no longer today (streamTime), so timed entries draw again when the day changes.
+    const day = new Date().toDateString();
     // Only a few messages arriving in an open view fade in (motion.css [data-af-enter]); opening, paging and re-rendering never do.
     const arrivals = existingMessages.size && !host.timelineEndId ? visibleEvents.filter(event => !existingMessages.has(event.id) && !messageViewStates.has(event.id)).length : 0;
     for (const event of visibleEvents) {
@@ -458,6 +466,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         managedGroup?.managed.kind === "loop" ? JSON.stringify(helperIdentity(managedGroup.managed, managedView)) : null,
         startedHelpers.length ? JSON.stringify(startedHelpers) : null,
         event.type === "activity" && event.phase === "started" ? state.running : null,
+        ["user", "assistant", "notice"].includes(event.type) ? day : null,
         event.type === "assistant" ? chatTaskFlow.cardKey(event.text) : null];
       const previousKey = existing && messageRenderKeys.get(existing);
       if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
@@ -534,6 +543,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       }
       const content = document.createElement("div");
       content.className = "message-content";
+      let stamp;
       if (compaction) {
         message.classList.add("message-compaction");
         content.setAttribute("role", "status");
@@ -558,22 +568,26 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         text.textContent = guide ? t(guide.key, ...guide.values) : shown;
         if (guide) text.title = shown;
         content.append(mark, text);
-        // A helper's question, failure or end selects that helper in the helper column (single-uiux L, Orca pattern 3).
+        // A helper's question, failure or end selects that helper in the helper dock (single-uiux L, Orca pattern 3).
         if (typeof event.helper?.key === "string") {
           const show = document.createElement("button");
           show.type = "button";
           show.className = "notice-helper-show";
           show.textContent = t("helper.column.show");
-          show.addEventListener("click", () => host.chatHelperColumn?.select(event.helper.key, { reveal: true, read: true }));
+          show.addEventListener("click", () => host.chatHelperDock?.select(event.helper.key, { reveal: true, read: true }));
           content.append(show);
         }
+        // A notice ends with its time; a repeated one with its count and the time it last came.
+        const noticeTime = streamTime(event.count > 1 ? event.lastAt ?? event.at : event.at);
         if (event.count > 1) {
           const repeat = document.createElement("span");
           repeat.className = "notice-repeat";
-          const last = Number.isFinite(event.lastAt) ? new Date(event.lastAt).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" }) : "";
-          repeat.textContent = last ? t("ui.notice.repeated.at", event.count, last) : t("ui.notice.repeated", event.count);
+          if (noticeTime) {
+            const [before, after] = t("ui.notice.repeated.at", event.count, "\u0000").split("\u0000");
+            repeat.append(before, noticeTime, after || "");
+          } else repeat.textContent = t("ui.notice.repeated", event.count);
           content.append(repeat);
-        }
+        } else if (noticeTime) content.append(noticeTime);
       } else if (event.presentation) {
         chatOutputPresenter.render(content, event);
         message.hidden = !content.hasChildNodes();
@@ -585,6 +599,10 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         chatConductorUi.renderEntry(content, event);
       } else if (event.type === "assistant") {
         renderAssistantContent(content, event);
+        // A final answer's time sits with its copy action, at the answer's top right.
+        const rail = event.phase === "commentary" ? undefined : content.querySelector(":scope > .answer-copy-rail");
+        stamp = rail && streamTime(event.at);
+        if (stamp) message.style.setProperty("--stream-time-chars", String(stamp.firstElementChild.textContent.length));
         if (event.images?.length) chatOutputPresenter.renderImages(content, { ...event, final: true });
       } else if (activityRow) {
         message.dataset.kind = event.kind || "";
@@ -630,6 +648,9 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       }
       if (event.type === "user" && Array.isArray(event.attachments)) chatAttachments.renderHistoryAttachments(content, event.attachments);
       message.append(content);
+      // The time sits at the top right beside the copy action, outside the content so the content stays the message's own text.
+      if (event.type === "user") stamp = streamTime(event.submittedAt);
+      if (stamp) content.before(stamp);
       const display = displayStates.get(event.id);
       if (display) {
         // Reopen rows first so the raw output inside them can restore its own disclosure state.

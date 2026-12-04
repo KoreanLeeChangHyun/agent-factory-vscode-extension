@@ -140,7 +140,7 @@ globalThis.AgentFactoryConductorFlowGraph = function (host) {
   const SYMBOLS = { running: "◌", completed: "✓", failed: "!", waiting: "◔", input: "?" };
   function stateOf(item) {
     // A helper run reads its state from the shared adapter (shared/components/state-mark.js runState, helper screens H1/H9), the same
-    // reading the work tree and the chat's helper column show.
+    // reading the work tree and the chat's helper dock show.
     if (item.runState) return { label: t(item.runState.labelKey), tone: item.runState.tone, kind: item.runState.kind, symbol: SYMBOLS[item.runState.tone] || "·" };
     const stage = item.tracked?.stage || item.recordedStatus || item.status;
     if (stage === "needs-human-decision" || item.tracked?.next === "user" && ["interviewing", "planning"].includes(stage)) {

@@ -41,7 +41,7 @@ globalThis.AgentFactoryChat.restoredState = function (host) {
     botPosition: Number.isFinite(saved?.botPosition?.x) && Number.isFinite(saved?.botPosition?.y) ? { x: saved.botPosition.x, y: saved.botPosition.y } : undefined,
     botAnimations: saved?.botAnimations !== false,
     botCare: restoreBotCare(saved?.botCare),
-    // The helper column's width, selection, read helpers and detail scroll (single-uiux L); helper-column.js checks each field.
+    // The helper dock's selection, read helpers and detail scroll (single-uiux L, Human 2026-12-05); helper-dock.js checks each field.
     helperColumn: saved?.helperColumn && typeof saved.helperColumn === "object" && !Array.isArray(saved.helperColumn) ? saved.helperColumn : {},
     attachments: Array.isArray(saved?.attachments) ? saved.attachments.filter(function (item) {
       return item && !item.pending && !item.previewUri?.startsWith("blob:") && item.data === undefined;

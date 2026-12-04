@@ -83,7 +83,9 @@ async function checkRoleArtwork(page) {
         const titleGap = measured.titleTop - (measured.markTop + measured.markHeight * measured.figureCentre[2] / 400);
         assert.ok(titleGap >= 2 && titleGap <= 16, `The title is close under the icon (${titleGap.toFixed(1)} px, ${role}, ${size})`);
         assert.ok(measured.galaxyBackground.startsWith('radial-gradient'), 'The galaxy keeps its own colours');
-        assert.ok(measured.size[0] >= 150 && measured.size[0] <= 196 && measured.size[0] === measured.size[1], `The icon stays icon-sized (${measured.size})`);
+        // The single chat starts low-density (orca-keys, area 6): its mark is a third of the Conductor's welcome art.
+        const [smallest, largest] = role === 'conductor' ? [150, 196] : [64, 96];
+        assert.ok(measured.size[0] >= smallest && measured.size[0] <= largest && measured.size[0] === measured.size[1], `The icon stays icon-sized (${measured.size})`);
         assert.equal(measured.inert, true, 'The icon takes no pointer input');
         assert.equal(measured.allInside, true, `Icon and text stay inside the welcome area (${role}, ${size}, ${label})`);
         assert.equal(measured.titleColor, measured.bodyColor, 'The title keeps the theme text colour');
@@ -218,7 +220,8 @@ async function checkRoleArtwork(page) {
   assert.equal(await button.getAttribute('data-mode'), 'performer');
   assert.equal(await page.locator('.role-signals[data-role-only="conductor"]').isVisible(), false, 'Single mode has no outgoing command signals');
   assert.deepEqual(await shown(), { role: 'performer', art: ['role-soloist.svg'], loaded: true, artLabel: ['은은하게 빛나는 궤도 중심의 원 하나'],
-    tagline: ['한 에이전트가 이 대화에만 집중합니다.'], flow: ['요청 → 단독자 → 결과'], mode: [], eyebrow: [], prop: 0, shell: '단독자 채팅' });
+    // The single chat's start is the mark, the name and the empty line with its first step; no tagline or flow line (orca-keys).
+    tagline: [], flow: [], mode: [], eyebrow: [], prop: 0, shell: '단독자 채팅' });
   assert.deepEqual((await roles()).slice(-2), ['conductor', 'performer'], 'Switching modes tells the host once per change');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await captureStage('performer');
@@ -242,7 +245,9 @@ async function checkRoleArtwork(page) {
   await page.goto(new URL('/?lang=en', page.url()).href);
   await initialize({ panelId: 'role-artwork-work', role: 'work', agentId: 'work-one', locale: 'en' });
   const performer = await shown();
-  assert.deepEqual([performer.role, performer.art, performer.artLabel, performer.flow], ['performer', ['role-soloist.svg'], ['A single circle framed by softly glowing orbits'], ['Request → Helper → Result']]);
+  assert.deepEqual([performer.role, performer.art, performer.artLabel, performer.flow], ['performer', ['role-soloist.svg'], ['A single circle framed by softly glowing orbits'], []]);
+  // The hidden flow line still carries the performer's own role name for when it is read.
+  assert.equal(await page.locator('#empty-state .hero-flow[data-role-only="performer"]').getAttribute('aria-label'), 'Request → Helper → Result');
   assert.equal((await roles()).at(-1), 'performer');
 
   // The tab icons at the real 16 px tab size, beside a title, on dark and light tab strips.

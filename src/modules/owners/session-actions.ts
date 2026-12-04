@@ -15,17 +15,21 @@ import type { OwnerChatPanel } from "./host";
 const hostLog = diagnostics("host.chat");
 
 /** The chat's requests this part answers (protocol ClientMessage members). */
-export type OwnerSessionRequest = Extract<OwnersClientMessage, { type: "session.add" | "session.reopen" | "session.close" | "session.reset" | "session.compact" }>;
-const HANDLED: ReadonlySet<string> = new Set<OwnerSessionRequest["type"]>(["session.add", "session.reopen", "session.close", "session.reset", "session.compact"]);
+export type OwnerSessionRequest = Extract<OwnersClientMessage, { type: "session.add" | "session.reopen" | "session.close" | "session.reset" | "session.compact" | "conductor.target" | "session.join" }>;
+const HANDLED: ReadonlySet<string> = new Set<OwnerSessionRequest["type"]>(["session.add", "session.reopen", "session.close", "session.reset", "session.compact", "conductor.target", "session.join"]);
+/** The plugin's refusals of a held target, by code, as the composer words them (`ownerTarget.<word>`). */
+const TARGET_REFUSALS: Readonly<Record<string, string>> = { target_unknown: "ownerTarget.unknown", target_closed: "ownerTarget.closed",
+  target_hidden: "ownerTarget.hidden", target_unavailable: "ownerTarget.unavailable" };
 
 /** The owner window's requests for one conductor chat (protocol ClientMessage members of the work tab). */
 export type OwnerWindowRequest = Extract<OwnersClientMessage, { type: "work.session.add" | "work.session.close" | "work.session.reset" | "work.session.compact"
-  | "work.session.stop" | "work.session.model" | "work.query.cancel" | "work.room.open" }>;
+  | "work.session.detach" | "work.session.stop" | "work.session.model" | "work.query.cancel" | "work.room.open" }>;
 
 /** What this part posts to a chat (protocol HostMessage members of the same shape; the module does not import protocol/messages). */
 export type OwnerSessionMessage = OwnersHostMessage
   | { readonly type: "chat.sessions"; readonly sessions: readonly { readonly visible?: boolean; readonly agentId: string; readonly number?: string; readonly role?: string;
-      readonly model?: string; readonly migrating?: boolean }[]; readonly limit?: { readonly count: number; readonly full: boolean } }
+      readonly model?: string; readonly migrating?: boolean }[]; readonly limit?: { readonly count: number; readonly full: boolean };
+      readonly target?: { readonly agentId: string; readonly number: string } | null }
   | { readonly type: "conversation.rebound"; readonly agentId: string; readonly conversationId: string }
   | { readonly type: "host.notice"; readonly level: "info" | "warning" | "error"; readonly text: string };
 
@@ -44,6 +48,13 @@ export interface OwnerSessionController {
   forgetSession(agentId: string): void;
   resetSession(agentId: string): Promise<{ readonly conversationId: string } | undefined>;
   compactSession(agentId: string): Promise<OwnerCompaction>;
+  /** Whether messages wait for the chat's own session (a single's queue). */
+  readonly queueLength?: number;
+  /** Moves a session between single and owner through the plugin (`owner-detach|owner-join`); refusals carry their `code`. */
+  moveSession(transition: "detach" | "join", agentId: string): Promise<{ readonly number?: string; readonly targetCleared?: boolean }>;
+  /** Holds the chat's `#N` target through the plugin (`conductor_queue.py target`); refusals carry their `code`. */
+  holdTarget(request: { readonly text: string; readonly messageId?: string } | { readonly number: number }):
+    Promise<{ readonly directive: boolean; readonly target?: { readonly agentId: string; readonly number: string }; readonly body: string }>;
 }
 
 /** One chat as far as its owner sessions need it (the chat manager's panel). */
@@ -59,6 +70,10 @@ export interface OwnerSessionPanel extends OwnerChatPanel {
 export interface OwnerSessionCenter {
   sessionIdentities(root: string, chatId: string): readonly { readonly agentId: string; readonly number?: string; readonly closed?: true }[];
   sessionDisplay(root: string): { readonly count: number; readonly agentIds: readonly string[]; readonly canAdd: boolean };
+  /** The chat's held `#N` target; undefined for automatic assignment. */
+  sessionTarget(root: string, chatId: string): { readonly agentId: string; readonly number: string } | undefined;
+  /** Reads the project's owner set again; the chats show what changed. */
+  refreshOwners(root: string): Promise<void>;
   sessionsFull(root: string): boolean;
   addSession(root: string, chatId: string, agentId: string): Promise<string | undefined>;
   setSessionClosed(root: string, chatId: string, agentId: string, closed: boolean): Promise<boolean>;
@@ -91,7 +106,20 @@ export interface OwnerSessionActionsPort<P extends OwnerSessionPanel> {
   requestRoom(panel: P): Promise<void>;
   /** A modal question; the chosen action, or undefined when dismissed. */
   confirm(text: string, detail: string, ...actions: string[]): Promise<string | undefined>;
+  /** One of several choices (the conductor chat a single joins); undefined when dismissed. */
+  pick<T>(placeholder: string, items: readonly { readonly label: string; readonly description?: string; readonly value: T }[]): Promise<T | undefined>;
+  /** Opens a single chat on an existing session, with the model it ran on as an owner. */
+  openSingle(root: string, agentId: string, title: string, model?: { readonly model?: string; readonly reasoningEffort?: ChatPanelState["reasoning"] }): Promise<void>;
+  /** Reads the chat's conversation again from the runtime (its sessions changed). */
+  restoreHistory(panel: P): Promise<void>;
+  /** The run IDs of a session's current conversation, newest pages first, for a chat that stops showing them. */
+  sessionRuns(panel: P, agentId: string): Promise<readonly string[]>;
+  /** Closes a chat's window; its records stay. */
+  closePanel(panel: P): void;
 }
+
+/** The plugin's refusals of a move, as the chat words them. */
+const MOVE_REFUSALS: Readonly<Record<string, string>> = { owner_busy: "ownerMove.busy" };
 
 export class OwnerSessionActions<P extends OwnerSessionPanel> {
   /** Output arrives per streamed chunk; the session list is rebuilt at most once per interval for it. */
@@ -115,6 +143,116 @@ export class OwnerSessionActions<P extends OwnerSessionPanel> {
       case "session.close": await this.close(managed, message.agentId); return;
       case "session.reset": await this.resetOwnerSession(managed, message.agentId); return;
       case "session.compact": await this.compactOwnerSession(managed, message.agentId); return;
+      case "conductor.target": await this.holdTarget(managed, message); return;
+      case "session.join": await this.join(managed); return;
+    }
+  }
+
+  /**
+   * An owner leaves its conductor chat as a single (사용자님 2026-12-05, messages 54b69f92 and 27b4de82): the same session
+   * (its conversation and model) opens in a single chat, and its questions and answers show there instead of in the owner
+   * window and this chat. The plugin refuses while it works or has waiting messages; the Human tries again later.
+   */
+  private async detach(managed: P, agentId: string): Promise<void> {
+    const root = managed.state.projectRoot;
+    const session = root && this.host.conductor(managed.state) && agentId !== managed.state.agentId
+      ? this.host.center().sessionIdentities(root, managed.state.panelId).find(item => item.agentId === agentId) : undefined;
+    if (!root || !session) throw new Error(localize("ownerMove.unavailable"));
+    const name = session.number ?? agentId;
+    await this.host.ensureController(managed);
+    const controller = managed.controller;
+    if (!controller) throw new Error(localize("ownerMove.unavailable"));
+    if (controller.sessionRunning(agentId)) throw new Error(localize("ownerMove.busy", name));
+    const runs = await this.host.sessionRuns(managed, agentId).catch(() => []);
+    await this.move(controller, "detach", agentId, name, root);
+    hostLog.info("session.detached", { panelId: managed.state.panelId, agentId, number: session.number });
+    const model = managed.state.sessionModels?.[agentId];
+    await this.host.center().refreshOwners(root).catch(error => hostLog.warn("session.detach.refresh.failed", { error: describeError(error) }));
+    await this.host.post(managed, { type: "timeline.forget", agentId, runIds: runs });
+    this.postSessions(managed, true);
+    await this.host.openSingle(root, agentId, name, model ? { ...(model.model ? { model: model.model } : {}),
+      ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}) } : undefined);
+  }
+
+  /**
+   * A single joins a conductor chat as its owner with the next number (사용자님 2026-12-05): its earlier questions show in
+   * the owner window and its answers in the conductor chat, and this single chat closes. With several conductor chats
+   * open the Human picks one.
+   */
+  private async join(managed: P): Promise<void> {
+    const answer = (fields: { readonly joined: boolean; readonly error?: string }) => this.host.post(managed, { type: "session.join.result", ...fields });
+    try {
+      const root = managed.state.projectRoot, agentId = managed.state.agentId;
+      if (!root || !agentId || this.host.conductor(managed.state)) throw new Error(localize("ownerMove.unavailable"));
+      if (managed.controller?.sessionRunning(agentId) || (managed.controller?.queueLength ?? 0) > 0) throw new Error(localize("ownerMove.busy", managed.state.title || agentId));
+      const chats = [...this.host.panels()].filter(panel => !panel.disposed && panel !== managed && panel.state.projectRoot === root && panel.state.agentId
+        && this.host.conductor(panel.state) && !this.host.removed(panel.state));
+      if (!chats.length) throw new Error(localize("ownerMove.noConductor"));
+      const target = chats.length === 1 ? chats[0] : await this.host.pick(localize("ownerMove.pick"),
+        chats.map(panel => ({ label: panel.state.title, description: panel.state.agentId, value: panel })));
+      if (!target) { await answer({ joined: false }); return; }
+      await this.host.ensureController(target);
+      if (!target.controller) throw new Error(localize("ownerMove.unavailable"));
+      const moved = await this.move(target.controller, "join", agentId, managed.state.title || agentId, root);
+      hostLog.info("session.joined", { panelId: target.state.panelId, agentId, number: moved.number });
+      // The owner keeps the model it ran on as a single.
+      if (managed.state.model) {
+        target.state = { ...target.state, sessionModels: { ...target.state.sessionModels,
+          [agentId]: { model: managed.state.model, ...(managed.state.reasoning ? { reasoningEffort: managed.state.reasoning } : {}) } } };
+        await this.host.remember(target.state);
+      }
+      await this.host.center().refreshOwners(root).catch(error => hostLog.warn("session.join.refresh.failed", { error: describeError(error) }));
+      await answer({ joined: true });
+      this.host.closePanel(managed);
+      await this.host.restoreHistory(target);
+      this.postSessions(target, true);
+      if (moved.number) await this.host.post(target, { type: "host.notice", level: "info", text: localize("ownerMove.joined", moved.number) });
+      this.host.reveal(target);
+    } catch (error) {
+      hostLog.info("session.join.refused", { panelId: managed.state.panelId, code: String((error as { code?: unknown }).code ?? "error") });
+      await answer({ joined: false, error: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+  }
+
+  private async move(controller: OwnerSessionController, transition: "detach" | "join", agentId: string, name: string, root: string) {
+    try { return await controller.moveSession(transition, agentId); }
+    catch (error) {
+      const code = String((error as { code?: unknown }).code ?? ""), key = MOVE_REFUSALS[code];
+      if (key) throw Object.assign(new Error(localize(key, name)), { code });
+      if (code === "owner_limit_reached") throw Object.assign(new Error(localize("sessionTabs.add.full", String(this.host.center().sessionDisplay(root).count))), { code });
+      throw Object.assign(new Error(localize("ownerMove.failed", error instanceof Error ? describeLocalizedMessage(error.message) ?? error.message : String(error))), { code });
+    }
+  }
+
+  /**
+   * `#N` in a conductor chat's composer (사용자님 2026-12-05, messages 4d4c56fe and a37eb250): the plugin reads the message
+   * and holds the target; the chat shows the target and sends the message's rest. A refusal is shown at the composer and
+   * changes nothing. The answer always reaches the composer, which waits for it before sending.
+   */
+  private async holdTarget(managed: P, message: Extract<OwnerSessionRequest, { type: "conductor.target" }>): Promise<void> {
+    const answer = (fields: Omit<Extract<OwnerSessionMessage, { type: "conductor.target.result" }>, "type" | "requestId">) =>
+      this.host.post(managed, { type: "conductor.target.result", requestId: message.requestId, ...fields });
+    const root = managed.state.projectRoot;
+    try {
+      if (!root || !this.host.conductor(managed.state)) throw Object.assign(new Error(localize("ownerTarget.unavailable")), { code: "target_unavailable" });
+      await this.host.ensureController(managed);
+      const controller = managed.controller;
+      if (!controller) throw Object.assign(new Error(localize("ownerTarget.unavailable")), { code: "target_unavailable" });
+      const held = await controller.holdTarget(message.text !== undefined ? { text: message.text, ...(message.messageId ? { messageId: message.messageId } : {}) }
+        : { number: message.number ?? 0 });
+      hostLog.info("session.target", { panelId: managed.state.panelId, directive: held.directive, target: held.target?.number ?? "auto" });
+      if (held.directive) await this.host.center().refreshOwners(root).catch(error => hostLog.warn("session.target.refresh.failed", { error: describeError(error) }));
+      await answer({ directive: held.directive, body: held.body, ...(held.target ? { target: held.target } : {}) });
+      this.postSessions(managed, true);
+    } catch (error) {
+      const code = String((error as { code?: unknown }).code ?? "");
+      const wanted = message.text !== undefined ? /^\s*#(\d+)/.exec(message.text)?.[1] : String(message.number ?? 0);
+      const number = wanted !== undefined ? "A" + String(Number(wanted)).padStart(2, "0") : "";
+      const key = TARGET_REFUSALS[code];
+      hostLog.info("session.target.refused", { panelId: managed.state.panelId, code: code || "error" });
+      await answer({ ...(code ? { code } : {}), error: key ? localize(key, number)
+        : localize("ownerTarget.failed", error instanceof Error ? describeLocalizedMessage(error.message) ?? error.message : String(error)) });
     }
   }
 
@@ -188,11 +326,13 @@ export class OwnerSessionActions<P extends OwnerSessionPanel> {
    */
   public async windowRequest(root: string, request: OwnerWindowRequest): Promise<void> {
     const target = await this.conductorPanel(root, request.chatId, request.type === "work.session.close" || request.type === "work.session.reset" || request.type === "work.session.compact"
+      || request.type === "work.session.detach"
       || request.type === "work.session.stop" || request.type === "work.session.model" || request.type === "work.query.cancel");
     if (!target) throw new Error(localize("requests.chatClosed"));
     if (request.type === "work.session.close") { await this.host.dispatch(target, { type: "session.close", agentId: request.agentId }); return; }
     if (request.type === "work.session.reset") { await this.host.dispatch(target, { type: "session.reset", agentId: request.agentId }); return; }
     if (request.type === "work.session.compact") { await this.host.dispatch(target, { type: "session.compact", agentId: request.agentId }); return; }
+    if (request.type === "work.session.detach") { await this.detach(target, request.agentId); return; }
     if (request.type === "work.session.stop") { await this.stopOwnerSession(target, request.agentId); return; }
     if (request.type === "work.session.model") { await this.host.setModel(target, request); return; }
     if (request.type === "work.query.cancel") { await this.host.cancelQuery(target, request.messageId); return; }
@@ -237,10 +377,12 @@ export class OwnerSessionActions<P extends OwnerSessionPanel> {
     // "+" adds no session once the plugin refuses another owner (`canAddOwner`, the project's owner limit; Human
     // 2026-11-14, message 32f4b0f5).
     const limit = { count: display.count, full: !display.canAdd };
-    const signature = JSON.stringify([sessions, limit]);
+    // The held `#N` target the composer shows (사용자님 2026-12-05); null is automatic assignment.
+    const target = center.sessionTarget(managed.state.projectRoot, managed.state.panelId) ?? null;
+    const signature = JSON.stringify([sessions, limit, target]);
     if (!force && managed.sessionsSignature === signature) return;
     managed.sessionsSignature = signature;
-    void this.host.post(managed, { type: "chat.sessions", sessions, limit });
+    void this.host.post(managed, { type: "chat.sessions", sessions, limit, target });
     center.ownersChanged(managed.state.projectRoot);
   }
 

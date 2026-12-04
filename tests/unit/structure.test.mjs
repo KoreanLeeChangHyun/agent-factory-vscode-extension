@@ -399,16 +399,19 @@ test("terminal commands and extension-aware diffs use VS Code TextMate highlight
   assert.match(syntaxHighlighter, /"\.py": "python"/);
   assert.match(chatScript, /applySyntaxHighlighting\(commandCode, command, "bash"\)/);
   assert.match(chatScript, /highlighter\.languageForPath\(item\.path\)/);
-  assert.match(chatScript, /renderHighlightedTokens\(element, tokens, inline \? "" : entry\.prefix\)/);
+  // The diff view keeps the +/- sign in its own column, so the highlighted tokens replace only the line's source text.
+  assert.match(chatScript, /renderHighlightedTokens\(element, tokens\)/);
   assert.match(chatScript, /span\.textContent = token\.content/);
 });
 
-test("Git changes render a bounded unified diff preview with file statistics", function () {
+test("Git changes render one bounded unified diff view with file statistics", function () {
   assert.match(chatScript, /renderGitDiff\(detail, row\.diff, row\.target, event\.phase\)/);
   assert.match(chatScript, /t\("ui\.edited"\) \+ \(files\.length === 1 \? files\[0\]\.path/);
-  assert.match(chatScript, /summary\.textContent = t\("ui\.view\.git\.diff"\)/);
-  assert.match(chatScript, /line\.startsWith\("@@"\)/);
-  assert.match(chatStyles, /\.git-diff-preview pre/);
+  // The opened activity row is the one fold, so the diff view is not a second <details> inside it.
+  assert.match(chatScript, /view\.className = "git-diff-view"/);
+  assert.doesNotMatch(chatScript, /git-diff-preview/);
+  assert.match(chatScript, /header\.className = "git-diff-line git-diff-hunk"/);
+  assert.match(chatStyles, /\.git-diff-view \{[^}]*max-height: min\(24em, 50vh\);[^}]*overflow: auto;/);
   assert.match(chatStyles, /\.git-diff-addition/);
   assert.match(chatStyles, /\.git-diff-deletion/);
   assert.match(chatStyles, /\.git-diff-hunk/);

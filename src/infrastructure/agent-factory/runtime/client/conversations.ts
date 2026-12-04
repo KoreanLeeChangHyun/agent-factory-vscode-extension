@@ -12,6 +12,7 @@ import { diagnostics, describeError } from "../../../../common/diagnostics";
 import { localize } from "../../../../common/localization";
 import type { ConversationWorktree, GoalAction, NativeGoal, SavedConversation, WorktreeOptions, WorktreeRepository } from "../../../../common/types/agent-runtime";
 import type { HistoryFork } from "../../../../common/types/screen-snapshot";
+import { detachedSession, joinedSessions } from "../../../../modules/conductor/index";
 import { endsCurrentConversation, historyPage, savedConversations } from "../../../../modules/timeline";
 import type { HomeRun } from "../../../../protocol/features/control-center";
 import { isMissingFile } from "../managed-files";
@@ -211,11 +212,15 @@ export async function chatSessionIds(client: ClientCore, primaryAgentId: string)
   if (!MANAGED_ID.test(primaryAgentId)) throw new Error(localize("ui.invalid.main.agent.identifier"));
   const location = await client.location();
   const prefix = primaryAgentId + "-c";
-  const internal = (await client.managedDirectoryEntries(location.agentsRoot)).flatMap(entry => {
+  const entries = await client.managedDirectoryEntries(location.agentsRoot);
+  // Its own `-c<N>` sessions it did not detach as singles, then the sessions that joined it (`modules/conductor` membership).
+  const internal = entries.flatMap(entry => {
     const index = entry.isDirectory() && entry.name.startsWith(prefix) ? entry.name.slice(prefix.length) : "";
-    return /^[1-9]\d{0,3}$/.test(index) && MANAGED_ID.test(entry.name) ? [[Number(index), entry.name] as const] : [];
+    return /^[1-9]\d{0,3}$/.test(index) && MANAGED_ID.test(entry.name) && !detachedSession(entry.name) ? [[Number(index), entry.name] as const] : [];
   });
-  return [primaryAgentId, ...internal.sort((left, right) => left[0] - right[0]).map(([, agentId]) => agentId)];
+  const present = new Set(entries.filter(entry => entry.isDirectory()).map(entry => entry.name));
+  const joined = joinedSessions(primaryAgentId).filter(agentId => present.has(agentId) && MANAGED_ID.test(agentId));
+  return [primaryAgentId, ...internal.sort((left, right) => left[0] - right[0]).map(([, agentId]) => agentId), ...joined];
 }
 
 /**

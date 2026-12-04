@@ -16,7 +16,8 @@ import type { ConversationHistory, ExecutionOptions } from "../../common/types/a
 import type { RequestView } from "../../protocol/features/control-center";
 import { inputDispatchId, LedgerRefusal, type QueuedMessage } from "../chat-queue/index";
 import { SessionDecisions, type DecisionEvents, type DecisionRuntime } from "../decisions/index";
-import { routerModel, routingFallback, routingMessage, routingSelection, RoutingRefusal, type ConductorRouter, type RoutingDecision, type RoutingMove, type RoutingState } from "./routing";
+import { routerModel, routingFallback, routingMessage, routingSelection, RoutingRefusal, type ConductorRouter, type RoutingDecision, type RoutingMove, type RoutingState, type SessionMove, type SessionMoveResult, type TargetRequest, type TargetResult } from "./routing";
+import { detachedSession, joinedPrimary } from "./membership";
 
 // Routing writes under the controller's diagnostics scope, as it did inside the controller.
 const log = diagnostics("controller");
@@ -114,13 +115,19 @@ const PRIMARY_MAIN_ID = /^main-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
  * deleted; a standard primary identity still marks the derived session as internal.
  */
 export function isInternalMainSession(agentId: string, knownAgentIds: ReadonlySet<string> = new Set()): boolean {
+  // A session that joined a conductor chat answers in it; one its chat detached is a single with a window of its own.
+  if (joinedPrimary(agentId)) return true;
+  if (detachedSession(agentId)) return false;
   const match = INTERNAL_SESSION.exec(agentId);
   return Boolean(match && (knownAgentIds.has(match[1]!) || PRIMARY_MAIN_ID.test(match[1]!)));
 }
 
-/** The primary an internal session's identity (`<primary>-c<N>`) is derived from; undefined for any other identity. */
+/**
+ * The primary of the chat an internal session belongs to: the conductor chat it joined, else the primary its identity
+ * (`<primary>-c<N>`) is derived from unless that chat detached it; undefined for any other identity (`membership.ts`).
+ */
 export function internalSessionPrimary(agentId: string): string | undefined {
-  return INTERNAL_SESSION.exec(agentId)?.[1];
+  return joinedPrimary(agentId) ?? (detachedSession(agentId) ? undefined : INTERNAL_SESSION.exec(agentId)?.[1]);
 }
 
 /** Another internal Main session of this chat; its agent ID is derived from the primary so a restart finds it again. */
@@ -429,6 +436,35 @@ export abstract class RoutedSessions<TItem extends RoutedItem> extends SessionDe
     });
   }
 
+  /**
+   * Holds this conductor chat's target from `#N` (사용자님 2026-12-05, messages 4d4c56fe and a37eb250): the plugin reads
+   * the message, keeps the target in its owner set and returns the rest of the message, which the composer then sends
+   * like any message, so it is routed to that target. A refusal (`RoutingRefusal`) changes nothing.
+   */
+  public async holdTarget(request: TargetRequest): Promise<TargetResult> {
+    if (!this.options.router || this.options.conductorChat !== true) throw new RoutingRefusal("target_unavailable", localize("ownerTarget.unavailable"));
+    if (!this.agentId) throw new RoutingRefusal("target_unknown", localize("ownerTarget.unavailable"));
+    const result = await this.options.router.target(this.agentId, this.options.chatId ?? this.agentId, request);
+    log.info("routing.target", { agentId: this.agentId, directive: result.directive, target: result.target?.number ?? "auto" });
+    return result;
+  }
+
+  /**
+   * Moves a session between single and owner through the plugin (사용자님 2026-12-05, messages 54b69f92 and 27b4de82). A
+   * detached owner leaves this chat's sessions; a joined single becomes one of them under its own identity.
+   */
+  public async moveSession(transition: SessionMove, agentId: string): Promise<SessionMoveResult> {
+    if (!this.options.router?.move || this.options.conductorChat !== true || !this.agentId) throw new RoutingRefusal("owner_unavailable", localize("ownerMove.unavailable"));
+    const result = await this.options.router.move(transition, this.agentId, agentId);
+    log.info("routing.move", { agentId: this.agentId, transition, session: agentId, number: result.number });
+    const index = this.lanes.findIndex(lane => lane.agentId === agentId);
+    if (transition === "detach") {
+      if (index >= 0) this.lanes.splice(index, 1);
+      this.topics.delete(agentId);
+    } else if (index < 0) this.lanes.push({ agentId, created: true, busy: false, cancelRequested: false, followUps: [] });
+    return result;
+  }
+
   /** What this window knows of the chat's sessions now, for the plugin's decision (`--state-json`). */
   protected routingState(moving = false): RoutingState {
     const listed = new Map((this.options.sessionOwners?.() ?? []).map(owner => [owner.agentId, owner]));
@@ -595,6 +631,7 @@ function routingExplanation(decision: RoutingDecision): string | undefined {
     case "sessionTab": return localize("routing.sessionTab");
     case "interview": return localize("routing.interview");
     case "addressed": return localize("routing.addressed", decision.addressedNumber ?? decision.number ?? decision.agentId);
+    case "target": return localize("routing.target", decision.heldTarget ?? decision.number ?? decision.agentId);
     case "newSessionTab": return localize("routing.newSessionTab");
     case "fallback-unavailable": return localize("routing.fallback.unavailable");
     case "fallback-stalled": return localize("routing.fallback.stalled");

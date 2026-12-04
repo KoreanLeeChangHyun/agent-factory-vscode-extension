@@ -52,11 +52,11 @@ export interface RoutingMessage {
 }
 
 /** How the plugin placed the message (`decided` routing-log fields). */
-export type RoutingMethod = "pinned" | "addressed" | "newSessionTab" | "router" | "fallback-unavailable" | "fallback-stalled"
+export type RoutingMethod = "pinned" | "addressed" | "target" | "newSessionTab" | "router" | "fallback-unavailable" | "fallback-stalled"
   | "primary-idle" | "sessionsFull" | "new" | "ownWork" | "primary";
 
 /** Why the destination was chosen, for the chat to word (`reasonCode`); the router's own words are `reason`. */
-export type RoutingReasonCode = "sessionTab" | "interview" | "addressed" | "newSessionTab" | "fallback-unavailable" | "fallback-stalled";
+export type RoutingReasonCode = "sessionTab" | "interview" | "addressed" | "target" | "newSessionTab" | "fallback-unavailable" | "fallback-stalled";
 
 export interface RoutingDecision {
   readonly agentId: string;
@@ -72,6 +72,8 @@ export interface RoutingDecision {
   readonly reason?: string;
   readonly reasonCode?: RoutingReasonCode;
   readonly addressedNumber?: string;
+  /** The chat's held `#N` target that took the message. */
+  readonly heldTarget?: string;
   readonly routerModel?: string;
   readonly durationMs?: number;
   /** What the receiving session is told: a named session that was hidden, closed or not found. */
@@ -99,11 +101,40 @@ export class RoutingRefusal extends Error {
   public constructor(public readonly code: string, message: string) { super(message); }
 }
 
+/**
+ * What the Human asked of the chat's held target (사용자님 2026-12-05, messages 4d4c56fe and a37eb250): a message whose
+ * leading `#N` the plugin reads (`text`), or `#number` itself (the composer's target chip returns to `#0`).
+ */
+export type TargetRequest = { readonly text: string; readonly messageId?: string } | { readonly number: number };
+
+/** The plugin's answer (`conductor_queue.py target`): the held target now and the rest of the message to send. */
+export interface TargetResult {
+  /** The text started with `#N`; false leaves the target and the message as they were. */
+  readonly directive: boolean;
+  /** The held owner, or undefined for automatic assignment (`#0`). */
+  readonly target?: { readonly agentId: string; readonly number: string };
+  /** The message after its `#N`, to send to the target; empty when the message only set the target. */
+  readonly body: string;
+}
+
 /** The plugin's routing of one conductor chat, named by its first session. */
 export interface ConductorRouter {
   route(primary: string, chatId: string, message: RoutingMessage, state: RoutingState): Promise<RoutingResult>;
   reroute(primary: string, chatId: string, state: RoutingState): Promise<readonly RoutingMove[]>;
+  /** Holds the chat's target from `#N` (refusals: `target_unknown`, `target_closed`, `target_hidden`). */
+  target(primary: string, chatId: string, request: TargetRequest): Promise<TargetResult>;
+  /**
+   * Moves a session between single and owner (`owner-detach|owner-join`, 사용자님 2026-12-05): the same session leaves the
+   * chat as a single or joins it with the next number. Refusals: `owner_busy`, `owner_unknown`, `owner_member`,
+   * `owner_has_owners`, `owner_not_single`, `owner_primary`, `owner_limit_reached`.
+   */
+  move?(transition: SessionMove, primary: string, session: string): Promise<SessionMoveResult>;
 }
+
+export type SessionMove = "detach" | "join";
+
+/** The plugin's answer to a move: the number the session had (detach) or got (join); whether the held target went to `#0`. */
+export interface SessionMoveResult { readonly number?: string; readonly targetCleared?: boolean }
 
 /** The plugin router over its CLI (`conductor_queue.py`). */
 export function pluginRouter(command: LedgerCommand): ConductorRouter {
@@ -127,6 +158,18 @@ export function pluginRouter(command: LedgerCommand): ConductorRouter {
     reroute: async (primary, chatId, state) => {
       const document = await call(["reroute", ...common(primary, chatId, state)]);
       return Array.isArray(document.moved) ? document.moved as RoutingMove[] : [];
+    },
+    target: async (primary, chatId, request) => {
+      const given = "text" in request ? ["--text", request.text, ...(request.messageId ? ["--message-id", request.messageId] : [])]
+        : ["--number", String(request.number)];
+      const document = await call(["target", "--agent", primary, "--chat-id", chatId, ...given]);
+      const held = document.target as { agentId?: unknown; number?: unknown } | null | undefined;
+      return { directive: document.directive === true, body: typeof document.body === "string" ? document.body : "",
+        ...(held && typeof held.agentId === "string" && typeof held.number === "string" ? { target: { agentId: held.agentId, number: held.number } } : {}) };
+    },
+    move: async (transition, primary, session) => {
+      const document = await call([transition === "detach" ? "owner-detach" : "owner-join", "--agent", primary, "--session", session, "--actor", "human"]);
+      return { ...(typeof document.number === "string" ? { number: document.number } : {}), ...(document.targetCleared === true ? { targetCleared: true } : {}) };
     }
   };
 }

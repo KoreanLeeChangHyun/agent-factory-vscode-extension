@@ -147,7 +147,76 @@ async function checkComposerRendering(page) {
   assert.equal(await page.locator('#goal-send-icon').isVisible(), false);
   await emit({ type: 'goal.updated', goal: null });
   await emit({ type: 'run.state', running: false });
+  await checkComposerLayout(page, emit, settle);
   console.log('Composer rendering: 100 queued messages, 20 input frames, 0 queue child mutations; lazy queue, recovery and send/stop controls passed.');
+}
+
+// Orca-style composer layout (2026-12-05): one primary send/stop button, a one-row toolbar whose lowest-priority controls
+// move into the "more" menu, and status, feedback and attachments that do not push the conversation.
+async function checkComposerLayout(page, emit, settle) {
+  await page.setViewportSize({ width: 820, height: 900 });
+  await page.locator('#prompt').fill('');
+  await settle();
+  const send = page.locator('#send-button');
+  const look = () => send.evaluate(node => ({ state: node.dataset.state, background: getComputedStyle(node).backgroundColor }));
+  const idle = await look();
+  await emit({ type: 'run.state', running: true });
+  await settle();
+  const stop = await look();
+  await page.locator('#prompt').fill('next');
+  await settle();
+  const queued = await look();
+  assert.deepEqual([idle.state, stop.state, queued.state], ['send', 'stop', 'queue']);
+  assert.ok(stop.background === idle.background && queued.background === idle.background, 'Send, stop and queue share one primary look');
+  await page.locator('#prompt').fill('');
+  await emit({ type: 'run.state', running: false });
+  await settle();
+
+  // The status row floats above the composer: feedback takes its place instead of adding a row.
+  const region = () => page.locator('.composer-region').evaluate(node => Math.round(node.getBoundingClientRect().height));
+  await emit({ type: 'host.initialize', role: 'main', runtimeAvailable: true, running: false,
+    capabilities: { send: { taskModes: ['direct'] }, submit: { taskModes: ['direct'] } } });
+  await settle();
+  const resting = await region();
+  await send.click();
+  await page.waitForFunction(() => !document.querySelector('#input-feedback').hidden);
+  // Feedback is never cut short: it takes the floating status row's place, and a wrapped message grows upward over the
+  // transcript, so the composer never moves.
+  assert.equal(await region(), resting, 'Input feedback does not grow the composer');
+  assert.equal(await page.locator('.agent-progress-dock').isVisible(), false, 'Input feedback takes the status row');
+  await page.locator('#prompt').fill('x');
+  await page.locator('#prompt').fill('');
+
+  // Attachments stay one row of equal chips, whatever their kind.
+  const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await emit({ type: 'attachments.restored', attachments: [
+    { target: 'composer', id: 'layout-a', kind: 'image', name: 'first.png', uri: 'file:///first.png', previewUri: pixel },
+    { target: 'composer', id: 'layout-b', kind: 'image', name: 'second.png', uri: 'file:///second.png', previewUri: pixel },
+    { target: 'composer', id: 'layout-c', kind: 'file', name: 'notes.md', uri: 'file:///notes.md' }] });
+  await settle();
+  const chips = await page.locator('#attachment-list > .attachment-chip').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()).map(box => [Math.round(box.top), Math.round(box.height)]));
+  assert.equal(chips.length, 3);
+  assert.ok(chips.every(([top, height]) => top === chips[0][0] && height === chips[0][1] && height <= 32), 'Attachment chips share one compact row');
+  assert.ok(await region() - resting <= 40, 'Attachments add at most one chip row');
+  for (const id of ['layout-a', 'layout-b', 'layout-c']) await emit({ type: 'attachment.rejected', id });
+  await settle();
+
+  // Narrow: one toolbar row; the lowest-priority controls move into the menu, Esc closes only the menu.
+  await page.setViewportSize({ width: 360, height: 900 });
+  await page.waitForFunction(() => !document.querySelector('.composer-more').hidden);
+  const rows = await page.locator('.composer-actions').evaluate(toolbar => new Set([...toolbar.querySelectorAll('button')]
+    .filter(button => button.offsetParent && !button.closest('#composer-more-menu')).map(button => Math.round(button.getBoundingClientRect().top))).size);
+  assert.equal(rows, 1, 'The narrow toolbar keeps one row');
+  assert.equal(await page.locator('#composer-more-menu > #auto-scroll-button').count(), 1, 'The scroll switch is the first control to move');
+  await page.locator('#composer-more-button').click();
+  assert.equal(await page.locator('#composer-more-button').getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.locator('#composer-more-menu').isVisible(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#composer-more-menu').isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'composer-more-button', 'Esc returns to the more button');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForFunction(() => document.querySelector('.composer-more').hidden);
+  assert.equal(await page.locator('.composer-actions-start > #auto-scroll-button').count(), 1, 'Wide toolbars take the controls back');
 }
 async function checkPendingQueueHeader(page) {
   for (const language of ['en', 'ko']) for (const count of [0, 1, 3]) {

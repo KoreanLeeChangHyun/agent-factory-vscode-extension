@@ -9,7 +9,7 @@ globalThis.AgentFactoryChat.composer = function (host) {
 
   const {
     state, t, vscode, prompt, inputFeedback, chatBlockComments,
-    chatSessionTabs, chatSessionMentions, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
+    chatSessionTabs, chatSessionMentions, chatOwnerTarget, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
     chatAgentSettings, chatSecureInput,
     taskModeNames, enterAction, currentCapabilities, singleSettings, workIsolationActive, appendNotice, secureMessage,
     createId, saveComposerSettings, renderAll, resizePrompt, persist
@@ -67,7 +67,36 @@ globalThis.AgentFactoryChat.composer = function (host) {
     return true;
   }
 
+  /**
+   * "#N" at the start of a conductor chat's message (사용자님 2026-12-05, messages 4d4c56fe and a37eb250): the plugin reads
+   * it and holds owner AN (or, for "#0", automatic assignment) as the chat's target; only then is the rest sent like any
+   * message, so it goes to that target. "#N" alone sends nothing. A refused number (no such owner, closed or hidden)
+   * leaves the target and the draft as they are and says why under the composer.
+   */
+  function holdTarget(action, workflow) {
+    if (chatOwnerTarget.pending() || !state.runtimeAvailable) return undefined;
+    const draft = prompt.value;
+    inputFeedback.hidden = true;
+    chatOwnerTarget.request({ text: draft.trim() }).then(answer => {
+      if (answer.error) { inputFeedback.textContent = answer.error; inputFeedback.hidden = false; prompt.focus(); return; }
+      // The Human changed the draft while the plugin answered: the target is held, the new draft stays as written.
+      if (prompt.value !== draft) return;
+      const rest = answer.directive ? answer.body || "" : draft;
+      if (rest.trim() || state.attachments.length || chatBlockComments?.count()) {
+        prompt.value = rest;
+        submit.targetHeld = true;
+        try { submit(action, workflow); } finally { submit.targetHeld = false; }
+        return;
+      }
+      prompt.value = ""; state.draft = "";
+      resizePrompt(); persist(); renderAll();
+    });
+    return undefined;
+  }
+
   function submit(action = "direct", workflow = "normal", asGoal = false, choiceAnswer = null, docsAudit = false, intentAnswer = undefined, interviewAnswer = undefined) {
+    if (choiceAnswer === null && !docsAudit && intentAnswer === undefined && !asGoal && !submit.fanout && !submit.resendTo && !submit.targetHeld
+      && !chatSessionTabs.room?.() && chatOwnerTarget?.directive?.(prompt.value)) return holdTarget(action, workflow);
     // The owners' room composer speaks to every owner (Human 2026-11-16: "공지는 필요 없고 전체 멘션이 필요한거라"): a
     // message sent while the room is open is sent exactly as one typed with "@전체".
     const mentionable = choiceAnswer === null && !docsAudit && intentAnswer === undefined && state.role === "main" && !submit.fanout && !asGoal;
@@ -107,8 +136,10 @@ globalThis.AgentFactoryChat.composer = function (host) {
       // An open interview takes the reply from any tab; only a mention of another session sends it elsewhere.
       const mentioned = chatSessionMentions.target?.(prompt.value.trim());
       const pendingIntent = chatInterview.pendingIntentAnswer();
-      // A copy of a group or "@전체" mention is that session's own message, never an interview answer.
-      if (!submit.fanout && (!mentioned || mentioned === pendingIntent?.agentId)) intentAnswer = pendingIntent;
+      // A copy of a group or "@전체" mention is that session's own message, never an interview answer. A target held with
+      // "#N" comes before an open interview of another owner (사용자님 2026-12-05): the message goes to the target.
+      const held = chatOwnerTarget?.current?.()?.agentId;
+      if (!submit.fanout && (!mentioned || mentioned === pendingIntent?.agentId) && (mentioned || !held || held === pendingIntent?.agentId)) intentAnswer = pendingIntent;
     }
     // Performer chats are for viewing: instructions go through the conductor. Answers to a performer's own question still pass.
     if (state.role !== "main" && choiceAnswer === null) return;

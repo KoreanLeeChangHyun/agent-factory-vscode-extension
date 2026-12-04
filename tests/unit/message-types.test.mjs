@@ -47,6 +47,7 @@ const validatedButNotHandled = [
   {type:"work.session.close", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window closes an owner; the window hands it to that chat as its own session.close."},
   {type:"work.session.reset", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window resets one owner's conversation; the window hands it to that chat as its own session.reset."},
   {type:"work.session.compact", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window compacts one owner's conversation; the window hands it to that chat as its own session.compact."},
+  {type:"work.session.detach", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window detaches an owner as a single; the window hands it to that conductor chat's owner actions, which open the single chat."},
   {type:"work.session.stop", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window stops one owner's running turn; the window hands it to that chat's controller."},
   {type:"work.session.model", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window sets one owner's model; the window hands it to that chat's panel state."},
   {type:"work.query.cancel", source:"src/infrastructure/vscode/windows/control-center-window.ts", reason:"The owner window cancels one waiting query; the window hands it to that chat's queue withdrawal."},

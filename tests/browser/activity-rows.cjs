@@ -193,7 +193,9 @@ async function checkActivityRows(page) {
     assert.ok((await row('rows-mixed-failure').boundingBox()).height <= lineHeight + 1);
   }
   await row('rows-mixed-failure').click();
-  assert.equal(await mixed.locator('.terminal-output-preview').textContent(), mixedOutput);
+  // The row's one disclosure shows the whole output at once (stream lane 2026-12-05: no fold inside it).
+  assert.equal(await mixed.locator('.act-detail .act-output .terminal-command-output').textContent(), mixedOutput);
+  assert.equal(await mixed.locator('.act-detail details, .act-detail .bash-command-toggle').count(), 0, 'Nothing folds inside an opened row');
   await row('rows-mixed-failure').click();
   await emit({ type: 'run.activity', id: 'rows-brace-failure', category: 'command', phase: 'failed',
     text: 'cat package.json', exitCode: 1, output: '{\n  "name": "example"\n}' });
@@ -249,10 +251,11 @@ async function checkActivityRows(page) {
   await row('rows-indented').click();
   const detail = page.locator('[data-id="rows-indented"] .act-detail');
   await detail.locator('.syntax-code span').first().waitFor({ state: 'attached' });
-  await detail.locator('.bash-command-toggle').click();
+  // The opened row is the one disclosure: the whole command shows without a second "full command" toggle.
+  assert.equal(await detail.locator('.bash-command-toggle').count(), 0);
   assert.equal(await detail.locator('.syntax-code').textContent(), multiline);
   assert.equal(await detail.locator('.bash-command-text').evaluate(element => getComputedStyle(element).whiteSpace), 'pre-wrap');
-  assert.equal(await detail.locator('.terminal-output-preview').textContent(), indentedOutput);
+  assert.equal(await detail.locator('.act-output .terminal-command-output').textContent(), indentedOutput);
   const targetStart = (await row('rows-indented').locator('.act-target').boundingBox()).x;
   assert.ok(Math.abs((await detail.boundingBox()).x - targetStart) <= 1, 'Expanded command remains indented under its target');
 

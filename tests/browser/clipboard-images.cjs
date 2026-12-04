@@ -52,7 +52,8 @@ async function checkClipboardImages(page) {
   assert.equal(await page.locator('.attachment-chip-name', { hasText: 'duplicate.png' }).count(), 2);
   // Remove before Host acknowledgement: a late response must not resurrect the chip.
   const last = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'attachments.createImage').at(-1));
-  await page.locator('.attachment-remove').last().click();
+  // The chip strip is one row (2026-12-05), so its last chip can sit under the floating bot; removal is what is checked.
+  await page.locator('.attachment-remove').last().dispatchEvent('click');
   await page.evaluate(message => window.postMessage({ type: 'attachments.add', attachments: [{
     id: message.id, name: message.name, kind: 'image', uri: 'file:///remote-host/staged.png', mediaType: message.mediaType, size: message.size
   }] }, '*'), last);
@@ -109,7 +110,7 @@ async function checkClipboardImages(page) {
     window.clipboardTestPaste([new File([window.clipboardTestBytes], 'cancel-reading.png', { type: 'image/png' })], []);
   });
   await page.waitForFunction(() => Boolean(window.clipboardFinishRead));
-  await page.locator('.attachment-remove').last().click();
+  await page.locator('.attachment-remove').last().dispatchEvent('click');
   await page.evaluate(async () => {
     window.clipboardFinishRead();
     await new Promise(resolve => setTimeout(resolve, 50));

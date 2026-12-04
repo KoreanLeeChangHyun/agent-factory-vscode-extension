@@ -4,8 +4,9 @@
  * number the sessions a conductor chat recorded, and answers what the window and routing show: numbers, closed owners,
  * hidden owners, the display and whether "+" may add an owner. It decides none of these; the plugin does.
  */
-import { DEFAULT_OWNER_LIMIT, ShownOwnerSet, type OwnerDisplay, type OwnerSetOwner, type OwnerSetPort } from "./owner-set";
+import { DEFAULT_OWNER_LIMIT, ShownOwnerSet, type OwnerDisplay, type OwnerSetOwner, type OwnerSetPort, type OwnerTarget } from "./owner-set";
 import { forgetProjectEntries, type OldKeyStore } from "../../common/old-keys";
+import { detachedSession, internalSessionPrimary, joinedPrimary, recordMovedSessions } from "../conductor/index";
 
 /** The owner count per project the window saved before the plugin kept one (VS Code global state). */
 export const OLD_OWNER_COUNT_KEY = "agentFactory.controlCenter.flowSessionLimit";
@@ -17,8 +18,8 @@ export interface OwnerChatRecord {
   readonly sessionNumbers?: Readonly<Record<string, string>>;
   readonly sessionLabels?: Readonly<Record<string, string>>;
   readonly closedSessions?: Readonly<Record<string, string>>;
-  readonly routes: readonly { readonly agentId?: string }[];
-  readonly outputs: readonly { readonly runs: readonly { readonly agentId?: string }[] }[];
+  readonly routes: readonly { readonly agentId?: string; readonly observedAt?: string }[];
+  readonly outputs: readonly { readonly runs: readonly { readonly agentId?: string }[]; readonly observedAt?: string }[];
 }
 
 export interface OwnerSession { readonly agentId: string; readonly number?: string; readonly role?: string; readonly closed?: true }
@@ -35,11 +36,15 @@ export interface ProjectOwnersHost {
   warn(event: string, fields: Record<string, unknown>): void;
 }
 
-/** The chat's primary Main session: every session of a chat is it or `<it>-cN`. */
+/** The chat's primary Main session: every session of a chat is it, `<it>-cN` or a session that joined it. */
 export function chatPrimary(chat: OwnerChatRecord): string | undefined {
   const sessions = [...Object.keys(chat.sessionNumbers ?? {}), ...Object.keys(chat.sessionLabels ?? {}), ...chat.routes.map(route => route.agentId),
     ...chat.outputs.flatMap(output => output.runs.map(run => run.agentId))];
-  return sessions.find((agentId): agentId is string => typeof agentId === "string" && agentId.length > 0)?.replace(/-c\d+$/, "");
+  // A conductor chat's records may still name an owner it detached; that session is a single of its own now.
+  const first = sessions.find((agentId): agentId is string => typeof agentId === "string" && agentId.length > 0
+    && !(chat.sessionRole === "conductor" && detachedSession(agentId)));
+  // A session that moved between single and owner belongs to the chat the plugin records now (`internalSessionPrimary`).
+  return first && (internalSessionPrimary(first) ?? first);
 }
 
 const OWNER_REFUSALS = /^owner_(primary|closed|not_closed|unknown)$/;
@@ -73,7 +78,11 @@ export class ProjectOwners {
       label: async (room, agentId, label) => (await port()).label(room, agentId, label),
       limit: async count => (await port()).limit(count),
       numbers: async (room, numbers) => (await port()).numbers(room, numbers)
-    }, () => this.host.changed(root));
+    }, view => {
+      // Which chat each moved session belongs to now (single ↔ owner), for every part that asks (`modules/conductor`).
+      recordMovedSessions(root, view?.chats ?? []);
+      this.host.changed(root);
+    });
     this.sets.set(root, set);
     this.adoptions.set(root, this.adopt(root, set));
     return set;
@@ -122,8 +131,9 @@ export class ProjectOwners {
       const primary = chatPrimary(chat);
       if (!primary) continue;
       const known = new Set(set.chat(primary)?.owners.filter(owner => owner.number).map(owner => owner.agentId));
+      // A session the chat detached as a single is no longer its owner, though the chat's records still name it.
       const sessions = [...new Set([primary, ...chat.routes.map(route => route.agentId), ...chat.outputs.flatMap(output => output.runs.map(run => run.agentId))])]
-        .filter((agentId): agentId is string => typeof agentId === "string" && (agentId === primary || agentId.startsWith(primary + "-c")));
+        .filter((agentId): agentId is string => typeof agentId === "string" && (agentId === primary || agentId.startsWith(primary + "-c")) && !detachedSession(agentId));
       for (const agentId of sessions) {
         if (known.has(agentId)) continue;
         await set.number(primary, agentId).catch(error => this.host.warn("owners.number.failed", { agentId, error }));
@@ -156,6 +166,12 @@ export class ProjectOwners {
     return recorded ? recorded.find(owner => owner.agentId === agentId)?.number : chat.sessionNumbers?.[agentId];
   }
 
+  /** A conductor chat's held target (`#N`) as the plugin last recorded it; undefined for automatic assignment. */
+  public target(root: string, chat: OwnerChatRecord | undefined): OwnerTarget | undefined {
+    const primary = conductorChat(chat) ? chatPrimary(chat) : undefined;
+    return primary ? this.set(root)?.chat(primary)?.target : undefined;
+  }
+
   /** Whether a conductor chat's session is closed (undefined for another chat). */
   public closed(root: string, chat: OwnerChatRecord | undefined, agentId: string): boolean | undefined {
     if (!conductorChat(chat)) return undefined;
@@ -182,7 +198,8 @@ export class ProjectOwners {
     const recorded = this.recorded(root, chat);
     const agents = recorded ? [...recorded.filter(owner => owner.number).map(owner => owner.agentId), ...Object.keys(chat.sessionLabels ?? {})]
       : [...Object.keys(chat.sessionNumbers ?? {}), ...Object.keys(chat.sessionLabels ?? {})];
-    return [...new Set(agents)]
+    // A label the window kept for a session that left as a single names no owner of this chat.
+    return [...new Set(agents)].filter(agentId => !detachedSession(agentId) || recorded?.some(owner => owner.agentId === agentId && owner.number))
       .map(agentId => {
         const number = this.number(root, chat, agentId), role = chat.sessionLabels?.[agentId] ?? recorded?.find(owner => owner.agentId === agentId)?.label;
         return { agentId, ...(number ? { number } : {}), ...(role ? { role } : {}), ...(this.closed(root, chat, agentId) ? { closed: true as const } : {}) };
@@ -226,8 +243,56 @@ export class ProjectOwners {
     return { ...rest, sessionNumbers, ...(Object.keys(closedSessions).length ? { closedSessions } : {}) } as T;
   }
 
+  /**
+   * The chats' records as the owner window draws them after sessions moved between single and owner (사용자님 2026-12-05,
+   * messages 54b69f92 and 27b4de82). Nothing is copied or rewritten in the store: each query and run of a moved session is
+   * drawn under the chat it belongs to now, in time order. A joined session's earlier queries show under its conductor
+   * chat; a detached owner's show under its single chat once the window recorded one, and no longer under the owners.
+   */
+  public regroup<T extends OwnerChatRecord & { readonly title?: string }>(chats: readonly T[]): T[] {
+    const home = (agentId: string | undefined, chat: T): T | null | undefined => {
+      if (!agentId) return undefined;
+      const joined = joinedPrimary(agentId);
+      if (joined) return joined === chatPrimary(chat) && conductorChat(chat) ? undefined : chats.find(other => conductorChat(other) && chatPrimary(other) === joined) ?? undefined;
+      if (!detachedSession(agentId) || !conductorChat(chat)) return undefined;
+      return chats.find(other => other.sessionRole !== "conductor" && other.sessionRole !== "performer" && chatPrimary(other) === agentId) ?? null;
+    };
+    const moved = new Map<T, { routes: T["routes"][number][]; outputs: T["outputs"][number][] }>();
+    const into = (target: T) => moved.get(target) ?? moved.set(target, { routes: [], outputs: [] }).get(target)!;
+    let changed = false;
+    const kept = chats.map(chat => {
+      const routes = chat.routes.filter(route => {
+        const target = home(route.agentId, chat);
+        if (target === undefined) return true;
+        changed = true;
+        if (target) into(target).routes.push(route);
+        return false;
+      });
+      const outputs = chat.outputs.flatMap(output => {
+        const stay = output.runs.filter(run => home(run.agentId, chat) === undefined);
+        if (stay.length === output.runs.length) return [output];
+        changed = true;
+        for (const run of output.runs.filter(run => !stay.includes(run))) {
+          const target = home(run.agentId, chat);
+          if (target) into(target).outputs.push({ ...output, runs: [run] });
+        }
+        return stay.length ? [{ ...output, runs: stay }] : [];
+      });
+      return { chat, routes, outputs };
+    });
+    if (!changed) return [...chats];
+    const time = (value?: string) => Date.parse(value ?? "") || 0;
+    return kept.map(({ chat, routes, outputs }) => {
+      const extra = moved.get(chat);
+      if (!extra && routes.length === chat.routes.length && outputs.length === chat.outputs.length) return chat;
+      return { ...chat,
+        routes: [...routes, ...extra?.routes ?? []].sort((left, right) => time(left.observedAt) - time(right.observedAt)),
+        outputs: [...outputs, ...extra?.outputs ?? []].sort((left, right) => time(left.observedAt) - time(right.observedAt)) };
+    });
+  }
+
   private primaryFor(root: string, chatId: string, agentId: string): string | undefined {
     const chat = this.host.chats(root).find(item => item.chatId === chatId);
-    return conductorChat(chat) ? chatPrimary(chat) ?? agentId.replace(/-c\d+$/, "") : undefined;
+    return conductorChat(chat) ? chatPrimary(chat) ?? internalSessionPrimary(agentId) ?? agentId : undefined;
   }
 }

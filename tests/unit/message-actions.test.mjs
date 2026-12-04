@@ -103,7 +103,8 @@ test('stop request gives synchronous feedback, stays running, and coalesces repe
 });
 
 test('the composer stop control does not pass its click event as a cancellation retry', () => {
-  assert.match(script, /if \(state\.running && !hasComposerContent\(\)\) \{\s*cancelRun\(\);/);
+  // The stop branch calls cancelRun() with no argument, so the click event is never read as a retry.
+  assert.match(script, /if \(state\.running && !hasComposerContent\(\)\)\s*\{?\s*cancelRun\(\);/);
   assert.doesNotMatch(script, /addEventListener\("click", cancelRun\)/);
 });
 

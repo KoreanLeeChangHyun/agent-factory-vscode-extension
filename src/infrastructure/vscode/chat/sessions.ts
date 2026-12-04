@@ -669,7 +669,8 @@ export class PanelSessions {
           fast: execution.model ? execution.fast : managed.state.fastMode };
         return router.route(primary, chatId, { ...message, execution: { ...execution, agentModels: { ...execution.agentModels, router: model } } }, state);
       },
-      reroute: (primary, chatId, state) => router.reroute(primary, chatId, state)
+      reroute: (primary, chatId, state) => router.reroute(primary, chatId, state),
+      target: (primary, chatId, request) => router.target(primary, chatId, request)
     };
   }
 

@@ -57,7 +57,7 @@ async function checkRunStateStatus(page) {
   await post({ type: 'agents.list', agents: [helper('helper-a', 'completed'), helper('helper-b', 'completed')], workflows: [], workflowsComplete: true });
   assert.deepEqual([(await status()).text, (await status()).state], ['대기', 'idle']);
 
-  // Helper screens L7: helpers waiting for an answer or failed lead the item, counted as the helper column counts them.
+  // Helper screens L7: helpers waiting for an answer or failed lead the item, counted as the helper dock counts them.
   const loop = (id, status, extra = {}) => ({ loopId: 'loop-' + id, workAgentId: 'helper-' + id, taskMode: 'work', status, parentAgentId: 'main-run-state',
     dispatchedAt: '2026-12-04T10:0' + id + ':00Z', updatedAt: '2026-12-04T10:1' + id + ':00Z',
     workflow: { id: 'flow-' + id, title: 'Helper task ' + id, index: 0, tasks: [{ id: 'task-' + id, title: 'Helper task ' + id, workRunId: 'run-' + id,

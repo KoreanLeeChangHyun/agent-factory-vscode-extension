@@ -166,9 +166,12 @@ async function checkQueueEdit(page) {
   // The reader scrolls up with the wheel, as a person would; that pauses following the latest entry.
   for (let index = 0; index < 30; index++) await post({ type: 'chat.started', id: 'filler-' + index, text: 'filler message ' + index + ' '.repeat(10) + 'x'.repeat(200), attachments: [] });
   await page.evaluate(() => { const timeline = document.getElementById('timeline'); timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 })); timeline.scrollTop = 0; timeline.dispatchEvent(new Event('scroll')); });
-  await page.waitForFunction(() => !document.getElementById('jump-to-bottom').hidden);
+  // The jump is offered for new output below the reader (orca-keys, area 5): whether the fillers already count as that
+  // depends on whether they arrived while following, so the entry that arrives after the wheel is what is waited for. The
+  // wheel's pause starts the unseen count from zero.
+  await page.waitForFunction(() => { const timeline = document.getElementById('timeline'); return timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop > 24; });
   await post({ type: 'chat.started', id: 'arrived-1', text: 'arrived while reading', attachments: [] });
-  await page.waitForFunction(() => document.getElementById('jump-to-bottom').dataset.count === '1');
+  await page.waitForFunction(() => !document.getElementById('jump-to-bottom').hidden && document.getElementById('jump-to-bottom').dataset.count === '1');
   assert.match(await page.locator('#jump-to-bottom').getAttribute('aria-label'), /1/);
   await page.locator('#jump-to-bottom').click();
   await page.waitForFunction(() => !document.getElementById('jump-to-bottom').dataset.count);

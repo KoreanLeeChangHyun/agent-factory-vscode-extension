@@ -27,7 +27,21 @@ globalThis.AgentFactoryWorkList = function (host) {
   const clockMark = () => { const mark = node("span", "", "work-owner-reserved"); mark.setAttribute("aria-hidden", "true"); return mark; };
   // The called mark and the working owner's beat are the shared status dot (unit E9; static/js/shared/components/status-dot.js).
   const callMark = () => { const mark = globalThis.AgentFactoryComponents.statusDot({ tone: "active", pulse: false }); mark.classList.add("work-owner-called"); return mark; };
-  const { oneLine, lineText, helperWait, arrow, currentActivity, soloist, visibleSessions } = globalThis.AgentFactoryOwnerActivity({ t, stateOf });
+  // The owner's state leads its header as a chat list shows presence (Human 2026-12-05, messages 7ca7b728 and 3eae2f79), told
+  // by shape as well as tone: a filled dot while it or its helpers work (pulsing only for its own work), a dashed ring while
+  // queued, a hollow ring at rest, and the shared question and failure glyphs; the state's name is its tip and accessible
+  // name. A wait for 사용자님 adds the shared badge after the count, like an unread badge. No word tag for work (61be19b4).
+  const OWNER_TONES = { working: "active", helpers: "active", input: "attention", failed: "error", queued: "neutral", idle: "neutral" };
+  function ownerStateMark(state, badge) {
+    const label = t("work.owner.state." + state), components = globalThis.AgentFactoryComponents;
+    // The shared badge's markup (shared/components/badge.js, af-badge), which this page draws without loading that script.
+    if (badge) { const mark = node("span", label, "af-badge work-owner-attention"); mark.dataset.tone = "attention"; return mark; }
+    const mark = node("span", "", "work-owner-state"); mark.dataset.ownerState = state; mark.title = label;
+    mark.append(state === "input" || state === "failed" ? components.stateMark({ kind: state === "input" ? "question" : "failed", label })
+      : components.statusDot({ tone: OWNER_TONES[state] || "neutral", pulse: state === "working", label }));
+    return mark;
+  }
+  const { oneLine, lineText, helperWait, arrow, currentActivity, queryOutcome, modelDetails, providerOf, time, helperDuration, soloist, visibleSessions } = globalThis.AgentFactoryOwnerActivity({ t, stateOf });
   const svg = (d, className) => {
     const mark = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(mark.namespaceURI, "path");
     if (className) mark.setAttribute("class", className);
@@ -35,6 +49,10 @@ globalThis.AgentFactoryWorkList = function (host) {
     path.setAttribute("d", d); path.setAttribute("fill", "none"); path.setAttribute("stroke", "currentColor"); path.setAttribute("stroke-width", "1.5"); mark.append(path);
     return mark;
   };
+  // The owner window's line icons (16-unit grid, 1.5 strokes, as the fold, stop and reset): close, the helpers a query
+  // waits for, and the query count, so no state or action is told by a character such as × or → (Human 2026-12-05, 3eae2f79).
+  const ICON = { close: "M4 4l8 8m0-8l-8 8", arrow: "M2.5 8h10M9 4.5L12.5 8 9 11.5", queries: "M2.5 3h11v7.5H7.5l-3 2.5v-2.5h-2z",
+    detach: "M7 2.5H2.5v11H7M10 5l3 3-3 3M13 8H6" };
   // Providers whose runtime compacts a conversation in place (exec.py capabilities `compact`); others keep the button off.
   const COMPACTING_PROVIDERS = ["codex", "claude"];
   const PROVIDER_NAMES = { antigravity: "Antigravity", codex: "Codex", claude: "Claude" };
@@ -93,7 +111,7 @@ globalThis.AgentFactoryWorkList = function (host) {
     const button = node("button", "", "work-query-cancel"); button.type = "button"; button.tabIndex = -1;
     button.title = t("work.query.cancel", oneLine(lineText(query.title)).slice(0, 60)); button.setAttribute("aria-label", button.title);
     if (cancelling.has(query.id)) { button.setAttribute("aria-disabled", "true"); button.setAttribute("aria-busy", "true"); }
-    button.append(svg("M4 4l8 8m0-8l-8 8", "work-query-cancel-icon"));
+    button.append(svg(ICON.close, "work-query-cancel-icon"));
     button.addEventListener("click", event => { event.stopPropagation(); cancelQuery(query); });
     return button;
   }
@@ -120,24 +138,6 @@ globalThis.AgentFactoryWorkList = function (host) {
     icon.title = t(who === "helper" ? "work.helper.running" : "work.owner.running");
     icon.setAttribute("role", "img"); icon.setAttribute("aria-label", icon.title);
   }
-  // A finished query's outcome (Human 2026-11-14, messages 99effb0f and a0ea1f29: answered only, changed, changed with
-  // its own checks passed, or a separate Verification pass) stays on its line as data-outcome and its words.
-  /**
-   * The finished query's outcome from the owner's own report and its helpers' receipts and verdicts. Records from before
-   * the report keep the plain completed mark; unfinished queries keep their state.
-   */
-  function queryOutcome(query, state) {
-    if (state.tone !== "completed") return state;
-    const helpers = query.workers || [], own = query.outcome, reported = helpers.filter(helper => Number.isFinite(helper.changedPaths));
-    if (helpers.some(helper => helper.verdict === "pass")) return { ...state, outcome: "verified", label: t("work.outcome.verified") };
-    if (!own && !reported.length) return state;
-    const files = (own?.changedPaths?.length || 0) + reported.reduce((sum, helper) => sum + helper.changedPaths, 0);
-    if (!files) return { ...state, outcome: "answered", label: t("work.outcome.answered") };
-    const detail = t("work.outcome.files", files);
-    if (own?.checks === "failed") return { ...state, tone: "failed", outcome: "changed", label: t("work.outcome.checksFailed"), detail };
-    const checked = own ? own.checks === "passed" : reported.some(helper => helper.changedPaths && helper.checksRun);
-    return { ...state, outcome: checked ? "checked" : "changed", label: t(checked ? "work.outcome.checked" : "work.outcome.changed"), detail };
-  }
   // Rows animate only on real events: first appearance (staggered) and a recorded state change.
   const settle = event => { const el = event.currentTarget; if (event.target !== el) return;
     if (event.animationName === "work-row-enter") { delete el.dataset.enter; delete el.dataset.afReveal; el.style.removeProperty("--work-enter-index"); }
@@ -157,18 +157,10 @@ globalThis.AgentFactoryWorkList = function (host) {
     const defaultName = !savedName || ["Main Agent", "Conductor", "지휘자", identity, item.agentId].includes(savedName);
     return defaultName ? t("conductorFlow.conductorName") : savedName;
   }
-  function modelDetails(item) {
-    const effort = item.reasoningEffort;
-    const reasoning = ["none", "low", "medium", "high", "xhigh"].includes(effort) ? t("ui." + effort) : effort;
-    return t("work.model.details", item.model || t("work.model.unknown"), reasoning || t("work.model.unknown"));
-  }
-  function providerOf(item) {
-    const provider = item.provider || (/^claude-/.test(item.model) ? "claude" : /^(gpt-|codex-)/.test(item.model) ? "codex" : /^gemini-/.test(item.model) ? "antigravity" : "");
-    return provider === "agy" ? "antigravity" : provider;
-  }
   function modelLabel(item, tag = "span") {
     const value = item.model ? item.modelLabel || item.model : "-";
-    const label = node(tag, t("work.model.latest", value), "work-run-model"); label.title = modelDetails(item);
+    // The model's name alone: its place on the header tells what it is, the tooltip says "모델 …" (Human 2026-12-05, 3eae2f79).
+    const label = node(tag, value, "work-run-model"); label.title = modelDetails(item);
     const provider = providerOf(item);
     if (item.model && provider) label.dataset.provider = provider;
     if (!item.model) label.dataset.unrecorded = "true";
@@ -176,11 +168,11 @@ globalThis.AgentFactoryWorkList = function (host) {
   }
   // Context is drawn the same way for an owner and its helpers (Human 2026-11-11, proposal "담당자 컨텍스트·보조자 표시
   // 통일"), and the same way as the chat status bar's context meter (chat.js renderRemainingMeter): the share of the window
-  // still left, green, yellow below 30% left and red below 10% left (Human 2026-11-11, message 98d8b478). Unrecorded: "—".
+  // still left, green, yellow below 30% left and red below 10% left (Human 2026-11-11, message 98d8b478). Unrecorded: nothing.
   const tokens = value => value >= 1e6 ? (Math.round(value / 1e5) / 10) + "M" : value >= 1e3 ? Math.round(value / 1e3) + "K" : String(value);
   function contextMeter(context, compact) {
     const meter = node("span", "", "work-context" + (compact ? " work-context-compact" : ""));
-    if (!context) { meter.append(node("span", "—", "work-context-value")); meter.dataset.unrecorded = "true"; meter.title = t("work.context.unknown"); return meter; }
+    if (!context) { meter.dataset.unrecorded = "true"; meter.setAttribute("aria-hidden", "true"); return meter; }
     const left = Math.max(0, Math.min(100, Math.round((context.window - context.used) / context.window * 100)));
     meter.dataset.level = left < 10 ? "critical" : left < 30 ? "warning" : "healthy";
     if (!compact) { const bar = node("span", "", "work-context-bar"), fill = node("span", "", "work-context-fill"); fill.style.width = left + "%"; bar.append(fill); meter.append(bar); }
@@ -198,16 +190,6 @@ globalThis.AgentFactoryWorkList = function (host) {
   const helperIdentity = (owner, helper) => globalThis.AgentFactoryComponents.helperName({ number: helper.helperNumber, ownerNumber: owner.sessionNumber,
     profile: helper.workProfile, role: helper.kind }, t);
   const helperName = (owner, helper) => helperIdentity(owner, helper).name;
-  const time = value => new Date(typeof value === "number" ? value * 1000 : value || 0).getTime() || 0;
-  // How long the helper has worked: until now while it runs, until it finished afterwards.
-  function helperDuration(helper, running) {
-    const start = time(helper.startedAt), end = running ? Date.now() : time(helper.finishedAt);
-    if (!start || !end || end < start) return "";
-    // The chat's helper line counts the same way (task-flow.js updateTaskDuration).
-    const seconds = (end - start) / 1000;
-    return seconds < 60 ? t("duration.seconds", Math.floor(seconds)) : seconds < 3600 ? t("flow.duration.minutes", Math.floor(seconds / 60))
-      : t("flow.duration.hours", Math.round(seconds / 360) / 10);
-  }
   function helperEntry(owner, helper) {
     const state = stateOf(helper), running = state.tone === "running";
     // A helper's model is named only when it differs from its owner's.
@@ -255,7 +237,7 @@ globalThis.AgentFactoryWorkList = function (host) {
       el.append(head);
     }
     const [status, line, documents] = head.children;
-    // A helper at work shows the three dots; any other state is the shared state mark the chat's helper column draws
+    // A helper at work shows the three dots; any other state is the shared state mark the chat's helper dock draws
     // (shared/components/state-mark.js, helper screens H9). Dots already running stay.
     if (entry.state.tone !== "running" || status.firstElementChild?.dataset.working !== "helper") {
       const icon = node("span", "", "work-state work-query-icon");
@@ -273,7 +255,7 @@ globalThis.AgentFactoryWorkList = function (host) {
     documents.replaceChildren(documentButton(entry));
     // A failed or cancelled helper in the progress column stays until the Human closes it; its record stays under its query.
     if (dismiss) {
-      const close = node("button", "×", "work-helper-dismiss"); close.type = "button"; close.tabIndex = -1;
+      const close = node("button", "", "work-helper-dismiss"); close.type = "button"; close.tabIndex = -1; close.append(svg(ICON.close));
       close.title = t("work.helper.dismiss", entry.name); close.setAttribute("aria-label", close.title);
       close.addEventListener("click", event => { event.stopPropagation(); dismiss(); });
       documents.append(close);
@@ -347,12 +329,12 @@ globalThis.AgentFactoryWorkList = function (host) {
         const element = node("div", "", "work-owner"), body = node("div", "", "work-owner-body");
         const queries = node("div", "", "work-owner-queries"), helpers = node("div", "", "work-owner-helpers");
         const more = node("div", "", "work-helper-more");
-        // The query lines scroll inside their owner, as many lines tall as the per-session setting, without a visible bar
-        // (Human 2026-11-30, message b3bc1ad2: "세션 스크롤 가능하게 … 스크롤바는 안보여야함"). The owner opens on its
-        // newest query and follows new ones; once the reader scrolls up, a repaint leaves the place alone.
+        // The query lines scroll inside their owner, per-session lines tall, the thin bar shown only while pointed at (Human
+        // 2026-11-30 b3bc1ad2, 2026-12-05 7ca7b728). As a chat's message list, the owner opens on its newest query and follows
+        // new ones while the reader is within half a line of the end; once the reader scrolls up, a repaint leaves the place.
         const scroller = node("div", "", "work-owner-scroll");
         entry = { element, body, queries, helpers, more, scroller, stick: true }; boxes.set(key, entry);
-        scroller.addEventListener("scroll", () => { entry.stick = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2; }, { passive: true });
+        scroller.addEventListener("scroll", () => { entry.stick = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - (scroller.firstElementChild?.offsetHeight || 0) / 2 - 2; }, { passive: true });
       }
       setAttr(entry.element, "data-kind", kind); entry.children = []; entry.lines = []; entry.nested = new Map(); entry.helperLines = undefined; entry.open = undefined;
       layout.push([key, entry]); return entry;
@@ -424,7 +406,7 @@ globalThis.AgentFactoryWorkList = function (host) {
           progress.push({ entry: helperEntry(item, run.helper), query: run.query, runKey, dismiss: () => toggleGroup(dismissId, false) });
         }
       }
-      // A helper asking 사용자님 and a failed one come first, as in the chat's helper column, so the "+N" line never hides
+      // A helper asking 사용자님 and a failed one come first, as in the chat's helper dock, so the "+N" line never hides
       // what waits to be looked at (live audit L3); the rest keep their number order.
       const attention = item => ({ input: 0, failed: 1 })[item.entry.state.tone] ?? 2;
       progress.sort((a, b) => attention(a) - attention(b) || byNumber(a, b));
@@ -461,7 +443,7 @@ globalThis.AgentFactoryWorkList = function (host) {
         [chosenModel?.model, chosenModel?.helpers?.work?.model, chosenModel?.helpers?.workLight?.model, mark?.helperDefaults?.work?.model, mark?.helperDefaults?.workLight?.model].map(model => model ? [model, options.modelAliases?.[model] ?? null] : null)] : null;
       const session = place(key, "", 1, [ownerState, name, folded, item.model, item.modelLabel, item.provider, item.reasoningEffort, ownModel, item.context?.used, item.context?.window, shown.length, queries.length, item.chatTitle, item.sessionId, item.sessionLabel, Boolean(edit), closable, resettable, reserved, called, compactState, stoppable, stopping.has(roleKey(item))], el => {
         el.className = "flow-node work-row work-session work-group"; el.dataset.kind = "conductor";
-        const head = node("div", "", "work-session-head"), fold = foldButton(folded, toggle, name); head.append(fold);
+        const head = node("div", "", "work-session-head"), fold = foldButton(folded, toggle, name); head.append(fold, ownerStateMark(ownerState));
         // Every header is an owner, so the word "담당자" is not repeated before its number (Human 2026-11-25, message 1e56f39c).
         const title = node("span", name, "work-session-name");
         title.title = [item.chatTitle || item.title, item.sessionId || item.identity || item.agentId].filter(Boolean).join(" · ") + "\n" + modelDetails(item);
@@ -471,19 +453,21 @@ globalThis.AgentFactoryWorkList = function (host) {
           + " · " + t("ownerRoom.reservation.importance." + (["high", "normal", "low"].includes(entry.importance) ? entry.importance : "normal")));
         if (notes.length) title.title += "\n" + notes.join("\n");
         // Only the session's total query count (Human 2026-11-08, message 521cb8e0).
-        const count = node("span", t("work.queries", queries.length), "work-query-count"); count.title = t("work.queryAssignments", name);
+        const count = node("span", "", "work-query-count"); count.append(svg(ICON.queries, "work-query-count-icon"), String(queries.length));
+        count.title = t("work.queries", queries.length); count.setAttribute("role", "img"); count.setAttribute("aria-label", count.title);
         // The working helpers are listed on the right of the owner's body, so the header no longer counts them (Human 2026-11-14).
         const signs = node("span", "", "work-owner-signs");
         if (reserved.length) signs.append(clockMark());
         if (called) signs.append(callMark());
         if (notes.length) { signs.title = notes.join("\n"); signs.setAttribute("role", "img"); signs.setAttribute("aria-label", signs.title); title.append(signs); }
         // The marks sit inside the number, so the header columns stay aligned across owners.
-        // No state tag in the header (Human 2026-11-25, message 61be19b4: "작업 중이라는 태그 필요 없음"); the activity line
-        // under the queries tells what the owner is doing.
+        // No word tag for work in the header (Human 2026-11-25, message 61be19b4: "작업 중이라는 태그 필요 없음"): the dot
+        // before the number tells the state and the activity line under the queries tells what the owner is doing.
         const model = ownModel ? modelMenu.button(item, name, mark, options.modelAliases) : modelLabel(item);
         // The model button comes after the owner's buttons in the document, so ■ stays the first Tab stop after the fold
         // (Human 2026-11-17); the stylesheet still draws it in the model column.
         head.append(title, ...(ownModel ? [] : [model]), contextMeter(item.context), count);
+        if (ownerState === "input") head.append(ownerStateMark(ownerState, true));
         if (edit) head.append(edit.element);
         else if (item.chatId && item.agentId && !soloist(item)) {
           const role = node("button", item.sessionLabel || t("work.sessionRole.add"), "work-session-label work-session-role"); role.type = "button"; role.tabIndex = -1;
@@ -504,8 +488,13 @@ globalThis.AgentFactoryWorkList = function (host) {
           head.append(reset);
         }
         if (closable) {
+          // The owner leaves the chat as a single, the same session in a chat of its own (사용자님 2026-12-05).
+          const detach = node("button", "", "work-owner-detach"); detach.type = "button"; detach.tabIndex = -1; detach.append(svg(ICON.detach));
+          detach.title = t("ownerMove.detach", name); detach.setAttribute("aria-label", detach.title);
+          detach.addEventListener("click", event => { event.stopPropagation(); vscode.postMessage({ type: "work.session.detach", chatId: item.chatId, agentId: item.agentId }); });
+          head.append(detach);
           // Delete on the focused owner does the same.
-          const closer = node("button", "×", "work-owner-close"); closer.type = "button"; closer.tabIndex = -1;
+          const closer = node("button", "", "work-owner-close"); closer.type = "button"; closer.tabIndex = -1; closer.append(svg(ICON.close));
           closer.title = t("sessionTabs.close", name); closer.setAttribute("aria-label", closer.title);
           closer.addEventListener("click", event => { event.stopPropagation(); close(); });
           head.append(closer);
@@ -540,23 +529,30 @@ globalThis.AgentFactoryWorkList = function (host) {
         const answer = query.interviewAnswer;
         const queryTitle = answer ? t("work.interviewAnswer", answer.optionNumber, answer.optionLabel)
           + (answer.questionTotal > 1 ? t("work.interviewQuestion", answer.questionNumber, answer.questionTotal) : "") : query.title;
-        const row = place(queryKey, key, 2, [queryTitle, shownState.tone, queryState.label, queryState.outcome, queryState.detail, query.queryAt, query.model, query.reasoningEffort, query.activity || query.detail, linked, waitsFor, canCancel, cancelling.has(query.id)], el => {
+        const row = place(queryKey, key, 2, [queryTitle, shownState.tone, shownState.kind, queryState.label, queryState.outcome, queryState.detail, query.queryAt, query.model, query.reasoningEffort, query.activity || query.detail, linked, waitsFor, canCancel, cancelling.has(query.id)], el => {
           el.className = "flow-node work-row work-session work-result-request"; el.dataset.kind = "request";
-          // No state mark before a query line: the owner's area reads like a chat, and the line under the newest query tells what
-          // is happening (Human 2026-11-15, message 016995e5). The title leads with the chat's ">" mark instead, drawn by the
-          // stylesheet (Human 2026-11-26, message 982b6348). The state stays on the row for its tooltip, keyboard and tests.
+          // Each line is the query and its state (Human 2026-12-05, message 7ca7b728): the shared state mark leads it in place of
+          // the ">" mark (2026-11-26, 982b6348); a query that only waits for its helpers keeps their three dots.
           const head = node("div", "", "work-session-head work-fields-head work-query-head");
+          const status = node("div", "", "work-query-status"), icon = node("span", "", "work-state work-query-icon");
+          if (waitsFor) workerIcon(icon, "helper", pulseMark());
+          else { icon.append(globalThis.AgentFactoryComponents.stateMark({ kind: shownState.kind || MARK_KINDS[shownState.tone] || "unknown" })); icon.setAttribute("role", "img"); icon.setAttribute("aria-label", icon.title = queryState.label); }
+          status.append(icon); head.append(status);
           // The line drops the leading call marks and names attachments shortly; the tooltip and the accessible name keep the
           // message as sent.
           const title = node("button", lineText(queryTitle), "work-query-title"); title.type = "button"; title.tabIndex = -1;
           title.title = queryTitle + (answer ? "\n" + query.title : "") + "\n" + modelDetails(query) + (known ? "\n" + date.toLocaleString() : ""); title.setAttribute("aria-label", title.title);
           if (linked) title.addEventListener("click", () => reveal(query)); else title.disabled = true;
-          const meta = node("span", queryState.label, "work-query-meta");
+          // The outcome's word, then the time sent (today) or the date, faint at the line's end as in a compact chat.
+          const meta = node("span", "", "work-query-meta");
           meta.title = [queryState.label, queryState.detail, query.activity || query.detail, known ? date.toLocaleString() : ""].filter(Boolean).join("\n");
-          if (known) meta.append(" · " + date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }));
+          // A plain "완료" says what the state mark already says, so only a word that adds to the mark is written.
+          if (queryState.label && (queryState.outcome || shownState.tone !== "completed")) meta.append(node("span", queryState.label, "work-query-outcome"));
+          if (known) meta.append(node("time", date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+            : date.toLocaleDateString([], { month: "numeric", day: "numeric" }), "work-query-time"));
           const text = node("div", "", "work-query-text"); text.append(title);
           text.append(meta);
-          if (waitsFor) { const helpers = node("span", arrow(waitsFor), "work-query-helpers"); helpers.title = waitsFor.join(", "); text.append(helpers); }
+          if (waitsFor) { const helpers = node("span", "", "work-query-helpers"); helpers.append(svg(ICON.arrow, "work-arrow-icon"), waitsFor.join(", ")); helpers.title = arrow(waitsFor); helpers.setAttribute("aria-label", helpers.title); text.append(helpers); }
           el._inner = [];
           if (canCancel) { const cancel = cancelButton(query); text.append(cancel); el._inner.push(cancel); }
           head.append(text); el.append(head);
@@ -611,24 +607,28 @@ globalThis.AgentFactoryWorkList = function (host) {
       // Passing time alone does not rebuild the line ("steady" leaves it out); the time is written into its text below.
       const line = place(JSON.stringify([key, "activity"]), key, 2, [ownerState, activity.tone, activity.label, activity.lead, activity.icon, activity.detail, activity.steady ?? activity.text, Boolean(activity.extras), activity.helpers, linked, name], el => {
         el.className = "flow-node work-row work-session work-activity"; setAttr(el, "data-kind", "activity");
-        let head = el.firstElementChild, text = head?.firstElementChild;
-        if (!head) { head = node("div", "", "work-session-head work-activity-head"); text = node("span", "", "work-activity-text"); head.append(text); el.append(head); }
+        let head = el.firstElementChild, lead = head?.firstElementChild, text = lead?.nextElementSibling;
+        if (!head) { head = node("div", "", "work-session-head work-activity-head"); lead = node("span", "", "work-activity-lead"); text = node("span", "", "work-activity-text"); head.append(lead, text); el.append(head); }
         // The moving mark sits on this line, where "수행 중 · …" is told, not on the header tag (Human 2026-11-15, message
-        // c885cc25: "헤더에 애니메이션이 아니라 수행 중 이런 부분 저기에 애니메이팅을 둬야지"). A beat already running stays
-        // while the words after it change, so it never starts over.
-        const beat = ["working", "helpers", "queued"].includes(ownerState) ? text.querySelector(":scope > .work-activity-beat") || activityBeat() : undefined;
-        for (const child of [...text.childNodes]) if (child !== beat) child.remove();
-        if (beat && !beat.parentNode) { beat.setAttribute("aria-hidden", "true"); text.append(beat); }
+        // c885cc25: "헤더에 애니메이션이 아니라 수행 중 이런 부분 저기에 애니메이팅을 둬야지"), in the query lines' state column
+        // so the words start where the queries' titles start. A beat already running stays while the words after it change,
+        // so it never starts over.
+        const beat = ["working", "helpers", "queued"].includes(ownerState) ? lead.querySelector(":scope > .work-activity-beat") || activityBeat() : undefined;
+        for (const child of [...lead.childNodes]) if (child !== beat) child.remove();
+        if (beat && !beat.parentNode) { beat.setAttribute("aria-hidden", "true"); lead.append(beat); }
+        text.replaceChildren();
         // No progress mark: the state is told by its words, and the running query line already spins (Human 2026-11-14,
         // "저 동글뱅이는 없는게 맞을듯").
         // A concrete running activity stands alone, without its state word (lead false); other states lead with theirs.
-        const lead = activity.label && activity.lead !== false;
-        if (lead) text.append(node("span", activity.label, "work-activity-state"));
+        const leads = activity.label && activity.lead !== false;
+        if (leads) text.append(node("span", activity.label, "work-activity-state"));
         if (activity.label && activity.detail) {
-          if (lead) text.append(node("span", " · ", "work-activity-separator"));
+          if (leads) text.append(node("span", " · ", "work-activity-separator"));
           if (activity.icon) text.append(svg(activity.icon, "work-activity-kind"));
-          text.append(node("span", activity.detail, "work-activity-detail"));
-        } else if (!lead) text.append(node("span", activity.extras ? activity.text.slice(0, -(activity.extras.length + 3)) : activity.text, "work-activity-state"));
+          const detail = node("span", activity.helpers ? activity.helpers.join(", ") : activity.detail, "work-activity-detail");
+          if (activity.helpers) detail.prepend(svg(ICON.arrow, "work-arrow-icon"));
+          text.append(detail);
+        } else if (!leads) text.append(node("span", activity.extras ? activity.text.slice(0, -(activity.extras.length + 3)) : activity.text, "work-activity-state"));
         if (activity.extras) text.append(node("span", " · " + activity.extras, "work-activity-extras"));
       }, true);
       if (activity.extras) setText(line.querySelector(".work-activity-extras"), " · " + activity.extras);

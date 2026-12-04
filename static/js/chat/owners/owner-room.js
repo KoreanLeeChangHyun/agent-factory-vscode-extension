@@ -4,12 +4,28 @@ globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 // room. What the Human writes in the room's composer is a "@전체" mention of every open owner (Human 2026-11-16: "공지는
 // 필요 없고 전체 멘션이 필요한거라"), sent and recorded by the chat like any mention. Entries are runtime records shown as
 // plain text; nothing here grants an agent authority.
+// A single chat opens the same room for its session's one-to-one conversations with sessions of other chats (Human
+// 2026-12-05, message 54b69f92: "단독자는 단독자들끼리 1:1 DM"): first the list of them, then the chosen one, its own
+// session's messages on the right. The Human reads them here; the sessions write them (`messages.py send`). Its own
+// composer button opens and closes the room; the room's back button and Escape leave a conversation for the list first.
 globalThis.AgentFactoryChat.ownerRoom = function (host) {
   "use strict";
   const { t, vscode } = host;
   const panel = document.getElementById("owner-room");
+  const title = document.getElementById("owner-room-title"), back = document.getElementById("owner-room-close");
   const POLL_MS = 5000;
   let entries = [], error = "", loaded = false, visible = false, timer;
+  // One-to-one mode: the chat's own session, the chosen other session (none: the list), the list and the chat names.
+  const direct = () => host.direct?.() === true;
+  let self = "", peer, conversations = [], names = {};
+  const directButton = document.getElementById("direct-button");
+  directButton?.addEventListener("click", () => host.toggle?.());
+  /** Shows the one-to-one button in a single chat, pressed while its room is open. */
+  function syncButton(open) {
+    if (!directButton) return;
+    directButton.hidden = !direct();
+    directButton.setAttribute("aria-pressed", String(Boolean(open) && direct()));
+  }
   // The room has its own jump to its latest entry, like the conversation's (Human 2026-11-15, "대화방도 가장 하단으로
   // 내려가는거 있었으면 좋겠음"); it counts entries that arrived below while the reader was up in the room.
   const jump = document.createElement("button");
@@ -32,6 +48,7 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
   panel.addEventListener("scroll", updateJump, { passive: true });
 
   function sessionName(agentId) {
+    if (direct()) return names[agentId] || agentId || "";
     const session = (host.sessions?.() || []).find(item => item.agentId === agentId);
     return session?.number || agentId || "";
   }
@@ -74,10 +91,15 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
   }
   function sender(entry) {
     if (entry.from?.actor === "human") return t("ownerRoom.you");
+    if (direct() && entry.from?.agentId === self) return names[self] || self;
     if (entry.from?.agentId) return sessionName(entry.from.agentId);
     return t("ownerRoom.runtime");
   }
-  function request() { if (visible && !document.hidden) vscode.postMessage({ type: "owners.room.request" }); }
+  function request() {
+    if (!visible || document.hidden) return;
+    if (!direct()) vscode.postMessage({ type: "owners.room.request" });
+    else vscode.postMessage({ type: "direct.request", ...(peer ? { with: peer } : {}) });
+  }
   function poll() {
     clearInterval(timer); timer = undefined;
     if (visible) timer = setInterval(request, POLL_MS);
@@ -89,10 +111,32 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
     panel.hidden = !open;
     updateJump();
     if (!changed) return;
+    if (open && direct()) { peer = undefined; loaded = false; error = ""; delete panel.dataset.scrolled; }
     if (open) { render(); request(); }
     poll();
   }
+  /** One-to-one mode: opens the conversation with one session, or the list again; false when there is nothing to leave. */
+  function choose(agentId) {
+    if (!direct() || peer === agentId) return false;
+    peer = agentId; entries = []; loaded = false; error = ""; delete panel.dataset.scrolled;
+    render(); request();
+    if (!agentId) panel.querySelector('[role="option"]')?.focus({ preventScroll: true });
+    return true;
+  }
+  function receiveDirect(message) {
+    // An answer for a conversation the reader already left is dropped.
+    if ((message.with || undefined) !== peer) return true;
+    self = typeof message.self === "string" ? message.self : "";
+    names = message.names && typeof message.names === "object" ? message.names : {};
+    error = typeof message.error === "string" ? message.error : "";
+    if (peer) entries = Array.isArray(message.entries) ? message.entries : [];
+    else conversations = Array.isArray(message.conversations) ? message.conversations.filter(item => item && typeof item.with === "string") : [];
+    loaded = true;
+    render();
+    return true;
+  }
   function receive(message) {
+    if (message.type === "direct.result") return receiveDirect(message);
     if (message.type !== "owners.room.result") return false;
     entries = Array.isArray(message.entries) ? message.entries : [];
     error = typeof message.error === "string" ? message.error : "";
@@ -174,7 +218,7 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
    * the right, each owner's on the left under its number, consecutive messages of one sender grouped.
    */
   function message(entry, previous) {
-    const mine = entry.from?.actor === "human";
+    const mine = direct() ? Boolean(self) && entry.from?.agentId === self : entry.from?.actor === "human";
     const who = sender(entry);
     const continued = previous && previous.who === who && previous.to === (entry.to || "") && previous.kind === entry.kind
       && Date.parse(entry.createdAt) - Date.parse(previous.createdAt) < GROUP_MS;
@@ -189,10 +233,10 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
       if (head.childNodes.length) body.append(head);
     }
     const bubble = element("div", "owner-room-bubble");
-    bubble.append(mentionText(entry.text || "", entry.kind === "room-direct" ? entry.to : undefined));
+    bubble.append(mentionText(entry.text || "", entry.kind === "room-direct" && !direct() ? entry.to : undefined));
     if (entry.paths?.length) bubble.append(element("div", "owner-room-paths", entry.paths.join(", ")));
     body.append(bubble, timeNode("owner-room-time", entry.createdAt));
-    row.setAttribute("aria-label", who + (entry.kind === "room-direct" && entry.to ? " · @" + sessionName(entry.to) : ""));
+    row.setAttribute("aria-label", who + (entry.kind === "room-direct" && entry.to && !direct() ? " · @" + sessionName(entry.to) : ""));
     row.append(body);
     return { row, who, to: entry.to || "", kind: entry.kind, createdAt: entry.createdAt };
   }
@@ -217,8 +261,51 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
     group.append(summary, ...run.map(notice));
     return group;
   }
+  /** The one-to-one conversations as a list (shared list row): the other session, its newest message and when. */
+  function directList() {
+    const list = element("div", "owner-room-directs");
+    list.setAttribute("role", "listbox"); list.setAttribute("aria-label", t("directRoom.title"));
+    for (const item of conversations) {
+      const name = sessionName(item.with);
+      const row = globalThis.AgentFactoryComponents.listRow({ key: item.with, label: name, title: item.lastText || "", meta: time(item.lastAt),
+        tip: [name, item.lastText].filter(Boolean).join("\n") });
+      row.setAttribute("aria-label", [name, item.lastText, time(item.lastAt)].filter(Boolean).join(" · "));
+      row.addEventListener("click", () => choose(item.with));
+      list.append(row);
+    }
+    // Arrow keys, Home and End move between the conversations; Enter or Space opens one.
+    list.addEventListener("keydown", event => {
+      const rows = [...list.querySelectorAll('[role="option"]')], index = rows.indexOf(document.activeElement);
+      const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: rows.length - 1 }[event.key];
+      if (next === undefined || !rows.length) return;
+      event.preventDefault();
+      rows[Math.max(0, Math.min(rows.length - 1, next))].focus();
+    });
+    return list;
+  }
+  /** The header names what the room shows; in a conversation its back button returns to the list. */
+  function header() {
+    if (!title || !back) return;
+    const name = direct() ? (peer ? sessionName(peer) : t("directRoom.title")) : t("ownerRoom.title");
+    title.textContent = name;
+    back.textContent = direct() && peer ? "← " + t("directRoom.title") : t("ownerRoom.back");
+    panel.setAttribute("aria-label", direct() ? (peer ? t("directRoom.title") + " · " + name : name) : t("sessionTabs.roomTitle"));
+  }
   function render() {
     if (!visible) return;
+    header();
+    if (direct() && !peer) {
+      const items = [];
+      if (error) items.push(element("p", "owner-room-error", error));
+      else if (!loaded) items.push(element("p", "owner-room-empty", t("ownerRoom.loading")));
+      else if (!conversations.length) items.push(element("p", "owner-room-empty", t("directRoom.empty")));
+      else items.push(directList());
+      const focused = panel.contains(document.activeElement) ? document.activeElement?.dataset?.key : undefined;
+      panel.replaceChildren(...items);
+      if (focused) panel.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      updateJump();
+      return;
+    }
     const atBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 24;
     // Reservations stay pinned above the conversation; the room itself is the owners' own exchange.
     const items = reservations.length ? [reservationBar()] : [];
@@ -241,5 +328,8 @@ globalThis.AgentFactoryChat.ownerRoom = function (host) {
     updateJump();
   }
   document.addEventListener("visibilitychange", () => { if (visible && !document.hidden) request(); });
-  return { show, receive, receiveReservations, render, get open() { return visible; } };
+  /** The close button and Escape: an open one-to-one conversation returns to the list first. */
+  function goBack() { return Boolean(peer) && choose(undefined); }
+  return { show, receive, receiveReservations, render, back: goBack, syncButton, button: () => direct() ? directButton : undefined,
+    get open() { return visible; } };
 };

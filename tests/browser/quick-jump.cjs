@@ -26,7 +26,7 @@ async function checkQuickJump(page) {
     { id: 'jump-a2', runId: 'jump-r2', type: 'assistant', phase: 'final', text: 'Gamma is done.' }
   ] } });
   await page.waitForSelector('[data-id="jump-a2"]');
-  // A helper line as the timeline draws it under the answer that started it, in a chat without a helper column.
+  // A helper line as the timeline draws it under the answer that started it, in a chat without a helper dock.
   await page.evaluate(() => {
     const row = document.createElement('div');
     row.className = 'act-row-wrap helper-row helper-line';

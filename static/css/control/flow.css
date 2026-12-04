@@ -254,11 +254,6 @@ body[data-control-view="flow"] .maestro-header > #control-tools { order: 2; }
 .work-query-status { display: flex; align-items: center; padding-inline-start: calc(var(--work-level) * var(--work-indent)); }
 .work-query-text { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .work-query-text .work-query-title { flex: 1; }
-/* Each query line leads with the chat's ">" mark for the Human's messages, so a line reads as a query (Human 2026-11-26,
-   message 982b6348). It belongs to the title, so the activity line still starts where the title does. */
-.work-tree.work-queries [data-kind="request"] .work-query-title::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; background: var(--vscode-descriptionForeground);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m9 5 7 7-7 7' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m9 5 7 7-7 7' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
 /* Context left, one design for owners and helpers and the same colours as the chat status bar's context meter
    (static/css/chat/status.css .context-token-meter): green, yellow below 30% left, red below 10% left. The percent text
    stays muted until the window runs low. */
@@ -337,17 +332,42 @@ button.work-helper-count:hover:not(:disabled) { background: var(--vscode-list-ho
 .work-tree.work-queries { --work-indent: 0px; gap: 4px; }
 .work-tree.work-queries .work-session::before, .work-tree.work-queries .work-session::after { content: none; }
 .work-tree.work-queries .work-owner { flex: none; min-width: 0; }
+/* The owner window reads like a compact chat (Human 2026-12-05, message 7ca7b728; Slack compact, MUI Chat compact): the
+   queries in the theme's UI font and size, dense lines that stay readable, and only identifiers (the owner's number, models,
+   helper names) in the editor's fixed-width font. */
+.work-tree.work-queries { --work-row-height: 22px; --work-query-status-width: 16px; --work-status-gap: 6px; font-family: var(--vscode-font-family, system-ui, sans-serif); }
+.work-tree.work-queries .work-row { font-size: var(--vscode-font-size, 13px); line-height: 20px; }
+.work-tree.work-queries :is(.work-session-name, .work-run-model, .work-helper-name) { font-family: var(--vscode-editor-font-family, monospace); }
+.work-tree.work-queries .work-session-name { font-size: 12px; }
+/* The header of each owner, like a conversation in a chat list: a quiet band in the theme's own colours (no fixed brand
+   colour; 5% keeps muted text at WCAG AA in Light+), the owner's state dot first, then its number, model, context, query count and, when it waits for 사용자님, the
+   one filled badge. */
 .work-tree.work-queries .work-owner > .work-group {
-  /* Agent Factory Blue, shared visually with the app icon. */
-  background: #2485e7;
-  color: #080e14;
-  --vscode-descriptionForeground: #080e14;
+  height: 26px; min-height: 26px; max-height: 26px;
+  background: color-mix(in srgb, var(--af-foreground) 5%, transparent);
+  color: var(--af-foreground);
   border-bottom-color: transparent;
-  border-radius: 2px;
+  border-radius: 3px;
 }
-/* The model on the band reads in the band's text colour, as an owner's model button does; the provider's colour is for
-   plain rows (live audit L15: orange text on the band). */
-.work-tree.work-queries .work-owner > .work-group .work-run-model { color: inherit; }
+.work-tree.work-queries .work-owner > .work-group:hover { background: var(--vscode-list-hoverBackground, var(--af-list-hover)); }
+.work-tree.work-queries .work-owner > .work-group > .work-session-head { height: 25px; }
+.work-tree.work-queries .work-owner > .work-group .work-run-model { color: var(--af-muted); }
+/* The owner's state: one shared mark in a fixed slot, so the numbers stay in one column, told by shape as well as tone
+   (Human 2026-12-05, message 3eae2f79): a filled dot at work, a dashed ring while queued, a hollow ring at rest, and the
+   shared question and failure glyphs. The wait for 사용자님 adds the shared attention badge (af-badge). */
+.work-tree.work-queries .work-owner-state { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--af-status-icon-size, 12px); height: 16px; }
+.work-tree.work-queries .work-owner-state:is([data-owner-state="idle"], [data-owner-state="queued"]) > .af-status-dot { width: 8px; height: 8px; background: transparent; border: 1.5px solid var(--af-tone-neutral); }
+.work-tree.work-queries .work-owner-state[data-owner-state="queued"] > .af-status-dot { border-style: dashed; }
+/* The query count and the helpers a query waits for carry line icons instead of words and arrows; the close buttons draw
+   the same × icon as cancelling a query. */
+.work-tree.work-queries .work-query-count { display: inline-flex; align-items: center; gap: 3px; }
+.work-tree.work-queries :is(.work-query-count-icon, .work-arrow-icon) { flex: none; width: 12px; height: 12px; }
+.work-tree.work-queries .work-arrow-icon { margin-inline-end: 3px; vertical-align: -2px; }
+.work-tree.work-queries .work-query-helpers { display: inline-flex; align-items: center; }
+:is(.work-owner-close, .work-tree.work-queries .work-helper-dismiss) { display: inline-flex; align-items: center; justify-content: center; }
+:is(.work-owner-close, .work-tree.work-queries .work-helper-dismiss) > svg { width: 12px; height: 12px; }
+/* Every button on an owner's lines shows the theme's focus ring when the keyboard reaches it, as the rows do. */
+.work-tree.work-queries .work-session-head button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 /* High contrast keeps the theme's own colours (live audit L15: a blue band with orange text): the header reads in the
    foreground on the editor background, outlined by the theme's contrast border. */
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .work-tree.work-queries .work-owner > .work-group {
@@ -368,11 +388,12 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .work-tree.work-quer
 /* No reserved empty lines: an owner is as tall as what it shows (Human 2026-11-14, "불필요한 여백 없애고"). An owner with
    no query and no working helper shows only its header and activity line. */
 .work-tree.work-queries .work-owner-queries { min-width: 0; }
-/* The query lines scroll inside their owner, "세션당 질의 수" lines tall, with no visible scrollbar (Human 2026-11-30,
-   message b3bc1ad2); wheel, touch and keyboard focus still move through the older queries. */
+/* The query lines scroll inside their owner, "세션당 질의 수" lines tall (Human 2026-11-30, message b3bc1ad2). The bar is
+   the theme's thin slider, clear at rest and shown while the lines are pointed at or focused, as a chat's message list does
+   (Human 2026-12-05, message 7ca7b728); its place is always kept, so showing it moves no text. */
 .work-tree.work-queries .work-owner-scroll { max-height: calc(var(--work-query-rows, 5) * var(--work-row-height)); overflow-x: hidden; overflow-y: auto;
-  scrollbar-width: none; scrollbar-gutter: auto; }
-.work-tree.work-queries .work-owner-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
+  overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: transparent transparent; }
+.work-tree.work-queries .work-owner-scroll:is(:hover, :focus-within) { scrollbar-color: var(--vscode-scrollbarSlider-background, #80808066) transparent; }
 .work-tree.work-queries .work-owner-body:has(> .work-owner-queries:empty):has(> .work-owner-helpers:empty) { display: none; }
 .work-tree.work-queries .work-owner-helpers { min-width: 14rem; border-inline-start: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent); }
 .work-tree.work-queries .work-helper-text { display: flex; color: var(--vscode-foreground); cursor: inherit; }
@@ -384,7 +405,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .work-tree.work-quer
 .work-tree.work-queries .work-helper .work-query-icon > .af-state-mark { vertical-align: middle; }
 .work-tree.work-queries .work-helper-task { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-tree.work-queries .work-helper:not([data-linked]) { cursor: default; }
-.work-tree.work-queries .work-helper-more { height: var(--work-row-height); box-sizing: border-box; padding-inline-start: calc(var(--work-base) + var(--work-query-status-width) + 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: 11px; line-height: var(--work-row-height); }
+.work-tree.work-queries .work-helper-more { height: var(--work-row-height); box-sizing: border-box; padding-inline-start: calc(var(--work-base) + var(--work-query-status-width) + var(--work-status-gap)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: 11px; line-height: var(--work-row-height); }
 /* A query that only waits for its helpers: three dots lighting up in turn instead of the owner's turning ring, in the same
    running colour, and the helpers' numbers at the line's end (Human 2026-11-15). The helpers' own lines at work use the dots. */
 .work-tree.work-queries :is(.work-result-request, .work-activity)[data-helper-wait] { --flow-state-color: var(--flow-conductor); }
@@ -434,7 +455,7 @@ html[data-af-hidden="true"] .work-tree.work-queries .work-pulse > i { animation-
 .work-tree.work-queries .work-activity-state { color: var(--flow-state-color); }
 /* The running step's icon, as on the chat's activity rows (Human 2026-11-14). */
 .work-tree.work-queries .work-activity-kind { width: 1em; height: 1em; margin-inline-end: 3px; vertical-align: -2px; }
-.work-tree.work-queries .work-activity:focus-visible .work-activity-text { position: absolute; z-index: 3; inset-block-start: 0; inset-inline: calc(var(--work-base) + var(--work-query-status-width) + 8px) 4px;
+.work-tree.work-queries .work-activity:focus-visible .work-activity-text { position: absolute; z-index: 3; inset-block-start: 0; inset-inline: calc(var(--work-base) + var(--work-query-status-width) + var(--work-status-gap)) 4px;
   white-space: normal; overflow-wrap: anywhere; padding: 0 4px; background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background)); border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-widget-border, var(--vscode-panel-border))); color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground)); }
 @media (max-width: 640px) {
   /* The query lines narrow their column gap here; the activity text keeps starting where their titles start. */
@@ -445,17 +466,27 @@ html[data-af-hidden="true"] .work-tree.work-queries .work-pulse > i { animation-
   .work-tree.work-queries .work-owner[data-kind="owner"] > .work-owner-body { display: block; }
   .work-tree.work-queries .work-owner-helpers:empty { display: none; }
   .work-tree.work-queries .work-owner-helpers { min-width: 0; border-inline-start: 0; border-top: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent); }
-  .work-tree.work-queries .work-helper-more { padding-inline-start: calc(var(--work-base) + var(--work-query-status-width) + 6px); }
-  .work-tree.work-queries .work-activity:focus-visible .work-activity-text { inset-inline-start: calc(var(--work-base) + var(--work-query-status-width) + 6px); }
+  .work-tree.work-queries .work-helper-more { padding-inline-start: calc(var(--work-base) + var(--work-query-status-width) + var(--work-status-gap)); }
+  .work-tree.work-queries .work-activity:focus-visible .work-activity-text { inset-inline-start: calc(var(--work-base) + var(--work-query-status-width) + var(--work-status-gap)); }
 }
 /* Activity changes reach assistive technology through this status message; it takes no space. */
 .work-activity-live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* Every part of a row shares the row's vertical centre: the state icon is centred as a box, not on the text baseline. */
 .work-tree.work-queries .work-query-icon { display: flex; align-items: center; justify-content: center; align-self: stretch; }
-/* Query lines and the activity line carry no leading mark (Human 2026-11-15, message 016995e5): their text starts at the edge. */
-.work-tree.work-queries [data-kind="request"] .work-fields-head { grid-template-columns: minmax(0, 1fr); }
-.work-tree.work-queries .work-activity-head { grid-template-columns: minmax(0, 1fr); }
-.work-tree.work-queries .work-activity-head > * { grid-column: 1; }
+/* A query line leads with its state mark in the status column, as a helper line does (Human 2026-12-05); the time ends the
+   line, faint, as in a compact chat. The activity line's beat sits in the same column and its words start where the queries'
+   titles start. */
+.work-tree.work-queries :is([data-kind="request"], [data-kind="helper"]) > .work-fields-head { column-gap: var(--work-status-gap); }
+.work-tree.work-queries [data-kind="request"] > .work-fields-head { grid-template-columns: var(--work-query-status-width) minmax(0, 1fr); }
+.work-tree.work-queries .work-query-icon .af-state-mark { vertical-align: middle; }
+/* A query the owner works on shows the still arc: in an owner's area only the header dot, the activity beat and the helpers'
+   dots move (Human 2026-11-15, message 4bbb5a5e). */
+.work-tree.work-queries [data-kind="request"] .work-query-icon .af-spinner { animation: none; }
+.work-tree.work-queries [data-kind="request"] .work-query-meta { display: inline-flex; align-items: baseline; gap: 8px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.work-tree.work-queries [data-kind="request"] .work-query-time { min-width: 4.5ch; text-align: end; }
+@media (max-width: 640px) { .work-tree.work-queries [data-kind="request"] .work-query-outcome { display: none; } }
+.work-tree.work-queries .work-activity-head { grid-template-columns: var(--work-query-status-width) minmax(0, 1fr); column-gap: var(--work-status-gap); }
+.work-tree.work-queries .work-activity-lead { grid-column: 1; display: flex; align-items: center; justify-content: center; align-self: stretch; }
 .work-tree.work-queries .work-session-head > :is(.work-session-kind, .work-run-model, .work-context, .work-query-count, .work-helper-count) { line-height: 17px; }
 /* Session header columns share one width per column across sessions, measured by work-list.js; a minimum, so a text that
    renders wider in another font is never cut. */
@@ -529,6 +560,11 @@ body:not([data-control-view="flow"]) #control-tools > .work-owner-bar { display:
 .work-owner-reset svg { width: 12px; height: 12px; }
 .work-owner-reset:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
 .work-owner-reset + .work-owner-close { margin-inline-start: 2px; }
+/* Detaching an owner as a single (사용자님 2026-12-05) sits between ↺ and ×, as quiet as both. */
+.work-owner-detach { flex: none; display: inline-flex; align-items: center; justify-content: center; margin-inline-start: 2px; width: 18px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
+.work-owner-detach svg { width: 12px; height: 12px; }
+.work-owner-detach:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
+.work-owner-detach + .work-owner-close { margin-inline-start: 2px; }
 /* Without × (the chat's first session) the reset keeps ×'s place (its width, margin and the header gap) free, so the resets line up. */
 .work-owner-reset:last-child { margin-inline-end: 26px; }
 /* Compact now, beside ↺ and as quiet: the pair moves to the header's end together. Off while the owner works or when its
@@ -599,12 +635,12 @@ body:not([data-control-view="flow"]) #control-tools > .work-owner-bar { display:
 /* A working owner's moving mark sits at the start of its activity line, where "수행 중 · …" is told (Human 2026-11-15,
    message c885cc25), not on the header tag; with the helpers' dots it is all that moves in an owner's area. */
 /* The beat is the shared pulsing status dot (af-status-dot, unit E9); only its place on the line is set here. */
-.work-tree.work-queries .work-activity-beat { margin-inline-end: 6px; vertical-align: 1px; }
+
 /* An owner's own model (Human 2026-11-18, messages fa92db87 and f5f79959): the header's model label is a quiet button that
    opens a small menu of the owner's provider's models and reasoning efforts; a chosen model reads in the normal text colour. */
 .work-tree.work-queries .work-session-head > button.work-owner-model { box-sizing: content-box; padding: 0; margin: 0; border: 0; border-radius: 2px; background: transparent; font: inherit; font-size: 11px; text-align: start; cursor: pointer; }
 /* The button follows the owner's buttons in the document (Tab reaches ■ first); it is drawn in the model column. */
-.work-tree.work-queries .work-session-head:has(> button.work-owner-model) > :is(.work-fold, .work-session-kind, .work-session-name, .work-owner-status) { order: -2; }
+.work-tree.work-queries .work-session-head:has(> button.work-owner-model) > :is(.work-fold, .work-owner-state, .work-session-kind, .work-session-name, .work-owner-status) { order: -2; }
 .work-tree.work-queries .work-session-head > button.work-owner-model { order: -1; }
 .work-tree.work-queries .work-session-head > .work-owner-reset:has(+ button.work-owner-model:last-child) { margin-inline-end: 26px; }
 .work-tree.work-queries .work-session-head > button.work-owner-model:hover { background: var(--vscode-toolbar-hoverBackground); box-shadow: 0 0 0 2px var(--vscode-toolbar-hoverBackground); }

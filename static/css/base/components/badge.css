@@ -7,7 +7,9 @@
   font-size: var(--af-badge-font-size); font-weight: 400; line-height: 16px; white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.af-badge[data-tone] { color: color-mix(in srgb, var(--af-badge-tone) 70%, var(--af-foreground));
+/* The tone is 40% of the text colour, mixed with the editor's foreground, so every tone keeps WCAG AA (4.5:1) on its tint in
+   the default light, dark and Light+ themes (owner window, Human 2026-12-05, message 3eae2f79; measured 4.74:1 at worst). */
+.af-badge[data-tone] { color: color-mix(in srgb, var(--af-badge-tone) 40%, var(--vscode-editor-foreground, var(--af-foreground)));
   background: color-mix(in srgb, var(--af-badge-tone) 14%, transparent); }
 .af-badge[data-tone="active"] { --af-badge-tone: var(--af-tone-active); }
 .af-badge[data-tone="success"] { --af-badge-tone: var(--af-tone-success); }

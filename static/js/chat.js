@@ -256,7 +256,7 @@
     get chatAttachments() { return chatAttachments; },
     get chatSecureInput() { return chatSecureInput; },
     get chatPendingQueue() { return chatPendingQueue; },
-    get chatActivities() { return chatActivities; }, get chatHelperColumn() { return chatHelperColumn; }, chatHelperSession,
+    get chatActivities() { return chatActivities; }, get chatHelperDock() { return chatHelperDock; }, chatHelperSession,
     get chatInterview() { return chatInterview; },
     get chatSessionTabs() { return chatSessionTabs; },
     get chatSessionMentions() { return chatSessionMentions; },
@@ -299,7 +299,7 @@
     closeSettingMenu, sessionMenu, state, vscode, prompt, questionMenu, questionButton,
     promptSurface, questionTabs, historyEmpty, matchesShortcut: chatShortcuts.matchesShortcut, shortcuts: chatShortcuts.shortcuts, indexedTimeline: chatTimeline.indexedTimeline, uiLocale,
     eventVersion: chatTimeline.eventVersion, t, questionList, createModeIcon, renderTimeline: chatTimeline.renderTimeline, updateAutoScrollControl: (...args) => chatScrollFollow.updateAutoScrollControl(...args),
-    sessionList, get chatHelperColumn() { return chatHelperColumn; },
+    sessionList, get chatHelperDock() { return chatHelperDock; },
     get chatHistory() { return chatHistory; },
     get questionSourceId() { return questionSourceId; },
     set questionSourceId(value) { questionSourceId = value; },
@@ -329,7 +329,7 @@
     safeResetsAtOrUndefined, chatWorkUnits, contextStatusLabel, contextUsedStatusLabel,
     contextRemainingTokensLabel, contextUsedPercentLabel, formatPercent, formatResetsAt,
     formatElapsed, reasoningDisplayLabel, taskModeNames, enterAction, singleSettings, conducting, conductorAllTab, chatHelperSession,
-    get chatHelperColumn() { return chatHelperColumn; }, get statusDragId() { return statusDragId; },
+    get chatHelperDock() { return chatHelperDock; }, get statusDragId() { return statusDragId; },
     set statusDragId(value) { statusDragId = value; },
     get statusRenderPending() { return statusRenderPending; },
     set statusRenderPending(value) { statusRenderPending = value; },
@@ -352,7 +352,7 @@
     if (target) vscode.postMessage({ type: "control.center.open", workflowId: target.dataset.maestroWorkflow, taskId: target.dataset.maestroTask });
   });
   const chatTaskFlow = globalThis.AgentFactoryChat.taskFlow({
-    indexedTimeline: chatTimeline.indexedTimeline, state, t, uiLocale, vscode, persist, get chatHelperColumn() { return chatHelperColumn; }
+    indexedTimeline: chatTimeline.indexedTimeline, state, t, uiLocale, vscode, persist, get chatHelperDock() { return chatHelperDock; }
   });
   let contractListMessage;
   // Long-term contracts, each with the number of task briefs (short-term contracts) bound to it.
@@ -444,10 +444,10 @@
     atLatest: () => !timelineEndId
   });
   const chatActivities = globalThis.AgentFactoryChat.activities({
-    state, t, uiLocale, vscode, chatTerminal, taskModeNames, chatAgents, chatTaskFlow, chatMarkdown, get chatHelperColumn() { return chatHelperColumn; }
+    state, t, uiLocale, vscode, chatTerminal, taskModeNames, chatAgents, chatTaskFlow, chatMarkdown, get chatHelperDock() { return chatHelperDock; }
   });
-  // The soloist's helpers beside the conversation (single-uiux L, chat/helpers/helper-column.js).
-  const chatHelperColumn = globalThis.AgentFactoryChat.helperColumn({ state, t, persist, uiLocale, vscode, chatActivities, chatTaskFlow, helperIdentity: chatTimeline.helperIdentity,
+  // The soloist's helpers above the composer (Human 2026-12-05, chat/helpers/helper-dock.js).
+  const chatHelperDock = globalThis.AgentFactoryChat.helperDock({ state, t, persist, uiLocale, vscode, chatActivities, chatTaskFlow, helperIdentity: chatTimeline.helperIdentity,
     appendNotice: chatTimeline.appendNotice, enabled: () => !settingsHome && state.role === "main" && state.conductorChat !== true });
   // The interview (unit E2) names the session of a reply through submit.resendTo before it calls submit; both reach
   // the composer's own submit, which is created below once the features it reads exist.
@@ -476,7 +476,7 @@
   });
   // The original message (or the answer that asks a decision), moving the page window when it is not rendered.
   function revealRequest(messageId, runIds, decision, helper) {
-    if (typeof helper === "string" && chatHelperColumn.select(helper, { reveal: true, read: true })) return true;
+    if (typeof helper === "string" && chatHelperDock.select(helper, { reveal: true, read: true })) return true;
     const everything = chatConductorUi.events?.(state.timeline) || state.timeline;
     const matches = item => decision
       ? item.type === "assistant" && runIds.some(id => item.runId === id || item.presentation?.runs?.some(run => run.runId === id))
@@ -528,6 +528,9 @@
     sessions: () => state.role === "main" ? chatSessionTabs.list?.() || [] : [],
     isComposing: event => chatShortcuts.shortcutComposing(event),
     onDraftChanged: function () { resizePrompt(); updateComposerControls(); persist(); } });
+  // "#N" holds the conductor chat's message target until "#0" (사용자님 2026-12-05); the composer shows it as one chip.
+  const chatOwnerTarget = globalThis.AgentFactoryChat.ownerTarget({ state, t, vscode, components: globalThis.AgentFactoryComponents, toolbar: document.querySelector(".composer-actions-start"), onChanged: () => updateComposerControls() });
+  globalThis.AgentFactoryChat.joinChat({ state, t, vscode, anchor: document.getElementById("direct-button") }); // A single joins a conductor chat.
   const chatSecureKeyPicker = globalThis.AgentFactoryChat.secureKeyPicker({ t, vscode, prompt,
     menu: document.getElementById("secure-key-menu"),
     enabled: () => state.role === "main", attached: () => state.secureKeyReferences || [],
@@ -548,11 +551,13 @@
   // The owners' room replaces the conversation while open, under its "← 대화로" bar (Human 2026-11-16, message 97be03b0,
   // back from the modal of 4c0d54c8); the conversation is kept as it is under it. The two-bubble button, "← 대화로" or
   // Escape close it. Only the conversation region is covered: the composer below keeps writing to the room.
-  const chatOwnerRoom = globalThis.AgentFactoryChat.ownerRoom({ t, vscode, sessions: () => chatSessionTabs.list?.() || [] });
+  const singleChat = () => state.role === "main" && state.conductorChat === false && Boolean(state.agentId);
+  const chatOwnerRoom = globalThis.AgentFactoryChat.ownerRoom({ t, vscode, sessions: () => chatSessionTabs.list?.() || [], direct: singleChat,
+    toggle: () => chatSessionTabs.showRoom?.(!chatSessionTabs.roomShown?.()) });
   const ownerRoomModal = document.getElementById("owner-room-modal");
   const ownerRoomDialog = document.getElementById("owner-room-dialog");
   let ownerRoomShown = false;
-  const closeOwnerRoom = () => chatSessionTabs.showRoom?.(false);
+  const closeOwnerRoom = () => { if (!chatOwnerRoom?.back?.()) chatSessionTabs.showRoom?.(false); };
   document.getElementById("owner-room-close")?.addEventListener("click", closeOwnerRoom);
   function hideOwnerRoomModal() {
     // The closing fade plays when motion is allowed; reduced motion (no animation) hides it at once.
@@ -564,9 +569,10 @@
     setTimeout(finish, 400);
   }
   function syncOwnerRoom() {
-    const open = chatSessionTabs.room?.() === true;
+    const open = chatSessionTabs.roomShown?.() === true;
     document.querySelector(".timeline-region")?.classList.toggle("owner-room-open", open);
     chatNavigation.updateQuestionControl?.();
+    chatOwnerRoom?.syncButton?.(open);
     if (!ownerRoomModal || open === ownerRoomShown) { if (open) chatOwnerRoom?.show(true); return; }
     ownerRoomShown = open;
     if (open) {
@@ -578,7 +584,7 @@
     }
     // Focus returns to the button, unless the reader is writing in the composer.
     const active = document.activeElement;
-    if (!active || active === document.body || ownerRoomModal.contains(active)) questionButton.focus({ preventScroll: true });
+    if (!active || active === document.body || ownerRoomModal.contains(active)) (chatOwnerRoom?.button?.() || questionButton).focus({ preventScroll: true });
     hideOwnerRoomModal();
   }
   const chatOutputPresenter = globalThis.AgentFactoryChat.outputPresenter({
@@ -608,7 +614,7 @@
   const chatBlockComments = globalThis.AgentFactoryChat.blockComments({ state, t, persist, prompt, container: document.getElementById("composer-comments"), onChange: updateSendButton });
   const chatComposer = globalThis.AgentFactoryChat.composer({
     state, t, vscode, prompt, inputFeedback, chatBlockComments,
-    chatSessionTabs, chatSessionMentions, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
+    chatSessionTabs, chatSessionMentions, chatOwnerTarget, chatUserShell, chatInterview, chatWorkUnits, chatConductorUi, chatEvidence,
     chatAgentSettings, chatSecureInput,
     taskModeNames, enterAction, currentCapabilities, singleSettings, workIsolationActive, appendNotice: chatTimeline.appendNotice, secureMessage: chatTimeline.secureMessage,
     createId, saveComposerSettings, renderAll: chatTimeline.renderAll, resizePrompt, persist,
@@ -770,8 +776,8 @@
     get nativeGoal() { return nativeGoal; }, set nativeGoal(value) { nativeGoal = value; }, get openSettingId() { return openSettingId; }
   });
   const chatConversationMessages = globalThis.AgentFactoryChat.conversationMessages({
-    chatAgents, chatEvidence, chatHistory, chatNavigation, chatOutputPresenter, chatOwnerRoom, chatPendingQueue,
-    chatRequestTracker, chatSessionTabs, chatStatusBar, chatTaskFlow, chatTimeline, persist, prompt, chatHelperColumn, chatHelperSession,
+    chatAgents, chatEvidence, chatHistory, chatNavigation, chatOutputPresenter, chatOwnerRoom, chatOwnerTarget, chatPendingQueue,
+    chatRequestTracker, chatSessionTabs, chatStatusBar, chatTaskFlow, chatTimeline, persist, prompt, chatHelperDock, chatHelperSession,
     renderContractList, renderRunStatus, resetConversationState, resizePrompt, setConversationClearing, state,
     syncOwnerRoom, updateExecutionControl, updateModeControls, updateSendButton,
     get contractListMessage() { return contractListMessage; }, set contractListMessage(value) { contractListMessage = value; },

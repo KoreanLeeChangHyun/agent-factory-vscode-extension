@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 
 // Task cards in the conversation (helper screens HF, H5 and H8): each task Main announced shows its loop's state now, read
 // once for every helper screen (shared/components/state-mark.js runState, the plugin's `judgement` first), with the common state
-// mark and list row. The card row of a loop and the helper column's row of the same loop have the same mark — kind, tone,
+// mark and list row. The card row of a loop and the helper dock's row of the same loop have the same mark — kind, tone,
 // shape and size — the same name, and the same gap after the mark; no state colours a card's border.
 exports.checkTaskFlowCards = async function (page) {
   const emit = message => page.evaluate(message => new Promise(resolve => {
@@ -44,7 +44,7 @@ exports.checkTaskFlowCards = async function (page) {
     helperNumbers: { 'main-cards': Object.fromEntries(workflows.map((flow, index) => [flow.workAgentId, index + 1])) } });
   await page.waitForFunction(() => document.querySelector('.task-flow[data-flow-id="flow-1"] .af-state-mark')?.dataset.kind === 'working');
 
-  // Every card row and the helper column row of the same loop draw one mark with one name, at one size and gap.
+  // Every card row and the helper dock row of the same loop draw one mark with one name, at one size and gap.
   const look = (selector) => page.locator(selector).evaluate(row => {
     const mark = row.querySelector('.af-state-mark'), next = mark.nextElementSibling;
     const markBox = mark.getBoundingClientRect(), rowBox = row.getBoundingClientRect(), style = getComputedStyle(mark);
@@ -56,9 +56,9 @@ exports.checkTaskFlowCards = async function (page) {
   });
   for (const [index, [kind, { loop: flow }]] of cases.entries()) {
     const fromCard = await look('.task-flow[data-flow-id="' + flow.workflow.id + '"] .task-flow-task');
-    const fromColumn = await look('#helper-column-list .af-list-row[data-helper-key="helper:' + flow.loopId + '"]');
+    const fromDock = await look('#helper-dock-list .af-list-row[data-helper-key="helper:' + flow.loopId + '"]');
     assert.equal(fromCard.kind, kind, 'case ' + (index + 1) + ' reads ' + kind);
-    assert.deepEqual(fromCard, fromColumn, 'case ' + (index + 1) + ': the card and the helper column show ' + kind + ' alike');
+    assert.deepEqual(fromCard, fromDock, 'case ' + (index + 1) + ': the card and the helper dock show ' + kind + ' alike');
   }
   assert.equal(await card('flow-7').locator('.af-state-mark').getAttribute('aria-label'), 'Ended unanswered');
   // The row's name says the task and its state; the whole title and state are its tip.
@@ -83,15 +83,17 @@ exports.checkTaskFlowCards = async function (page) {
   }))]);
   assert.deepEqual(rowEdges, ['none none']);
 
-  // Pressing a task shows its helper in the helper column.
+  // Pressing a task opens its helper in the helper dock.
   await card('flow-4').locator('.task-flow-task').click();
-  assert.equal(await page.locator('#helper-column-list .af-list-row[aria-selected="true"]').getAttribute('data-helper-key'), 'helper:loop-4');
-  assert.equal(await page.locator('#helper-column-detail .helper-detail-panel').getAttribute('data-kind'), 'failed');
+  assert.equal(await page.locator('#helper-dock-list .af-list-row[aria-selected="true"]').getAttribute('data-helper-key'), 'helper:loop-4');
+  assert.equal(await page.locator('#helper-dock-detail .helper-detail-panel').getAttribute('data-kind'), 'failed');
+  // Back to the dock's list, where the rows are compared again.
+  await page.locator('#helper-dock-back').click();
 
   // A loop that moves on redraws its card.
   workflows[0] = { ...workflows[0], status: 'completed', workflow: { ...workflows[0].workflow, tasks: [{ ...workflows[0].workflow.tasks[0], workStatus: 'completed' }] } };
   agents[0] = { ...agents[0], status: 'completed', finishedAt: at(0) };
   await emit({ type: 'agents.list', agents, workflows, workflowsComplete: true });
   await page.waitForFunction(() => document.querySelector('.task-flow[data-flow-id="flow-1"] .af-state-mark')?.dataset.kind === 'done');
-  assert.deepEqual(await look('.task-flow[data-flow-id="flow-1"] .task-flow-task'), await look('#helper-column-list .af-list-row[data-helper-key="helper:loop-1"]'));
+  assert.deepEqual(await look('.task-flow[data-flow-id="flow-1"] .task-flow-task'), await look('#helper-dock-list .af-list-row[data-helper-key="helper:loop-1"]'));
 };

@@ -211,7 +211,9 @@ async function checkAutoScroll(page) {
     // The bot now retains a draggable viewport position. The jump control belongs to the transcript.
     const send = await page.locator('#send-button').boundingBox();
     assert.ok(Math.abs(send.x + send.width / 2 - (jump.x + jump.width / 2)) <= 1, 'Jump button is centered on the send-button column');
-    assert.ok(Math.abs(region.y + region.height - jump.y - jump.height - 3) <= 1, 'Jump button sits just above the composer');
+    // A floating status row reaches over the conversation's bottom band; the button rises above it, never under it.
+    const statusOverlap = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.chat-shell')).getPropertyValue('--af-status-overlap')) || 0);
+    assert.ok(Math.abs(region.y + region.height - statusOverlap - jump.y - jump.height - 3) <= 1, 'Jump button sits just above the composer');
     // The button sits on a plain band across the view's last lines, not on the conversation's words (single-uiux audit
     // #17): the words beside it are hidden behind the band, not overlaid by the button.
     const band = await page.locator('#jump-to-bottom').evaluate(button => {
@@ -271,6 +273,10 @@ async function checkAutoScroll(page) {
   await toggle.click();
   assert.equal(await indicator.isVisible(), false);
   await page.locator('#timeline').evaluate(element => { element.scrollTop = 150; });
+  await settle();
+  // Reading upward with nothing new offers no jump; output arriving below does (orca-keys, area 5).
+  assert.equal(await page.locator('#jump-to-bottom').isVisible(), false, 'No jump is offered without new output below');
+  await emit({ type: 'chat.assistant', text: 'New output below while automatic scrolling is off' });
   await settle();
   await page.locator('#jump-to-bottom').click();
   assert.equal(await toggle.getAttribute('aria-pressed'), 'false');

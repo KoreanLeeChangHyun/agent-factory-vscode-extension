@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { installStandaloneFlow } = require('./standalone-flow.cjs');
 
 // Helper screens H1 (사용자님's first priority: "작업 트리 상태 불일치"): the same helper records show the same state in the
-// chat's helper column, the control center's work tree and the flow graph. Each surface reads it through the shared
+// chat's helper dock, the control center's work tree and the flow graph. Each surface reads it through the shared
 // adapter (static/js/shared/components/state-mark.js runState) from the plugin's judgement, so a question the ended loop left
 // behind is over on every surface, never "input needed" on one and done on another (observed in the real records
 // 2026-12-04: main-0d8a7afb's runs left at needs-human-decision under completed loops read "입력 필요" in the graph).
@@ -19,7 +19,7 @@ const OWNER = 'main-parity';
 const at = minutes => new Date(Date.now() + minutes * 60000).toISOString();
 const number = id => CASES.findIndex(([name]) => name === id) + 1;
 
-// The chat's helper column reads the loops as `agents.list` carries them.
+// The chat's helper dock reads the loops as `agents.list` carries them.
 function chatLoops() {
   return CASES.map(([id, loop, status], index) => {
     const run = { agentId: 'helper-' + id, runId: 'run-' + id, role: 'work', status, workProfile: 'explore', startedAt: at(-30),
@@ -60,14 +60,14 @@ exports.checkHelperStateParity = async function (page) {
   const expected = Object.fromEntries(CASES.map(([id, , , , kind]) => [id, kind]));
   const labels = Object.fromEntries(CASES.map(([id, , , , , label]) => [id, label]));
 
-  // 1. The chat's helper column.
+  // 1. The chat's helper dock.
   await page.setViewportSize({ width: 1200, height: 800 });
   await page.evaluate(() => window.postMessage({ type: 'chat.init', agentId: 'main-parity', role: 'main', runtimeAvailable: true }, '*'));
   await page.evaluate(([loops, numbers]) => window.postMessage({ type: 'agents.list', agents: [], workflows: loops, workflowsComplete: true, helperNumbers: numbers }, '*'),
     [chatLoops(), { [OWNER]: Object.fromEntries(CASES.map(([id]) => ['helper-' + id, number(id)])) }]);
-  await page.locator('#helper-column-list .af-list-row').nth(CASES.length - 1).waitFor();
-  const chat = Object.fromEntries(await page.locator('#helper-column-list .af-list-row').evaluateAll(rows => rows.map(row => [row.dataset.helperKey.replace('helper:loop-', ''), row.querySelector('.af-state-mark').dataset.kind])));
-  assert.deepEqual(chat, expected, 'The chat helper column shows each helper in its judged state');
+  await page.locator('#helper-dock-list .af-list-row').nth(CASES.length - 1).waitFor();
+  const chat = Object.fromEntries(await page.locator('#helper-dock-list .af-list-row').evaluateAll(rows => rows.map(row => [row.dataset.helperKey.replace('helper:loop-', ''), row.querySelector('.af-state-mark').dataset.kind])));
+  assert.deepEqual(chat, expected, 'The chat helper dock shows each helper in its judged state');
 
   // 2. The control center's work tree: the helpers at work, asking or ended badly stay beside the owner's queries; a helper
   // seen finishing shows its end for a moment, so the finished one is first seen running.

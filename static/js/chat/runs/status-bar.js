@@ -40,7 +40,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
     weekly: calendar, weeklyRemaining: calendar, weeklyReset: calendar
   };
   // The status item shows its state by shape as well as colour (Orca pattern O2); idle and running keep the pulse.
-  // The shapes are the common state mark's, so the helper column and this item draw one state alike (single-uiux L).
+  // The shapes are the common state mark's, so the helper dock and this item draw one state alike (single-uiux L).
   const shapes = globalThis.AgentFactoryComponents.stateShapes;
   const RUN_STATE_ICONS = {
     cancelling: shapes.cancelling,
@@ -120,7 +120,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       if (host.statusRenderKeys.get(item) === renderKey) continue;
       host.statusRenderKeys.set(item, renderKey);
       item.className = "status-item";
-      for (const attr of ["role", "aria-haspopup", "aria-expanded", "data-active", "data-state"]) item.removeAttribute(attr);
+      for (const attr of ["role", "aria-haspopup", "aria-expanded", "data-active", "data-state", "data-progress-echo"]) item.removeAttribute(attr);
       if (itemId === "runtime" && !state.runtimeAvailable) {
         item.classList.add("runtime-offline");
       }
@@ -138,6 +138,9 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
       } else if (itemId === "status" && !host.conductorUI?.enabled) {
         const run = runState();
         item.dataset.state = run.state;
+        // Running or stopping with nothing else to say repeats the progress line above the composer; status.css hides it
+        // while that line shows (orca-keys, area 6). Helpers or queued messages beside it keep it shown.
+        item.toggleAttribute("data-progress-echo", ["running", "cancelling"].includes(run.state) && !run.asking && !run.failing && !run.helpers && !run.queued);
         item.title = runStateTitle(run);
         item.setAttribute("aria-description", item.title);
       } else if (itemId === "context" && state.contextUsedTokens !== undefined && state.contextWindowTokens > 0) {
@@ -549,7 +552,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   // still working and the queued messages unless their own items are shown (single-chat package C, 2026-12-03). The
   // facts are the host's: the run's observed status (whose failure the progress line shows too), the pending decision
   // and the helper agents of the plugin's screen snapshots. An owner's chat also says how many of its helpers wait for an
-  // answer or failed, counted as the helper column counts them; a helper's own window says the state of the run it shows
+  // answer or failed, counted as the helper dock counts them; a helper's own window says the state of the run it shows
   // (helper screens L7).
   const RUN_STATE_LABELS = { cancelling: "ui.cancellation.requested", decision: "ui.awaiting.input", running: "ui.running.73989d",
     failed: "feedback.failed", offline: "ui.offline", helperQuestion: "ui.status.helpers.question", helperFailed: "ui.status.helpers.failed",
@@ -559,7 +562,7 @@ globalThis.AgentFactoryChat.statusBar = function (host) {
   const RUN_STATE_COUNTS = { helperQuestion: "asking", helperFailed: "failing", helpers: "helpers" };
   function runState() {
     const helpers = state.workUnitsKnown ? safeCountOrUndefined(state.workUnits.activeUnits) ?? 0 : 0;
-    const counts = state.role === "main" ? host.chatHelperColumn?.counts?.() : undefined;
+    const counts = state.role === "main" ? host.chatHelperDock?.counts?.() : undefined;
     const asking = safeCountOrUndefined(counts?.question) ?? 0, failing = safeCountOrUndefined(counts?.failed) ?? 0;
     const session = host.chatHelperSession?.sessionState?.();
     const holds = { cancelling: state.cancellationRequested, decision: Boolean(state.pendingDecisionRunId) || session?.kind === "question",

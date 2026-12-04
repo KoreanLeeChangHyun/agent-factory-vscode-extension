@@ -47,7 +47,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
 
   // A notice that repeats while only notices follow it is one line with its count and last time (single-uiux audit #5:
   // a failing background delivery stacked the same error three times, with nothing to act on).
-  // `helper` names the helper a notice is about ({ key, agentId }); the notice then selects it in the helper column.
+  // `helper` names the helper a notice is about ({ key, agentId }); the notice then selects it in the helper dock.
   function appendNotice(level, text, localization = globalThis.AgentFactoryI18n.describe(text), helper) {
     if (typeof text !== "string" || !text) {
       return;
@@ -166,7 +166,10 @@ globalThis.AgentFactoryChat.entries = function (host) {
     else state.timeline = [...state.timeline.slice(0, position), entry, ...state.timeline.slice(position)];
   }
 
+  // Every complete answer passes here on arrival, so it takes its arrival time here (`at`, the stream's one time pattern
+  // in timeline.js); a saved or restored answer keeps the time it has.
   function liveAssistantPreview(complete) {
+    if (!Number.isFinite(complete.at)) complete.at = Date.now();
     const normalize = function (text) { return String(text || "").replace(/\s+/g, " ").trim(); };
     const full = normalize(complete.text);
     if (!complete.runId) return -1;

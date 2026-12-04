@@ -62,10 +62,10 @@ async function checkRenderingPerformance(page) {
   report.statusNodeRetained = await page.evaluate(() => window.perfStatus === document.querySelector('[data-item-id="status"]') && document.activeElement === window.perfStatus);
   Object.assign(report, await checkStreamingPreview(page, session, metrics));
   report.usageBotMutations = await page.evaluate(() => window.perfBotMutations);
-  const details = page.locator('[data-id="perf-199"] .terminal-output-details');
-  report.closedOutputNodes = await details.locator('pre').count();
-  await details.locator('summary').click();
-  await page.waitForFunction(() => document.querySelector('[data-id="perf-199"] details pre')?.textContent.endsWith('29'));
+  // A closed row creates no output; its one disclosure shows the whole output when opened (orca-stream, no inner fold).
+  report.closedOutputNodes = await page.locator('[data-id="perf-198"] .terminal-command-output').count();
+  const details = page.locator('[data-id="perf-199"] .act-output');
+  await page.waitForFunction(() => document.querySelector('[data-id="perf-199"] .act-output pre')?.textContent.endsWith('29'));
   assert.equal(await details.locator('pre').textContent(), output.replace(/\x1b\[[0-9;]*m/g, '') + '29');
   assert.ok(await details.locator('pre span[style]').count() > 0);
   await page.clock.install();

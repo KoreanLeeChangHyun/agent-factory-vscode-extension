@@ -21,9 +21,12 @@ given = json.loads(sys.stdin.read())
 if given["kind"] == "addressed":
     print(json.dumps({"numbers": [rules.addressed_number(text) for text in given["texts"]]}))
     sys.exit(0)
+if given["kind"] == "directive":
+    print(json.dumps({"directive": rules.target_directive(given["text"])}))
+    sys.exit(0)
 state = given["state"]
 chat = rules.Chat(primary=given["primary"], owners=[dict(item) for item in state["owners"]], can_add=state["canAdd"],
-                  recent=state.get("recent") or [], outputs=state.get("outputs") or [])
+                  recent=state.get("recent") or [], outputs=state.get("outputs") or [], target=given.get("target"))
 try:
     if given["kind"] == "route":
         answer = given.get("answer")
@@ -59,22 +62,42 @@ function plugin(given) {
  * With `ledger` (or one given later with `useLedger`, normally the runtime's), a decided message is queued there for its
  * session and `reroute` moves its queued inputs.
  */
-export function pluginRules({ answer, ledger, gate } = {}) {
-  const calls = [], reroutes = [];
+export function pluginRules({ answer, ledger, gate, owners } = {}) {
+  const calls = [], reroutes = [], targets = [];
+  // The chat's held "#N" target as the plugin keeps it in its owner set (`conductor.owners.set_target`): `owners` lists
+  // the chat's numbered owners `{ agentId, number, closed?, hidden? }` the target command checks.
+  let held;
   return {
-    calls, reroutes,
+    calls, reroutes, targets,
+    get held() { return held; },
     useLedger(value) { ledger = value; },
+    async target(primary, chatId, request) {
+      targets.push({ primary, chatId, request: structuredClone(request) });
+      const directive = "text" in request ? plugin({ kind: "directive", text: request.text }).directive : { value: request.number, body: "" };
+      if (!directive) return { directive: false, body: request.text, ...(held ? { target: held } : {}) };
+      if (directive.value === 0) { held = undefined; return { directive: true, body: directive.body }; }
+      const number = "A" + String(directive.value).padStart(2, "0");
+      const owner = (owners ?? []).find(item => item.number === number);
+      if (!owner) throw new RoutingRefusal("target_unknown", `This chat has no owner ${number}`);
+      if (owner.closed) throw new RoutingRefusal("target_closed", `Owner ${number} is closed`);
+      if (owner.hidden) throw new RoutingRefusal("target_hidden", `Owner ${number} is hidden`);
+      held = { agentId: owner.agentId, number };
+      return { directive: true, body: directive.body, target: held };
+    },
+    /** The owner set closed the held target: the chat assigns automatically again (`owners.set_closed`). */
+    closeTarget() { held = undefined; },
     async route(primary, chatId, message, state) {
       calls.push({ primary, chatId, message: structuredClone(message), state: structuredClone(state) });
       if (gate) await gate(message, state);
       // The router is asked only when the plugin asks it (not for a tab, a number or "+").
-      let { decision, ask } = plugin({ kind: "route", primary, message, state, answer: answer === undefined ? null : "__ask__" });
+      const target = held && !(owners ?? []).find(item => item.agentId === held.agentId)?.closed ? held.agentId : null;
+      let { decision, ask } = plugin({ kind: "route", primary, message, state, target, answer: answer === undefined ? null : "__ask__" });
       if (ask) {
         // A router turn that stalls or cannot run reaches the plugin as its fallback codes do.
         const fallback = { stream_stalled: "stalled", semantic_unavailable: "unavailable" };
         const given = typeof answer !== "function" ? answer : await Promise.resolve().then(() => answer(message, state, ask))
           .catch(error => { if (fallback[error?.code]) return fallback[error.code]; throw error; });
-        ({ decision } = plugin({ kind: "route", primary, message, state, answer: given ?? null }));
+        ({ decision } = plugin({ kind: "route", primary, message, state, target, answer: given ?? null }));
       }
       if (!ledger) return { decision };
       const enqueued = await ledger.enqueue(decision.agentId, { dispatchId: message.dispatchId, text: message.text,

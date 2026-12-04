@@ -21,7 +21,8 @@ globalThis.AgentFactoryChat.sessionTabs = function (host) {
   // restored after a reload.
   let roomOpen = false;
   function showRoom(value) {
-    const next = Boolean(value) && state.role === "main" && state.conductorChat === true;
+    // A single chat opens the same room for its one-to-one conversations (Human 2026-12-05, message 54b69f92).
+    const next = Boolean(value) && state.role === "main" && (state.conductorChat === true || (state.conductorChat === false && Boolean(state.agentId)));
     if (roomOpen === next) return;
     roomOpen = next; changed();
   }
@@ -55,12 +56,17 @@ globalThis.AgentFactoryChat.sessionTabs = function (host) {
   }
   /** No session is chosen by a tab any more; a mention or an open interview names one, otherwise the router chooses. */
   function target() { return undefined; }
-  /** Whether the owners' room is open. */
-  function room() { return roomOpen; }
+  /**
+   * Whether the owners' room is open; the composer then writes to it. A single chat's one-to-one room is only read, so
+   * the composer keeps writing to the chat while it is open.
+   */
+  function room() { return roomOpen && state.conductorChat === true; }
+  /** Whether the room floats over the conversation: the owners' room, or a single chat's one-to-one conversations. */
+  function roomShown() { return roomOpen; }
   /** No tab starts a new session; the owner window adds one. */
   function newSession() { return false; }
   /** The composer's placeholder: the room's while it is open, otherwise the chat's own. */
-  function hint() { return roomOpen ? t("sessionTabs.placeholderRoom") : undefined; }
+  function hint() { return room() ? t("sessionTabs.placeholderRoom") : undefined; }
   /** The session's number for its assignment mark, or undefined before the host has told it. */
   function label(agentId) {
     return sessions.find(item => item.agentId === agentId)?.number || undefined;
@@ -118,5 +124,5 @@ globalThis.AgentFactoryChat.sessionTabs = function (host) {
     document.title = message.title;
     host.renamed?.();
   }
-  return { receive, filter, filterPending, target, room, showRoom, list, label, detail, olderRequest, historyReceived, showEvent, newSession, hint, choices, added, bind, renamed };
+  return { receive, filter, filterPending, target, room, roomShown, showRoom, list, label, detail, olderRequest, historyReceived, showEvent, newSession, hint, choices, added, bind, renamed };
 };

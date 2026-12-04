@@ -13,11 +13,15 @@
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/work-documents.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/controls.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/markdown.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/code.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/panels.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/status.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/task-flow.css" />
-    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/helper-column.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/helper-dock.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/composer.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/decisions/interview-dock.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/runs/run-glyph.css" />
+    <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/stream.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/timeline/timeline.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/welcome.css" />
     <link rel="stylesheet" href="{{chatStyleBaseUri}}/chat/settings.css" />
@@ -151,21 +155,8 @@
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 5 6 6 6-6m-12 8 6 6 6-6"></path></svg>
         </button>
       </div>
-      <!-- The helper column (single-uiux L; Human 2026-12-04, message 20ec37ed: the Orca layout): this chat's helpers beside the
-           conversation, their list above and the selected one's detail below; below 720px it opens over the conversation
-           from the helper strip. chat/helpers/helper-column.js fills it; chat/helper-column.css places it. -->
-      <aside id="helper-column" class="helper-column" aria-labelledby="helper-column-title" hidden>
-        <header class="helper-column-header">
-          <h2 id="helper-column-title" class="helper-column-title" data-i18n="helper.column.title">Helpers</h2>
-          <span id="helper-column-counts" class="helper-column-counts"></span>
-          <button id="helper-column-close" class="af-icon-button helper-column-close" type="button" title="Close" aria-label="Close" data-i18n-title="ui.close" data-i18n-aria-label="ui.close" hidden><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
-        </header>
-        <div id="helper-column-list" class="helper-column-list" role="listbox" aria-labelledby="helper-column-title"></div>
-        <section id="helper-column-detail" class="helper-column-detail" aria-label="Selected helper" data-i18n-aria-label="helper.column.detail" tabindex="-1"></section>
-      </aside>
 
       <section class="composer-region" aria-label="Compose message" data-i18n-aria-label="ui.compose.message">
-        <div id="helper-strip" class="helper-strip" role="group" aria-label="Helpers" data-i18n-aria-label="helper.column.title" hidden></div>
         <div class="composer-topline"><div class="agent-progress-dock"><div id="agent-progress" class="agent-progress" role="status" aria-live="polite" hidden>
               <span class="run-status-pulse run-flow" aria-hidden="true"><svg class="run-flow-glyph" viewBox="0 0 20 12" focusable="false">
                 <path class="run-flow-lane" d="M4 6 16.5 1.8M4 6H16.5M4 6l12.5 4.2"/>
@@ -193,6 +184,18 @@
         </div>
         <div id="composer-evidence" class="composer-evidence" aria-label="Selected evidence" data-i18n-aria-label="experience.selected" hidden></div>
         <div id="composer-comments" class="composer-comments" hidden></div>
+        <!-- The helper dock (Human 2026-12-05: at the interview's place): this chat's helpers directly above the composer at
+             every width, and above an open interview question. Its list scrolls within a bounded height; choosing a helper shows
+             its detail here in place of the list. chat/helpers/helper-dock.js fills it; chat/helper-dock.css draws it. -->
+        <section id="helper-dock" class="helper-dock" aria-labelledby="helper-dock-title" hidden>
+          <header class="helper-dock-header">
+            <button id="helper-dock-back" class="af-icon-button helper-dock-back" type="button" title="Back to helpers" aria-label="Back to helpers" data-i18n-title="helper.dock.back" data-i18n-aria-label="helper.dock.back" hidden><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5"/></svg></button>
+            <h2 id="helper-dock-title" class="helper-dock-title" data-i18n="helper.column.title">Helpers</h2>
+            <span id="helper-dock-counts" class="helper-dock-counts"></span>
+          </header>
+          <div id="helper-dock-list" class="helper-dock-list" role="listbox" aria-labelledby="helper-dock-title"></div>
+          <section id="helper-dock-detail" class="helper-dock-detail" aria-label="Selected helper" data-i18n-aria-label="helper.column.detail" tabindex="-1" hidden></section>
+        </section>
         <section id="interview-dock" class="interview-dock" aria-label="Interview question" hidden></section>
         <div class="composer">
           <div id="prompt-shortcut-menu" class="prompt-shortcut-menu" hidden></div>
@@ -302,6 +305,14 @@
               <button id="conversation-clear-button" class="af-icon-button" type="button" title="Clear conversation" aria-label="Clear conversation" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m8 20-4.5-4.5a1.5 1.5 0 0 1 0-2.1L13.4 3.5a1.5 1.5 0 0 1 2.1 0l5 5a1.5 1.5 0 0 1 0 2.1L11 20H8Zm3 0h9M8.5 8.5l7 7"></path></svg>
               </button>
+              <!-- The toolbar stays one row: when it does not fit, composer-controls.js moves the lowest-priority controls into
+                   this menu and back when there is room again (Orca's toolbar overflow, 2026-12-05). -->
+              <div class="composer-more" hidden>
+                <button id="composer-more-button" class="af-icon-button" type="button" title="More controls" aria-label="More controls" aria-haspopup="true" aria-expanded="false" aria-controls="composer-more-menu" data-i18n-title="ui.composer.more" data-i18n-aria-label="ui.composer.more">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01"></path></svg>
+                </button>
+                <div id="composer-more-menu" class="composer-more-menu" role="group" aria-label="More controls" data-i18n-aria-label="ui.composer.more" hidden></div>
+              </div>
             </div>
             <div class="composer-actions-end setting-control">
               <button id="interview-button" class="icon-button circular-action" type="button" title="Interview" aria-label="Interview" aria-controls="interview-dock" aria-expanded="false" hidden>
@@ -324,6 +335,10 @@
                   </div>
                 </div>
               </div>
+              <!-- A single chat's one-to-one conversations with sessions of other chats (Human 2026-12-05, message 54b69f92). -->
+              <button id="direct-button" class="utility-button circular-action" type="button" title="One-to-one" aria-label="One-to-one" aria-controls="owner-room-modal" aria-pressed="false" data-i18n-title="directRoom.title" data-i18n-aria-label="directRoom.title" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="3"></circle><path d="M3 19a5 5 0 0 1 10 0"></path><circle cx="16.5" cy="9.5" r="2.5"></circle><path d="M15 14.2a4.5 4.5 0 0 1 6 4.3"></path></svg>
+              </button>
               <button id="send-button" class="send-button circular-action" type="button" title="Send (Enter)" aria-label="Send message" data-i18n-title="ui.send.enter" data-i18n-aria-label="ui.send.message">
                 <svg id="send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"></path></svg>
                 <svg id="goal-send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" hidden><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><circle cx="12" cy="12" r="1"></circle></svg>
@@ -582,7 +597,6 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/shared/components/help-tip.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/shared/components/state-mark.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/shared/components/list-row.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/shared/components/splitter.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/shared/components/block-comment.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/icon-set.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/focus-modality.js"></script>
@@ -633,11 +647,13 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/syntax.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/helpers/task-actions.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/helpers/task-flow.js"></script>
-    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/helpers/helper-column.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/helpers/helper-dock.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/terminal.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/user-shell.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/panels/session-tabs.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/owners/session-mentions.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/owners/owner-target.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/owners/join-chat.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/owners/owner-room.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/request-tracker.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/work-units.js"></script>

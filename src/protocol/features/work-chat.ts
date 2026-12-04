@@ -35,6 +35,17 @@ export type OwnersClientMessage =
   | { readonly type: "session.compact"; readonly agentId: string }
   | { readonly type: "session.add" }
   /**
+   * A single joins a conductor chat as its owner (사용자님 2026-12-05, messages 54b69f92 and 27b4de82). The host asks which
+   * open conductor chat when there are several; answered by `session.join.result`.
+   */
+  | { readonly type: "session.join" }
+  /**
+   * The conductor chat's held target (사용자님 2026-12-05, messages 4d4c56fe and a37eb250): a message starting with `#N`
+   * (`text`; the plugin reads it) or `#number` (the composer's target chip returns to `#0`). Answered by
+   * `conductor.target.result`; the composer sends the rest of the message only after the plugin holds the target.
+   */
+  | { readonly type: "conductor.target"; readonly requestId: string; readonly text?: string; readonly number?: number; readonly messageId?: string }
+  /**
    * The work tab's owner window adds, closes or opens the room of a conductor chat's owner sessions (Human 2026-11-15:
    * the chat's session tabs moved to the owner window). Each runs as the chat's own request of the same name.
    */
@@ -42,6 +53,8 @@ export type OwnersClientMessage =
   | { readonly type: "work.session.close"; readonly chatId: string; readonly agentId: string }
   | { readonly type: "work.session.reset"; readonly chatId: string; readonly agentId: string }
   | { readonly type: "work.session.compact"; readonly chatId: string; readonly agentId: string }
+  /** The owner window detaches an owner as a single (사용자님 2026-12-05): the same session opens in a single chat. */
+  | { readonly type: "work.session.detach"; readonly chatId: string; readonly agentId: string }
   /**
    * The owner window sets the model one owner session runs its next queries on (Human 2026-11-18, messages fa92db87 and
    * f5f79959; first decided 2026-11-09, message 9cc70399). Without a model the owner follows the composer's model again.
@@ -72,6 +85,11 @@ export type OwnersClientMessage =
   | { readonly type: "owners.room.post"; readonly text: string }
   /** The user cancels an owner's pending reservation. */
   | { readonly type: "owners.reservation.cancel"; readonly id: string }
+  /**
+   * A single chat's one-to-one conversations with sessions of other chats (Human 2026-12-05, message 54b69f92): without
+   * `with` the list of them, with `with` the conversation with that session. The Human reads them; the sessions write.
+   */
+  | { readonly type: "direct.request"; readonly with?: string }
   /** The Human chose a model on another provider: move this chat's conversation there now (Human request 2026-11-10). */
   | { readonly type: "session.migrate"; readonly model: string; readonly reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max" };
 
@@ -84,12 +102,33 @@ export type OwnersHostMessage =
    */
   | { readonly type: "work.helper.report.result"; readonly agentId: string; readonly runId: string; readonly request?: string; readonly result?: string; readonly error?: string }
   | { readonly type: "owners.room.result"; readonly room: string; readonly entries?: readonly TeamRoomEntry[]; readonly error?: string }
+  /**
+   * The answer to `direct.request`: the chat's own session, the other sessions' chat names the window knows, and either
+   * the conversations (no `with`) or the entries of the conversation with `with`.
+   */
+  | { readonly type: "direct.result"; readonly self: string; readonly with?: string; readonly names: Readonly<Record<string, string>>;
+      readonly conversations?: readonly DirectConversation[]; readonly entries?: readonly TeamRoomEntry[]; readonly error?: string }
   | { readonly type: "session.bound"; readonly agentId: string; readonly reset?: boolean; readonly conversationId?: string }
+  /** A session left this conductor chat as a single: the chat stops showing its questions and answers (its runs). */
+  | { readonly type: "timeline.forget"; readonly agentId: string; readonly runIds: readonly string[] }
+  /** The answer to `session.join`: the chat closes when it joined; otherwise why not. */
+  | { readonly type: "session.join.result"; readonly joined: boolean; readonly error?: string }
   /** This conductor chat's Main sessions with their fixed numbers and roles, for its session tabs. */
   /** The owner session "+" just added and numbered; the chat opens its tab. */
   | { readonly type: "session.added"; readonly agentId: string; readonly number: string }
   /** The owner window asked this conductor chat to show its owners' room. */
-  | { readonly type: "owners.room.show" };
+  | { readonly type: "owners.room.show" }
+  /**
+   * The plugin's answer to `conductor.target`: the held target now (absent: automatic assignment) and the message's rest
+   * to send, or the refusal shown at the composer (`error`, by `code`), which leaves the target and the draft as they were.
+   */
+  | { readonly type: "conductor.target.result"; readonly requestId: string; readonly directive?: boolean;
+      readonly target?: { readonly agentId: string; readonly number: string }; readonly body?: string; readonly error?: string; readonly code?: string };
+
+/** One of a single chat's one-to-one conversations (plugin `messages.py dms`). */
+export interface DirectConversation {
+  readonly with: string; readonly entries: number; readonly lastAt?: string; readonly lastFrom?: string; readonly lastText?: string;
+}
 
 /** Validates one work-chat message (`parseClientMessage` has already checked its type name). */
 export function parseOwnersMessage(value: Record<string, unknown>): OwnersClientMessage | undefined {
@@ -105,13 +144,25 @@ export function parseOwnersMessage(value: Record<string, unknown>): OwnersClient
   case "session.compact":
     return isRuntimeId(value.agentId) ? { type: value.type, agentId: value.agentId } : undefined;
   case "session.add":
+  case "session.join":
     return { type: value.type };
+  case "conductor.target": {
+    if (typeof value.requestId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(value.requestId)) return undefined;
+    if (value.messageId !== undefined && !isRuntimeId(value.messageId)) return undefined;
+    const messageId = typeof value.messageId === "string" ? { messageId: value.messageId } : {};
+    if (typeof value.text === "string" && value.number === undefined && value.text.trim() && value.text.length <= 100_000) {
+      return { type: value.type, requestId: value.requestId, text: value.text, ...messageId };
+    }
+    return value.text === undefined && Number.isSafeInteger(value.number) && (value.number as number) >= 0
+      ? { type: value.type, requestId: value.requestId, number: value.number as number } : undefined;
+  }
   case "work.session.add":
   case "work.room.open":
     return isRuntimeId(value.chatId) ? { type: value.type, chatId: value.chatId } : undefined;
   case "work.session.close":
   case "work.session.reset":
   case "work.session.compact":
+  case "work.session.detach":
   case "work.session.stop":
     return isRuntimeId(value.chatId) && isRuntimeId(value.agentId) ? { type: value.type, chatId: value.chatId, agentId: value.agentId } : undefined;
   case "work.session.model": {
@@ -130,6 +181,9 @@ export function parseOwnersMessage(value: Record<string, unknown>): OwnersClient
     return isRuntimeId(value.agentId) && isRuntimeId(value.runId) ? { type: value.type, agentId: value.agentId, runId: value.runId } : undefined;
   case "owners.room.request":
     return { type: value.type };
+  case "direct.request":
+    if (value.with === undefined) return { type: value.type };
+    return isRuntimeId(value.with) ? { type: value.type, with: value.with } : undefined;
   case "owners.reservation.cancel":
     return typeof value.id === "string" && /^msg-\d{8}T\d{12}Z-[a-f0-9]{8}$/.test(value.id) ? { type: value.type, id: value.id } : undefined;
   case "owners.room.post":
