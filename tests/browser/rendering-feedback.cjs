@@ -118,88 +118,50 @@ async function checkRenderingFeedback(page) {
   await initialize({ running: true });
   assert.equal(await label.textContent(), '실행 상태 갱신 대기', 'An active snapshot does not invent its response stage');
   assert.equal(await progress.evaluate(node => node.classList.contains('is-progressing')), false);
-  await reset({ timeline, autoScroll: false, historyNextBefore: 'older-boundary' });
-  const older = page.locator('#timeline .history-older');
-  await older.click();
-  await paint();
+  // The host's older page is asked for by itself as the reader moves up at the first message (사용자님 2026-12-05, D).
+  const askOlder = async () => {
+    await page.evaluate(() => {
+      const timeline = document.getElementById('timeline');
+      timeline.scrollTop = 0;
+      timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    });
+    await paint();
+  };
+  await reset({ timeline: timeline.slice(398), autoScroll: false, historyNextBefore: 'older-boundary' });
+  assert.equal(await page.locator('#timeline .history-older, #timeline .history-pages').count(), 0, 'No history buttons');
+  await askOlder();
   assert.equal(await historyStatus.textContent(), '이력 응답 대기');
-  assert.equal(await older.isDisabled(), true);
-  await older.evaluate(button => button.click());
-  assert.equal(await count('history.request'), 1);
+  await askOlder();
+  assert.equal(await count('history.request'), 1, 'A pending request is not asked again');
   await emit({ type: 'conversation.history', agentId: 'foreign-agent', history: { conversationId: 'feedback-conversation', messages: [] } });
   await emit({ type: 'host.notice', level: 'error', text: 'Uncorrelated fixture error' });
   assert.equal(await historyStatus.textContent(), '이력 응답 대기', 'Uncorrelated errors and foreign responses cannot complete this request');
   await emit({ type: 'conversation.history', agentId: 'feedback-agent', history: { conversationId: 'feedback-conversation', nextBefore: 'older-boundary', messages: [] } });
   await paint();
   assert.equal(await historyStatus.textContent(), '새로 반영할 메시지가 없습니다');
-  assert.equal(await older.isDisabled(), false);
-  await older.click();
+  await askOlder();
+  assert.equal(await count('history.request'), 2);
   await emit({ type: 'conversation.history', agentId: 'feedback-agent', history: { conversationId: 'feedback-conversation', messages: [{ type: 'assistant', phase: 'final', id: 'history-earliest', runId: 'earliest', text: '더 이전 내용' }] } });
   await paint();
   assert.equal(await historyStatus.textContent(), '이력 1개 반영됨');
   await page.waitForSelector('[data-id="history-earliest"]');
+  await askOlder();
+  assert.equal(await count('history.request'), 2, 'An exhausted cursor asks for nothing more');
 
-  // Gate only the scheduled callbacks, and use the unmodified browser RAF to paint.
-  // This proves the status is on screen while the old page is still mounted.
+  // The chat's own 401 messages: moving up mounts the earlier ones without asking the host or showing a status, within 400.
   await reset({ timeline, autoScroll: false });
-  await page.evaluate(() => {
-    window.feedbackNativeRaf = window.requestAnimationFrame;
-    window.feedbackFrames = [];
-    window.requestAnimationFrame = callback => { window.feedbackFrames.push(callback); return 0; };
-    window.feedbackOldLast = document.querySelector('#timeline .message:last-child');
-  });
-  await page.locator('.history-pages button').first().focus();
-  await page.keyboard.press('Enter');
-  const nativePaint = () => page.evaluate(() => new Promise(resolve => window.feedbackNativeRaf(() => window.feedbackNativeRaf(resolve))));
-  await nativePaint();
-  assert.equal(await historyStatus.textContent(), '이력 화면 갱신 중');
-  assert.equal(await page.evaluate(() => document.querySelector('#timeline .message:last-child') === window.feedbackOldLast), true);
-  assert.equal(await page.locator('.history-pages button:disabled').count(), 2);
-  await screenshot('rendering-dark-795');
-  await page.evaluate(() => window.feedbackFrames.shift()(performance.now()));
-  await nativePaint();
-  assert.equal(await historyStatus.textContent(), '이력 화면 갱신 중');
-  await page.evaluate(() => {
-    for (let frame = 0; frame < 20 && document.querySelector('.history-pages button:disabled'); frame++) {
-      const callbacks = window.feedbackFrames.splice(0);
-      for (const callback of callbacks) callback(performance.now());
+  const mountedAll = await page.evaluate(async () => {
+    const timeline = document.getElementById('timeline');
+    for (let i = 0; i < 50 && !document.querySelector('[data-id="feedback-message-0"]'); i++) {
+      timeline.scrollTop = 0;
+      timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }
-    window.requestAnimationFrame = window.feedbackNativeRaf;
+    return { first: Boolean(document.querySelector('[data-id="feedback-message-0"]')), mounted: document.querySelectorAll('#timeline > .message').length };
   });
-  assert.equal(await page.locator('#timeline .message:last-child').getAttribute('data-id'), 'feedback-message-200');
-  assert.equal(await historyStatus.textContent(), '메시지 2–201 / 전체 401개');
-  assert.equal(await page.locator('.history-pages button').first().evaluate(node => node === document.activeElement), true, 'Keyboard focus follows rebuilt pagination');
-
-  // A real renderer exception after several new nodes must preserve the previous page and enable retry.
-  await page.evaluate(() => {
-    window.feedbackCreateElement = document.createElement;
-    let articles = 0;
-    document.createElement = function (...args) {
-      if (args[0] === 'article' && ++articles === 3) { document.createElement = window.feedbackCreateElement; throw new Error('Injected display failure'); }
-      return window.feedbackCreateElement.apply(this, args);
-    };
-    window.feedbackOldIds = Array.from(document.querySelectorAll('#timeline .message'), node => node.dataset.id);
-  });
-  await page.locator('.history-pages button').last().click();
-  await paint();
-  assert.equal(await historyStatus.textContent(), '화면 갱신 실패 · 다시 시도해 주세요');
-  assert.deepEqual(await page.locator('#timeline .message').evaluateAll(nodes => nodes.map(node => node.dataset.id)), await page.evaluate(() => window.feedbackOldIds));
-  assert.equal(await page.locator('.history-pages button').last().isDisabled(), false);
-  await page.locator('.history-pages button').last().click();
-  await paint();
-  assert.equal(await page.locator('#timeline .message:last-child').getAttribute('data-id'), 'feedback-message-400');
-  assert.equal(await historyStatus.getAttribute('title'), null, 'Successful retry clears the old diagnostic');
-  await page.locator('.history-pages button').first().click();
-  await paint();
-
-  // A queued page rebuild belongs to the conversation that scheduled it.
-  await page.evaluate(() => { window.feedbackFrames = []; window.requestAnimationFrame = callback => { window.feedbackFrames.push(callback); return 0; }; });
-  await page.locator('.history-pages button').last().click();
-  await emit({ type: 'session.bound', agentId: 'new-agent', conversationId: 'new-conversation', reset: true });
-  await page.evaluate(() => { while (window.feedbackFrames.length) window.feedbackFrames.shift()(performance.now()); window.requestAnimationFrame = window.feedbackNativeRaf; });
-  assert.equal(await page.locator('#timeline .message').count(), 0, 'Old page callbacks cannot repopulate a switched conversation');
+  assert.deepEqual(mountedAll, { first: true, mounted: 400 });
   assert.equal(await historyStatus.isVisible(), false);
-
+  assert.equal(await count('history.request'), 0);
   await reset();
   await page.locator('#question-button').click();
   await page.locator('#question-tab-history').click();
@@ -256,7 +218,7 @@ async function checkRenderingFeedback(page) {
       root.style.setProperty('--vscode-descriptionForeground', light ? '#555555' : '#aaaaaa');
       root.style.colorScheme = light ? 'light' : 'dark';
     }, theme);
-    await page.locator('#timeline .history-older').click();
+    await askOlder();
     await page.locator('#prompt').fill('응답 대기 화면 검사');
     await page.locator('#send-button').click();
     await paint();
@@ -272,6 +234,6 @@ async function checkRenderingFeedback(page) {
     assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 740, 'Waiting feedback is visible even beside the empty transcript');
     await screenshot('waiting-' + theme + '-' + width);
   }
-  console.log('Rendering feedback own checks passed: delayed submission/streaming, outcomes, recovery/cancellation, history no-change, native paint before page rebuild, renderer failure recovery, stale context, archive retry and four theme/width fixtures.');
+  console.log('Rendering feedback own checks passed: delayed submission/streaming, outcomes, recovery/cancellation, history no-change, automatic older pages while scrolling up, a 400-message window, archive retry and four theme/width fixtures.');
 }
 module.exports = { checkRenderingFeedback };

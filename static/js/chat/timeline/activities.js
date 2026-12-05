@@ -339,6 +339,36 @@ globalThis.AgentFactoryChat.activities = function (host) {
     if (running) host.chatTaskFlow.startTaskDurationTimer();
     return time;
   }
+  // The helper's last few actions (helper UI 2026-12-06), oldest first, one line each: a state mark, what it did in the
+  // conversation's activity words and when the host first saw it. The host lists them (`recentActivities`, at most five);
+  // more is in its log. Nothing folds.
+  function helperSteps(recent, running) {
+    const rows = globalThis.agentFactoryActivityRows, phases = globalThis.AgentFactoryRunStatus.eventPhases;
+    if (!Array.isArray(recent) || !rows?.headline) return undefined;
+    const marks = { started: running ? "working" : "stopped", completed: "done", failed: "failed" };
+    const labels = { working: "conductorFlow.status.running", stopped: "conductorFlow.status.unknown", done: "conductorFlow.status.completed", failed: "conductorFlow.status.failed" };
+    const list = element("ol", undefined, "helper-steps");
+    list.setAttribute("aria-label", t("helper.steps"));
+    for (const step of recent) {
+      if (!step || typeof step !== "object" || !["command", "file", "tool"].includes(step.category) || !phases.includes(step.phase) || typeof step.text !== "string") continue;
+      const event = { category: step.category, phase: step.phase, text: step.text };
+      for (const field of ["title", "kind", "target", "scope"]) if (typeof step[field] === "string" && step[field]) event[field] = step[field];
+      for (const field of ["lineStart", "lineEnd", "durationMs"]) if (Number.isSafeInteger(step[field]) && step[field] >= 0) event[field] = step[field];
+      if (Number.isSafeInteger(step.exitCode) && step.exitCode !== 0) event.exitCode = step.exitCode;
+      const line = rows.headline(event, t);
+      if (!line?.text) continue;
+      const kind = marks[step.phase];
+      const item = element("li", undefined, "helper-step");
+      item.dataset.phase = step.phase;
+      const text = element("span", line.text, "helper-step-text");
+      text.title = line.full || line.text;
+      item.append(globalThis.AgentFactoryComponents.stateMark({ kind, label: t(labels[kind]) }), text);
+      const time = typeof step.at === "string" ? rows.timeStamp?.(step.at, uiLocale(), "helper-step-time") : undefined;
+      if (time) { time.title = rows.timeText(step.at, uiLocale()).full; item.append(time); }
+      list.append(item);
+    }
+    return list.childElementCount ? list : undefined;
+  }
   // In the conversation a helper stays where it started as one line: its state mark, name and title. Its report moved to
   // the helper dock above the composer (Human 2026-12-05); pressing the line opens it there.
   function renderHelper(container, managed, view, identity) {
@@ -393,7 +423,9 @@ globalThis.AgentFactoryChat.activities = function (host) {
       link(t("logs.open"), () => vscode.postMessage({ type: "control.logs.open", agentId: current.agentId, runId: current.runId }));
       link(t("helper.open.chat"), () => vscode.postMessage({ type: "agent.open", agentId: current.agentId, runId: current.runId }));
     }
-    container.append(state, name, title, body);
+    // Its last steps sit above the one thing it says now (helper UI 2026-12-06).
+    const steps = helperSteps(current?.recentActivities, facts.running);
+    container.append(state, name, title, ...(steps ? [steps] : []), body);
     if (links.childElementCount) container.append(links);
     return facts;
   }

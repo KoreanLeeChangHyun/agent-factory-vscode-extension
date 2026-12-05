@@ -723,6 +723,12 @@
 
 
 #interview-button[hidden] { display: none; }
+#helper-dock-button[hidden] { display: none; }
+/* The helper dock button carries the number of this chat's helpers at its corner. */
+.composer-actions #helper-dock-button { position: relative; }
+.helper-dock-button-count { position: absolute; top: -3px; right: -4px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px;
+  font-size: 9px; line-height: 14px; text-align: center; color: var(--af-option-active-foreground); background: var(--af-option-active-background); }
+.helper-dock-button-count:empty { display: none; }
 
 /* Shell mode ("!" first, Human 2026-11-15): the frame takes the shell colour and a "!" stands before the command. */
 .composer, .message-shell { --af-shell-mode-color: var(--vscode-terminal-ansiMagenta, var(--af-cli-emphasis, #c678dd)); }

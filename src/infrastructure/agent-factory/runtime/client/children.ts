@@ -16,7 +16,7 @@ import { isMissingFile } from "../managed-files";
 import { MANAGED_ID, parsePlanProgress, readRecordOrUndefined, textOf } from "../records/records";
 import type { ChildAgentReference, ChildAgentSession } from "../records/types";
 import { progressUpdates, providerEvent, truncate } from "../runs/events";
-import type { ChildProjection, ClientCore, LatestRunInfo } from "./client-core";
+import type { ChildProjection, ClientCore, LatestRunInfo, RecentActivity } from "./client-core";
 import type { RunProjection } from "./run-records";
 import { ownResultPath } from "./run-tracking";
 
@@ -209,7 +209,7 @@ export async function latestRunInfo(client: ClientCore, agentId: string, runId?:
     ...(typeof state.provider === "string" ? { provider: state.provider } : {}),
     ...(typeof state.updatedAt === "string" ? { updatedAt: state.updatedAt } : {}),
     ...(runStatus.stopped.includes(state.status) ? { card: cardOf(projected.card) } : {}),
-    ...(state.status === "running" ? { progressKey: await childProgressKey(client, agentId, name) } : {}),
+    ...(await liveProgress(client, agentId, name, state.status)),
     runId: name,
     ...(typeof executionOptions?.model === "string" && executionOptions.model ? { model: executionOptions.model } : {}),
     ...(typeof executionOptions?.reasoningEffort === "string" && executionOptions.reasoningEffort ? { reasoningEffort: executionOptions.reasoningEffort } : {}),
@@ -251,6 +251,22 @@ export async function childRun(client: ClientCore, mainAgentId: string, agentId:
   return { ...captured, agentId, role: agent.role as "work" | "verification", ...(judgement ? { judgement } : {}) };
 }
 
+/** How many of a run's last actions the helper dock's detail lists. */
+const RECENT_ACTIVITIES = 5;
+
+/**
+ * A running run's progress key and last actions; an ended run whose actions this host followed keeps its last actions
+ * (read once more to its end). An ended run never followed is not read: its events stay in the session view.
+ */
+async function liveProgress(client: ClientCore, agentId: string, runId: string, status: string): Promise<Pick<LatestRunInfo, "progressKey" | "recentActivities">> {
+  const followed = client.state.childProjections.has(`${agentId}/${runId}`);
+  if (status !== "running" && !followed) return {};
+  try {
+    const { progressKey, recent } = await childStatusProjection(client, agentId, runId);
+    return { ...(status === "running" ? { progressKey } : {}), ...(recent.length ? { recentActivities: recent } : {}) };
+  } catch { return status === "running" ? { progressKey: "ui.working" } : {}; }
+}
+
 /** The newest timeline row of one running child run (undefined before its first action); missing events never hide it. */
 export async function childLatestActivity(client: ClientCore, agentId: string, runId: string): Promise<TeamActivity | undefined> {
   try { return (await childStatusProjection(client, agentId, runId)).activity; }
@@ -268,7 +284,7 @@ export async function childProgressKey(client: ClientCore, agentId: string, runI
  * arrived, so the newest row is the action whose first event is latest, shown in its latest phase. Diffs, output and
  * reasoning summaries stay in the session.
  */
-function childStatusProjection(client: ClientCore, agentId: string, runId: string): Promise<{ activity?: TeamActivity; progressKey: string }> {
+function childStatusProjection(client: ClientCore, agentId: string, runId: string): Promise<{ activity?: TeamActivity; progressKey: string; recent: readonly RecentActivity[] }> {
   const key = `${agentId}/${runId}`;
   const reads = client.state.childProjectionReads;
   const pending = reads.get(key);
@@ -279,12 +295,14 @@ function childStatusProjection(client: ClientCore, agentId: string, runId: strin
   return read;
 }
 
-async function readChildStatusProjection(client: ClientCore, agentId: string, runId: string): Promise<{ activity?: TeamActivity; progressKey: string }> {
+async function readChildStatusProjection(client: ClientCore, agentId: string, runId: string): Promise<{ activity?: TeamActivity; progressKey: string; recent: readonly RecentActivity[] }> {
   const key = `${agentId}/${runId}`;
   const projections = client.state.childProjections;
   const projection: ChildProjection = projections.get(key) ?? { seq: 0, progressKey: "ui.working", activities: new Map() };
   const page = await client.screen.events(agentId, runId, projection.seq);
   if (page) {
+    // Actions first seen in a later page are stamped with when this host saw them; the first page's backlog has no time.
+    const seenAt = projection.seq > 0 ? new Date(client.now()).toISOString() : undefined;
     const root = page.header.workingDirectory ?? client.projectRoot;
     const ownResult = page.events.length ? await ownResultPath(client, agentId, runId) : "";
     for (const event of page.events) {
@@ -301,7 +319,9 @@ async function readChildStatusProjection(client: ClientCore, agentId: string, ru
         const { kind: _update, id: _id, activityKind, output: _output, diff: _diff, summary: _summary, error: _error, ...fields } = update;
         activity = { ...fields, text: truncate(fields.text, 2000), ...(activityKind ? { kind: activityKind } : {}) };
       }
-      projection.activities.set(id, { order: projection.activities.get(id)?.order ?? event.seq, activity });
+      const known = projection.activities.get(id);
+      const at = known ? known.at : seenAt;
+      projection.activities.set(id, { order: known?.order ?? event.seq, activity, ...(at ? { at } : {}) });
     }
     projection.seq = page.seq;
     projections.delete(key); projections.set(key, projection);
@@ -310,7 +330,10 @@ async function readChildStatusProjection(client: ClientCore, agentId: string, ru
   }
   let newest: { order: number; activity?: TeamActivity } | undefined;
   for (const value of projection.activities.values()) if (value.activity && (!newest || value.order > newest.order)) newest = value;
-  return { activity: newest?.activity, progressKey: projection.progressKey };
+  // The helper dock's steps are its actions; its thinking between them stays in the session view.
+  const recent = [...projection.activities.values()].filter(value => value.activity && value.activity.kind !== "think").sort((left, right) => left.order - right.order)
+    .slice(-RECENT_ACTIVITIES).map(value => ({ ...value.activity!, text: truncate(value.activity!.text, 160), ...(value.at ? { at: value.at } : {}) }));
+  return { activity: newest?.activity, progressKey: projection.progressKey, recent };
 }
 
 function childEventProgressKey(event: Record<string, unknown>): string | undefined {

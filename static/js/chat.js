@@ -42,6 +42,8 @@
   });
   const chatMarkdown = globalThis.AgentFactoryChat.markdown({
     t, vscode, applySyntaxHighlighting: chatSyntax.applySyntaxHighlighting,
+    // A streaming answer parses only its growing last block and colours its code line by line (timeline/markdown-stream.js).
+    markdownStream: globalThis.AgentFactoryChat.markdownStream({ highlightCodeLines: chatSyntax.highlightCodeLines, appendHighlightedTokens: chatSyntax.appendHighlightedTokens }),
     get state() { return state; }
   });
   const chatHelperSession = globalThis.AgentFactoryChat.helperSession({ t, chatMarkdown, get state() { return state; }, get followLatest() { return followLatest; }, set followLatest(value) { followLatest = value; } });
@@ -298,7 +300,7 @@
     displayUserText: chatTimeline.displayUserText, secureMessage: chatTimeline.secureMessage,
     closeSettingMenu, sessionMenu, state, vscode, prompt, questionMenu, questionButton,
     promptSurface, questionTabs, historyEmpty, matchesShortcut: chatShortcuts.matchesShortcut, shortcuts: chatShortcuts.shortcuts, indexedTimeline: chatTimeline.indexedTimeline, uiLocale,
-    eventVersion: chatTimeline.eventVersion, t, questionList, createModeIcon, renderTimeline: chatTimeline.renderTimeline, updateAutoScrollControl: (...args) => chatScrollFollow.updateAutoScrollControl(...args),
+    eventVersion: chatTimeline.eventVersion, t, questionList, createModeIcon, updateAutoScrollControl: (...args) => chatScrollFollow.updateAutoScrollControl(...args),
     sessionList, get chatHelperDock() { return chatHelperDock; },
     get chatHistory() { return chatHistory; },
     get questionSourceId() { return questionSourceId; },
@@ -312,8 +314,7 @@
     get followLatest() { return followLatest; },
     set followLatest(value) { followLatest = value; },
     get messageElements() { return chatTimeline.messageElements; },
-    get timelineEndId() { return timelineEndId; },
-    set timelineEndId(value) { timelineEndId = value; }
+    showAround: id => chatTimeline.showAround(id)
   });
   const {
     accountLimits, contextRemainingTokensLabel, contextStatusLabel, contextUsedPercentLabel, contextUsedStatusLabel,
@@ -474,7 +475,7 @@
     loadHistory: before => vscode.postMessage({ type: "history.request", before }),
     reveal: revealRequest
   });
-  // The original message (or the answer that asks a decision), moving the page window when it is not rendered.
+  // The original message (or the answer that asks a decision), moving the mounted window to it when it is not mounted.
   function revealRequest(messageId, runIds, decision, helper) {
     if (typeof helper === "string" && chatHelperDock.select(helper, { reveal: true, read: true })) return true;
     const everything = chatConductorUi.events?.(state.timeline) || state.timeline;
@@ -488,9 +489,8 @@
     const projected = chatSessionTabs.filter?.(everything) || everything;
     const index = projected.indexOf(found);
     if (index < 0) return false;
-    timelineEndId = index + 100 < projected.length ? projected[index + 100].id : undefined;
     followLatest = false;
-    chatTimeline.renderTimeline();
+    chatTimeline.showAround(projected[index].id);
     const element = [...timeline.querySelectorAll(".message")].find(node => node.dataset.id === projected[index].id);
     if (!element) return false;
     // From the work tab's helper count: show that helper's box below the owner's message.
@@ -590,7 +590,7 @@
   const chatOutputPresenter = globalThis.AgentFactoryChat.outputPresenter({
     state, t, vscode, sessionName: agentId => chatSessionTabs.label?.(agentId), sessionDetail: agentId => chatSessionTabs.detail?.(agentId),
     sessionChoices: agentId => chatSessionTabs.choices?.(agentId), resendTo: (messageId, agentId) => chatComposer.resendToSession(messageId, agentId),
-    revealOutput: id => { timelineEndId = id; chatTimeline.renderTimeline(); },
+    revealOutput: id => { chatTimeline.showAround(id); },
     renderAssistant: (content, event) => event.streaming ? chatTimeline.renderPreviewMarkdown(content, event.text, event) : chatTimeline.renderAssistantContent(content, event)
   });
   const chatPipelineStatus = globalThis.AgentFactoryChat.pipelineStatus({ state, t, formatElapsed });

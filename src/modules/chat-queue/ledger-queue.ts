@@ -415,7 +415,13 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
     let interrupted = false;
     let held: string | undefined;
     let retryAt: number | undefined;
-    while ((next.length || this.queuedSends.length || collect) && !this.disposed) {
+    // The ledger gave the last batch: what it still holds (a report queued behind it, an input another window left) is
+    // taken as soon as that batch's run ended, not at the next outside trigger (observed 2026-12-05: a report waited
+    // 2.5–3 minutes behind an older input the same take gave first). The batch just sent is never sent again by this
+    // follow-up: a ledger that offers it again has not seen its run yet.
+    let ledgerMore = false;
+    let lastDispatchId: string | undefined;
+    while ((next.length || this.queuedSends.length || collect || ledgerMore) && !this.disposed) {
       let started = false;
       let attempted = false;
       let dispatchId: string | undefined;
@@ -443,11 +449,18 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
         if (this.events.onBeforeQueueDrain) await this.events.onBeforeQueueDrain();
         if (this.disposed) { for (const item of next) item.resolve?.(); break; }
         // Arrivals during acceptance/polling belong to the next batch; the ledger freezes this one now.
-        const taken = await this.nextBatch(next, priorityAnswer, answer, collect).finally(() => { this.draining = []; });
+        const taken = await this.nextBatch(next, priorityAnswer, answer, collect || ledgerMore).finally(() => { this.draining = []; });
         if (collect) this.decideCollection(taken.batch.length ? "taken" : taken.hold ? "held" : "empty");
+        const followUp = ledgerMore;
         collect = false;
+        ledgerMore = false;
         next = taken.batch;
         dispatchId = taken.dispatchId;
+        if (followUp && dispatchId && dispatchId === lastDispatchId) {
+          // Its run is not recorded under the batch yet; the ledger's own retry wait decides when it is offered again.
+          next = [];
+          break;
+        }
         if (!next.length) { held = taken.hold; retryAt = taken.retryAt; break; }
         attempted = true;
         log.info("batch.dispatch", { agentId: this.agentId, size: next.length, messageIds: next.map(item => item.execution.messageId), taskMode: next[0]!.execution.taskMode,
@@ -505,6 +518,8 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
       answer = Boolean(this.pendingDecisionRunId);
       priorityAnswer = false;
       checkActiveRun = false;
+      ledgerMore = Boolean(dispatchId);
+      lastDispatchId = dispatchId;
       next = [];
     }
     this.draining = [];

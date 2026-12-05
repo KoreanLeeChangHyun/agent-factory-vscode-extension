@@ -1,10 +1,8 @@
 const assert = require('node:assert/strict');
-const { settleTransitions } = require('../support/settle-transitions.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
 async function checkHistoryControls(page) {
-  const enforce = process.env.AF_HISTORY_CONTROLS_ASSERT !== '0';
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const fixture = { agentId: 'history-ui-agent', conversationId: 'history-ui-conversation', autoScroll: false, botsEnabled: false, historyNextBefore: 'earlier-boundary', timeline: Array.from({ length: 401 }, (_, i) => ({ type: 'assistant', phase: 'final', id: 'history-ui-' + i, runId: 'history-run-' + i, text: 'Retained message ' + i })) };
   const themes = {
@@ -35,96 +33,45 @@ async function checkHistoryControls(page) {
         root.style.colorScheme = colors[6];
       }, { theme, colors });
       await settle();
-      const previous = page.locator('.history-pages button').first();
-      const next = page.locator('.history-pages button').last();
-      const older = page.locator('.history-older');
-      assert.equal(await previous.textContent(), '이전 메시지');
-      assert.equal(await next.textContent(), '다음 메시지');
-      assert.equal(await older.textContent(), '이전 대화 불러오기');
-      assert.equal(await next.isDisabled(), true);
-      await page.evaluate(() => document.activeElement?.blur());
-      await page.mouse.move(width - 2, 738);
-      await settleTransitions(page);
-      const measured = await page.evaluate(() => {
-        const buttons = [...document.querySelectorAll('.history-pages button, .history-older')];
-        return buttons.map(button => {
-          const style = getComputedStyle(button), box = button.getBoundingClientRect();
-          return { text: button.textContent, width: box.width, height: box.height, x: box.x, right: box.right, background: style.backgroundColor, color: style.color, borderRadius: style.borderRadius, opacity: style.opacity };
-        });
-      });
-      if (enforce) {
-        for (const [i, button] of measured.entries()) {
-          assert.ok(button.height >= 28 && button.height <= 36);
-          assert.ok(button.width < 240, 'History controls fit their content instead of stretching into a bar');
-          assert.ok(button.x >= 0 && button.right <= width, 'Controls stay inside the narrow viewport');
-          assert.ok(parseFloat(button.borderRadius) >= 6);
-          assert.equal(button.background, rgb(colors[2]));
-          assert.equal(button.color, rgb(colors[0]));
-          if (i !== 1) assert.ok(contrast(button.color, button.background) >= 4.5);
-        }
-        assert.equal(measured[1].opacity, '1', 'Disabled text keeps contrast; availability is expressed by its disabled state');
-        await page.keyboard.press('Tab');
-        await previous.focus();
-        assert.equal(await previous.evaluate(button => getComputedStyle(button).outlineWidth), '2px');
-        await previous.hover();
-        await settleTransitions(page);
-        assert.equal(await previous.evaluate(button => getComputedStyle(button).backgroundColor), rgb(colors[4]));
-      }
-      await page.evaluate(() => document.activeElement?.blur());
-      await page.mouse.move(width - 2, 738);
-      await page.evaluate(() => document.activeElement.blur());
+      // No page or load buttons (사용자님 2026-12-05, D): scrolling reaches every message and the host's older page.
+      assert.equal(await page.locator('.history-pages, .history-older').count(), 0);
       const artifactDir = process.env.AF_HISTORY_CONTROLS_ARTIFACT_DIR;
-      if (artifactDir && ['dark', 'light'].includes(theme) && (enforce || theme === 'dark' && width === 795)) {
-        fs.mkdirSync(artifactDir, { recursive: true });
-        await page.screenshot({ path: path.join(artifactDir, (enforce ? 'after' : 'before') + '-' + theme + '-' + width + '.png') });
-      }
-      await next.evaluate(button => button.click());
-      assert.equal(await page.locator('#timeline .message').last().getAttribute('data-id'), 'history-ui-400', 'Disabled next does not navigate');
-      await previous.click();
-      await settle();
-      assert.equal(await page.locator('#timeline .message').last().getAttribute('data-id'), 'history-ui-200');
-      await previous.click();
-      await settle();
-      assert.equal(await previous.isDisabled(), true);
-      assert.equal(await page.locator('#timeline .message').first().getAttribute('data-id'), 'history-ui-0', 'The earliest retained message remains reachable');
-      await next.click();
-      await next.click();
-      await settle();
-      assert.equal(await page.locator('#timeline .message').last().getAttribute('data-id'), 'history-ui-400');
-      await older.click();
-      assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'history.request').at(-1)), { type: 'history.request', before: 'earlier-boundary', session: undefined });
-      await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'conversation.history', agentId: 'history-ui-agent', history: { conversationId: 'history-ui-conversation', messages: [{ type: 'assistant', phase: 'final', id: 'history-ui-earlier', runId: 'history-run-earlier', text: 'Earlier provider content preserved' }] } } })));
-      await page.waitForSelector('[data-id="history-ui-earlier"]');
-      assert.equal(await older.isVisible(), false, 'Only an exhausted provider cursor hides the load control');
-      await page.waitForFunction(() => window.saved.historyNextBefore === undefined);
-      const retained = await page.evaluate(async () => {
+      const walkUp = () => page.evaluate(async () => {
+        const timeline = document.getElementById('timeline');
         const seen = new Map();
-        for (;;) {
-          for (const node of document.querySelectorAll('#timeline .message')) seen.set(node.dataset.id, node.querySelector('.message-content').textContent.trim());
-          const next = document.querySelector('.history-pages button:last-child');
-          if (next.disabled) break;
-          next.click();
+        for (let i = 0; i < 60; i++) {
+          for (const node of timeline.querySelectorAll(':scope > .message')) seen.set(node.dataset.id, node.querySelector('.message-content').textContent.trim());
+          if (window.sentMessages.some(message => message.type === 'history.request')) break;
+          const first = timeline.querySelector(':scope > .message');
+          timeline.scrollTop += first.getBoundingClientRect().top - timeline.getBoundingClientRect().top - 50;
+          timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }
         return Object.fromEntries(seen);
       });
-      assert.equal(Object.keys(retained).length, 402, 'Every retained and newly loaded message remains reachable');
+      const retained = await walkUp();
+      assert.equal(Object.keys(retained).length, 401, 'Every retained message is reached by scrolling up');
       for (let i = 0; i < 401; i++) assert.equal(retained['history-ui-' + i], 'Retained message ' + i);
-      assert.equal(retained['history-ui-earlier'], 'Earlier provider content preserved');
-      report.push({ theme, width, buttons: measured, navigationAndLoading: 'passed' });
+      assert.deepEqual(await page.evaluate(() => window.sentMessages.filter(message => message.type === 'history.request')), [{ type: 'history.request', before: 'earlier-boundary', session: undefined }]);
+      const status = page.locator('#timeline > .history-feedback');
+      assert.equal(await status.textContent(), '이력 응답 대기');
+      const box = await status.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width, 'The waiting line stays inside the narrow viewport');
+      const measured = [await status.evaluate(node => { const style = getComputedStyle(node), box = node.getBoundingClientRect(); return { text: node.textContent, width: box.width, color: style.color }; })];
+      if (artifactDir && ['dark', 'light'].includes(theme)) {
+        fs.mkdirSync(artifactDir, { recursive: true });
+        await page.screenshot({ path: path.join(artifactDir, 'after-' + theme + '-' + width + '.png') });
+      }
+      await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'conversation.history', agentId: 'history-ui-agent', history: { conversationId: 'history-ui-conversation', messages: [{ type: 'assistant', phase: 'final', id: 'history-ui-earlier', runId: 'history-run-earlier', text: 'Earlier provider content preserved' }] } } })));
+      await page.waitForSelector('[data-id="history-ui-earlier"]');
+      assert.equal(await page.locator('[data-id="history-ui-earlier"] .message-content').textContent().then(text => text.trim()), 'Earlier provider content preserved');
+      await page.waitForFunction(() => window.saved.historyNextBefore === undefined);
+      assert.ok(await page.locator('#timeline > .message').count() <= 400, 'The window stays within 400 messages');
+      report.push({ theme, width, status: measured, scrollingAndLoading: 'passed' });
     }
   }
   if (process.env.AF_HISTORY_CONTROLS_REPORT) fs.writeFileSync(process.env.AF_HISTORY_CONTROLS_REPORT, JSON.stringify(report, null, 2));
-  console.log('History controls own checks passed: ' + JSON.stringify(report.map(({ theme, width, buttons }) => ({ theme, width, buttonWidths: buttons.map(button => button.width), backgrounds: buttons.map(button => button.background) }))));
+  console.log('History controls own checks passed: ' + JSON.stringify(report.map(({ theme, width, status }) => ({ theme, width, status: status[0] }))));
 }
 
-function rgb(hex) { return 'rgb(' + hex.slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')'; }
-function contrast(foreground, background) {
-  const luminance = color => color.match(/\d+/g).slice(0, 3).map(Number).map(value => {
-    value /= 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  }).reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
-  const a = luminance(foreground), b = luminance(background);
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-}
 module.exports = { checkHistoryControls };

@@ -66,3 +66,66 @@ exports.checkNativeElements = async function (page) {
   }
   console.log('Native HTML theme: five Webview entry styles, live dark/light tokens, keyboard selection, focus, disabled/listbox states and forced-colors fallback passed');
 };
+
+// The conversation for screen readers (사용자님 2026-12-05, "싹다 랜더링 최신화 진행", E): a log that is not live itself and
+// busy while a run streams, so streamed tokens are never read out; summaries (a finished answer, a failed tool) come once
+// through the announcer; every button, icon-only ones included, has a name.
+exports.checkTimelineAccessibility = async function (page) {
+  await page.goto(new URL('/', page.url()).href);
+  const emit = data => page.evaluate(data => {
+    window.dispatchEvent(new MessageEvent('message', { data }));
+    return new Promise(resolve => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), 0));
+  }, data);
+  await emit({ type: 'session.bound', agentId: 'a11y-main', conversationId: 'a11y', reset: true });
+  await emit({ type: 'conversation.history', agentId: 'a11y-main', history: { conversationId: 'a11y', messages: [
+    { id: 'a11y-u1', runId: 'a11y-r1', type: 'user', text: 'Show the build command' },
+    { id: 'a11y-a1', runId: 'a11y-r1', type: 'assistant', phase: 'final', text: 'Run this:\n\n```sh\nnpm run build\n```' }
+  ] } });
+  await page.waitForSelector('[data-id="a11y-a1"] pre');
+  const timeline = page.locator('#timeline');
+  assert.equal(await timeline.getAttribute('role'), 'log');
+  assert.equal(await timeline.getAttribute('aria-live'), 'off', 'The log itself reads nothing out');
+  await page.evaluate(() => {
+    window.announced = [];
+    new MutationObserver(() => { const text = document.getElementById('timeline-announcer').textContent; if (text) window.announced.push(text); })
+      .observe(document.getElementById('timeline-announcer'), { childList: true, characterData: true, subtree: true });
+  });
+  assert.deepEqual(await page.evaluate(() => window.announced), [], 'Opening a conversation announces nothing');
+
+  // Streaming: busy, and no token is announced.
+  await emit({ type: 'run.state', running: true });
+  assert.equal(await timeline.getAttribute('aria-busy'), 'true');
+  await page.evaluate(async () => {
+    for (let i = 0; i < 60; i++) {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'chat.delta', runId: 'a11y-r2', id: 'a11y-stream', stream: 'final', text: 'token' + i + ' ' } }));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    await new Promise(resolve => setTimeout(resolve, 120));
+  });
+  assert.ok(await page.locator('#timeline').textContent().then(text => text.includes('token59')), 'The streamed text is shown');
+  assert.deepEqual(await page.evaluate(() => window.announced), [], 'Streamed tokens are not announced');
+
+  // The finished answer is announced once as a summary; the run ends not busy.
+  await emit({ type: 'chat.assistant', runId: 'a11y-r2', phase: 'final', text: 'The build passed.' });
+  await emit({ type: 'run.state', running: false });
+  await page.waitForFunction(() => window.announced.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.announced), ['New answer: The build passed.']);
+  assert.equal(await timeline.getAttribute('aria-busy'), 'false');
+
+  // A failed tool is announced by its name.
+  await emit({ type: 'run.activity', id: 'a11y-tool', category: 'tool', phase: 'started', title: 'Run tests', text: 'npm test' });
+  await emit({ type: 'run.activity', id: 'a11y-tool', category: 'tool', phase: 'failed', title: 'Run tests', text: 'npm test' });
+  await page.waitForFunction(() => window.announced.length > 1);
+  assert.equal(await page.evaluate(() => window.announced.at(-1)), 'Failed: Run tests');
+
+  // Every visible button has an accessible name: its text, aria-label, aria-labelledby or title.
+  const checked = await page.evaluate(() => [...document.querySelectorAll('button, [role="button"]')].filter(node => node.getClientRects().length).length);
+  assert.ok(checked >= 10, 'The audit sees the timeline and composer buttons: ' + checked);
+  const unnamed = await page.evaluate(() => [...document.querySelectorAll('button, [role="button"]')].filter(node => {
+    if (!node.getClientRects().length || getComputedStyle(node).visibility === 'hidden') return false;
+    const labelled = (node.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => document.getElementById(id)?.textContent.trim()).filter(Boolean).join(' ');
+    return !(labelled || node.getAttribute('aria-label')?.trim() || node.textContent.trim() || node.title?.trim());
+  }).map(node => node.id || node.className || node.outerHTML.slice(0, 80)));
+  assert.deepEqual(unnamed, [], 'Buttons without an accessible name');
+  console.log('Timeline accessibility passed: role="log" not live, busy while streaming, no token announcements, answer and failure summaries, ' + checked + ' named buttons');
+};

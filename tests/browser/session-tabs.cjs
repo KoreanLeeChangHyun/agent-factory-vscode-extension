@@ -104,14 +104,12 @@ async function checkSessionTabs(page) {
   await prompt.press('Escape'); await prompt.pressSequentially('한테 표 확인'); await prompt.press('Enter');
   assert.equal((await sends()).at(-1).execution.sessionTarget, 'main-chat-c1', 'A typed "@2한테" sends to A02');
   await emit({ type: 'chat.sessions', sessions: [{ agentId: 'main-chat', number: 'A01', role: '작업 탭 화면' }, { agentId: 'main-chat-c1', number: 'A02' }] });
-  // The older-history button loads the chat's own pages.
+  // Moving up at the first message loads the chat's own older pages (no button since 2026-12-05).
   await emit({ type: 'conversation.history', agentId: 'main-chat', history: { conversationId: 'conversation-tabs', nextBefore: 'run-20261101T000000000000Z-cccc0001', messages: [] } }); await settled();
-  const older = page.locator('.history-older');
-  if (await older.isVisible()) {
-    await older.click();
-    const request = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'history.request').at(-1));
-    assert.equal(request.session, undefined, 'Older pages are the chat-wide ones');
-  }
+  await page.evaluate(() => { const timeline = document.getElementById('timeline'); timeline.scrollTop = 0; timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 })); }); await settled();
+  const request = await page.evaluate(() => window.sentMessages.filter(message => message.type === 'history.request').at(-1));
+  assert.equal(request?.before, 'run-20261101T000000000000Z-cccc0001', 'Moving up at the top asks for the older page');
+  assert.equal(request.session, undefined, 'Older pages are the chat-wide ones');
   // Clicking a query in the owner window reveals it in the conversation (message 7e06377e).
   await emit({ type: 'requests.reveal', chatId: 'session-tabs', messageId: 'm2', runIds: ['run-m2'] }); await settled();
   assert.ok(await page.locator('[data-id="m2"]').evaluate(element => element === document.activeElement), 'The revealed query takes focus');
@@ -308,9 +306,11 @@ async function checkOwnerWindow(page) {
     assert.equal(await reset.getAttribute('title'), number + ' 대화 초기화');
     assert.equal(await reset.locator('svg').count(), 1, 'The reset button is an icon');
   }
-  assert.ok(await header('A02').evaluate(row => { const reset = row.querySelector('.work-owner-reset'), close = row.querySelector('.work-owner-close');
-    const a = reset.getBoundingClientRect(), b = close.getBoundingClientRect();
-    return reset.nextElementSibling === close && a.right <= b.left + 1 && Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2) < 2; }), 'The reset button sits right before ×, on its line');
+  // The owner's "leave as a single" button sits between reset and × (사용자님 2026-12-05).
+  assert.ok(await header('A02').evaluate(row => { const reset = row.querySelector('.work-owner-reset'), detach = row.querySelector('.work-owner-detach'), close = row.querySelector('.work-owner-close');
+    const a = reset.getBoundingClientRect(), d = detach.getBoundingClientRect(), b = close.getBoundingClientRect(), middle = box => (box.top + box.bottom) / 2;
+    return reset.nextElementSibling === detach && detach.nextElementSibling === close && a.right <= d.left + 1 && d.right <= b.left + 1
+      && Math.abs(middle(a) - middle(b)) < 2 && Math.abs(middle(d) - middle(b)) < 2; }), 'The reset button sits right before the detach and × buttons, on their line');
   const resetLeft = async number => header(number).locator('.work-owner-reset').evaluate(button => Math.round(button.getBoundingClientRect().left));
   assert.equal(await resetLeft('A01'), await resetLeft('A02'), "The first session's reset button lines up with the others though it has no ×");
   await header('A01').locator('.work-owner-reset').click();

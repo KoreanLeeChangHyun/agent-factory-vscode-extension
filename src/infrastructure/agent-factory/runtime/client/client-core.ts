@@ -35,13 +35,19 @@ export interface LatestRunInfo {
   readonly taskBinding?: Record<string, unknown>; readonly model?: string; readonly reasoningEffort?: string;
   readonly workProfile?: WorkProfile; readonly dispatchedAt?: string; readonly startedAt?: string; readonly finishedAt?: string;
   readonly planProgress?: PlanProgress; readonly activity?: string; readonly progressKey?: string;
+  /** The run's last few actions, oldest first, for the helper dock's detail (helper UI 2026-12-06). */
+  readonly recentActivities?: readonly RecentActivity[];
 }
+
+/** One action of a run as the helper dock lists it: the session view's row and when this host first saw it (absent for
+ * the actions read in a projection's first page, whose time no record keeps). */
+export type RecentActivity = TeamActivity & { readonly at?: string };
 
 /** One child run's live projection over its `events` snapshot: the last `seq` read, its progress key and activities. */
 export interface ChildProjection {
   seq: number;
   progressKey: string;
-  readonly activities: Map<string, { order: number; activity?: TeamActivity }>;
+  readonly activities: Map<string, { order: number; activity?: TeamActivity; at?: string }>;
 }
 
 /** The caches and observations every feature of the client shares. */
@@ -67,7 +73,7 @@ export class ClientState {
   public readonly workflowSnapshots = new Map<string, { readonly signature: string; readonly observedAt: number; readonly snapshot: Record<string, unknown> }>();
   /** Each followed child run's progress over its events snapshot (`<agent>/<run>`). */
   public readonly childProjections = new Map<string, ChildProjection>();
-  public readonly childProjectionReads = new Map<string, Promise<{ activity?: TeamActivity; progressKey: string }>>();
+  public readonly childProjectionReads = new Map<string, Promise<{ activity?: TeamActivity; progressKey: string; recent: readonly RecentActivity[] }>>();
   /** Each followed run's own result path (`<agent>/<run>`), which never changes. */
   public readonly resultPaths = new Map<string, string>();
   public locationPromise?: Promise<RuntimeLocation>;

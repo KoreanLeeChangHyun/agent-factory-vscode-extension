@@ -2817,6 +2817,27 @@ test("child activity follows exact run events, partial appends and terminal stat
     await writeFile(state, JSON.stringify({ status })); client.runRecords.clear();
     assert.equal((await client.latestRunInfo("worker", "run-one")).progressKey, undefined);
   }
+  // The helper dock's recent steps (helper UI 2026-12-06): the run's last actions, oldest first and without its thinking,
+  // each with when this host first saw it; an ended run this host followed keeps them.
+  const steps = (await client.latestRunInfo("worker", "run-one")).recentActivities;
+  assert.deepEqual(steps.map(step => [step.category, step.phase]), [["command", "completed"], ["tool", "failed"]]);
+  assert.ok(steps.every(step => Number.isFinite(Date.parse(step.at))), "Actions seen after the first read have a time");
+  // A run first read with its actions already written has them without a time, and at most five.
+  const second = join(directory, "worker", "runs", "run-two");
+  await mkdir(second, { recursive: true });
+  for (let index = 0; index < 7; index++) {
+    await appendFile(join(second, "events.jsonl"), JSON.stringify({ type: "item.completed", item: { id: "command-" + index, type: "command_execution", command: "echo " + index, exit_code: 0 } }) + "\n");
+  }
+  await writeFile(join(second, "state.json"), JSON.stringify({ status: "running" }));
+  publishRunEvents(directory, root, "worker", "run-two"); client.runRecords.clear();
+  const backlog = (await client.latestRunInfo("worker", "run-two")).recentActivities;
+  assert.equal(backlog.length, 5);
+  assert.match(backlog.at(-1).text, /echo 6/);
+  assert.ok(backlog.every(step => step.at === undefined), "The first read's backlog has no time");
+  // An ended run this host never followed is not read for them.
+  await writeFile(join(second, "state.json"), JSON.stringify({ status: "completed" }));
+  client.state.childProjections.clear(); client.runRecords.clear();
+  assert.equal((await client.latestRunInfo("worker", "run-two")).recentActivities, undefined);
 });
 
 test("team roster adds the provider phase from the exact still-running latest run", async () => {

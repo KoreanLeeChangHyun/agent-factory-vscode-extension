@@ -38,18 +38,10 @@
    2026-11-15, 140px in Chromium). */
 #timeline.reader-scroll { overflow-anchor: auto; }
 #timeline.reader-scroll > .message { content-visibility: visible; }
-.history-pages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-self: flex-start;
-  flex: 0 0 auto;
-  max-width: 100%;
-  margin: 0 0 8px; }
+/* The messages outside the mounted window keep their measured height here (timeline.js), so the reader's place holds. */
+.timeline-spacer { flex: 0 0 auto; width: 100%; pointer-events: none; overflow-anchor: none; }
 
-.history-control,
-.history-older,
-.history-pages button {
+.history-control {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -67,23 +59,10 @@
   overflow-wrap: anywhere;
   cursor: pointer; }
 
-.history-older {
-  align-self: flex-start;
-  flex: 0 0 auto;
-  margin: 0 0 8px; }
-
-.history-control[hidden],
-.history-pages[hidden],
-.history-older[hidden] { display: none; }
-.history-control:hover:not(:disabled),
-.history-older:hover:not(:disabled),
-.history-pages button:hover:not(:disabled) { background: var(--af-button-hover); }
-.history-control:focus-visible,
-.history-older:focus-visible,
-.history-pages button:focus-visible {--af-focus-offset: 2px; }
-.history-control:disabled,
-.history-older:disabled,
-.history-pages button:disabled { color: var(--vscode-disabledForeground, var(--af-button-foreground)); opacity: 1; cursor: default; }
+.history-control[hidden] { display: none; }
+.history-control:hover:not(:disabled) { background: var(--af-button-hover); }
+.history-control:focus-visible {--af-focus-offset: 2px; }
+.history-control:disabled { color: var(--vscode-disabledForeground, var(--af-button-foreground)); opacity: 1; cursor: default; }
 
 .history-feedback {
   flex: 0 0 auto;

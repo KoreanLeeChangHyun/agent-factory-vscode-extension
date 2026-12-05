@@ -61,10 +61,11 @@
             <section id="owner-room" class="owner-room" aria-live="polite" aria-label="Owners' room" data-i18n-aria-label="sessionTabs.roomTitle" hidden></section>
           </div>
         </div>
-        <!-- Screen readers hear a finished answer or an important notice here, not every streamed change of the whole
-             conversation (timeline.js announce). -->
+        <!-- Screen readers hear a finished answer, a failed tool, a helper's question or end, or an important notice here,
+             not every streamed change of the whole conversation (timeline.js announce). The conversation is a log that is
+             not live itself, and busy while a run streams into it. -->
         <div id="timeline-announcer" class="timeline-announcer" role="status" aria-live="polite" aria-atomic="true"></div>
-        <section id="timeline" class="timeline" aria-label="Conversation" data-i18n-aria-label="ui.conversation">
+        <section id="timeline" class="timeline" role="log" aria-live="off" aria-label="Conversation" data-i18n-aria-label="ui.conversation">
           <!-- The welcome stage shows connected circles for the Conductor, or one circle for a soloist.
                chat.js sets data-role; welcome.css draws the stage. -->
           <div id="empty-state" class="empty-state" data-role="{{initialRole}}">
@@ -317,6 +318,11 @@
             <div class="composer-actions-end setting-control">
               <button id="interview-button" class="icon-button circular-action" type="button" title="Interview" aria-label="Interview" aria-controls="interview-dock" aria-expanded="false" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4.5H7.5A2.5 2.5 0 0 0 5 7v11.5A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V7a2.5 2.5 0 0 0-2.5-2.5H15"></path><rect x="9" y="3" width="6" height="3" rx="1"></rect><path d="M10 11a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.5v.3"></path><path d="M12 17.5h.01"></path></svg>
+              </button>
+              <!-- Opens and closes the helper dock; shown only while this chat has helpers (Human 2026-12-05, message 7b1af38f). -->
+              <button id="helper-dock-button" class="af-icon-button circular-action" type="button" title="Helpers" aria-label="Helpers" aria-controls="helper-dock" aria-expanded="true" data-i18n-title="helper.dock.toggle" data-i18n-aria-label="helper.dock.toggle" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="2.5"></rect><path d="M8 9h8M8 12.5h8M8 16h5"></path></svg>
+                <span id="helper-dock-button-count" class="helper-dock-button-count"></span>
               </button>
               <div class="utility-picker question-picker">
                 <button id="question-button" class="utility-button question-button circular-action" type="button" title="User questions" aria-label="User questions" aria-haspopup="dialog" aria-expanded="false" aria-controls="question-menu" data-i18n-title="ui.user.questions" data-i18n-aria-label="ui.user.questions">
@@ -622,6 +628,7 @@
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/image-converter.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/input-history.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/decisions/interview.js"></script>
+    <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/markdown-stream.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/markdown.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/persistence.js"></script>
     <script nonce="{{nonce}}" src="{{chatModuleBaseUri}}/chat/timeline/scroll-follow.js"></script>

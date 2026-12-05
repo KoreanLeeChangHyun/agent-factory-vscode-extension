@@ -374,16 +374,3 @@
    (Orca pattern 9, single-uiux G1). */
 .empty-state .empty-guide { margin-top: 14px; font-size: 12px; }
 .empty-state .empty-guide :is(.af-empty, .af-loading) { justify-content: center; padding: 0; }
-
-/* The single chat starts low-density, as Orca's empty chat does (orca-keys, area 6): a small mark, the name and the common
-   empty line with its first step. The tagline and the request → soloist → result flow repeat what the composer and the mode
-   already say, so they do not show; the mark keeps its shape and theme colour at a third of the weight, without motion. */
-.empty-state[data-role="performer"] { padding-bottom: 4vh; }
-/* The margin under it stays the performer rule's: the title sits just under the drawn arcs, not the empty box. */
-.empty-state[data-role="performer"] .hero-mark { --af-hero-size: 72px; }
-.empty-state[data-role="performer"] .hero-mark::before { width: 140%; opacity: .45; animation: none; }
-/* The arcs stay as a still outline, which keeps the small mark visible in high contrast; the moving parts rest unseen. */
-.empty-state[data-role="performer"] .role-solo-signals * { animation: none; }
-.empty-state[data-role="performer"] h1 { font-size: 16px; font-weight: 600; letter-spacing: 0; }
-.empty-state[data-role="performer"] :is(.hero-tagline, .hero-flow) { display: none; }
-.empty-state[data-role="performer"] .empty-guide { margin-top: 6px; }

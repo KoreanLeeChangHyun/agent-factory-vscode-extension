@@ -241,4 +241,4 @@ async function renderRealHelpers(page) {
     columnRows: document.querySelectorAll('#helper-dock-list [data-helper-key]').length, interviewShown: !document.getElementById('interview-dock').hidden }));
   console.log(JSON.stringify({ scene, theme, out, changed, ...summary }));
 }
-module.exports = { renderRealHelpers };
+module.exports = { renderRealHelpers, THEMES };

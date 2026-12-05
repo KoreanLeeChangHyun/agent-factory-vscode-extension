@@ -190,10 +190,8 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
             const count = Math.max(0, state.timeline.length - previousLength) + repaired;
             state.historyFeedback = { phase: count ? "received" : "unchanged", count };
           }
-          if (state.historyBrowsing && restored.length) {
-            host.timelineEndId = restored[restored.length - 1].id;
-            host.followLatest = false;
-          }
+          // The older page joins the top of the mounted window where the reader is reading (timeline.js).
+          if (state.historyBrowsing && restored.length) chatTimeline.olderHistoryArrived();
           state.historyBrowsing = false;
           chatTimeline.scheduleTimelineRender();
           host.chatHelperSession?.helperHistoryReceived?.();

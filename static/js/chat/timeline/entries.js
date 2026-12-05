@@ -227,13 +227,29 @@ globalThis.AgentFactoryChat.entries = function (host) {
     });
   }
 
-  // Parse the whole document in every path: later reference definitions and
-  // list/fence continuations can change blocks that appeared complete earlier.
+  // Parse the whole document for a completed answer: later reference definitions can change earlier blocks. A streaming
+  // preview re-parses only its last block, and earlier blocks again when a new link definition arrives (markdown.js).
+  // A streaming answer may begin with an interview question marker that the runtime turns into a question only when the
+  // answer ends; while it streams, the marker line is not shown as raw text (Human 2026-12-05, message 1a963047).
+  const INTERVIEW_OPEN = "<agent-factory-interview-question>", INTERVIEW_CLOSE = "</agent-factory-interview-question>";
+  function hideStreamingInterviewMarker(text) {
+    if (typeof text !== "string" || !text.includes(INTERVIEW_OPEN)) return text;
+    return text.split("\n").map(line => {
+      const start = line.indexOf(INTERVIEW_OPEN);
+      if (start < 0) return line;
+      const close = line.indexOf(INTERVIEW_CLOSE, start);
+      return close < 0 ? line.slice(0, start) : line.slice(0, start) + line.slice(close + INTERVIEW_CLOSE.length);
+    }).join("\n").replace(/^\s+/, "");
+  }
   function renderAssistantContent(content, event) {
-    const taskContent = chatTaskFlow.extractTaskFlows(assistantDisplayText(localizedText(event.text, event.localization)));
+    const shownText = assistantDisplayText(localizedText(event.text, event.localization));
+    const taskContent = chatTaskFlow.extractTaskFlows(event.streaming ? hideStreamingInterviewMarker(shownText) : shownText);
     // A streaming answer is rebuilt on each update; reuse its unchanged parts. The final render consumes the pool.
     const reuseKey = event.runId && event.phase !== "commentary" ? (event.outputParentId || event.id || "") + ":" + event.runId : undefined;
-    chatMarkdown.renderAssistantText(content, taskContent.text, event.phase, reuseKey ? { reuseKey, keepReusable: Boolean(event.streaming) } : undefined);
+    // A streaming answer also parses only its growing last block (markdown.js, design A).
+    chatMarkdown.renderAssistantText(content, taskContent.text, event.phase, reuseKey
+      ? { reuseKey, keepReusable: Boolean(event.streaming), streaming: Boolean(event.streaming) }
+      : { streaming: Boolean(event.streaming) });
     for (const flow of taskContent.flows) content.append(chatTaskFlow.createTaskFlow(flow));
     chatInterview.renderInterviewChoices(content, event);
     // Read the latest event on every render, including streaming updates. Only the

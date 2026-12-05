@@ -24,6 +24,7 @@
   overflow-y: auto; }
 
 .icon-button svg,
+#helper-dock-button svg,
 .send-button svg {width: 17px;height: 17px; }
 
 .icon-button:hover {

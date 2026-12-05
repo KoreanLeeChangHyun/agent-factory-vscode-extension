@@ -204,6 +204,10 @@ export type ClientMessage =
   | { readonly type: "task.orphan.close"; readonly workAgentId: string; readonly loopId: string }
   | { readonly type: "workflow.decision"; readonly workAgentId: string; readonly loopId: string; readonly decision: "continue" | "stop" }
   | { readonly type: "workflow.answer"; readonly workAgentId: string; readonly loopId: string; readonly decisionId: string; readonly questionHash: string; readonly answer: string }
+  /** The lines an ended helper's changed files differ by from HEAD (`key`: its `<agent>/<run>`), for the helper dock. */
+  | { readonly type: "helper.changes.request"; readonly key: string; readonly paths: readonly string[] }
+  /** One of a helper's changed files (project-relative) in a VS Code diff against HEAD. */
+  | { readonly type: "helper.change.open"; readonly path: string }
   | { readonly type: "conversations.request" }
   | { readonly type: "conversation.read"; readonly conversationId: string | null; readonly before?: string; readonly requestId: string }
   /** One older page of the chat, or of one of its Main sessions for that session's tab (`before` omitted: its newest page). */
@@ -352,6 +356,8 @@ export type HostMessage =
       readonly error?: string;
     }
   | { readonly type: "task.delete.result"; readonly mainAgentId: string; readonly workflowId: string; readonly taskId: string; readonly error?: string }
+  /** The answer to `helper.changes.request`: each path with its added and removed lines when the working tree shows them. */
+  | { readonly type: "helper.changes"; readonly key: string; readonly files: readonly { readonly path: string; readonly added?: number; readonly removed?: number }[] }
   | {
       readonly type: "host.notice";
       readonly level: "info" | "warning" | "error" | "cancelled";

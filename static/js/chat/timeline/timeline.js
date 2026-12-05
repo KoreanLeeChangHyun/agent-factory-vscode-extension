@@ -53,6 +53,12 @@ globalThis.AgentFactoryChat.timeline = function (host) {
   });
   const { isDuplicateCancellation, collapseCancellationNotices, appendNotice, noticeGuide, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, cancelScheduledPreviews } = entries;
 
+  // The mounted window of a long conversation (scroll-follow.js timelineWindow): renders mount its bounds and keep the
+  // reader's place.
+  const chatWindow = globalThis.AgentFactoryChat.timelineWindow({ timeline, emptyState, vscode, view: host, messageElements, followingLatest,
+    hasTranscriptSelection, renderTimeline, scheduleTimelineRender, projectedEvents,
+    get state() { return state; }, get chatSessionTabs() { return chatSessionTabs; } });
+
   function secureMessage(event) {
     return event.secureInput === true || state.secureMessageIds.includes(event.id);
   }
@@ -217,8 +223,9 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       (timeline.contains(selection.anchorNode) || timeline.contains(selection.focusNode)));
   }
 
-  // Screen readers hear a newly finished answer or an important notice; the conversation region itself is not live, so
-  // streamed changes, restored history and the chat as it opens are not read out (templates/chat.html #timeline-announcer).
+  // Screen readers hear summaries: a newly finished answer, a failed tool, a helper's question, failure or end, or an
+  // important notice. The conversation (role="log") is not live itself, so streamed tokens, restored history and the chat
+  // as it opens are not read out (templates/chat.html #timeline-announcer).
   let announcer, announcedIds, announceTimer;
   function plainExcerpt(text) {
     const plain = String(text || "").replace(/```[\s\S]*?```/g, " ").replace(/<agent-factory-[\w-]+\b[^\n]*/g, " ").replace(/[`*_#>|~[\]()]/g, " ").replace(/\s+/g, " ").trim();
@@ -228,17 +235,19 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     announcer ??= document.getElementById?.("timeline-announcer");
     if (!announcer) return;
     const candidates = events.filter(event => (event.type === "assistant" && !event.streaming && event.phase === "final" && event.text) ||
-      (event.type === "notice" && (event.level === "error" || event.level === "warning")));
+      (event.type === "notice" && (event.level === "error" || event.level === "warning" || typeof event.helper?.key === "string")) ||
+      (event.type === "activity" && event.phase === "failed"));
     if (!announcedIds || announcedIds.size > 4000) { announcedIds = new Set(candidates.map(event => event.id)); return; }
     const fresh = candidates.filter(event => !announcedIds.has(event.id) && !String(event.id).startsWith("history-"));
     for (const event of candidates) announcedIds.add(event.id);
     const latest = fresh.at(-1);
     if (!latest) return;
     const guide = latest.type === "notice" ? noticeGuide(latest.text) : undefined;
-    const excerpt = latest.type === "notice" ? "" : plainExcerpt(assistantDisplayText(latest.text));
+    const excerpt = latest.type === "assistant" ? plainExcerpt(assistantDisplayText(latest.text)) : "";
     // An answer that is only an interview marker is the question dock's to present, not words to read out here.
-    if (latest.type !== "notice" && !excerpt) return;
+    if (latest.type === "assistant" && !excerpt) return;
     const text = guide ? t(guide.key, ...guide.values) : latest.type === "notice" ? localizedText(latest.text, latest.localization)
+      : latest.type === "activity" ? t("ui.timeline.announce.failed", plainExcerpt(latest.title || latest.text).slice(0, 120))
       : t("ui.timeline.announce.answer", excerpt);
     // Clearing first lets the same words be announced again.
     announcer.textContent = "";
@@ -264,6 +273,13 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     });
   }
 
+  // What the timeline shows: the conductor's view of the events, without hidden outputs, narrowed to a session tab's own
+  // conversation (Human 2026-11-08, "지휘자 세션 탭").
+  function projectedEvents() {
+    const all = (chatConductorUi.events?.(state.timeline) || state.timeline).filter(event => chatOutputPresenter.visible?.(event) !== false);
+    return chatSessionTabs.filter?.(all) || all;
+  }
+
   function renderTimeline() {
     cancelAnimationFrame(timelineRenderFrame);
     timelineRenderFrame = undefined;
@@ -278,151 +294,61 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     const shouldFollowLatest = followingLatest();
     const correctsPosition = !shouldFollowLatest && !readerOwnsScroll();
     // A reader not following keeps what they see: the first message in view stays at its offset when older messages leave
-    // the 200-message page or change above it (Human 2026-11-14, message fbd228ab: "자동 스크롤 껐는데 자동으로 스크롤이 된다").
-    const readingAnchor = correctsPosition ? captureAnchor() : undefined;
+    // the mounted window or change above it (Human 2026-11-14, message fbd228ab: "자동 스크롤 껐는데 자동으로 스크롤이 된다").
+    // A window move keeps it for every chat, the conductor's too: mounting 100 messages above is not the reader's move.
+    const shifting = chatWindow.takeShift();
+    const readingAnchor = correctsPosition || (shifting && !shouldFollowLatest) ? captureAnchor() : undefined;
     const existingMessages = messageElements;
-    const projectedTimelineAll = (chatConductorUi.events?.(state.timeline) || state.timeline).filter(event => chatOutputPresenter.visible?.(event) !== false);
-    // A conductor session tab shows only that session's conversation (Human 2026-11-08, "지휘자 세션 탭").
-    const projectedTimeline = chatSessionTabs.filter?.(projectedTimelineAll) || projectedTimelineAll;
-    const endIndex = host.timelineEndId ? projectedTimeline.findIndex(item => item.id === host.timelineEndId) + 1 : projectedTimeline.length;
-    const end = endIndex > 0 ? endIndex : projectedTimeline.length;
-    const start = Math.max(0, end - 200);
+    const projectedTimeline = projectedEvents();
+    const { start, end } = chatWindow.bounds(projectedTimeline);
     const pageEvents = projectedTimeline.slice(start, end);
     const visibleEvents = withRestoredHelperStarts(chatOutputPresenter.groupRelatedTimeline?.(pageEvents, projectedTimeline) || pageEvents, projectedTimeline);
     const retainedIds = new Set();
-    // A message leaving the page keeps its view state for when it returns.
-    const retireMessage = (id, element) => {
-      messageViewStates.set(id, {
-        rows: chatActivityRows.expandedKeys(element),
-        expanded: element.querySelector(".bash-command-toggle")?.getAttribute("aria-expanded") === "true",
-        details: Array.from(element.querySelectorAll("details")).map((details, index) => ({ key: details.dataset.disclosureKey || details.className + ":" + index, open: details.open, hidden: details.hidden, loaded: chatTerminal.lazyCommandOutputs.has(details) && Boolean(details.querySelector("pre")) })),
-        scroll: Array.from(element.querySelectorAll("pre")).map(pre => ({ top: pre.scrollTop, left: pre.scrollLeft }))
+    // A message leaving the window keeps its view state for when it returns, and its height for the spacer that stands in
+    // for it. Everything is read before anything is removed: a removal between reads lays the page out again for each one.
+    const retireMessages = leaving => {
+      const states = leaving.map(([id, element]) => {
+        const box = element.getBoundingClientRect(), next = element.nextElementSibling;
+        const height = element.hidden ? 0 : next ? next.getBoundingClientRect().top - box.top : box.height;
+        return [id, element, height, {
+          rows: chatActivityRows.expandedKeys(element),
+          expanded: element.querySelector(".bash-command-toggle")?.getAttribute("aria-expanded") === "true",
+          details: Array.from(element.querySelectorAll("details")).map((details, index) => ({ key: details.dataset.disclosureKey || details.className + ":" + index, open: details.open, hidden: details.hidden, loaded: chatTerminal.lazyCommandOutputs.has(details) && Boolean(details.querySelector("pre")) })),
+          scroll: Array.from(element.querySelectorAll("pre")).map(pre => ({ top: pre.scrollTop, left: pre.scrollLeft }))
+        }];
       });
-      element.remove(); messageElements.delete(id);
+      for (const [id, element, height, view] of states) {
+        messageViewStates.set(id, view);
+        chatWindow.leave(id, height);
+        element.remove(); messageElements.delete(id);
+      }
     };
-    // Messages that left the page go first, so the ones that stay are never detached and re-inserted around them: moving
+    // Messages that left the window go first, so the ones that stay are never detached and re-inserted around them: moving
     // every message after a dropped older one made the browser lose the message it anchors the reader's view to.
     const pageIds = new Set(visibleEvents.map(event => event.id));
-    for (const [id, element] of existingMessages) if (!pageIds.has(id)) retireMessage(id, element);
+    retireMessages([...existingMessages].filter(([id]) => !pageIds.has(id)));
     // A conductor view that mounts afresh (opening the chat, another session tab or conversation) opens at its latest
     // message once; after that only the reader moves it.
     const opensView = readerOwnsScroll() && existingMessages.size === 0 && pageIds.size > 0;
-    let previousMessage = emptyState;
     const displayStates = messageViewStates;
     let focusedControl;
     emptyState.hidden = state.timeline.length > 0 || projectedTimeline.length > 0;
+    // Spacers stand where the messages outside the window were, at their measured heights (unmeasured ones count nothing).
+    let previousMessage = chatWindow.placeBefore(projectedTimeline, start, end);
+    // The host's older pages load by themselves as the reader nears the top (requestOlderHistory); this line says it.
     let historyStatus = timeline.querySelector(".history-feedback");
     if (!historyStatus) {
       historyStatus = document.createElement("p");
       historyStatus.className = "history-feedback";
       historyStatus.setAttribute("role", "status");
       historyStatus.setAttribute("aria-live", "polite");
+      timeline.prepend(historyStatus);
     }
-    let older = timeline.querySelector(".history-older");
-    if (!older) {
-      older = document.createElement("button");
-      older.type = "button";
-      older.className = "history-older";
-      older.addEventListener("click", function () {
-        // A session tab loads that session's own older pages; [전체] loads the chat's (Human 2026-11-08).
-        const sessionPage = chatSessionTabs.olderRequest?.();
-        if (sessionPage !== null && (sessionPage || state.historyNextBefore) && !state.historyFeedback?.pending) {
-          state.historyFeedback = { pending: true, agentId: state.agentId, conversationId: state.conversationId };
-          older.disabled = true;
-          older.setAttribute("aria-busy", "true");
-          older.textContent = t("ui.conversation.loading");
-          historyStatus.textContent = t("feedback.history.waiting");
-          historyStatus.hidden = false;
-          state.historyBrowsing = true;
-          vscode.postMessage({ type: "history.request", before: sessionPage ? sessionPage.before : state.historyNextBefore, session: sessionPage?.session });
-        }
-      });
-      timeline.prepend(older);
-    }
-    if (!historyStatus.isConnected) older.after(historyStatus);
-    older.disabled = state.historyFeedback?.pending === true;
-    older.setAttribute("aria-busy", String(older.disabled));
-    older.textContent = t(older.disabled ? "ui.conversation.loading" : "ui.history.older");
-    const sessionPage = chatSessionTabs.olderRequest?.();
-    older.hidden = sessionPage === undefined ? !state.historyNextBefore : sessionPage === null;
-    historyStatus.hidden = !state.historyFeedback && !state.historyPageOperation && !state.historyPageError;
-    const historyLabel = state.historyPageOperation ? t("feedback.history.rendering")
-      : state.historyPageError ? t("feedback.history.renderfailed")
-      : state.historyFeedback?.pending ? t("feedback.history.waiting")
-      : state.historyFeedback?.phase === "page" ? t("feedback.history.page", start + 1, end, state.timeline.length)
+    historyStatus.hidden = !state.historyFeedback;
+    const historyLabel = state.historyFeedback?.pending ? t("feedback.history.waiting")
       : state.historyFeedback?.phase === "received" ? t("feedback.history.received", state.historyFeedback.count)
       : state.historyFeedback?.phase === "unchanged" ? t("feedback.history.unchanged") : "";
     if (historyStatus.textContent !== historyLabel) historyStatus.textContent = historyLabel;
-    if (state.historyPageError) historyStatus.title = state.historyPageError;
-    else historyStatus.removeAttribute("title");
-    let pages = timeline.querySelector(".history-pages");
-    if (!pages) { pages = document.createElement("nav"); pages.className = "history-pages"; timeline.prepend(pages); }
-    const pageKey = [start, end, projectedTimeline.length, uiLocale()].join(":");
-    if (pages.dataset.renderKey !== pageKey) {
-      pages.dataset.renderKey = pageKey;
-      pages.replaceChildren();
-      for (const [label, enabled, target] of [["ui.history.previous", start > 0, start], ["ui.history.next", end < projectedTimeline.length, Math.min(projectedTimeline.length, end + 200)]]) {
-        const button = document.createElement("button"); button.type = "button"; button.textContent = t(label); button.disabled = !enabled;
-        button.addEventListener("click", function () {
-          if (state.historyPageOperation) return;
-          const nextEndId = target === projectedTimeline.length ? undefined : projectedTimeline[target - 1]?.id;
-          const operation = { agentId: state.agentId, conversationId: state.conversationId };
-          state.historyPageOperation = operation;
-          state.historyPageError = undefined;
-          const previousEndId = host.timelineEndId;
-          const previousButtons = Array.from(pages.children);
-          const previousMessages = Array.from(timeline.querySelectorAll(".message"));
-          const previousPageKey = pages.dataset.renderKey;
-          const previousHistoryFeedback = state.historyFeedback;
-          const focused = document.activeElement === button;
-          const disabled = Array.from(pages.children, control => control.disabled);
-          for (const control of pages.children) control.disabled = true;
-          historyStatus.hidden = false;
-          historyStatus.textContent = t("feedback.history.rendering");
-          host.followLatest = false;
-          // Yield a paint for local display feedback before rebuilding the page.
-          requestAnimationFrame(function () {
-            requestAnimationFrame(function () {
-              if (state.historyPageOperation !== operation || state.agentId !== operation.agentId || state.conversationId !== operation.conversationId) return;
-              state.historyPageOperation = undefined;
-              host.timelineEndId = nextEndId;
-              if (!state.historyFeedback?.pending) state.historyFeedback = { phase: "page" };
-              try {
-                renderTimeline();
-                timeline.scrollTop = 0;
-              } catch (error) {
-                host.timelineEndId = previousEndId;
-                state.historyFeedback = previousHistoryFeedback;
-                state.historyPageError = error instanceof Error ? error.message : String(error);
-                for (const node of timeline.querySelectorAll(".message")) {
-                  if (!previousMessages.includes(node)) node.remove();
-                }
-                let previousNode = emptyState;
-                for (const node of previousMessages) { previousNode.after(node); previousNode = node; }
-                pages.replaceChildren(...previousButtons);
-                pages.dataset.renderKey = previousPageKey;
-                historyStatus.hidden = false;
-                historyStatus.textContent = t("feedback.history.renderfailed");
-                historyStatus.title = state.historyPageError;
-                Array.from(pages.children).forEach((control, index) => { control.disabled = disabled[index]; });
-              }
-              if (focused && (document.activeElement === button || document.activeElement === document.body)) {
-                const controls = Array.from(pages.children);
-                const replacement = controls.find(control => control.textContent === button.textContent && !control.disabled) || controls.find(control => !control.disabled);
-                replacement?.focus({ preventScroll: true });
-              }
-            });
-          });
-        });
-        pages.append(button);
-      }
-      pages.hidden = projectedTimeline.length <= 200;
-      pages.setAttribute("aria-label", t("ui.history.pages"));
-    }
-    Array.from(pages.children).forEach(function (button, index) {
-      const disabled = Boolean(state.historyPageOperation) || (index === 0 ? start === 0 : end >= projectedTimeline.length);
-      if (button.disabled !== disabled) button.disabled = disabled;
-    });
     const managedByEvent = managedActivities(visibleEvents);
     const helpersByEvent = helperStarts(visibleEvents, managedByEvent);
     const assistantContext = JSON.stringify([state.role, state.childAgents.map(agent => [agent.agentId, agent.role])]);
@@ -430,8 +356,9 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     let previousSession;
     // A shown time names its date once it is no longer today (streamTime), so timed entries draw again when the day changes.
     const day = new Date().toDateString();
-    // Only a few messages arriving in an open view fade in (motion.css [data-af-enter]); opening, paging and re-rendering never do.
-    const arrivals = existingMessages.size && !host.timelineEndId ? visibleEvents.filter(event => !existingMessages.has(event.id) && !messageViewStates.has(event.id)).length : 0;
+    // Only a few messages arriving in an open view fade in (motion.css [data-af-enter]); opening, moving the window and
+    // re-rendering never do.
+    const arrivals = existingMessages.size && !host.timelineEndId && !shifting ? visibleEvents.filter(event => !existingMessages.has(event.id) && !messageViewStates.has(event.id)).length : 0;
     for (const event of visibleEvents) {
       if (event.type === "user" && event.submission?.backgroundContinuation === true && event.text === "") continue;
       const session = event.type === "user" ? chatOutputPresenter.sessionFor?.(event) : undefined;
@@ -489,6 +416,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       const message = document.createElement("article");
       message.className = "message message-" + (event.type === "interview" ? "assistant" : event.type);
       message.dataset.id = event.id;
+      if (shifting || host.timelineEndId) chatWindow.mounts.add(message);
       if (!existing && arrivals && arrivals <= 3 && event.type !== "user" && !messageViewStates.has(event.id)) {
         message.dataset.afEnter = "";
         message.addEventListener("animationend", animation => { if (animation.target === message) delete message.dataset.afEnter; });
@@ -692,7 +620,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         }
       }
     }
-    for (const [id, element] of existingMessages) if (!retainedIds.has(id)) retireMessage(id, element);
+    retireMessages([...existingMessages].filter(([id]) => !retainedIds.has(id)));
+    chatWindow.placeAfter(previousMessage, projectedTimeline, start, end);
     while (messageViewStates.size > 2000) messageViewStates.delete(messageViewStates.keys().next().value);
     chatPendingQueue.renderPendingTranscript();
     chatNavigation.updateQuestionControl();
@@ -704,9 +633,10 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       detail: JSON.stringify({ durationMs, total: state.timeline.length, projected: projectedTimeline.length,
         mounted: messageElements.size, role: state.role, conductor: state.orchestrateMode }) });
     for (const node of timeline.children) if (node.classList.contains("message") && !sizedMessages.has(node)) { sizedMessages.add(node); messageSizes.observe(node); }
-    keepAnchor(readingAnchor);
+    chatWindow.settle(readingAnchor, keepAnchor, shifting, shouldFollowLatest);
     if (opensView && existingMessages.size) timeline.scrollTop = timeline.scrollHeight;
     host.readerAnchor = correctsPosition ? captureAnchor() : undefined;
+
     if (shouldFollowLatest) {
       host.autoScrollFrame = requestAnimationFrame(function () {
         // Recheck both the preference and reading position before following.
@@ -743,5 +673,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
   }
 
   return { connect, nameDocument, helperIdentity, isDuplicateCancellation, collapseCancellationNotices, appendNotice, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, secureMessage, displayUserText, renderAll, eventVersion, submissionFromExecution, renderSubmission, hasTranscriptSelection, scheduleTimelineRender, renderTimeline, createActivityPhase,
+    showAround: chatWindow.showAround, showLatest: chatWindow.showLatest, olderHistoryArrived: chatWindow.olderHistoryArrived, atLatest: chatWindow.atLatest,
+    windowMounts: chatWindow.mounts,
     get messageElements() { return messageElements; }, get messageViewStates() { return messageViewStates; }, get pendingPreviews() { return entries.pendingPreviews; } };
 };

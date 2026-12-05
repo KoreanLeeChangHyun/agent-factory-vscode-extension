@@ -1327,3 +1327,25 @@ test('the reports the plugin put on the ledger are taken when the session is fre
   assert.deepEqual(calls.map(call => call.text), ['[report]', '[lane report]', 'human'], 'the waiting report leaves first, alone, then the Human input');
   assert.equal(fake.queueLedger.enqueueTakes, 1, 'the Human input is recorded with the first take; the next batch only takes');
 });
+
+test('a report queued behind an older ledger input starts as soon as that input\'s run ends, with no other trigger', async t => {
+  // Observed 2026-12-05 (main-c2146e4d…): `background.py reports` queued a finished helper's report at 15:51:02; the
+  // collect took the older Human input waiting in the same ledger, answered "taken", and after that run ended at
+  // 15:51:15 nothing took the report until the next report was queued at 15:54:02 (and that one waited for the Human's
+  // next message at 15:56:45). The drain now takes again what the ledger still holds once a ledger batch's run ended.
+  const order = [];
+  const fake = runtime({
+    async send(agentId, text, execution) { order.push(`send:${text.split('\n')[0]}`); return { agentId, runId: `run-${order.filter(item => item.startsWith('send:')).length}`, execution }; },
+    async result(agentId, runId) { order.push(`ended:${runId}`); return { status: 'completed', text: 'done' }; }
+  });
+  const controller = new ChatSessionController(fake, events(), 'main-existing', { pollIntervalMs: 0 });
+  t.after(() => controller.dispose());
+  await fake.queueLedger.enqueue('main-existing', { dispatchId: 'dispatch-input-older', messageId: 'older', text: 'older input', attachments: [], execution: { taskMode: 'direct', messageId: 'older' } });
+  await fake.queueLedger.enqueue('main-existing', { dispatchId: 'dispatch-report-b-1', text: '[report]', attachments: [], execution: { taskMode: 'direct', deliveryId: 'dispatch-report-b-1' } });
+  assert.equal(await controller.collectLedger(), 'taken', 'the take gives the older input first, alone');
+  for (let index = 0; index < 50 && (controller.running || order.length < 4); index++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(order, ['send:older input', 'ended:run-1', 'send:[report]', 'ended:run-2'],
+    'the report leaves right after the older input\'s run ended, from the same collect');
+  assert.deepEqual(fake.queueLedger.items.map(item => item.status), ['dispatching', 'dispatching'], 'the ledger has nothing left waiting');
+  assert.equal(controller.running, false);
+});

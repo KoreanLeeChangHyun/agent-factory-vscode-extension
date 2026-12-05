@@ -129,6 +129,40 @@ async function checkQuickJump(page) {
   assert.equal(await page.locator('#empty-state .empty-guide .af-loading').count(), 1);
   await emit({ type: 'host.notice', level: 'error', text: 'Unable to restore conversation history: offline' });
   assert.equal(await page.locator('#empty-state .empty-guide .af-loading').count(), 0);
+
+  // A long conversation (사용자님 2026-12-05, D): a message far above the mounted window is mounted with its neighbours and
+  // shown; the window stays within 400 messages and scrolling on from there continues without page buttons.
+  await emit({ type: 'session.bound', agentId: 'jump-long', conversationId: 'jump-long', reset: true });
+  await emit({ type: 'conversation.history', agentId: 'jump-long', history: { conversationId: 'jump-long', messages: Array.from({ length: 1500 }, (_, i) => [
+    { id: 'long-u' + i, runId: 'long-r' + i, type: 'user', text: 'Question ' + i + (i === 7 ? ' about the needle' : '') },
+    { id: 'long-a' + i, runId: 'long-r' + i, type: 'assistant', phase: 'final', text: 'Answer ' + i + '. ' + 'Body text. '.repeat(10) }
+  ]).flat() } });
+  await page.waitForSelector('[data-id="long-a1499"]');
+  assert.equal(await page.locator('[data-id="long-u7"]').count(), 0, 'The old message starts unmounted');
+  await page.locator('#prompt').focus();
+  await page.keyboard.press('Alt+Shift+KeyJ');
+  await page.locator('#question-search').fill('needle');
+  assert.equal(await rows.count(), 1);
+  await page.keyboard.press('Enter');
+  assert.equal(await active(), 'long-u7', 'The old message has focus');
+  const shown = await page.evaluate(() => {
+    const target = document.querySelector('[data-id="long-u7"]').getBoundingClientRect(), box = document.getElementById('timeline').getBoundingClientRect();
+    return { inView: target.top >= box.top && target.bottom <= box.bottom, mounted: document.querySelectorAll('#timeline > .message').length,
+      buttons: document.querySelectorAll('.history-pages, .history-older').length, latest: Boolean(document.querySelector('[data-id="long-a1499"]')) };
+  });
+  assert.deepEqual(shown, { inView: true, mounted: shown.mounted, buttons: 0, latest: false });
+  assert.ok(shown.mounted <= 400 && shown.mounted >= 100, 'Its neighbours are mounted within the limit: ' + shown.mounted);
+  // Scrolling down from there mounts the later messages by itself.
+  const reached = await page.evaluate(async () => {
+    const timeline = document.getElementById('timeline');
+    for (let i = 0; i < 400 && !document.querySelector('[data-id="long-a1499"]'); i++) {
+      timeline.scrollTop += timeline.clientHeight * 3;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    return { latest: Boolean(document.querySelector('[data-id="long-a1499"]')), mounted: document.querySelectorAll('#timeline > .message').length };
+  });
+  assert.equal(reached.latest, true, 'Scrolling down reaches the latest message');
+  assert.ok(reached.mounted <= 400);
   console.log('Quick jump and empty states passed');
 }
 

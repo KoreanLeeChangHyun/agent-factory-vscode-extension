@@ -57,8 +57,23 @@ exports.checkHelperDock = async function (page) {
   await emit({ type: 'agents.list', agents: [], workflows: [], workflowsComplete: true });
   assert.equal(await dock.isHidden(), true, 'A chat without helpers has no dock');
   assert.equal(await dock.evaluate(node => node.getBoundingClientRect().height), 0, 'and it takes no room');
+  const toggle = page.locator('#helper-dock-button');
+  assert.equal(await toggle.isHidden(), true, 'and no dock button');
   await list();
   assert.equal(await dock.isVisible(), true);
+  // The composer button opens and closes the dock and shows how many helpers there are (Human 2026-12-05, message 7b1af38f).
+  assert.equal(await toggle.isVisible(), true);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.locator('#helper-dock-button-count').textContent(), '5');
+  await toggle.click();
+  assert.equal(await dock.isHidden(), true, 'The button closes the dock');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  await list();
+  assert.equal(await dock.isHidden(), true, 'and it stays closed when the list comes again');
+  await page.screenshot({ path: require('node:path').join(require('../support/artifact-output.cjs').artifactDirectory('helper-dock', process.env.AF_MODE_ARTIFACT_DIR), 'helper-dock-closed.png') });
+  await toggle.click();
+  assert.equal(await dock.isVisible(), true, 'The button opens it again');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   await checkPlacement('1200px');
   // Questions first (newest first), then the failure, the one at work and the ended one; several questions are counted.
   assert.deepEqual(await keys(), ['helper:loop-5', 'helper:loop-4', 'helper:loop-3', 'helper:loop-2', 'helper:loop-1']);
@@ -239,6 +254,11 @@ exports.checkHelperDockActions = async function (page) {
     loop(7, 'completed', { parentConversationId: 'conversation-before' })];
   flows[1].workflow.tasks[0].workRun.card = { result: { availability: 'recorded', summary: 'Changed two files.' },
     receipt: { outcome: 'completed', changedPaths: ['src/a.js', 'src/b.js'], checksRun: true, checks: 'npm test passed' } };
+  // The host's last actions of the helper at work (helper UI 2026-12-06): the first page's backlog has no time.
+  flows[2].workflow.tasks[0].workRun.recentActivities = [
+    { category: 'command', phase: 'completed', text: 'cat src/a.js', at: at(-6) },
+    { category: 'command', phase: 'failed', text: 'npm test', exitCode: 1, at: at(-5) },
+    { category: 'command', phase: 'started', text: 'npm run build' }];
   const list = () => emit({ type: 'agents.list', agents: [], workflows: flows, workflowsComplete: true,
     helperNumbers: { 'main-actions': Object.fromEntries(flows.map((flow, index) => [flow.workAgentId, index + 1])) } });
   const rows = page.locator('#helper-dock-list .af-list-row');
@@ -314,12 +334,38 @@ exports.checkHelperDockActions = async function (page) {
   await open('helper:loop-3');
   assert.match(await detail.locator('.helper-detail-actions .task-flow-stop').getAttribute('class'), /af-button/);
   assert.equal(await detail.locator('.helper-restart').count(), 0, 'Only a failure restarts');
+  // Recent steps (helper UI 2026-12-06): oldest first above what it says now, one line each with a state mark and the
+  // time the host saw it; the newest one at work turns; nothing folds.
+  const steps = detail.locator('.helper-steps .helper-step');
+  assert.equal(await detail.locator('.helper-steps').getAttribute('aria-label'), 'Recent steps');
+  assert.equal(await steps.count(), 3);
+  assert.deepEqual(await steps.locator('.af-state-mark').evaluateAll(marks => marks.map(mark => mark.dataset.kind)), ['done', 'failed', 'working']);
+  assert.deepEqual(await steps.evaluateAll(items => items.map(item => Boolean(item.querySelector('time')))), [true, true, false], 'A step from the backlog has no time');
+  assert.match(await steps.nth(0).locator('.helper-step-text').textContent(), /a\.js/);
+  assert.ok(await detail.evaluate(panel => Boolean(panel.querySelector('.helper-steps').compareDocumentPosition(panel.querySelector('.helper-result')) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    'The steps come before what it says now');
+  assert.equal(await detail.locator('details').count(), 0, 'Nothing folds in the detail');
 
-  // L10: an ended helper's result says how many files it changed and whether it ran checks; the files are the tip.
+  // L10: an ended helper's result says how many files it changed and whether it ran checks, with its words on them; each
+  // file is listed with its added and removed lines (the host's reading, asked once) and opens its diff (helper UI 2026-12-06).
   await open('helper:loop-2');
   const receipt = detail.locator('.helper-receipt');
-  assert.deepEqual(await receipt.locator('span').allTextContents(), ['2 files changed', '·', 'Checks run']);
-  assert.equal(await receipt.locator('span').first().getAttribute('title'), 'src/a.js\nsrc/b.js');
+  assert.deepEqual(await receipt.locator('span').allTextContents(), ['2 files changed', '·', 'Checks: run']);
+  assert.equal(await detail.locator('.helper-checks-reason').textContent(), 'npm test passed');
+  assert.deepEqual(await sent('helper.changes.request'), [{ type: 'helper.changes.request', key: 'helper-2/run-2', paths: ['src/a.js', 'src/b.js'] }]);
+  const changed = detail.locator('.helper-change');
+  assert.deepEqual(await changed.evaluateAll(nodes => nodes.map(node => [node.querySelector('.helper-change-name').textContent, node.querySelector('.helper-change-folder').textContent])),
+    [['a.js', 'src'], ['b.js', 'src']]);
+  assert.equal(await changed.nth(0).locator('.helper-change-lines').textContent(), '', 'No counts until the host answers');
+  await emit({ type: 'helper.changes', key: 'helper-2/run-2', files: [{ path: 'src/a.js', added: 12, removed: 3 }, { path: 'src/b.js' }] });
+  assert.equal(await changed.nth(0).locator('.helper-change-lines').textContent(), '+12−3');
+  assert.equal(await changed.nth(0).getAttribute('aria-label'), 'Show the changes of src/a.js, 12 lines added, 3 removed');
+  assert.equal(await changed.nth(1).locator('.helper-change-lines').textContent(), '', 'A file the working tree no longer shows changed has no counts');
+  await changed.nth(0).click();
+  assert.deepEqual(await sent('helper.change.open'), [{ type: 'helper.change.open', path: 'src/a.js' }]);
+  await list();
+  assert.equal(await changed.nth(0).locator('.helper-change-lines').textContent(), '+12−3', 'A refresh keeps the counts');
+  assert.equal((await sent('helper.changes.request')).length, 1, 'and asks no more');
   assert.match(await detail.locator('.helper-detail-actions .task-flow-dismiss').getAttribute('class'), /af-button/);
 
   // L15: in high contrast the selected row has an outline and the spinner keeps its contrast colours.
@@ -348,6 +394,78 @@ exports.checkHelperDockActions = async function (page) {
   await list();
   assert.equal(await page.locator('#helper-dock-list .helper-dock-loading').count(), 0);
   assert.equal(await rows.count(), 6);
+
+  // Quick actions (helper UI 2026-12-06): a row pointed at or focused shows one icon button for what its state asks next —
+  // answer a question, restart a failure the plugin allows, stop one at work, show an ended one's result. Tab reaches the
+  // focused row's button; each is named for the helper and the action.
+  const items = page.locator('#helper-dock-list .helper-dock-item');
+  assert.deepEqual(await items.evaluateAll(nodes => nodes.map(node => node.querySelector('.helper-quick')?.dataset.quick || '')),
+    ['answer', 'restart', 'stop', 'stop', 'result', 'result']);
+  const quick = index => items.nth(index).locator('.helper-quick');
+  const opacity = index => quick(index).evaluate(node => getComputedStyle(node).opacity);
+  await page.mouse.move(0, 0);
+  assert.equal(await opacity(1), '0', 'Hidden until the row is pointed at or focused');
+  await rows.nth(1).hover();
+  assert.equal(await opacity(1), '1', 'Pointing at the row shows it');
+  assert.equal(await items.nth(1).locator('.af-list-row-meta').evaluate(node => getComputedStyle(node).visibility), 'hidden', 'in place of the time');
+  assert.equal(await quick(1).getAttribute('aria-label'), 'Restart Helper 5 · Explore · Helper task 5 with a long title that needs a second line to be read whole');
+  await quick(1).click();
+  assert.deepEqual((await sent('workflow.restart')).at(-1), { type: 'workflow.restart', workAgentId: 'helper-5', loopId: 'loop-5' });
+  assert.equal(await quick(1).isDisabled(), true, 'A restart in flight is not sent twice');
+  await rows.nth(2).hover();
+  assert.match(await quick(2).getAttribute('aria-label'), /^Stop Helper 4 · Explore/);
+  await quick(2).click();
+  assert.deepEqual((await sent('task.stop')).at(-1), { type: 'task.stop', workflowId: 'flow-4', taskId: 'task-4', workAgentId: 'helper-4', loopId: 'loop-4' });
+  assert.equal(await quick(2).isDisabled(), true, 'The stop in flight is the task\'s own');
+  assert.equal(await page.locator('#helper-dock-detail').isHidden(), true, 'A quick action does not open the row');
+  // Keyboard: Tab from the focused row reaches its button; Enter on an answer opens the question with its box focused.
+  const stop = await rows.evaluateAll(nodes => nodes.findIndex(node => node.tabIndex === 0));
+  await rows.nth(stop).focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('helper-quick')), true, 'Tab reaches the focused row\'s button');
+  assert.equal(await opacity(stop), '1', 'Focus shows it');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Home');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.helperKey), 'helper:loop-6');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Answer Helper 6 · Explore · Helper task 6 with a long title that needs a second line to be read whole');
+  await page.keyboard.press('Enter');
+  assert.equal(await detail.getAttribute('data-helper-agent'), 'helper-6');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('helper-answer-field')), true, 'Answering focuses the answer box');
+  await page.keyboard.press('Escape');
+  await rows.nth(4).hover();
+  // The fixture's companion sprite sits over this corner; the click goes to the button itself.
+  await quick(4).dispatchEvent('click');
+  assert.equal(await detail.getAttribute('data-helper-agent'), 'helper-2', 'Result opens the ended helper');
+  await page.locator('#helper-dock-back').click();
+
+  // Each state's row (pointed at, with its quick action) and detail in the dark and light themes, for the visual review.
+  const path = require('node:path');
+  const shots = require('../support/artifact-output.cjs').artifactDirectory('helper-dock', process.env.AF_MODE_ARTIFACT_DIR);
+  const shoot = name => page.locator('.composer-region').screenshot({ path: path.join(shots, name + '.png') });
+  // The fixture's companion sprite sits over the rows' end, where the quick action shows; it is left out of the captures.
+  await page.evaluate(() => { const layer = document.getElementById('companion-layer'); if (layer) layer.hidden = true; });
+  for (const theme of ['dark', 'light']) {
+    // The VS Code Modern theme colours the real-records renderer uses, so the light capture is light.
+    await page.evaluate(({ theme, values }) => {
+      document.body.className = 'vscode-' + theme;
+      for (const [key, value] of Object.entries(values)) document.documentElement.style.setProperty(key, value);
+    }, { theme, values: require('./real-helpers.cjs').THEMES[theme] });
+    for (const [kind, index] of [['working', 3], ['question', 0], ['failed', 1], ['done', 4]]) {
+      if (await page.locator('#helper-dock-back').isVisible()) await page.locator('#helper-dock-back').click();
+      await rows.nth(index).hover();
+      await shoot('helper-dock-list-' + kind + '-' + theme);
+      await rows.nth(index).dispatchEvent('click');
+      if (kind === 'done') await emit({ type: 'helper.changes', key: 'helper-2/run-2', files: [{ path: 'src/a.js', added: 12, removed: 3 }, { path: 'src/b.js', added: 40, removed: 0 }] });
+      await page.mouse.move(0, 0);
+      await shoot('helper-dock-detail-' + kind + '-' + theme);
+    }
+  }
+  await page.locator('#helper-dock-back').click();
+  await page.evaluate(values => {
+    document.body.className = 'vscode-dark';
+    for (const key of Object.keys(values)) document.documentElement.style.removeProperty(key);
+  }, require('./real-helpers.cjs').THEMES.light);
 
   // An interview question and the helpers together: the question stays closest to the composer, the dock right above it.
   const table = '| 선택지 | 결정 | 장점 | 단점 |\n|---|---|---|---|\n| 1 | 집 | 조용함 | 고립 |\n| 2 | 사무실 | 협업 | 소음 |';

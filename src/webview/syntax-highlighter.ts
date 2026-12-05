@@ -1,5 +1,5 @@
 import { createHighlighterCore } from "shiki/core";
-import type { ThemeRegistration } from "shiki";
+import type { GrammarState, ThemedToken, ThemeRegistration } from "shiki";
 import cliThemes from "./cli-themes.json";
 import { normalizeCliTheme } from "./cli-theme-colors.js";
 import githubDarkHighContrast from "@shikijs/themes/github-dark-high-contrast";
@@ -46,6 +46,12 @@ interface SyntaxHighlighterApi {
   languageForPath(path: string): string | undefined;
   configureTheme(selection: { name?: string; theme?: ThemeRegistration; error?: string }): Promise<void>;
   highlight(code: string, language: string, dark: boolean, highContrast?: boolean): Promise<readonly (readonly HighlightToken[])[]>;
+  /**
+   * Colours whole lines of a code block that is still streaming. `state` is the opaque value an earlier call returned for
+   * the lines before these, so a multi-line comment or string keeps its colour; undefined when the language is unknown.
+   */
+  highlightLines(code: string, language: string, dark: boolean, highContrast?: boolean, state?: unknown):
+    Promise<{ readonly tokens: readonly (readonly HighlightToken[])[]; readonly state: unknown } | undefined>;
 }
 
 declare global {
@@ -162,6 +168,19 @@ function normalizeLanguage(language: string, code: string): string {
   return "text";
 }
 
+function themeName(dark: boolean, highContrast: boolean): string {
+  return highContrast
+    ? (dark ? "github-dark-high-contrast" : "github-light-high-contrast")
+    : selectedTheme ?? (dark ? "catppuccin-mocha" : "catppuccin-latte");
+}
+function plainTokens(line: readonly ThemedToken[], colors: Map<string, string> | undefined): HighlightToken[] {
+  return line.map(({ content, color, fontStyle }) => ({
+    content,
+    ...(color ? { color: colors?.get(color.toLowerCase()) ?? color } : {}),
+    ...(fontStyle ? { fontStyle } : {})
+  }));
+}
+
 globalThis.agentFactorySyntaxHighlighter = {
   languageForPath,
   async configureTheme(selection) {
@@ -189,14 +208,32 @@ globalThis.agentFactorySyntaxHighlighter = {
     selectedTheme = name;
     clearTokenCache();
   },
+  async highlightLines(code, language, dark, highContrast = false, state) {
+    const instance = await highlighter;
+    language = normalizeLanguage(language, code);
+    if (!instance.getLoadedLanguages().includes(language) || code.length > 512_000) return undefined;
+    const theme = themeName(dark, highContrast);
+    const colors = themeColors.get(theme);
+    try {
+      const result = instance.codeToTokens(code, {
+        lang: language,
+        theme,
+        tokenizeMaxLineLength: 20_000,
+        tokenizeTimeLimit: 100,
+        ...(state ? { grammarState: state as GrammarState } : {})
+      });
+      return { tokens: result.tokens.map((line) => plainTokens(line, colors)), state: result.grammarState };
+    } catch {
+      // A theme change since the earlier lines invalidates their state; the completed answer is highlighted whole.
+      return undefined;
+    }
+  },
   async highlight(code, language, dark, highContrast = false) {
     const instance = await highlighter;
     language = normalizeLanguage(language, code);
     if (!instance.getLoadedLanguages().includes(language)) return [];
     if (code.length > 512_000 || code.split("\n").length > 10_000) return [];
-    const theme = highContrast
-      ? (dark ? "github-dark-high-contrast" : "github-light-high-contrast")
-      : selectedTheme ?? (dark ? "catppuccin-mocha" : "catppuccin-latte");
+    const theme = themeName(dark, highContrast);
     const key = JSON.stringify([language, theme, code]);
     const cached = tokenCache.get(key);
     if (cached) {
@@ -211,11 +248,7 @@ globalThis.agentFactorySyntaxHighlighter = {
       tokenizeMaxLineLength: 20_000,
       tokenizeTimeLimit: 100
     });
-    const tokens = result.tokens.map((line) => line.map(({ content, color, fontStyle }) => ({
-      content,
-      ...(color ? { color: colors?.get(color.toLowerCase()) ?? color } : {}),
-      ...(fontStyle ? { fontStyle } : {})
-    })));
+    const tokens = result.tokens.map((line) => plainTokens(line, colors));
     const weight = key.length * 2 + tokens.reduce((total, line) =>
       total + 32 + line.reduce((size, token) => size + 96 + token.content.length * 2, 0), 0);
     if (weight <= cacheBudget) {

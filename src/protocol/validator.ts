@@ -159,6 +159,8 @@ const clientMessageTypes = new Set([
   "task.orphan.close",
   "workflow.decision",
   "workflow.answer",
+  "helper.changes.request",
+  "helper.change.open",
   "agent.open",
   "attachments.pick",
   "attachments.addUris",
@@ -185,6 +187,11 @@ const clientMessageTypes = new Set([
   "status.reorder"
 ]);
 const statusItemIds = new Set<string>(STATUS_ITEM_IDS);
+
+/** A path a helper's receipt names: relative, without NUL or a line break, and not too long. */
+function isHelperPath(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 1024 && !/[\0\r\n]/.test(value) && !/^(?:[\\/]|[A-Za-z]:)/.test(value);
+}
 
 export function parseClientMessage(value: unknown): ClientMessage | undefined {
   if (!isRecord(value) || typeof value.type !== "string" || !clientMessageTypes.has(value.type)) {
@@ -432,6 +439,15 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (![value.workAgentId, value.loopId].every(isRuntimeId)
         || (value.decision !== "continue" && value.decision !== "stop")) return undefined;
       return { type: value.type, workAgentId: value.workAgentId as string, loopId: value.loopId as string, decision: value.decision };
+    case "helper.changes.request": {
+      // A run key and at most 500 project-relative paths; the host resolves each inside the project before reading it.
+      if (typeof value.key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.key)
+        || !Array.isArray(value.paths) || value.paths.length > 500 || !value.paths.every(isHelperPath)) return undefined;
+      return { type: value.type, key: value.key, paths: [...new Set(value.paths as string[])] };
+    }
+    case "helper.change.open":
+      if (!isHelperPath(value.path)) return undefined;
+      return { type: value.type, path: value.path };
     case "session.select":
     case "agent.open":
       if (!isRuntimeId(value.agentId)) {

@@ -20,6 +20,9 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
   const list = document.getElementById("helper-dock-list");
   const detail = document.getElementById("helper-dock-detail");
   const backButton = document.getElementById("helper-dock-back");
+  // The composer button that opens and closes the dock (Human 2026-12-05, message 7b1af38f); closed stays per chat.
+  const toggleButton = document.getElementById("helper-dock-button");
+  const toggleCount = document.getElementById("helper-dock-button-count");
   const KEPT = 300;
   // "list" or "detail": what the dock shows; a reopened chat starts at the list.
   let view = "list";
@@ -35,7 +38,7 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     return { selected: typeof saved.selected === "string" ? saved.selected : undefined,
       seen: Array.isArray(saved.seen) ? saved.seen.filter(key => typeof key === "string") : [],
       scroll: saved.scroll && typeof saved.scroll === "object" ? saved.scroll : {}, since: typeof saved.since === "string" ? saved.since : undefined,
-      known: Number.isSafeInteger(saved.known) && saved.known >= 0 ? saved.known : 0 };
+      known: Number.isSafeInteger(saved.known) && saved.known >= 0 ? saved.known : 0, closed: saved.closed === true };
   }
   function update(changes) {
     state.helperColumn = { ...settings(), ...changes };
@@ -128,7 +131,8 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
       unread: entry.unread, unreadLabel: t("helper.column.unread"), selected: entry.key === chosen, tabStop: entry.key === shownKey, group: entry.group,
       tip: [facts.name, facts.title, facts.label + (entry.unread ? " · " + t("helper.column.unread") : "")].filter(Boolean).join("\n") };
   }
-  // Compact rows: one line each, the whole title in the tip and the detail.
+  // Compact rows: one line each, the whole title in the tip and the detail. Each row is kept in an item that also holds its
+  // quick action (below).
   function drawRow(key, shown) {
     const row = components.listRow({ key, mark: components.stateMark({ kind: shown.kind, label: shown.state }), label: shown.label, title: shown.title,
       metaNode: metaNode(shown.meta), unread: shown.unread, unreadLabel: shown.unreadLabel, selected: shown.selected, tip: shown.tip });
@@ -138,7 +142,75 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     row.dataset.helperKey = key;
     row.dataset.group = String(shown.group);
     row.addEventListener("click", () => select(key, { read: true }));
-    return row;
+    const item = document.createElement("div");
+    item.className = "helper-dock-item";
+    item.setAttribute("role", "none");
+    item.append(row);
+    return { node: item, row };
+  }
+
+  // The row's quick action (helper UI 2026-12-06): pointing at a row or focusing it shows one small icon button at its
+  // end for what its state asks next — stop one at work (the task's own stop, task-actions.js, with its pending state),
+  // answer a question (its detail with the answer box focused), restart a failure the plugin allows, or show an ended
+  // one's result. Tab reaches the focused row's button, as in the work tree; it is named for the helper and the action.
+  const QUICK_ICONS = { stop: "M4.5 4.5h7v7h-7z", answer: "M3 3.5h10v7H7l-3 2.5v-2.5H3z", restart: "M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3v2.5H10", result: "M3 8h9M8.5 4.5 12 8l-3.5 3.5" };
+  function quickIcon(kind) {
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 16 16");
+    icon.setAttribute("aria-hidden", "true");
+    icon.setAttribute("focusable", "false");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", QUICK_ICONS[kind]);
+    icon.append(path);
+    return icon;
+  }
+  function quickAction(entry, tabStop) {
+    const { facts, flow } = entry, name = [facts.name, facts.title].filter(Boolean).join(" · ");
+    const quick = (kind, onClick, disabled) => components.iconButton({ icon: quickIcon(kind), ariaLabel: t("helper.quick." + kind, name),
+      className: "helper-quick", dataset: { quick: kind }, disabled, onClick: event => { event.stopPropagation(); onClick(event); } });
+    let button;
+    if (state.role === "main" && facts.running) {
+      const flows = host.chatTaskFlow.currentTaskFlows().find(candidate => candidate.loopId === flow.loopId);
+      if (flows?.tasks?.length) {
+        const first = flows.tasks[0].taskId || flows.tasks[0].id, holder = document.createElement("span");
+        host.chatTaskFlow.appendTaskAction(holder, flows, flows.tasks.filter(task => (task.taskId || task.id) === first), true);
+        button = holder.querySelector(".task-flow-stop");
+        if (button) {
+          button.classList.add("af-icon-button", "helper-quick");
+          button.dataset.quick = "stop";
+          button.setAttribute("aria-label", t("helper.quick.stop", name) + (button.disabled ? " · " + button.dataset.label : ""));
+          button.title = button.getAttribute("aria-label");
+        }
+      }
+    } else if (facts.kind === "question") {
+      button = quick("answer", () => { select(entry.key, { read: true }); detail.querySelector(".helper-answer-field")?.focus(); });
+    } else if (facts.phase === "failed" && state.role === "main" && flow.taskActions?.canRestart?.allowed === true) {
+      const key = flow.workAgentId + "/" + flow.loopId;
+      button = quick("restart", event => {
+        if (restarting.has(key)) return;
+        restarting.set(key, Date.now());
+        event.currentTarget.disabled = true;
+        vscode.postMessage({ type: "workflow.restart", workAgentId: flow.workAgentId, loopId: flow.loopId });
+      }, restarting.has(key));
+    } else if (facts.kind === "done") {
+      button = quick("result", () => select(entry.key, { read: true }));
+    }
+    if (!button) return undefined;
+    button.tabIndex = tabStop ? 0 : -1;
+    return button;
+  }
+  // The quick action is built each time (it follows a stop or restart in flight) and replaced only when it changed, keeping
+  // its focus.
+  function placeQuick(drawn, entry, tabStop) {
+    const next = quickAction(entry, tabStop), signature = next ? next.outerHTML : "";
+    if (drawn.quickSignature === signature) return;
+    const focused = drawn.quick && document.activeElement === drawn.quick;
+    drawn.quick?.remove();
+    drawn.quick = next;
+    drawn.quickSignature = signature;
+    if (next) drawn.node.append(next);
+    drawn.node.classList.toggle("helper-dock-item--quick", Boolean(next));
+    if (focused) (next || drawn.row).focus({ preventScroll: true });
   }
 
   function renderList(all) {
@@ -147,9 +219,12 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
       const shown = rowView(entry, chosen), signature = JSON.stringify(shown);
       let drawn = rows.get(entry.key);
       if (drawn?.signature !== signature) {
-        drawn = { node: drawRow(entry.key, shown), signature };
+        const focused = drawn?.quick && document.activeElement === drawn.quick;
+        drawn = { ...drawRow(entry.key, shown), signature };
         rows.set(entry.key, drawn);
-      }
+        placeQuick(drawn, entry, shown.tabStop);
+        if (focused) (drawn.quick || drawn.row).focus({ preventScroll: true });
+      } else placeQuick(drawn, entry, shown.tabStop);
       return drawn.node;
     });
     const keep = new Set(wanted);
@@ -239,23 +314,89 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     }
   }
 
-  // The result in short (helper-ux HC, L10): how many files the helper changed and whether it ran checks, from its bound
-  // receipt (`card.receipt`, helper-ux HP); the files and its own words on the checks are their tips.
-  function receiptLine(entry) {
-    const receipt = entry.view.details?.current?.card?.receipt;
+  // The result's files and checks (helper-ux HC, L10; helper UI 2026-12-06), from its bound receipt (`card.receipt`,
+  // helper-ux HP): how many files it changed and whether it ran checks, its own words on the checks, then each file with the
+  // lines added and removed; a file opens its changes in a VS Code diff against HEAD. The line counts are the host's reading
+  // of the working tree (`helper.changes`), asked once per run; a file the working tree no longer shows changed has none.
+  const changeCounts = new Map();
+  function changeLines(counts) {
+    return counts && Number.isSafeInteger(counts.added) && Number.isSafeInteger(counts.removed) ? counts : undefined;
+  }
+  function fillChangeLines(node, counts) {
+    const lines = changeLines(counts);
+    node.replaceChildren();
+    if (!lines) return;
+    const added = document.createElement("span"), removed = document.createElement("span");
+    added.className = "helper-change-added"; added.textContent = "+" + lines.added;
+    removed.className = "helper-change-removed"; removed.textContent = "−" + lines.removed;
+    node.append(added, removed);
+  }
+  function changesBlock(entry) {
+    const current = entry.view.details?.current, receipt = current?.card?.receipt;
     if (entry.facts.phase === "started" || !receipt || typeof receipt !== "object") return undefined;
+    const block = document.createElement("section");
+    block.className = "helper-changes";
+    block.setAttribute("aria-label", t("helper.changes"));
     const line = document.createElement("div");
     line.className = "helper-receipt";
-    const files = Array.isArray(receipt.changedPaths) ? receipt.changedPaths.filter(path => typeof path === "string") : [];
-    const part = (text, tip) => { const node = document.createElement("span"); node.textContent = text; if (tip) node.title = tip; return node; };
-    line.append(part(files.length ? t("helper.receipt.files", files.length) : t("helper.receipt.nofiles"), files.join("\n")));
-    if (typeof receipt.checksRun === "boolean") {
-      const separator = part("·");
-      separator.className = "helper-detail-separator";
-      line.append(separator, part(receipt.checksRun ? t("helper.receipt.checks") : t("helper.receipt.nochecks"), typeof receipt.checks === "string" ? receipt.checks : ""));
+    const files = Array.isArray(receipt.changedPaths) ? [...new Set(receipt.changedPaths.filter(path => typeof path === "string" && path))] : [];
+    const part = (text, className) => { const node = document.createElement("span"); node.textContent = text; if (className) node.className = className; return node; };
+    line.append(part(files.length ? t("helper.receipt.files", files.length) : t("helper.receipt.nofiles")));
+    if (typeof receipt.checksRun === "boolean") line.append(part("·", "helper-detail-separator"), part(t(receipt.checksRun ? "helper.checks.run" : "helper.checks.notRun"), "helper-checks"));
+    block.append(line);
+    if (typeof receipt.checks === "string" && receipt.checks.trim()) {
+      const words = part(receipt.checks.trim(), "helper-checks-reason");
+      words.title = receipt.checks.trim();
+      block.append(words);
     }
-    return line;
+    if (!files.length) return block;
+    const key = typeof current?.agentId === "string" && typeof current?.runId === "string" ? current.agentId + "/" + current.runId : undefined;
+    if (key && !changeCounts.has(key)) {
+      changeCounts.set(key, undefined);
+      vscode.postMessage({ type: "helper.changes.request", key, paths: files.slice(0, 500) });
+    }
+    const counts = new Map((key && changeCounts.get(key) || []).map(file => [file.path, file]));
+    const list = document.createElement("ul");
+    list.className = "helper-change-list";
+    for (const path of files) {
+      const item = document.createElement("li");
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "helper-change";
+      open.dataset.path = path;
+      if (key) open.dataset.changeKey = key;
+      const slash = path.lastIndexOf("/");
+      const name = part(path.slice(slash + 1), "helper-change-name"), folder = part(slash > 0 ? path.slice(0, slash) : "", "helper-change-folder");
+      const lines = part("", "helper-change-lines");
+      fillChangeLines(lines, counts.get(path));
+      open.append(name, folder, lines);
+      open.title = path;
+      labelChange(open, counts.get(path));
+      open.addEventListener("click", () => vscode.postMessage({ type: "helper.change.open", path }));
+      item.append(open);
+      list.append(item);
+    }
+    block.append(list);
+    return block;
   }
+  function labelChange(button, counts) {
+    const lines = changeLines(counts);
+    button.setAttribute("aria-label", [t("helper.change.open", button.dataset.path), lines ? t("helper.change.lines", lines.added, lines.removed) : ""].filter(Boolean).join(", "));
+  }
+  // The host's line counts fill the open detail's files in place, so the place being read and the focus stay.
+  window.addEventListener("message", event => {
+    const message = event.data;
+    if (message?.type !== "helper.changes" || typeof message.key !== "string" || !Array.isArray(message.files)) return;
+    if (!changeCounts.has(message.key)) return;
+    const files = message.files.filter(file => file && typeof file.path === "string");
+    changeCounts.set(message.key, files);
+    const counts = new Map(files.map(file => [file.path, file]));
+    for (const button of detail.querySelectorAll(".helper-change")) {
+      if (button.dataset.changeKey !== message.key) continue;
+      fillChangeLines(button.querySelector(".helper-change-lines"), counts.get(button.dataset.path));
+      labelChange(button, counts.get(button.dataset.path));
+    }
+  });
 
   // Puts the answer box under the question, keeping the focus and selection of what is being written.
   function placeAnswer(panel, box) {
@@ -290,8 +431,8 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     host.chatActivities.renderHelperDetail(panel, entry.managed, entry.view, entry.identity);
     // Its documents and sessions as the common small buttons, so they read as actions (helper-ux HC, L17).
     for (const link of panel.querySelectorAll(".helper-link")) link.className = components.buttonClass(undefined, "small") + " helper-detail-link";
-    const receipt = receiptLine(entry);
-    if (receipt) panel.querySelector(".helper-result")?.after(receipt);
+    const changes = changesBlock(entry);
+    if (changes) panel.querySelector(".helper-result")?.after(changes);
     if (actions.node) panel.append(actions.node);
     panel.setAttribute("aria-label", [entry.facts.name, entry.facts.title].filter(Boolean).join(" · "));
     const writing = answer && answer.node.contains(document.activeElement);
@@ -322,8 +463,15 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     const loading = !all.length && state.workUnitsKnown !== true && known > 0 && host.enabled();
     if (state.workUnitsKnown === true && known !== all.length) update({ known: all.length });
     const shown = all.length > 0 || loading;
-    // Without helpers the dock takes no room.
-    dock.hidden = !shown;
+    // Without helpers the dock and its button take no room; closed, only the button stays.
+    const closed = settings().closed;
+    dock.hidden = !shown || closed;
+    if (toggleButton) {
+      toggleButton.hidden = !shown;
+      toggleButton.setAttribute("aria-expanded", String(shown && !closed));
+      const count = String(all.length || "");
+      if (toggleCount && toggleCount.textContent !== count) toggleCount.textContent = count;
+    }
     if (!shown) {
       showView("list");
       detail.replaceChildren(); list.replaceChildren(); counts.replaceChildren();
@@ -354,7 +502,7 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     const tally = JSON.stringify([uiLocale(), shownTally]);
     if (tally !== countsSignature) { countsSignature = tally; counts.replaceChildren(...countBadges(shownTally)); }
     renderList(all);
-    const row = focused && rows.get(focused)?.node;
+    const row = focused && rows.get(focused)?.row;
     if (row && document.activeElement !== row) row.focus({ preventScroll: true });
     settleAnswers(all);
     // The detail is drawn only while it is shown; the list is kept underneath so going back finds it as it was.
@@ -398,6 +546,8 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
       return true;
     }
     saveScroll();
+    // Choosing a helper elsewhere (the timeline, a notice, the quick jump) opens a closed dock.
+    if (settings().closed) update({ closed: false });
     // Only an ended helper's result is read; one opened while it works is marked again once it ends (pattern 8).
     const read = options.read && entry.facts.kind === "done", seen = settings().seen.filter(item => item !== entry.key);
     update({ selected: entry.key, ...(read ? { seen: [...seen, entry.key].slice(-KEPT) } : {}) });
@@ -425,6 +575,10 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     detail.scrollSaveTimer = setTimeout(saveScroll, 200);
   }, { passive: true });
   backButton.addEventListener("click", () => back());
+  toggleButton?.addEventListener("click", () => {
+    update({ closed: !settings().closed });
+    render();
+  });
   dock.addEventListener("keydown", event => {
     if (event.key === "Escape" && view === "detail") { event.preventDefault(); event.stopPropagation(); back(); return; }
     // A listbox (helper-ux HC, L14): ↑ ↓ Home End move the selection; Enter or Space (the row is a button) opens it.

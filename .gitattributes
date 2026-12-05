@@ -1,0 +1,2 @@
+# Generated vendor bundles keep their minified content as built, including whitespace inside string literals.
+static/vendor/*.js -whitespace

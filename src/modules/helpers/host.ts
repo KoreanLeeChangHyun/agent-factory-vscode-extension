@@ -331,7 +331,10 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
         const collected = await controller.collectLedger(switched?.model ? { model: switched.model, reasoningEffort: switched.reasoningEffort } : undefined,
           session === agentId ? undefined : session);
         hostLog.info("reports.collected", { agentId: session, collected });
-        if (collected === "taken" || collected === "empty") managed.reportsWaiting.delete(session);
+        // "taken" only says the ledger gave a batch: it may have been an older input, with the report still behind it
+        // (observed 2026-12-05). The session waits until the ledger has nothing left for it; the refresh after the batch's
+        // run ends asks again.
+        if (collected === "empty") managed.reportsWaiting.delete(session);
       }
     } catch (error) {
       hostLog.warn("reports.collect.failed", { agentId, error: describeError(error) });

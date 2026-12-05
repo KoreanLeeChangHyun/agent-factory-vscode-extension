@@ -5,7 +5,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
   const {
     closeSettingMenu, sessionMenu, state, vscode, prompt, questionMenu, questionButton,
     promptSurface, questionTabs, matchesShortcut, shortcuts, indexedTimeline, uiLocale,
-    eventVersion, t, questionList, createModeIcon, renderTimeline, updateAutoScrollControl,
+    eventVersion, t, questionList, createModeIcon, updateAutoScrollControl,
     sessionList
   } = host;
 
@@ -393,17 +393,13 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     items[(index + offset + items.length) % items.length]?.focus();
   }
 
-  // A sent message or an answer: the page window moves to it when it is not drawn.
+  // A sent message or an answer: the mounted window moves to it when it is not mounted.
   function jumpToEntry(id) {
     const position = indexedTimeline().positions.get(id);
     if (position === undefined || !["user", "assistant"].includes(state.timeline[position].type)) return;
     cancelAnimationFrame(host.autoScrollFrame);
     host.followLatest = false;
-    if (!host.messageElements.has(id)) {
-      const end = Math.min(state.timeline.length, (Math.floor(position / 200) + 1) * 200);
-      host.timelineEndId = end === state.timeline.length ? undefined : state.timeline[end - 1].id;
-      renderTimeline();
-    }
+    if (!host.messageElements.has(id)) host.showAround(id);
     const target = host.messageElements.get(id);
     if (!target) return;
     updateAutoScrollControl();

@@ -73,24 +73,37 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     }
     return undefined;
   }
-  function renderAssistantMarkdown(container, text, environment) {
+  function renderAssistantMarkdown(container, text, environment, stream) {
     if (!markdown) {
       container.textContent = text;
       return;
     }
     container.classList.add("markdown-body");
+    if (!streamParts) stream = undefined;
+    placeMarkdownNodes(container, stream ? streamingNodes(container, text, stream) : parsedNodes(markdown.render(text, environment)));
+    finishAssistantMarkdown(container, Boolean(stream));
+  }
+  function parsedNodes(html) {
     const fragment = document.createElement("template");
-    fragment.innerHTML = markdown.render(text, environment);
+    fragment.innerHTML = html;
+    return Array.from(fragment.content.childNodes).map(function (node) {
+      return { source: node.outerHTML ?? node.textContent, node };
+    });
+  }
+  function placeMarkdownNodes(container, items) {
     const previous = markdownParts.get(container) || [];
     const existing = Array.from(container.childNodes);
     const parts = [];
-    const children = Array.from(fragment.content.childNodes).map(function (node, index) {
-      const source = node.outerHTML ?? node.textContent;
+    const children = items.map(function (item, index) {
+      const source = item.source;
       // Decorations (copy controls, execution references) can change DOM indices between renders.
       // Reuse the actual parsed node, never whichever child now occupies its former position.
       const old = previous[index];
-      const kept = (old?.source === source && old.node.parentNode === container && old.node) ||
-        (node.nodeType === Node.ELEMENT_NODE && reusablePart(source)) || node;
+      let kept = item.live || (old?.source === source && old.node.parentNode === container && old.node);
+      if (!kept) {
+        const node = item.node || item.create();
+        kept = (node.nodeType === Node.ELEMENT_NODE && reusablePart(source)) || node;
+      }
       parts.push({ source, node: kept });
       if (activeReuse) {
         activeReuse.used.add(kept);
@@ -109,8 +122,92 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       container.append(...children.slice(same));
     }
     markdownParts.set(container, parts);
-    finishAssistantMarkdown(container);
   }
+
+  // Streaming answers (design A, 2026-12-06). A preview used to parse the whole answer on every frame. Now the answer is
+  // split at top-level block boundaries: each finished block is parsed once and keeps its result and DOM, and only the
+  // growing last block is parsed again. The completed answer is parsed whole once more (renderAssistantMarkdown without
+  // a stream), so syntax that needs the whole document ends exactly as before.
+  const streamStates = new Map();
+  const containerStreams = new WeakMap();
+  // The block splitter, the display closing (design B) and the live code blocks (design C) live in markdown-stream.js,
+  // which chat.js installs and passes in; a renderer without it (the control center) renders previews whole, as before.
+  const streamParts = host.markdownStream;
+  function streamingNodes(container, text, stream) {
+    const key = stream.key;
+    let state = (key && streamStates.get(key)) || containerStreams.get(container);
+    if (!state) state = { blocks: [], prefix: "", references: {}, version: 0, last: undefined, lives: [] };
+    containerStreams.set(container, state);
+    if (key) {
+      streamStates.delete(key);
+      streamStates.set(key, state);
+      // An abandoned preview (a cancelled run) is never completed; keep only the most recent streams.
+      for (const old of streamStates.keys()) { if (streamStates.size <= 32) break; streamStates.delete(old); }
+    }
+    // Finished blocks never change while an answer only grows, so only the text after them is split again.
+    // A text that no longer starts with them (a replaced answer) starts over.
+    if (!text.startsWith(state.prefix)) Object.assign(state, { blocks: [], prefix: "", references: {}, version: state.version + 1, last: undefined });
+    const sources = state.blocks.map(block => block.text).concat(streamParts.markdownBlocks(text.slice(state.prefix.length)));
+    const stable = sources.length - 1;
+    const parse = function (source) {
+      const environment = { references: Object.assign({}, state.references) };
+      const html = markdown.render(source, environment);
+      return { html, references: environment.references };
+    };
+    const fresh = new Set();
+    for (let pass = 0; pass < 3; pass++) {
+      let changed = false;
+      for (let index = 0; index < stable; index++) {
+        const source = sources[index];
+        const cached = state.blocks[index];
+        if (cached && (cached.version === state.version || !cached.links)) continue;
+        const trimmed = source.trimEnd();
+        let html;
+        // The block was the growing last block until now: reuse that parse when it needed no closing.
+        if (!cached && state.last?.trimmed === trimmed && state.last.exact && state.last.version === state.version) html = state.last.html;
+        else {
+          const result = parse(source);
+          html = result.html;
+          for (const [label, value] of Object.entries(result.references || {})) {
+            if (Object.hasOwn(state.references, label)) continue;
+            // A new link definition can change earlier blocks that use it: they parse again in the next pass.
+            state.references[label] = value;
+            state.version++;
+            changed = true;
+          }
+        }
+        if (index >= state.blocks.length) state.prefix += source;
+        state.blocks[index] = { text: source, html, version: state.version, links: source.includes("["), sources: undefined };
+        fresh.add(index);
+      }
+      if (!changed) break;
+    }
+    const items = [];
+    for (let index = 0; index < stable; index++) {
+      const block = state.blocks[index];
+      if (!block.sources || fresh.has(index)) {
+        const nodes = parsedNodes(block.html);
+        block.sources = nodes.map(node => node.source);
+        for (const node of nodes) items.push({ ...node, block: index, fresh: true });
+      } else {
+        block.sources.forEach(function (source, position) {
+          items.push({ source, create: () => parsedNodes(block.html)[position].node });
+        });
+      }
+    }
+    const lastSource = sources[stable];
+    const closed = streamParts.closeIncompleteMarkdown(lastSource);
+    const trimmed = lastSource.trimEnd();
+    let last = state.last;
+    if (!last || last.text !== closed.text || last.version !== state.version) {
+      last = { text: closed.text, trimmed, exact: closed.text === lastSource, version: state.version, html: parse(closed.text).html };
+      state.last = last;
+    } else Object.assign(last, { trimmed, exact: closed.text === lastSource });
+    for (const node of parsedNodes(last.html)) items.push({ ...node, fresh: true, last: true });
+    streamParts.connectLiveCode(state, items, closed.partialLine);
+    return items;
+  }
+
   function appendAssistantMarkdown(container, text, environment) {
     if (!text) return;
     if (!markdown) {
@@ -306,7 +403,9 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     return vendorLoads.get(file);
   }
   // Unrendered TeX stays visible as source until KaTeX is available; previews render only once it has loaded.
-  function renderMath(root) {
+  // While an answer streams, display math that is still being typed stays TeX source instead of an error mark (whose
+  // inline colour the CSP refuses); the completed answer renders it as before.
+  function renderMath(root, streaming) {
     const nodes = Array.from(root.querySelectorAll(".math-inline[data-tex], .math-block[data-tex]"));
     if (!nodes.length) return;
     const apply = function (katex) {
@@ -314,10 +413,11 @@ globalThis.AgentFactoryChat.markdown = function (host) {
         const tex = node.dataset.tex;
         if (tex === undefined) continue;
         try {
-          katex.render(tex, node, { displayMode: node.classList.contains("math-block") || node.dataset.display === "true", output: "mathml", throwOnError: false, strict: "ignore", trust: false });
+          katex.render(tex, node, { displayMode: node.classList.contains("math-block") || node.dataset.display === "true", output: "mathml", throwOnError: Boolean(streaming), strict: "ignore", trust: false });
           delete node.dataset.tex;
         } catch {
-          node.classList.add("math-error");
+          if (streaming) node.textContent = tex;
+          else node.classList.add("math-error");
         }
       }
     };
@@ -369,8 +469,8 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
     return "data:image/svg+xml;base64," + btoa(binary);
   }
-  function finishAssistantMarkdown(container) {
-    renderMath(container);
+  function finishAssistantMarkdown(container, streaming) {
+    renderMath(container, streaming);
     renderMermaid(container);
     for (const img of container.querySelectorAll("img[src]")) {
       const href = img.getAttribute("src");
@@ -383,6 +483,11 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       if (!head.querySelector(".code-block-copy")) head.append(codeCopyButton(head.parentElement));
     }
     for (const code of container.querySelectorAll("pre > code")) {
+      // A completed answer highlights a streamed code block as a whole; its coloured lines stay until that result replaces them.
+      if (!streaming && code.dataset.streamCode) {
+        delete code.dataset.streamCode;
+        delete code.dataset.highlighted;
+      }
       if (code.dataset.highlighted === "true" || code.dataset.mermaid) continue;
       code.dataset.highlighted = "true";
       const languageClass = Array.from(code.classList).find(function (name) { return name.startsWith("language-"); });
@@ -446,6 +551,10 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   /** An answer's body: execution identifiers become their list, the rest is Markdown. Shared by the chat and performer views. */
   function renderAssistantText(container, text, phase, options) {
     const reuseKey = options?.reuseKey;
+    if (!options?.streaming) {
+      if (reuseKey) streamStates.delete(reuseKey);
+      containerStreams.delete(container);
+    }
     if (!reuseKey) return renderAssistantTextBody(container, text, phase, options);
     const outer = activeReuse;
     activeReuse = { pool: reusableParts.get(reuseKey) || new Map(), next: new Map(), used: new Set() };
@@ -490,12 +599,14 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       renderExecutionReferences(container, extracted.references);
       appendAssistantMarkdown(container, extracted.after, environment);
     } else {
-      renderAssistantMarkdown(container, extracted.text, environment);
+      // Only the plain answer body streams by blocks; report introductions and execution references stay whole.
+      renderAssistantMarkdown(container, extracted.text, environment, options?.streaming ? { key: options.reuseKey } : undefined);
     }
   }
 
   return {
     renderAssistantMarkdown, markdown, renderMath, renderExecutionReferences,
-    appendAssistantMarkdown, assistantDisplayText, stripProposalMarks, renderAssistantText
+    appendAssistantMarkdown, assistantDisplayText, stripProposalMarks, renderAssistantText,
+    markdownBlocks: streamParts?.markdownBlocks, closeIncompleteMarkdown: streamParts?.closeIncompleteMarkdown
   };
 };

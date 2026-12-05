@@ -30,18 +30,24 @@ async function checkAutoScroll(page) {
   await emit({ type: 'chat.started', id: 'scroll-queued-input', text: 'Accepted queued input', attachments: [] });
   assert.equal(await page.evaluate(() => window.scrollWrites), 0, 'OFF must not write transcript scrollTop');
   assert.equal(await page.evaluate(() => window.readingNode === document.querySelector('#timeline .message')), true, 'Unchanged reading DOM must remain mounted');
-  await page.locator('#timeline').evaluate(element => { element.scrollTop = 150; window.scrollWrites = 0; });
+  await page.locator('#timeline').evaluate(element => { element.scrollTop = 150; });
   await settle();
+  // Skipped (content-visibility) messages the jump reaches settle to their real size, and the anchor keeps the reader's
+  // content still (a framed code answer above, in the managed-agents scene): the reader is where that settled.
+  const reading = await page.locator('#timeline').evaluate(element => { window.scrollWrites = 0; return element.scrollTop; });
   await emit({ type: 'run.activity', id: 'scroll-stream', category: 'command', phase: 'started', text: 'echo progress', output: 'first' });
   await emit({ type: 'run.activity', id: 'scroll-stream', category: 'command', phase: 'completed', text: 'echo progress', output: 'first\nsecond\nthird' });
-  await emit({ type: 'agents.list', agents: [] });
-  assert.equal(await page.locator('#timeline').evaluate(element => element.scrollTop), 150);
   assert.equal(await page.evaluate(() => window.scrollWrites), 0);
+  // Removing helpers an earlier scene listed redraws the answers above (their size estimate settles within the frame); the
+  // anchor correction may write, but the reader stays where they were.
+  await emit({ type: 'agents.list', agents: [] });
+  assert.equal(await page.locator('#timeline').evaluate(element => element.scrollTop), reading);
+  await page.evaluate(() => { window.scrollWrites = 0; });
   // Opening an action row grows the transcript below the reader; a paused view stays put.
   await page.locator('[data-id="scroll-stream"] .act-row').evaluate(element => element.click());
   await settle();
   assert.equal(await page.locator('[data-id="scroll-stream"] .act-row').getAttribute('aria-expanded'), 'true');
-  assert.equal(await page.locator('#timeline').evaluate(element => element.scrollTop), 150);
+  assert.equal(await page.locator('#timeline').evaluate(element => element.scrollTop), reading);
   assert.equal(await page.evaluate(() => window.scrollWrites), 0, 'Opening a row must not write transcript scrollTop');
   await emit({ type: 'host.initialize', runtimeAvailable: true, capabilities: { submit: {}, send: {} } });
   // A viewport-persisted bot can cover the jump control after other fixtures resize the page.
@@ -201,6 +207,8 @@ async function checkAutoScroll(page) {
   }
   await page.locator('#timeline').evaluate(element => { element.scrollTop = 150; });
   await settle();
+  // The jump is offered only for output below the reader (orca-keys, area 5), so its placement is measured with some.
+  await emit({ type: 'chat.assistant', text: 'Output below the reader for the jump placement' });
   const originalViewport = page.viewportSize();
   for (const width of [360, 795]) {
     await page.setViewportSize({ width, height: 740 });
@@ -260,8 +268,10 @@ async function checkAutoScroll(page) {
   });
   await page.setViewportSize(originalViewport);
   await settle();
+  // The reader's settled position (a framed code answer above may have settled, as at the first jump) stays put.
+  const readingOlder = await page.locator('#timeline').evaluate(element => element.scrollTop);
   await emit({ type: 'chat.assistant', text: 'New response while reading older content' });
-  assert.equal(await page.locator('#timeline').evaluate(element => element.scrollTop), 150);
+  assert.equal(await page.locator('#timeline').evaluate(element => element.scrollTop), readingOlder);
   await page.locator('#jump-to-bottom').click();
   await settle();
   assert.equal(await indicator.getAttribute('data-state'), 'following');

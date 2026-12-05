@@ -49,9 +49,9 @@ async function checkChatPerformance(page) {
   await page.reload();
   await page.waitForFunction(()=>window.performanceChat?.messageElements.size>0);
   const reopened=await page.evaluate(()=>({amount:window.performanceChat.state.timeline.length,visible:window.performanceChat.messageElements.size}));
-  // Access the complete original history again using the normal pagination path.
+  // Access the complete original history again the way the reader does: moving up at the first message asks for it.
   await page.evaluate(()=>{const api=window.performanceChat;api.state.historyNextBefore='older-fixture';api.renderTimeline();});
-  await page.locator('.history-older').click();
+  await page.evaluate(async()=>{const t=document.getElementById('timeline');for(let i=0;i<8&&!window.sentMessages.some(m=>m.type==='history.request');i++){const first=t.querySelector(':scope > .message');t.scrollTop+=first?first.getBoundingClientRect().top-t.getBoundingClientRect().top-50:-t.scrollTop;t.dispatchEvent(new WheelEvent('wheel',{deltaY:-120}));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));}});
   assert.ok(await page.evaluate(()=>window.sentMessages.some(m=>m.type==='history.request'&&m.before==='older-fixture')));
   const restored=await page.evaluate(async history=>{
     const api=window.performanceChat;
@@ -83,25 +83,20 @@ async function checkChatPerformance(page) {
     await new Promise(resolve=>setTimeout(resolve,100));
     return {pending,afterVisible:api.pendingPreviews.size,preserved:api.state.timeline.filter(item=>item.text?.startsWith('Hidden message ')).length,visible:api.messageElements.size};
   });
-  assert.equal(hidden.preserved,100);assert.ok(hidden.visible<=200);
+  // The reader moved up for the older page, so the window holds up to its 400-message limit (2026-12-05, D).
+  assert.equal(hidden.preserved,100);assert.ok(hidden.visible<=400);
   if(!process.env.CHAT_PERFORMANCE_BASELINE){assert.equal(hidden.pending,0);assert.equal(hidden.afterVisible,0);assert.equal(measurements[1].findVisits,0);assert.equal(measurements[1].filterVisits,0);}
   const artifacts=process.env.CHAT_PERFORMANCE_ARTIFACTS;
   const styles=[];
   for(const [name,theme] of Object.entries({dark:{foreground:'#d4d4d4',background:'#1e1e1e',secondary:'#3a3d41',secondaryForeground:'#ffffff'},light:{foreground:'#333333',background:'#ffffff',secondary:'#e5e5e5',secondaryForeground:'#333333'},contrast:{foreground:'#ffffff',background:'#000000',secondary:'#000000',secondaryForeground:'#ffffff'}})) {
     await page.evaluate(theme=>{const style=document.documentElement.style;for(const [key,value] of Object.entries({'--vscode-foreground':theme.foreground,'--vscode-editor-background':theme.background,'--vscode-button-secondaryBackground':theme.secondary,'--vscode-button-secondaryForeground':theme.secondaryForeground,'--vscode-button-secondaryHoverBackground':theme.secondary,'--vscode-disabledForeground':theme.foreground})){style.setProperty(key,value);}window.performanceChat.state.historyFeedback=undefined;window.performanceChat.state.historyNextBefore='older-fixture';window.performanceChat.renderTimeline();},theme);
-    const colors=await page.locator('.history-older').evaluate(el=>{const s=getComputedStyle(el);return {color:s.color,background:s.backgroundColor,opacity:s.opacity};});
-    assert.notEqual(colors.color, colors.background);
-    assert.notEqual(colors.background, 'rgba(0, 0, 0, 0)');
-    await page.locator('.history-older').hover();
-    await page.locator('.history-older').focus();
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Shift+Tab');
-    assert.equal(await page.locator('.history-older').evaluate(el=>getComputedStyle(el).outlineStyle),'solid');
+    // The waiting line that replaced the load button reads in every theme (사용자님 2026-12-05, D: no history buttons).
+    await page.evaluate(()=>{const api=window.performanceChat;api.state.historyFeedback={pending:true,agentId:api.state.agentId,conversationId:api.state.conversationId};api.renderTimeline();});
+    assert.equal(await page.locator('.history-older, .history-pages').count(),0);
+    const colors=await page.locator('#timeline > .history-feedback').evaluate(el=>{const s=getComputedStyle(el),b=getComputedStyle(document.getElementById('timeline'));return {text:el.textContent,color:s.color,background:b.backgroundColor,visible:!el.hidden};});
+    assert.equal(colors.visible,true);assert.notEqual(colors.color,colors.background);
     if(artifacts) await page.screenshot({path:artifacts+'/chat-history-'+name+'.png'});
-    await page.locator('.history-older').click();
-    const disabled=await page.locator('.history-older').evaluate(el=>({disabled:el.disabled,opacity:getComputedStyle(el).opacity}));
-    assert.equal(disabled.disabled,true);assert.equal(disabled.opacity,'1');
-    styles.push({name,...colors,disabled});
+    styles.push({name,...colors});
   }
   const result={measurements,continuous,reopened,restored,hidden,styles};
   if(process.env.CHAT_PERFORMANCE_REPORT) fs.writeFileSync(process.env.CHAT_PERFORMANCE_REPORT,JSON.stringify(result,null,2)+'\n');

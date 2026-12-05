@@ -1862,7 +1862,7 @@ test("reports are taken when the chat is free and kept for the next refresh whil
   const client = { async listChildSessions() { return []; }, async advanceWorkflows() { return []; }, async queueView() { return ledger; } };
   const manager = new module.exports.ChatPanelManager({}, {}, () => [], async () => ({ available: true, client }));
   manager.scheduleAgentList = () => {};
-  const answers = ["busy", "taken"], calls = [];
+  const answers = ["busy", "taken", "empty"], calls = [];
   const managed = { state: { agentId: "main-one", role: "main", projectRoot: "/project" }, panel: { visible: true, webview: { async postMessage() { return true; } } },
     controller: { running: false, async collectLedger(execution, session) { calls.push(session); return answers.shift(); } } };
   manager.panels.set("panel", managed);
@@ -1875,7 +1875,12 @@ test("reports are taken when the chat is free and kept for the next refresh whil
   managed.pendingMessageIds = undefined;
   await manager.sendAgentList(managed);
   assert.deepEqual(calls, [undefined, undefined]);
-  assert.equal(managed.reportsWaiting.size, 0, "a taken report is no longer waiting");
+  // Observed 2026-12-05: the batch taken was an older input and the report stayed in the ledger behind it; "taken" alone
+  // ended the wait, so nothing asked again for 2.5–3 minutes. The session waits until the ledger has nothing left.
+  assert.deepEqual([...managed.reportsWaiting], ["main-one"], "a take may have given an older input: the report still waits");
+  await manager.sendAgentList(managed);
+  assert.deepEqual(calls, [undefined, undefined, undefined], "the refresh after the batch's run ends asks the ledger again");
+  assert.equal(managed.reportsWaiting.size, 0, "an empty ledger ends the wait");
   assert.equal(managed.backgroundContinuation, false);
 });
 test("a reopened chat restores the turns of every Main session of the chat, in run order and paged together", async () => {

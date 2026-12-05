@@ -18,6 +18,7 @@ import { PromptShortcutError } from "../../settings/prompt-shortcut-store";
 import { hostDialogs } from "../../windows/host-dialog";
 import { openContractPanel } from "../../windows/contract-panel";
 import { readMarkdownImage } from "../markdown-image";
+import { helperChangeCounts, openHelperChange } from "../helper-changes";
 import type { ManagedPanel } from "./managed-panel";
 import type { ChatAgentSettings, PanelHost } from "./panel-host";
 import type { ChatCenters } from "./control-center";
@@ -147,6 +148,13 @@ export class ChatMessages {
         return;
       case "link.open":
         await this.host.links.handle(managed, message);
+        return;
+      // An ended helper's changed files in the helper dock: their line counts, and one opened in a diff against HEAD.
+      case "helper.changes.request":
+        await this.host.post(managed.panel, { type: "helper.changes", key: message.key, files: await helperChangeCounts(helperRoots(managed), message.paths) });
+        return;
+      case "helper.change.open":
+        await openHelperChange(helperRoots(managed), message.path);
         return;
       case "execution.select":
         await this.host.sessions.selectExecutionMode(managed, message.mode);
@@ -495,6 +503,11 @@ function requestType(rawMessage: unknown): string {
 }
 
 /** The isolated chat branch first (its newer versions), then the project root; each root once. */
+/** Where a helper's receipt paths are read: this chat's isolated worktree first, then the project. */
+function helperRoots(managed: ManagedPanel): readonly string[] {
+  return [managed.worktree?.workingDirectory, managed.state.projectRoot].filter((root): root is string => typeof root === "string" && root.length > 0);
+}
+
 function contractRoots(worktree: string | undefined, projectRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath): string[] {
   return [...new Set([worktree, projectRoot].filter((root): root is string => Boolean(root)))];
 }

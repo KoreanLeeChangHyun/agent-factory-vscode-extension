@@ -65,6 +65,7 @@ const scenarios = [
   ['--component-theme-only', page => require('./component-theme.cjs').checkComponentTheme(page), false],
   ['--component-gallery-only', page => require('./component-gallery.cjs').checkComponentGallery(page), true],
   ['--native-elements-only', page => require('./native-elements.cjs').checkNativeElements(page), false],
+  ['--timeline-accessibility-only', page => require('./native-elements.cjs').checkTimelineAccessibility(page), true],
   ['--control-logs-only', page => require('./control-logs.cjs').checkControlLogs(page), false],
   ['--control-dashboard-only', page => require('./control-dashboard.cjs').checkControlDashboard(page), false],
   ['--control-launcher-only', page => require('./control-launcher.cjs').checkControlLauncher(page), false],
@@ -93,6 +94,7 @@ const scenarios = [
   ['--tab-focus-only', page => require('./tab-focus.cjs').checkTabFocus(page), true],
   ['--conversation-history-only', page => require('./conversation-history.cjs').checkConversationHistory(page), true],
   ['--streaming-parity-only', page => require('./rich-markdown.cjs').checkStreamingParity(page), true],
+  ['--streaming-markdown-only', page => require('./streaming-markdown.cjs').checkStreamingMarkdown(page), true],
   ['--report-card-only', page => require('./rich-markdown.cjs').checkReportCard(page), true],
   ['--pending-queue-header-only', page => require('./composer-rendering.cjs').checkPendingQueueHeader(page), true],
   ['--composer-status-line-only', page => require('./composer-rendering.cjs').checkComposerStatusLine(page), true],
@@ -367,12 +369,21 @@ async function main() {
       });
       await page.waitForFunction(() => document.querySelector('.message-assistant:last-child')?.textContent.includes('Paged resource 499'));
       assert.equal(await page.locator('#timeline .message').count(), 200, 'Long history has a bounded DOM');
-      await page.locator('.history-pages button').first().click();
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert.equal(await page.locator('#timeline .message').count(), 200);
+      // Scrolling up mounts earlier messages and lets the latest go, within 400 (사용자님 2026-12-05, D); down brings it back.
+      const scrollTimeline = (toTop, times) => page.evaluate(async ({ toTop, times }) => {
+        const timeline = document.getElementById('timeline');
+        for (let i = 0; i < times; i++) {
+          // To 50px inside the first (or last) mounted message, where the next ones attach.
+          const messages = timeline.querySelectorAll(':scope > .message'), view = timeline.getBoundingClientRect();
+          timeline.scrollTop += toTop ? messages[0].getBoundingClientRect().top - view.top - 50 : messages[messages.length - 1].getBoundingClientRect().bottom - view.bottom + 50;
+          timeline.dispatchEvent(new WheelEvent('wheel', { deltaY: toTop ? -120 : 120 }));
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }
+      }, { toTop, times });
+      await scrollTimeline(true, 4);
+      assert.equal(await page.locator('#timeline .message').count(), 400);
       assert.equal(await page.locator('#timeline').textContent().then(text => text.includes('Paged resource 499')), false);
-      await page.locator('.history-pages button').last().click();
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await scrollTimeline(false, 8);
       assert.equal(await page.locator('.message-assistant:last-child').textContent().then(text => text.includes('Paged resource 499')), true);
       if (process.env.AF_RESOURCE_REPORT) {
         const session = await page.context().newCDPSession(page);
@@ -911,6 +922,8 @@ async function main() {
     assert.equal(await checksumCard.locator('.bash-command-text').evaluate(element => element.classList.contains('is-expanded')), true);
     assert.match(await checksumCard.locator('.act-output').textContent(), /path-errors\.md/);
     if (process.argv.includes(inlineScenarios.terminalCommands)) {
+      // The activity-row checks leave a 420px window, where the toolbar moves the auto-scroll switch into its "more" menu.
+      await page.setViewportSize({ width: 795, height: 900 });
       await checkAutoScroll(page);
       assert.deepEqual(errors, []);
       return;

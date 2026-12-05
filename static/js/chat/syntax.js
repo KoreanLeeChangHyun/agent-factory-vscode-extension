@@ -172,6 +172,19 @@ globalThis.AgentFactoryChat.syntax = function (host) {
       // The original text is the progressive fallback when highlighting fails.
     }
   }
+  // A streaming code block colours its completed lines as they arrive (markdown.js); `previous` carries the grammar
+  // state of the lines already coloured. Resolves to undefined when the language is unknown or the theme changed since.
+  async function highlightCodeLines(code, language, previous) {
+    const highlighter = globalThis.agentFactorySyntaxHighlighter;
+    if (!highlighter?.highlightLines) return undefined;
+    const revision = syntaxRevision;
+    try {
+      const result = await highlighter.highlightLines(code, language, currentSyntaxThemeClass() !== "light", isHighContrast(), previous);
+      return result && revision === syntaxRevision ? result : undefined;
+    } catch {
+      return undefined;
+    }
+  }
   function renderHighlightedTokens(element, tokens) {
     element.replaceChildren();
     appendHighlightedTokens(element, tokens);
@@ -237,7 +250,7 @@ globalThis.AgentFactoryChat.syntax = function (host) {
     return files;
   }
   return {
-    applySyntaxHighlighting,
+    applySyntaxHighlighting, highlightCodeLines, appendHighlightedTokens,
     get syntaxRevision() { return syntaxRevision; },
     set syntaxRevision(value) { syntaxRevision = value; },
     updateSyntaxTheme, renderGitDiff
