@@ -9,6 +9,6 @@
  *   history/presentation.ts   what a recorded request shows of the Human's own text
  */
 export { TimelineHost, withSession } from "./host";
-export { endsCurrentConversation, historyMessages, historyPage, savedConversations } from "./history/snapshot";
+export { conversationQuestions, endsCurrentConversation, historyMessages, historyPage, savedConversations } from "./history/snapshot";
 export { historyPresentation, secureValuesGuidance, sharedNotesGuidance } from "./history/presentation";
 export type { ConversationHistory, HistoryClient, HistoryMessage, HistoryRequest, HistorySubmission, TimelineMessage, TimelinePanel, TimelinePorts } from "./ports";

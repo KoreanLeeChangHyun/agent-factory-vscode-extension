@@ -9,7 +9,7 @@ const output = await build({ entryPoints: [new URL("../../src/infrastructure/vsc
   bundle: true, write: false, platform: "node", format: "cjs", external: ["vscode"] });
 
 function harness(storage = new Map(), options = {}) {
-  const commands = new Map(), inputs = [], picks = [], opened = [], renamed = [], confirmations = [], deleted = [], errors = [], deleteOptionsSeen = [], warnings = [];
+  const commands = new Map(), inputs = [], picks = [], quickPicks = [], opened = [], renamed = [], confirmations = [], deleted = [], errors = [], deleteOptionsSeen = [], warnings = [];
   const agents = options.agents ?? [{ state: { panelId: "draft-one", title: "First", role: "main" }, running: false },
     { state: { panelId: "second", agentId: "main-second", title: "Second" }, running: true }];
   let listener;
@@ -18,10 +18,11 @@ function harness(storage = new Map(), options = {}) {
     DataTransferItem: class { constructor(value) { this.value = value; } },
     EventEmitter: class { event = () => ({ dispose() {} }); fire() {} dispose() {} },
     TreeItem: class { constructor(label, collapsibleState) { this.label = label; this.collapsibleState = collapsibleState; } },
-    ThemeIcon: class { constructor(id) { this.id = id; } },
+    ThemeIcon: class { constructor(id, color) { this.id = id; this.color = color; } },
+    ThemeColor: class { constructor(id) { this.id = id; } },
     TreeItemCollapsibleState: { None: 0, Expanded: 2 },
     window: { createTreeView() { return tree; }, async showInputBox() { return inputs.shift(); },
-      async showQuickPick(items) { const index = picks.shift(); return index === undefined ? undefined : items[index]; },
+      async showQuickPick(items) { quickPicks.push(items); const index = picks.shift(); return index === undefined ? undefined : items[index]; },
       async showWarningMessage(message, _options, action) { warnings.push(message); return confirmations.shift() ? action : undefined; },
       async showErrorMessage(message, options) { errors.push({ message, options }); if (!options?.modal) throw new Error(message); } },
     commands: { registerCommand(id, handler) { commands.set(id, handler); return { dispose() { commands.delete(id); } }; } }
@@ -49,12 +50,17 @@ function harness(storage = new Map(), options = {}) {
       else storage.set(key, snapshot);
     }
   } }, panels);
-  return { sidebar, agents, inputs, picks, opened, renamed, confirmations, deleted, errors, deleteOptionsSeen, warnings, storage, tree, notify: () => listener?.(),
+  return { sidebar, agents, inputs, picks, quickPicks, opened, renamed, confirmations, deleted, errors, deleteOptionsSeen, warnings, storage, tree, notify: () => listener?.(),
     run: (name, node) => commands.get(`agentFactory.sidebar.${name}`)(node) };
 }
 
 function agent(panelId) {
   return { state: { panelId, agentId: `main-${panelId}`, title: panelId }, running: false };
+}
+
+/** The shown row of one chat. */
+function row(h, panelId, group) {
+  return h.sidebar.getChildren(group).find(node => node.kind === "agent" && node.agent.state.panelId === panelId);
 }
 
 function agentIds(nodes) {
@@ -64,13 +70,13 @@ function agentIds(nodes) {
 test("sidebar opens agents, renames them and displays running status", async () => {
   const h = harness();
   await h.sidebar.refresh();
-  const [first, second] = h.sidebar.getChildren();
+  const first = row(h, "draft-one"), second = row(h, "second");
   assert.equal(h.sidebar.getTreeItem(second).iconPath.id, "loading~spin");
   await h.run("open", first);
   assert.equal(h.opened[0].panelId, "draft-one");
   h.inputs.push("Renamed");
   await h.run("rename", first);
-  assert.equal(h.sidebar.getTreeItem(h.sidebar.getChildren()[0]).label, "Renamed");
+  assert.equal(h.sidebar.getTreeItem(row(h, "draft-one")).label, "Renamed");
   assert.equal(h.sidebar.getTreeItem(first).contextValue, "agentFactoryAgent");
   h.sidebar.dispose();
 });
@@ -78,7 +84,7 @@ test("sidebar opens agents, renames them and displays running status", async () 
 test("the conductor chat is marked for its menus and is never asked for a new name", async () => {
   const h = harness(new Map(), { conductor: "draft-one" });
   await h.sidebar.refresh();
-  const [conductor] = h.sidebar.getChildren();
+  const conductor = row(h, "draft-one");
   assert.equal(h.sidebar.getTreeItem(conductor).contextValue, "agentFactoryConductor");
   h.inputs.push("Should not be read");
   await h.run("rename", conductor);
@@ -90,7 +96,7 @@ test("the conductor chat is marked for its menus and is never asked for a new na
 test("groups persist across reload and session binding; removing a group preserves its agents", async () => {
   const h = harness();
   await h.sidebar.refresh();
-  const first = h.sidebar.getChildren()[0];
+  const first = row(h, "draft-one");
   h.inputs.push("Project A");
   await h.run("newGroup");
   h.picks.push(1);
@@ -204,7 +210,7 @@ test("group drops and menu moves append while deleting a group moves its block t
   h.sidebar.dispose();
 });
 
-test("legacy layouts adopt catalog order, retain unknown entries and append new sessions", async () => {
+test("legacy layouts adopt catalog order, retain unknown entries and put new sessions first", async () => {
   const storage = new Map([["agentFactory.sidebar.groups", {
     groups: [], assignments: {}
   }]]);
@@ -213,7 +219,7 @@ test("legacy layouts adopt catalog order, retain unknown entries and append new 
   assert.deepEqual(storage.get("agentFactory.sidebar.groups").order, ["a", "b"]);
   h.agents.unshift(agent("new"));
   await h.sidebar.refresh();
-  assert.deepEqual(agentIds(h.sidebar.getChildren()), ["a", "b", "new"]);
+  assert.deepEqual(agentIds(h.sidebar.getChildren()), ["new", "a", "b"]);
   h.sidebar.dispose();
 
   const saved = storage.get("agentFactory.sidebar.groups");
@@ -221,8 +227,8 @@ test("legacy layouts adopt catalog order, retain unknown entries and append new 
   storage.set("agentFactory.sidebar.groups", saved);
   const restored = harness(storage, { agents: [agent("a"), agent("b"), agent("new"), agent("later")] });
   await restored.sidebar.refresh();
-  assert.deepEqual(agentIds(restored.sidebar.getChildren()), ["a", "b", "new", "later"]);
-  assert.deepEqual(storage.get("agentFactory.sidebar.groups").order, ["a", "temporarily-missing", "b", "new", "later"]);
+  assert.deepEqual(agentIds(restored.sidebar.getChildren()), ["later", "new", "a", "b"]);
+  assert.deepEqual(storage.get("agentFactory.sidebar.groups").order, ["later", "new", "temporarily-missing", "a", "b"]);
   restored.sidebar.dispose();
 });
 
@@ -288,6 +294,56 @@ test("dragging directories reorders them, preserves members, and persists the or
   h.sidebar.dispose();
 });
 
+test("only shown chats are listed: titled by name or first question, with their state, kind icon and rank", async () => {
+  const minutesAgo = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
+  const h = harness(new Map(), { conductor: "conductor", agents: [
+    { state: { panelId: "named", agentId: "main-named", title: "릴리스 정리", model: "gpt-x" }, running: false, lastActivity: minutesAgo(5) },
+    { state: { panelId: "plain", agentId: "main-plain", title: "단독자" }, running: false, firstQuestion: "사이드바 고쳐 줘\n둘째 줄", lastActivity: minutesAgo(90) },
+    { state: { panelId: "conductor", agentId: "main-conductor", title: "지휘자" }, running: true, workingHelpers: 2 },
+    { state: { panelId: "asks", agentId: "main-asks", title: "main-asks" }, running: false, waiting: true, firstQuestion: "결정해 주세요" },
+    { state: { panelId: "owner", agentId: "main-owner", title: "단독자" }, running: false, joinedChat: "main-conductor", firstQuestion: "담당 일" },
+    { state: { panelId: "hidden", agentId: "main-hidden", title: "main-hidden" }, running: false, hidden: true, runCount: 2 }] });
+  await h.sidebar.refresh();
+  // Waiting first, then working, then the rest in their order; a hidden chat is not listed nor kept in the order.
+  assert.deepEqual(agentIds(h.sidebar.getChildren()), ["asks", "conductor", "named", "plain", "owner"]);
+  assert.equal(h.storage.get("agentFactory.sidebar.groups").order.includes("hidden"), false);
+  const item = id => h.sidebar.getTreeItem(row(h, id));
+  assert.deepEqual([item("named").label, item("named").description, item("named").tooltip], ["릴리스 정리", "5 min ago", "릴리스 정리\nmain-named\ngpt-x"]);
+  assert.deepEqual([item("plain").label, item("plain").description, item("plain").iconPath.id], ["사이드바 고쳐 줘", "1 h ago", "comment-discussion"]);
+  assert.deepEqual([item("asks").label, item("asks").description, item("asks").iconPath.id, item("asks").iconPath.color.id],
+    ["결정해 주세요", "Needs reply", "question", "notificationsWarningIcon.foreground"]);
+  assert.deepEqual([item("conductor").description, item("conductor").iconPath.id], ["Working · 2 helpers", "loading~spin"]);
+  assert.equal(item("owner").iconPath.id, "person");
+  h.agents.find(agent => agent.state.panelId === "conductor").running = false;
+  await h.sidebar.refresh();
+  assert.equal(item("conductor").iconPath.id, "organization");
+  h.sidebar.dispose();
+});
+
+test("the restore list finds hidden sessions by first question and keeps the opened one as a chat", async () => {
+  const storage = new Map([["agentFactory.sidebar.archived", [{ panelId: "archived", title: "Archived" }]]]);
+  const h = harness(storage, { agents: [agent("kept"),
+    { state: { panelId: "old", agentId: "main-old", title: "main-old" }, running: false, hidden: true, runCount: 4,
+      firstQuestion: "예전 질문\n자세한 내용", lastActivity: "2026-11-01T00:00:00Z" },
+    { state: { panelId: "recent", agentId: "main-recent", title: "단독자" }, running: false, hidden: true, runCount: 1,
+      firstQuestion: "최근 질문", lastActivity: new Date().toISOString() },
+    { state: { panelId: "empty", agentId: "main-empty", title: "main-empty" }, running: false, hidden: true, runCount: 0 }] });
+  await h.sidebar.refresh();
+  assert.deepEqual(agentIds(h.sidebar.getChildren()), ["kept"]);
+  h.picks.push(2);
+  await h.run("restore");
+  assert.deepEqual(h.opened.map(state => [state.panelId, state.title]), [["old", "단독자"]],
+    "a session titled by its ID opens with the default title");
+  const shown = h.quickPicks.at(-1);
+  assert.deepEqual(Array.from(shown, item => [item.label, item.description]), [["Archived", undefined], ["최근 질문", "just now"],
+    ["예전 질문", shown[2].description]]);
+  assert.match(shown[2].description, /d ago$/);
+  h.picks.push(1);
+  await h.run("restore");
+  assert.deepEqual(h.opened.at(-1).title, "단독자");
+  h.sidebar.dispose();
+});
+
 test("existing archives remain preserved across reload and can still be restored", async () => {
   const storage = new Map([["agentFactory.sidebar.archived", [{ panelId: "draft-one", title: "First" }]]]);
   const h = harness(storage);
@@ -307,7 +363,7 @@ test("existing archives remain preserved across reload and can still be restored
 test("delete calls the Host only after confirmation and prunes saved layout", async () => {
   const h = harness();
   await h.sidebar.refresh();
-  const first = h.sidebar.getChildren()[0];
+  const first = row(h, "draft-one");
   h.inputs.push("Preserved group");
   await h.run("newGroup");
   h.picks.push(1);

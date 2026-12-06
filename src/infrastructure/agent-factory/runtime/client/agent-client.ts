@@ -37,7 +37,7 @@ import { codexConnectionEnvironment } from "../codex-connection-host";
 import { checkManagedComponents, isMissingFile, readManagedBytes, realProjectRoot } from "../managed-files";
 import { type ProcessOutput, expectedRuntimeHome, runBoundedProcess } from "../records/process";
 import { MANAGED_ID, readRecord, readRecordOrUndefined } from "../records/records";
-import type { ChildAgentSession, ConversationCompaction, ConversationHistory, HandoffStatus, MainAgentSession, RevisionLimitDecision, RunAcceptance, RunResult, RunStatus, RunUpdates, RuntimeImageInput, WorkerCommandResult, WorkerCommandTarget } from "../records/types";
+import type { ChildAgentSession, ConversationCompaction, ConversationHistory, HandoffStatus, MainAgentSession, MainSessionSummary, RevisionLimitDecision, RunAcceptance, RunResult, RunStatus, RunUpdates, RuntimeImageInput, WorkerCommandResult, WorkerCommandTarget } from "../records/types";
 import { listLogRuns, readRunLogs, type LogCatalog, type LogPage, type LogQuery, type RunLogPorts } from "../runs/logs";
 import * as children from "./children";
 import { ClientState, type Capabilities, type ClientCore, type LatestRunInfo, type RuntimeLocation } from "./client-core";
@@ -62,7 +62,7 @@ export {
   type AccountLimits, type ConversationWorktree, type ExecutionCapabilities, type ExecutionMode, type ExecutionOptions,
   type GoalAction, type NativeGoal, type SavedConversation, type TaskMode, type TaskStopTarget, type WorktreeOptions, type WorktreeRepository
 };
-export { type ActivityDetails, type ChildAgentSession, type ContextObservation, type ConversationHistory, type HandoffStatus, type MainAgentSession, type PlanProgress, REVISION_LIMIT_EXTENSION, type RevisionLimitDecision, type RunAcceptance, type RunOutcome, type RunResult, type RunStatus, type RunUpdate, type RunUpdates, type RuntimeImageInput, type WorkerCommandResult, type WorkerCommandTarget } from "../records/types";
+export { type ActivityDetails, type ChildAgentSession, type ContextObservation, type ConversationHistory, type HandoffStatus, type MainAgentSession, type MainSessionSummary, type PlanProgress, REVISION_LIMIT_EXTENSION, type RevisionLimitDecision, type RunAcceptance, type RunOutcome, type RunResult, type RunStatus, type RunUpdate, type RunUpdates, type RuntimeImageInput, type WorkerCommandResult, type WorkerCommandTarget } from "../records/types";
 export { executionPolicyArguments, expectedRuntimeHome, runBoundedProcess } from "../records/process";
 export { commandActionDetails, summarizeToolArguments, toolActivityDetails } from "../runs/events";
 export { resultHighlight, resultSummaryLine } from "../../projects/project-tasks";
@@ -135,6 +135,8 @@ export interface AgentRuntimeClient {
   /** The context usage a session's last compaction left, with when it was compacted. */
   compactedContext?(agentId: string): Promise<{ readonly usedTokens: number; readonly contextWindowTokens?: number; readonly compactedAt: string } | undefined>;
   listSessions(): Promise<readonly MainAgentSession[]>;
+  /** Every Main session's summary for the Agent sidebar (`screen.py sessions`); undefined when the plugin predates it. */
+  sessionSummaries?(): Promise<readonly MainSessionSummary[] | undefined>;
   childRun?(mainAgentId: string, agentId: string, runId: string): Promise<ChildAgentSession | undefined>;
   /** The performer session of an exact run, found through the conductor that recorded it. */
   performerRun?(agentId: string, runId: string): Promise<(ChildAgentSession & { readonly parentAgentId: string }) | undefined>;
@@ -254,6 +256,7 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public chatSessionIds(primaryAgentId: string): Promise<readonly string[]> { return conversations.chatSessionIds(this, primaryAgentId); }
   public projectSessions(): Promise<readonly HomeRun[]> { return conversations.projectSessions(this); }
   public listSessions(): Promise<readonly MainAgentSession[]> { return conversations.listSessions(this); }
+  public sessionSummaries(): Promise<readonly MainSessionSummary[] | undefined> { return conversations.sessionSummaries(this); }
   public listAgentsDocument(): Promise<Record<string, unknown>> {
     return this.state.agentListCache.get(this.projectRoot, () => this.command(["list", "--project-root", this.projectRoot]));
   }

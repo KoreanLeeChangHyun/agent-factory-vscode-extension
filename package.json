@@ -181,7 +181,7 @@
         "command": "agentFactory.sidebar.restore",
         "title": "%agentFactory.sidebar.restore.title%",
         "category": "Agent Factory",
-        "icon": "$(discard)"
+        "icon": "$(search)"
       },
       {
         "command": "agentFactory.sidebar.center",

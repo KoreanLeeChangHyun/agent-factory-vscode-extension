@@ -62,6 +62,24 @@ export interface ConversationRequest {
   readonly request: string | null;
 }
 
+/**
+ * One Main session as `screen.py sessions` prints it for the Agent sidebar and its restore list: its run count, whether a
+ * run is running or waits for the person, its last activity, the first runs' requests of its conversation and how many
+ * of its helpers are working.
+ */
+export interface ScreenSession {
+  readonly agentId: string;
+  readonly model?: string;
+  readonly runCount: number;
+  readonly active: boolean;
+  readonly waiting: boolean;
+  readonly lastActivity: string | null;
+  readonly requests: readonly ConversationRequest[];
+  readonly workingHelpers: number;
+  /** The primary session of the conductor chat this session joined as its owner. */
+  readonly joinedChat?: string;
+}
+
 /** The run a forked conversation starts from, and the source page (conversation, `before`) that ends at it. */
 export interface HistoryFork {
   readonly agentId: string;

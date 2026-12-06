@@ -13,13 +13,13 @@ import { localize } from "../../../../common/localization";
 import type { ConversationWorktree, GoalAction, NativeGoal, SavedConversation, WorktreeOptions, WorktreeRepository } from "../../../../common/types/agent-runtime";
 import type { HistoryFork } from "../../../../common/types/screen-snapshot";
 import { detachedSession, joinedSessions } from "../../../../modules/conductor/index";
-import { endsCurrentConversation, historyPage, savedConversations } from "../../../../modules/timeline";
+import { conversationQuestions, endsCurrentConversation, historyPage, savedConversations } from "../../../../modules/timeline";
 import type { HomeRun } from "../../../../protocol/features/control-center";
 import { isMissingFile } from "../managed-files";
 import { readProjectSessions } from "../project-sessions";
 import { executionPolicyArguments } from "../records/process";
 import { MANAGED_ID, readAcceptance, readRecordOrUndefined } from "../records/records";
-import { COMPACTION_STATUSES, type ConversationCompaction, type ConversationHistory, type HandoffStatus, type MainAgentSession, type RunAcceptance } from "../records/types";
+import { COMPACTION_STATUSES, type ConversationCompaction, type ConversationHistory, type HandoffStatus, type MainAgentSession, type MainSessionSummary, type RunAcceptance } from "../records/types";
 import { readNativeGoal, readTokenCount } from "../runs/events";
 import type { ClientCore } from "./client-core";
 
@@ -277,4 +277,23 @@ export async function listSessions(client: ClientCore): Promise<readonly MainAge
       ...(typeof agent.model === "string" && agent.model ? { model: agent.model } : {})
     }];
   }).sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""));
+}
+
+/**
+ * Every Main session's summary for the Agent sidebar in one plugin call (`screen.py sessions`), each titled by the
+ * person's first question as the chat's conversation list is. Undefined when the plugin predates the command.
+ */
+export async function sessionSummaries(client: ClientCore): Promise<readonly MainSessionSummary[] | undefined> {
+  const listed = await client.screen.sessions();
+  return listed?.filter(session => MANAGED_ID.test(session.agentId)).map(session => {
+    const firstQuestion = conversationQuestions(session.requests)[0];
+    return {
+      agentId: session.agentId, runCount: session.runCount, active: session.active, waiting: session.waiting,
+      workingHelpers: session.workingHelpers,
+      ...(session.model ? { model: session.model } : {}),
+      ...(session.lastActivity ? { lastActivity: session.lastActivity } : {}),
+      ...(firstQuestion ? { firstQuestion } : {}),
+      ...(session.joinedChat ? { joinedChat: session.joinedChat } : {})
+    };
+  });
 }

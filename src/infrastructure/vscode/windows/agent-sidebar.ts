@@ -1,7 +1,8 @@
 import { localize } from "../../../common/localization";
 import * as vscode from "vscode";
 import { randomUUID } from "node:crypto";
-import type { SidebarAgent, SidebarPanels } from "../../../modules/chat-panels/index";
+import { PERFORMER_CHAT_TITLE, questionTitle, relativeTime, sidebarOrder, sidebarStatus, sidebarTitle, type SidebarAgent,
+  type SidebarPanels } from "../../../modules/chat-panels/index";
 import { hostDialogs } from "./host-dialog";
 
 type ArchivedAgent = Pick<SidebarAgent["state"], "panelId" | "agentId" | "title">;
@@ -28,6 +29,10 @@ function deleteRefusal(error: unknown): string {
   return key ? localize(key) : error instanceof Error ? error.message : String(error);
 }
 const DRAG_MIME = "application/vnd.code.tree.agentfactory.agents";
+/** How often the "N minutes ago" lines are shown again while the view is visible (no runtime read). */
+const CLOCK_INTERVAL = 60_000;
+/** Each kind of chat's icon (사용자님 2026-12-06): the conductor chat, an owner that joined it, a single. */
+const KIND_ICONS = { conductor: "organization", owner: "person", single: "comment-discussion" } as const;
 
 export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeDragAndDropController<Node>, vscode.Disposable {
   public readonly dragMimeTypes = [DRAG_MIME];
@@ -46,6 +51,7 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
   private revision = 0;
   private disposed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private clock: ReturnType<typeof setInterval> | undefined;
   private readonly view: vscode.TreeView<Node>;
 
   public constructor(private readonly context: vscode.ExtensionContext, private readonly panels: SidebarPanels) {
@@ -68,7 +74,8 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
       treeDataProvider: this, dragAndDropController: this, canSelectMany: true, showCollapseAll: true
     });
     this.subscriptions.push(this.view, panels.onAgentsChanged(() => this.scheduleRefresh()),
-      this.view.onDidChangeVisibility(event => { if (event.visible) void this.refresh(); }));
+      this.view.onDidChangeVisibility(event => { this.tick(event.visible); if (event.visible) void this.refresh(); }));
+    this.tick(this.view.visible);
     const command = (name: string, action: (node?: Node) => unknown) => this.subscriptions.push(
       vscode.commands.registerCommand(`agentFactory.sidebar.${name}`, async (node?: Node) => {
         try { await action(node); }
@@ -88,13 +95,24 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
     void this.refresh();
   }
 
+  /** Shows the relative times again every minute while the view is visible. */
+  private tick(visible: boolean): void {
+    if (this.clock) clearInterval(this.clock);
+    this.clock = visible && !this.disposed ? setInterval(() => this.changed.fire(undefined), CLOCK_INTERVAL) : undefined;
+  }
+
+  /** The chats the list shows: neither hidden (not kept, not working, not waiting) nor archived. */
+  private shown(agent: SidebarAgent): boolean {
+    return !agent.hidden && !this.isArchived(agent.state);
+  }
+
   private isArchived(state: ArchivedAgent): boolean {
     return this.archived.some(entry => entry.panelId === state.panelId ||
       Boolean(entry.agentId && entry.agentId === state.agentId));
   }
 
   private updateMessage(): void {
-    this.view.message = this.agents.some(agent => !this.isArchived(agent.state)) ? undefined
+    this.view.message = this.agents.some(agent => this.shown(agent)) ? undefined
       : this.archived.length ? localize("ui.sidebar.archived.empty")
       : localize("ui.use.the.button.to.start.a.new.agent.chat");
   }
@@ -145,13 +163,30 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
       detail: deleteRefusal(error), confirmLabel: localize("ui.close") });
   }
 
+  /**
+   * The restore list: archived chats and the sessions the sidebar does not list (사용자님 2026-12-06), each named by its
+   * first question and its last activity, newest first; the QuickPick's own filter searches them. A chosen session opens
+   * and is kept as a saved chat from then on.
+   */
   private async restoreArchived(): Promise<void> {
     await this.archiveWrite;
-    const selected = await vscode.window.showQuickPick(this.archived.map(entry => ({
-      label: entry.title, description: entry.agentId, entry
-    })), { title: localize("ui.sidebar.restore"), placeHolder: localize("ui.sidebar.restore.hint") });
+    const now = Date.now();
+    const hidden = this.agents.filter(agent => agent.hidden && !this.isArchived(agent.state) && (agent.runCount ?? 0) > 0)
+      .sort((left, right) => (right.lastActivity ?? "").localeCompare(left.lastActivity ?? ""));
+    const selected = await vscode.window.showQuickPick<vscode.QuickPickItem & { entry?: ArchivedAgent; agent?: SidebarAgent }>([
+      ...this.archived.map(entry => ({ label: entry.title, entry })),
+      ...hidden.map(agent => ({ label: questionTitle(agent.firstQuestion) ?? sidebarTitle(agent),
+        description: relativeTime(agent.lastActivity, now), agent }))
+    ], { title: localize("ui.sidebar.restore") });
     if (!selected) return;
-    await this.updateArchive(entries => entries.filter(entry => entry.panelId !== selected.entry.panelId));
+    if (selected.entry) {
+      const entry = selected.entry;
+      await this.updateArchive(entries => entries.filter(value => value.panelId !== entry.panelId));
+    } else if (selected.agent) {
+      const state = selected.agent.state;
+      // A session listed without a saved chat is titled by its ID; the opened chat takes the default title instead.
+      await this.panels.openSidebarAgent(state.title === state.agentId ? { ...state, title: PERFORMER_CHAT_TITLE } : state);
+    }
     await this.refresh();
   }
 
@@ -166,10 +201,14 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
       const agents = await this.panels.sidebarAgents();
       if (this.disposed || revision !== this.revision) return;
       this.agents = agents;
-      const known = new Set(this.layout.order);
-      const additions = agents.map(agent => agent.state.panelId).filter(id => !known.has(id));
-      if (additions.length) {
-        this.layout.order.push(...additions);
+      // A chat the list stops showing leaves the order, so it returns at the top when it is listed again.
+      const hidden = new Set(agents.filter(agent => agent.hidden).map(agent => agent.state.panelId));
+      const known = new Set(this.layout.order.filter(id => !hidden.has(id)));
+      // New chats come first among the rest, the most recently active first.
+      const additions = agents.filter(agent => !agent.hidden && !known.has(agent.state.panelId))
+        .sort((left, right) => (right.lastActivity ?? "").localeCompare(left.lastActivity ?? "")).map(agent => agent.state.panelId);
+      if (additions.length || known.size !== this.layout.order.length) {
+        this.layout.order = [...additions, ...this.layout.order.filter(id => known.has(id))];
         this.layoutVersion += 1;
       }
       this.updateMessage();
@@ -184,14 +223,14 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
   public getChildren(node?: Node): Node[] {
     if (node?.kind === "agent") return [];
     const byId = new Map(this.agents.map(agent => [agent.state.panelId, agent]));
-    const agents = this.layout.order.flatMap(id => {
+    const agents = sidebarOrder(this.layout.order.flatMap(id => {
       const agent = byId.get(id);
       return agent ? [agent] : [];
     }).filter(agent => {
-      if (this.isArchived(agent.state)) return false;
+      if (!this.shown(agent)) return false;
       const groupId = this.layout.assignments[agent.state.panelId];
       return node ? groupId === node.group.id : !this.layout.groups.some(group => group.id === groupId);
-    }).map(agent => ({ kind: "agent" as const, agent }));
+    })).map(agent => ({ kind: "agent" as const, agent }));
     return node ? agents : [...this.layout.groups.map(group => ({ kind: "group" as const, group })), ...agents];
   }
 
@@ -204,13 +243,18 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
       item.description = String(this.getChildren(node).length);
       return item;
     }
-    const { state, running } = node.agent;
-    const item = new vscode.TreeItem(state.title, vscode.TreeItemCollapsibleState.None);
+    const { state, running, waiting } = node.agent;
+    const title = sidebarTitle(node.agent);
+    const conductor = this.panels.isConductorChat(state);
+    const item = new vscode.TreeItem(title, vscode.TreeItemCollapsibleState.None);
     item.id = `agent:${state.panelId}`;
-    item.contextValue = this.panels.isConductorChat(state) ? "agentFactoryConductor" : "agentFactoryAgent";
-    item.description = running ? localize("ui.running.73989d") : state.agentId ? undefined : localize("ui.new.chat");
-    item.tooltip = [state.title, state.agentId, state.model].filter(Boolean).join("\n");
-    item.iconPath = new vscode.ThemeIcon(running ? "loading~spin" : "comment-discussion");
+    item.contextValue = conductor ? "agentFactoryConductor" : "agentFactoryAgent";
+    item.description = sidebarStatus(node.agent, Date.now());
+    item.tooltip = [title, state.agentId, state.model].filter(Boolean).join("\n");
+    // State shows on the icon only: a spinner while working, a question mark in the theme's warning colour while waiting.
+    item.iconPath = waiting ? new vscode.ThemeIcon("question", new vscode.ThemeColor("notificationsWarningIcon.foreground"))
+      : running ? new vscode.ThemeIcon("loading~spin")
+      : new vscode.ThemeIcon(KIND_ICONS[conductor ? "conductor" : node.agent.joinedChat ? "owner" : "single"]);
     item.command = { command: "agentFactory.sidebar.open", title: localize("ui.open.agent"), arguments: [node] };
     return item;
   }
@@ -264,7 +308,7 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
   }
 
   private visibleAgentIds(): string[] {
-    const visible = new Set(this.agents.filter(agent => !this.isArchived(agent.state)).map(agent => agent.state.panelId));
+    const visible = new Set(this.agents.filter(agent => this.shown(agent)).map(agent => agent.state.panelId));
     const ids: string[] = [];
     for (const group of this.layout.groups) {
       ids.push(...this.layout.order.filter(id => visible.has(id) && this.groupFor(id) === group.id));
@@ -390,6 +434,7 @@ export class AgentSidebar implements vscode.TreeDataProvider<Node>, vscode.TreeD
   public dispose(): void {
     this.disposed = true;
     if (this.timer) clearTimeout(this.timer);
+    if (this.clock) clearInterval(this.clock);
     for (const subscription of this.subscriptions) subscription.dispose();
   }
 }

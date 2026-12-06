@@ -15,7 +15,7 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { SCREEN_FEATURES, SCREEN_SCHEMA_VERSIONS, type AgentDecisionFields, type AgentHistoryFields, type AgentQueueFields, type AgentRunFields, type AgentRunSummary,
   type EventsHeader, type HistoryConversation, type HistorySnapshot, type OrphanQuestion, type ProjectWorkflow, type ScreenEvent,
-  type ScreenQueueItem, type TasksSnapshot } from "../../../common/types/screen-snapshot";
+  type ScreenQueueItem, type ScreenSession, type TasksSnapshot } from "../../../common/types/screen-snapshot";
 import type { DecisionVerdict } from "../../../common/types/decision";
 import { isMissingFile, readManagedBytes } from "../runtime/managed-files";
 import { helperNumbersOf, unnumbered, type HelperNumbers } from "../../../modules/helpers";
@@ -132,6 +132,23 @@ function conversationList(value: Record<string, unknown> | undefined, agentId: s
       });
   });
   return valid ? { basis: value.basis, conversations: value.conversations as HistoryConversation[] } : undefined;
+}
+
+/** `screen.py sessions` output: every Main session as the Agent sidebar shows it; undefined when it is not one. */
+function sessionList(value: Record<string, unknown> | undefined): readonly ScreenSession[] | undefined {
+  if (value?.kind !== "screen-sessions" || !Array.isArray(value.sessions)) return undefined;
+  const valid = value.sessions.every(item => {
+    const session = record(item);
+    return session && typeof session.agentId === "string" && Number.isSafeInteger(session.runCount)
+      && typeof session.active === "boolean" && typeof session.waiting === "boolean"
+      && (session.lastActivity === null || typeof session.lastActivity === "string") && Number.isSafeInteger(session.workingHelpers)
+      && (session.model === undefined || typeof session.model === "string") && (session.joinedChat === undefined || typeof session.joinedChat === "string")
+      && Array.isArray(session.requests) && session.requests.every(entry => {
+        const request = record(entry);
+        return typeof request?.runId === "string" && (request.request === null || typeof request.request === "string");
+      });
+  });
+  return valid ? value.sessions as ScreenSession[] : undefined;
 }
 
 /** The page the snapshot holds is the one requested (another window may have written another page meanwhile). */
@@ -334,6 +351,21 @@ export class ScreenClient {
     }
     this.conversationLists.set(agentId, listed);
     return listed.conversations;
+  }
+
+  /**
+   * Every Main session of the project in one call (`screen.py sessions`): run count, running or waiting, last activity,
+   * first requests and working helpers. Undefined when the plugin predates the command.
+   */
+  public async sessions(): Promise<readonly ScreenSession[] | undefined> {
+    const output = await this.queued(":sessions", () => this.ports.run(["sessions"]));
+    let result: Record<string, unknown> | undefined;
+    try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
+    const error = record(result?.error);
+    if (result?.kind === "error" && error?.code === "invalid_arguments" && /invalid choice: 'sessions'/.test(String(error.message))) return undefined;
+    const listed = output.exitCode === 0 ? sessionList(result) : undefined;
+    if (!listed) throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid session list response.");
+    return listed;
   }
 
   /**

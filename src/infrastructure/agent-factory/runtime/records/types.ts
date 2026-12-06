@@ -138,6 +138,22 @@ export interface MainAgentSession {
   readonly model?: string;
 }
 
+/**
+ * One Main session as the Agent sidebar and its restore list show it (`screen.py sessions`): the person's first question
+ * of its conversation, its run count, running or waiting, last activity and working helpers.
+ */
+export interface MainSessionSummary {
+  readonly agentId: string;
+  readonly model?: string;
+  readonly runCount: number;
+  readonly active: boolean;
+  readonly waiting: boolean;
+  readonly lastActivity?: string;
+  readonly firstQuestion?: string;
+  readonly workingHelpers: number;
+  readonly joinedChat?: string;
+}
+
 /** One page of restored conversation; the timeline module owns its shape (refactoring unit E4). */
 export type { ConversationHistory } from "../../../../modules/timeline";
 

@@ -26,11 +26,29 @@ export interface PanelSession {
 }
 
 /**
- * The runtime capability this feature uses: the project's Main sessions, a session's saved conversations and their
- * pages, and deleting a session with its records.
+ * One Main session as the plugin summarizes it for the sidebar (`screen.py sessions`): the person's first question of
+ * its conversation, its run count, whether a run is running or waits for the person, its last activity, its working
+ * helpers and the conductor chat it joined as an owner.
+ */
+export interface PanelSessionSummary {
+  readonly agentId: string;
+  readonly runCount: number;
+  readonly active: boolean;
+  readonly waiting: boolean;
+  readonly lastActivity?: string;
+  readonly firstQuestion?: string;
+  readonly workingHelpers: number;
+  readonly joinedChat?: string;
+}
+
+/**
+ * The runtime capability this feature uses: the project's Main sessions and their summaries, a session's saved
+ * conversations and their pages, and deleting a session with its records.
  */
 export interface PanelRuntimeClient {
   listSessions(): Promise<readonly PanelSession[]>;
+  /** Every Main session's summary in one call; undefined when the plugin predates it. */
+  sessionSummaries?(): Promise<readonly PanelSessionSummary[] | undefined>;
   conversations?(agentId: string): Promise<readonly unknown[]>;
   history?(agentId: string, options: { readonly limit: number; readonly conversationId?: string | null; readonly before?: string }): Promise<unknown>;
   deleteAgent?(agentId: string, options?: { readonly withTasks?: boolean }): Promise<unknown>;
@@ -72,6 +90,8 @@ export interface ChatPanelsPorts<TPanel extends PanelRecord> {
   busy(panel: TPanel): boolean;
   /** Whether the sidebar lists this chat: a conductor chat is listed only while the project's conductor mode is on. */
   listed(state: ChatPanelState): boolean;
+  /** A chat the sidebar lists even before it has a run (the project's conductor chat). */
+  pinned?(state: ChatPanelState): boolean;
   /** An internal session a chat starts for concurrent answers; it has no window of its own. */
   internalSession(agentId: string, known: ReadonlySet<string>): boolean;
   /** A Main session was deleted: drop what other features cached for it (agent refreshes, task history). */
@@ -81,10 +101,22 @@ export interface ChatPanelsPorts<TPanel extends PanelRecord> {
   post(panel: TPanel, message: PanelReply): Promise<void>;
 }
 
-/** One chat of the Agent sidebar and whether its tab shows a running run. */
+/**
+ * One chat known to the Agent sidebar: whether a run of it is running, and what the plugin's session summary says.
+ * `hidden` chats are not listed (사용자님 2026-12-06, answer "1": saved and open chats and the sessions that run or wait
+ * for the person are listed; the rest are found through the restore list); lookups by session still find them.
+ */
 export interface SidebarAgent {
   readonly state: ChatPanelState;
   readonly running: boolean;
+  readonly hidden?: boolean;
+  /** An open decision or interview question waits for the person. */
+  readonly waiting?: boolean;
+  readonly runCount?: number;
+  readonly lastActivity?: string;
+  readonly firstQuestion?: string;
+  readonly workingHelpers?: number;
+  readonly joinedChat?: string;
 }
 
 /** What the Agent sidebar asks of the chat panels (the panel manager provides it). */
