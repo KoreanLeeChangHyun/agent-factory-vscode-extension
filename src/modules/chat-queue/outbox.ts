@@ -143,7 +143,9 @@ export class ChatOutbox {
         if (prior.phase === "removed") throw new Error("Composer request was withdrawn");
         // submit may explicitly reject agent_exists; the controller then sends to that same
         // session. Keep the durable identity across this fallback, including its new method.
-        const options: ExecutionOptions = { ...execution, composerDispatchId: prior.dispatch?.args[2].composerDispatchId ?? `dispatch-${randomUUID()}` };
+        // A queue ledger batch arrives with its own identity (`dispatch-queue-…`); the run must carry it, or the ledger
+        // never sees the batch taken and offers it again (observed 2026-12-05: every Human message ran twice).
+        const options: ExecutionOptions = { ...execution, composerDispatchId: execution.composerDispatchId ?? prior.dispatch?.args[2].composerDispatchId ?? `dispatch-${randomUUID()}` };
         const dispatch: Dispatch = { method: property, args: [args[0], args[1], options, args[3]], ids };
         if (target.prepareComposerDispatch && target.dispatchPreparedComposer) {
           dispatch.prepared = await target.prepareComposerDispatch(property, ...dispatch.args);
