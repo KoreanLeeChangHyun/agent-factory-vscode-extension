@@ -186,9 +186,9 @@ globalThis.AgentFactoryChat.markdownStream = function (host) {
         }
         index++;
       }
-      // Only TeX-looking text closes: a shell variable ($HOME) or a price stays text, as the completed answer shows it.
+      // Only TeX-looking text closes: a shell variable ($HOME, $my_var) or a price stays text, as the completed answer shows it.
       const tex = math && !math.empty ? value.slice(math.start).trimEnd() : "";
-      if (math && !math.empty && (/^[A-Z_][A-Z0-9_]+\b/.test(tex) || !(/[\\^_{}=+<>]/.test(tex) || /^[A-Za-z][A-Za-z0-9]{0,2}$/.test(tex)))) math = undefined;
+      if (math && !math.empty && (/^[A-Z_][A-Z0-9_]+\b/.test(tex) || /^[a-z]{2,}[a-z0-9]*(?:_[a-z0-9]+)+(?![\w{^\\])/i.test(tex) || !(/[\\^_{}=+<>]/.test(tex) || /^[A-Za-z][A-Za-z0-9]{0,2}$/.test(tex)))) math = undefined;
       return { openers, code, codeStart, math };
     };
     const code = scan(segment);

@@ -110,6 +110,9 @@ test("unfinished inline math closes when it reads as TeX; prices and shell varia
     ["see $x$ then $y", "see $x$ then $y$"],
     ["the $", "the "],
     ["set $HOME to", "set $HOME to"],
+    ["set $my_var to", "set $my_var to"],
+    ["read $my_var/path", "read $my_var/path"],
+    ["see $x_1 + y", "see $x_1 + y$"],
     ["costs $5 and", "costs $5 and"],
     ["a $ sign", "a $ sign"],
     ["run `$x` now", "run `$x` now"]
