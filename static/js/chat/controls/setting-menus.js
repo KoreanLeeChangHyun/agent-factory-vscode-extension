@@ -33,8 +33,6 @@ globalThis.AgentFactoryChat.settingMenus = function (host) {
   function resetConversationState() {
     host.state.chatFeedback = undefined;
     host.state.historyFeedback = undefined;
-    host.state.historyPageOperation = undefined;
-    host.state.historyPageError = undefined;
     host.state.historyNextBefore = undefined;
     host.timelineEndId = undefined;
     host.chatTimeline.messageViewStates.clear();

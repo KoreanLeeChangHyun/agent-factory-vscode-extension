@@ -221,6 +221,10 @@ async function checkStreamingParity(page) {
     const clone = element.cloneNode(true);
     // Fork is deliberately offered only on the authoritative completed answer.
     clone.querySelectorAll('.answer-fork').forEach(button => button.remove());
+    // So are a table's copy action and generating the latest answer again (chat rendering refresh, 2026-12-06).
+    clone.querySelectorAll('.table-copy, .answer-regenerate').forEach(button => button.remove());
+    // A streamed code block carries one marker that the completed render removes (streaming-markdown.cjs, design C).
+    clone.querySelectorAll('[data-stream-code]').forEach(code => code.removeAttribute('data-stream-code'));
     // Streaming choices are disabled until the authoritative answer completes.
     clone.querySelectorAll('button').forEach(button => button.removeAttribute('disabled'));
     // Block comments (single-uiux Q) are deliberately offered only on the completed answer too: its first block becomes

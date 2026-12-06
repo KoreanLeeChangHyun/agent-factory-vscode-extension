@@ -693,7 +693,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
     if (event.phase === "commentary") return;
     for (const table of content.querySelectorAll("table")) {
       // Explanatory paragraphs may separate an explicitly designated question and its table.
-      let preceding = table.previousElementSibling;
+      let preceding = (table.closest(".table-block") || table).previousElementSibling; // the question precedes the table's frame
       let designated = false;
       while (preceding && /^(?:P|H[1-6])$/.test(preceding.tagName)) {
         const heading = preceding.textContent.trim();

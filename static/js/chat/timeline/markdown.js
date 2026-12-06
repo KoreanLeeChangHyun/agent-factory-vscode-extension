@@ -7,7 +7,7 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   } = host;
 
   const markdown = typeof globalThis.markdownit === "function"
-    ? globalThis.markdownit({ html: false, linkify: true, typographer: false }).use(markdownMath).use(markdownSafeMarkup).use(markdownCjkEmphasis).use(markdownCodeBlocks)
+    ? globalThis.markdownit({ html: false, linkify: true, typographer: false }).use(markdownMath).use(markdownSafeMarkup).use(markdownCjkEmphasis).use(markdownCodeBlocks).use(markdownTables)
     : undefined;
   // Heavy renderers load beside markdown-it only when a message needs them.
   const vendorBase = document.querySelector('script[src*="markdown-it.min.js"]')?.src;
@@ -80,8 +80,10 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     }
     container.classList.add("markdown-body");
     if (!streamParts) stream = undefined;
-    placeMarkdownNodes(container, stream ? streamingNodes(container, text, stream) : parsedNodes(markdown.render(text, environment)));
+    const tables = stream ? undefined : [];
+    placeMarkdownNodes(container, stream ? streamingNodes(container, text, stream) : parsedNodes(markdown.render(text, Object.assign(environment || {}, { tables }))));
     finishAssistantMarkdown(container, Boolean(stream));
+    if (tables) addTableCopies(container, text, tables);
   }
   function parsedNodes(html) {
     const fragment = document.createElement("template");
@@ -147,6 +149,12 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     // Finished blocks never change while an answer only grows, so only the text after them is split again.
     // A text that no longer starts with them (a replaced answer) starts over.
     if (!text.startsWith(state.prefix)) Object.assign(state, { blocks: [], prefix: "", references: {}, version: state.version + 1, last: undefined });
+    // Link definitions found elsewhere in the answer (the text after an execution identifiers list) apply here too.
+    for (const [label, value] of Object.entries(stream.references || {})) {
+      if (Object.hasOwn(state.references, label)) continue;
+      state.references[label] = value;
+      state.version++;
+    }
     const sources = state.blocks.map(block => block.text).concat(streamParts.markdownBlocks(text.slice(state.prefix.length)));
     const stable = sources.length - 1;
     const parse = function (source) {
@@ -208,14 +216,14 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     return items;
   }
 
-  function appendAssistantMarkdown(container, text, environment) {
+  function appendAssistantMarkdown(container, text, environment, stream) {
     if (!text) return;
     if (!markdown) {
       container.append(document.createTextNode(text));
       return;
     }
     const fragment = document.createElement("div");
-    renderAssistantMarkdown(fragment, text, environment);
+    renderAssistantMarkdown(fragment, text, environment, stream);
     container.append(...fragment.childNodes);
   }
   // A fenced or indented code block sits in a frame with a head line (its language, and a copy action that
@@ -233,8 +241,36 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       };
     }
   }
+  // A table sits in a frame that holds its copy action at the top right, shown on pointing or focus (markdown.css).
+  // A completed answer's tables get the action; it copies the table's Markdown source lines. The renderer records each
+  // table's source lines in render order when the caller asks for them (`environment.tables`).
+  function markdownTables(md) {
+    md.renderer.rules.table_open = function (tokens, index, options, environment, self) {
+      if (Array.isArray(environment?.tables)) environment.tables.push(tokens[index].map);
+      return '<div class="table-block">' + self.renderToken(tokens, index, options);
+    };
+    md.renderer.rules.table_close = function (tokens, index, options, environment, self) {
+      return self.renderToken(tokens, index, options) + "</div>\n";
+    };
+  }
+  const tableSources = new WeakMap();
+  function addTableCopies(container, text, maps) {
+    const blocks = Array.from(container.querySelectorAll(".table-block"));
+    if (blocks.length !== maps.length) return;
+    const lines = text.split("\n");
+    blocks.forEach(function (block, index) {
+      const map = maps[index];
+      if (!map) return;
+      // A table inside a quote or a list item copies without the quote marks and indentation around it.
+      tableSources.set(block, lines.slice(map[0], map[1]).map(line => line.replace(/^[ \t]*(?:>[ \t]?)*[ \t]*/, "")).join("\n").trim());
+      if (!block.querySelector(":scope > .table-copy")) block.append(copyButton("table-copy", t("ui.copy.table"), () => tableSources.get(block)));
+    });
+  }
   function codeCopyButton(block) {
-    const label = t("ui.copy");
+    return copyButton("code-block-copy", t("ui.copy"), () => block.querySelector("pre > code")?.textContent.replace(/\n$/, ""));
+  }
+  // The copy action of code blocks and tables: one common icon button that posts the text to copy.
+  function copyButton(className, label, read) {
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     icon.setAttribute("viewBox", "0 0 24 24");
     icon.setAttribute("aria-hidden", "true");
@@ -244,13 +280,13 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     icon.append(path);
     const components = globalThis.AgentFactoryComponents;
     const button = components?.iconButton
-      ? components.iconButton({ className: "code-block-copy", ariaLabel: label, icon })
-      : Object.assign(document.createElement("button"), { type: "button", className: "af-icon-button code-block-copy", title: label });
+      ? components.iconButton({ className, ariaLabel: label, icon })
+      : Object.assign(document.createElement("button"), { type: "button", className: "af-icon-button " + className, title: label });
     if (!button.childElementCount) button.append(icon);
     button.setAttribute("aria-label", label);
     button.addEventListener("click", function (event) {
       event.stopPropagation();
-      const text = block.querySelector("pre > code")?.textContent.replace(/\n$/, "");
+      const text = read();
       if (text) vscode.postMessage({ type: "message.copy", text });
     });
     return button;
@@ -549,11 +585,31 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       ? envelope.resultText : value;
   }
   /** An answer's body: execution identifiers become their list, the rest is Markdown. Shared by the chat and performer views. */
+  // While an answer streams, the report card and execution identifier recognizers read block-wise tokens
+  // (markdown-stream.js blockTokens) instead of parsing the whole answer on every update; each keeps its own cache.
+  const tokenStreams = new Map();
+  const containerTokens = new WeakMap();
+  const STREAM_PARTS = ["", ":before", ":references", ":after"];
+  function streamingParser(container, key, role) {
+    if (!streamParts?.blockTokens) return markdown;
+    let caches = key ? tokenStreams.get(key) : containerTokens.get(container);
+    if (!caches) {
+      caches = {};
+      if (key) {
+        tokenStreams.set(key, caches);
+        for (const old of tokenStreams.keys()) { if (tokenStreams.size <= 32) break; tokenStreams.delete(old); }
+      } else containerTokens.set(container, caches);
+    }
+    const cache = caches[role] || (caches[role] = {});
+    return { parse: (source, environment) => streamParts.blockTokens(markdown, cache, source, environment) };
+  }
   function renderAssistantText(container, text, phase, options) {
     const reuseKey = options?.reuseKey;
     if (!options?.streaming) {
-      if (reuseKey) streamStates.delete(reuseKey);
+      if (reuseKey) for (const part of STREAM_PARTS) streamStates.delete(reuseKey + part);
+      if (reuseKey) tokenStreams.delete(reuseKey);
       containerStreams.delete(container);
+      containerTokens.delete(container);
     }
     if (!reuseKey) return renderAssistantTextBody(container, text, phase, options);
     const outer = activeReuse;
@@ -568,7 +624,11 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   function renderAssistantTextBody(container, text, phase, options) {
     const environment = {};
     const documents = globalThis.AgentFactoryWorkDocuments;
-    const report = phase !== "commentary" && documents?.report(text, markdown, environment, t);
+    const streaming = Boolean(options?.streaming);
+    const answer = container;
+    // A streaming answer's parts each keep their block cache; the completed answer renders them whole, as before.
+    const stream = part => streaming ? { key: options.reuseKey && options.reuseKey + part, references: environment.references } : undefined;
+    const report = phase !== "commentary" && documents?.report(text, streaming ? streamingParser(answer, options.reuseKey, "report") : markdown, environment, t);
     if (report) {
       text = report.before + report.displayBody;
       if (options?.reportCard !== false) {
@@ -584,7 +644,7 @@ globalThis.AgentFactoryChat.markdown = function (host) {
         }
         container.classList.remove("markdown-body");
         if (report.before.trim()) {
-          renderAssistantMarkdown(view.before, report.before, environment);
+          renderAssistantMarkdown(view.before, report.before, environment, stream(":before"));
           if (view.before.parentNode !== container) container.prepend(view.before);
         } else view.before.remove();
         for (const child of Array.from(container.childNodes)) if (child !== view.card && child !== view.before) child.remove();
@@ -592,15 +652,15 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       }
     }
     const extracted = phase !== "commentary" && globalThis.agentFactoryExecutionReferences
-      ? globalThis.agentFactoryExecutionReferences.extract(text, markdown, environment)
+      ? globalThis.agentFactoryExecutionReferences.extract(text, streaming ? streamingParser(answer, options.reuseKey, "references") : markdown, environment)
       : { text, references: [] };
     if (extracted.references.length) {
-      renderAssistantMarkdown(container, extracted.before, environment);
+      renderAssistantMarkdown(container, extracted.before, environment, stream(":references"));
       renderExecutionReferences(container, extracted.references);
-      appendAssistantMarkdown(container, extracted.after, environment);
+      appendAssistantMarkdown(container, extracted.after, environment, stream(":after"));
     } else {
-      // Only the plain answer body streams by blocks; report introductions and execution references stay whole.
-      renderAssistantMarkdown(container, extracted.text, environment, options?.streaming ? { key: options.reuseKey } : undefined);
+      // The answer body, a report card's body and the text around execution identifiers all stream by blocks.
+      renderAssistantMarkdown(container, extracted.text, environment, stream(""));
     }
   }
 

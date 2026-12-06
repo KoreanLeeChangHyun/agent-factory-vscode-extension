@@ -164,6 +164,26 @@
   overflow-x: auto;
   border-collapse: collapse; }
 
+/* A table's frame (markdown.js markdownTables) is as wide as the table plus a gutter on its right, where a completed
+   answer's table copy action sits beside the table's top-right corner, never over its cells; it shows while the table
+   is pointed at or the action has focus. */
+.markdown-body .table-block {
+  position: relative;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 1em;
+  padding-right: calc(var(--af-icon-button-size, 24px) + 4px); }
+.markdown-body .table-block > table { margin: 0; }
+.markdown-body .table-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0;
+  transition: opacity var(--af-motion-short, 120ms) var(--af-ease-standard, ease); }
+.markdown-body .table-block:hover > .table-copy,
+.markdown-body .table-copy:focus-visible { opacity: 1; }
+
 .markdown-body th,
 .markdown-body td {
   padding: 6px 9px;

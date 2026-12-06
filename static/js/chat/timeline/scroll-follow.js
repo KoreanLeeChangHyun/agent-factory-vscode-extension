@@ -390,14 +390,19 @@ globalThis.AgentFactoryChat.timelineWindow = function (host) {
   }
 
   // The reader's position decides the next move, read once a frame after scrolling.
-  let frame, lastTop = 0, upward = false;
+  let frame, lastTop = 0, upward = false, scrollWatched = false;
   function watch(up) {
     if (up) upward = true;
     if (frame === undefined) frame = requestAnimationFrame(check);
   }
   function check() {
     frame = undefined;
-    const up = upward;
+    // A scroll event only asks for this frame; the position is read here once, not again on every scroll event (the
+    // follow handler already reads it there).
+    const scrolled = timeline.scrollTop;
+    const up = upward || (scrollWatched && scrolled < lastTop);
+    lastTop = scrolled;
+    scrollWatched = false;
     upward = false;
     const { state } = host;
     if (!state || document.hidden || hasTranscriptSelection() || mounted.key !== key) return;
@@ -488,9 +493,8 @@ globalThis.AgentFactoryChat.timelineWindow = function (host) {
   }
 
   timeline.addEventListener("scroll", function () {
-    const top = timeline.scrollTop;
-    watch(top < lastTop);
-    lastTop = top;
+    scrollWatched = true;
+    watch(false);
   }, { passive: true });
   // A conversation too short to scroll still asks for older history when the reader moves up at its top.
   timeline.addEventListener("wheel", event => { if (event.deltaY < 0 && timeline.scrollTop <= 0) watch(true); }, { passive: true });

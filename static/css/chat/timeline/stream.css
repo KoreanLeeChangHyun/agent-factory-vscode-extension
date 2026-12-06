@@ -43,10 +43,12 @@
   line-height: calc(var(--af-icon-button-size) / 0.85); }
 .message-assistant:has(> .answer-copy-inline) > .stream-time { top: -3px; }
 .message-assistant:has(> .answer-fork-host) > .stream-time { right: calc(6px + 2 * var(--af-icon-button-size) + var(--af-space-2)); }
+.message-assistant:has(> .answer-regenerate-host) > .stream-time { right: calc(6px + 3 * var(--af-icon-button-size) + var(--af-space-2)); }
 .notice-repeat > .stream-time { font-size: inherit; }
 /* Beside an answer's first line the time and copy action share it; the line keeps clear of both. */
 .message:has(> .stream-time) > .answer-copy-inline .answer-copy-clear { padding-right: calc(38px + var(--stream-time-chars, 5) * 0.85ch + var(--af-space-2)); }
 .message:has(> .stream-time) > .answer-fork-host.answer-copy-inline .answer-copy-clear { padding-right: calc(64px + var(--stream-time-chars, 5) * 0.85ch + var(--af-space-2)); }
+.message:has(> .stream-time) > .answer-regenerate-host.answer-copy-inline .answer-copy-clear { padding-right: calc(90px + var(--stream-time-chars, 5) * 0.85ch + var(--af-space-2)); }
 /* Narration between a turn's rows keeps its copy action out of the way until it is pointed at or focused. */
 .message-commentary .answer-copy-rail { opacity: 0; transition: opacity var(--af-motion-short) var(--af-ease-standard); }
 .message-commentary:is(:hover, :focus-within) .answer-copy-rail { opacity: 1; }
@@ -148,15 +150,12 @@ button.act-row { cursor: pointer; }
 .act-row:hover { color: var(--af-cli-foreground); }
 .act-row:focus-visible {--af-focus-offset: 1px; }
 
-.act-mark { position: absolute; left: 0; align-self: center; width: 1em; text-align: center; visibility: hidden; }
-.act-mark.is-running,
-.act-row-wrap[data-phase="failed"] .act-mark { visibility: visible; }
-.act-mark.is-running + .act-icon,
-.act-row-wrap[data-phase="failed"] .act-icon { visibility: hidden; }
-.act-row-wrap[data-phase="failed"] .act-mark { color: var(--af-cli-failure); font-weight: 700; }
-/* A running row shows the common spinner (activity-rows.js and the helper box of timeline/activities.js, units E12 and
-   E3) in the link colour of its verb. */
-.act-mark.is-running { color: var(--af-cli-link); }
+/* A running, waiting (approval) or failed row shows the shared state mark (base/components/state-mark.css: spinner,
+   speech bubble with ?, circle with !) in place of its kind icon; a finished row shows the kind icon alone. */
+.act-mark { position: absolute; left: 0; align-self: center; display: inline-flex; justify-content: center; width: 1em; visibility: hidden; }
+.act-mark:not(:empty) { visibility: visible; }
+.act-mark:not(:empty) + .act-icon { visibility: hidden; }
+.act-mark .af-state-mark { --af-state-mark-size: 1em; }
 .act-mark .af-spinner { vertical-align: -0.1em; }
 
 .act-icon {
@@ -167,6 +166,7 @@ button.act-row { cursor: pointer; }
 .act-verb { flex: 0 0 auto; min-width: var(--act-verb-width, 0); color: var(--af-cli-foreground); }
 .act-row-wrap[data-phase="started"] .act-verb { color: var(--af-cli-link); }
 .act-row-wrap[data-phase="failed"] .act-verb { color: var(--af-cli-failure); }
+.act-row-wrap[data-state="question"] .act-verb { color: var(--af-tone-attention); }
 /* Paths show their names only; full paths open in the detail. */
 .act-target {
   display: flex;

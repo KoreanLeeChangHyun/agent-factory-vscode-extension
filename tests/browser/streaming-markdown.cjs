@@ -17,13 +17,18 @@ function fixtureAnswer() {
 
 // Measures how many characters the Markdown parser reads per streamed delta (design A), then checks that the completed
 // answer renders the same DOM as one full parse.
-async function measureStreamingParse(page) {
+// The same answer as a work report card with an execution identifiers list: its recognizers read block-wise tokens too.
+function fixtureReport() {
+  return 'Title: Streaming report\n\n## Summary\n\n' + fixtureAnswer() + '\n## Results\n\n- done\n\n## Evidence\n\n' +
+    '실행 식별자:\n\n- Work Agent: `work-render-1`\n\nAfter the identifiers.\n\n## Follow-up\n\nNone.\n';
+}
+async function measureStreamingParse(page, text = fixtureAnswer()) {
   // KaTeX loads once through the page's own nonce, as it does for a real answer.
   await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'chat.assistant', id: 'katex-preload', phase: 'final', text: 'Load $x$' } })));
   await page.waitForFunction(() => globalThis.katex);
   return page.evaluate(text => {
     const deltas = 1000;
-    const renderer = globalThis.AgentFactoryChat.markdown({ t: key => key, vscode: { postMessage() {} }, applySyntaxHighlighting: async () => {},
+    const renderer = globalThis.AgentFactoryChat.markdown({ t: key => key, vscode: { postMessage() {} }, applySyntaxHighlighting: async () => {}, state: { role: 'main', childAgents: [] },
       markdownStream: globalThis.AgentFactoryChat.markdownStream?.({}) });
     const parse = renderer.markdown.parse;
     let parsed = 0;
@@ -66,11 +71,17 @@ async function measureStreamingParse(page) {
       meanSettled: Math.round(sum(settled) / settled.length),
       completionParsed, streamMs: Math.round(streamMs),
       completedEqualsFullParse: container.innerHTML === reference.innerHTML,
-      streamedEqualsFullParse: streamedBeforeCompletion === reference.innerHTML
+      // A completed answer's tables gain their copy action (markdown.js addTableCopies); everything else is already there.
+      streamedEqualsFullParse: streamedBeforeCompletion === (() => {
+        const shown = reference.cloneNode(true);
+        shown.querySelectorAll('.table-copy').forEach(button => button.remove());
+        return shown.innerHTML;
+      })(),
+      tableCopies: [container.querySelectorAll('.table-block > table').length, container.querySelectorAll('.table-block > .table-copy').length]
     };
     container.remove();
     return result;
-  }, fixtureAnswer());
+  }, text);
 }
 
 const emit = (page, data) => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -89,7 +100,10 @@ const incompleteCases = [
   { runId: 'link-text', partial: 'see [the gui', rest: 'de](https://example.test/guide) here', selector: 'p', shown: 'see the gui', raw: ['['] },
   { runId: 'fence', partial: '```python\nprint("hi")\nprin', rest: 't("bye")\n```', selector: '.code-block pre > code', shown: 'print("hi")\nprin', raw: ['```'] },
   { runId: 'math', partial: '$$\nx^2 + y', rest: '^2\n$$', selector: '.math-block math', shown: 'x', raw: ['$$'] },
-  { runId: 'math-open', partial: '$$', rest: '\nz = 1\n$$', selector: 'p', shown: 'CASE math-open', raw: ['$$'] }
+  { runId: 'math-open', partial: '$$', rest: '\nz = 1\n$$', selector: 'p', shown: 'CASE math-open', raw: ['$$'] },
+  { runId: 'table-head', partial: '| Name | Val', rest: 'ue |\n|---|---|\n| a | 1 |', selector: 'table th', shown: 'Val', raw: ['|', '---'] },
+  { runId: 'table-delimiter', partial: '| Name | Value |\n|--', rest: '-|---|\n| a | 1 |', selector: 'table th', shown: 'Value', raw: ['|', '--'] },
+  { runId: 'inline-math', partial: 'area $x^2 + y', rest: '^2$ done', selector: '.math-inline', shown: 'x', raw: ['$'] }
 ];
 
 async function checkIncompleteMarkdown(page, directory) {
@@ -105,7 +119,7 @@ async function checkIncompleteMarkdown(page, directory) {
       const shown = await body.locator(item.selector).last().textContent();
       assert.ok(shown.includes(item.shown), item.runId + ' renders ' + item.selector + ': ' + JSON.stringify(shown));
     }
-    if (item.runId === 'strong') await body.screenshot({ path: path.join(directory, 'streaming-strong.png') });
+    if (['strong', 'table-head', 'inline-math'].includes(item.runId)) await body.screenshot({ path: path.join(directory, 'streaming-' + item.runId + '.png') });
     // The copy action copies the streamed source as it is, never the display closing.
     await body.locator('.answer-copy').dispatchEvent('click');
     assert.deepEqual(await page.evaluate(() => window.sentMessages.at(-1)), { type: 'message.copy', text: head + item.partial }, item.runId + ' copies the original text');
@@ -204,11 +218,20 @@ async function checkStreamingMarkdown(page) {
   if (process.env.STREAMING_MARKDOWN_BASELINE) return;
   assert.equal(measurement.completedEqualsFullParse, true, 'the completed answer renders exactly the full parse');
   assert.equal(measurement.streamedEqualsFullParse, true, 'a fully streamed answer already matches the full parse');
+  assert.ok(measurement.tableCopies[0] > 0 && measurement.tableCopies[0] === measurement.tableCopies[1], 'every completed table has its copy action: ' + measurement.tableCopies);
   assert.equal(measurement.completionParsed, measurement.textLength, 'completion parses the whole answer once');
   // Each delta parses only its growing last block plus any block that became final in it (design A), never the whole
-  // answer again; the excess is the few characters design B adds to close an unfinished construct.
-  assert.ok(measurement.maxExcess <= 8, JSON.stringify(measurement));
+  // answer again; the excess is the few characters design B adds to close an unfinished construct (a two-column table
+  // frame adds its delimiter row, "\n|---|---|").
+  assert.ok(measurement.maxExcess <= 12, JSON.stringify(measurement));
   assert.ok(measurement.meanParsed * 10 < measurement.meanFullLength, JSON.stringify(measurement));
+  // A report card with execution identifiers: the report and identifier recognizers each tokenize the growing block, the
+  // card body renders it, so a delta parses about three times its last block instead of the whole answer three times.
+  const reportMeasurement = await measureStreamingParse(page, fixtureReport());
+  console.log("streaming-report-parse " + JSON.stringify(reportMeasurement));
+  assert.equal(reportMeasurement.completedEqualsFullParse, true, "the completed report renders exactly the full parse");
+  assert.equal(reportMeasurement.streamedEqualsFullParse, true, "a fully streamed report already matches the full parse");
+  assert.ok(reportMeasurement.meanParsed * 10 < reportMeasurement.meanFullLength, JSON.stringify(reportMeasurement));
   await emit(page, { type: 'host.initialize', panelId: 'streaming', agentId: 'main-streaming', role: 'main', runtimeAvailable: true, capabilities: { submit: {}, send: {} } });
   await checkIncompleteMarkdown(page, directory);
   // An interview question marker at the start of a streaming answer is not shown as raw text, with or without its close

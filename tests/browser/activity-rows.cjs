@@ -122,7 +122,8 @@ async function checkActivityRows(page) {
   assert.equal(await row('rows-search').locator('.act-meta').textContent(), '2 matches');
   assert.equal(await row('rows-legacy').locator('.act-target').textContent(), 'Glob', 'Saved history without new fields still shows its tool');
   const failed = page.locator('[data-id="rows-failed"] .act-row-wrap');
-  assert.equal(await failed.locator('.act-mark').textContent(), '!');
+  // Each state has its own mark and words: the failed row the shared state mark's circle with !, and its reason below.
+  assert.equal(await failed.locator('.act-mark .af-state-mark').getAttribute('data-kind'), 'failed');
   assert.equal(await failed.locator('.act-verb').textContent(), 'Test failed');
   assert.equal(await failed.locator('.act-meta').innerText(), 'exit code 1 · 3 lines of output · 4.2s');
   assert.equal(await failed.locator('.act-error').textContent(), 'AssertionError: expected 1, actual 3');
@@ -178,6 +179,22 @@ async function checkActivityRows(page) {
   await emit({ type: 'run.activity', id: 'rows-running', category: 'command', phase: 'completed', text: 'node tests/browser/chat-rendering.cjs' });
   await emit({ type: 'run.state', running: false });
   assert.equal(await page.locator('#timeline .act-mark.is-running').count(), 0);
+  // A finished row keeps only its kind icon, no state mark.
+  assert.equal(await page.locator('[data-id="rows-running"] .act-mark').evaluate(mark => [mark.childElementCount, getComputedStyle(mark).visibility]).then(String), '0,hidden');
+
+  // A row whose run waits for 사용자님's approval says so with the question mark, and runs on again once answered.
+  await emit({ type: 'run.state', running: true });
+  await emit({ type: 'run.activity', id: 'run-approval-rows:1', category: 'command', phase: 'started', text: 'npm publish' });
+  await emit({ type: 'decision.pending', runId: 'run-approval-rows', canApprove: true });
+  await page.waitForFunction(() => document.querySelector('[data-id="run-approval-rows:1"] .act-row-wrap')?.dataset.state === 'question');
+  assert.equal(await row('run-approval-rows:1').locator('.act-verb').textContent(), 'Waiting for approval');
+  assert.equal(await row('run-approval-rows:1').locator('.act-mark .af-state-mark').getAttribute('data-kind'), 'question');
+  assert.match(await row('run-approval-rows:1').getAttribute('aria-label'), /^Waiting for approval, /);
+  await emit({ type: 'decision.pending' });
+  await page.waitForFunction(() => document.querySelector('[data-id="run-approval-rows:1"] .act-row-wrap')?.dataset.state === 'running');
+  assert.equal(await row('run-approval-rows:1').locator('.act-verb').textContent(), 'Running');
+  await emit({ type: 'run.activity', id: 'run-approval-rows:1', category: 'command', phase: 'completed', text: 'npm publish' });
+  await emit({ type: 'run.state', running: false });
 
   // A failed read followed by JSON used to render only its closing brace in red.
   const readError = 'cat: AGENTS.md: No such file or directory';
@@ -199,7 +216,7 @@ async function checkActivityRows(page) {
   await row('rows-mixed-failure').click();
   await emit({ type: 'run.activity', id: 'rows-brace-failure', category: 'command', phase: 'failed',
     text: 'cat package.json', exitCode: 1, output: '{\n  "name": "example"\n}' });
-  assert.equal(await page.locator('[data-id="rows-brace-failure"] .act-error').count(), 0);
+  assert.equal(await page.locator('[data-id="rows-brace-failure"] .act-error').textContent(), 'No reason was recorded', 'A failed row always has its reason line');
   assert.match(await row('rows-brace-failure').locator('.act-meta').textContent(), /exit (?:code )?1/);
 
   // Lists use a short Korean verb; reading file contents stays a separate action.

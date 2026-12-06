@@ -53,7 +53,8 @@
     t, createActivityPhase: (...args) => chatTimeline.createActivityPhase(...args), timeline, chatSyntax
   });
   const chatActivityRows = globalThis.AgentFactoryChat.activityRows({
-    t, timeline, chatTerminal, chatSyntax, chatMarkdown, isRunning: () => state.running
+    t, timeline, chatTerminal, chatSyntax, chatMarkdown, isRunning: () => state.running,
+    decision: () => ({ runId: state.pendingDecisionRunId, approval: state.pendingDecisionCanApprove })
   });
   const emptyState = document.getElementById("empty-state");
   // The host renders the welcome art for the chat's role, so a new soloist never flashes the Conductor's art.

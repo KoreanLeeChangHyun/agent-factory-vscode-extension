@@ -47,6 +47,7 @@ const scenarios = [
   ['--session-models-only', page => require('./unified-work.cjs').checkSessionModels(page), true],
   ['--ui-ux-safety-only', page => require('./ui-ux-safety.cjs').checkUiUxSafety(page), false],
   ['--answer-copy-only', page => require('./answer-copy.cjs').checkAnswerCopy(page), true],
+  ['--answer-actions-only', page => require('./answer-copy.cjs').checkAnswerActions(page), true],
   ['--block-comments-only', page => require('./block-comments.cjs').checkBlockComments(page), true],
   ['--pipeline-status-only', page => require('./pipeline-status.cjs').checkPipelineStatus(page), true],
   ['--output-presenter-only', page => require('./output-presenter.cjs').checkOutputPresenter(page), true],
@@ -1082,7 +1083,7 @@ async function main() {
     await emit({ type: 'run.activity', id: 'skill-reference-card', category: 'command', phase: 'failed', text: 'cat /home/test/.codex/plugins/cache/agent-factory/agent-factory/1.0.0/skills/convention/references/communication.md', output: 'read failed' });
     // The failed update renders on the next frame; wait for it instead of racing the render.
     await page.waitForFunction(() => document.querySelector('[data-id="skill-reference-card"] .act-row-wrap')?.dataset.phase === 'failed');
-    assert.equal(await skillCard.locator('.act-mark').textContent(), '!');
+    assert.equal(await skillCard.locator('.act-mark .af-state-mark').getAttribute('data-kind'), 'failed');
     assert.equal(await skillCard.locator('.act-row').getAttribute('aria-expanded'), 'true', 'An opened row stays open across updates');
     await page.locator('#ui-language').evaluate(select => { select.value = 'en'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     const managedSubmit = 'python3 skills/agent/scripts/exec.py submit --agent work-card --role work --message "Update UI"';

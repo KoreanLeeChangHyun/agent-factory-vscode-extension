@@ -364,7 +364,7 @@ test("read activities visibly distinguish in-progress and completed phases", fun
 test("activity completion uses accessible success and failure dots instead of text labels", function () {
   assert.match(chatScript, /message-phase-" \+ \(phaseValue \|\| "started"\)/);
   assert.match(chatScript, /overview\.append\(createActivityPhase\(phaseValue\)\)/);
-  assert.match(chatScript, /mark = span\("act-mark", row\.phase === "failed" \? "!" : ""\)/);
+  assert.match(chatScript, /stateMark\(\{ kind: running \? "working" : state \}\)/);
   assert.match(chatScript, /phase\.setAttribute\("aria-label", activityPhaseAccessibleLabel\(phaseValue\)\)/);
   assert.doesNotMatch(chatScript, /return "Completed"/);
   assert.match(chatStyles, /\.message-phase\s*\{[^}]*width: 2ch[^}]*height: 1\.5em/);

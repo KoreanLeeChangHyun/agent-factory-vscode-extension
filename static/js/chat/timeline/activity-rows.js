@@ -204,14 +204,20 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     } else {
       button.tabIndex = 0;
     }
-    const running = row.phase === "started" && host.isRunning();
-    const mark = span("act-mark", row.phase === "failed" ? "!" : "");
+    // Four states, each with its own mark (the shared state mark) and words: running (spinner, "Running"), waiting for
+    // 사용자님's approval (speech bubble, "Waiting for approval"), failed (circle with !, "… failed" and the reason on
+    // the next line) and done (the kind icon alone, "Ran").
+    const state = rowState(event, row);
+    const running = state === "running";
+    const mark = span("act-mark");
     mark.setAttribute("aria-hidden", "true");
-    if (running) {
-      mark.classList.add("is-running");
-      mark.append(globalThis.AgentFactoryComponents.spinner());
+    if (state !== "done" && state !== "open") {
+      mark.classList.add("is-" + state);
+      mark.append(globalThis.AgentFactoryComponents.stateMark({ kind: running ? "working" : state }));
     }
-    button.append(mark, icon(row.kind), span("act-verb", verb(row)));
+    wrap.dataset.state = state;
+    const verbText = state === "question" ? t(host.decision?.().approval ? "activity.state.approval" : "activity.state.answer") : verb(row);
+    button.append(mark, icon(row.kind), span("act-verb", verbText));
     if (row.target || row.scope || row.argument) appendTarget(button, row);
     const meta = span("act-meta");
     const pieces = resultText(row.result);
@@ -238,15 +244,19 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
       meta.append(duration(took));
     }
     if (meta.childNodes.length) button.append(meta);
-    const label = [verb(row), row.target, row.scope ? t("activity.target.in", "", row.scope).trim() : "", row.argument,
+    const label = [verbText, row.target, row.scope ? t("activity.target.in", "", row.scope).trim() : "", row.argument,
       row.stats ? "+" + row.stats.additions + " −" + row.stats.deletions : "", ...pieces,
       took !== undefined && row.phase !== "started" ? duration(took) : ""].filter(Boolean).join(", ");
     button.setAttribute("aria-label", label);
     tooltips.set(button, tooltipText(event, row));
     wrap.append(button);
+    // A failed row always says why on its own line: its diagnostic line, or that the output named none (the exit code
+    // stays in the row's result).
     if (row.phase === "failed") {
-      const message = model.errorLine(event);
-      if (message) wrap.append(span("act-error", message));
+      const message = model.errorLine(event) || t("activity.error.unrecorded");
+      const reason = span("act-error", message);
+      reason.title = message;
+      wrap.append(reason);
     }
     if (expandable) {
       const detail = document.createElement("div");
@@ -262,6 +272,15 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     }
     list.append(wrap);
     if (running) ensureElapsedTimer();
+  }
+
+  /** running | question (its run waits for 사용자님) | failed | done | open (started, its run no longer running). */
+  function rowState(event, row) {
+    if (row.phase === "failed") return "failed";
+    if (row.phase !== "started") return "done";
+    const runId = /^run-[^:]+(?=:)/.exec(event.id || "")?.[0];
+    if (runId && runId === host.decision?.().runId) return "question";
+    return host.isRunning() ? "running" : "open";
   }
 
   // Consecutive row messages share one verb column sized to their longest verb, so targets start

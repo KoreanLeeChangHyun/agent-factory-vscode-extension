@@ -641,7 +641,7 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
    it (Human request 2026-11-09). */
 .answer-copy-rail { display: flex; justify-content: flex-end; width: 100%; min-height: var(--af-icon-button-size); margin: 0 0 4px; padding-right: 6px; box-sizing: border-box; }
 /* Copy and fork are common icon buttons (af-icon-button, unit E12). */
-.answer-copy svg, .answer-fork svg { display: block; }
+.answer-copy svg, .answer-fork svg, .answer-regenerate svg { display: block; }
 /* Beside a first line of text the copy button shares that line; the line keeps clear of it. */
 .answer-copy-host.answer-copy-inline { position: relative; }
 .answer-copy-inline > .answer-copy-rail { position: absolute; top: -3px; right: 6px; z-index: 1; width: auto; min-height: 0; margin: 0; padding: 0; }
@@ -652,6 +652,7 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
 .generated-image img { display: block; max-width: 100%; height: auto; }
 .generated-image figcaption { margin-top: 4px; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .generated-image[data-delivery="failed"] figcaption { color: var(--vscode-errorForeground); }
+.answer-regenerate-host .answer-copy-clear { padding-right: 90px; }
 
 /* A sent message waiting for its turn: shown in place, muted, with its state and withdrawal actions on the same row
    as a sent message's copy button, so the row keeps its height when the message starts. */

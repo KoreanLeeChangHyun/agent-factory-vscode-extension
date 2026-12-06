@@ -19,14 +19,14 @@ globalThis.AgentFactoryChat.composer = function (host) {
    * Sends a message again to the session the Human picks from its assignment mark (Human 2026-11-09, message d71424af):
    * that session's tab opens and the original text is sent from it. A draft in the composer is never replaced.
    */
-  function sendEditedMessage(original, text) {
+  function sendEditedMessage(original, text, settings) {
     const runId = original.runId || original.submission?.runId;
     const agentId = original.agentId || original.submission?.agentId || state.messageRoutes[original.id]?.agentId || state.agentId;
     if (!text.trim() || !runId || !agentId || state.running || state.queueCount || state.pendingRequests?.length
       || host.conversationClearing || state.role !== "main" || secureMessage(original) || !state.runtimeAvailable) return false;
     const attachments = (original.attachments || []).map(({ previewUri, pending, ...reference }) => reference);
     const message = { id: createId(), text: text.trim(), attachments,
-      execution: { taskMode: original.submission?.taskMode || "direct", businessMode: "normal", fast: false, goal: false,
+      execution: { taskMode: original.submission?.taskMode || "direct", businessMode: settings?.businessMode || "normal", fast: false, goal: settings?.goal === true,
         sessionTarget: agentId, editRunId: runId } };
     (state.pendingRequests ??= []).push({ ...message, submittedAt: new Date().toISOString() });
     persist();
@@ -53,6 +53,15 @@ globalThis.AgentFactoryChat.composer = function (host) {
     cancel.addEventListener("click", () => editor.remove());
     input.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); editor.remove(); } });
     actions.append(save, cancel); editor.append(input, actions, status); message.append(editor); input.focus();
+  }
+
+  /** "Generate again" on the latest answer: its question once more, with the settings it was sent with. */
+  function regenerate(original) {
+    const submission = original.submission || {};
+    if (sendEditedMessage(original, original.text, { businessMode: submission.businessMode, goal: submission.goal === true })) return true;
+    inputFeedback.textContent = t("chat.edit.busy");
+    inputFeedback.hidden = false;
+    return false;
   }
 
   function resendToSession(messageId, agentId) {
@@ -253,5 +262,5 @@ globalThis.AgentFactoryChat.composer = function (host) {
     return true;
   }
 
-  return { submit, sendEditedMessage, openMessageEditor, resendToSession };
+  return { submit, sendEditedMessage, openMessageEditor, regenerate, resendToSession };
 };

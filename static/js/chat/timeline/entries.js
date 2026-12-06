@@ -282,6 +282,20 @@ globalThis.AgentFactoryChat.entries = function (host) {
         // The copy action keeps its place at the right edge; the fork action sits just left of it.
         rail.insertBefore(fork, copy);
       }
+      // The latest finished answer can be generated again: its question is sent once more with the same settings through
+      // the message editing path (the conversation is rewound to before that run). Hidden while anything runs.
+      const question = forkable ? regenerableQuestion(event) : undefined;
+      content.classList.toggle("answer-regenerate-host", Boolean(question));
+      if (question) {
+        const again = document.createElement("button");
+        again.type = "button";
+        again.className = "answer-regenerate af-icon-button";
+        again.title = t("chat.regenerate.action");
+        again.setAttribute("aria-label", t("chat.regenerate.action"));
+        again.append(createModeIcon("M20 11a8 8 0 0 0-14.6-4.5L4 8 M4 3v5h5 M4 13a8 8 0 0 0 14.6 4.5L20 16 M20 21v-5h-5", "message-copy-icon"));
+        again.addEventListener("click", () => host.chatComposer?.regenerate(question));
+        rail.insertBefore(again, rail.firstChild);
+      }
       content.insertBefore(rail, content.firstChild);
     }
     // Beside a first line of text the button shares that line at the answer's top-right (Human choice 2026-10-23,
@@ -297,6 +311,18 @@ globalThis.AgentFactoryChat.entries = function (host) {
     if (!event.streaming && event.runId && event.runId === state.pendingDecisionRunId && event.phase !== "commentary") {
       chatActivities.renderDecisionActions(content);
     }
+  }
+
+  // The question of the conversation's latest finished answer, when it can be sent again: a main chat, nothing running,
+  // and the answer is the latest turn with its own question (not a secure input, not a background continuation).
+  function regenerableQuestion(event) {
+    if (state.role !== "main" || state.running || !state.runtimeAvailable || indexedTimeline().latestTurn !== event) return undefined;
+    for (let index = state.timeline.length - 1; index >= 0; index--) {
+      const item = state.timeline[index];
+      if (item.type !== "user" || (item.runId || item.submission?.runId) !== event.runId) continue;
+      return item.secureInput || item.submission?.backgroundContinuation || !String(item.text || "").trim() ? undefined : item;
+    }
+    return undefined;
   }
 
   function renderPreviewMarkdown(container, text, entry) {

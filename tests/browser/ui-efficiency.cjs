@@ -10,8 +10,15 @@ async function checkUiEfficiency(page) {
   await page.reload();
   await page.waitForSelector('[data-id="efficiency-999"]');
   await settle();
-  await page.locator('#timeline').evaluate(element => { element.scrollTop = 150; });
+  // The reader is in the middle of the page: the first message of the 200-message page leaves it as streamed output
+  // arrives, and the reader's view is kept by the first message in view (Human 2026-11-14, message fbd228ab).
+  await page.locator('#timeline').evaluate(element => { element.scrollTop = element.scrollHeight / 2; });
   await settle();
+  const readingView = () => page.locator('#timeline').evaluate(timeline => {
+    const box = timeline.getBoundingClientRect();
+    const first = [...timeline.querySelectorAll('.message')].find(node => node.getBoundingClientRect().top >= box.top - 1);
+    return { id: first?.dataset.id, offset: Math.round(first ? first.getBoundingClientRect().top - box.top : 0) };
+  });
   const report = await page.evaluate(() => {
     const timeline = document.getElementById('timeline');
     const reads = { scrollHeight: 0, clientHeight: 0, scrollTop: 0 };
@@ -30,6 +37,7 @@ async function checkUiEfficiency(page) {
     window.efficiencyHistoryNode = document.querySelector('[data-id="efficiency-999"]');
     return { scenario: '1000 retained messages, 20 unchanged scroll events, 40 streaming fragments, 10 structured command updates', vscodeHostMeasured: false, scrollReads: reads, unchangedScrollMutations: mutations };
   });
+  const readingBefore = await readingView();
   const chunk = 'Streaming **complete text** with `code`.\n\n';
   for (let i = 0; i < 40; i++) {
     await emit({ type: 'chat.delta', runId: 'efficiency-stream', stream: 'final', id: 'efficiency-block', text: chunk });
@@ -37,7 +45,10 @@ async function checkUiEfficiency(page) {
   }
   assert.equal(await page.evaluate(() => window.efficiencyHistoryNode === document.querySelector('[data-id="efficiency-999"]')), true);
   assert.equal(await page.locator('.message-final:last-of-type .message-content').textContent(), 'Streaming complete text with code.\n'.repeat(40));
-  assert.equal(await page.locator('#timeline').evaluate(element => element.scrollTop), 150, 'Streaming while OFF preserves the reading position');
+  // Within a pixel: scroll positions are whole pixels, so a sub-pixel move of the reader's message is not corrected.
+  const readingAfter = await readingView();
+  assert.ok(readingAfter.id === readingBefore.id && Math.abs(readingAfter.offset - readingBefore.offset) <= 1,
+    'Streaming while OFF preserves the reading position: ' + JSON.stringify({ readingBefore, readingAfter }));
   assert.equal(await page.evaluate(() => window.saved.timeline.filter(event => event.id.startsWith('efficiency-')).length), 1000, 'All history remains retained');
   await page.evaluate(() => {
     window.efficiencyRuntimeCalls = 0;

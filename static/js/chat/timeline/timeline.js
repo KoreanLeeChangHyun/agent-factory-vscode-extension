@@ -48,6 +48,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     get chatTaskFlow() { return chatTaskFlow; },
     get chatActivities() { return chatActivities; },
     get chatInterview() { return chatInterview; },
+    get chatComposer() { return chatComposer; },
     get selectionRenderPending() { return host.selectionRenderPending; }, set selectionRenderPending(value) { host.selectionRenderPending = value; },
     get followLatest() { return host.followLatest; }, set followLatest(value) { host.followLatest = value; }
   });
@@ -392,7 +393,9 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         managedGroup ? JSON.stringify(managedView) : null,
         managedGroup?.managed.kind === "loop" ? JSON.stringify(helperIdentity(managedGroup.managed, managedView)) : null,
         startedHelpers.length ? JSON.stringify(startedHelpers) : null,
-        event.type === "activity" && event.phase === "started" ? state.running : null,
+        event.type === "activity" && event.phase === "started" ? [state.running, state.pendingDecisionRunId, state.pendingDecisionCanApprove].join() : null,
+        // The latest finished answer offers "generate again" only while nothing runs (entries.js regenerableQuestion).
+        event.type === "assistant" && event.phase === "final" && event.runId ? [indexedTimeline().latestTurn === event, state.running, state.role, state.runtimeAvailable].join() : null,
         ["user", "assistant", "notice"].includes(event.type) ? day : null,
         event.type === "assistant" ? chatTaskFlow.cardKey(event.text) : null];
       const previousKey = existing && messageRenderKeys.get(existing);

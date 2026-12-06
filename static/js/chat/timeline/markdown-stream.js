@@ -67,6 +67,38 @@ globalThis.AgentFactoryChat.markdownStream = function (host) {
     return blocks;
   }
 
+  /**
+   * The tokens of a growing answer, block by block, for the parts that recognize an answer's shape from Markdown tokens
+   * (the report card's Title and sections, the execution identifiers list). Finished blocks keep their tokens, with line
+   * maps moved to where the block starts; only the growing last block is tokenized again. `cache` is one answer's.
+   * Block-level tokens equal a whole parse because blocks split only where CommonMark cannot join them.
+   */
+  function blockTokens(markdown, cache, text, environment) {
+    if (!text.startsWith(cache.prefix || "")) Object.assign(cache, { prefix: "", lines: 0, tokens: [], references: {} });
+    if (!cache.tokens) Object.assign(cache, { prefix: "", lines: 0, tokens: [], references: {} });
+    const blocks = markdownBlocks(text.slice(cache.prefix.length));
+    const tokenize = function (source, lines) {
+      const blockEnvironment = {};
+      const tokens = markdown.parse(source, blockEnvironment);
+      if (lines) for (const token of tokens) if (token.map) token.map = [token.map[0] + lines, token.map[1] + lines];
+      return { tokens, references: blockEnvironment.references || {} };
+    };
+    const keep = function (references, target) {
+      for (const [label, value] of Object.entries(references)) if (!Object.hasOwn(target, label)) target[label] = value;
+      return target;
+    };
+    for (const block of blocks.slice(0, -1)) {
+      const result = tokenize(block, cache.lines);
+      for (const token of result.tokens) cache.tokens.push(token);
+      keep(result.references, cache.references);
+      cache.prefix += block;
+      cache.lines += block.split("\n").length - 1;
+    }
+    const last = tokenize(blocks.at(-1), cache.lines);
+    if (environment) environment.references = keep(last.references, keep(cache.references, {}));
+    return cache.tokens.concat(last.tokens);
+  }
+
   // Design B (Remend-style): the growing last block closes what it has opened, so a half-typed `**bold`, `code`,
   // [link](… or fence shows formatted instead of as raw symbols. Display only: the answer text, its copy and the
   // completed render never contain these additions. Nothing inside a fence is changed.
@@ -90,6 +122,10 @@ globalThis.AgentFactoryChat.markdownStream = function (host) {
       const opened = lines.slice(math.line).join("\n").trim().slice(2);
       return { text: opened.trim() ? block.replace(/\n?$/, "\n") + math.close : lines.slice(0, math.line).join("\n") };
     }
+    // A table whose header row has come but not its delimiter row shows as a table frame: the header row (and a
+    // delimiter still being typed) gives way to a complete delimiter for as many columns as the header has so far.
+    const table = tableHeader(block);
+    if (table) block = table.text;
     // A fence or emphasis marker that is still being typed at the start of the last line.
     let text = block.replace(/(^|\n) {0,3}(?:`{1,2}|~{1,2}|\$)$/, "$1");
     let segmentStart = 0;
@@ -107,17 +143,30 @@ globalThis.AgentFactoryChat.markdownStream = function (host) {
       const openers = [];
       let code = 0;
       let codeStart = -1;
+      let math;
       for (let index = 0; index < value.length;) {
         const character = value[index];
         if (character === "`") {
           let run = 1;
           while (value[index + run] === "`") run++;
-          if (!code) { code = run; codeStart = index; } else if (run === code) code = 0;
+          if (!code) { code = run; codeStart = index; math = undefined; } else if (run === code) code = 0;
           index += run;
           continue;
         }
         if (code) { index++; continue; }
         if (character === "\\") { index += 2; continue; }
+        // Inline math (markdownMath's rule): emphasis inside it is TeX, and it closes only on its own marker.
+        if (character === "$") {
+          const marker = value[index + 1] === "$" ? "$$" : "$";
+          const from = index + marker.length;
+          if (math) {
+            if (marker === math.marker && !space(value[index - 1]) && (marker !== "$" || !/\d/.test(value[from] || ""))) math = undefined;
+          } else if (from >= value.length) math = { marker, index, empty: true };
+          else if (!space(value[from]) && !(marker === "$" && /\d/.test(value[from]))) math = { marker, index, start: from };
+          index += marker.length;
+          continue;
+        }
+        if (math) { index++; continue; }
         if (character === "*" || character === "_" || character === "~") {
           let run = 1;
           while (value[index + run] === character) run++;
@@ -137,7 +186,10 @@ globalThis.AgentFactoryChat.markdownStream = function (host) {
         }
         index++;
       }
-      return { openers, code, codeStart };
+      // Only TeX-looking text closes: a shell variable ($HOME) or a price stays text, as the completed answer shows it.
+      const tex = math && !math.empty ? value.slice(math.start).trimEnd() : "";
+      if (math && !math.empty && (/^[A-Z_][A-Z0-9_]+\b/.test(tex) || !(/[\\^_{}=+<>]/.test(tex) || /^[A-Za-z][A-Za-z0-9]{0,2}$/.test(tex)))) math = undefined;
+      return { openers, code, codeStart, math };
     };
     const code = scan(segment);
     if (code.code) {
@@ -152,12 +204,38 @@ globalThis.AgentFactoryChat.markdownStream = function (host) {
       });
     }
     // Emphasis opened around a code span closes after it.
-    const open = scan(segment).openers;
+    const scanned = scan(segment);
+    const open = scanned.openers;
     const empty = open.findIndex(opener => !segment.slice(opener.index + opener.marker.length).trim());
     if (empty >= 0) segment = segment.slice(0, open[empty].index);
+    // Inline math still waiting for its closing `$` closes inside the emphasis around it.
+    const tex = scanned.math && (empty < 0 || scanned.math.index < open[empty].index) ? scanned.math : undefined;
+    if (tex?.empty) segment = segment.slice(0, tex.index);
+    else if (tex) segment = segment.trimEnd().replace(/\\$/, "") + tex.marker;
     const closing = open.slice(0, empty >= 0 ? empty : open.length).reverse().map(opener => opener.marker).join("");
     if (closing) segment = segment.trimEnd() + closing;
-    return { text: head + segment };
+    return { text: head + segment + (table ? table.delimiter : "") };
+  }
+
+  // A table's header row with no delimiter row yet (only a row that starts with "|" counts as one, so prose with a
+  // pipe stays prose). Returns the block without the unfinished delimiter and the delimiter line to add after it.
+  function tableHeader(block) {
+    const lines = block.split("\n");
+    let header = lines.length - 1;
+    if (lines[header] === "" && header > 0) header--;
+    const row = line => /^ {0,3}\|/.test(line || "");
+    const delimiter = line => /^ {0,3}\|?[ \t]*:?-*:?[ \t]*(?:\|[ \t]*:?-*:?[ \t]*)*$/.test(line) && /[-:|]/.test(line);
+    if (header > 0 && delimiter(lines[header]) && row(lines[header - 1])) header--;
+    if (!row(lines[header]) || row(lines[header - 1])) return undefined;
+    const cells = tableCells(lines[header]);
+    const kept = lines.slice(0, header + 1).join("\n");
+    if (!cells) return { text: lines.slice(0, header).join("\n"), delimiter: "" };
+    return { text: kept, delimiter: "\n|" + "---|".repeat(cells) };
+  }
+  // markdown-it's count of a header row's cells: unescaped pipes (GFM splits inside code spans too), without the outer ones.
+  function tableCells(line) {
+    const text = line.trim().replace(/^\|/, "").replace(/(^|[^\\])\|$/, "$1");
+    return text.trim() ? text.replace(/\\./g, "").split("|").length : 0;
   }
 
   // Design C: a growing code block keeps one element across frames. Its frame (language and copy action) shows at once;
@@ -211,5 +289,5 @@ globalThis.AgentFactoryChat.markdownStream = function (host) {
       colourLiveCode(live);
     }, function () { live.pending = undefined; live.disabled = true; });
   }
-  return { markdownBlocks, closeIncompleteMarkdown, connectLiveCode };
+  return { markdownBlocks, blockTokens, closeIncompleteMarkdown, connectLiveCode };
 };

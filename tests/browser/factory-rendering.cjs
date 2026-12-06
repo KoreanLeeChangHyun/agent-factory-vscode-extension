@@ -95,7 +95,7 @@ async function checkFactoryRendering(page) {
   assert.equal(await page.locator('[data-id="ordinary-exec"] .managed-agent-card').count(), 0);
   await activity({ id: 'factory-exit-failed', phase: 'completed', exitCode: 2, text: lessonCommand, output: 'usage: invalid input' });
   await page.waitForSelector('[data-id="factory-exit-failed"] .act-row-wrap[data-phase="failed"]');
-  assert.equal(await page.locator('[data-id="factory-exit-failed"] .act-mark').textContent(), '!');
+  assert.equal(await page.locator('[data-id="factory-exit-failed"] .act-mark .af-state-mark').getAttribute('data-kind'), 'failed');
   assert.equal(await page.locator('[data-id="factory-exit-failed"] .act-error').textContent(), 'usage: invalid input');
   await activity({ id: 'relocated-factory', phase: 'completed', text: 'python3 /custom/location/scripts/exec.py doctor', output: JSON.stringify({ operation: { schemaVersion: 1, provider: 'agent-factory', script: 'exec.py', action: 'doctor' } }) });
   assert.match(await page.locator('[data-id="relocated-factory"] .act-meta').textContent(), /Check execution environment/);

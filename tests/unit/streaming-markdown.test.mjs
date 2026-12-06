@@ -9,7 +9,7 @@ import MarkdownIt from "markdown-it";
 const script = readFileSync(new URL("../../static/js/chat/timeline/markdown-stream.js", import.meta.url), "utf8");
 const context = { globalThis: {} };
 vm.runInNewContext(script, context);
-const { markdownBlocks, closeIncompleteMarkdown } = context.globalThis.AgentFactoryChat.markdownStream({});
+const { markdownBlocks, blockTokens, closeIncompleteMarkdown } = context.globalThis.AgentFactoryChat.markdownStream({});
 const markdown = new MarkdownIt({ html: false, linkify: true, typographer: false });
 
 const documents = [
@@ -80,4 +80,61 @@ test("unfinished constructs close for display only", () => {
   assert.equal(closeIncompleteMarkdown("$$\nx^2").text, "$$\nx^2\n$$");
   assert.equal(closeIncompleteMarkdown("Before\n$$").text, "Before", "an empty display-math opener is hidden");
   for (const text of documents) assert.equal(closeIncompleteMarkdown(text).text, text, "a finished block is unchanged");
+});
+
+test("a table header row without its delimiter shows as a table frame, never as raw pipes", () => {
+  const cases = [
+    ["| Name | Va", "| Name | Va\n|---|---|"],
+    ["| Name | Value |\n", "| Name | Value |\n|---|---|"],
+    ["| Name | Value |\n|--", "| Name | Value |\n|---|---|"],
+    ["| Name | Value |\n---", "| Name | Value |\n|---|---|"],
+    ["| **Na", "| **Na**\n|---|"],
+    ["| A \\| B | C", "| A \\| B | C\n|---|---|"],
+    ["Intro\n|", "Intro"],
+    ["a | b", "a | b"],
+    ["| Name | Value |\n|---|---|\n| a", "| Name | Value |\n|---|---|\n| a"]
+  ];
+  for (const [input, expected] of cases) {
+    const shown = closeIncompleteMarkdown(input).text;
+    assert.equal(shown, expected, input);
+    if (input.startsWith("|") && shown) assert.match(markdown.render(shown), /^<table>/, input);
+  }
+});
+
+test("unfinished inline math closes when it reads as TeX; prices and shell variables stay text", () => {
+  const cases = [
+    ["see $x", "see $x$"],
+    ["see $x^2 + y", "see $x^2 + y$"],
+    ["**bold $\\alpha", "**bold $\\alpha$**"],
+    ["a $$\\frac{1}{2", "a $$\\frac{1}{2$$"],
+    ["see $x$ then $y", "see $x$ then $y$"],
+    ["the $", "the "],
+    ["set $HOME to", "set $HOME to"],
+    ["costs $5 and", "costs $5 and"],
+    ["a $ sign", "a $ sign"],
+    ["run `$x` now", "run `$x` now"]
+  ];
+  for (const [input, expected] of cases) assert.equal(closeIncompleteMarkdown(input).text, expected, input);
+});
+
+test("block-wise tokens of every prefix equal one whole parse for the report and identifier recognizers", () => {
+  const report = "Intro line.\n\nTitle: Report\n\n## Summary\n\n- done\n\n## Results\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n## Evidence\n\n```\ncode\n\nmore\n```\n\n## Follow-up\n\n실행 식별자:\n\n- Work Agent: `work-1`\n\n[ref]: https://example.test\n";
+  const shape = tokens => Array.from(tokens, token => [token.type, token.level, token.map?.join(","), token.type === "inline" ? token.content : ""].join("|"));
+  for (const text of [...documents, report]) {
+    const cache = {};
+    for (let length = 0; length <= text.length; length += 3) {
+      const prefix = text.slice(0, length);
+      const environment = {};
+      const expected = {};
+      assert.deepEqual(shape(blockTokens(markdown, cache, prefix, environment)), shape(markdown.parse(prefix, expected)), JSON.stringify(prefix));
+      assert.deepEqual(Object.keys(environment.references || {}), Object.keys(expected.references || {}), "link definitions");
+    }
+  }
+  let parsed = 0;
+  const counted = { parse(source, environment) { parsed += source.length; return markdown.parse(source, environment); } };
+  const cache = {};
+  blockTokens(counted, cache, report.slice(0, 200), {});
+  parsed = 0;
+  blockTokens(counted, cache, report.slice(0, 210), {});
+  assert.ok(parsed < 60, "a later update tokenizes only the growing block: " + parsed);
 });

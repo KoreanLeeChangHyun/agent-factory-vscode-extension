@@ -106,6 +106,7 @@
 .message-user .message-copy svg,
 .answer-copy svg,
 .answer-fork svg,
+.answer-regenerate svg,
 .message-user .message-guidance summary svg,
 .agent-role-icon,
 :is(#model-menu, #global-agent-settings) .agent-preset-icon svg,
