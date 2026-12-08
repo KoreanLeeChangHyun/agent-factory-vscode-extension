@@ -152,54 +152,74 @@
     const total = Object.values(parts).reduce((sum, value) => sum + value, 0);
     return { parts, total: valid(total) ? total : null, measured };
   }
-  function activity(selected, analysis, allRuns = selected) {
-    const key = run => run.agentId + "/" + run.runId;
-    const byRun = new Map(unique(selected).map(run => [key(run), run]));
-    const observations = new Map(analysis.map(value => [key(value), value]));
+  const runKey = run => run.agentId + "/" + run.runId;
+  const observationIndex = analysis => new Map(analysis.map(value => [runKey(value), value]));
+  // Skill and document references of the selected runs; question fields are not read.
+  function resourceActivity(selected, analysis, observations = observationIndex(analysis)) {
     const resources = new Map(), trackedRuns = [], referenced = new Map();
-    let partial = 0, eligible = 0, questionObserved = 0;
-    for (const [id, run] of byRun) {
-      const observation = observations.get(id);
-      if (run.role === "main" && !run.parentRunId) {
-        eligible++; if (observation?.questionState === "observed") questionObserved++;
-      }
+    let partial = 0;
+    for (const run of unique(selected)) {
+      const observation = observations.get(runKey(run));
       if (!["observed", "partial"].includes(observation?.resourceState)) continue;
       trackedRuns.push(run); if (observation.resourceState === "partial") partial++;
       for (const resource of observation.resources || []) {
         if (!["skill", "document"].includes(resource.kind) || !["read", "invoke"].includes(resource.action) || !valid(resource.count) || !resource.count) continue;
         const id = JSON.stringify([resource.kind, resource.name]);
         const group = resources.get(id) || { key: id, name: resource.name, kind: resource.kind, read: 0, invoke: 0, runs: new Map() };
-        group[resource.action] += resource.count; group.runs.set(key(run), run);
-        resources.set(id, group); referenced.set(key(run), run);
+        group[resource.action] += resource.count; group.runs.set(runKey(run), run);
+        resources.set(id, group); referenced.set(runKey(run), run);
       }
     }
-    // Attribute a repeated user message to its first recorded run, including across
-    // comparison windows. A retry must not become a second question next week.
+    return {
+      resources: [...resources.values()].map(group => ({ ...group, runs: [...group.runs.values()] }))
+        .sort((a, b) => b.runs.length - a.runs.length || b.read + b.invoke - a.read - a.invoke || a.name.localeCompare(b.name)),
+      trackedRuns, referenced: [...referenced.values()], partial
+    };
+  }
+  // Attribute a repeated user message to its first recorded run, including across
+  // comparison windows. A retry must not become a second question next week.
+  // The result lists each message's first run in time order and serves every window.
+  function questionAttribution(allRuns, observations) {
     const candidates = [];
     for (const run of unique(allRuns)) {
       if (run.role !== "main" || run.parentRunId) continue;
-      const runKey = key(run), observation = observations.get(runKey);
+      const key = runKey(run), observation = observations.get(key);
       if (observation?.questionState === "observed" && observation.question) {
-        candidates.push({ question: observation.question, run, runKey, at: time(run) ?? Infinity });
+        candidates.push({ question: observation.question, run, key, at: time(run) ?? Infinity });
       }
     }
-    candidates.sort((a, b) => a.at - b.at || a.runKey.localeCompare(b.runKey));
+    candidates.sort((a, b) => a.at - b.at || a.key.localeCompare(b.key));
     const messages = new Map();
-    for (const { question, run } of candidates) {
-      if (!messages.has(question.id)) messages.set(question.id, { category: question.category, run });
+    for (const { question, run, key } of candidates) {
+      if (!messages.has(question.id)) messages.set(question.id, { category: question.category, run, key });
+    }
+    return [...messages.values()];
+  }
+  // Question counts of the selected runs from a shared attribution; resources are not read.
+  function questionActivity(selected, attribution, observations) {
+    const byRun = new Map(unique(selected).map(run => [runKey(run), run]));
+    let eligible = 0, questionObserved = 0;
+    for (const [key, run] of byRun) {
+      if (run.role === "main" && !run.parentRunId) {
+        eligible++; if (observations.get(key)?.questionState === "observed") questionObserved++;
+      }
     }
     const questions = new Map();
-    for (const { category, run } of messages.values()) if (byRun.has(key(run))) {
+    for (const { category, run, key } of attribution) if (byRun.has(key)) {
       const group = questions.get(category) || { key: category, runs: [] };
       group.runs.push(run); questions.set(category, group);
     }
     const questionGroups = [...questions.values()].sort((a, b) => b.runs.length - a.runs.length || a.key.localeCompare(b.key));
-    return {
-      resources: [...resources.values()].map(group => ({ ...group, runs: [...group.runs.values()] }))
-        .sort((a, b) => b.runs.length - a.runs.length || b.read + b.invoke - a.read - a.invoke || a.name.localeCompare(b.name)),
-      trackedRuns, referenced: [...referenced.values()], partial, eligible, questionObserved,
-      questions: questionGroups, questionCount: questionGroups.reduce((sum, group) => sum + group.runs.length, 0)
-    };
+    return { eligible, questionObserved, questions: questionGroups, questionCount: questionGroups.reduce((sum, group) => sum + group.runs.length, 0) };
   }
-  root.AgentFactoryUsageData = { fields, valid, unique, summary, time, bounds, select, groups, series, providerKey, matchesProviders, providerGroups, accountHistory, composition, activity, UNKNOWN };
+  // Current and previous question counts over one index and one first-run attribution.
+  function questionComparison(current, previous, analysis, allRuns) {
+    const observations = observationIndex(analysis), attribution = questionAttribution(allRuns, observations);
+    return { current: questionActivity(current, attribution, observations), previous: questionActivity(previous, attribution, observations) };
+  }
+  function activity(selected, analysis, allRuns = selected) {
+    const observations = observationIndex(analysis);
+    return { ...resourceActivity(selected, analysis, observations), ...questionActivity(selected, questionAttribution(allRuns, observations), observations) };
+  }
+  root.AgentFactoryUsageData = { fields, valid, unique, summary, time, bounds, select, groups, series, providerKey, matchesProviders, providerGroups, accountHistory, composition, activity, resourceActivity, questionComparison, UNKNOWN };
 })(globalThis);

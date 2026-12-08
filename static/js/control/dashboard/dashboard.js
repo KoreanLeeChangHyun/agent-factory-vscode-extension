@@ -625,7 +625,10 @@
       target.replaceChildren();
       if (selected.bounds.invalid) { target.append(node("p", t("logs.invalidTime"), "dashboard-empty")); return; }
       if (!analysis) { target.append(node("p", t(analysisError ? "dashboard.analysisUnavailable" : "dashboard.analysisLoading"), "dashboard-empty")); return; }
-      const current = data.activity(selected.runs, analysis, runs), choices = new Map();
+      // Each tab aggregates only what it shows: references for resources, and for questions
+      // both windows from one first-message attribution.
+      const comparison = tab === "questions" ? data.questionComparison(selected.runs, selected.previous, analysis, runs) : null;
+      const current = comparison ? comparison.current : data.resourceActivity(selected.runs, analysis), choices = new Map();
       const detail = node("section", undefined, "dashboard-analysis-detail"); detail.id = "dashboard-" + tab + "-detail"; detail.hidden = true;
       const showDetail = (key, focus = true) => {
         const choice = choices.get(key); analysisSelection[tab] = choice ? key : null;
@@ -689,7 +692,7 @@
         }
         target.append(rankings); resourceTrend(target, selected, current, register);
       } else {
-        const previous = data.activity(selected.previous, analysis, runs), comparable = selected.bounds.previousFrom !== undefined && previous.questionCount > 0;
+        const previous = comparison.previous, comparable = selected.bounds.previousFrom !== undefined && previous.questionCount > 0;
         const largest = current.questions[0], unclassified = current.questions.find(group => group.key === "unclassified")?.runs.length || 0;
         analysisMetrics(target, [
           ["questions", t("dashboard.questionTotal"), number(current.questionCount), comparable ? t("dashboard.previousQuestions", number(previous.questionCount)) : ""],

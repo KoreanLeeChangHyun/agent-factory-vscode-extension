@@ -69,6 +69,47 @@ test('question attribution reads only candidate timestamps and breaks unknown-ti
   assert.equal(reads, 3);
 });
 
+test('question comparison attributes first messages once for both windows and never reads resources', () => {
+  const data = context.AgentFactoryUsageData, now = Date.parse('2026-10-18T12:00:00Z');
+  let times = 0, resourceReads = 0;
+  const run = (runId, at, extra = {}) => ({ agentId: 'main', runId, role: 'main', get at() { times++; return at; }, ...extra });
+  const runs = [run('original', '2026-10-09T12:00:00Z'), run('retry', '2026-10-18T09:00:00Z'), run('new', '2026-10-18T10:00:00Z'), run('unclassified', '2026-10-18T11:00:00Z'), run('child', '2026-10-18T10:00:00Z', { parentRunId: 'new' }), run('work', '2026-10-18T10:00:00Z', { role: 'work' })];
+  const observations = runs.map((row, index) => ({ agentId: row.agentId, runId: row.runId, questionState: 'observed',
+    get resourceState() { resourceReads++; return 'observed'; }, get resources() { resourceReads++; return [{ kind: 'skill', name: 's', action: 'read', count: 1 }]; },
+    question: { id: index < 2 ? 'same-message' : row.runId, category: index === 3 ? 'unclassified' : 'research' } }));
+  const selected = data.select(runs, { period: 'week' }, now);
+  const expected = [data.activity(selected.runs, observations, runs), data.activity(selected.previous, observations, runs)];
+  const fields = value => JSON.stringify({ eligible: value.eligible, questionObserved: value.questionObserved, questionCount: value.questionCount,
+    questions: value.questions.map(group => [group.key, group.runs.map(row => row.runId)]) });
+  times = 0; resourceReads = 0;
+  const result = data.questionComparison(selected.runs, selected.previous, observations, runs);
+  assert.equal(fields(result.current), fields(expected[0]));
+  assert.equal(fields(result.previous), fields(expected[1]));
+  assert.equal(times, 4, 'Only the four top-level main runs with questions are timed, once for both windows');
+  assert.equal(resourceReads, 0);
+  assert.equal(result.current.resources, undefined);
+  assert.equal(data.questionComparison([], [], observations, runs).current.questionCount, 0);
+});
+
+test('resource activity matches the combined activity and skips question attribution', () => {
+  const data = context.AgentFactoryUsageData;
+  let times = 0, questionReads = 0;
+  const runs = ['a', 'b', 'c'].map(runId => ({ agentId: 'agent', runId, role: 'main', get at() { times++; return '2026-10-18T00:00:00Z'; } }));
+  const observations = [
+    { agentId: 'agent', runId: 'a', resourceState: 'observed', resources: [{ kind: 'skill', name: 'design', action: 'read', count: 2 }, { kind: 'document', name: 'docs/a.md', action: 'read', count: 1 }] },
+    { agentId: 'agent', runId: 'b', resourceState: 'partial', resources: [{ kind: 'skill', name: 'design', action: 'invoke', count: 1 }] },
+    { agentId: 'agent', runId: 'c', resourceState: 'missing', resources: [] }
+  ].map(row => Object.defineProperty(row, 'question', { enumerable: true, get() { questionReads++; return { id: row.runId, category: 'research' }; } }));
+  const expected = data.activity([...runs, runs[0]], observations);
+  times = 0; questionReads = 0;
+  const result = data.resourceActivity([...runs, runs[0]], observations);
+  const fields = value => JSON.stringify({ partial: value.partial, trackedRuns: value.trackedRuns.map(row => row.runId), referenced: value.referenced.map(row => row.runId),
+    resources: value.resources.map(group => [group.key, group.read, group.invoke, group.runs.map(row => row.runId)]) });
+  assert.equal(fields(result), fields(expected));
+  assert.equal(times, 0); assert.equal(questionReads, 0);
+  assert.equal(result.questionCount, undefined);
+});
+
 test('run totals never double count attempts or cache/reasoning subsets', () => {
   const measured = runMeasurement({ attempt: 2, tokenUsage: counters(300), usageAttempts: { 1: counters(100), 2: counters(200) } });
   assert.equal(measured.tokens.inputTokens, 300);
