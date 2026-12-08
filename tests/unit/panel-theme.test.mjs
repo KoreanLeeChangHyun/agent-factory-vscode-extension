@@ -268,7 +268,7 @@ test("disposing cancels queued watcher refreshes and discards in-flight theme re
 test("client.ready sends host.initialize and starts refreshes when a preparation step fails", async t => {
   const host = await fixture(t, async () => { throw new Error("Runtime lookup failed"); });
   host.deferRead(async () => { throw new Error("Theme read failed"); });
-  host.manager.providers.sendModelList = async () => { throw new Error("Model list failed"); };
+  host.manager.providers.modelList = async () => { throw new Error("Model list failed"); };
   const managed = host.manager.panels.values().next().value;
   await host.ready();
   const initialize = host.messages.find(message => message.type === "host.initialize");
@@ -295,6 +295,37 @@ test("a failed chat request is logged and shown instead of becoming an unhandled
   assert.deepEqual(errors.map(([label, detail]) => [label, detail.type]), [
     ["[Agent Factory] Chat request failed", "agent.defaults.save"], ["[Agent Factory] Chat request failed", "agent.defaults.fast"]]);
   assert.ok(!JSON.stringify(errors).includes("claude-sonnet"), "the log carries the operation, not the request values");
+});
+
+test("a new chat's page loads while its saves run, and the open ends after them", async t => {
+  const host = await fixture(t);
+  const store = host.manager.context.workspaceState;
+  const update = store.update;
+  const pending = [];
+  // VS Code's Memento holds the new value at once and confirms the save later.
+  store.update = (key, value) => { const done = update(key, value); return new Promise(resolve => pending.push(() => resolve(done))); };
+  let opened = false;
+  const open = host.manager.openDraft().then(() => { opened = true; });
+  // The tab shows its loading screen first; the chat page replaces it.
+  for (let turn = 0; turn < 50 && host.panel.webview.html !== "<html></html>"; turn++) await flush();
+  assert.equal(host.panel.webview.html, "<html></html>", "the page loads before the saves end");
+  assert.equal(opened, false, "the open still waits for its saves");
+  for (let turn = 0; turn < 50 && !opened; turn++) { for (const release of pending.splice(0)) release(); await flush(); }
+  await open;
+  const managed = [...host.manager.panels.values()].at(-1);
+  assert.ok(store.get("agentFactory.sidebar.agents").some(saved => saved.panelId === managed.state.panelId), "the chat is listed");
+  assert.equal(store.get("agentFactory.panel.project." + managed.state.panelId), undefined, "a chat without a project has no binding");
+});
+
+test("client.ready shows the same model list after host.initialize", async t => {
+  const host = await fixture(t);
+  await host.ready();
+  const types = host.messages.map(message => message.type);
+  assert.equal(types.filter(type => type === "models.list").length, 1);
+  assert.ok(types.indexOf("host.initialize") < types.indexOf("models.list"));
+  const shown = host.messages.find(message => message.type === "models.list");
+  await host.receive({ type: "models.request" });
+  assert.deepEqual(host.messages.filter(message => message.type === "models.list").at(-1), shown, "the start shows what a request shows");
 });
 
 test("client.ready and chat.send of one panel run in arrival order", async t => {

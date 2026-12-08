@@ -458,10 +458,20 @@ export class ProviderHub implements vscode.Disposable {
   }
 
   public async sendModelList(managed: ManagedPanel): Promise<void> {
+    const message = await this.modelList(managed);
+    if (message) await this.host.post(managed.panel, message);
+  }
+
+  /**
+   * The chat's model list message, read without showing it: a starting chat reads it while its earlier steps run and
+   * shows it at its usual place (단독자 추가 lag, 2026-12-09). Undefined when the models are unreadable.
+   */
+  public async modelList(managed: ManagedPanel): Promise<Extract<HostMessage, { type: "models.list" }> | undefined> {
     // Undetected providers contribute no models; with none detected the picker is empty.
     const models = await this.providerModels();
-    if (models !== undefined) await this.host.post(managed.panel, { type: "models.list", models, ...await this.host.fallbacks?.(managed).catch(() => ({ fallbacks: {} })) ?? { fallbacks: {} },
-      fastProviders: await this.fastProviders(managed) });
+    if (models === undefined) return undefined;
+    return { type: "models.list", models, ...await this.host.fallbacks?.(managed).catch(() => ({ fallbacks: {} })) ?? { fallbacks: {} },
+      fastProviders: await this.fastProviders(managed) };
   }
 
   /**

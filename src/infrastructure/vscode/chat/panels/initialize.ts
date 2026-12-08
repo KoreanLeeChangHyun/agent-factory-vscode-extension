@@ -53,6 +53,9 @@ export class ChatViews {
     await guard(() => this.refreshTheme(managed));
     const connection: RuntimeConnection = await this.host.connectPanelRuntime(managed)
       .catch(error => ({ available: false as const, diagnostic: error instanceof Error ? error.message : String(error) }));
+    // The model list is read now, while the steps before it run, and still shown at its place below (단독자 추가 lag,
+    // 2026-12-09: the view's start read the list, the documents check and the Work Unit support one after another).
+    const modelList = guard(() => this.host.providers.modelList(managed));
     await guard(async () => {
       await ensureAgentPresets(this.host.context.globalState, this.host.context.workspaceState, managed.state.panelId, this.host.agentSettingsFromState(managed.state));
       await this.host.post(managed.panel, { type: "agent.defaults", settings: readAgentDefaults(this.host.context.globalState, this.host.context.workspaceState, managed.state.panelId) });
@@ -67,6 +70,8 @@ export class ChatViews {
     const capabilities = connection.available
       ? await connection.client.capabilities(managed.state.agentId, this.host.effectiveModel(managed)).catch(runtimeError) : undefined;
     this.host.bots.broadcastCompanion();
+    // The Work Unit step below reads these capabilities; a new chat starts that read now (the runtime client keeps it).
+    if (connection.available && !managed.state.agentId) void connection.client.capabilities(undefined).catch(() => undefined);
     let runtimeConversationId: string | undefined;
     if (managed.state.agentId && connection.available) {
       runtimeConversationId = (await connection.client.listSessions().catch(runtimeError))
@@ -150,9 +155,11 @@ export class ChatViews {
       conversationId: runtimeConversationId,
       resetConversation
     });
+    // The documents check offer runs beside the steps below; the composer is ready only after it ended, as before.
+    let docsAuditOffer: Promise<void> | undefined;
     if ((managed.state.role ?? "main") === "main" && connection.available) {
       this.ensureDocsAuditTimer();
-      await guard(() => this.offerDocsAudit());
+      docsAuditOffer = guard(() => this.offerDocsAudit());
     }
     if (!connection.available) {
       await this.host.post(managed.panel, {
@@ -164,7 +171,8 @@ export class ChatViews {
     for (const text of runtimeErrors) await this.host.post(managed.panel, { type: "host.notice", level: "error", text });
     runtimeErrors.clear();
     try {
-      await guard(() => this.host.providers.sendModelList(managed));
+      const models = await modelList;
+      if (models) await guard(() => this.host.post(managed.panel, models));
       if (managed.state.agentId) await this.host.post(managed.panel, { type: "session.bound", agentId: managed.state.agentId });
       if (managed.state.agentId && connection.available) {
         // A history failure must not leave the active run unchecked.
@@ -181,6 +189,7 @@ export class ChatViews {
         }
       }
       await guard(() => this.host.workUnits.refresh(managed));
+      await docsAuditOffer;
       managed.composerReady = true;
       if (managed.requestReveal) await this.host.post(managed.panel, managed.requestReveal);
       await this.host.owners.composerReady(managed);

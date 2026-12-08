@@ -290,8 +290,15 @@ export class PanelOpening {
     // The conductor's name is fixed: a saved or restored older name returns to it on every open.
     const conductor = this.host.isConductorChat(state);
     state = this.host.conductors.fixedTitle(state);
-    await this.host.chatPanels.binding.remember(state);
-    if (this.host.context.globalState) await ensureAgentPresets(this.host.context.globalState, this.host.context.workspaceState, state.panelId, this.host.agentSettingsFromState(state));
+    const bound = state;
+    // The tab's page starts loading while the chat's project binding, agent sets and sidebar entry are saved; it used to
+    // start only after all three saves (단독자 추가 lag, 2026-12-09: 3.4 s on a busy host). This host reads a Memento value
+    // as soon as its update starts, and the open still ends only after every save.
+    const saved = (async () => {
+      await this.host.chatPanels.binding.remember(bound);
+      if (this.host.context.globalState) await ensureAgentPresets(this.host.context.globalState, this.host.context.workspaceState, bound.panelId, this.host.agentSettingsFromState(bound));
+    })();
+    saved.catch(() => undefined);
     panel.title = state.title;
     panel.iconPath = this.host.tabIcon(idleTabIcon(state.role, conductor ? "conductor" : "performer"));
     panel.webview.options = this.host.webviewOptions(state.panelId);
@@ -332,11 +339,12 @@ export class PanelOpening {
       managed.themeTimer = setTimeout(() => { void this.host.views.refreshTheme(managed); }, 150);
     };
     subscriptions.push(watcher, watcher.onDidChange(refreshTheme), watcher.onDidCreate(refreshTheme), watcher.onDidDelete(refreshTheme));
-    // Restoration and startup can both pass their checks across the awaits above; the first bound tab keeps the chat.
+    // Restoration and startup can both pass their checks across their own awaits; the first bound tab keeps the chat.
     const duplicate = this.host.liveDuplicate(state, panel);
     if (duplicate) {
       for (const subscription of subscriptions) subscription.dispose();
       panel.dispose();
+      await saved;
       return;
     }
     this.host.panels.set(state.panelId, managed);
@@ -347,8 +355,16 @@ export class PanelOpening {
       const projectRoot = state.projectRoot;
       void this.host.connectPanelRuntime(managed).then(connection => connection.available ? this.docsGitOffer.check(projectRoot, connection.client) : undefined)
         .catch(error => hostLog.warn("docsGit.offer.failed", { error: describeError(error) }));
+      // A new chat's first screen waits for these capabilities (host.initialize). The same read the view's start makes
+      // is started while the page loads, so client.ready finds it in the runtime client's cache instead of starting it.
+      if (!state.agentId) {
+        void this.host.connectPanelRuntime(managed)
+          .then(connection => connection.available ? connection.client.capabilities(undefined, this.host.effectiveModel(managed)) : undefined)
+          .catch(() => undefined);
+      }
     }
-    await this.host.rememberAgent(state);
+    const listed = this.host.rememberAgent(state);
+    listed.catch(() => undefined);
     this.host.conductors.renameFlowChat(state);
     if (panel.active) {
       this.host.activePanelId = state.panelId;
@@ -403,6 +419,7 @@ export class PanelOpening {
       this.host.bots.broadcastCompanion();
       panel.webview.html = fallbackHtml(error);
     }
+    await Promise.all([saved, listed]);
   }
 
 }
