@@ -75,16 +75,16 @@ test("the client reads the list once per file change, merges the live file and t
   await writeFile(join(root, "tasks-live.json"), JSON.stringify(live({}, { base: 5 })));
   let rewrites = 0;
   const rewritten = { ...list(run("w1", { status: "completed", updatedAt: "2026-12-08T00:01:58Z" }), run("w2")), revision: 5 };
-  const original = screen.publishedTasks.bind(screen);
-  screen.publishedTasks = async folder => {
-    if (rewrites++ === 1) await writeFile(join(root, "tasks.json"), JSON.stringify(rewritten));
-    return original(folder);
+  const original = screen.published.bind(screen);
+  screen.published = async (folder, kind) => {
+    if (kind === "tasks" && rewrites++ === 1) await writeFile(join(root, "tasks.json"), JSON.stringify(rewritten));
+    return original(folder, kind);
   };
   const reread = await screen.tasks();
   assert.equal(reread.revision, 5);
   assert.equal(reread.briefs[0].tasks[0].runs[0].status, "completed");
   // A live file past its freshness asks the plugin, as a list past its own did.
-  screen.publishedTasks = original;
+  screen.published = original;
   await writeFile(join(root, "tasks-live.json"), JSON.stringify(live({}, { base: 5, freshUntil: "2026-12-08T00:01:59Z" })));
   await screen.tasks();
   assert.deepEqual(runs, [["refresh", "--project-only"]]);

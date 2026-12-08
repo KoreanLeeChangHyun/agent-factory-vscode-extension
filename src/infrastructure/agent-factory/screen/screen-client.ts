@@ -92,6 +92,34 @@ const TASKS_FOLLOWED = ".tasks-followed";
 const TASKS_LIVE = "tasks-live.json";
 /** A file changed this recently is read again next time: file times are coarser than the clock that dates the read. */
 const RACY_MS = 2_000;
+/**
+ * The background jobs' last outcomes, the project snapshot's companion file (plugin `screen/project.py` `BACKGROUND`,
+ * performance H): a job no longer rewrites the 0.9 MB project snapshot.
+ */
+const PROJECT_BACKGROUND = "project-background.json";
+type JobTimes = { readonly lastRunAt?: string; readonly finishedAt?: string };
+
+/**
+ * Each job's times from the project snapshot's `background` and its companion file's `jobs`, the later run of the two
+ * (`lastRunAt`) per job: the companion is current for jobs this extension's plugin ran, while the snapshot's value is
+ * the one of its last write, and an earlier plugin (another window, before reload) writes only the snapshot.
+ */
+export function backgroundJobs(project: unknown, companion: unknown): Readonly<Record<string, JobTimes>> {
+  const times = (value: unknown): JobTimes | undefined => {
+    const fields = record(value);
+    return fields ? { ...(typeof fields.lastRunAt === "string" ? { lastRunAt: fields.lastRunAt } : {}),
+      ...(typeof fields.finishedAt === "string" ? { finishedAt: fields.finishedAt } : {}) } : undefined;
+  };
+  const at = (value: JobTimes | undefined): number => { const parsed = Date.parse(value?.lastRunAt ?? ""); return Number.isNaN(parsed) ? -Infinity : parsed; };
+  const shown = record(project) ?? {}, published = record(companion) ?? {};
+  const jobs: Record<string, JobTimes> = {};
+  for (const job of new Set([...Object.keys(shown), ...Object.keys(published)])) {
+    const [older, newer] = [times(shown[job]), times(published[job])];
+    if (older && (!newer || at(older) > at(newer))) jobs[job] = older;
+    else if (newer) jobs[job] = newer;
+  }
+  return jobs;
+}
 
 /**
  * The task list as the plugin's full write would give it (plugin `screen/tasks.py` `merged`): the runs' changing fields
@@ -220,8 +248,11 @@ export class ScreenClient {
   private readonly positions = new Map<string, { readonly identity: string; readonly offset: number; readonly seq: number; readonly header: EventsHeader }>();
 
   private projectRefreshedAt = -Infinity;
-  /** The last parsed `tasks.json` and the identity of the file it was read from (an 8.7 MB list is parsed once). */
-  private tasksRead?: { readonly identity: string; readonly document: Record<string, unknown> | undefined };
+  /**
+   * The last parsed `tasks.json` and `project.json` and the identity of the file each was read from: the 9 MB list and the
+   * 0.9 MB project snapshot are parsed once per write (performance D1, H).
+   */
+  private readonly parsed = new Map<string, { readonly identity: string; readonly document: Record<string, unknown> | undefined }>();
   /** Each project-wide kind whose snapshot lacked a needed part after this extension's plugin published it, and when. */
   private readonly mismatches = new Map<string, { readonly at: number; readonly mismatch: SnapshotMismatch }>();
   /** Each agent's last conversation list and the history basis it was read under. */
@@ -244,14 +275,16 @@ export class ScreenClient {
     return helperNumbersOf((await this.shownProject())?.helpers);
   }
 
-  /** The last outcome of each plugin background job (project snapshot `background`, unit P12), as last published. */
-  public async background(): Promise<Readonly<Record<string, { readonly lastRunAt?: string; readonly finishedAt?: string }>>> {
-    const jobs = record((await this.shownProject())?.background) ?? {};
-    return Object.fromEntries(Object.entries(jobs).filter(([, value]) => record(value)).map(([job, value]) => {
-      const fields = record(value)!;
-      return [job, { ...(typeof fields.lastRunAt === "string" ? { lastRunAt: fields.lastRunAt } : {}),
-        ...(typeof fields.finishedAt === "string" ? { finishedAt: fields.finishedAt } : {}) }];
-    }));
+  /**
+   * The last outcome of each plugin background job (unit P12), as last published: the companion file
+   * `project-background.json` each job writes, or the project snapshot's `background` where that is later
+   * (`backgroundJobs`, performance H).
+   */
+  public async background(): Promise<Readonly<Record<string, JobTimes>>> {
+    let companion: Record<string, unknown> | undefined;
+    try { companion = record(await readJson(join(await this.ports.root(), PROJECT_BACKGROUND))); }
+    catch (error) { if (!isMissingFile(error) && !(error instanceof SyntaxError)) throw error; }
+    return backgroundJobs((await this.shownProject())?.background, companion?.kind === "project-background" ? companion.jobs : undefined);
   }
 
   /**
@@ -307,13 +340,7 @@ export class ScreenClient {
    * last published one, if any). A snapshot without a needed contract part (an older plugin wrote it) is not current;
    * when this extension's plugin cannot add the part either, it is read as it is and asked again at most every 30 s. */
   private async sharedSnapshot(kind: "project" | "tasks", current: () => Promise<boolean>): Promise<Record<string, unknown> | undefined> {
-    const read = async () => {
-      if (kind === "tasks") return this.mergedTasks();
-      let document: Record<string, unknown> | undefined;
-      try { document = record(await readJson(join(await this.ports.root(), `${kind}.json`))); }
-      catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) { return undefined; } throw error; }
-      return document?.kind === kind && compatibility(document) !== "unsupported" ? document : undefined;
-    };
+    const read = async () => kind === "tasks" ? this.mergedTasks() : this.shownProject();
     const shown = await read();
     const fresh = typeof shown?.freshUntil === "string" ? Date.parse(shown.freshUntil) : undefined;
     const known = this.mismatches.get(kind);
@@ -347,7 +374,7 @@ export class ScreenClient {
     const root = await this.ports.root();
     let document: Record<string, unknown> | undefined;
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      document = await this.publishedTasks(root);
+      document = await this.published(root, "tasks");
       if (!document) return undefined;
       let live: Record<string, unknown> | undefined;
       try { live = record(await readJson(join(root, TASKS_LIVE))); }
@@ -358,9 +385,12 @@ export class ScreenClient {
     return document;
   }
 
-  /** `tasks.json` as published, parsed again only when its file changed (inode, size and times, as `lstat` gives them). */
-  private async publishedTasks(root: string): Promise<Record<string, unknown> | undefined> {
-    const path = join(root, "tasks.json");
+  /**
+   * A project-wide snapshot as published (`tasks.json`, `project.json`), parsed again only when its file changed (inode,
+   * size and times, as `lstat` gives them). Callers never change the document.
+   */
+  private async published(root: string, kind: "tasks" | "project"): Promise<Record<string, unknown> | undefined> {
+    const path = join(root, `${kind}.json`);
     const identity = async () => {
       try {
         const info = await lstat(path, { bigint: true });
@@ -369,14 +399,16 @@ export class ScreenClient {
     };
     const before = await identity();
     if (!before) return undefined;
-    if (this.tasksRead?.identity === before.text) return this.tasksRead.document;
+    const kept = this.parsed.get(kind);
+    if (kept?.identity === before.text) return kept.document;
     let document: Record<string, unknown> | undefined;
     try { document = record(await readJson(path)); }
     catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) { return undefined; } throw error; }
-    document = document?.kind === "tasks" && compatibility(document) !== "unsupported" ? document : undefined;
+    document = document?.kind === kind && compatibility(document) !== "unsupported" ? document : undefined;
     const after = await identity();
     // Kept only when the file did not change while it was read and its last change is older than a file-time tick.
-    this.tasksRead = after?.text === before.text && before.changedMs < Date.now() - RACY_MS ? { identity: before.text, document } : undefined;
+    if (after?.text === before.text && before.changedMs < Date.now() - RACY_MS) this.parsed.set(kind, { identity: before.text, document });
+    else this.parsed.delete(kind);
     return document;
   }
 
@@ -392,12 +424,9 @@ export class ScreenClient {
     catch (error) { return isMissingFile(error) ? [] : undefined; }
   }
 
-  /** The project snapshot as last published, when it is of a version this extension draws. */
+  /** The project snapshot as last published, when it is of a version this extension draws (parsed once per write). */
   private async shownProject(): Promise<Record<string, unknown> | undefined> {
-    let document: Record<string, unknown> | undefined;
-    try { document = record(await readJson(join(await this.ports.root(), "project.json"))); }
-    catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) { return undefined; } throw error; }
-    return document?.kind === "project" && compatibility(document) !== "unsupported" ? document : undefined;
+    return this.published(await this.ports.root(), "project");
   }
 
   /** One page of an agent's conversation: read as it is when current, else written by `screen.py history` first. */
