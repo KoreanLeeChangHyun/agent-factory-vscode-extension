@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importTypeScript } from '../support/import-typescript.mjs';
@@ -141,56 +141,131 @@ test('the agent revision is absent only without both a snapshot and a change mar
   assert.equal(await screen.agentRevision('main-gone'), undefined, 'an unreadable snapshot is not absence');
 });
 
-async function listFixture(t) {
+async function listFixture(t, { watch = true } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'af-agent-list-'));
   const agentsRoot = join(root, 'projects', 'p', 'agents');
   await mkdir(agentsRoot, { recursive: true });
   const client = new AgentFactoryClient('/unused/exec.py', root);
   t.after(async () => { client.state.observedChildRuns.dispose(); await rm(root, { recursive: true, force: true }); });
-  client.state.locationPromise = Promise.resolve({ home: root, projectId: 'p', agentsRoot });
   let now = 0;
   client.now = () => now;
-  const lists = [];
+  // A plugin that names the list's revision from the session files it reads and answers a held one with "unchanged".
+  const lists = [], unchanged = [], known = [];
+  const revisionOf = async () => {
+    const names = (await readdir(agentsRoot, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+    const parts = await Promise.all(names.map(async name => {
+      try { const file = await lstat(join(agentsRoot, name, 'session.json'), { bigint: true }); return `${name}:${file.ino}:${file.mtimeNs}`; }
+      catch { return `${name}:-`; }
+    }));
+    return { revision: parts.join('|') || 'empty', names };
+  };
   client.command = async args => {
     assert.equal(args[0], 'list');
-    const document = { kind: 'agent-list', agents: [{ agentId: `listed-${lists.length}` }] };
+    const index = args.indexOf('--known-revision');
+    known.push(index < 0 ? undefined : args[index + 1]);
+    const { revision, names } = await revisionOf();
+    if (index >= 0 && args[index + 1] === revision) {
+      const answer = { kind: 'agent-list-unchanged', revision };
+      unchanged.push(answer);
+      return answer;
+    }
+    const document = { kind: 'agent-list', agents: names.map(agentId => ({ agentId, read: lists.length })), revision,
+      ...(watch ? { watch: { root: agentsRoot, paths: ['.', ...names.map(name => `${name}/session.json`)] } } : {}) };
     lists.push(document);
     return document;
   };
   const session = async (agentId, value) => {
     await mkdir(join(agentsRoot, agentId), { recursive: true });
-    const temporary = join(agentsRoot, agentId, '.session.json.tmp');
+    const temporary = join(root, `.${agentId}.session.json.tmp`);
     await writeFile(temporary, JSON.stringify(value));
     await rename(temporary, join(agentsRoot, agentId, 'session.json'));
   };
-  return { client, lists, session, agentsRoot, advance: ms => { now += ms; } };
+  return { client, lists, unchanged, known, session, agentsRoot, advance: ms => { now += ms; } };
 }
 
-test('the agent list is read again only when a session file changes', async t => {
-  const { client, lists, session, agentsRoot, advance } = await listFixture(t);
+test('the agent list is read again only when the plugin says it changed', async t => {
+  const { client, lists, unchanged, known, session, agentsRoot, advance } = await listFixture(t);
   await session('main-a', { agentId: 'main-a' });
   await session('work-b', { agentId: 'work-b' });
   const first = await client.listAgentsDocument();
   assert.equal(lists.length, 1);
+  assert.deepEqual(known, [undefined], 'the first read holds no revision');
   await Promise.all([client.listAgentsDocument(), client.listAgentsDocument()]);
+  assert.equal(known.length, 1, 'callers within a second share one read');
   advance(5_000);
   assert.equal(await client.listAgentsDocument(), first, 'unchanged session files keep the last list');
-  assert.equal(lists.length, 1);
+  assert.deepEqual([lists.length, unchanged.length], [1, 1], 'the plugin confirms the held revision once');
+  assert.equal(known[1], first.revision);
+  advance(1_000);
+  assert.equal(await client.listAgentsDocument(), first);
+  assert.equal(known.length, 2, 'confirmed watched files keep the list without a process');
+
   await session('work-b', { agentId: 'work-b', status: 'changed' });
   advance(1_000);
-  assert.notEqual(await client.listAgentsDocument(), first);
-  assert.equal(lists.length, 2, 'a rewritten session file reads the list again');
+  const changed = await client.listAgentsDocument();
+  assert.notEqual(changed, first);
+  assert.equal(lists.length, 2, 'a rewritten session file reads the list again at once');
+  advance(1_000);
+  assert.equal(await client.listAgentsDocument(), changed);
+  assert.equal(known.length, 3, 'the same files keep their identities taken before the read');
+
   await session('work-c', { agentId: 'work-c' });
   advance(1_000);
-  await client.listAgentsDocument();
-  assert.equal(lists.length, 3, 'a new agent reads the list again');
+  assert.ok((await client.listAgentsDocument()).agents.some(agent => agent.agentId === 'work-c'), 'a new agent shows at once');
+  assert.equal(lists.length, 3);
   await rm(join(agentsRoot, 'work-c'), { recursive: true });
   advance(1_000);
-  await client.listAgentsDocument();
-  assert.equal(lists.length, 4, 'a deleted agent reads the list again');
+  assert.ok(!(await client.listAgentsDocument()).agents.some(agent => agent.agentId === 'work-c'), 'a deleted agent goes at once');
+  assert.equal(lists.length, 4);
+
+  // A change of a watched file that leaves the list the same costs only the small answer.
+  const kept = await (async () => { advance(1_000); return client.listAgentsDocument(); })();
+  await writeFile(join(agentsRoot, '.lock'), '');
+  advance(1_000);
+  const before = unchanged.length;
+  assert.equal(await client.listAgentsDocument(), kept);
+  assert.deepEqual([lists.length, unchanged.length], [4, before + 1]);
+
   client.state.invalidateDeletedHistory();
   await client.listAgentsDocument();
   assert.equal(lists.length, 5, 'a deletion through the window forgets the list');
+  assert.equal(known.at(-1), undefined);
+});
+
+test('a plugin that names no list revision is asked for the whole list each time', async t => {
+  const { client, lists, known, session, advance } = await listFixture(t);
+  client.command = async args => { known.push(args); const document = { kind: 'agent-list', agents: [] }; lists.push(document); return document; };
+  await session('main-a', { agentId: 'main-a' });
+  await client.listAgentsDocument();
+  advance(1_000);
+  await client.listAgentsDocument();
+  assert.equal(lists.length, 2);
+  assert.ok(known.every(args => !args.includes('--known-revision')), 'no revision is sent to a plugin that names none');
+});
+
+test('a list without watched files asks the plugin with its revision each time', async t => {
+  const { client, lists, unchanged, session, advance } = await listFixture(t, { watch: false });
+  await session('main-a', { agentId: 'main-a' });
+  const first = await client.listAgentsDocument();
+  advance(1_000);
+  assert.equal(await client.listAgentsDocument(), first);
+  assert.deepEqual([lists.length, unchanged.length], [1, 1]);
+});
+
+test('a watch naming a file outside its root is not followed', async t => {
+  const { client, lists, unchanged, session, advance, agentsRoot } = await listFixture(t);
+  const command = client.command;
+  client.command = async args => {
+    const answer = await command(args);
+    return answer.kind === 'agent-list' ? { ...answer, watch: { root: agentsRoot, paths: ['../../escape'] } } : answer;
+  };
+  await session('main-a', { agentId: 'main-a' });
+  await client.listAgentsDocument();
+  advance(1_000);
+  await client.listAgentsDocument();
+  advance(1_000);
+  await client.listAgentsDocument();
+  assert.deepEqual([lists.length, unchanged.length], [1, 2], 'without a valid watch every read asks the plugin');
 });
 
 test('a folder listing read well after its last change is kept until its signature changes', async t => {

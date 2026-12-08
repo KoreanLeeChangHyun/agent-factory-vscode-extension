@@ -95,6 +95,38 @@ globalThis.AgentFactoryChat.maestroWorkerIndex = function (assignments) {
       current, ended, active };
   });
 };
+// The worker index of a task list, computed again only where the list changed (it took about 5 ms of every conductor
+// repaint over 454 briefs, measured 2026-12-08). A refresh keeps the object of every unchanged brief (control-center.js
+// heldAfter), so a brief's assignment rows are kept by its object, and a worker whose rows are all the same objects keeps
+// its entry. The result's rows equal maestroWorkers(entries).map(assignmentRow) and its index maestroWorkerIndex over them;
+// assignmentRow must depend on its assignment alone.
+globalThis.AgentFactoryChat.maestroWorkerIndexer = function (assignmentRow) {
+  const rowsByEntry = new WeakMap();
+  let workers = new Map(), last;
+  return function (entries) {
+    if (last?.entries === entries) return last;
+    const all = [], byAgent = new Map();
+    for (const entry of entries) {
+      let rows = rowsByEntry.get(entry);
+      if (!rows) { rows = globalThis.AgentFactoryChat.maestroWorkers([entry]).map(assignmentRow); rowsByEntry.set(entry, rows); }
+      for (const row of rows) {
+        all.push(row);
+        const group = byAgent.get(row.agentId);
+        if (group) group.push(row); else byAgent.set(row.agentId, [row]);
+      }
+    }
+    const next = new Map();
+    const index = [...byAgent].map(([agentId, rows]) => {
+      const kept = workers.get(agentId);
+      const worker = kept && kept.rows.length === rows.length && kept.rows.every((row, at) => row === rows[at])
+        ? kept.worker : globalThis.AgentFactoryChat.maestroWorkerIndex(rows)[0];
+      next.set(agentId, { rows, worker });
+      return worker;
+    });
+    workers = next; last = { entries, rows: all, index };
+    return last;
+  };
+};
 // Short assignment purpose from a recorded task title, by rule only: nothing is added, guessed or counted.
 // Briefs often open with who asked ("사용자님이 … 승인하셨습니다.") and end as an instruction ("…을 구현하십시오.");
 // the list shows the task's own first clause as a headline. The full title stays in the tooltip and the detail.

@@ -40,7 +40,7 @@ import { MANAGED_ID, readRecord, readRecordOrUndefined } from "../records/record
 import type { ChildAgentSession, ConversationCompaction, ConversationHistory, HandoffStatus, MainAgentSession, MainSessionSummary, RevisionLimitDecision, RunAcceptance, RunResult, RunStatus, RunUpdates, RuntimeImageInput, WorkerCommandResult, WorkerCommandTarget } from "../records/types";
 import { listLogRuns, readRunLogs, type LogCatalog, type LogPage, type LogQuery, type RunLogPorts } from "../runs/logs";
 import * as children from "./children";
-import { ClientState, type Capabilities, type ClientCore, type LatestRunInfo, type RuntimeLocation } from "./client-core";
+import { ClientState, keptAgentList, watchedIdentities, type Capabilities, type ClientCore, type LatestRunInfo, type RuntimeLocation } from "./client-core";
 import * as composer from "./composer";
 import type { PreparedComposerDispatch } from "./composer";
 import * as controlCenter from "./control-center";
@@ -262,27 +262,27 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public listSessions(): Promise<readonly MainAgentSession[]> { return conversations.listSessions(this); }
   public sessionSummaries(): Promise<readonly MainSessionSummary[] | undefined> { return conversations.sessionSummaries(this); }
   /**
-   * Every agent's session (`exec.py list`). The list is made of the agents' session records, each written by an atomic
-   * replace, so their signature tells whether it changed: an unchanged signature keeps the last list without a
-   * process, and callers within a second share one read.
+   * Every agent's session (`exec.py list`). The plugin names the list's revision and the files whose identity holds it:
+   * while they are unchanged the last list is kept without a process; once any differs the plugin is asked with the
+   * revision held and answers `agent-list-unchanged` instead of the whole list when nothing it prints changed. Callers
+   * within a second share one read.
    */
   public listAgentsDocument(): Promise<Record<string, unknown>> {
     return this.state.agentListCache.get(this.projectRoot, async () => {
-      const before = await this.sessionFilesSignature();
       const kept = this.state.agentList;
-      if (before !== undefined && kept?.signature === before) return kept.document;
-      const document = await this.command(["list", "--project-root", this.projectRoot]);
-      // A session written while the list was read leaves no signature to keep the list under.
-      const after = before === undefined ? undefined : await this.sessionFilesSignature();
-      this.state.agentList = after !== undefined && after === before ? { signature: before, document } : undefined;
+      // Taken before asking: a write after this read shows as a difference at the next comparison, never hides.
+      const identities = kept?.watch ? await watchedIdentities(kept.watch).catch(() => undefined) : undefined;
+      if (kept && identities !== undefined && identities === kept.identities) return kept.document;
+      const measured = kept?.watch && identities !== undefined ? { watch: kept.watch, value: identities } : undefined;
+      const answer = await this.command(["list", "--project-root", this.projectRoot, ...(kept ? ["--known-revision", kept.revision] : [])]);
+      if (kept && answer.kind === "agent-list-unchanged" && answer.revision === kept.revision) {
+        this.state.agentList = { ...kept, ...(measured ? { identities: measured.value } : {}) };
+        return kept.document;
+      }
+      const document = answer.kind === "agent-list-unchanged" ? await this.command(["list", "--project-root", this.projectRoot]) : answer;
+      this.state.agentList = keptAgentList(document, answer === document ? measured : undefined);
       return document;
     });
-  }
-
-  /** The session files' signature (`ScreenClient.sessionsSignature`) once the runtime location is known; the first
-   * list resolves it, so this read starts no process of its own. */
-  private async sessionFilesSignature(): Promise<string | undefined> {
-    return this.state.locationPromise ? this.screen.sessionsSignature().catch(() => undefined) : undefined;
   }
 
   // The composer: capabilities and sending (composer.ts).

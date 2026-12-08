@@ -6,11 +6,14 @@
  * plugin scripts through the one client object.
  */
 import type { Dirent } from "node:fs";
+import { lstat } from "node:fs/promises";
+import { isAbsolute, join, normalize } from "node:path";
 import { AsyncCache } from "../../../../common/async-cache";
 import type { WorkProfile } from "../../../../common/types/agent-models";
 import type { ExecutionCapabilities, ExecutionOptions } from "../../../../common/types/agent-runtime";
 import type { ProjectTaskEntry, TeamActivity } from "../../../../protocol/messages";
 import type { ScreenClient } from "../../screen/screen-client";
+import { isMissingFile } from "../managed-files";
 import type { ProcessOutput } from "../records/process";
 import type { ChildAgentReference, ChildAgentSession, ContextUsageSnapshot, ConversationHistory, MainAgentSession, PlanProgress, RunResult, RunStatus, RuntimeImageInput } from "../records/types";
 import { ObservedRunCache } from "../runs/observed-run-cache";
@@ -50,14 +53,62 @@ export interface ChildProjection {
   readonly activities: Map<string, { order: number; activity?: TeamActivity; at?: string }>;
 }
 
+/** The files `exec.py list` names: while none of their identities changes, the list it printed cannot change. */
+export interface AgentListWatch { readonly root: string; readonly paths: readonly string[] }
+
+/** The last agent list with its revision; `identities` were taken before the plugin last confirmed that revision. */
+export interface KeptAgentList {
+  readonly document: Record<string, unknown>;
+  readonly revision: string;
+  readonly watch?: AgentListWatch;
+  readonly identities?: string;
+}
+
+/** The list's revision and watch from an `agent-list` answer; undefined from a plugin that names no revision. */
+export function keptAgentList(document: Record<string, unknown>, identities?: { readonly watch: AgentListWatch; readonly value: string }): KeptAgentList | undefined {
+  const revision = document.revision;
+  if (document.kind !== "agent-list" || typeof revision !== "string" || !revision) return undefined;
+  const watch = agentListWatch(document.watch);
+  // Identities taken before the plugin read this list still describe it when it names the same files.
+  const same = watch && identities && watch.root === identities.watch.root && watch.paths.length === identities.watch.paths.length
+    && watch.paths.every((path, index) => path === identities.watch.paths[index]);
+  return { document, revision, ...(watch ? { watch } : {}), ...(same ? { identities: identities.value } : {}) };
+}
+
+function agentListWatch(value: unknown): AgentListWatch | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { root, paths } = value as Record<string, unknown>;
+  if (typeof root !== "string" || !isAbsolute(root) || !Array.isArray(paths)) return undefined;
+  const relative = paths.filter((path): path is string => typeof path === "string" && path.length > 0 && !isAbsolute(path)
+    && !normalize(path).split(/[\\/]/).includes(".."));
+  return relative.length === paths.length ? { root, paths: relative } : undefined;
+}
+
+/**
+ * The identity of every watched file (device, inode, size and times, read with `lstat` only); a missing file has one
+ * too. The extension only compares it with the last one: what the files are is the plugin's to say.
+ */
+export async function watchedIdentities(watch: AgentListWatch): Promise<string> {
+  const identities = await Promise.all(watch.paths.map(async path => {
+    try {
+      const file = await lstat(join(watch.root, path), { bigint: true });
+      return `${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
+    } catch (error) {
+      if (isMissingFile(error)) return "-";
+      throw error;
+    }
+  }));
+  return identities.join("|");
+}
+
 /** The caches and observations every feature of the client shares. */
 export class ClientState {
   public readonly worktreeAgents = new Set<string>();
   public readonly capabilityCache = new AsyncCache<Capabilities>(30_000);
   public readonly statusCache = new AsyncCache<RunStatus>(0, 64);
   public readonly agentListCache: AsyncCache<Record<string, unknown>>;
-  /** The last `exec.py list` and the session files' signature it was read under (`listAgentsDocument`). */
-  public agentList?: { readonly signature: string; readonly document: Record<string, unknown> };
+  /** The last `exec.py list`, its revision and the files the plugin named to watch for its change (`listAgentsDocument`). */
+  public agentList?: KeptAgentList;
   public readonly childSessionCache = new AsyncCache<readonly ChildAgentSession[]>(0, 64);
   /** Referenced agent IDs the full list also lacked, until the given time; they no longer trigger a list per refresh. */
   public readonly absentSessions = new Map<string, number>();

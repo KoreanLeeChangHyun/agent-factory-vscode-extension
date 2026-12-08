@@ -647,28 +647,6 @@ export class ScreenClient {
     return typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0 ? revision : undefined;
   }
 
-  /**
-   * The identity of every agent's session record (`exec.py list` prints them): the agents folder and each
-   * `session.json` file's inode, size and times, read with `lstat` only. The plugin replaces a session record by an
-   * atomic rename, so any write gives a new identity. Undefined when the agents folder is missing or not a folder.
-   */
-  public async sessionsSignature(): Promise<string | undefined> {
-    const agentsRoot = resolve(await this.ports.root(), "..", "agents");
-    const folder = await lstat(agentsRoot, { bigint: true });
-    if (!folder.isDirectory()) return undefined;
-    const names = (await readdir(agentsRoot, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-    const files = await Promise.all(names.map(async name => {
-      try {
-        const file = await lstat(join(agentsRoot, name, "session.json"), { bigint: true });
-        return `${name}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
-      } catch (error) {
-        if (isMissingFile(error)) return `${name}:-`;
-        throw error;
-      }
-    }));
-    return `${folder.ino}:${folder.mtimeNs}|${files.join("|")}`;
-  }
-
   /** A page already kept under the agent's current history basis, or undefined. */
   private async storedPage(agentId: string, basis: string, request: HistoryPageRequest): Promise<HistorySnapshot | undefined> {
     const path = join(await this.ports.root(), "history", agentId, basis, `${pageKey(request)}.json`);

@@ -389,6 +389,11 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   }
   const activityTime = run => run?.finishedAt || run?.updatedAt || run?.startedAt || run?.acceptedAt;
   const latestRun = runs => [...(runs || [])].sort((left, right) => String(activityTime(left) || "").localeCompare(String(activityTime(right) || ""))).at(-1); c.latestRun = latestRun;
+  // A worker assignment as a row: its newest run, recorded state and activity time; from the assignment alone.
+  const indexWorkers = app.maestroWorkerIndexer(value => {
+    const run = latestRun(value.runs);
+    return { ...value, run, status: app.maestroAssignment(value.task, run), at: activityTime(run) || value.entry.updatedAt };
+  });
   // A running row shows how long its run has been executing; anything else shows when it last changed.
   function timeLabel(run, fallback) {
     const element = node("span", undefined, "maestro-time");
@@ -531,7 +536,6 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const historyScroll = detail.querySelector(".maestro-worker-history-block")?.scrollTop || 0;
     const historyFocused = focused?.classList?.contains("maestro-worker-history-block");
     const mainIds = [...new Set(entries.map(entry => entry.mainAgentId).filter(Boolean))];
-    const assignments = app.maestroWorkers(entries);
     function options(element, values, value) {
       if (!element) return;
       if (element.options.length !== values.length || values.some(([id, label], index) => element.options[index]?.value !== id || element.options[index]?.textContent !== label)) {
@@ -567,13 +571,9 @@ globalThis.AgentFactoryChat.maestro = function (host) {
         .join(" ").toLocaleLowerCase().includes(needle));
     const visible = rows.filter(value => matches(value)
       && (!selectedStatuses().length || selectedStatuses().includes(value.status)));
-    const workerRows = assignments.map(value => {
-      const run = latestRun(value.runs);
-      return { ...value, run, status: app.maestroAssignment(value.task, run), at: activityTime(run) || value.entry.updatedAt };
-    });
     updateFilterCount();
     positionFilterPopover();
-    const workerIndex = app.maestroWorkerIndex(workerRows);
+    const { rows: workerRows, index: workerIndex } = indexWorkers(entries);
     // The plugin's team roster (when the runtime has it) adds what the task records cannot say: who is held by a decision
     // or a failed loop, queued work, and the model of runs outside tasks. Only recorded values are used.
     const roster = state.team?.status === "ok" ? new Map(state.team.workers.map(item => [item.agentId, item])) : undefined;

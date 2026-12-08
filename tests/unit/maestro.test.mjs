@@ -336,6 +336,29 @@ test('worker index names the model and first assignment, lists every open task a
   assert.equal(ended.purposeReason,'');
 });
 
+test('worker indexer gives the uncached index and recomputes only the workers of changed briefs',async()=>{
+  const context={AgentFactoryRunStatus};await loadMaestro(context);const app=context.AgentFactoryChat;
+  const assignmentRow=value=>{const run=value.runs.at(-1);return {...value,run,status:app.maestroAssignment(value.task,run),at:run?.updatedAt||value.entry.updatedAt};};
+  const uncached=entries=>({rows:[...app.maestroWorkers(entries).map(assignmentRow)],index:[...app.maestroWorkerIndex(app.maestroWorkers(entries).map(assignmentRow))]});
+  const brief=(id,agentId,status,at)=>({id:'flow-'+id,status:'active',updatedAt:at,tasks:[{id,title:'Task '+id,workAgentId:agentId,workStatus:status,
+    runs:[{agentId,runId:'run-'+id,role:'work',status,updatedAt:at,model:'model-'+id}]}]});
+  const first=[brief('a1','worker-a','running','2026-12-08T01:00:00Z'),brief('b1','worker-b','completed','2026-12-08T02:00:00Z'),brief('a2','worker-a','completed','2026-12-08T03:00:00Z')];
+  const index=app.maestroWorkerIndexer(assignmentRow);
+  const once=index(first);
+  assert.deepEqual({rows:[...once.rows],index:[...once.index]},uncached(first));
+  assert.equal(index(first),once,'The same task list is not indexed again');
+  // A refresh replaces one brief of worker-b and keeps the other objects (control-center.js heldAfter).
+  const second=[first[0],brief('b1','worker-b','failed','2026-12-08T04:00:00Z'),first[2]];
+  const twice=index(second);
+  assert.deepEqual({rows:[...twice.rows],index:[...twice.index]},uncached(second));
+  assert.equal(twice.index[0],once.index[0],'A worker whose briefs are unchanged keeps its entry');
+  assert.notEqual(twice.index[1],once.index[1]);assert.equal(twice.index[1].status,'failed','A changed brief is indexed again');
+  // A brief that moves or disappears changes the worker's rows, so the worker is indexed again.
+  const third=[first[2],second[1]];
+  assert.deepEqual((({rows,index})=>({rows:[...rows],index:[...index]}))(index(third)),uncached(third));
+  assert.equal(index(third).index[0].current.length,0,'worker-a lost its running brief');
+});
+
 test('purpose and result lines shorten recorded text by rule without adding facts',async()=>{
   const context={AgentFactoryRunStatus};await loadMaestro(context);
   const {maestroPurpose:purpose,maestroResultLine:result}=context.AgentFactoryChat;
