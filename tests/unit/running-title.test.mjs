@@ -64,3 +64,24 @@ test("closing one panel stops its animation without affecting another", () => {
   assert.equal(timers.size, 1);
   b.dispose();
 });
+
+test("running tabs share one timer and each keeps its own frames", () => {
+  const { RunningTitle, timers, tick } = harness();
+  const frames = { a: [], b: [], c: [] };
+  const titles = Object.fromEntries(Object.keys(frames).map(name => [name, new RunningTitle(() => name, (_value, frame) => frames[name].push(frame))]));
+  titles.a.setRunning(true);
+  tick();
+  titles.b.setRunning(true);
+  titles.c.setRunning(true);
+  assert.equal(timers.size, 1, "three running tabs wake one timer");
+  for (let i = 0; i < 6; i++) tick();
+  assert.deepEqual(frames.a, [0, 1, 2, 3, 4, 5, 0, 1]);
+  assert.deepEqual(frames.b, [0, 1, 2, 3, 4, 5, 0]);
+  titles.b.setRunning(false);
+  tick();
+  assert.equal(frames.b.at(-1), undefined, "a stopped tab shows its idle icon and no longer advances");
+  assert.equal(frames.c.at(-1), 1);
+  titles.a.dispose();
+  titles.c.dispose();
+  assert.equal(timers.size, 0);
+});

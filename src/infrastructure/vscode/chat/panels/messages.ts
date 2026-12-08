@@ -143,6 +143,9 @@ export class ChatMessages {
       case "image.displayed":
         managed.controller?.imageDisplayed(message.runId, message.imageId, message.digest, message.displayed);
         return;
+      case "chat.output.resync":
+        managed.controller?.republishOutput(message.id);
+        return;
       case "image.resolve":
         await this.host.post(managed.panel, { type: "image.resolved", href: message.href, src: await readMarkdownImage(message.href, [...(managed.worktree ? [managed.worktree.workingDirectory] : []), ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath)]) });
         return;

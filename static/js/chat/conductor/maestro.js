@@ -19,6 +19,12 @@ globalThis.AgentFactoryChat.maestro = function (host) {
   const splitter = document.getElementById("maestro-splitter");
   const list = document.getElementById("maestro-tasks"); c.list = list;
   const detail = document.getElementById("maestro-detail"); c.detail = detail;
+  // The list is drawn only while it has a box: the control center keeps it hidden behind the work screen, where it was
+  // rebuilt on every 5-second refresh (measured 2026-12-08: about 40 ms per refresh for 443 task cards). The detail
+  // still follows every refresh. A list that skipped refreshes is drawn from the latest records when it is shown again.
+  let listStale = false;
+  const listShown = () => list.checkVisibility ? list.checkVisibility() : list.getClientRects().length > 0;
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (listStale && listShown()) render(); }).observe(list);
   const scope = document.getElementById("maestro-scope");
   const statusOptions = document.getElementById("maestro-status-options");
   const statusSummary = document.getElementById("maestro-status-summary");
@@ -504,7 +510,8 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const filter = state.centerFilter || {};
     const workers = state.centerView === "workers";
     const key = [entries, state.centerSelection, state.centerFilter, state.centerView, state.centerDetailOpen, state.workerOrder, c.orderError, loading, error, notice, observedAt, t("maestro.center"), state.team, state.centerScope, state.hiddenWorkers, teamHistoryVersion];
-    if (c.renderKey && key.every((value, i) => value === c.renderKey[i])) return;
+    const drawList = listShown();
+    if (c.renderKey && key.every((value, i) => value === c.renderKey[i]) && !(listStale && drawList)) return;
     // Native <details> toggle events are queued; capture actual open state before a fast refresh replaces nodes.
     for (const group of detail.querySelectorAll(".maestro-group")) {
       const groupKey = group.querySelector(":scope > summary")?.dataset.centerGroup;
@@ -609,92 +616,95 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     const total = workers ? listedWorkers.length : rows.length;
     if (workerCount) workerCount.textContent = workers ? String(total) : "";
     workerView?.setAttribute("aria-label", workers ? t("maestro.workers") + " " + total : t("maestro.workers"));
-    const anchor = c.listAnchor();
-    // Observations rebuild rows; preserve only the same recorded run's status pulse.
-    const motion = new Map();
-    for (const badge of list.querySelectorAll("[data-worker-motion-key]")) {
-      const pulse = badge.getAnimations({ subtree: true }).find(animation => animation.animationName === "af-status-pulse");
-      if (pulse && typeof pulse.currentTime === "number") motion.set(badge.dataset.workerMotionKey,
-        { time: pulse.currentTime, at: document.timeline.currentTime, running: pulse.playState === "running" });
-    }
-    list.replaceChildren();
-    if (notice) {
-      const message = node("p", notice, "maestro-list-notice");
-      message.setAttribute("role", "status");
-      list.append(message);
-    }
-    if (error && entries.length) {
-      const problem = node("p", t("maestro.error", error), "maestro-error maestro-list-notice");
-      problem.setAttribute("role", "status");
-      list.append(problem);
-    }
-    const filtered = Boolean(filter.search || selectedStatuses().length || filter.scope);
-    const order = (left, right) => String(right.at || "").localeCompare(String(left.at || ""));
-    const sectionOf = value => app.maestroSection(value.status, value.at, now);
-    const rank = value => sections.indexOf(sectionOf(value));
-    // Worker view: one list of workers, each with its assigned task and result. Work-area domains were removed
-    // (Human decision 2026-11-05); status and time order the rows, and a saved order (moved by the Human) wins.
-    if (workers && c.orderError) { const problem = node("p", c.orderError, "maestro-error maestro-drag-error maestro-order-error"); problem.setAttribute("role", "alert"); list.append(problem); }
-    if (workers && shown.length) {
-      list.append(c.workerListHeader());
-      const members = shown.slice();
-      // One row per worker: the worker first, then its latest task; running work leads, then the latest activity.
-      // A saved order (moved by the Human) wins over that; workers it does not name yet keep the usual order and lead.
-      const sorted = members.sort((left, right) => rank(left) - rank(right) || order(left, right));
-      // Two workers with the same model and purpose in one group get a running number; each row still links by agent ID.
-      // The number follows the usual order, so moving a row never renumbers the workers.
-      const seen = new Map(), duplicate = new Map();
-      for (const worker of sorted) {
-        const key = JSON.stringify([c.workerName(worker), worker.primaryShort]);
-        const count = sorted.filter(other => JSON.stringify([c.workerName(other), other.primaryShort]) === key).length;
-        seen.set(key, (seen.get(key) || 0) + 1);
-        duplicate.set(worker.agentId, count > 1 ? seen.get(key) : 0);
+    const anchor = drawList ? c.listAnchor() : undefined;
+    listStale = !drawList;
+    if (drawList) {
+      // Observations rebuild rows; preserve only the same recorded run's status pulse.
+      const motion = new Map();
+      for (const badge of list.querySelectorAll("[data-worker-motion-key]")) {
+        const pulse = badge.getAnimations({ subtree: true }).find(animation => animation.animationName === "af-status-pulse");
+        if (pulse && typeof pulse.currentTime === "number") motion.set(badge.dataset.workerMotionKey,
+          { time: pulse.currentTime, at: document.timeline.currentTime, running: pulse.playState === "running" });
       }
-      const arranged = app.maestroArrange(sorted, workerOrder());
-      const place = { group: arranged.map(worker => worker.agentId), known: workerIndex.map(worker => worker.agentId) };
-      for (const worker of arranged) list.append(c.workerRowFor({ ...worker, duplicate: duplicate.get(worker.agentId) }, selected, place));
-    }
-    // Workers known only from team records (runs outside any task): one collapsible group after the listed workers.
-    if (teamOnly.length) {
-      const key = JSON.stringify(["team-only"]);
-      const open = Boolean(needle) || state.centerCollapsed?.[key] === false;
-      if (!(workers && shown.length)) list.append(c.workerListHeader());
-      list.append(c.groupHeader(key, t("maestro.teamOnly"), teamOnly.length, open, t("maestro.teamOnlyNote")));
-      if (open) for (const item of teamOnly) list.append(c.teamOnlyRow(item));
-    }
-    // Task view: a kanban board with one column per recorded task state; assignees are card details.
-    if (!workers && shown.length) {
-      const board = node("div", undefined, "maestro-board");
-      board.setAttribute("role", "group");
-      board.setAttribute("aria-label", t("maestro.tasks"));
-      for (const [columnId, members] of c.columns.map(([id, states]) => [id, shown.filter(value => states.includes(value.status)).sort(order)])) {
-        if (columnId === "unknown" && !members.length) continue;
-        const column = node("section", undefined, "maestro-column");
-        column.dataset.column = columnId;
-        const heading = node("h3", undefined, "maestro-column-title");
-        heading.append(node("span", t("maestro.column." + columnId)), node("span", String(members.length), "maestro-count"));
-        const cards = node("div", undefined, "maestro-cards");
-        for (const value of members) cards.append(c.cardFor(value, selected));
-        if (!members.length) cards.append(node("p", t("maestro.none"), "maestro-column-empty"));
-        column.append(heading, cards);
-        board.append(column);
+      list.replaceChildren();
+      if (notice) {
+        const message = node("p", notice, "maestro-list-notice");
+        message.setAttribute("role", "status");
+        list.append(message);
       }
-      list.append(board);
-    }
-    if (!shown.length && !teamOnly.length && (loading || error || activeOnly || !entries.length)) {
-      const empty = node("div", undefined, "maestro-empty");
-      empty.append(loading ? globalThis.AgentFactoryLoading.skeleton(t("maestro.loading"), 4) : node("p", error ? t("maestro.error", error) : activeOnly && entries.length ? t("maestro.scopeActiveEmpty") : t("maestro.noRecords")));
-      if (!loading && activeOnly && entries.length) empty.append(button(t("maestro.scopeShowAll"), () => { setScope("all"); scopeAll?.focus(); }, "maestro-button"));
-      if (!loading && entries.length && filtered) empty.append(button(t("maestro.clearFilters"), () => {
-        state.centerFilter = {}; c.renderKey = undefined; render(); persist(false); search.focus();
-      }, "maestro-button"));
-      list.append(empty);
-    }
-    for (const badge of list.querySelectorAll("[data-worker-motion-key]")) {
-      const saved = motion.get(badge.dataset.workerMotionKey);
-      if (!saved) continue;
-      const pulse = badge.getAnimations({ subtree: true }).find(animation => animation.animationName === "af-status-pulse");
-      if (pulse) pulse.currentTime = saved.time + (saved.running ? document.timeline.currentTime - saved.at : 0);
+      if (error && entries.length) {
+        const problem = node("p", t("maestro.error", error), "maestro-error maestro-list-notice");
+        problem.setAttribute("role", "status");
+        list.append(problem);
+      }
+      const filtered = Boolean(filter.search || selectedStatuses().length || filter.scope);
+      const order = (left, right) => String(right.at || "").localeCompare(String(left.at || ""));
+      const sectionOf = value => app.maestroSection(value.status, value.at, now);
+      const rank = value => sections.indexOf(sectionOf(value));
+      // Worker view: one list of workers, each with its assigned task and result. Work-area domains were removed
+      // (Human decision 2026-11-05); status and time order the rows, and a saved order (moved by the Human) wins.
+      if (workers && c.orderError) { const problem = node("p", c.orderError, "maestro-error maestro-drag-error maestro-order-error"); problem.setAttribute("role", "alert"); list.append(problem); }
+      if (workers && shown.length) {
+        list.append(c.workerListHeader());
+        const members = shown.slice();
+        // One row per worker: the worker first, then its latest task; running work leads, then the latest activity.
+        // A saved order (moved by the Human) wins over that; workers it does not name yet keep the usual order and lead.
+        const sorted = members.sort((left, right) => rank(left) - rank(right) || order(left, right));
+        // Two workers with the same model and purpose in one group get a running number; each row still links by agent ID.
+        // The number follows the usual order, so moving a row never renumbers the workers.
+        const seen = new Map(), duplicate = new Map();
+        for (const worker of sorted) {
+          const key = JSON.stringify([c.workerName(worker), worker.primaryShort]);
+          const count = sorted.filter(other => JSON.stringify([c.workerName(other), other.primaryShort]) === key).length;
+          seen.set(key, (seen.get(key) || 0) + 1);
+          duplicate.set(worker.agentId, count > 1 ? seen.get(key) : 0);
+        }
+        const arranged = app.maestroArrange(sorted, workerOrder());
+        const place = { group: arranged.map(worker => worker.agentId), known: workerIndex.map(worker => worker.agentId) };
+        for (const worker of arranged) list.append(c.workerRowFor({ ...worker, duplicate: duplicate.get(worker.agentId) }, selected, place));
+      }
+      // Workers known only from team records (runs outside any task): one collapsible group after the listed workers.
+      if (teamOnly.length) {
+        const key = JSON.stringify(["team-only"]);
+        const open = Boolean(needle) || state.centerCollapsed?.[key] === false;
+        if (!(workers && shown.length)) list.append(c.workerListHeader());
+        list.append(c.groupHeader(key, t("maestro.teamOnly"), teamOnly.length, open, t("maestro.teamOnlyNote")));
+        if (open) for (const item of teamOnly) list.append(c.teamOnlyRow(item));
+      }
+      // Task view: a kanban board with one column per recorded task state; assignees are card details.
+      if (!workers && shown.length) {
+        const board = node("div", undefined, "maestro-board");
+        board.setAttribute("role", "group");
+        board.setAttribute("aria-label", t("maestro.tasks"));
+        for (const [columnId, members] of c.columns.map(([id, states]) => [id, shown.filter(value => states.includes(value.status)).sort(order)])) {
+          if (columnId === "unknown" && !members.length) continue;
+          const column = node("section", undefined, "maestro-column");
+          column.dataset.column = columnId;
+          const heading = node("h3", undefined, "maestro-column-title");
+          heading.append(node("span", t("maestro.column." + columnId)), node("span", String(members.length), "maestro-count"));
+          const cards = node("div", undefined, "maestro-cards");
+          for (const value of members) cards.append(c.cardFor(value, selected));
+          if (!members.length) cards.append(node("p", t("maestro.none"), "maestro-column-empty"));
+          column.append(heading, cards);
+          board.append(column);
+        }
+        list.append(board);
+      }
+      if (!shown.length && !teamOnly.length && (loading || error || activeOnly || !entries.length)) {
+        const empty = node("div", undefined, "maestro-empty");
+        empty.append(loading ? globalThis.AgentFactoryLoading.skeleton(t("maestro.loading"), 4) : node("p", error ? t("maestro.error", error) : activeOnly && entries.length ? t("maestro.scopeActiveEmpty") : t("maestro.noRecords")));
+        if (!loading && activeOnly && entries.length) empty.append(button(t("maestro.scopeShowAll"), () => { setScope("all"); scopeAll?.focus(); }, "maestro-button"));
+        if (!loading && entries.length && filtered) empty.append(button(t("maestro.clearFilters"), () => {
+          state.centerFilter = {}; c.renderKey = undefined; render(); persist(false); search.focus();
+        }, "maestro-button"));
+        list.append(empty);
+      }
+      for (const badge of list.querySelectorAll("[data-worker-motion-key]")) {
+        const saved = motion.get(badge.dataset.workerMotionKey);
+        if (!saved) continue;
+        const pulse = badge.getAnimations({ subtree: true }).find(animation => animation.animationName === "af-status-pulse");
+        if (pulse) pulse.currentTime = saved.time + (saved.running ? document.timeline.currentTime - saved.at : 0);
+      }
     }
     const chosen = selected?.workflowId ? rows.find(value => value.entry.id === selected.workflowId && value.task.id === selected?.taskId) : undefined;
     const chosenWorker = workers && selected?.agentId && !selected.workflowId ? teamWorkers.find(worker => worker.agentId === selected.agentId) : undefined;
@@ -735,7 +745,7 @@ globalThis.AgentFactoryChat.maestro = function (host) {
     detail.scrollTop = detailScroll;
     const history = detail.querySelector(".maestro-worker-history-block");
     if (history) history.scrollTop = historyScroll;
-    c.restoreListAnchor(anchor, listScroll);
+    if (drawList) c.restoreListAnchor(anchor, listScroll);
     if (fieldFocus && detail.querySelector("#" + CSS.escape(fieldFocus.id))?.disabled === false) {
       const field = detail.querySelector("#" + CSS.escape(fieldFocus.id));
       field.focus({ preventScroll: true });

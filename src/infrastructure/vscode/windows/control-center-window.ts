@@ -16,7 +16,7 @@ import { describeError, diagnostics } from "../../../common/diagnostics";
 const log = diagnostics("host.control");
 import type { NoteDraft, NoteStore } from "../settings/note-store";
 import type { NoteAttachmentStore } from "../attachments/note-attachment-store";
-import { DisplayPrefs, DocumentsHost, FlowRecordsHost, NotesHost, TeamScreenHost, DOCS_TREE_KEY, FLOW_COLLAPSED_KEY, TAB_ORDER_KEY, CONTROL_CENTER_VIEW_TYPE, CONTROL_CENTER_VIEWS,
+import { DisplayPrefs, DocumentsHost, FlowRecordsHost, NotesHost, ProjectTaskTracker, TeamScreenHost, DOCS_TREE_KEY, FLOW_COLLAPSED_KEY, TAB_ORDER_KEY, CONTROL_CENTER_VIEW_TYPE, CONTROL_CENTER_VIEWS,
   VIEW_TITLES, centerKey, debugTargetId, normalizedRoot, workView, type ControlCenterView, type NotesSelection, type TeamRecords, type WorkerControl } from "../../../modules/control-center";
 import type { ConversationFlow } from "../../../modules/chat";
 import { taskEntryHelpers } from "../../../modules/helpers";
@@ -78,9 +78,9 @@ interface Center {
   closed: boolean;
   ready: boolean;
   refreshing: boolean;
-  /** The last posted list snapshot; an identical read is not posted again (the view keeps its DOM, scroll and focus). */
-  lastPosted?: string;
-  /** A manual refresh always answers, even when nothing changed. */
+  /** The task list this screen holds; a refresh posts only the briefs that changed since (the view keeps its DOM, scroll and focus). */
+  readonly tasks: ProjectTaskTracker;
+  /** A manual or visibility refresh rereads the roster and always answers, even when nothing changed. */
   forcePost?: boolean;
   team?: { readonly roster: TeamRoster; readonly readAt: number; readonly basis: string };
   /** The team room list last posted to this screen. */
@@ -489,7 +489,7 @@ export class ControlCenterWindows implements vscode.Disposable {
     if (images) panel.iconPath = { light: vscode.Uri.joinPath(images, "images", `control-${icon}-light.svg`), dark: vscode.Uri.joinPath(images, "images", `control-${icon}-dark.svg`) };
     panel.webview.options = { enableScripts: true, localResourceRoots: [...this.templates.localResourceRoots] };
     const key = centerKey(root, view);
-    const center: Center = { panel, view, root, subscriptions: [], closed: false, ready: false, refreshing: false, selection };
+    const center: Center = { panel, view, root, subscriptions: [], closed: false, ready: false, refreshing: false, selection, tasks: new ProjectTaskTracker() };
     this.centers.set(key, center);
     this.rememberEditorPosition(root, view, panel.viewColumn);
     // A second project changes whether every title needs its project name.
@@ -546,7 +546,7 @@ export class ControlCenterWindows implements vscode.Disposable {
       // Execution messages are never routed by this screen.
       if (message.type === "client.ready") {
         // A reloaded document has no prior snapshot even when the retained host panel does.
-        center.lastPosted = undefined;
+        center.tasks.reset();
         center.roomsPosted = undefined;
         center.forcePost = true;
         center.ready = true;
@@ -582,6 +582,8 @@ export class ControlCenterWindows implements vscode.Disposable {
       else if (message.type === "host.dialog.result") hostDialogs.respond(message.id, message.confirmed);
       else if (message.type === "message.copy") void Promise.resolve(vscode.env.clipboard.writeText(message.text)).catch(error => this.notice(center, error));
       else if (message.type === "project.tasks.request") {
+        // A manual refresh, or a screen that could not apply a delta: the whole list again.
+        center.tasks.reset();
         center.forcePost = true; void this.refresh(root, center, true);
         if (view === "flow") { void this.refreshOwners(root).then(() => this.flowHost.deliverFlows(root, center, true)).then(() => this.flowHost.settleFlows(root, center, true)); }
       }
@@ -686,7 +688,8 @@ export class ControlCenterWindows implements vscode.Disposable {
       void this.teamScreen.publishRooms(root, center);
       // Request tracking reads the same task records; it publishes only when a tracked state changed.
       this.flowHost.tasksRead(root, entries);
-      const basis = JSON.stringify([entries]);
+      // Brief-by-brief comparison with the list the screen holds; the basis changes exactly when the list content changed.
+      const basis = center.tasks.observe(entries);
       const team = rosterRead
         ? await rosterRead.then(roster => { center.team = { roster, readAt: Date.now(), basis }; return roster; })
         : await this.teamScreen.readTeam(root, center, basis);
@@ -694,14 +697,15 @@ export class ControlCenterWindows implements vscode.Disposable {
       // Helper numbers are the plugin's (project snapshot `helpers`, unit E7); a failed read leaves helpers unnumbered.
       const helperNumbers = await this.team?.helperNumbers?.(root, taskEntryHelpers(entries))
         .catch(error => { log.warn("helpers.numbers.failed", { error: describeError(error) }); return undefined; }) ?? {};
-      const payload = { type: "project.tasks", entries, helperNumbers, ...(ownerContext ? { ownerContext } : {}), ...(team ? { team } : {}), ...(modelAliases ? { modelAliases } : {}), ...(this.orderStore ? { workerOrder: this.prefs.workerOrder(root), hiddenWorkers: this.prefs.hiddenWorkers(root) } : {}) };
-      const serialized = JSON.stringify(payload);
-      const force = center.forcePost; center.forcePost = false;
+      const fields = { helperNumbers, ownerContext, team, modelAliases, ...(this.orderStore ? { workerOrder: this.prefs.workerOrder(root), hiddenWorkers: this.prefs.hiddenWorkers(root) } : {}) };
+      center.forcePost = false;
       if (center.closed) return;
-      // An unchanged read only refreshes the observation time; the view keeps its rows, scroll, selection and focus.
-      if (!force && serialized === center.lastPosted) { await center.panel.webview.postMessage({ type: "project.tasks.unchanged" }); return; }
-      if (await center.panel.webview.postMessage(payload)) center.lastPosted = serialized;
+      // The whole list once, then only the changed briefs; an unchanged read only refreshes the observation time.
+      const message = center.tasks.message(fields);
+      if (!await center.panel.webview.postMessage(message)) center.tasks.reset();
     } catch (error) {
+      // The screen keeps its list and shows the error; the next successful read is posted whole and clears it.
+      center.tasks.reset();
       if (!center.closed) await Promise.resolve(center.panel.webview.postMessage({ type: "project.tasks", entries: [], error: String(error) })).catch(() => false);
     } finally {
       center.refreshing = false;
@@ -741,7 +745,7 @@ export class ControlCenterWindows implements vscode.Disposable {
     else if (interactive && !before.panel.visible) before.panel.reveal(undefined, false);
     const center = this.centers.get(key);
     if (!center || center.closed) return undefined;
-    for (let waited = 0; waited < 20_000 && !(center.ready && (!["flow", "home"].includes(screen) || center.lastPosted !== undefined)); waited += 200) {
+    for (let waited = 0; waited < 20_000 && !(center.ready && (!["flow", "home"].includes(screen) || center.tasks.hasPosted)); waited += 200) {
       await new Promise(resolve => setTimeout(resolve, 200));
     }
     // A capture sent to a screen that never loaded is never answered; report it instead of waiting forever.

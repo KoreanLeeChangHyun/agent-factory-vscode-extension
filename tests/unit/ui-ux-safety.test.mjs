@@ -108,14 +108,15 @@ test('undeliverable snapshots are retried, including when postMessage rejects', 
     const messages = [];
     const windows = new ControlCenterWindows({}, async () => [], async () => {});
     windows.flowHost.scheduleRequests = () => {};
-    const center = { ready: true, closed: false, refreshing: false, panel: { webview: { async postMessage(message) {
+    const { ProjectTaskTracker } = await load('src/modules/control-center/task-delta.ts');
+    const center = { ready: true, closed: false, refreshing: false, tasks: new ProjectTaskTracker(), panel: { webview: { async postMessage(message) {
       messages.push(message.type);
       if (message.type !== 'project.tasks') return true;
       if (!deliver && failure === 'reject') throw new Error('fixture transport disconnected');
       return deliver;
     } } } };
     await windows.refresh('/synthetic', center);
-    assert.equal(center.lastPosted, undefined);
+    assert.equal(center.tasks.hasPosted, false, 'an undelivered list is posted whole again');
     deliver = true; await windows.refresh('/synthetic', center);
     assert.equal(messages.at(-1), 'project.tasks');
     await windows.refresh('/synthetic', center);

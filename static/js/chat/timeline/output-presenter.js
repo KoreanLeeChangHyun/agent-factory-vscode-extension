@@ -241,6 +241,41 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     content.append(details);
   }
 
+  // Outputs whose streamed delta could not be added to what this page holds: the host sends them whole again.
+  const resyncing = new Set();
+  // The parts render() drew for each run of an output, so a streamed delta redraws only the part it changed.
+  const drawnParts = new WeakMap();
+
+  /**
+   * A streamed delta: text appended to one run of the output this page holds at the previous revision (performance part C).
+   * The result equals the host's full output at this revision; anything else asks the host for the output whole.
+   */
+  function append(message) {
+    if (!message || typeof message.id !== "string" || typeof message.runId !== "string" || typeof message.producer !== "string" ||
+      !Number.isInteger(message.revision) || typeof message.text !== "string" || !["text", "commentary"].includes(message.field)) return undefined;
+    const item = state.timeline.find(entry => entry.presentation?.id === message.id);
+    const presentation = item?.presentation;
+    const index = presentation ? presentation.runs.findIndex(run => run.runId === message.runId) : -1;
+    const run = presentation?.runs[index];
+    if (!run || run.final || presentation.restored || presentation.producer !== message.producer || presentation.revision !== message.revision - 1) {
+      // A revision this page already has is a late duplicate; any other gap needs the whole output.
+      if (presentation?.producer === message.producer && !presentation.restored && presentation.revision >= message.revision) return undefined;
+      if (!resyncing.has(message.id)) {
+        resyncing.add(message.id);
+        host.vscode?.postMessage({ type: "chat.output.resync", id: message.id });
+      }
+      return undefined;
+    }
+    const runs = presentation.runs.slice();
+    runs[index] = { ...run, [message.field]: (run[message.field] || "") + message.text };
+    item.presentation = { ...presentation, revision: message.revision, runs };
+    if (message.field === "text") {
+      const texts = runs.map(value => value.text).filter(Boolean);
+      item.text = texts.length === 1 ? texts[0] : texts.join("\n\n");
+    }
+    return { item, runId: message.runId, field: message.field };
+  }
+
   function receive(output) {
     if (!output || typeof output.id !== "string" || !Array.isArray(output.runs)) return false;
     const ids = new Set(output.runs.map(run => run.runId));
@@ -285,6 +320,7 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       (!previous.includes(entry) && !(entry.type === "assistant" && entry.runId && represented.has(entry.runId) &&
         entry.phase !== "commentary" && (entry.streaming || represented.get(entry.runId).final))));
     state.timeline = anchored(state.timeline, item);
+    resyncing.delete(output.id);
     return true;
   }
 
@@ -399,10 +435,14 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       summary.textContent = t("output.summary", runs.filter(run => run.status === "completed" && (!run.imageDelivery || run.imageDelivery === "displayed")).length, pending, decisions);
       content.append(summary);
     }
+    const drawn = new Map();
+    drawnParts.set(content, drawn);
     for (const [index, run] of runs.entries()) {
       const section = document.createElement("section");
       section.className = "output-response";
       section.dataset.runId = run.runId;
+      const parts = {};
+      drawn.set(run.runId, parts);
       // Generated artifacts remain visible even when an editor collapses source prose.
       if (run.images?.length) renderImages(section, run);
       // A single answer sits under its own message: repeating the request number, text and "running" there only
@@ -431,16 +471,15 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
       if (!run.final && run.commentary) {
         const progress = document.createElement("div");
         progress.className = "output-progress";
-        renderAssistant(progress, { type: "assistant", runId: run.runId, text: run.commentary, phase: "commentary", streaming: true });
+        renderAssistant(progress, progressEntry(run));
         section.append(progress);
+        parts.progress = progress;
       }
       if (run.text) {
         const body = document.createElement("div");
-        const response = { type: "assistant", id: event.id, outputParentId: event.id, runId: run.runId,
-          text: run.text, localization: run.localization, phase: "final", streaming: !run.final || Boolean(run.conflicts?.length) };
-        Object.defineProperty(response, "choiceAnswer", { get: () => run.choiceAnswer, set: value => { run.choiceAnswer = value; } });
-        renderAssistant(body, response);
+        renderAssistant(body, responseEntry(event, run));
         section.append(body);
+        parts.body = body;
       }
       for (const conflict of run.conflicts || []) {
         const alternative = JSON.parse(conflict);
@@ -456,12 +495,36 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     }
   }
 
+  function progressEntry(run) {
+    return { type: "assistant", runId: run.runId, text: run.commentary, phase: "commentary", streaming: true };
+  }
+
+  function responseEntry(event, run) {
+    const response = { type: "assistant", id: event.id, outputParentId: event.id, runId: run.runId,
+      text: run.text, localization: run.localization, phase: "final", streaming: !run.final || Boolean(run.conflicts?.length) };
+    Object.defineProperty(response, "choiceAnswer", { get: () => run.choiceAnswer, set: value => { run.choiceAnswer = value; } });
+    return response;
+  }
+
+  /**
+   * Redraws only the part of a drawn output that a streamed delta changed, in the content render() drew: the same
+   * result as drawing the output again. False when the delta changes the output's shape (its first text, for example).
+   */
+  function renderAppended(content, event, runId, field) {
+    const run = event.presentation.runs.find(value => value.runId === runId);
+    const parts = drawnParts.get(content)?.get(runId);
+    if (!run || run.final || run.conflicts?.length || !parts) return false;
+    if (field === "text" && parts.body && run.text) { renderAssistant(parts.body, responseEntry(event, run)); return true; }
+    if (field === "commentary" && parts.progress && run.commentary) { renderAssistant(parts.progress, progressEntry(run)); return true; }
+    return false;
+  }
+
   function visible(event) {
     // Keep every source and decision in state/control-center records; the chat shows only delivered answers.
     // Pending artifacts must be mounted so the page can decode and acknowledge them.
     return !event.presentation || event.presentation.runs.some(run => run.text || run.commentary || run.images?.length || run.conflicts?.length || (run.status !== "running" && run.status !== "completed"));
   }
 
-  return { receive, render, renderImages, receiveRoute, renderFlow, renderAssignment, flowKey, anchorMessage, visible, sessionFor,
+  return { receive, append, renderAppended, render, renderImages, receiveRoute, renderFlow, renderAssignment, flowKey, anchorMessage, visible, sessionFor,
     groupRelatedTimeline, threadInfo };
 };

@@ -176,7 +176,34 @@
     if (reference) workDetail.composeReference(reference);
     return true;
   }
-  window.addEventListener("message", ({ data: message }) => {
+  // The host posts the task list whole once, then only the briefs that changed (src/modules/control-center/task-delta.ts).
+  // The screen applies each delta to the list it holds and every reader below receives the whole project.tasks message as
+  // before; an unchanged brief keeps its object. A delta for a version this screen does not hold asks for the whole list.
+  let heldTasks, tasksResync = false;
+  function heldAfter(held, delta) {
+    if (!held || delta.base !== held.version || !Array.isArray(delta.changed)) return undefined;
+    const byId = new Map(held.entries.map(entry => [entry.id, entry]));
+    for (const entry of delta.changed) byId.set(entry.id, entry);
+    const order = Array.isArray(delta.order) ? delta.order : held.entries.map(entry => entry.id);
+    if (!order.every(id => byId.has(id))) return undefined;
+    const next = { ...held, ...(delta.set && typeof delta.set === "object" ? delta.set : {}), entries: order.map(id => byId.get(id)), version: delta.version };
+    for (const key of Array.isArray(delta.cleared) ? delta.cleared : []) delete next[key];
+    return next;
+  }
+  function taskMessage(message) {
+    if (message?.type === "project.tasks") {
+      heldTasks = !message.error && Number.isSafeInteger(message.version) ? message : undefined;
+      tasksResync = false;
+      return message;
+    }
+    if (message?.type !== "project.tasks.delta") return message;
+    heldTasks = heldAfter(heldTasks, message);
+    if (!heldTasks && !tasksResync) { tasksResync = true; vscode.postMessage({ type: "project.tasks.request" }); }
+    return heldTasks;
+  }
+  window.addEventListener("message", ({ data }) => {
+    const message = taskMessage(data);
+    if (!message) return;
     if (message?.type === "debug.capture.request") {
       // Development test bridge: this screen as rendered, re-rendered outside VS Code into a screenshot.
       void globalThis.AgentFactoryDebugCapture(message, document.title).then(payload => vscode.postMessage({ type: "debug.report", requestId: message.requestId, kind: "capture", payload }),

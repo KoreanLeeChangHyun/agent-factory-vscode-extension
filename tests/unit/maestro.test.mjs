@@ -505,6 +505,20 @@ test('control center restoration is registered for activation and VS Code serial
   assert.match(script,/projectRoot: state\.projectRoot/,'The webview keeps its project binding in the state VS Code restores');
 });
 
+// The task list a control center screen holds: the whole list once, then each delta applied as static/js/boot/control-center.js does.
+function heldTasks(messages){
+  let held;
+  for(const message of messages){
+    if(message.type==='project.tasks')held=message.error?undefined:message;
+    else if(message.type==='project.tasks.delta'&&held&&message.base===held.version){
+      const byId=new Map(held.entries.map(entry=>[entry.id,entry]));for(const entry of message.changed)byId.set(entry.id,entry);
+      held={...held,...(message.set||{}),entries:(message.order||held.entries.map(entry=>entry.id)).map(id=>byId.get(id)),version:message.version};
+      for(const key of message.cleared||[])delete held[key];
+    }
+  }
+  return held;
+}
+
 test('team records join the list read; unchanged reads are not reposted; stale history replies and missing run files are handled', async()=>{
   const json=value=>JSON.parse(JSON.stringify(value));
   const f=editorFixture();let tasks=[{id:'flow',tasks:[]}];let rosterReads=0,roster={status:'ok',workers:[{agentId:'work-a',availability:'busy',removed:false,current:[],queued:[],failed:[],holds:[],taskCounts:{},runCount:1}]};
@@ -514,17 +528,20 @@ test('team records join the list read; unchanged reads are not reposted; stale h
     async runDocument(root,agentId,runId,document){return runId==='run-present'?'/records/'+agentId+'/'+runId+'/'+document:undefined;}};
   const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>tasks,async()=>{},undefined,undefined,team);
   await windows.open('/projects/T');const panel=f.panels.at(-1);panel.send({type:'client.ready'});for(let i=0;i<4;i++)await settle();
-  const lists=()=>panel.messages.filter(value=>value.type==='project.tasks');
+  const lists=()=>panel.messages.filter(value=>value.type==='project.tasks'||value.type==='project.tasks.delta');
+  const held=()=>heldTasks(panel.messages);
   assert.deepEqual(json(lists().at(-1).team),json(roster),'The roster arrives with the task records');
   // An identical periodic read is not posted again: only its observation time moves (the view keeps its DOM and scroll).
   f.timers.at(-1).callback();for(let i=0;i<4;i++)await settle();
   assert.equal(lists().length,1);assert.equal(panel.messages.at(-1).type,'project.tasks.unchanged');
   assert.equal(rosterReads,1,'Unchanged records reuse the roster read within its age');
-  // A manual refresh always answers in full and re-reads the roster; changed records post again.
+  // A manual refresh always answers in full and re-reads the roster; changed records post only the changed brief.
   panel.send({type:'project.tasks.request'});for(let i=0;i<4;i++)await settle();
-  assert.equal(lists().length,2);assert.equal(rosterReads,2);
+  assert.equal(lists().length,2);assert.equal(lists().at(-1).type,'project.tasks');assert.equal(rosterReads,2);
   tasks=[{id:'flow',tasks:[{id:'new'}]}];f.timers.at(-1).callback();for(let i=0;i<4;i++)await settle();
   assert.equal(lists().length,3);assert.equal(rosterReads,3,'Changed task records re-read the roster');
+  assert.equal(lists().at(-1).type,'project.tasks.delta');assert.deepEqual(json(lists().at(-1).changed),json(tasks));
+  assert.deepEqual(json(held().entries),json(tasks),'The screen holds the changed list');
   // A runtime without the command reports it; the task list still arrives.
   roster={status:'unsupported'};panel.send({type:'project.tasks.request'});for(let i=0;i<4;i++)await settle();
   assert.deepEqual(json(lists().at(-1).team),{status:'unsupported'});assert.deepEqual(json(lists().at(-1).entries),json(tasks));
@@ -549,7 +566,7 @@ test('each periodic read follows running workers\' latest action without re-read
     async live(root,known){liveReads++;if(liveFails)throw new Error('events unavailable');return {...known,workers:known.workers.map(worker=>({...worker,latestRun:{...worker.latestRun,liveActivity:action}}))};}};
   const windows=new f.windows.constructor({localResourceRoots:[],async render(){return '<html>Center</html>';}},async()=>[{id:'flow',tasks:[]}],async()=>{},undefined,undefined,team);
   await windows.open('/projects/L');const panel=f.panels.at(-1);panel.send({type:'client.ready'});for(let i=0;i<4;i++)await settle();
-  const lists=()=>panel.messages.filter(value=>value.type==='project.tasks');
+  const lists=()=>[heldTasks(panel.messages)];
   assert.equal(rosterReads,1);assert.equal(liveReads,0,'A fresh roster read already carries the live part');
   f.timers.at(-1).callback();for(let i=0;i<4;i++)await settle();
   assert.equal(rosterReads,1,'The roster itself is not re-read within its age');assert.equal(liveReads,1);
@@ -559,8 +576,9 @@ test('each periodic read follows running workers\' latest action without re-read
   action={category:'tool',phase:'completed',text:'Reasoning',kind:'think'};f.timers.at(-1).callback();for(let i=0;i<4;i++)await settle();
   assert.deepEqual(json(lists().at(-1).team.workers[0].latestRun.liveActivity),json(action));
   liveFails=true;f.timers.at(-1).callback();for(let i=0;i<4;i++)await settle();
-  assert.equal(panel.messages.at(-1).type,'project.tasks','The unified work screen surfaces failed live reads');
-  assert.equal(panel.messages.at(-1).team.status,'error');
+  assert.equal(panel.messages.at(-1).type,'project.tasks.delta','The unified work screen surfaces failed live reads');
+  assert.deepEqual(panel.messages.at(-1).changed,[],'Only the roster changed');
+  assert.equal(lists().at(-1).team.status,'error');
   windows.dispose();f.windows.dispose();
 });
 
@@ -694,7 +712,7 @@ test('control center saves worker order per project in host storage and restores
   const {parseClientMessage}=await importTypeScript('src/protocol/validator.ts');
   const json=value=>JSON.parse(JSON.stringify(value));
   const f=editorFixture({orderStore});await f.windows.open('/projects/A');const panel=f.panels[0];panel.send({type:'client.ready'});await settle();await settle();
-  const tasks=()=>json(panel.messages.filter(message=>message.type==='project.tasks').at(-1));
+  const tasks=()=>json(heldTasks(panel.messages));
   assert.deepEqual(tasks().workerOrder,[],'No saved order yet');
   // Two quick drops are written in order; the last one is kept and returned.
   panel.send(parseClientMessage({type:'worker.order',order:['w-2','w-1']}));

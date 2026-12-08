@@ -139,7 +139,9 @@ html[data-af-hidden="true"] .provider-progress::after { animation-play-state: pa
 .provider-auth-state[data-auth-state="signed-out"] { color: var(--vscode-editorWarning-foreground, var(--vscode-warningForeground, var(--af-muted))); }
 .provider-error { margin: 0; font-size: 11px; color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
 .provider-error:has(.provider-repair) { display: flex; align-items: center; gap: 8px; }
-.provider-error:has(.provider-repair) > span { flex: 1; min-width: 0; }
+/* A class, not the span tag: the browser restyles the targets of every :has() rule together, and a tag there made each
+   timeline change restyle every span of the chat (performance part C, 2026-12-08). */
+.provider-error:has(.provider-repair) > .provider-error-text { flex: 1; min-width: 0; }
 .provider-error .provider-repair { flex: none; }
 .provider-setup { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 6px; }
 .provider-setup-text { flex: 1; min-width: 0; font-size: 12px; color: var(--vscode-editorWarning-foreground, var(--af-foreground)); overflow-wrap: anywhere; }

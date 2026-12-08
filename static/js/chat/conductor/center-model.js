@@ -171,18 +171,27 @@ globalThis.AgentFactoryChat.maestroSection = function (status, activityAt, now) 
   return Number.isFinite(time) && now - time < 86_400_000 ? "recent" : "earlier";
 };
 // Recorded instants only; an unparsable or missing time stays empty rather than guessed.
-globalThis.AgentFactoryChat.maestroRelative = function (value, now, language) {
-  const time = Date.parse(value);
-  if (!Number.isFinite(time)) return "";
-  const seconds = Math.round((time - now) / 1000);
-  const format = new Intl.RelativeTimeFormat(language === "ko" ? "ko" : "en", { numeric: "auto", style: "narrow" });
-  for (const [unit, size] of [["day", 86_400], ["hour", 3_600], ["minute", 60]]) {
-    if (Math.abs(seconds) >= size) return unit === "day" && Math.abs(seconds) >= 7 * 86_400
-      ? new Date(time).toLocaleDateString(language === "ko" ? "ko" : "en", { month: "short", day: "numeric" })
-      : format.format(Math.trunc(seconds / size), unit);
-  }
-  return format.format(0, "second");
-};
+// One formatter per language: constructing Intl.RelativeTimeFormat per call took most of a task list repaint (measured
+// 2026-12-08: 412 ms of 1.7 s over eleven 443-brief refreshes).
+globalThis.AgentFactoryChat.maestroRelative = (function () {
+  const relativeFormats = new Map();
+  return function (value, now, language) {
+    const time = Date.parse(value);
+    if (!Number.isFinite(time)) return "";
+    const seconds = Math.round((time - now) / 1000);
+    const locale = language === "ko" ? "ko" : "en";
+    let formats = relativeFormats.get(locale);
+    // Date.prototype.toLocaleDateString(locale, options) builds this same DateTimeFormat on every call.
+    if (!formats) { formats = { relative: new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "narrow" }), date: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }) }; relativeFormats.set(locale, formats); }
+    const format = formats.relative;
+    for (const [unit, size] of [["day", 86_400], ["hour", 3_600], ["minute", 60]]) {
+      if (Math.abs(seconds) >= size) return unit === "day" && Math.abs(seconds) >= 7 * 86_400
+        ? formats.date.format(new Date(time))
+        : format.format(Math.trunc(seconds / size), unit);
+    }
+    return format.format(0, "second");
+  };
+})();
 // Display order of a group's workers from the Human's saved order, by agent ID only (never by model or title).
 // Workers without a saved place (new ones) lead in their usual order; the others follow the saved order.
 globalThis.AgentFactoryChat.maestroArrange = function (workers, order) {

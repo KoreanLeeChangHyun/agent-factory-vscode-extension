@@ -15,6 +15,7 @@
  *   notes.ts              the notes screen: notes, folders, chat drafts and attachments
  *   request-ledger.ts     the request cards' projection of the flow records, tasks and the plugin's stall verdicts
  *   settings-messages.ts  which webview messages the settings screens may send (configuration only)
+ *   task-delta.ts         the 5-second task list refresh: only the briefs that changed since the screen's version
  *   views.ts              the screens, their editor tabs and the project and screen a restored tab binds to
  *   team-screen.ts        the team roster, rooms, history, results, run logs, tool catalog, worker actions and helper reports
  */
@@ -29,6 +30,8 @@ export type { LedgerInput, TrackedRequest } from "./request-ledger";
 export { isControlSettingsMessage } from "./settings-messages";
 export { DOCS_TREE_KEY, DisplayPrefs, EDITOR_POSITIONS_KEY, FLOW_COLLAPSED_KEY, HIDDEN_WORKERS_KEY, TAB_ORDER_KEY, WORKER_ORDER_KEY } from "./display-prefs";
 export type { DisplayPrefsPort, PrefsScreen, PrefsStorage } from "./display-prefs";
+export { ProjectTaskTracker } from "./task-delta";
+export type { ProjectTasksPost, TaskFields } from "./task-delta";
 export { FlowRecordsHost } from "./flow-records";
 export type { FlowRecordsPort, FlowRuns, FlowScreen, FlowStorage, RequestBridge } from "./flow-records";
 export { NotesHost } from "./notes";

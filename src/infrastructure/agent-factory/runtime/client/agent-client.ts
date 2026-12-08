@@ -211,6 +211,10 @@ export interface AgentRuntimeClient {
   toolCatalog?(): Promise<readonly ToolCatalogEntry[]>;
 }
 
+/** How long after a folder's last change its listing is trusted while the folder's signature is unchanged (2 s covers
+ * the coarsest modification time steps of common file systems). */
+const STABLE_DIRECTORY_MS = 2_000;
+
 export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   /** The connection's caches and observations every feature shares. */
   public readonly state = new ClientState(() => this.now());
@@ -257,8 +261,28 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public projectSessions(): Promise<readonly HomeRun[]> { return conversations.projectSessions(this); }
   public listSessions(): Promise<readonly MainAgentSession[]> { return conversations.listSessions(this); }
   public sessionSummaries(): Promise<readonly MainSessionSummary[] | undefined> { return conversations.sessionSummaries(this); }
+  /**
+   * Every agent's session (`exec.py list`). The list is made of the agents' session records, each written by an atomic
+   * replace, so their signature tells whether it changed: an unchanged signature keeps the last list without a
+   * process, and callers within a second share one read.
+   */
   public listAgentsDocument(): Promise<Record<string, unknown>> {
-    return this.state.agentListCache.get(this.projectRoot, () => this.command(["list", "--project-root", this.projectRoot]));
+    return this.state.agentListCache.get(this.projectRoot, async () => {
+      const before = await this.sessionFilesSignature();
+      const kept = this.state.agentList;
+      if (before !== undefined && kept?.signature === before) return kept.document;
+      const document = await this.command(["list", "--project-root", this.projectRoot]);
+      // A session written while the list was read leaves no signature to keep the list under.
+      const after = before === undefined ? undefined : await this.sessionFilesSignature();
+      this.state.agentList = after !== undefined && after === before ? { signature: before, document } : undefined;
+      return document;
+    });
+  }
+
+  /** The session files' signature (`ScreenClient.sessionsSignature`) once the runtime location is known; the first
+   * list resolves it, so this read starts no process of its own. */
+  private async sessionFilesSignature(): Promise<string | undefined> {
+    return this.state.locationPromise ? this.screen.sessionsSignature().catch(() => undefined) : undefined;
   }
 
   // The composer: capabilities and sending (composer.ts).
@@ -476,13 +500,17 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
     if (!before.isDirectory() || before.isSymbolicLink()) throw new Error("Unsafe managed directory");
     const signature = `${before.dev}:${before.ino}:${before.mtimeMs}:${before.ctimeMs}`;
     const cached = state.directorySnapshots.get(path);
-    if (cached?.signature === signature && this.now() - cached.checkedAt < 10_000) return cached.entries;
+    // A listing read well after the folder's last change stays current while the signature does: any later change
+    // gets a later modification time even on coarse timestamps. One read close to it is confirmed again after 10 s.
+    if (cached?.signature === signature && (cached.stable || this.now() - cached.checkedAt < 10_000)) return cached.entries;
+    const readAt = Date.now();
     const entries = await readdir(path, { withFileTypes: true });
     const after = await lstat(path);
     state.directorySnapshotEntries -= state.directorySnapshots.get(path)?.entries.length ?? 0;
     state.directorySnapshots.delete(path);
     if (signature === `${after.dev}:${after.ino}:${after.mtimeMs}:${after.ctimeMs}`) {
-      state.directorySnapshots.set(path, { signature, entries, checkedAt: this.now() });
+      const stable = readAt - Math.max(before.mtimeMs, before.ctimeMs) >= STABLE_DIRECTORY_MS;
+      state.directorySnapshots.set(path, { signature, entries, checkedAt: this.now(), stable });
       // Bound retained directory entries as well as the number of directories.
       state.directorySnapshotEntries += entries.length;
       while (state.directorySnapshots.size > 1_024 || state.directorySnapshotEntries > 10_000) {

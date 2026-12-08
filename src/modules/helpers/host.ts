@@ -383,11 +383,15 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
     // the session's ledger no longer lists the delivery. A loop that ends again after a revision ends later again.
     const reportsAt = Date.parse((await client.backgroundState?.().catch(() => undefined))?.reports?.finishedAt ?? "");
     const reported = (endedAt: unknown) => typeof endedAt === "string" && reportsAt >= Date.parse(endedAt);
-    for (const sessionId of await client.chatSessionIds?.(state.agentId) ?? [state.agentId]) {
-      const conversation = sessionId === state.agentId ? state.conversationId : await client.sessionConversationId?.(sessionId);
-      if ((await client.queueView?.(sessionId).catch(() => []) ?? []).some(item => item.status !== "failed" && item.execution?.deliveryId)) pending = true;
-      const agents = await client.listChildSessions(sessionId);
-      const flows = await client.advanceWorkflows?.(sessionId, agents, false) ?? [];
+    // Every session's records are read side by side (their run reads join one plugin call), then judged in order.
+    const sessions = await Promise.all((await client.chatSessionIds?.(state.agentId) ?? [state.agentId]).map(async sessionId => {
+      const [conversation, queue, agents] = await Promise.all([
+        sessionId === state.agentId ? state.conversationId : client.sessionConversationId?.(sessionId),
+        client.queueView?.(sessionId).catch(() => []) ?? [], client.listChildSessions(sessionId)]);
+      return { sessionId, conversation, queue, agents, flows: await client.advanceWorkflows?.(sessionId, agents, false) ?? [] };
+    }));
+    for (const { sessionId, conversation, queue, agents, flows } of sessions) {
+      if (queue.some(item => item.status !== "failed" && item.execution?.deliveryId)) pending = true;
       const byId = new Map(agents.map(agent => [agent.agentId, agent]));
       const owned = new Set<string>();
       for (const flow of flows) {

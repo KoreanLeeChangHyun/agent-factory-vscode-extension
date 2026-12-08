@@ -94,6 +94,25 @@ export interface ChatOutput {
   readonly editor?: { readonly status: "waiting" | "running" | "completed" | "failed" | "skipped"; readonly model?: string; readonly reason?: string; readonly startedAt?: string };
 }
 
+/**
+ * Text appended to one run's answer or progress by a streamed delta, nothing else changed. The webview adds it to the
+ * output it holds at the previous revision; a full output carries the same result (performance part C, 2026-12-08).
+ */
+export interface OutputAppend {
+  readonly runId: string;
+  readonly field: "text" | "commentary";
+  readonly text: string;
+}
+
+/** What the chat webview receives for one published output: the appended text when that is the only change. */
+export function webviewOutputMessage(output: ChatOutput, change?: OutputAppend):
+    { readonly type: "chat.output"; readonly output: ChatOutput }
+    | { readonly type: "chat.output.append"; readonly id: string; readonly producer: string; readonly revision: number } & OutputAppend {
+  return change
+    ? { type: "chat.output.append", id: output.id, producer: output.producer, revision: output.revision, runId: change.runId, field: change.field, text: change.text }
+    : { type: "chat.output", output };
+}
+
 interface OutputGroup {
   revision: number;
   runs: Map<string, PresentedRun>;
@@ -109,7 +128,7 @@ export class ChatOutputPresenter {
   private readonly related = new Map<string, readonly string[]>();
   /** Finished earlier answers restored from history; source context, never republished. */
   private readonly history = new Map<string, PresentedRun>();
-  public constructor(private readonly publish: (output: ChatOutput) => void) {}
+  public constructor(private readonly publish: (output: ChatOutput, change?: OutputAppend) => void) {}
 
   public requests(): readonly { id: string; runs: readonly PresentedRun[] }[] {
     return [...this.groups].map(([id, group]) => ({ id, runs: [...group.runs.values()] }));
@@ -152,7 +171,11 @@ export class ChatOutputPresenter {
     blocks.set(key, (blocks.get(key) ?? "") + text);
     this.drafts.set(runId, blocks);
     const joined = [...blocks].filter(([id]) => id.startsWith(stream + ":")).map(([, value]) => value).join("\n\n");
-    this.update(runId, { ...run, ...(stream === "commentary" ? { activity: undefined } : {}), [stream === "final" ? "text" : "commentary"]: joined });
+    const field = stream === "final" ? "text" : "commentary";
+    const before = run[field] ?? "";
+    // Only the added text travels when the delta extends the shown text and changes nothing else.
+    const change = joined.startsWith(before) && (stream === "final" || !run.activity) ? { runId, field, text: joined.slice(before.length) } as const : undefined;
+    this.update(runId, { ...run, ...(stream === "commentary" ? { activity: undefined } : {}), [field]: joined }, change);
   }
 
   public progress(runId: string, commentary: string): void {
@@ -242,19 +265,24 @@ export class ChatOutputPresenter {
     return this.groups.get(this.membership.get(runId) ?? "")?.runs.get(runId);
   }
 
-  private update(runId: string, value: PresentedRun): void {
+  private update(runId: string, value: PresentedRun, change?: OutputAppend): void {
     const id = this.membership.get(runId)!;
     this.groups.get(id)!.runs.set(runId, value);
-    this.emit(id);
+    this.emit(id, change);
   }
 
-  private emit(id: string): void {
+  private emit(id: string, change?: OutputAppend): void {
     const group = this.groups.get(id)!;
     const runs = [...group.runs.values()].map(run => ({ ...run, messageIds: [...run.messageIds], conflicts: [...run.conflicts] }));
     const hasImages = runs.some(run => run.images?.length);
     const imagesDisplayed = runs.every(run => !run.images?.length || run.imageDelivery === "displayed");
     this.publish({ id, producer: this.producer, revision: ++group.revision, runs, editor: { status: "skipped", reason: "layout-only" },
       ...(group.execution?.taskMode === "orchestrate" || hasImages
-        ? { delivery: runs.every(run => run.final) && imagesDisplayed ? "ready" : "pending" } : {}) });
+        ? { delivery: runs.every(run => run.final) && imagesDisplayed ? "ready" : "pending" } : {}) }, change);
+  }
+
+  /** Publishes one output whole again, for a webview that could not add a streamed delta to what it holds. */
+  public republish(id: string): void {
+    if (this.groups.has(id)) this.emit(id);
   }
 }

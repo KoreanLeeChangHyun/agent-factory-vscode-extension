@@ -54,6 +54,8 @@ export type AttachmentsClientMessage =
   | { readonly type: "contract.open"; readonly id: string }
   | { readonly type: "reference.copy"; readonly id: string }
   | { readonly type: "image.displayed"; readonly runId: string; readonly imageId: string; readonly digest: string; readonly displayed: boolean }
+  /** The webview could not add a streamed delta to the output it holds and asks for that output whole. */
+  | { readonly type: "chat.output.resync"; readonly id: string }
   | { readonly type: "attachments.addUris"; readonly requestId?: string; readonly uris: readonly string[] }
   | { readonly type: "attachments.createText"; readonly text: string }
   | { readonly type: "attachments.createImage"; readonly id: string; readonly name: string; readonly mediaType: string; readonly size: number; readonly data: string }
@@ -89,6 +91,8 @@ export type AttachmentsHostMessage =
 /** Validates one chat message (`parseClientMessage` has already checked its type name). */
 export function parseAttachmentsMessage(value: Record<string, unknown>): AttachmentsClientMessage | undefined {
   switch (value.type) {
+  case "chat.output.resync":
+    return typeof value.id === "string" && /^output-/.test(value.id) && isRuntimeId(value.id.slice(7)) ? { type: value.type, id: value.id } : undefined;
   case "image.displayed":
     return isRuntimeId(value.runId) && typeof value.imageId === "string" && value.imageId.length > 0 && value.imageId.length <= 512 &&
       typeof value.digest === "string" && /^[a-f0-9]{64}$/.test(value.digest) && typeof value.displayed === "boolean"

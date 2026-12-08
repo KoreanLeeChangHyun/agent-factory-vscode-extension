@@ -13,32 +13,57 @@ globalThis.AgentFactoryChat.runMessages = function (host) {
     updateSendButton, vscode
   } = host;
 
+  /** A finished answer ends its run: rows whose completion event was lost (a restart) stop spinning. */
+  function endStaleActivities(runs) {
+    const ended = new Set(runs.filter(run => run.final).map(run => run.runId));
+    const stale = item => item.type === "activity" && item.phase === "started" && ended.has(/^run-[^:]+(?=:)/.exec(item.id || "")?.[0]);
+    if (ended.size && state.timeline.some(stale)) state.timeline = state.timeline.map(item => stale(item) ? { ...item, phase: "completed" } : item);
+  }
+
+  function updateOutputFeedback(runs) {
+    if (state.running && runs.some(run => run.text)) {
+      state.chatFeedback = runs.some(run => !run.final && run.text) ? "streaming" : "response";
+    } else if (state.running && globalThis.AgentFactoryRunStatus.chatFeedback.beforeOutput.includes(state.chatFeedback) &&
+      runs.some(run => run.commentary || run.activity)) state.chatFeedback = undefined; // The run has started to work.
+  }
+
+  /** The task flows the answers carry; true when any were found. */
+  function receiveTaskFlows(runs) {
+    let found = false;
+    for (const run of runs) {
+      const flows = chatTaskFlow.extractTaskFlows(run.text).flows;
+      if (!flows.length) continue;
+      const snapshots = new Map(chatTaskFlow.currentTaskFlows().map(flow => [flow.id, flow]));
+      for (const flow of flows) snapshots.set(flow.id, flow);
+      state.taskFlows = [...snapshots.values()].slice(-100);
+      found = true;
+    }
+    return found;
+  }
+
+  /**
+   * A changed output, whole (chat.output) or by a streamed delta (chat.output.append, performance part C): the same state
+   * and screen updates. A delta redraws only what it changed unless it carries task flows, whose cards appear elsewhere.
+   */
+  function receiveOutput(message) {
+    const appended = message.type === "chat.output.append" ? chatOutputPresenter.append(message) : undefined;
+    if (message.type === "chat.output.append" ? !appended : !chatOutputPresenter.receive(message.output)) return;
+    const runs = appended ? appended.item.presentation.runs : message.output.runs;
+    endStaleActivities(runs);
+    updateOutputFeedback(runs);
+    if (receiveTaskFlows(runs) || !appended) chatTimeline.scheduleTimelineRender();
+    else chatTimeline.scheduleOutputAppend(appended.item, appended.runId, appended.field);
+    chatPendingQueue.renderPendingQueue();
+    renderRunStatus();
+    chatStatusBar.renderStatusBar();
+    persist(false);
+  }
+
   function receive(message) {
     switch (message.type) {
       case "chat.output":
-        if (chatOutputPresenter.receive(message.output)) {
-          // A finished answer ends its run: rows whose completion event was lost (a restart) stop spinning.
-          const ended = new Set(message.output.runs.filter(run => run.final).map(run => run.runId));
-          const stale = item => item.type === "activity" && item.phase === "started" && ended.has(/^run-[^:]+(?=:)/.exec(item.id || "")?.[0]);
-          if (ended.size && state.timeline.some(stale)) state.timeline = state.timeline.map(item => stale(item) ? { ...item, phase: "completed" } : item);
-          if (state.running && message.output.runs.some(run => run.text)) {
-            state.chatFeedback = message.output.runs.some(run => !run.final && run.text) ? "streaming" : "response";
-          } else if (state.running && globalThis.AgentFactoryRunStatus.chatFeedback.beforeOutput.includes(state.chatFeedback) &&
-            message.output.runs.some(run => run.commentary || run.activity)) state.chatFeedback = undefined; // The run has started to work.
-          for (const run of message.output.runs) {
-            const flows = chatTaskFlow.extractTaskFlows(run.text).flows;
-            if (flows.length) {
-              const snapshots = new Map(chatTaskFlow.currentTaskFlows().map(flow => [flow.id, flow]));
-              for (const flow of flows) snapshots.set(flow.id, flow);
-              state.taskFlows = [...snapshots.values()].slice(-100);
-            }
-          }
-          chatTimeline.scheduleTimelineRender();
-          chatPendingQueue.renderPendingQueue();
-          renderRunStatus();
-          chatStatusBar.renderStatusBar();
-          persist(false);
-        }
+      case "chat.output.append":
+        receiveOutput(message);
         break;
       case "requests.reveal":
         chatRequestTracker.reveal(message);

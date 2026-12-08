@@ -102,11 +102,14 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       // Reuse the actual parsed node, never whichever child now occupies its former position.
       const old = previous[index];
       let kept = item.live || (old?.source === source && old.node.parentNode === container && old.node);
+      // The growing last block's element (a long list or table) stays and only its changed children are replaced.
+      const shape = item.last && !kept && item.node?.nodeType === Node.ELEMENT_NODE ? item.node.cloneNode(true) : undefined;
+      if (!kept && shape && old?.shape && old.node.parentNode === container && !activeReuse?.used.has(old.node) && patchNode(old.node, old.shape, item.node)) kept = old.node;
       if (!kept) {
         const node = item.node || item.create();
         kept = (node.nodeType === Node.ELEMENT_NODE && reusablePart(source)) || node;
       }
-      parts.push({ source, node: kept });
+      parts.push({ source, node: kept, shape });
       if (activeReuse) {
         activeReuse.used.add(kept);
         const list = activeReuse.next.get(source) || [];
@@ -124,6 +127,29 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       container.append(...children.slice(same));
     }
     markdownParts.set(container, parts);
+  }
+
+  // The growing last block parses whole on every update (CommonMark can change any part of a block), but its DOM need
+  // not: an element whose new parse differs from the previous one only in some children keeps the children that are
+  // the same, so the browser restyles and lays out the changed end of a long list or table instead of all of it. The
+  // result is the element a fresh parse gives; the decorations finishAssistantMarkdown adds are idempotent
+  // (performance part C, 2026-12-08). The previous parse is kept as an undecorated copy (`shape`).
+  /** Makes `live` (drawn from `shape`) equal to `fresh`; false, with nothing changed, when their children cannot be paired. */
+  function patchNode(live, shape, fresh) {
+    if (fresh.nodeType !== Node.ELEMENT_NODE || shape.nodeType !== Node.ELEMENT_NODE || shape.matches(".code-block") ||
+      !shape.cloneNode(false).isEqualNode(fresh.cloneNode(false))) return false;
+    const liveChildren = Array.from(live.childNodes);
+    // A decoration that added or removed children (a copy action, rendered math) leaves no pairs to compare.
+    if (liveChildren.length !== shape.childNodes.length) return false;
+    const freshChildren = Array.from(fresh.childNodes);
+    const shapeChildren = shape.childNodes;
+    let same = 0;
+    while (same < freshChildren.length && same < shapeChildren.length && freshChildren[same].isEqualNode(shapeChildren[same])) same++;
+    let replaced = same;
+    if (same < freshChildren.length && same < shapeChildren.length && patchNode(liveChildren[same], shapeChildren[same], freshChildren[same])) replaced++;
+    for (const node of liveChildren.slice(replaced)) node.remove();
+    live.append(...freshChildren.slice(replaced));
+    return true;
   }
 
   // Streaming answers (design A, 2026-12-06). A preview used to parse the whole answer on every frame. Now the answer is

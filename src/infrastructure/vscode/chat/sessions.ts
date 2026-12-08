@@ -13,7 +13,7 @@ import { runStatus } from "../../../common/run-status";
 import type { AttachmentReference } from "../../../common/types/attachment";
 import type { AgentModels } from "../../../common/types/agent-models";
 import type { ExecutionOptions } from "../../../common/types/agent-runtime";
-import { ChatSessionController, providerMigrationMessage, taskExecution, userShellContext } from "../../../modules/chat";
+import { ChatSessionController, providerMigrationMessage, taskExecution, userShellContext, webviewOutputMessage } from "../../../modules/chat";
 import { createDraftChatState, type CapturedAgentRun, type ChatPanelState } from "../../../modules/chat-panels/index";
 import type { LedgerCommand } from "../../../modules/chat-queue/index";
 import { switchNotice, type SwitchedSend } from "../../../modules/composer-settings/index";
@@ -107,8 +107,8 @@ export class PanelSessions {
           controllerLog.info("queue.changed", { panelId: managed.state.panelId, agentId: managed.state.agentId, count });
           void this.host.post(managed.panel, { type: "queue.updated", count });
         },
-        onOutput: (output) => {
-          void this.host.post(managed.panel, { type: "chat.output", output });
+        onOutput: (output, change) => {
+          void this.host.post(managed.panel, webviewOutputMessage(output, change));
           this.host.owners.output(managed, output.runs);
           if (managed.state.projectRoot) this.host.controlCenterWindows().recordFlow(managed.state.projectRoot, managed.state.panelId, managed.state.title, { output }, this.host.conductors.recordedFlowRole(managed.state));
           this.host.ownerSessions.scheduleSessions(managed);

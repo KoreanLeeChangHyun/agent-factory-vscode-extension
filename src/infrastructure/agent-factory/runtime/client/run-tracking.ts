@@ -57,8 +57,11 @@ export async function readStatus(client: ClientCore, agentId: string, runId: str
 
 /** Exact recorded execution options, including completed runs absent from the current session roster. */
 export async function runExecution(client: ClientCore, agentId: string, runId: string): Promise<{ readonly model?: string; readonly reasoningEffort?: string }> {
-  const state = await boundRun(client, agentId, runId);
-  if (!state) throw new Error("Invalid execution metadata binding");
+  const projected = await client.runRecords.run(agentId, runId);
+  // A run the plugin has no state of (deleted with its session) fails as `exec.py status` does for it.
+  if (!projected.found) throw Object.assign(new Error("Run state not found"), { code: "file_not_found" });
+  const state = projected.run;
+  if (!state || state.agentId !== agentId || state.runId !== runId) throw new Error("Invalid execution metadata binding");
   const execution = readRecordOrUndefined(state.executionOptions);
   return {
     ...(typeof execution?.model === "string" && execution.model ? { model: execution.model } : {}),

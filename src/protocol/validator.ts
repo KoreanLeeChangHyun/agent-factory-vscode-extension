@@ -45,6 +45,7 @@ const clientMessageTypes = new Set([
   "link.open",
   "image.resolve",
   "image.displayed",
+  "chat.output.resync",
   "chat.send",
   "shell.run",
   "shell.stop",
@@ -253,6 +254,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "bot.prompt.save": return parseBotsMessage(value);
     case "bot.talk": return parseBotsMessage(value);
     case "image.displayed": return parseAttachmentsMessage(value);
+    case "chat.output.resync": return parseAttachmentsMessage(value);
     case "image.resolve":
     case "link.open":
       if (typeof value.href !== "string" || value.href.length < 1 || value.href.length > 8192 || /[\u0000-\u001f]/.test(value.href)) return undefined;

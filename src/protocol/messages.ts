@@ -437,6 +437,8 @@ export type HostMessage =
   | { readonly type: "decision.pending"; readonly runId: string | null; readonly canApprove?: boolean; readonly approval?: DecisionApprovalTypes.DecisionApproval }
   | { readonly type: "chat.human-decision"; readonly submission?: MessageSubmission; readonly text: string }
   | { readonly type: "chat.output"; readonly output: OutputPresenterTypes.ChatOutput }
+  /** Text appended to one run of the output the webview holds at `revision - 1` (OutputPresenterTypes.webviewOutputMessage). */
+  | { readonly type: "chat.output.append"; readonly id: string; readonly producer: string; readonly revision: number } & OutputPresenterTypes.OutputAppend
   | { readonly type: "chat.route"; readonly route: OutputPresenterTypes.MessageRoute }
   | { readonly type: "chat.sessions"; readonly sessions: readonly { readonly visible?: boolean; readonly agentId: string; readonly number?: string; readonly role?: string; readonly model?: string; readonly migrating?: boolean }[];
       /** The work tab's owner-session count and whether the open owner sessions have reached it. */

@@ -5,6 +5,7 @@
  * (`screen.py runs`, lane 2).
  */
 import { randomUUID } from "node:crypto";
+import type { Dirent } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -208,19 +209,38 @@ export async function sessionConversationId(client: ClientCore, agentId: string)
   return typeof conversationId === "string" ? conversationId : undefined;
 }
 
+/** The agents folder's session names, worked out once per listing (`managedDirectoryEntries` keeps an unchanged one). */
+interface AgentFolderIndex { readonly present: ReadonlySet<string>; readonly internal: Map<string, readonly string[]> }
+const agentFolderIndexes = new WeakMap<readonly Dirent[], AgentFolderIndex>();
+
+function agentFolderIndex(entries: readonly Dirent[]): AgentFolderIndex {
+  let index = agentFolderIndexes.get(entries);
+  if (!index) {
+    index = { present: new Set(entries.filter(entry => entry.isDirectory()).map(entry => entry.name)), internal: new Map() };
+    agentFolderIndexes.set(entries, index);
+  }
+  return index;
+}
+
 export async function chatSessionIds(client: ClientCore, primaryAgentId: string): Promise<readonly string[]> {
   if (!MANAGED_ID.test(primaryAgentId)) throw new Error(localize("ui.invalid.main.agent.identifier"));
   const location = await client.location();
   const prefix = primaryAgentId + "-c";
   const entries = await client.managedDirectoryEntries(location.agentsRoot);
-  // Its own `-c<N>` sessions it did not detach as singles, then the sessions that joined it (`modules/conductor` membership).
-  const internal = entries.flatMap(entry => {
-    const index = entry.isDirectory() && entry.name.startsWith(prefix) ? entry.name.slice(prefix.length) : "";
-    return /^[1-9]\d{0,3}$/.test(index) && MANAGED_ID.test(entry.name) && !detachedSession(entry.name) ? [[Number(index), entry.name] as const] : [];
-  });
-  const present = new Set(entries.filter(entry => entry.isDirectory()).map(entry => entry.name));
-  const joined = joinedSessions(primaryAgentId).filter(agentId => present.has(agentId) && MANAGED_ID.test(agentId));
-  return [primaryAgentId, ...internal.sort((left, right) => left[0] - right[0]).map(([, agentId]) => agentId), ...joined];
+  const folder = agentFolderIndex(entries);
+  // Its own `-c<N>` sessions in number order (the listing's part), then those it did not detach as singles.
+  let numbered = folder.internal.get(primaryAgentId);
+  if (!numbered) {
+    numbered = entries.flatMap(entry => {
+      const index = entry.isDirectory() && entry.name.startsWith(prefix) ? entry.name.slice(prefix.length) : "";
+      return /^[1-9]\d{0,3}$/.test(index) && MANAGED_ID.test(entry.name) ? [[Number(index), entry.name] as const] : [];
+    }).sort((left, right) => left[0] - right[0]).map(([, agentId]) => agentId);
+    folder.internal.set(primaryAgentId, numbered);
+  }
+  const internal = numbered.filter(agentId => !detachedSession(agentId));
+  // Then the sessions that joined it (`modules/conductor` membership).
+  const joined = joinedSessions(primaryAgentId).filter(agentId => folder.present.has(agentId) && MANAGED_ID.test(agentId));
+  return [primaryAgentId, ...internal, ...joined];
 }
 
 /**

@@ -49,6 +49,8 @@
   "chat.fork",
   "chat.human-decision",
   "chat.output",
+  "chat.output.append",
+  "chat.output.resync",
   "chat.pending",
   "chat.rejected",
   "chat.removed",

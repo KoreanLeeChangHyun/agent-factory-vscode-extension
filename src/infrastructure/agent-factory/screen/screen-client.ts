@@ -61,6 +61,8 @@ const MAX_EVENTS_BYTES = 256 * 1024 * 1024;
 /** Where the last read of each followed events file ended, so the next read starts there (a read position, not state). */
 const POSITIONS = 64;
 type Compatibility = "current" | "previous" | "unsupported";
+/** `agentRevision` of an agent with neither a snapshot nor a pending change mark (published revisions start at 1). */
+export const ABSENT_AGENT = 0;
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 /**
@@ -86,6 +88,42 @@ const PROJECT_REFRESH_MS = 30_000;
 const ATTEMPTS = 3;
 /** The agents whose run changes change the task list, kept beside it by the plugin (`screen/tasks.py` FOLLOWED). */
 const TASKS_FOLLOWED = ".tasks-followed";
+/** The task list's changing run fields since its last full write (plugin `screen/tasks.py` `LIVE`, performance D1). */
+const TASKS_LIVE = "tasks-live.json";
+/** A file changed this recently is read again next time: file times are coarser than the clock that dates the read. */
+const RACY_MS = 2_000;
+
+/**
+ * The task list as the plugin's full write would give it (plugin `screen/tasks.py` `merged`): the runs' changing fields
+ * (`live.fields`) of the live file replace the list's when the live file names this revision as its base, and its
+ * freshness is the list's. Parts without a newer value are the list's own objects (the list is never changed).
+ */
+export function mergeTasks(document: Record<string, unknown>, live: Record<string, unknown> | undefined): Record<string, unknown> {
+  const runs = record(live?.runs);
+  if (!live || live.kind !== "tasks-live" || live.base !== document.revision || !runs || !Array.isArray(live.fields)) return document;
+  const names = live.fields.filter((name): name is string => typeof name === "string");
+  const fresh = "freshUntil" in live ? { freshUntil: live.freshUntil } : {};
+  if (!Object.keys(runs).length) return { ...document, ...fresh };
+  const run = (item: unknown): unknown => {
+    const found = record(item);
+    const fields = found ? record(runs[`${String(found.agentId)}/${String(found.runId)}`]) : undefined;
+    if (!found || !fields) return item;
+    const kept = Object.fromEntries(Object.entries(found).filter(([name]) => !names.includes(name) || name in fields));
+    return { ...kept, ...Object.fromEntries(names.filter(name => name in fields).map(name => [name, fields[name]])) };
+  };
+  const list = (items: unknown, each: (item: unknown) => unknown): unknown => {
+    if (!Array.isArray(items)) return items;
+    const mapped = items.map(each);
+    return mapped.some((item, index) => item !== items[index]) ? mapped : items;
+  };
+  const nested = (item: unknown, key: string, each: (item: unknown) => unknown): unknown => {
+    const found = record(item);
+    if (!found) return item;
+    const next = list(found[key], each);
+    return next === found[key] ? item : { ...found, [key]: next };
+  };
+  return { ...document, briefs: list(document.briefs, brief => nested(brief, "tasks", task => nested(task, "runs", run))), ...fresh };
+}
 /** The plugin's history basis and page key (contracts/screen.py PAGE_TOKEN). */
 const PAGE_TOKEN = /^[0-9a-f]{16,64}$/;
 
@@ -182,6 +220,8 @@ export class ScreenClient {
   private readonly positions = new Map<string, { readonly identity: string; readonly offset: number; readonly seq: number; readonly header: EventsHeader }>();
 
   private projectRefreshedAt = -Infinity;
+  /** The last parsed `tasks.json` and the identity of the file it was read from (an 8.7 MB list is parsed once). */
+  private tasksRead?: { readonly identity: string; readonly document: Record<string, unknown> | undefined };
   /** Each project-wide kind whose snapshot lacked a needed part after this extension's plugin published it, and when. */
   private readonly mismatches = new Map<string, { readonly at: number; readonly mismatch: SnapshotMismatch }>();
   /** Each agent's last conversation list and the history basis it was read under. */
@@ -218,7 +258,8 @@ export class ScreenClient {
    * The project's task list (unit 30): read as published when it is current, else published first by
    * `screen.py refresh --project-only`. It is current when no loop change (`tasks` mark) and no run change of an agent it
    * follows (`agent.<id>` mark) waits to be published and it is within its `freshUntil`. Undefined when the plugin
-   * publishes none (an older plugin).
+   * publishes none (an older plugin). The list is read merged with its live file (`mergeTasks`, performance D1): the
+   * runs' changing fields and the freshness the plugin published since its last full write of `tasks.json`.
    */
   public async tasks(): Promise<TasksSnapshot | undefined> {
     const current = async () => {
@@ -267,9 +308,10 @@ export class ScreenClient {
    * when this extension's plugin cannot add the part either, it is read as it is and asked again at most every 30 s. */
   private async sharedSnapshot(kind: "project" | "tasks", current: () => Promise<boolean>): Promise<Record<string, unknown> | undefined> {
     const read = async () => {
+      if (kind === "tasks") return this.mergedTasks();
       let document: Record<string, unknown> | undefined;
       try { document = record(await readJson(join(await this.ports.root(), `${kind}.json`))); }
-      catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) return undefined; throw error; }
+      catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) { return undefined; } throw error; }
       return document?.kind === kind && compatibility(document) !== "unsupported" ? document : undefined;
     };
     const shown = await read();
@@ -296,10 +338,52 @@ export class ScreenClient {
     return published;
   }
 
+  /**
+   * The published task list merged with its live file (`mergeTasks`). A live file whose base is newer than the list read
+   * means the list was rewritten in between: it is read again. One whose base is older belongs to an earlier list, whose
+   * changing fields this list already holds.
+   */
+  private async mergedTasks(): Promise<Record<string, unknown> | undefined> {
+    const root = await this.ports.root();
+    let document: Record<string, unknown> | undefined;
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      document = await this.publishedTasks(root);
+      if (!document) return undefined;
+      let live: Record<string, unknown> | undefined;
+      try { live = record(await readJson(join(root, TASKS_LIVE))); }
+      catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) { return document; } throw error; }
+      const base = live?.kind === "tasks-live" ? live.base : undefined;
+      if (typeof base !== "number" || typeof document.revision !== "number" || base <= document.revision) return mergeTasks(document, live);
+    }
+    return document;
+  }
+
+  /** `tasks.json` as published, parsed again only when its file changed (inode, size and times, as `lstat` gives them). */
+  private async publishedTasks(root: string): Promise<Record<string, unknown> | undefined> {
+    const path = join(root, "tasks.json");
+    const identity = async () => {
+      try {
+        const info = await lstat(path, { bigint: true });
+        return { text: `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`, changedMs: Number((info.ctimeNs > info.mtimeNs ? info.ctimeNs : info.mtimeNs) / 1_000_000n) };
+      } catch (error) { if (isMissingFile(error)) { return undefined; } throw error; }
+    };
+    const before = await identity();
+    if (!before) return undefined;
+    if (this.tasksRead?.identity === before.text) return this.tasksRead.document;
+    let document: Record<string, unknown> | undefined;
+    try { document = record(await readJson(path)); }
+    catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) { return undefined; } throw error; }
+    document = document?.kind === "tasks" && compatibility(document) !== "unsupported" ? document : undefined;
+    const after = await identity();
+    // Kept only when the file did not change while it was read and its last change is older than a file-time tick.
+    this.tasksRead = after?.text === before.text && before.changedMs < Date.now() - RACY_MS ? { identity: before.text, document } : undefined;
+    return document;
+  }
+
   /** The change marks waiting to be published (`screen/.changes`). */
   private async pendingMarks(): Promise<readonly string[]> {
     try { return await readdir(join(await this.ports.root(), ".changes")); }
-    catch (error) { if (isMissingFile(error)) return []; throw error; }
+    catch (error) { if (isMissingFile(error)) { return []; } throw error; }
   }
 
   /** The agents the published task list follows; undefined (every agent) when unreadable (`screen/tasks.py` `follows`). */
@@ -312,7 +396,7 @@ export class ScreenClient {
   private async shownProject(): Promise<Record<string, unknown> | undefined> {
     let document: Record<string, unknown> | undefined;
     try { document = record(await readJson(join(await this.ports.root(), "project.json"))); }
-    catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) return undefined; throw error; }
+    catch (error) { if (isMissingFile(error) || error instanceof SyntaxError) { return undefined; } throw error; }
     return document?.kind === "project" && compatibility(document) !== "unsupported" ? document : undefined;
   }
 
@@ -435,7 +519,7 @@ export class ScreenClient {
   public async queue(agentId: string): Promise<readonly ScreenQueueItem[]> {
     let shown: AgentSnapshot | undefined;
     try { shown = await this.refreshedAgent(agentId, () => true); }
-    catch (error) { if ((error as { code?: unknown }).code === "agent_not_found") return []; throw error; }
+    catch (error) { if ((error as { code?: unknown }).code === "agent_not_found") { return []; } throw error; }
     return Array.isArray(shown?.queue?.items) ? shown.queue.items : [];
   }
 
@@ -446,7 +530,7 @@ export class ScreenClient {
   public async activeRun(agentId: string): Promise<string | undefined> {
     let shown: AgentSnapshot | undefined;
     try { shown = await this.refreshedAgent(agentId, document => "activeRun" in document); }
-    catch (error) { if ((error as { code?: unknown }).code === "agent_not_found") return undefined; throw error; } // No run yet.
+    catch (error) { if ((error as { code?: unknown }).code === "agent_not_found") { return undefined; } throw error; } // No run yet.
     if (!shown || !("activeRun" in shown)) throw new Error("The agent's active run is not available. Try again.");
     const active = record(shown.activeRun);
     return typeof active?.runId === "string" ? active.runId : undefined;
@@ -507,7 +591,7 @@ export class ScreenClient {
   private async shownAgent(agentId: string): Promise<AgentSnapshot | undefined> {
     let document: Record<string, unknown> | undefined;
     try { document = record(await readJson(join(await this.ports.root(), "agents", `${agentId}.json`))); }
-    catch (error) { if (isMissingFile(error)) return undefined; throw error; }
+    catch (error) { if (isMissingFile(error)) { return undefined; } throw error; }
     if (!document || document.kind !== "agent" || document.agentId !== agentId || compatibility(document) === "unsupported") return undefined;
     return document as unknown as AgentSnapshot;
   }
@@ -545,14 +629,44 @@ export class ScreenClient {
   /**
    * The revision of the agent snapshot when no change of the agent waits to be published (unit 30 lane 2): what the
    * plugin printed about the agent's runs and session (`screen.py runs`) at this revision is still current. Undefined
-   * when a change mark waits, or the snapshot is missing or of a version this extension does not draw.
+   * when a change mark waits, or the snapshot is of a version this extension does not draw or unreadable.
+   *
+   * `ABSENT_AGENT` (0, never a published revision) when neither a snapshot nor a change mark of the agent exists: a
+   * deleted or never-written agent. Every state write of an agent leaves its mark (`storage/screen_changes.py`), so
+   * nothing printed about it can change until a mark or a snapshot appears, which ends this answer.
    */
   public async agentRevision(agentId: string): Promise<number | undefined> {
     const root = await this.ports.root();
     try { await lstat(join(root, ".changes", `agent.${agentId}`)); return undefined; }
     catch (error) { if (!isMissingFile(error)) return undefined; }
-    const shown = await this.shownAgent(agentId).catch(() => undefined);
-    return shown && Number.isSafeInteger(shown.revision) && shown.revision > 0 ? shown.revision : undefined;
+    let document: Record<string, unknown> | undefined;
+    try { document = record(await readJson(join(root, "agents", `${agentId}.json`))); }
+    catch (error) { return isMissingFile(error) ? ABSENT_AGENT : undefined; }
+    if (!document || document.kind !== "agent" || document.agentId !== agentId || compatibility(document) === "unsupported") return undefined;
+    const revision = document.revision;
+    return typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0 ? revision : undefined;
+  }
+
+  /**
+   * The identity of every agent's session record (`exec.py list` prints them): the agents folder and each
+   * `session.json` file's inode, size and times, read with `lstat` only. The plugin replaces a session record by an
+   * atomic rename, so any write gives a new identity. Undefined when the agents folder is missing or not a folder.
+   */
+  public async sessionsSignature(): Promise<string | undefined> {
+    const agentsRoot = resolve(await this.ports.root(), "..", "agents");
+    const folder = await lstat(agentsRoot, { bigint: true });
+    if (!folder.isDirectory()) return undefined;
+    const names = (await readdir(agentsRoot, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+    const files = await Promise.all(names.map(async name => {
+      try {
+        const file = await lstat(join(agentsRoot, name, "session.json"), { bigint: true });
+        return `${name}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
+      } catch (error) {
+        if (isMissingFile(error)) return `${name}:-`;
+        throw error;
+      }
+    }));
+    return `${folder.ino}:${folder.mtimeNs}|${files.join("|")}`;
   }
 
   /** A page already kept under the agent's current history basis, or undefined. */
@@ -588,7 +702,7 @@ export class ScreenClient {
       }
       let snapshot: HistorySnapshot;
       try { snapshot = historySnapshot(await readJson(resolve(result.path)), agentId); }
-      catch (error) { if (isMissingFile(error)) continue; throw error; } // A newer basis removed it meanwhile.
+      catch (error) { if (isMissingFile(error)) { continue; } throw error; } // A newer basis removed it meanwhile.
       if (snapshot.revision >= (result.revision as number) && matches(snapshot, request)) return snapshot;
     }
     throw new Error("The conversation history page changed while it was read. Try again.");

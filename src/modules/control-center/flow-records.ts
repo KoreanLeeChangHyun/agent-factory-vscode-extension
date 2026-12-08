@@ -411,11 +411,14 @@ export class FlowRecordsHost {
       const execution = runs.runExecution;
       const missing = execution ? store.missingExecution().filter(run => force ||
         (this.flowChecked.get(JSON.stringify([root, "execution", run.agentId, run.runId])) ?? 0) <= Date.now()) : [];
-      // Read old snapshots in bounded batches; missing/unreadable metadata does not cause per-tick disk scans.
-      for (let index = 0; index < missing.length; index += 4) await Promise.all(missing.slice(index, index + 4).map(async run => {
-        const metadata = await execution!(root, run.agentId, run.runId).catch(() => undefined);
+      // The runs are asked side by side, so the plugin reads them in one call (`RunRecords`); missing or unreadable
+      // metadata does not cause per-tick reads. A deleted run has none to fill: it is not asked again.
+      await Promise.all(missing.map(async run => {
+        let deleted = false;
+        const metadata = await execution!(root, run.agentId, run.runId)
+          .catch((error: unknown) => { deleted = (error as { code?: unknown } | undefined)?.code === "file_not_found"; return undefined; });
         if (metadata && store.fillExecution(run.agentId, run.runId, metadata)) changed = true;
-        this.flowChecked.set(JSON.stringify([root, "execution", run.agentId, run.runId]), Date.now() + MESSAGE_RECHECK_MS);
+        this.flowChecked.set(JSON.stringify([root, "execution", run.agentId, run.runId]), deleted ? Infinity : Date.now() + MESSAGE_RECHECK_MS);
       }));
       if (!changed) return;
       this.scheduleSave(250);

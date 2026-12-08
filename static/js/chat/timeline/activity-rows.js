@@ -15,6 +15,12 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
   let tooltip;
   let tooltipTimer;
   let elapsedTimer;
+  // The running rows' elapsed times, kept as they are drawn so the timer does not search the whole conversation each
+  // second (performance part C). A drawn row that has left the conversation is dropped: replaced messages never return.
+  const elapsedItems = new Set();
+  const elapsedShown = new WeakSet();
+  // The rows each aligned group had: the same rows have the same labels and widths, so the group is not computed again.
+  const alignedGroups = new WeakMap();
   const verbWidths = new Map();
   const listWidths = new WeakMap();
   let measure;
@@ -238,6 +244,7 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
       if (meta.childNodes.length) meta.append(" · ");
       const elapsed = span("act-elapsed", elapsedSeconds(event.startedAt));
       elapsed.dataset.startedAt = String(event.startedAt);
+      elapsedItems.add(elapsed);
       meta.append(elapsed);
     } else if (took !== undefined && row.phase !== "started") {
       if (meta.childNodes.length) meta.append(" · ");
@@ -331,6 +338,9 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
           group.push(item);
           done.add(item);
         }
+        const previous = alignedGroups.get(first);
+        if (previous && previous.length === group.length && previous.every((item, index) => item === group[index])) continue;
+        alignedGroups.set(first, group);
         relabelPaths(group);
         const width = Math.max(...group.map(item => listWidths.get(item.querySelector(":scope > .act-list")) || 0)) + "em";
         for (const item of group) {
@@ -372,15 +382,22 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     if (elapsedTimer) return;
     elapsedTimer = setInterval(function () {
       if (document.hidden) return;
-      const items = timeline.querySelectorAll(".act-elapsed[data-started-at]");
-      if (!items.length) {
-        clearInterval(elapsedTimer);
-        elapsedTimer = undefined;
-        return;
-      }
-      for (const item of items) {
+      let shown = 0;
+      for (const item of elapsedItems) {
+        if (!timeline.contains(item)) {
+          if (elapsedShown.has(item)) elapsedItems.delete(item);
+          continue;
+        }
+        elapsedShown.add(item);
+        shown++;
         const text = elapsedSeconds(Number(item.dataset.startedAt));
         if (item.textContent !== text) item.textContent = text;
+      }
+      if (!shown) {
+        clearInterval(elapsedTimer);
+        elapsedTimer = undefined;
+        // What is not in the conversation now was never shown or has left it.
+        elapsedItems.clear();
       }
     }, 1000);
   }

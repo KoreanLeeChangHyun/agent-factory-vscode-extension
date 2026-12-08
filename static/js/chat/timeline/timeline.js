@@ -21,6 +21,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
   let nextEventVersion = 0;
   const messageElements = new Map();
   const messageViewStates = new Map();
+  // The event each mounted message was drawn from, so a streamed output delta redraws only a message drawn from it.
+  const messageEvents = new WeakMap();
 
   // The entries (entries.js) render through this part's functions and share its message elements.
   const entries = globalThis.AgentFactoryChat.entries({
@@ -274,6 +276,50 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     });
   }
 
+  // An output's key without its run texts and revision: a change to them replaces the event's presentation, which
+  // eventVersion sees, so the key need not serialize the whole answer on every render; the revision draws nothing
+  // (performance part C).
+  function presentationKey(presentation) {
+    return JSON.stringify({ ...presentation, revision: undefined },
+      (name, value) => (name === "text" || name === "commentary" || name === "src") && typeof value === "string" ? undefined : value);
+  }
+
+  // Streamed output deltas (chat.output.append) redraw only the part of the drawn output they changed, once per frame,
+  // instead of drawing the whole conversation again. Anything else that changed falls back to the whole render.
+  const pendingAppends = new Map();
+  let appendFrame;
+  function scheduleOutputAppend(item, runId, field) {
+    if (document.hidden) return;
+    const changes = pendingAppends.get(item) || new Set();
+    changes.add(runId + "\u0000" + field);
+    pendingAppends.set(item, changes);
+    if (appendFrame !== undefined) return;
+    appendFrame = requestAnimationFrame(function () {
+      appendFrame = undefined;
+      if (document.hidden || timelineRenderFrame !== undefined) { pendingAppends.clear(); return; }
+      if (hasTranscriptSelection()) { pendingAppends.clear(); host.selectionRenderPending = true; return; }
+      const appended = [...pendingAppends];
+      pendingAppends.clear();
+      if (!appended.every(([event, changed]) => redrawAppended(event, changed))) { renderTimeline(); return; }
+      if (appended.length && followingLatest()) timeline.scrollTop = timeline.scrollHeight;
+    });
+  }
+
+  /** Redraws a drawn output's appended parts in place; false when the message must be drawn whole. */
+  function redrawAppended(event, changed) {
+    const element = messageElements.get(event.id);
+    const key = element && messageRenderKeys.get(element);
+    const content = element && element.querySelector(":scope > .message-content");
+    if (!content || !key || messageEvents.get(element) !== event || state.timeline[indexedTimeline().positions.get(event.id)] !== event ||
+      key[2] !== presentationKey(event.presentation) || key[3] !== chatTaskFlow.cardKey(event.text)) return false;
+    for (const change of changed) {
+      const [runId, field] = change.split("\u0000");
+      if (!chatOutputPresenter.renderAppended(content, event, runId, field)) return false;
+    }
+    key[1] = eventVersion(event);
+    return true;
+  }
+
   // What the timeline shows: the conductor's view of the events, without hidden outputs, narrowed to a session tab's own
   // conversation (Human 2026-11-08, "지휘자 세션 탭").
   function projectedEvents() {
@@ -291,6 +337,9 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     const renderStartedAt = performance.now();
     chatConductorUi.prepareTimeline?.();
     cancelScheduledPreviews();
+    cancelAnimationFrame(appendFrame);
+    appendFrame = undefined;
+    pendingAppends.clear();
     cancelAnimationFrame(host.autoScrollFrame);
     const shouldFollowLatest = followingLatest();
     const correctsPosition = !shouldFollowLatest && !readerOwnsScroll();
@@ -377,9 +426,12 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       retainedIds.add(event.id);
       const existing = existingMessages.get(event.id);
       const threadInfo = chatOutputPresenter.threadInfo?.(event);
-      const renderKey = [secureMessage(event), eventVersion(event), chatSyntax.syntaxRevision, uiLocale(), sessionContinuation, threadInfo?.kind, threadInfo?.rootId,
+      // Indexes 1–3 are what a streamed output delta changes (scheduleOutputAppend).
+      const renderKey = [secureMessage(event), eventVersion(event), event.presentation ? presentationKey(event.presentation) : null,
+        event.type === "assistant" ? chatTaskFlow.cardKey(event.text) : null,
+        chatSyntax.syntaxRevision, uiLocale(), sessionContinuation, threadInfo?.kind, threadInfo?.rootId,
         event.images ? JSON.stringify(event.images) : null,
-        event.presentation ? JSON.stringify([event.presentation, state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
+        event.presentation ? JSON.stringify([state.pendingDecisionRunId, state.pendingDecisionCanApprove, state.pendingDecisionApproval, state.decisionSubmitting, state.running, state.runtimeAvailable]) : null,
         chatConductorUi.key?.(event),
         event.type === "user" ? chatOutputPresenter.flowKey(event.id, event.submission?.runId) : null,
         event.type === "user" ? JSON.stringify([chatSessionTabs.detail?.(state.messageRoutes[event.id]?.agentId), chatSessionTabs.choices?.(state.messageRoutes[event.id]?.agentId)?.map(choice => choice.number)]) : null,
@@ -396,8 +448,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         event.type === "activity" && event.phase === "started" ? [state.running, state.pendingDecisionRunId, state.pendingDecisionCanApprove].join() : null,
         // The latest finished answer offers "generate again" only while nothing runs (entries.js regenerableQuestion).
         event.type === "assistant" && event.phase === "final" && event.runId ? [indexedTimeline().latestTurn === event, state.running, state.role, state.runtimeAvailable].join() : null,
-        ["user", "assistant", "notice"].includes(event.type) ? day : null,
-        event.type === "assistant" ? chatTaskFlow.cardKey(event.text) : null];
+        ["user", "assistant", "notice"].includes(event.type) ? day : null];
       const previousKey = existing && messageRenderKeys.get(existing);
       if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
         if (previousMessage.nextElementSibling !== existing) previousMessage.after(existing);
@@ -606,10 +657,12 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       if (previousMessage.nextElementSibling !== message) previousMessage.after(message);
       previousMessage = message;
       messageRenderKeys.set(message, renderKey);
+      messageEvents.set(message, event);
       messageElements.set(event.id, message);
       if (display) {
         message.querySelectorAll("pre").forEach(function (pre, index) {
-          if (display.scroll[index]) {
+          // A new element starts at 0, 0; writing that again only forces a synchronous layout of the whole message.
+          if (display.scroll[index] && (display.scroll[index].top || display.scroll[index].left)) {
             pre.scrollTop = display.scroll[index].top;
             pre.scrollLeft = display.scroll[index].left;
           }
@@ -675,7 +728,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     return t("ui.in.progress");
   }
 
-  return { connect, nameDocument, helperIdentity, isDuplicateCancellation, collapseCancellationNotices, appendNotice, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, secureMessage, displayUserText, renderAll, eventVersion, submissionFromExecution, renderSubmission, hasTranscriptSelection, scheduleTimelineRender, renderTimeline, createActivityPhase,
+  return { connect, scheduleOutputAppend, nameDocument, helperIdentity, isDuplicateCancellation, collapseCancellationNotices, appendNotice, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, secureMessage, displayUserText, renderAll, eventVersion, submissionFromExecution, renderSubmission, hasTranscriptSelection, scheduleTimelineRender, renderTimeline, createActivityPhase,
     showAround: chatWindow.showAround, showLatest: chatWindow.showLatest, olderHistoryArrived: chatWindow.olderHistoryArrived, atLatest: chatWindow.atLatest,
     windowMounts: chatWindow.mounts,
     get messageElements() { return messageElements; }, get messageViewStates() { return messageViewStates; }, get pendingPreviews() { return entries.pendingPreviews; } };

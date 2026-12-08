@@ -520,6 +520,7 @@ globalThis.AgentFactoryChat.providers = function (host) {
         const problem = document.createElement("p");
         problem.className = "provider-error";
         const message = document.createElement("span");
+        message.className = "provider-error-text";
         message.textContent = text;
         problem.append(message);
         if (canRepair()) problem.append(renderRepair(provider, text));

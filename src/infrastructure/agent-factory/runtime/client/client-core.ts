@@ -56,6 +56,8 @@ export class ClientState {
   public readonly capabilityCache = new AsyncCache<Capabilities>(30_000);
   public readonly statusCache = new AsyncCache<RunStatus>(0, 64);
   public readonly agentListCache: AsyncCache<Record<string, unknown>>;
+  /** The last `exec.py list` and the session files' signature it was read under (`listAgentsDocument`). */
+  public agentList?: { readonly signature: string; readonly document: Record<string, unknown> };
   public readonly childSessionCache = new AsyncCache<readonly ChildAgentSession[]>(0, 64);
   /** Referenced agent IDs the full list also lacked, until the given time; they no longer trigger a list per refresh. */
   public readonly absentSessions = new Map<string, number>();
@@ -65,7 +67,7 @@ export class ClientState {
   public readonly observedChildRuns: ObservedRunCache<ReadonlyMap<string, ChildAgentReference>>;
   /** The children the plugin found from the run records of an owner's runs that keep no child index (unit E7). */
   public readonly recordedChildren = new Map<string, Promise<ReadonlyMap<string, ReadonlyMap<string, ChildAgentReference>>>>();
-  public readonly directorySnapshots = new Map<string, { signature: string; entries: Dirent[]; checkedAt: number }>();
+  public readonly directorySnapshots = new Map<string, { signature: string; entries: Dirent[]; checkedAt: number; stable?: boolean }>();
   public directorySnapshotEntries = 0;
   public readonly runStateSnapshots = new Map<string, { signature: string; value: Record<string, unknown>; bytes: number }>();
   public runStateSnapshotBytes = 0;
@@ -97,6 +99,7 @@ export class ClientState {
   public invalidateDeletedHistory(): void {
     this.projectTaskCache.deleteWhere(() => true);
     this.agentListCache.deleteWhere(() => true);
+    this.agentList = undefined;
     this.childSessionCache.deleteWhere(() => true);
     this.workflowRefreshCache.deleteWhere(() => true);
     this.statusCache.deleteWhere(() => true);

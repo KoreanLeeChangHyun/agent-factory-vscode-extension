@@ -246,6 +246,9 @@ globalThis.AgentFactoryChat.entries = function (host) {
     const taskContent = chatTaskFlow.extractTaskFlows(event.streaming ? hideStreamingInterviewMarker(shownText) : shownText);
     // A streaming answer is rebuilt on each update; reuse its unchanged parts. The final render consumes the pool.
     const reuseKey = event.runId && event.phase !== "commentary" ? (event.outputParentId || event.id || "") + ":" + event.runId : undefined;
+    // The copy actions are added again below. Taken out first, they leave the answer's unchanged leading blocks first
+    // in the content, so redrawing it in place keeps those blocks attached (markdown.js placeMarkdownNodes).
+    content.querySelector(":scope > .answer-copy-rail")?.remove();
     // A streaming answer also parses only its growing last block (markdown.js, design A).
     chatMarkdown.renderAssistantText(content, taskContent.text, event.phase, reuseKey
       ? { reuseKey, keepReusable: Boolean(event.streaming), streaming: Boolean(event.streaming) }
@@ -301,10 +304,11 @@ globalThis.AgentFactoryChat.entries = function (host) {
     // Beside a first line of text the button shares that line at the answer's top-right (Human choice 2026-10-23,
     // reported again 2026-11-09 as a lone row); above a table, code block or report card it keeps its own row so they
     // keep the full width.
-    content.querySelectorAll(".answer-copy-clear").forEach(element => element.classList.remove("answer-copy-clear"));
     let firstBlock = content.querySelector(":scope > .answer-copy-rail")?.nextElementSibling;
     while (firstBlock?.tagName === "DIV" && !firstBlock.className && firstBlock.firstElementChild) firstBlock = firstBlock.firstElementChild;
     const inlineCopy = Boolean(firstBlock && /^(P|H[1-6]|UL|OL|BLOCKQUOTE)$/.test(firstBlock.tagName));
+    // Only an element that changes is touched: a class taken off and put back still restyles what depends on it.
+    content.querySelectorAll(".answer-copy-clear").forEach(element => { if (!inlineCopy || element !== firstBlock) element.classList.remove("answer-copy-clear"); });
     content.classList.toggle("answer-copy-inline", inlineCopy);
     if (inlineCopy) firstBlock.classList.add("answer-copy-clear");
 

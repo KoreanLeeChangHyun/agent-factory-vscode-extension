@@ -94,6 +94,7 @@ globalThis.AgentFactoryChat.dependencies = function (host) {
       error.className = "provider-error";
       error.dataset.managedState = "failed";
       const text = document.createElement("span");
+      text.className = "provider-error-text";
       text.textContent = t("ui.providers.managed.failed", managed.error || "");
       const retry = document.createElement("button");
       retry.type = "button";

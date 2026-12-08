@@ -9,7 +9,7 @@ import type { AgentRuntimeClient, ContextObservation, HandoffStatus } from "../.
 import type { ConversationCompaction } from "../../infrastructure/agent-factory/runtime/records/types";
 import { mergePendingSends, runtimeImages, type PendingSend } from "./pending-sends";
 import { diagnostics } from "../../common/diagnostics";
-import { ChatOutputPresenter, type ChatOutput, type MessageRoute } from "./output-presenter";
+import { ChatOutputPresenter, type ChatOutput, type MessageRoute, type OutputAppend } from "./output-presenter";
 import { internalSessionPrimary, type SessionLane, type SessionOptions } from "../conductor/index";
 
 const log = diagnostics("controller");
@@ -26,7 +26,8 @@ export type { SessionOptions as SessionControllerOptions } from "../conductor/in
 
 export interface SessionControllerEvents {
   readonly onRoute?: (route: MessageRoute) => void;
-  readonly onOutput?: (output: ChatOutput) => void;
+  /** `change` is set when the output differs from the previous revision only by text appended to one run. */
+  readonly onOutput?: (output: ChatOutput, change?: OutputAppend) => void;
   readonly onHandoffError?: (error: unknown) => void;
   readonly onHandoffPreparation?: (status: HandoffStatus) => void;
   readonly onContextObservation?: (observation: ContextObservation, runId: string) => void;
@@ -94,7 +95,7 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
   ) {
     super();
     this.agentId = agentId;
-    this.output = new ChatOutputPresenter(value => this.events.onOutput?.(value));
+    this.output = new ChatOutputPresenter((value, change) => this.events.onOutput?.(value, change));
   }
 
   public get running(): boolean {
@@ -108,6 +109,11 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
 
   public imageDisplayed(runId: string, imageId: string, digest: string, displayed: boolean): void {
     this.output.imageDisplayed(runId, imageId, digest, displayed);
+  }
+
+  /** The webview could not add a streamed delta to the output it holds; it receives that output whole. */
+  public republishOutput(outputId: string): void {
+    this.output.republish(outputId);
   }
 
   protected traceRoute(execution: ExecutionOptions, change: Partial<MessageRoute>): void {
