@@ -20,6 +20,7 @@ exports.checkControlDashboard = async function (page) {
   await openControlView(page, 'dashboard');
   assert.equal(await page.locator('[data-dashboard-tab="overview"]').getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('.dashboard-project').isVisible(), false, 'Analysis is not shown on the first screen');
+  assert.equal(await page.locator('.dashboard-project .dashboard-stats').count(), 0, 'The overview does not build the hidden project charts');
   assert.equal(await page.locator('.dashboard-account-history').isVisible(), false);
   assert.equal((await latest('usage.request')).analysis, undefined, 'Overview does not request expensive activity analysis');
   assert.match(await page.locator('.dashboard-today').innerText(), /조회 중/);
@@ -143,7 +144,10 @@ exports.checkControlDashboard = async function (page) {
   assert.equal(await displayMode('remaining').getAttribute('aria-pressed'), 'true');
   assert.equal(await quota('claude','week').locator('progress').getAttribute('value'), '48', 'Account refresh retains the selected display');
   assert.equal((await latest('usage.account.request')).requestId, accountRequest, 'Changing display uses the existing provider data');
+  assert.equal(await page.locator('.dashboard-project .dashboard-stats').count(), 0, 'Receiving usage on the overview leaves hidden charts unrendered');
+  await showTokens('project');
   assert.equal(await page.locator('[data-metric="inputTokens"] .dashboard-stat-value').innerText(), '1,800', 'Project token metrics remain independent');
+  await showTab('overview');
   if (process.env.AF_BROWSER_EVIDENCE_DIR) await page.screenshot({ path: path.join(process.env.AF_BROWSER_EVIDENCE_DIR, 'quota-remaining-desktop.png') });
   await displayMode('used').focus(); await page.keyboard.press('Space');
   assert.equal(await page.locator('.dashboard-account-header h2').innerText(), '계정 사용량');
@@ -418,6 +422,7 @@ exports.checkControlDashboard = async function (page) {
   await page.evaluate(() => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({ controlView: 'usage', dashboardUsageOpen: true, dashboard: { period: 'all' } })));
   await page.reload(); await report({ runs: [legacy] });
   assert.equal(await page.locator('#control-dashboard').isVisible(), true); assert.equal(await page.locator('#control-usage').count(), 0);
+  await showTokens('project');
   assert.equal(await value('inputTokens').innerText(), '미확인');
   await page.locator('.dashboard-refresh').click(); await report({ runs: [] }); await accountReport(); await showTokens('project');
   assert.match(await page.locator('.dashboard-project-plot:visible').innerText(), /사용량 기록이 없습니다/);
@@ -425,16 +430,19 @@ exports.checkControlDashboard = async function (page) {
   await selectProviders('project',['codex','claude']);await selectProviders('account',['claude','antigravity']);
   await page.evaluate(()=>sessionStorage.setItem('submission-restoration-fixture',JSON.stringify(window.saved)));
   await page.reload();await report();await accountReport();
+  await showTokens('project');
   assert.equal(await value('inputTokens').innerText(),'1,500','Multiple project providers survive reopening');
   assert.equal(await page.locator('.dashboard-account-total').innerText(),'토큰 사용량 합계: 150','Multiple account providers survive reopening');
   assert.equal(await providerButton('project','antigravity').getAttribute('aria-pressed'),'false');
   await selectProviders('project',[]);await selectProviders('account',[]);
   await page.evaluate(()=>sessionStorage.setItem('submission-restoration-fixture',JSON.stringify(window.saved)));
   await page.reload();await report();await accountReport();
+  await showTokens('project');
   assert.equal(await value('inputTokens').innerText(),'미확인');
   assert.equal(await page.locator('[data-provider-filter] button[aria-pressed="true"]').count(),0,'Empty selections survive reopening without selecting everything');
   await page.evaluate(()=>sessionStorage.setItem('submission-restoration-fixture',JSON.stringify({controlView:'dashboard',dashboard:{provider:'claude',accountProvider:'antigravity',period:'all'}})));
   await page.reload();await report();await accountReport();
+  await showTokens('project');
   assert.equal(await value('inputTokens').innerText(),'500','Legacy dropdown selection migrates to provider buttons');
   assert.equal(await providerButton('account','antigravity').getAttribute('aria-pressed'),'true');
   assert.equal(await providerButton('account','claude').getAttribute('aria-pressed'),'false');

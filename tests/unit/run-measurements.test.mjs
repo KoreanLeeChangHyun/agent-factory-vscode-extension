@@ -57,6 +57,18 @@ test('question comparison attributes duplicate messages to their first run acros
   assert.equal(data.activity([], observations, runs).questionCount, 0);
 });
 
+test('question attribution reads only candidate timestamps and breaks unknown-time ties by run key', () => {
+  let reads = 0;
+  const run = (runId, role, at) => ({ agentId: 'a', runId, role, get at() { reads++; return at; } });
+  const rows = [run('z', 'main', 'invalid'), run('b', 'main', 'invalid'), run('a', 'main', '2026-10-18T00:00:00Z'),
+    ...Array.from({ length: 100 }, (_, i) => run('helper-' + i, 'work', '2026-10-17T00:00:00Z'))];
+  const observations = rows.map(row => ({ agentId: row.agentId, runId: row.runId, questionState: 'observed',
+    question: { id: row.runId === 'a' ? 'first' : 'shared', category: 'research' } }));
+  const result = context.AgentFactoryUsageData.activity(rows, observations);
+  assert.deepEqual(Array.from(result.questions[0].runs, row => row.runId), ['a', 'b']);
+  assert.equal(reads, 3);
+});
+
 test('run totals never double count attempts or cache/reasoning subsets', () => {
   const measured = runMeasurement({ attempt: 2, tokenUsage: counters(300), usageAttempts: { 1: counters(100), 2: counters(200) } });
   assert.equal(measured.tokens.inputTokens, 300);

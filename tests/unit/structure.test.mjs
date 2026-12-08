@@ -93,7 +93,9 @@ test("chat template uses external static assets and a nonce CSP with WebAssembly
   assert.doesNotMatch(template, /'(?:unsafe-eval|unsafe-inline)'/);
   assert.match(template, /src="\{\{scriptUri\}\}"/);
   assert.match(template, /src="\{\{markdownScriptUri\}\}"/);
-  assert.match(template, /src="\{\{syntaxScriptUri\}\}"/);
+  // The 3.5 MB highlighter is not a page script: chat/syntax.js loads it with the page nonce on first need.
+  assert.doesNotMatch(template, /\ssrc="\{\{syntaxScriptUri\}\}"/);
+  assert.match(template, /<script nonce="\{\{nonce\}\}" src="\{\{chatModuleBaseUri\}\}\/chat\/syntax\.js" data-highlighter-src="\{\{syntaxScriptUri\}\}"><\/script>/);
   assert.match(template, /src="\{\{conductorArtUri\}\}"/);
   assert.match(template, /src="\{\{performerArtUri\}\}"/);
   assert.match(template, /href="\{\{styleUri\}\}"/);

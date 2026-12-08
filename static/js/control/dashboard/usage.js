@@ -25,7 +25,10 @@
   }
   root.AgentFactoryUsageSummary = summary;
   const DAY = 86400000, UNKNOWN = "__unknown__";
-  const time = run => Number.isFinite(Date.parse(run.at)) ? Date.parse(run.at) : null;
+  function time(run) {
+    const at = Date.parse(run.at);
+    return Number.isFinite(at) ? at : null;
+  }
   const match = (filter, value) => !filter || (filter === UNKNOWN ? !value : filter === value);
   function bounds(filters, now = Date.now()) {
     const today = Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00Z");
@@ -43,9 +46,16 @@
   function select(runs, filters, now = Date.now()) {
     const range = bounds(filters, now), all = unique(runs).filter(run => (Array.isArray(filters.providers)
       ? matchesProviders(filters.providers, run.measurement?.provider) : match(filters.provider, run.measurement?.provider)) && match(filters.model, run.measurement?.model));
-    const within = (run, from, to) => { const at = time(run); return at !== null && at >= from && at < to; };
-    return { bounds: range, runs: range.invalid ? [] : range.from === undefined ? all : all.filter(run => within(run, range.from, range.to)),
-      previous: range.previousFrom === undefined ? [] : all.filter(run => within(run, range.previousFrom, range.previousTo)) };
+    if (range.invalid) return { bounds: range, runs: [], previous: [] };
+    if (range.from === undefined) return { bounds: range, runs: all, previous: [] };
+    const current = [], previous = [];
+    for (const run of all) {
+      const at = time(run);
+      if (at === null) continue;
+      if (at >= range.from && at < range.to) current.push(run);
+      if (at >= range.previousFrom && at < range.previousTo) previous.push(run);
+    }
+    return { bounds: range, runs: current, previous };
   }
   function groups(runs) {
     const groups = new Map();
@@ -67,9 +77,15 @@
     const date = new Date(at); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
   }
   function series(runs, unit, range = {}) {
-    const dated = unique(runs).filter(run => time(run) !== null), groups = new Map();
-    if (!dated.length) return [];
-    for (const run of dated) { const start = floor(time(run), unit); if (!groups.has(start)) groups.set(start, []); groups.get(start).push(run); }
+    const groups = new Map();
+    for (const run of unique(runs)) {
+      const at = time(run);
+      if (at === null) continue;
+      const start = floor(at, unit);
+      if (!groups.has(start)) groups.set(start, []);
+      groups.get(start).push(run);
+    }
+    if (!groups.size) return [];
     const starts = [...groups.keys()], result = [];
     const from = floor(range.from ?? starts.reduce((a, b) => Math.min(a, b), Infinity), unit), last = floor(range.to === undefined ? starts.reduce((a, b) => Math.max(a, b), -Infinity) : range.to - 1, unit);
     for (let at = from; at <= last; at = next(at, unit)) {
@@ -159,10 +175,18 @@
     }
     // Attribute a repeated user message to its first recorded run, including across
     // comparison windows. A retry must not become a second question next week.
+    const candidates = [];
+    for (const run of unique(allRuns)) {
+      if (run.role !== "main" || run.parentRunId) continue;
+      const runKey = key(run), observation = observations.get(runKey);
+      if (observation?.questionState === "observed" && observation.question) {
+        candidates.push({ question: observation.question, run, runKey, at: time(run) ?? Infinity });
+      }
+    }
+    candidates.sort((a, b) => a.at - b.at || a.runKey.localeCompare(b.runKey));
     const messages = new Map();
-    for (const run of unique(allRuns).sort((a, b) => (time(a) ?? Infinity) - (time(b) ?? Infinity) || key(a).localeCompare(key(b)))) {
-      const observation = observations.get(key(run)), question = observation?.question;
-      if (run.role === "main" && !run.parentRunId && observation?.questionState === "observed" && question && !messages.has(question.id)) messages.set(question.id, { category: question.category, run });
+    for (const { question, run } of candidates) {
+      if (!messages.has(question.id)) messages.set(question.id, { category: question.category, run });
     }
     const questions = new Map();
     for (const { category, run } of messages.values()) if (byRun.has(key(run))) {

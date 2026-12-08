@@ -1,4 +1,10 @@
 globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
+// The highlighter bundle (static/vendor/syntax-highlighter.js, about 3.5 MB) loads the first time code, a command or a
+// diff needs colour, not with the page: its address and the page nonce come from this script's own tag.
+globalThis.AgentFactoryChat.syntaxLoader = {
+  source: document.currentScript?.dataset.highlighterSrc,
+  nonce: document.currentScript?.nonce
+};
 globalThis.AgentFactoryChat.syntax = function (host) {
   "use strict";
 
@@ -8,6 +14,69 @@ globalThis.AgentFactoryChat.syntax = function (host) {
 
   let syntaxRevision = 0;
   let themeUpdate = 0;
+  const loader = globalThis.AgentFactoryChat.syntaxLoader || {};
+  // The latest selection from the host; the bundle receives it when it loads.
+  let themeSelection = {};
+  let highlighterLoad;
+  // Fenced text with no language, or a plain-text label, has no colours to add (the bundle returns none for it).
+  const plainLanguages = new Set(["text", "plaintext", "txt", "plain"]);
+  function needsHighlighter(code, language) {
+    const label = String(language || "").trim().toLowerCase().split(/\s+/)[0] || "";
+    return label ? !plainLanguages.has(label) : String(code).startsWith("#!");
+  }
+  // Resolves to the highlighter once its bundle has run and the current theme selection is applied, or to undefined
+  // when it cannot load: the text then stays plain and the next caller tries again. Concurrent callers share one load.
+  function loadHighlighter() {
+    if (!highlighterLoad) {
+      highlighterLoad = injectHighlighter().then(configureLoadedTheme).then(function () { return true; }, function () {
+        highlighterLoad = undefined;
+        return false;
+      });
+    }
+    return highlighterLoad.then(function (loaded) { return loaded ? globalThis.agentFactorySyntaxHighlighter : undefined; });
+  }
+  function injectHighlighter() {
+    if (globalThis.agentFactorySyntaxHighlighter) return Promise.resolve(globalThis.agentFactorySyntaxHighlighter);
+    if (!loader.source) return Promise.reject(new Error("syntax-highlighter.js"));
+    return new Promise(function (resolve, reject) {
+      const script = document.createElement("script");
+      script.nonce = loader.nonce;
+      script.src = loader.source;
+      script.onload = function () {
+        if (globalThis.agentFactorySyntaxHighlighter) resolve(globalThis.agentFactorySyntaxHighlighter);
+        else reject(new Error("syntax-highlighter.js"));
+      };
+      script.onerror = function () {
+        script.remove();
+        reject(new Error("syntax-highlighter.js"));
+      };
+      document.head.append(script);
+    });
+  }
+  // The first tokenization with a grammar also compiles its patterns. That can pass the bundle's 100 ms per-line limit
+  // (TypeScript took 87-130 ms here), which leaves the rest of the line uncoloured, and the bundle caches that result.
+  // With the bundle loaded at page start, the host's first theme message usually cleared that result before it was
+  // seen; now the first use of a language runs one uncached pass over the first lines, so the cached colour is complete.
+  const warmLanguages = new Set();
+  async function warmLanguage(highlighter, code, language, dark, highContrast) {
+    const key = String(language).trim().toLowerCase();
+    if (warmLanguages.has(key) || !highlighter.highlightLines) return;
+    warmLanguages.add(key);
+    try { await highlighter.highlightLines(code.split("\n", 20).join("\n"), language, dark, highContrast); } catch {}
+  }
+  // A selection that arrived before the bundle is applied now; a newer selection arriving meanwhile is applied by
+  // updateSyntaxTheme, whose warnings then win.
+  async function configureLoadedTheme(highlighter) {
+    const update = themeUpdate;
+    try {
+      await highlighter.configureTheme(themeSelection);
+    } catch (error) {
+      if (update !== themeUpdate) return;
+      try { await highlighter.configureTheme({}); } catch {}
+      if (update !== themeUpdate) return;
+      if (upsertThemeWarning(String(error))) renderTimeline();
+    }
+  }
   function renderGitDiff(container, diff, fallbackText, phaseValue) {
     container.classList.add("git-diff-content");
     const files = parseGitDiff(diff);
@@ -112,9 +181,9 @@ globalThis.AgentFactoryChat.syntax = function (host) {
     void applyDiffSyntaxHighlighting(code, diff);
   }
   async function applyDiffSyntaxHighlighting(code, diff) {
-    const highlighter = globalThis.agentFactorySyntaxHighlighter;
-    if (!highlighter) return;
     const revision = syntaxRevision;
+    const highlighter = await loadHighlighter();
+    if (!highlighter || revision !== syntaxRevision) return;
     const elements = new Map(Array.from(code.querySelectorAll("[data-diff-index]")).map(function (element) { return [Number(element.dataset.diffIndex), element]; }));
     const sections = [];
     let path = "";
@@ -138,7 +207,9 @@ globalThis.AgentFactoryChat.syntax = function (host) {
         const entries = item.entries.filter(function (entry) { return entry.prefix !== (side === "old" ? "+" : "-"); });
         if (entries.length === 0) return;
         try {
-          const highlighted = await highlighter.highlight(entries.map(function (entry) { return entry.text; }).join("\n"), language, currentSyntaxThemeClass() !== "light", isHighContrast());
+          const text = entries.map(function (entry) { return entry.text; }).join("\n");
+          await warmLanguage(highlighter, text, language, currentSyntaxThemeClass() !== "light", isHighContrast());
+          const highlighted = await highlighter.highlight(text, language, currentSyntaxThemeClass() !== "light", isHighContrast());
           if (revision !== syntaxRevision || !code.isConnected) return;
           entries.forEach(function (entry, index) {
             const element = elements.get(entry.index);
@@ -151,16 +222,14 @@ globalThis.AgentFactoryChat.syntax = function (host) {
     }));
   }
   async function applySyntaxHighlighting(element, code, language) {
-    const highlighter = globalThis.agentFactorySyntaxHighlighter;
-    if (!highlighter) return;
+    if (!needsHighlighter(code, language)) return;
     const revision = syntaxRevision;
+    const highlighter = await loadHighlighter();
+    if (!highlighter || revision !== syntaxRevision) return;
     try {
-      const highlighted = await highlighter.highlight(
-        code,
-        language,
-        currentSyntaxThemeClass() !== "light",
-        isHighContrast()
-      );
+      const dark = currentSyntaxThemeClass() !== "light";
+      await warmLanguage(highlighter, code, language, dark, isHighContrast());
+      const highlighted = await highlighter.highlight(code, language, dark, isHighContrast());
       if (revision !== syntaxRevision || !element.isConnected || highlighted.length === 0) return;
       const fragment = document.createDocumentFragment();
       highlighted.forEach(function (tokens, index) {
@@ -175,9 +244,10 @@ globalThis.AgentFactoryChat.syntax = function (host) {
   // A streaming code block colours its completed lines as they arrive (markdown.js); `previous` carries the grammar
   // state of the lines already coloured. Resolves to undefined when the language is unknown or the theme changed since.
   async function highlightCodeLines(code, language, previous) {
-    const highlighter = globalThis.agentFactorySyntaxHighlighter;
-    if (!highlighter?.highlightLines) return undefined;
+    if (!needsHighlighter(code, language)) return undefined;
     const revision = syntaxRevision;
+    const highlighter = await loadHighlighter();
+    if (!highlighter?.highlightLines || revision !== syntaxRevision) return undefined;
     try {
       const result = await highlighter.highlightLines(code, language, currentSyntaxThemeClass() !== "light", isHighContrast(), previous);
       return result && revision === syntaxRevision ? result : undefined;
@@ -202,14 +272,18 @@ globalThis.AgentFactoryChat.syntax = function (host) {
   }
   async function updateSyntaxTheme(selection) {
     const update = ++themeUpdate;
+    themeSelection = selection;
     syntaxRevision += 1;
     try {
+      // Before its first use the bundle is not loaded; it applies this selection when it loads. A reported error is
+      // shown now in the words the bundle would use (it throws `new Error(selection.error)`).
       if (globalThis.agentFactorySyntaxHighlighter) {
         await globalThis.agentFactorySyntaxHighlighter.configureTheme(selection);
+      } else if (selection.error) {
+        throw new Error(selection.error);
       }
       if (update !== themeUpdate) return;
-      if (selection.error) upsertThemeWarning(selection.error);
-      else host.state.timeline = host.state.timeline.filter(function (event) { return event.id !== "syntax-theme-warning"; });
+      host.state.timeline = host.state.timeline.filter(function (event) { return event.id !== "syntax-theme-warning"; });
     } catch (error) {
       if (update !== themeUpdate) return;
       try { await globalThis.agentFactorySyntaxHighlighter?.configureTheme({}); } catch {}
@@ -220,8 +294,10 @@ globalThis.AgentFactoryChat.syntax = function (host) {
   }
   function upsertThemeWarning(message) {
     const existing = host.state.timeline.find(function (event) { return event.id === "syntax-theme-warning"; });
+    if (existing?.text === message) return false;
     if (existing) existing.text = message;
     else host.state.timeline.push({ type: "notice", id: "syntax-theme-warning", level: "warning", text: message });
+    return true;
   }
   function isHighContrast() {
     return document.body.classList.contains("vscode-high-contrast") ||

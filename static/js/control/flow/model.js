@@ -384,7 +384,23 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
   "use strict";
   filter = filter || {};
   const byId = new Map(model.nodes.map(node => [node.id, node]));
-  const ids = [...new Set(model.nodes.flatMap(node => node.requests))];
+  // A node or edge may belong to several requests. Keep the model's order in each path.
+  function membersByRequest(items) {
+    const groups = new Map();
+    for (const item of items) {
+      for (const id of new Set(item.requests)) {
+        let members = groups.get(id);
+        if (!members) {
+          members = [];
+          groups.set(id, members);
+        }
+        members.push(item);
+      }
+    }
+    return groups;
+  }
+  const nodesByRequest = membersByRequest(model.nodes);
+  const edgesByRequest = membersByRequest(model.edges);
   const priority = globalThis.AgentFactoryRunStatus.flow.priority;
   const timestamp = value => value == null ? NaN : new Date(typeof value === "number" ? value * 1000 : value).getTime();
   const now = new Date(filter.now ?? Date.now());
@@ -402,8 +418,8 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
   });
   const query = String(filter.search || "").trim().toLocaleLowerCase();
   const flows = [];
-  for (const id of ids) {
-    const nodes = model.nodes.filter(node => node.requests.includes(id) && (filter.showHidden || !node.hidden));
+  for (const [id, members] of nodesByRequest) {
+    const nodes = filter.showHidden ? members : members.filter(node => !node.hidden);
     const original = byId.get(id);
     const root = original && (filter.showHidden || !original.hidden) ? original : nodes.find(node => !["conductor", "output"].includes(node.kind));
     if (!root) continue;
@@ -426,7 +442,7 @@ globalThis.AgentFactoryConductorFlowView = function (model, filter) {
     if (query && !nodes.some(node => [node.title, node.chatTitle, node.sessionLabel, node.detail, node.identity, node.agentId, node.runId, node.model, node.workProfile].some(value => String(value || "").toLocaleLowerCase().includes(query)))) continue;
     const nodeIds = new Set(nodes.map(node => node.id));
     flows.push({ id, root, nodes, owners, status, updatedAt,
-      edges: model.edges.filter(edge => edge.requests.includes(id) && nodeIds.has(edge.from) && nodeIds.has(edge.to)) });
+      edges: (edgesByRequest.get(id) || []).filter(edge => nodeIds.has(edge.from) && nodeIds.has(edge.to)) });
   }
   const groups = new Map();
   for (const flow of flows.filter(item => item.root.kind !== "domain")) for (const owner of flow.owners.length ? flow.owners : [undefined]) {

@@ -17,6 +17,26 @@ const chat = (runs = [run("r1", "m1")]) => ({ chatId: "chat", title: "Main chat"
 const task = (id, status, parentRunId = "r1") => ({ id, title: id, workStatus: status, runs: [{ role: "work", agentId: "worker-" + id, runId: "run-" + id, parentRunId, status }] });
 const entry = tasks => ({ id: "workflow", mainAgentId: "main-a", status: "active", tasks });
 
+test('flow view indexes shared request memberships once and preserves visible path order', () => {
+  const ids = Array.from({ length: 128 }, (_, i) => 'q-' + i);
+  let reads = 0;
+  function member(fields, requests) {
+    return { ...fields, get requests() { reads++; return requests; } };
+  }
+  const owner = member({ id: 'owner', kind: 'conductor' }, [...ids, ids[0]]);
+  const nodes = [owner, ...ids.map(id => member({ id, kind: 'request', status: 'completed' }, [id]))];
+  nodes.push(member({ id: 'hidden', kind: 'output', hidden: true }, [ids[0]]));
+  const edges = ids.map(id => member({ id, from: 'owner', to: id }, [id, id]));
+  edges.push(member({ id: 'hidden-edge', from: ids[0], to: 'hidden' }, [ids[0]]));
+  const view = context.AgentFactoryConductorFlowView({ nodes, edges }, {});
+  assert.deepEqual(Array.from(view.flows, flow => flow.id), ids);
+  for (const flow of view.flows) {
+    assert.deepEqual(Array.from(flow.nodes, node => node.id), ['owner', flow.id]);
+    assert.deepEqual(Array.from(flow.edges, edge => edge.id), [flow.id]);
+  }
+  assert.ok(reads <= 3 * (nodes.length + edges.length), 'Membership lookup must not rescan the graph for each request');
+});
+
 test('session labels appear on the exact conductor and are searchable without renaming queries', () => {
   const source = chat(); source.sessionLabels = { 'main-a': '화면 개발', 'main-a-c1': '런타임' };
   const internal = { ...run('r2', 'm2'), agentId: 'main-a-c1' };

@@ -493,7 +493,6 @@
   "templates/chat.html": [
    "{{chatModuleBaseUri}}/chat-boot-gate.js",
    "{{markdownScriptUri}}",
-   "{{syntaxScriptUri}}",
    "{{ansiScriptUri}}",
    "{{executionReferencesScriptUri}}",
    "{{localizationScriptUri}}",

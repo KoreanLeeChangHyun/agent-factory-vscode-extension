@@ -381,10 +381,21 @@
       return (delta > 0 ? "+" : "") + delta.toLocaleString(language, { maximumFractionDigits: 1 }) + "% · " + t("dashboard.previousPeriod");
     }
     function render() {
-      const focus = document.activeElement?.dataset.dashboardFocus, now = Date.now(), selected = data.select(runs, filters, now);
-      renderToday(); renderAnalysis(selected);
-      if (focus?.startsWith("analysis/")) [...panels[activeTab].querySelectorAll("[data-dashboard-focus]")].find(element => element.dataset.dashboardFocus === focus)?.focus({ preventScroll: true });
-      body.replaceChildren(); renderedClock = Math.floor(now / (filters.unit === "hour" ? 3600000 : 86400000));
+      const now = Date.now();
+      renderedClock = Math.floor(now / (filters.unit === "hour" ? 3600000 : 86400000));
+      // selectTab renders from the latest report when a different panel becomes visible.
+      if (activeTab === "overview") { renderToday(); return; }
+      if (activeTab === "logs" || (activeTab === "tokens" && tokenScope !== "project")) return;
+      const focus = document.activeElement?.dataset.dashboardFocus, selected = data.select(runs, filters, now);
+      if (activeTab !== "tokens") {
+        renderAnalysis(selected);
+        if (focus?.startsWith("analysis/")) [...panels[activeTab].querySelectorAll("[data-dashboard-focus]")].find(element => element.dataset.dashboardFocus === focus)?.focus({ preventScroll: true });
+        return;
+      }
+      renderProjectTokens(selected, focus);
+    }
+    function renderProjectTokens(selected, focus) {
+      body.replaceChildren();
       if (selected.bounds.invalid) { body.append(node("p", t("logs.invalidTime"), "dashboard-empty")); return; }
       const totals = data.summary(selected.runs), previous = data.summary(selected.previous);
       const stats = node("div", undefined, "dashboard-stats");
