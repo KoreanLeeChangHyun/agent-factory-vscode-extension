@@ -9,6 +9,7 @@ import { localize } from "../../../../common/localization";
 import { TASK_MODES, type AccountLimits, type TaskMode } from "../../../../common/types/agent-runtime";
 import type { GeneratedImage } from "../../../../common/types/generated-image";
 import type { ScreenEvent } from "../../../../common/types/screen-snapshot";
+import { runStatus } from "../../../../common/run-status";
 import { MANAGED_ID, readRecord, readRecordOrUndefined, readRunStatus, runDiagnostics } from "../records/records";
 import type { ContextUsage, RunAcceptance, RunOutcome, RunResult, RunStatus, RunUpdate, RunUpdates } from "../records/types";
 import { accountLimits, findSessionRollout, imageOf, readLatestTokenCount, readResetsAt, readTokenCount, readUsedPercent, screenEventUpdates, usageWindow } from "../runs/events";
@@ -38,9 +39,12 @@ async function boundRun(client: ClientCore, agentId: string, runId: string): Pro
 }
 
 /**
- * A run's status as the agent screen snapshot shows it (unit E3); the plugin's `status` command for a run the snapshot
- * does not show (a finished run that is no longer the latest), when there is no snapshot yet, and for an active run
- * whose snapshot is past its `freshUntil` (nothing was published for a while: the command reads the run's liveness).
+ * A run's status as the agent screen snapshot shows it (unit E3). A run the snapshot does not show (a finished run that
+ * is no longer the latest, or no snapshot yet), or an active run whose snapshot is past its `freshUntil`, is read from
+ * the plugin's run records (`RunRecords`: the same `state.json` fields `exec.py status` prints) while no change of the
+ * agent waits to be published, so that answer is the run's current state; a terminal status there is the answer. Any
+ * other status, a waiting change, and a run the records lack are asked to the plugin's `status` command, as before
+ * (performance L, 2026-12-09: a refresh asked a run completed on 2026-10-20 every 5 s, one `exec.py status` each time).
  */
 export async function readStatus(client: ClientCore, agentId: string, runId: string): Promise<RunStatus> {
   if (!MANAGED_ID.test(agentId) || !MANAGED_ID.test(runId)) throw new Error(localize("ui.invalid.agent.factory.managed.path"));
@@ -48,6 +52,13 @@ export async function readStatus(client: ClientCore, agentId: string, runId: str
   if (shown) {
     return { status: shown.status, ...(shown.judgement ? { ended: shown.judgement.active !== true } : {}), ...runDiagnostics(shown as unknown as Record<string, unknown>),
       ...(TASK_MODES.includes(shown.taskMode as TaskMode) ? { taskMode: shown.taskMode as TaskMode } : {}) };
+  }
+  if (await client.screen.agentRevision(agentId) !== undefined) {
+    const recorded = await boundRun(client, agentId, runId).catch(() => undefined);
+    if (typeof recorded?.status === "string" && runStatus.terminal.includes(recorded.status)) {
+      return { status: recorded.status, ...runDiagnostics(recorded),
+        ...(TASK_MODES.includes(recorded.taskMode as TaskMode) ? { taskMode: recorded.taskMode as TaskMode } : {}) };
+    }
   }
   const document = await client.command(["status", "--project-root", client.projectRoot, "--agent", agentId, "--run-id", runId]);
   const run = readRecord(document.run, "status run");

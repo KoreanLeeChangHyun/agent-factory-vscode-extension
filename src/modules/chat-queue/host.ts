@@ -280,60 +280,72 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
           hostLog.warn("queue.legacy.reconcile.failed", { panelId: managed.state.panelId, ids: candidates, error: describeError(error) });
         }
       }
-      for (const id of new Set(ids)) {
-        if (managed.disposed) return;
-        if (unverified.has(id)) { await this.ports.post(managed, { type: "chat.rejected", id, reason: "lookup-failed" }); continue; }
-        const scope = outbox?.get(id)?.scope;
-        if ((scope?.agentId && scope.agentId !== managed.state.agentId) ||
-            (scope?.conversationId && scope.conversationId !== managed.state.conversationId)) {
-          await this.ports.post(managed, { type: "chat.rejected", id, reason: "other-session" });
-          continue;
-        }
-        const started = managed.startedMessages?.find(item => item.id === id);
-        if (started) {
-          await this.ports.post(managed, started);
-          continue;
-        }
-        if (managed.pendingMessageIds?.has(id)) { await this.ports.post(managed, { type: "chat.pending", id }); continue; }
-        const entry = outbox?.get(id);
-        let reason: ChatRejectionReason = entry ? "not-found" : "no-record";
-        try {
-          if (entry?.phase === "dispatching") {
-            const event = await outbox!.recover(id, await runtime(), true);
-            if (event) {
-              (managed.startedMessages ??= []).push(event);
-              if (!managed.state.agentId && entry.dispatch) await this.ports.bindAgent(managed, entry.dispatch.args[0]);
-              await this.ports.post(managed, event);
-              await this.ports.reconnectController(managed);
-              continue;
-            }
-          } else if (entry?.phase === "queued" && !retry && this.ports.routingFailed(managed, id)) {
-            // Its routing already failed (recorded before a reload or crash left it queued): it waits for the Human's
-            // explicit retry instead of running again on reconnect (observed 2026-11-08 with inputs from 11-05 and 11-07).
-            const route = this.ports.routingFailed(managed, id)!;
-            await outbox!.fail(id, dispatchFailure(new Error(route.explanation || "Routing failed")));
-            hostLog.info("queue.routing.failed.kept", { panelId: managed.state.panelId, id });
-          } else if (entry?.phase === "queued" || (entry?.phase === "failed" && retry)) {
-            const request = entry.request;
-            (managed.pendingMessageIds ??= new Set()).add(id);
-            if (entry.phase === "failed") await outbox!.enqueue(request, entry.executionMode, entry.executionModeExplicit);
-            await this.ports.refreshWorktree(managed);
-            if (this.ports.archived(managed)) throw new Error(localize("unit.archived"));
-            await this.ports.ensureSudoBroker(managed);
-            await this.ports.ensureController(managed);
-            await managed.controller?.reconnect();
-            await this.ports.sendChat(managed, request.text, request.attachments, request.execution, id, entry.executionMode, entry.executionModeExplicit);
-            await this.ports.post(managed, { type: "chat.pending", id });
+      // An answer read from this host's own records does not wait for the view to receive the one before it: a status
+      // check of several inputs costs one round trip to the view, not one per input (performance L, 2026-12-09: a chat
+      // with two waiting inputs answered its 2 s checks in 2–10 s while the channel to the view was busy). Every input
+      // still gets the same answer, sent in the same order; the check ends when all of them were delivered.
+      const replies: Promise<void>[] = [];
+      const reply = (message: HostMessage) => { replies.push(this.ports.post(managed, message)); };
+      let failed = false, failure: unknown;
+      try {
+        for (const id of new Set(ids)) {
+          if (managed.disposed) break;
+          if (unverified.has(id)) { reply({ type: "chat.rejected", id, reason: "lookup-failed" }); continue; }
+          const scope = outbox?.get(id)?.scope;
+          if ((scope?.agentId && scope.agentId !== managed.state.agentId) ||
+              (scope?.conversationId && scope.conversationId !== managed.state.conversationId)) {
+            reply({ type: "chat.rejected", id, reason: "other-session" });
             continue;
           }
-        } catch (error) {
-          hostLog.warn("queue.reconcile.failed", { id, error: describeError(error) });
-          managed.pendingMessageIds?.delete(id);
-          reason = "lookup-failed";
-          await outbox?.fail(id, dispatchFailure(error)).catch(() => undefined);
+          const started = managed.startedMessages?.find(item => item.id === id);
+          if (started) {
+            reply(started);
+            continue;
+          }
+          if (managed.pendingMessageIds?.has(id)) { reply({ type: "chat.pending", id }); continue; }
+          const entry = outbox?.get(id);
+          let reason: ChatRejectionReason = entry ? "not-found" : "no-record";
+          try {
+            if (entry?.phase === "dispatching") {
+              const event = await outbox!.recover(id, await runtime(), true);
+              if (event) {
+                (managed.startedMessages ??= []).push(event);
+                if (!managed.state.agentId && entry.dispatch) await this.ports.bindAgent(managed, entry.dispatch.args[0]);
+                await this.ports.post(managed, event);
+                await this.ports.reconnectController(managed);
+                continue;
+              }
+            } else if (entry?.phase === "queued" && !retry && this.ports.routingFailed(managed, id)) {
+              // Its routing already failed (recorded before a reload or crash left it queued): it waits for the Human's
+              // explicit retry instead of running again on reconnect (observed 2026-11-08 with inputs from 11-05 and 11-07).
+              const route = this.ports.routingFailed(managed, id)!;
+              await outbox!.fail(id, dispatchFailure(new Error(route.explanation || "Routing failed")));
+              hostLog.info("queue.routing.failed.kept", { panelId: managed.state.panelId, id });
+            } else if (entry?.phase === "queued" || (entry?.phase === "failed" && retry)) {
+              const request = entry.request;
+              (managed.pendingMessageIds ??= new Set()).add(id);
+              if (entry.phase === "failed") await outbox!.enqueue(request, entry.executionMode, entry.executionModeExplicit);
+              await this.ports.refreshWorktree(managed);
+              if (this.ports.archived(managed)) throw new Error(localize("unit.archived"));
+              await this.ports.ensureSudoBroker(managed);
+              await this.ports.ensureController(managed);
+              await managed.controller?.reconnect();
+              await this.ports.sendChat(managed, request.text, request.attachments, request.execution, id, entry.executionMode, entry.executionModeExplicit);
+              await this.ports.post(managed, { type: "chat.pending", id });
+              continue;
+            }
+          } catch (error) {
+            hostLog.warn("queue.reconcile.failed", { id, error: describeError(error) });
+            managed.pendingMessageIds?.delete(id);
+            reason = "lookup-failed";
+            await outbox?.fail(id, dispatchFailure(error)).catch(() => undefined);
+          }
+          reply({ type: "chat.rejected", id, ...(outbox?.get(id)?.phase === "failed" ? { retryable: true } : { reason }) });
         }
-        await this.ports.post(managed, { type: "chat.rejected", id, ...(outbox?.get(id)?.phase === "failed" ? { retryable: true } : { reason }) });
-      }
+      } catch (error) { failed = true; failure = error; }
+      const undelivered = (await Promise.allSettled(replies)).find((settled): settled is PromiseRejectedResult => settled.status === "rejected");
+      if (failed) throw failure;
+      if (undelivered) throw undelivered.reason;
     });
     managed.queueReconciliation = recovery;
     try { await recovery; }
