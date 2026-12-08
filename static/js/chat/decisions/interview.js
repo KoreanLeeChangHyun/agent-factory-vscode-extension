@@ -580,7 +580,8 @@ globalThis.AgentFactoryChat.interview = function (host) {
       ...(entries.length > 1 ? [navigation] : []), close);
     const questionText = question.decisionRequired ? decisionText(question, korean) : element("p", "interview-dock-question", question.text);
     questionText.id = QUESTION_TEXT_ID; // the choices and the reply input read it as their description
-    const reply = shown === last && decision === undefined ? replyBox(event, question, korean, enabled) : undefined;
+    // A folded box is one question line; the reply row comes back, with its draft, when the box opens (사용자님 2026-12-08).
+    const reply = !folded && shown === last && decision === undefined ? replyBox(event, question, korean, enabled) : undefined;
     const focusedReply = reply && document.activeElement === answerInput;
     const selection = focusedReply ? [answerInput.selectionStart, answerInput.selectionEnd] : undefined;
     const place = (...children) => {

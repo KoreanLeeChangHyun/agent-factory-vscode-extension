@@ -35,7 +35,8 @@ async function checkInterviewChoices(page) {
   assert.equal(await page.locator('#interview-button').isEnabled(), true);
   if (process.env.AF_INTERVIEW_CLOSED_SHOT) await page.screenshot({ path: process.env.AF_INTERVIEW_CLOSED_SHOT });
   assert.equal(await page.locator('#prompt').inputValue(), '작성 중인 답변');
-  assert.equal(await page.evaluate(() => window.sentMessages.length), sentBeforeClose);
+  // Closing sends the host nothing but the tab icon's asking report.
+  assert.deepEqual(await page.evaluate(count => window.sentMessages.slice(count).filter(message => message.type !== 'tab.attention'), sentBeforeClose), []);
   await page.locator('#interview-button').click();
   assert.equal(await page.locator('#interview-dock').isVisible(), true);
   assert.equal(await page.locator('.interview-dock-header > .interview-picker').count(), 1);
@@ -88,12 +89,16 @@ async function checkInterviewChoices(page) {
   assert.equal(await page.locator('.interview-dock-action').count(), 0, 'An answered question is shown for reference');
   await page.locator('.interview-dock-step').last().click();
   assert.equal(await page.locator('.interview-dock-progress').textContent(), '질문 2/5');
+  await page.locator('.interview-dock-input').fill('접어도 남는 답 초안');
   await page.locator('.interview-dock-fold').click();
   assert.equal(await page.locator('.interview-dock-table').count(), 0, 'Folding leaves only the question line');
+  assert.equal(await page.locator('.interview-dock-reply').count(), 0, 'A folded box has no reply row');
   assert.equal(await page.locator('.interview-dock-fold').getAttribute('aria-expanded'), 'false');
   if (process.env.AF_INTERVIEW_FOLDED_SHOT) await page.screenshot({ path: process.env.AF_INTERVIEW_FOLDED_SHOT });
   await page.locator('.interview-dock-fold').click();
   assert.equal(await page.locator('.interview-dock-table').count(), 1);
+  assert.equal(await page.locator('.interview-dock-input').inputValue(), '접어도 남는 답 초안', 'Opening again keeps the draft');
+  await page.locator('.interview-dock-input').fill('');
   assert.equal(await page.locator('.message .interview-choice').count(), 0, 'The Markdown table stays a record without buttons');
   assert.equal(await page.locator('.decision-reply').count(), 0);
   for (const [label, answer] of [['Yes', '1'], ['No', '2']]) {
