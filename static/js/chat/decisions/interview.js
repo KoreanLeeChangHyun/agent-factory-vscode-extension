@@ -648,6 +648,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
     if (!answerInput) {
       answerInput = Object.assign(element("textarea", "interview-dock-input"), { id: "interview-dock-input", rows: 2 });
       answerInput.setAttribute("aria-describedby", QUESTION_TEXT_ID);
+      answerInput.addEventListener("input", fitAnswerInput);
       answerInput.addEventListener("keydown", keyEvent => {
         if ((keyEvent.ctrlKey || keyEvent.metaKey) && keyEvent.key === "ArrowDown") {
           keyEvent.preventDefault();
@@ -666,16 +667,25 @@ globalThis.AgentFactoryChat.interview = function (host) {
     if (answerInputQuestionId !== event.id) { answerInputQuestionId = event.id; answerInput.value = ""; }
     answerInput.disabled = answerSend.disabled = !enabled;
     answerLabel.textContent = korean ? "답변" : "Answer";
-    answerInput.placeholder = (question.options.length ? (korean ? "번호를 고르거나 답을 직접 쓰세요" : "Pick a number or write your answer")
-      : (korean ? "답을 쓰세요" : "Write your answer")) + (korean ? " · Enter 보내기 · Ctrl+↓ 작성기" : " · Enter send · Ctrl+↓ composer");
+    // No help text in the box; the keys are the input's hover tip (사용자님 2026-12-08, UI principles 2026-12-03).
+    answerInput.placeholder = question.options.length ? (korean ? "직접 답 쓰기" : "Write your own answer") : (korean ? "답 쓰기" : "Write your answer");
+    answerInput.title = korean ? "Enter 보내기 · Shift+Enter 줄바꿈 · Ctrl+↓ 작성기로" : "Enter send · Shift+Enter new line · Ctrl+↓ to the composer";
+    fitAnswerInput();
     answerSend.textContent = korean ? "보내기" : "Send";
     answerSend.setAttribute("aria-label", korean ? "이 질문에 답 보내기" : "Send this answer");
     return answerRow;
+  }
+  // The reply box grows with its text from two lines up to its CSS max-height, then scrolls.
+  function fitAnswerInput() {
+    if (!answerInput) return;
+    answerInput.style.height = "";
+    if (answerInput.scrollHeight > answerInput.clientHeight) answerInput.style.height = answerInput.scrollHeight + 2 + "px";
   }
   function sendReply() {
     const text = answerInput.value.trim(), current = interviewQuestions().at(-1)?.event;
     if (!text || !current || !canAnswerInterview(current)) return;
     answerInput.value = "";
+    fitAnswerInput();
     answer(current, text);
   }
 
