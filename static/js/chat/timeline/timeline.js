@@ -69,7 +69,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     get selectionRenderPending() { return host.selectionRenderPending; }, set selectionRenderPending(value) { host.selectionRenderPending = value; },
     get followLatest() { return host.followLatest; }, set followLatest(value) { host.followLatest = value; }
   });
-  const { isDuplicateCancellation, collapseCancellationNotices, appendNotice, noticeGuide, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, cancelScheduledPreviews } = entries;
+  const { isDuplicateCancellation, collapseCancellationNotices, appendNotice, noticeGuide, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, changesKey, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, cancelScheduledPreviews } = entries;
 
   // The mounted window of a long conversation (scroll-follow.js timelineWindow): renders mount its bounds and keep the
   // reader's place.
@@ -465,7 +465,8 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         startedHelpers.length ? JSON.stringify(startedHelpers) : null,
         event.type === "activity" && event.phase === "started" ? [state.running, state.pendingDecisionRunId, state.pendingDecisionCanApprove].join() : null,
         regenerateKey(event),
-        ["user", "assistant", "notice"].includes(event.type) ? day : null];
+        ["user", "assistant", "notice"].includes(event.type) ? day : null,
+        changesKey(event)];
       const previousKey = existing && messageRenderKeys.get(existing);
       if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
         if (previousMessage.nextElementSibling !== existing) previousMessage.after(existing);
@@ -524,7 +525,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
           const copy = document.createElement("button");
           copy.type = "button";
           copy.className = "message-copy setting-button";
-          copy.append(createModeIcon("M9 9h12v12H9z M6 15H3V3h12v3", "message-copy-icon"));
+          copy.append(globalThis.AgentFactoryIcons.action("copy", "message-copy-icon"));
           copy.title = t("ui.copy.question");
           copy.setAttribute("aria-label", t("ui.copy.question"));
           copy.addEventListener("click", function () {
@@ -533,11 +534,19 @@ globalThis.AgentFactoryChat.timeline = function (host) {
           message.append(copy);
           if (state.role === "main" && (event.runId || event.submission?.runId)) {
             const edit = document.createElement("button"); edit.type = "button";
-            edit.className = "message-edit setting-button";
+            edit.className = "message-edit af-icon-button";
             edit.title = t("chat.edit.action"); edit.setAttribute("aria-label", t("chat.edit.action"));
-            edit.append(createModeIcon("m4 16 12-12 4 4-12 12H4v-4z M13 7l4 4", "message-copy-icon"));
+            edit.append(globalThis.AgentFactoryIcons.action("edit", "message-copy-icon"));
             edit.addEventListener("click", () => chatComposer.openMessageEditor(message, event));
             message.append(edit);
+            // The question's checkpoint (Human 2026-12-08 interview answer 5): the host previews and asks before rewinding.
+            const rewind = document.createElement("button"); rewind.type = "button";
+            rewind.className = "message-rewind af-icon-button";
+            rewind.title = t("chat.rewind.action"); rewind.setAttribute("aria-label", t("chat.rewind.action"));
+            rewind.append(globalThis.AgentFactoryIcons.action("rewind", "message-copy-icon"));
+            rewind.addEventListener("click", () => vscode.postMessage({ type: "chat.rewind", runId: event.runId || event.submission.runId,
+              ...(event.agentId || event.submission?.agentId ? { agentId: event.agentId || event.submission.agentId } : {}) }));
+            message.append(rewind);
           }
         }
       }

@@ -7,9 +7,6 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
 
   const { t, timeline, chatTerminal, chatSyntax, chatMarkdown } = host;
   const model = globalThis.agentFactoryActivityRows;
-  const SVG = "http://www.w3.org/2000/svg";
-  // Monochrome 16px glyphs; status is carried by text and a small leading mark, never by borders.
-  const ICONS = model.ICONS;
   const builders = new WeakMap();
   const tooltips = new WeakMap();
   let tooltip;
@@ -26,15 +23,7 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
   let measure;
 
   function icon(kind) {
-    const svg = document.createElementNS(SVG, "svg");
-    svg.setAttribute("viewBox", "0 0 16 16");
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("focusable", "false");
-    svg.setAttribute("class", "act-icon");
-    const path = document.createElementNS(SVG, "path");
-    path.setAttribute("d", ICONS[kind] || ICONS.tool);
-    svg.append(path);
-    return svg;
+    return globalThis.AgentFactoryIcons.activityIcon(kind, "act-icon");
   }
 
   function span(className, text) {

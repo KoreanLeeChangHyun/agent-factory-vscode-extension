@@ -139,6 +139,12 @@
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 1em; }
 
+/* Code text naming a file opens with Ctrl/⌘+click (page-events/transcript-events.js); it looks like a link only while the
+   key is held, as a path does in VS Code's terminal. */
+.af-link-modifier .markdown-body code.code-path:hover {
+  cursor: pointer;
+  text-decoration: underline; }
+
 .markdown-body pre {
   padding: 0.6em 0.9em;
   overflow-x: auto;
@@ -183,6 +189,10 @@
   transition: opacity var(--af-motion-short, 120ms) var(--af-ease-standard, ease); }
 .markdown-body .table-block:hover > .table-copy,
 .markdown-body .table-copy:focus-visible { opacity: 1; }
+/* A touch screen cannot point at the table, so the action stays in view, quieter until it is touched or focused. */
+@media (hover: none) {
+  .markdown-body .table-copy { opacity: var(--af-touch-action-opacity); }
+}
 
 .markdown-body th,
 .markdown-body td {

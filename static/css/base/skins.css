@@ -82,7 +82,11 @@
   :is(.af-card, .maestro-card)[aria-current="true"] { outline: 1px solid Highlight; }
 }
 
-/* Existing stroked UI icons share the same rendering contract. */
+/* Existing stroked UI icons share the same rendering contract: --af-icon-stroke-width, in units of the icon's own grid (the
+   shared set's 24 units, static/js/icon-set.js). A view whose glyph must keep another line sets --af-icon-line. */
+.af-icon,
+.code-block-copy-icon,
+.helper-dock-back svg,
 .utility-button svg,
 .icon-button svg,
 #conversation-clear-button svg,
@@ -119,4 +123,4 @@
 .maestro-section-toggle svg,
 .maestro-group > summary svg,
 .maestro-activity-icon,
-.maestro-open-glyph { fill: none; stroke: currentColor; stroke-width: var(--af-icon-stroke-width); stroke-linecap: round; stroke-linejoin: round; }
+.maestro-open-glyph { fill: none; stroke: currentColor; stroke-width: var(--af-icon-line, var(--af-icon-stroke-width)); stroke-linecap: round; stroke-linejoin: round; }

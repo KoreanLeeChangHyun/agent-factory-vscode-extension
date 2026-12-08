@@ -247,6 +247,36 @@ export abstract class LedgerQueue<TItem extends QueuedMessage> {
   }
 
   /**
+   * The Human's "send now" on a waiting message (2026-12-08 interview answer 3): it moves ahead of the other waiting
+   * messages, here and in the ledger, so it leaves first once the current run stops. False when it no longer waits in
+   * this session (a batch took it, it was withdrawn, or it waits for another session of the chat). A ledger that cannot
+   * reorder (an older plugin, any refusal but `queue_item_*`) leaves its order as it is; the message still leaves after
+   * the stop.
+   */
+  public async promoteQueued(messageId: string): Promise<boolean> {
+    const waiting = this.queuedSends.find(item => item.execution.messageId === messageId) as Waiting<TItem> | undefined;
+    if (!waiting) return false;
+    const ledger = this.ledgerFor(waiting);
+    if (ledger?.promote && await this.recorded(waiting)) {
+      try { await ledger.promote(this.agentId!, waiting.ledger!.id); }
+      catch (error) {
+        const code = (error as { code?: unknown } | undefined)?.code;
+        if (typeof code === "string" && code.startsWith("queue_item_")) {
+          log.info("queue.promote.refused", { agentId: this.agentId, messageId, reason: code });
+          return false;
+        }
+        log.warn("queue.promote.unrecorded", { agentId: this.agentId, messageId, error: describeError(error) });
+      }
+    }
+    const index = this.queuedSends.indexOf(waiting);
+    if (index < 0) return false;
+    this.queuedSends.splice(index, 1);
+    this.queuedSends.unshift(waiting);
+    this.events.onQueueChanged?.(this.queueLength);
+    return true;
+  }
+
+  /**
    * Observation failure is not a queue pause. Recheck the existing run before taking any unsent input. `retryAt` (epoch
    * seconds) is when the ledger offers a batch whose send failed again (`retry_wait`); the check waits until then.
    */

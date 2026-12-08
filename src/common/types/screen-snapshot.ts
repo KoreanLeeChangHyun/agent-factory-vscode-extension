@@ -214,6 +214,16 @@ export interface ProjectWorkflow {
   /** The loop's captured Work model, effort, approval policy, profile and execution policy (lane 2 of unit 30). */
   readonly execution?: Readonly<Record<string, unknown>>;
   readonly actions?: Readonly<Record<string, unknown>>;
+  /** The same Main's failed loop this one took over (`loop.py start --retry-of`); absent on other loops. */
+  readonly retryOf?: WorkflowLink;
+  /** On a failed loop: the loops that took its task over, oldest first; absent when none did. */
+  readonly retriedBy?: readonly WorkflowLink[];
+}
+
+/** One loop named by another (`retryOf`, `retriedBy`). */
+export interface WorkflowLink {
+  readonly workAgentId: string;
+  readonly loopId: string;
 }
 
 /**

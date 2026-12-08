@@ -54,7 +54,7 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     const conversation = state.conversationId;
     const earlier = flow => typeof conversation === "string" && flow.parentAgentId === state.agentId &&
       typeof flow.parentConversationId === "string" && flow.parentConversationId !== conversation;
-    return (state.workflows || []).filter(flow => typeof flow.loopId === "string" && typeof flow.workAgentId === "string" && !earlier(flow)).map(flow => {
+    const all = (state.workflows || []).filter(flow => typeof flow.loopId === "string" && typeof flow.workAgentId === "string" && !earlier(flow)).map(flow => {
       const managed = { kind: "loop", agentId: flow.workAgentId, runId: flow.loopId, action: "start", observedStatus: flow.status,
         ...(typeof flow.workflow?.title === "string" ? { title: flow.workflow.title } : {}) };
       const view = references.managedView(managed, state.childAgents, state.workflows);
@@ -62,12 +62,30 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
       const facts = host.chatActivities.helperFacts(managed, view, identity);
       const ended = Date.parse(facts.current?.finishedAt || flow.updatedAt);
       const unread = facts.kind === "done" && !seen.has(facts.rowKey) && Number.isFinite(since) && Number.isFinite(ended) && ended > since;
-      const group = facts.kind === "question" ? 0 : facts.kind === "failed" ? 1 : unread ? 2 : facts.running ? 3 : 4;
+      return { key: facts.rowKey, flow, managed, view, identity, facts, unread, ended };
+    });
+    const retried = retriedBy(all);
+    return all.map(entry => {
+      const { facts, flow, unread, ended } = entry, retry = retried.get(entry);
+      const group = facts.kind === "question" ? 0 : facts.kind === "failed" && !retry ? 1 : unread ? 2 : facts.running ? 3 : 4;
       // Asking and working helpers by when they were started, ended ones by when they ended: newest first, so the times
       // the rows show read in order (helper-ux HC, L12).
       const at = group === 0 || group === 3 ? Date.parse(flow.dispatchedAt || flow.createdAt) : ended;
-      return { key: facts.rowKey, flow, managed, view, identity, facts, unread, group, at: Number.isFinite(at) ? at : 0 };
+      return { ...entry, ...(retry ? { retriedBy: retry } : {}), group, at: Number.isFinite(at) ? at : 0 };
     }).sort((left, right) => left.group - right.group || right.at - left.at || left.key.localeCompare(right.key));
+  }
+  // A failed helper whose task Main gave to another helper of this chat (single chat 2026-12-08, 사용자님's answer "1"):
+  // the plugin links them (`retriedBy`, from `loop.py start --retry-of`), never a guess from titles. Its row keeps its
+  // failure and says which helper took it over, the latest one; it is not counted as failed (the dock's count and the
+  // status bar's "보조자 실패 N명").
+  function retriedBy(all) {
+    const byLoop = new Map(all.map(entry => [entry.flow.workAgentId + "/" + entry.flow.loopId, entry])), found = new Map();
+    for (const entry of all) {
+      if (entry.facts.kind !== "failed" || !Array.isArray(entry.flow.retriedBy)) continue;
+      const taker = entry.flow.retriedBy.map(link => byLoop.get(link?.workAgentId + "/" + link?.loopId)).filter(other => other && other !== entry).at(-1);
+      if (taker) found.set(entry, taker);
+    }
+    return found;
   }
 
   // "Question 2 · Failed 1 · Working 4": several helpers in one state are counted together (pattern 1).
@@ -90,23 +108,19 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
   // it), an ended one when it ended (today as a time, earlier days as a date) with the exact local time in the tip.
   function rowMeta(entry) {
     const { current, running, kind } = entry.facts;
+    if (entry.retriedBy) {
+      const name = entry.retriedBy.identity.name, finish = Date.parse(current?.finishedAt || entry.flow.updatedAt);
+      const ended = Number.isFinite(finish) ? t("helper.column.ended", globalThis.agentFactoryActivityRows.timeText(finish, uiLocale()).full) : "";
+      return { text: t("helper.column.retried", name), tip: [t("helper.column.retried.tip", name), ended].filter(Boolean).join("\n") };
+    }
     const asking = kind === "question";
     const start = Date.parse(asking ? entry.flow.pendingDecision?.createdAt || entry.flow.updatedAt : current?.startedAt);
     const finish = Date.parse(current?.finishedAt || (running || asking ? "" : entry.flow.updatedAt));
     if ((running || asking) && Number.isFinite(start)) return { start };
     if (!Number.isFinite(finish)) return undefined;
-    const date = new Date(finish), today = new Date().toDateString() === date.toDateString(), format = formats();
-    return { text: (today ? format.time : format.day).format(date), tip: t("helper.column.ended", format.full.format(date)) };
-  }
-  // The same texts as toLocaleTimeString/toLocaleDateString/toLocaleString, with one formatter each per UI language
-  // instead of one per row and refresh (they took about half of a refresh's time with 36 helpers).
-  let formatCache;
-  function formats() {
-    const locale = uiLocale();
-    if (formatCache?.locale !== locale) formatCache = { locale, time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }),
-      day: new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric" }),
-      full: new Intl.DateTimeFormat(locale, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }) };
-    return formatCache;
+    // The conversation's one time pattern (activity-model.js timeText), as the chat's stamps and notice lines show it.
+    const time = globalThis.agentFactoryActivityRows.timeText(finish, uiLocale());
+    return { text: time.short, tip: t("helper.column.ended", time.full) };
   }
   function metaNode(meta) {
     if (!meta) return undefined;
@@ -129,7 +143,8 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
     // and the detail (helper-ux HC, L11).
     return { kind: facts.kind, state: facts.label, label: identity.name, title: facts.title || facts.name, meta: rowMeta(entry),
       unread: entry.unread, unreadLabel: t("helper.column.unread"), selected: entry.key === chosen, tabStop: entry.key === shownKey, group: entry.group,
-      tip: [facts.name, facts.title, facts.label + (entry.unread ? " · " + t("helper.column.unread") : "")].filter(Boolean).join("\n") };
+      tip: [facts.name, facts.title, facts.label + (entry.unread ? " · " + t("helper.column.unread") : ""),
+        entry.retriedBy ? t("helper.column.retried", entry.retriedBy.identity.name) : ""].filter(Boolean).join("\n") };
   }
   // Compact rows: one line each, the whole title in the tip and the detail. Each row is kept in an item that also holds its
   // quick action (below).
@@ -153,17 +168,8 @@ globalThis.AgentFactoryChat.helperDock = function (host) {
   // end for what its state asks next — stop one at work (the task's own stop, task-actions.js, with its pending state),
   // answer a question (its detail with the answer box focused), restart a failure the plugin allows, or show an ended
   // one's result. Tab reaches the focused row's button, as in the work tree; it is named for the helper and the action.
-  const QUICK_ICONS = { stop: "M4.5 4.5h7v7h-7z", answer: "M3 3.5h10v7H7l-3 2.5v-2.5H3z", restart: "M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3v2.5H10", result: "M3 8h9M8.5 4.5 12 8l-3.5 3.5" };
-  function quickIcon(kind) {
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "0 0 16 16");
-    icon.setAttribute("aria-hidden", "true");
-    icon.setAttribute("focusable", "false");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", QUICK_ICONS[kind]);
-    icon.append(path);
-    return icon;
-  }
+  // Its glyphs (stop, answer, restart, result) are the shared icon set's actions (static/js/icon-set.js).
+  const quickIcon = kind => globalThis.AgentFactoryIcons.action(kind);
   function quickAction(entry, tabStop) {
     const { facts, flow } = entry, name = [facts.name, facts.title].filter(Boolean).join(" · ");
     const quick = (kind, onClick, disabled) => components.iconButton({ icon: quickIcon(kind), ariaLabel: t("helper.quick." + kind, name),

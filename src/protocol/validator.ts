@@ -41,6 +41,7 @@ const clientMessageTypes = new Set([
   "reference.copy",
   "message.copy",
   "chat.fork",
+  "chat.rewind",
   "requests.request", "requests.acknowledge", "requests.reveal", "requests.reveal.result",
   "link.open",
   "image.resolve",
@@ -63,6 +64,7 @@ const clientMessageTypes = new Set([
   "debug.report",
   "queue.answer",
   "queue.remove",
+  "queue.sendNow",
   "session.migrate",
   "conversation.clear",
   "goal.control",
@@ -182,6 +184,7 @@ const clientMessageTypes = new Set([
   "composer.settings",
   "workIsolation.set",
   "chat.role",
+  "tab.attention",
   "general.set",
   "docsAudit.set",
   "docsAudit.started",
@@ -270,6 +273,7 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (!isShellId(value.id)) return undefined;
       return { type: value.type, id: value.id };
     case "chat.fork":
+    case "chat.rewind":
       if (!isRuntimeId(value.runId) || (value.agentId !== undefined && !isRuntimeId(value.agentId))) return undefined;
       return { type: value.type, runId: value.runId, ...(value.agentId !== undefined ? { agentId: value.agentId } : {}) };
     case "requests.request":
@@ -284,6 +288,8 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
     case "workIsolation.set": return parseControlCenterMessage(value);
     case "chat.role":
       return value.role === "conductor" || value.role === "performer" ? { type: "chat.role", role: value.role } : undefined;
+    case "tab.attention":
+      return typeof value.asking === "boolean" ? { type: "tab.attention", asking: value.asking } : undefined;
     case "general.set": return parseControlCenterMessage(value);
     case "docsAudit.set": return parseControlCenterMessage(value);
     case "docsAudit.started": return parseControlCenterMessage(value);
@@ -371,6 +377,9 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       if (typeof value.id !== "string" || !value.id || value.id.length > 200 || (value.restore !== undefined && typeof value.restore !== "boolean") ||
         (value.dismiss !== undefined && typeof value.dismiss !== "boolean")) return undefined;
       return { type: value.type, id: value.id, ...(value.restore ? { restore: true } : {}), ...(value.dismiss ? { dismiss: true } : {}) };
+    case "queue.sendNow":
+      if (typeof value.id !== "string" || !value.id || value.id.length > 200) return undefined;
+      return { type: value.type, id: value.id };
     case "session.migrate": return parseOwnersMessage(value);
     case "queue.resume":
     case "queue.answer":

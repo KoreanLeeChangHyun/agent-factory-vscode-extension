@@ -208,7 +208,8 @@ export async function refreshWorkflows(client: ClientCore, mainAgentId: string, 
       const parent = entry.parent;
       if (!entry.workflowId || !parent || parent.agentId !== mainAgentId || !MANAGED_ID.test(parent.runId) || typeof parent.statePath !== "string") continue;
       const key = agentId + "/" + entry.loopId;
-      const signature = JSON.stringify([entry.stateRevision ?? null, entry.updatedAt ?? null, entry.status ?? null, parent]);
+      // A later loop that takes a failed one over changes only the failed one's `retriedBy`, so it is part of the signature.
+      const signature = JSON.stringify([entry.stateRevision ?? null, entry.updatedAt ?? null, entry.status ?? null, parent, entry.retriedBy ?? null]);
       const cached = observed.get(key);
       // An active loop's child runs move without changing the loop state; it is observed again after a second.
       const advancing = entry.status === "active";
@@ -223,6 +224,8 @@ export async function refreshWorkflows(client: ClientCore, mainAgentId: string, 
     snapshot.parentConversationId = slot.parent.conversationId ?? null;
     // The plugin's verdicts on the task (`canStop`, `workerCommand`, `canRestart`; helper-ux HP L17) for its buttons.
     if (slot.entry.actions) snapshot.taskActions = slot.entry.actions;
+    // The loops that took this failed one over (single chat 2026-12-08 retry), as the plugin linked them.
+    if (slot.entry.retriedBy?.length) snapshot.retriedBy = slot.entry.retriedBy;
     await presentWorkflow(client, snapshot, slot.entry.createdAt, mainAgentId, slot.parent.runId);
     return snapshot;
   }));

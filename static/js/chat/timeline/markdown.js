@@ -304,13 +304,7 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   }
   // The copy action of code blocks and tables: one common icon button that posts the text to copy.
   function copyButton(className, label, read) {
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "0 0 24 24");
-    icon.setAttribute("aria-hidden", "true");
-    icon.classList.add("code-block-copy-icon");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M9 9h12v12H9z M6 15H3V3h12v3");
-    icon.append(path);
+    const icon = globalThis.AgentFactoryIcons.action("copy", "code-block-copy-icon");
     const components = globalThis.AgentFactoryComponents;
     const button = components?.iconButton
       ? components.iconButton({ className, ariaLabel: label, icon })

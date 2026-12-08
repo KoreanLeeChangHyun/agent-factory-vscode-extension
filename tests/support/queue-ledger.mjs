@@ -33,7 +33,7 @@ export function boundary(items) {
 }
 
 export function memoryLedger() {
-  let seq = 0, batches = 0;
+  let seq = 0, batches = 0, promotions = 0;
   const items = [];
   const decisions = new Map();
   const refuse = (code, message) => { throw Object.assign(new Error(message), { code }); };
@@ -50,7 +50,9 @@ export function memoryLedger() {
       return item;
     },
     async take(agentId, answer = false) {
-      const queued = items.filter(item => item.agentId === agentId && item.status === 'queued');
+      // A promoted input (`promote`, the Human's "send now") waits ahead of the others, the latest promotion first.
+      const queued = items.filter(item => item.agentId === agentId && item.status === 'queued')
+        .sort((a, b) => (b.promoted ?? 0) - (a.promoted ?? 0) || a.seq - b.seq);
       let batch;
       if (decisions.has(agentId) && !answer) {
         const answers = queued.filter(item => item.seq > decisions.get(agentId));
@@ -80,6 +82,13 @@ export function memoryLedger() {
       if (item.status === 'started') refuse('queue_item_started', 'a run took the input');
       if (item.status === 'withdrawn') refuse('queue_item_withdrawn', 'the input was already withdrawn');
       Object.assign(item, { status: 'withdrawn', revision: item.revision + 1 });
+      return { ...item };
+    },
+    async promote(agentId, itemId) {
+      const item = items.find(value => value.agentId === agentId && (value.id === itemId || value.messageId === itemId));
+      if (!item) refuse('queue_item_missing', 'no such input');
+      if (item.status !== 'queued') refuse(item.status === 'failed' ? 'queue_item_failed' : `queue_item_${item.status}`, 'the input no longer waits');
+      Object.assign(item, { promoted: ++promotions, revision: item.revision + 1 });
       return { ...item };
     },
     async startFailed(agentId, dispatchId, code, message) {

@@ -106,6 +106,9 @@ export interface AgentRuntimeClient {
   /** Fork a conversation at one finished run into a new Main agent; returns the new agent ID. */
   forkConversation?(sourceAgentId: string, runId: string): Promise<string>;
   rewindConversation?(agentId: string, runId: string, editId: string): Promise<{ conversationId: string; startedAt: string; undoneRuns: readonly string[] }>;
+  /** Preview or rewind a question's files and conversation (Human 2026-12-08 interview answer 5); `undoRewind` puts it back. */
+  rewindCheckpoint?(agentId: string, runId: string, scope: conversations.RewindScope, apply: boolean): Promise<conversations.CheckpointRewind>;
+  undoRewind?(agentId: string, rewindId: string, apply: boolean): Promise<conversations.RewindUndo>;
   history?(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }): Promise<ConversationHistory>;
   capabilities(agentId?: string, model?: string): Promise<{ readonly submit: ExecutionCapabilities; readonly send: ExecutionCapabilities; readonly executionMode?: "read-only" | "workspace-write" | "danger-full-access" | "bypass";
     /** Whether the provider compacts a conversation in place (`compact-conversation`); absent on older runtimes. */
@@ -255,6 +258,8 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public conversations(agentId: string): Promise<readonly SavedConversation[]> { return conversations.conversations(this, agentId); }
   public rewindConversation(agentId: string, runId: string, editId: string) { return conversations.rewindConversation(this, agentId, runId, editId); }
   public forkConversation(sourceAgentId: string, runId: string): Promise<string> { return conversations.forkConversation(this, sourceAgentId, runId); }
+  public rewindCheckpoint(agentId: string, runId: string, scope: conversations.RewindScope, apply: boolean) { return conversations.rewindCheckpoint(this, agentId, runId, scope, apply); }
+  public undoRewind(agentId: string, rewindId: string, apply: boolean) { return conversations.undoRewind(this, agentId, rewindId, apply); }
   public history(agentId: string, options?: { before?: string; limit: number; conversationId?: string | null }, depth = 0): Promise<ConversationHistory> { return conversations.history(this, agentId, options, depth); }
   public sessionConversationId(agentId: string): Promise<string | undefined> { return conversations.sessionConversationId(this, agentId); }
   public chatSessionIds(primaryAgentId: string): Promise<readonly string[]> { return conversations.chatSessionIds(this, primaryAgentId); }

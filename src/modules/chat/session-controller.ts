@@ -202,13 +202,24 @@ export class ChatSessionController extends OwnerLanes<PendingSend, ConversationC
     this.conversationResetInFlight = operation;
     try {
       const result = await operation;
-      this.clearDecision(); this.laneDecision = undefined;
-      this.output.clear(); this.routes.clear(); this.recentTurns.splice(0);
-      this.topics.clear(); this.historicalOutputs.clear(); this.topicsLoaded = false;
+      this.conversationChanged();
       return result;
     } finally {
       if (this.conversationResetInFlight === operation) this.conversationResetInFlight = undefined;
     }
+  }
+
+  /** Why the conversation cannot be rewound now (a run, queued input, a decision), or undefined. */
+  public conversationChangeBlocked(): string | undefined { return this.blockedReason(false); }
+
+  /**
+   * Forgets what this controller observed of a conversation that was rewound or restored outside a send: a question's
+   * checkpoint or its undo (Human 2026-12-08 interview answer 5), or an edited message.
+   */
+  public conversationChanged(): void {
+    this.clearDecision(); this.laneDecision = undefined;
+    this.output.clear(); this.routes.clear(); this.recentTurns.splice(0);
+    this.topics.clear(); this.historicalOutputs.clear(); this.topicsLoaded = false;
   }
 
   public async resetConversation(): Promise<{ readonly conversationId: string; readonly startedAt: string }> {

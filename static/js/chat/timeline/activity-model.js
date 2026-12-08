@@ -15,21 +15,6 @@
   // Provider tool names known before structured arguments existed in saved history.
   const LEGACY_TOOL_KINDS = { Read: "read", view_file: "read", Grep: "search", grep_search: "search", Glob: "list", LS: "list",
     list_dir: "list", find_by_name: "list", WebSearch: "web", search_web: "web", WebFetch: "page", read_url_content: "page" };
-  // Monochrome 16px glyph per row kind, shared by every view that shows an activity row.
-  const ICONS = Object.freeze({
-    read: "M4 2h6l3 3v9H4z M10 2v3h3 M6 8h5 M6 11h5",
-    search: "M7 3a4 4 0 1 1 0 8a4 4 0 1 1 0-8z M10 10l4 4",
-    list: "M2 4h5l1 2h6v7H2z",
-    skill: "M3 3h4a2 2 0 0 1 1 1v10a2 2 0 0 0-1-1H3z M13 3H9a2 2 0 0 0-1 1v10a2 2 0 0 1 1-1h4z",
-    git: "M5 3v10 M11 6a2 2 0 1 0 0-.1z M5 13a2 2 0 1 0 0-.1z M11 8c0 3-6 2-6 4",
-    web: "M8 2a6 6 0 1 1 0 12a6 6 0 1 1 0-12z M2 8h12 M8 2c3 3 3 9 0 12 M8 2c-3 3-3 9 0 12",
-    page: "M7 9l2-2 M6 6l2-2a2.5 2.5 0 0 1 4 4l-2 2 M10 10l-2 2a2.5 2.5 0 0 1-4-4l2-2",
-    edit: "M3 13l1-3 7-7 2 2-7 7z M9 5l2 2",
-    run: "M3 4l4 4-4 4 M8 12h5",
-    test: "M6 2h4 M7 2v4l-4 7a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l-4-7V2",
-    tool: "M6 2v4 M10 2v4 M4 6h8v2a4 4 0 0 1-8 0z M8 12v2",
-    think: "M8 2a4 4 0 0 1 3 7v2H5V9a4 4 0 0 1 3-7z M6 14h4"
-  });
 
   // An unquoted redirection at the start of a word: `2>/dev/null`, `> out`, `2>&1`. It and its target are not
   // arguments (observed 2026-12-02: `grep -ril x . 2>/dev/null` showed its scope as "., null").
@@ -430,10 +415,22 @@
   function timeText(value, locale, now = Date.now()) {
     const ms = typeof value === "string" ? Date.parse(value) : value;
     if (!Number.isFinite(ms)) return undefined;
-    const date = new Date(ms), clock = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+    const date = new Date(ms), format = timeFormats(locale);
     const today = date.toDateString() === new Date(now).toDateString();
-    return { iso: date.toISOString(), short: date.toLocaleString(locale, today ? clock : { month: "numeric", day: "numeric", ...clock }),
-      full: date.toLocaleString(locale, { year: "numeric", month: "long", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }) };
+    return { iso: date.toISOString(), short: (today ? format.clock : format.day).format(date), full: format.full.format(date) };
+  }
+  // One formatter set per language: a refresh formats every helper row and stamp (helper dock, 36 helpers measured).
+  const timeFormatCache = new Map();
+  function timeFormats(locale) {
+    const key = locale || "";
+    let formats = timeFormatCache.get(key);
+    if (!formats) {
+      const clock = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+      formats = { clock: new Intl.DateTimeFormat(locale, clock), day: new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", ...clock }),
+        full: new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }) };
+      timeFormatCache.set(key, formats);
+    }
+    return formats;
   }
 
   /**
@@ -456,5 +453,39 @@
     return time;
   }
 
-  globalThis.agentFactoryActivityRows = Object.freeze({ shellWords, shortCommand, classifyCommand, splitDiff, pageTarget, errorLine, describe, splitPaths, shortPaths, durationText, headline, timeText, timeStamp, ICONS });
+  /**
+   * The files one answer changed, from its run's file rows: { files: [{ path, additions?, deletions? }], count, additions,
+   * deletions, measured }, or undefined when it changed none. A row's diff is the file against HEAD when the row was made
+   * (runtime/runs/events.ts readGitDiff), so a file edited again counts once, with its latest row's lines. A row without a
+   * diff names its files only (a file in another repository, say): it counts, its lines stay unknown, and the files its
+   * text leaves out ("a, b and 3 more") count without a name.
+   */
+  function changeSummary(events) {
+    const files = new Map(), unnamed = new Map();
+    for (const event of events) {
+      if (event?.category !== "file" || event.phase !== "completed") continue;
+      const changed = splitDiff(event.diff);
+      for (const file of changed) files.set(file.path, { path: file.path, additions: file.additions, deletions: file.deletions });
+      if (!changed.length) namedFiles(event, files, unnamed);
+    }
+    const list = [...files.values()];
+    const count = list.length + [...unnamed.values()].reduce((sum, value) => sum + value, 0);
+    if (!count) return undefined;
+    const measured = list.filter(file => file.additions !== undefined);
+    return { files: list, count, measured: measured.length > 0,
+      additions: measured.reduce((sum, file) => sum + file.additions, 0), deletions: measured.reduce((sum, file) => sum + file.deletions, 0) };
+  }
+
+  /** A row without a diff: the files its text names, and how many it leaves out, keyed by the text so a repeat counts once. */
+  function namedFiles(event, files, unnamed) {
+    const text = String(event.text || "");
+    const more = / and (\d+) more$/.exec(text);
+    if (more) unnamed.set(text, Number(more[1]));
+    for (const path of splitPaths(more ? text.slice(0, more.index) : text)) if (!files.has(path)) files.set(path, { path });
+  }
+
+  globalThis.agentFactoryActivityRows = Object.freeze({ shellWords, shortCommand, classifyCommand, splitDiff, pageTarget, errorLine, describe, splitPaths, shortPaths, durationText, headline, timeText, timeStamp, changeSummary,
+    // The glyph per row kind lives in the shared icon set (static/js/icon-set.js, 24-unit grid), read when a row is drawn:
+    // the owner window loads that file after this one.
+    get ICONS() { return globalThis.AgentFactoryIcons.activity; } });
 })();

@@ -19,8 +19,8 @@ const hostLog = diagnostics("host.chat");
 export const dispatchFailure = (error: unknown): OutboxFailure => ({ kind: "dispatch", at: new Date().toISOString(),
   message: error && typeof error === "object" && "message" in error && typeof error.message === "string" ? error.message : String(error) });
 
-type QueueMessage = Extract<ClientMessage, { type: "chat.status" | "queue.remove" | "queue.resume" }>;
-const HANDLED = new Set<string>(["chat.status", "queue.remove", "queue.resume"]);
+type QueueMessage = Extract<ClientMessage, { type: "chat.status" | "queue.remove" | "queue.resume" | "queue.sendNow" }>;
+const HANDLED = new Set<string>(["chat.status", "queue.remove", "queue.resume", "queue.sendNow"]);
 
 export class ChatQueueHost<TPanel extends QueuePanel> {
   public constructor(private readonly ports: ChatQueuePorts<TPanel>) {}
@@ -38,6 +38,9 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
         return;
       case "queue.remove":
         await this.withdraw(managed, message);
+        return;
+      case "queue.sendNow":
+        await this.sendNow(managed, message.id);
         return;
       case "queue.resume":
         if (managed.queueResumeInFlight) return;
@@ -194,6 +197,21 @@ export class ChatQueueHost<TPanel extends QueuePanel> {
     await this.ports.post(managed, { type: "chat.removed", id: message.id, removed, ...(message.restore ? { restore: true } : {}), ...(removed && cancelled ? { cancelled: true } : {}) });
     await this.ports.post(managed, { type: "queue.updated", count: managed.controller?.queueLength ?? 0 });
     return removed;
+  }
+
+  /**
+   * The Human's "send now" on a waiting message (2026-12-08 interview answer 3, no confirmation): it moves to the front
+   * of the queue and the current run stops; the queue then sends it as soon as the run ended. The stopped run keeps its
+   * records and results, as any stop does. `sent` is false when it no longer waits (a batch already took it).
+   */
+  public async sendNow(managed: TPanel, messageId: string): Promise<void> {
+    const controller = managed.controller;
+    const sent = (await controller?.promoteQueued(messageId)) === true;
+    hostLog.info("queue.send-now", { panelId: managed.state.panelId, id: messageId, sent, running: controller?.running === true });
+    await this.ports.post(managed, { type: "chat.sendNow", id: messageId, sent });
+    if (!sent || !controller) return;
+    if (controller.running) await controller.cancel();
+    else await controller.reconnect();
   }
 
   /** Withdraws one of the Human's queries that has not started, from the owner window; it never runs (Human 2026-11-17). */

@@ -26,7 +26,7 @@ async function measure(page) {
       ink: ['model-button', 'orchestrate-mode-button', 'work-isolation-button', 'auto-scroll-button'].map(id => {
         const n = document.getElementById(id); if (!n || !n.getClientRects().length) return null;
         const parts = [];
-        const blank = { 'chevron-icon': 14 * 3.25 / 16, 'scroll-state-icon': 16 * 6 / 24, 'toggle-icon': 1 };
+        const blank = { 'chevron-icon': 14 * 5.15 / 24, 'scroll-state-icon': 16 * 6 / 24, 'toggle-icon': 1 };
         for (const c of n.querySelectorAll('span, svg')) {
           if (!c.getClientRects().length || c.closest('svg') !== (c.tagName.toLowerCase() === 'svg' ? c : null) && c.tagName.toLowerCase() !== 'span') continue;
           const r = c.getBoundingClientRect(), b = blank[c.getAttribute('class')] || 0;

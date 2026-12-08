@@ -113,6 +113,8 @@ export type ClientMessage =
   | { readonly type: "message.copy"; readonly text: string }
   /** Fork the conversation after this run into a new chat (contract WC-cli-feature-parity F04). */
   | { readonly type: "chat.fork"; readonly runId: string; readonly agentId?: string }
+  /** Rewind the files and conversation to before this question; the host asks the Human first (2026-12-08 answer 5). */
+  | { readonly type: "chat.rewind"; readonly runId: string; readonly agentId?: string }
   | { readonly type: "image.resolve"; readonly href: string }
   | { readonly type: "link.open"; readonly href: string }
   | {
@@ -167,6 +169,8 @@ export type ClientMessage =
   | { readonly type: "goal.control"; readonly action: AgentRuntimeTypes.GoalAction }
   /** The chat's current role, for its tab icon: a Main chat in conductor mode, or a performer. */
   | { readonly type: "chat.role"; readonly role: "conductor" | "performer" }
+  /** The chat waits (or no longer waits) for the Human's answer: the tab icon's asking dot. */
+  | { readonly type: "tab.attention"; readonly asking: boolean }
   | { readonly type: "queue.resume" }
   /** Send the waiting queued messages as the answer to the pending Human decision. */
   | { readonly type: "queue.answer" }
@@ -176,6 +180,8 @@ export type ClientMessage =
    * cancelling anything, so a run that did start keeps its result.
    */
   | { readonly type: "queue.remove"; readonly id: string; readonly restore?: boolean; readonly dismiss?: boolean }
+  /** Send a waiting message now: it moves to the front of the queue and the current run stops (no confirmation). */
+  | { readonly type: "queue.sendNow"; readonly id: string }
   | { readonly type: "run.cancel" }
   | { readonly type: "conversation.clear" }
   | { readonly type: "sessions.request" }
@@ -258,9 +264,12 @@ export type HostMessage =
   | { readonly type: "composer.prefill"; readonly text: string }
   | DesktopBotTypes.DesktopBotHostMessage
   | { readonly type: "chat.rejected"; readonly id: string; readonly retryable?: boolean; readonly reason?: ChatRejectionReason }
-  | { readonly type: "conversation.edited"; readonly agentId: string; readonly conversationId: string; readonly undoneRuns: readonly string[] }
+  /** `questionRunId`: a question rewound to its checkpoint (2026-12-08 answer 5), put back in an empty composer. */
+  | { readonly type: "conversation.edited"; readonly agentId: string; readonly conversationId: string; readonly undoneRuns: readonly string[]; readonly questionRunId?: string }
   | { readonly type: "chat.restored"; readonly requests: readonly Extract<ClientMessage, { type: "chat.send" }>[] }
   | { readonly type: "chat.removed"; readonly id: string; readonly removed: boolean; readonly restore?: boolean; readonly cancelled?: boolean }
+  /** The answer to `queue.sendNow`: `sent` false when the message no longer waited (a batch already took it). */
+  | { readonly type: "chat.sendNow"; readonly id: string; readonly sent: boolean }
   | { readonly type: "chat.pending"; readonly id: string }
   | { readonly type: "chat.started"; readonly secureInput?: boolean; readonly submission?: MessageSubmission; readonly id: string; readonly text: string; readonly attachments: readonly AttachmentReference[] }
   | { readonly type: "agent.run.selected"; readonly capturedRun?: ChatStateTypes.CapturedAgentRun }

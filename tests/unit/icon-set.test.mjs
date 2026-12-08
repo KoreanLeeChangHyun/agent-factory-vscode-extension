@@ -56,3 +56,56 @@ test("the conductor row and the settings header draw the shared icons", function
   assert.match(read("static/js/settings-home.js"), /tools: shared\.tools/, "the settings tools tab keeps the tools icon");
   assert.match(read("templates/chat.html"), /\/icon-set\.js"><\/script>[\s\S]*\/chat\/composer-settings\/agent-settings\.js/);
 });
+
+// Human 2026-12-08 (single chat icons): the chat's action glyphs are one family on the shared 24-unit grid, the interview
+// draws no text arrows, and an action shown only while pointed at stays in view (faintly) where nothing can point.
+test("the chat's action glyphs come from the shared set and touch screens keep hover-only actions in view", function () {
+  const { actions } = createRequire(import.meta.url)(new URL("static/js/icon-set.js", root).pathname);
+  for (const name of ["previous", "next", "close", "stop", "answer", "restart", "result", "delete"]) assert.ok(actions[name], name);
+  assert.equal(new Set(Object.values(actions)).size, Object.keys(actions).length, "different actions never share a glyph");
+  const interview = read("static/js/chat/decisions/interview.js");
+  assert.doesNotMatch(interview, /icon: "×"|\[\["<", -1|\[">", 1/, "the interview arrows and close are SVG glyphs");
+  assert.match(interview, /AgentFactoryIcons\.action\("close"\)/);
+  for (const file of ["static/js/chat/helpers/helper-dock.js", "static/js/chat/helpers/task-actions.js"]) {
+    assert.doesNotMatch(read(file), /"0 0 16 16"/, file + " draws its glyphs from the shared set");
+  }
+  assert.match(read("static/css/chat/timeline/markdown.css"), /@media \(hover: none\) \{\s*\.markdown-body \.table-copy \{ opacity: var\(--af-touch-action-opacity\); \}/);
+  assert.match(read("static/css/chat/timeline/stream.css"), /@media \(hover: none\) \{\s*\.message-commentary:not\(:focus-within\) \.answer-copy-rail \{ opacity: var\(--af-touch-action-opacity\); \}/);
+  assert.doesNotMatch(read("static/css/chat/timeline/code.css"), /stroke-width: 1\.6/, "the code copy icon takes the shared line");
+});
+
+// Human 2026-12-08 ("싹다"): the message, answer and code actions and the activity kinds are drawn from the shared set on its
+// 24-unit grid, so no rule has to thin a 16-unit glyph (that rule also thinned other screens' icons); a helper row's quick
+// action stays in view on a touch screen.
+test("message actions and activity glyphs come from the shared set, with no 16-unit line rule", function () {
+  const { actions, activity, activityIcon } = createRequire(import.meta.url)(new URL("static/js/icon-set.js", root).pathname);
+  for (const name of ["copy", "fork", "regenerate", "edit"]) assert.ok(actions[name], name);
+  for (const kind of ["read", "search", "list", "run", "test", "git", "edit", "web", "page", "tool", "think", "skill"]) assert.ok(activity[kind], kind);
+  assert.equal(typeof activityIcon, "function");
+  const copyPath = actions.copy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const file of ["static/js/chat/timeline/entries.js", "static/js/chat/timeline/timeline.js", "static/js/chat/timeline/markdown.js",
+    "static/js/chat/navigation.js"]) {
+    assert.doesNotMatch(read(file), new RegExp(copyPath), file + " draws the copy glyph from the shared set");
+  }
+  const model = read("static/js/chat/timeline/activity-model.js");
+  assert.doesNotMatch(model, /read: "M/, "the activity model draws no glyph of its own");
+  assert.match(model, /get ICONS\(\) \{ return globalThis\.AgentFactoryIcons\.activity; \}/);
+  assert.doesNotMatch(read("static/js/chat/timeline/activity-rows.js"), /"0 0 16 16"/);
+  const back = /id="helper-dock-back"[^>]*><svg viewBox="0 0 24 24"[^>]*><path d="([^"]+)"/.exec(read("templates/chat.html"));
+  assert.equal(back?.[1], actions.previous, "the dock's back button is the shared previous glyph");
+  assert.doesNotMatch(read("static/css/base/skins.css"), /viewBox="0 0 16 16"/, "no line rule for 16-unit glyphs");
+  assert.doesNotMatch(read("static/css/base/theme.css"), /--af-icon-stroke-width-16/);
+  assert.match(read("static/css/chat/helper-dock.css"), /@media \(hover: none\) \{\s*\.helper-dock-item > \.helper-quick \{ opacity: var\(--af-touch-action-opacity\); pointer-events: auto; \}/);
+});
+
+// Human 2026-12-08: the composer's model chevron, the queue chevron and the settings close are the shared 24-unit glyphs, so
+// they show the same line as the icons around them.
+test("the composer's chevrons and the settings close are the shared glyphs", function () {
+  const { actions } = createRequire(import.meta.url)(new URL("static/js/icon-set.js", root).pathname);
+  const chat = read("templates/chat.html");
+  const glyph = pattern => new RegExp(pattern + '[\\s\\S]*?<svg[^>]*viewBox="0 0 24 24"[^>]*><path d="([^"]+)"').exec(chat)?.[1];
+  assert.equal(glyph('id="pending-queue-toggle"'), actions.expand, "queue chevron");
+  assert.equal(glyph('id="model-button"'), actions.expand, "model chevron");
+  assert.equal(glyph('id="status-settings-close"'), actions.close, "settings close");
+  assert.doesNotMatch(chat, /viewBox="0 0 16 16"/, "the chat template draws no 16-unit glyph");
+});

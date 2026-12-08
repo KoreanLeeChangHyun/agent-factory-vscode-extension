@@ -459,7 +459,7 @@ globalThis.AgentFactoryChat.maestroWorkerView = function (c) {
     for (const field of ["lineStart", "lineEnd", "durationMs"]) if (Number.isSafeInteger(value[field]) && value[field] >= 0) event[field] = value[field];
     if (Number.isSafeInteger(value.exitCode) && value.exitCode !== 0) event.exitCode = value.exitCode;
     const line = rows.headline(event, c.t);
-    return line?.text ? { ...line, icon: rows.ICONS[line.kind] || rows.ICONS.tool } : undefined;
+    return line?.text ? line : undefined;
   }
   // Lines under the row, each laid on the list's four columns: kind under the worker, text at the title column, a state
   // at the status column, and that exact run's request · report at the task-history column.
@@ -501,8 +501,7 @@ globalThis.AgentFactoryChat.maestroWorkerView = function (c) {
     // A running worker's line says what it is doing now; without a recorded action it keeps the task title.
     const action = currentActivity?.action;
     if (action) {
-      const glyph = c.icon(action.icon);
-      glyph.classList.add("maestro-activity-icon");
+      const glyph = globalThis.AgentFactoryIcons.activityIcon(action.kind, "maestro-activity-icon");
       purpose.className = "maestro-worker-purpose maestro-worker-action";
       purpose.dataset.activityKind = action.kind;
       purpose.dataset.activityPhase = action.phase;
@@ -620,7 +619,7 @@ globalThis.AgentFactoryChat.maestroWorkerView = function (c) {
         activity.dataset.activityStatus = currentActivity.status;
         activity.prepend(globalThis.AgentFactoryComponents.statusDot({ tone: "active" }));
         if (action) {
-          const glyph = c.icon(action.icon); glyph.classList.add("maestro-activity-icon");
+          const glyph = globalThis.AgentFactoryIcons.activityIcon(action.kind, "maestro-activity-icon");
           activity.dataset.activityKind = action.kind; activity.dataset.activityPhase = action.phase;
           activity.append(glyph, c.node("span", action.text, "maestro-activity-text"));
           activity.title = action.full || action.text;

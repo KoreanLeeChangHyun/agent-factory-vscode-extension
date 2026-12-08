@@ -18,6 +18,9 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
     { id: "send", group: "composer", scope: "prompt", required: true, fallback: "Enter", label: () => t("ui.send.message") },
     { id: "bot", group: "composer", scope: "prompt", bot: true, fallback: "Mod+Shift+Enter", label: () => t("bot.named.shortcut", botDisplayName()) },
     { id: "newLine", group: "composer", scope: "prompt", fallback: "Shift+Enter", label: () => t("ui.new.line") },
+    // Send a waiting message now (Cursor 1.4 Ctrl+Enter, Zed Send Now). Ctrl/Cmd+Enter and Alt+Enter are VS Code editor,
+    // find and notebook keys; Alt+Shift+Enter has no VS Code, GNOME, Windows or macOS default and no chat action.
+    { id: "sendNow", group: "composer", fallback: "Alt+Shift+Enter", label: () => t("ui.shortcuts.send.now") },
     // Unmodified Up/Down stay valid here: they recall only at the first/last line, so caret movement still works.
     { id: "inputPrevious", group: "composer", scope: "prompt", lineEdge: true, fallback: "ArrowUp", label: () => t("ui.shortcuts.input.previous") },
     { id: "inputNext", group: "composer", scope: "prompt", lineEdge: true, fallback: "ArrowDown", label: () => t("ui.shortcuts.input.next") },
@@ -27,6 +30,10 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
     // Quick jump (Orca pattern 4, single-uiux G1): the sent-message list with its search focused. Orca's Cmd/Ctrl+J and
     // Ctrl+Shift+J are VS Code's panel and search-details keys; Alt+Shift+J has no VS Code default and no chat action.
     { id: "quickJump", group: "history", fallback: "Alt+Shift+J", questionTab: "questions", search: true, label: () => t("ui.shortcuts.quick.jump") },
+    // Previous/next sent message in the conversation (VS Code 1.105 chat, Zed, Claude Code). VS Code's Ctrl+Alt+Up/Down
+    // (⌥⌘↑/↓) is "add cursor" on Windows and switches workspaces on GNOME; Alt+Shift+Up/Down acts only in a focused editor.
+    { id: "questionPrevious", group: "history", fallback: "Alt+Shift+ArrowUp", questionStep: -1, label: () => t("ui.shortcuts.question.previous") },
+    { id: "questionNext", group: "history", fallback: "Alt+Shift+ArrowDown", questionStep: 1, label: () => t("ui.shortcuts.question.next") },
     { id: "botMenu", group: "bot", bot: true, fallback: "Alt+Shift+B", label: () => t("ui.shortcuts.bot.menu", botDisplayName()) },
     { id: "botFeed", group: "bot", bot: true, fallback: "Alt+Shift+1", button: '[data-bot-action="feed"]', label: () => t("bot.feed") },
     { id: "botPlay", group: "bot", bot: true, fallback: "Alt+Shift+2", button: '[data-bot-action="play"]', label: () => t("bot.play") },
@@ -222,12 +229,14 @@ globalThis.AgentFactoryChat.shortcuts = function (host) {
       details.querySelector("summary").focus({ preventScroll: true });
       return;
     }
+    if (action.questionStep) { host.chatNavigation.jumpToQuestion(action.questionStep); return; }
     if (action.questionTab) {
       if (host.state.role !== "main") return;
       host.chatNavigation.openQuestionMenu(action.questionTab, { search: action.search === true });
       return;
     }
     if (action.id === "botMenu") { factoryBot.click(); return; }
+    if (action.id === "sendNow") { host.chatPendingQueue?.sendNowShortcut(); return; }
     const button = host.botMenu.querySelector(action.button);
     if (!button || button.disabled || button.hidden) return;
     // Menu actions restore focus to the bot; a shortcut keeps the Human's place.

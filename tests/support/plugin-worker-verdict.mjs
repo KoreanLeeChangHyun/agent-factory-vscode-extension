@@ -37,6 +37,7 @@ for worker, loops in by_worker.items():
     states = [loop for _path, loop in loops]
     for path, loop in loops:
         workflows.append({**project.workflow(path, loop, parents), "actions": commands.task_actions(loop, states)})
+project.link_retries(workflows)  # Each failed workflow's \`retriedBy\` (single chat 2026-12-08 retry).
 header = {"schemaVersion": 1, "revision": 1, "generatedAt": "2026-12-03T00:00:00Z", "freshUntil": None, "pluginVersion": None, "projectId": "project-test"}
 shared = {**header, "freshUntil": "2000-01-01T00:00:00Z"}
 screen.mkdir(parents=True, exist_ok=True)

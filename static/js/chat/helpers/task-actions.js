@@ -23,14 +23,7 @@ globalThis.AgentFactoryChat.taskActions = function (host) {
     button.className = "task-flow-dismiss";
     button.title = t("flow.delete.detail");
     button.setAttribute("aria-label", title + " · " + t("flow.dismiss"));
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "0 0 16 16");
-    icon.setAttribute("aria-hidden", "true");
-    icon.setAttribute("focusable", "false");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4");
-    icon.append(path);
-    button.append(icon);
+    button.append(globalThis.AgentFactoryIcons.action("delete"));
     const key = (target.mainAgentId || state.agentId) + "/" + target.workflowId + "/" + target.taskId;
     button.disabled = taskDeletesPending.has(key) || !validTaskFlowId(target.mainAgentId || state.agentId) || !validTaskFlowId(target.workflowId) || !validTaskFlowId(target.taskId);
     button.addEventListener("click", event => {
@@ -129,14 +122,7 @@ globalThis.AgentFactoryChat.taskActions = function (host) {
     button.type = "button";
     button.className = "task-flow-stop task-flow-icon-button";
     const stopLabel = t(taskStopsPending.has(key) || agent?.status === "cancelling" ? "flow.stop.pending" : "flow.stop");
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("viewBox", "0 0 16 16");
-    icon.setAttribute("aria-hidden", "true");
-    icon.setAttribute("focusable", "false");
-    const square = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    for (const [name, value] of [["x", "4.5"], ["y", "4.5"], ["width", "7"], ["height", "7"], ["rx", "1"]]) square.setAttribute(name, value);
-    icon.append(square);
-    button.append(icon);
+    button.append(globalThis.AgentFactoryIcons.action("stop"));
     button.dataset.label = stopLabel;
     button.disabled = unsupported || taskStopsPending.has(key) || agent?.status === "cancelling";
     button.title = unsupported ? t(flow.engine ? "flow.stop.multi.unsupported" : "flow.stop.unbound") : work.title + " · " + stopLabel;

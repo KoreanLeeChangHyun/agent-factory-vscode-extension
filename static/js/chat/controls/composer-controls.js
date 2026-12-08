@@ -10,6 +10,8 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     initialChatRole, modelButton, modelLabel, modelMenu, orchestrateModeButton, panelBar, prompt, promptSurface,
     reasoningDisplayLabel, sendButton, sendIcon, settingsHome, stopIcon, t, timeline, vscode, workIsolationButton
   } = host;
+  // The run record a default model chip names (lastRunExecution), declared before any render can read it.
+  let chipRun;
 
   // A due periodic documents check waits until this Main chat is idle, then goes to the read-only Explorer.
   // The pending flag is not persisted: the host offers a due check again after a reload.
@@ -75,6 +77,8 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     updateExecutionControl();
     updateComposerControls();
     host.renderRunStatus();
+    // A finished answer may change what a default model chip names (its run record).
+    if (!host.state.running && lastRunExecution() !== chipRun) updateModeControls();
   }
 
   // Draft edits affect send/recovery controls, not queue contents or run panels.
@@ -185,12 +189,19 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     // The Astra starfield (restored from dea8805): shown only while the chip's model is an Astra model.
     promptSurface.classList.toggle("is-astra", /(?:^|[-/])astra(?:$|-)/i.test(sessionModel));
     const selectedRun = host.state.role !== "main" ? host.state.capturedRun || {} : undefined;
+    // A setting left on the default names what the session's last answer actually ran with (its run record); the tip
+    // says it is the default. Without such a record the chip keeps "default" (research 2026-12-08 #4: no guessing).
+    const ran = selectedRun || routerChip || (sessionModel && sessionReasoning) ? undefined : lastRunExecution();
+    chipRun = ran;
+    const lastRunNote = ran ? "\n" + t("ui.model.default.lastRun", ran.runId) : "";
+    const shownModel = sessionModel || ran?.model, shownReasoning = sessionReasoning || ran?.reasoningEffort;
     const modelText = selectedRun ? (selectedRun.model || t("flow.model.unavailable")) : (conductorComposer ? t("ui.role.router") + " · " : "")
-      + (sessionModel ? host.chatAgentSettings.modelOptionLabel(sessionModel) : t("ui.default")) + " · " + reasoningDisplayLabel(sessionReasoning);
+      + (shownModel ? host.chatAgentSettings.modelOptionLabel(shownModel) : t("ui.default")) + " · " + reasoningDisplayLabel(shownReasoning);
     if (modelLabel.textContent !== modelText) modelLabel.textContent = modelText;
     modelButton.title = selectedRun ? t("ui.captured.run.model") + " · " + (selectedRun.runId || "—") + " · " + (selectedRun.model || t("flow.model.unavailable"))
       : conductorComposer ? t("ui.role.router") + " · " + t("ui.models.and.reasoning") + "\n" + t("ui.conductor.ownerModels")
-        : allTab ? t("ui.role.router") + " · " + t("ui.models.and.reasoning") : t("ui.models.and.reasoning");
+        : allTab ? t("ui.role.router") + " · " + t("ui.models.and.reasoning")
+          : t("ui.models.and.reasoning") + lastRunNote;
     modelButton.setAttribute("aria-label", modelButton.title);
     updateComposerControls();
     host.chatStatusBar.renderStatusBar();
@@ -198,6 +209,17 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
     host.chatStatusBar.renderStatusCatalog();
     renderChatRole();
     scheduleToolbarFit();
+  }
+
+  // The model and effort of the session's latest answer, from its run record (chat.output runs carry the execution's model).
+  function lastRunExecution() {
+    const agentId = host.state.agentId, timeline = host.state.timeline;
+    if (!agentId) return undefined;
+    for (let index = timeline.length - 1; index >= 0; index--) {
+      const runs = timeline[index].presentation?.runs || [];
+      for (let at = runs.length - 1; at >= 0; at--) if (runs[at].agentId === agentId && typeof runs[at].model === "string" && runs[at].model) return runs[at];
+    }
+    return undefined;
   }
 
   // The toolbar keeps one row at every width (Orca's toolbar overflow): when its controls do not fit, the lowest-priority
@@ -332,6 +354,17 @@ globalThis.AgentFactoryChat.composerControls = function (host) {
       vscode.postMessage({ type: "chat.role", role });
     }
   }
+
+  // The tab icon's asking dot (research 2026-12-08 #5): on while the interview box waits for the Human's answer.
+  const interviewDock = document.getElementById("interview-dock");
+  let reportedAsking = false;
+  function reportAsking() {
+    const asking = !!interviewDock && !interviewDock.hidden && !!interviewDock.querySelector(".interview-dock-input:not(:disabled)");
+    if (asking === reportedAsking) return;
+    reportedAsking = asking;
+    vscode.postMessage({ type: "tab.attention", asking });
+  }
+  if (interviewDock && globalThis.MutationObserver) new MutationObserver(reportAsking).observe(interviewDock, { attributes: true, attributeFilter: ["hidden", "disabled"], childList: true, subtree: true });
 
   function openSetting(setting) {
     if (host.openSettingId === setting) {

@@ -6,9 +6,9 @@
 import type { AccountLimits, NativeGoal } from "../../../../common/types/agent-runtime";
 import type { ActivityDetails, ContextUsage, RunUpdate } from "../records/types";
 import type { ActivityKind } from "../../../../protocol/messages";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { localize } from "../../../../common/localization";
-import { open as openFile, readdir } from "node:fs/promises";
+import { open as openFile, readdir, realpath, stat } from "node:fs/promises";
 import { parseInterviewQuestion } from "../../../../common/types/business-mode";
 import { readRecord, readRecordOrUndefined } from "../records/records";
 import { runBoundedProcess } from "../records/process";
@@ -574,45 +574,94 @@ export async function readGitDiff(value: unknown, projectRoot: string): Promise<
   const paths = safeProjectChangePaths(value, projectRoot);
   if (paths.length === 0) return undefined;
   try {
-    let output = await runBoundedProcess(
-      "git",
-      ["-C", projectRoot, "diff", "--no-ext-diff", "--no-color", "--unified=3", "HEAD", "--", ...paths],
-      5_000,
-      256 * 1024
-    );
-    if (output.exitCode !== 0) {
-      output = await runBoundedProcess(
-        "git",
-        ["-C", projectRoot, "diff", "--no-ext-diff", "--no-color", "--unified=3", "--", ...paths],
-        5_000,
-        256 * 1024
-      );
-    }
-    const parts = [output.exitCode === 0 ? output.stdout.trimEnd() : ""].filter(Boolean);
-    const untracked = await runBoundedProcess(
-      "git",
-      ["-C", projectRoot, "ls-files", "--others", "--exclude-standard", "--", ...paths],
-      5_000,
-      64 * 1024
-    );
-    if (untracked.exitCode === 0) {
-      for (const path of untracked.stdout.split("\n").filter(Boolean).slice(0, 20)) {
-        const addition = await runBoundedProcess(
-          "git",
-          ["-C", projectRoot, "diff", "--no-index", "--no-color", "--unified=3", "--", "/dev/null", path],
-          5_000,
-          64 * 1024
-        );
-        if ((addition.exitCode === 0 || addition.exitCode === 1) && addition.stdout) {
-          parts.push(addition.stdout.trimEnd());
-        }
-      }
-    }
+    const parts: string[] = [];
+    for (const repository of await pathsByRepository(paths, projectRoot)) parts.push(...await repositoryDiff(repository));
     const diff = parts.join("\n").slice(0, 256 * 1024);
     return diff || undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Changed paths of one Git repository: `cwd` runs Git there, `paths` are relative to it and `prefix` puts the project's
+ * path of that repository before each path in the diff headers. */
+interface RepositoryPaths { readonly cwd: string; readonly prefix: string; readonly paths: string[] }
+
+/**
+ * The changed paths grouped by the Git repository that holds them. A file in a submodule or another repository inside
+ * the project is diffed in that repository: the outer one records only the submodule's commit and shows none of its lines
+ * (observed 2026-12-08: no +/− on any edit row of extension/ or docs/ files). Its headers keep the project's path
+ * (`a/extension/src/a.ts`), as a file of the outer repository has.
+ */
+async function pathsByRepository(paths: readonly string[], projectRoot: string): Promise<RepositoryPaths[]> {
+  const root = await realpath(resolve(projectRoot));
+  const outer = await gitTopLevel(root);
+  const tops = new Map<string, string | undefined>([[root, outer]]);
+  const groups = new Map<string, RepositoryPaths>();
+  for (const path of paths) {
+    const target = resolve(root, path);
+    const directory = await existingDirectory(dirname(target), root);
+    if (!tops.has(directory)) tops.set(directory, await gitTopLevel(directory));
+    const top = tops.get(directory);
+    const nested = top && top !== outer && top.startsWith(`${root}${sep}`) ? top : undefined;
+    const key = nested ?? "";
+    const group = groups.get(key) ?? { cwd: nested ?? root, prefix: nested ? `${relative(outer ?? root, nested).split(sep).join("/")}/` : "", paths: [] };
+    group.paths.push(nested ? relative(nested, target) : path);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+async function gitTopLevel(directory: string): Promise<string | undefined> {
+  const output = await runBoundedProcess("git", ["-C", directory, "rev-parse", "--show-toplevel"], 5_000, 16 * 1024);
+  return output.exitCode === 0 && output.stdout.trim() ? await realpath(output.stdout.trim()) : undefined;
+}
+
+/** The nearest directory at or above `directory` that exists (a deleted file's folder may be gone), not above `root`. */
+async function existingDirectory(directory: string, root: string): Promise<string> {
+  for (let current = directory; current.startsWith(`${root}${sep}`); current = dirname(current)) {
+    if (await stat(current).then(entry => entry.isDirectory(), () => false)) return current;
+  }
+  return root;
+}
+
+async function repositoryDiff({ cwd, prefix, paths }: RepositoryPaths): Promise<string[]> {
+  const prefixes = prefix ? [`--src-prefix=a/${prefix}`, `--dst-prefix=b/${prefix}`] : [];
+  let output = await runBoundedProcess(
+    "git",
+    ["-C", cwd, "diff", "--no-ext-diff", "--no-color", "--unified=3", ...prefixes, "HEAD", "--", ...paths],
+    5_000,
+    256 * 1024
+  );
+  if (output.exitCode !== 0) {
+    output = await runBoundedProcess(
+      "git",
+      ["-C", cwd, "diff", "--no-ext-diff", "--no-color", "--unified=3", ...prefixes, "--", ...paths],
+      5_000,
+      256 * 1024
+    );
+  }
+  const parts = [output.exitCode === 0 ? output.stdout.trimEnd() : ""].filter(Boolean);
+  const untracked = await runBoundedProcess(
+    "git",
+    ["-C", cwd, "ls-files", "--others", "--exclude-standard", "--", ...paths],
+    5_000,
+    64 * 1024
+  );
+  if (untracked.exitCode === 0) {
+    for (const path of untracked.stdout.split("\n").filter(Boolean).slice(0, 20)) {
+      const addition = await runBoundedProcess(
+        "git",
+        ["-C", cwd, "diff", "--no-index", "--no-color", "--unified=3", ...prefixes, "--", "/dev/null", path],
+        5_000,
+        64 * 1024
+      );
+      if ((addition.exitCode === 0 || addition.exitCode === 1) && addition.stdout) {
+        parts.push(addition.stdout.trimEnd());
+      }
+    }
+  }
+  return parts;
 }
 
 export function safeProjectChangePaths(value: unknown, projectRoot: string): string[] {

@@ -52,6 +52,10 @@
 /* Narration between a turn's rows keeps its copy action out of the way until it is pointed at or focused. */
 .message-commentary .answer-copy-rail { opacity: 0; transition: opacity var(--af-motion-short) var(--af-ease-standard); }
 .message-commentary:is(:hover, :focus-within) .answer-copy-rail { opacity: 1; }
+/* A touch screen cannot point at the narration, so its copy action stays in view, quieter until touched or focused. */
+@media (hover: none) {
+  .message-commentary:not(:focus-within) .answer-copy-rail { opacity: var(--af-touch-action-opacity); }
+}
 
 .transcript-marker {
   position: absolute;

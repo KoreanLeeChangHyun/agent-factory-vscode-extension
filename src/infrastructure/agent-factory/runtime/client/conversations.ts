@@ -328,3 +328,92 @@ export async function sessionSummaries(client: ClientCore): Promise<readonly Mai
     };
   });
 }
+
+/*
+ * A question's checkpoint (Human 2026-12-08 interview answer 5): the plugin's `rewind.py checkpoint` previews or rewinds
+ * the files and conversation of one question and every later one of its session, and `rewind.py undo` puts back what
+ * one rewind changed. The snapshots live in the project's runtime storage; the user's Git repository is only read.
+ */
+export type RewindScope = "files" | "conversation" | "both";
+export interface RewindFile { readonly path: string; readonly change?: string }
+export interface RewindProblem { readonly code: string; readonly message: string }
+export interface RewindFiles { readonly files: readonly RewindFile[]; readonly conflicts: readonly RewindFile[]; readonly limitation?: string; readonly error?: RewindProblem }
+export interface RewindConversation { readonly undoneRuns: readonly string[]; readonly conversationId?: string; readonly error?: RewindProblem }
+export interface CheckpointRewind {
+  readonly applied: boolean;
+  readonly rewindId?: string;
+  readonly files?: RewindFiles;
+  readonly conversation?: RewindConversation;
+}
+export interface RewindUndo {
+  readonly applied: boolean;
+  readonly files: { readonly files: readonly RewindFile[]; readonly conflicts: readonly RewindFile[] };
+  readonly conversation: { readonly restorable: boolean; readonly reason?: string; readonly conversationId?: string; readonly restored?: boolean };
+}
+
+/** The plugin's error code and message; the code lets the chat explain it in the Human's language. */
+export class RewindError extends Error {
+  public constructor(public readonly code: string, message: string) { super(message); }
+}
+
+const rewindStrings = (value: unknown): readonly string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+const fileList = (value: unknown): readonly RewindFile[] => Array.isArray(value)
+  ? value.flatMap(item => { const record = readRecordOrUndefined(item);
+    return typeof record?.path === "string" ? [{ path: record.path, ...(typeof record.change === "string" ? { change: record.change } : {}) }] : []; })
+  : [];
+const problem = (value: unknown): RewindProblem | undefined => {
+  const record = readRecordOrUndefined(value);
+  return record ? { code: typeof record.code === "string" ? record.code : "rewind_failed", message: typeof record.message === "string" ? record.message : "" } : undefined;
+};
+
+function rewoundFiles(value: unknown): RewindFiles | undefined {
+  const record = readRecordOrUndefined(value);
+  if (!record) return undefined;
+  const error = problem(record.error);
+  return { files: fileList(record.files), conflicts: fileList(record.conflicts), ...(typeof record.limitation === "string" ? { limitation: record.limitation } : {}),
+    ...(error ? { error } : {}) };
+}
+
+function rewoundConversation(value: unknown): RewindConversation | undefined {
+  const record = readRecordOrUndefined(value);
+  if (!record) return undefined;
+  const error = problem(record.error);
+  return { undoneRuns: rewindStrings(record.undoneRuns).filter(id => MANAGED_ID.test(id)),
+    ...(typeof record.conversationId === "string" && MANAGED_ID.test(record.conversationId) ? { conversationId: record.conversationId } : {}),
+    ...(error ? { error } : {}) };
+}
+
+async function rewindScript(client: ClientCore, kind: string, argumentsList: readonly string[]): Promise<Record<string, unknown>> {
+  const location = await client.location();
+  const output = await client.scriptProcess("rewind.py", [argumentsList[0]!,
+    "--project-root", client.projectRoot, "--runtime-home", location.home, "--project-id", location.projectId, ...argumentsList.slice(1)]);
+  let record: Record<string, unknown> | undefined;
+  try { record = readRecordOrUndefined(JSON.parse(output.stdout)); } catch { record = undefined; }
+  if (output.exitCode !== 0 || record?.kind !== kind) {
+    const error = problem(record?.error);
+    throw new RewindError(error?.code ?? "rewind_failed", error?.message || output.stderr.trim() || "Invalid rewind response");
+  }
+  return record;
+}
+
+/** Preview (apply false) or rewind one question's files, conversation or both. */
+export async function rewindCheckpoint(client: ClientCore, agentId: string, runId: string, scope: RewindScope, apply: boolean): Promise<CheckpointRewind> {
+  if (![agentId, runId].every(value => MANAGED_ID.test(value))) throw new RewindError("rewind_target_invalid", "Invalid rewind point");
+  const record = await rewindScript(client, "rewind-checkpoint-result", ["checkpoint", "--agent", agentId, "--to-run", runId, "--scope", scope, ...(apply ? ["--apply"] : [])]);
+  if (apply) { client.state.invalidateCapabilities(agentId); client.state.clearRunViews(); }
+  const rewound = rewoundFiles(record.files), talk = rewoundConversation(record.conversation);
+  return { applied: record.applied === true, ...(typeof record.rewindId === "string" && MANAGED_ID.test(record.rewindId) ? { rewindId: record.rewindId } : {}),
+    ...(rewound ? { files: rewound } : {}), ...(talk ? { conversation: talk } : {}) };
+}
+
+/** Preview (apply false) or undo one recorded rewind. */
+export async function undoRewind(client: ClientCore, agentId: string, rewindId: string, apply: boolean): Promise<RewindUndo> {
+  if (![agentId, rewindId].every(value => MANAGED_ID.test(value))) throw new RewindError("rewind_target_invalid", "Invalid rewind");
+  const record = await rewindScript(client, "rewind-undo-result", ["undo", "--agent", agentId, "--rewind-id", rewindId, ...(apply ? ["--apply"] : [])]);
+  if (apply) { client.state.invalidateCapabilities(agentId); client.state.clearRunViews(); }
+  const put = readRecordOrUndefined(record.files), talk = readRecordOrUndefined(record.conversation);
+  return { applied: record.applied === true, files: { files: fileList(put?.files), conflicts: fileList(put?.conflicts) },
+    conversation: { restorable: talk?.restorable === true, ...(typeof talk?.reason === "string" ? { reason: talk.reason } : {}),
+      ...(typeof talk?.conversationId === "string" && MANAGED_ID.test(talk.conversationId) ? { conversationId: talk.conversationId } : {}),
+      ...(talk?.restored === true ? { restored: true } : {}) } };
+}

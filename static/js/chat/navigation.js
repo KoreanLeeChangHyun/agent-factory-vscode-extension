@@ -5,7 +5,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
   const {
     closeSettingMenu, sessionMenu, state, vscode, prompt, questionMenu, questionButton,
     promptSurface, questionTabs, matchesShortcut, shortcuts, indexedTimeline, uiLocale,
-    eventVersion, t, questionList, createModeIcon, updateAutoScrollControl,
+    eventVersion, t, questionList, updateAutoScrollControl,
     sessionList
   } = host;
 
@@ -349,7 +349,7 @@ globalThis.AgentFactoryChat.navigation = function (host) {
         const copy = document.createElement("button");
         copy.type = "button";
         copy.className = "question-copy setting-button";
-        copy.append(createModeIcon("M9 9h12v12H9z M6 15H3V3h12v3", "question-copy-icon"));
+        copy.append(globalThis.AgentFactoryIcons.action("copy", "question-copy-icon"));
         copy.addEventListener("click", function () {
           const position = indexedTimeline().positions.get(question.id);
           const current = position === undefined ? undefined : state.timeline[position];
@@ -437,6 +437,18 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     window.setTimeout(function () {
       target.classList.remove("message-jump-target");
     }, 1200);
+  }
+
+  // The sent message before or after the one being read: the focused message, else the first one in view.
+  function jumpToQuestion(step) {
+    const { positions } = indexedTimeline();
+    const view = document.getElementById("timeline").getBoundingClientRect();
+    const current = document.activeElement?.closest?.("#timeline .message[data-id]") ||
+      [...document.querySelectorAll("#timeline .message[data-id]:not([hidden])")].find(element => element.getBoundingClientRect().bottom > view.top + 1);
+    const from = positions.get(current?.dataset.id) ?? (step < 0 ? state.timeline.length : -1);
+    for (let index = from + step; index >= 0 && index < state.timeline.length; index += step) {
+      if (state.timeline[index].type === "user") { jumpToEntry(state.timeline[index].id); return; }
+    }
   }
 
   // A helper goes to the helper dock; without the dock, to its line in the timeline (its owner's message is drawn
@@ -538,6 +550,6 @@ globalThis.AgentFactoryChat.navigation = function (host) {
 
   return {
     selectQuestionTab, openQuestionMenu, closeQuestionMenu, closeSessionMenu, openSessionMenu,
-    renderSessionList, updateQuestionControl, renderQuestionList
+    renderSessionList, updateQuestionControl, renderQuestionList, jumpToQuestion
   };
 };

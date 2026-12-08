@@ -47,17 +47,73 @@
     editor: "handoff", work: "build", workLight: "fix", explore: "explore", scribe: "docs", designer: "image",
     verification: "verify", resolver: "tools"
   });
-  /** The SVG element for one icon; colour and stroke come from CSS (currentColor). */
-  function svg(name, className) {
+  /**
+   * Action glyphs of the chat's icon buttons (Human 2026-12-08: one family for the single chat's icons). The same 24-unit
+   * grid as the screen icons; `action` draws them with the shared line (.af-icon, base/components/button.css), so an arrow,
+   * a close or a stop in the interview, the helper dock and a task row looks alike. The previous, next and close glyphs
+   * match the template's back chevron and close cross; stop is the composer's stop square, filled by its button's CSS.
+   */
+  const actions = Object.freeze({
+    previous: "M15 4.5 7.5 12l7.5 7.5",
+    next: "M9 4.5 16.5 12 9 19.5",
+    // A menu or list that opens below (the model picker, the message queue); rotated when it opens upward or is open.
+    expand: "m6 9 6 6 6-6",
+    close: "m6 6 12 12M18 6 6 18",
+    stop: "M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z",
+    answer: "M4.5 5.25h15v10.5h-9l-4.5 3.75v-3.75H4.5Z",
+    restart: "M18.75 12a6.75 6.75 0 1 1-1.95-4.8M18.75 4.5v3.75H15",
+    result: "M4.5 12h13.5M12.75 6.75 18 12l-5.25 5.25",
+    delete: "M4.5 6.75h15M9.75 6.75V4.5h4.5v2.25M6.75 6.75l.9 12.75h8.7l.9-12.75M10.5 10.5v6M13.5 10.5v6",
+    // The conversation's message actions: copy (a message, an answer, a code block or table), continue an answer in a new
+    // chat, answer again, edit a sent message, and rewind the files and conversation to before a question (a clock turned back).
+    copy: "M9 9h12v12H9z M6 15H3V3h12v3",
+    fork: "M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9c0 6-12 3-12 9",
+    regenerate: "M20 11a8 8 0 0 0-14.6-4.5L4 8 M4 3v5h5 M4 13a8 8 0 0 0 14.6 4.5L20 16 M20 21v-5h-5",
+    edit: "m4 16 12-12 4 4-12 12H4v-4z M13 7l4 4",
+    rewind: "M3 12a9 9 0 1 0 2.6-6.4L3 8 M3 3v5h5 M12 7.5V12l3 2"
+  });
+  /**
+   * One glyph per kind of recorded action (read, search, run, …), shared by every view that shows an activity row: the chat
+   * timeline, the conductor board and the owner window (activity-model.js names the kinds). Drawn on the same 24-unit grid
+   * as the rest of the set (they were 16-unit glyphs, scaled by 1.5 with the same shapes, 2026-12-08).
+   */
+  const activity = Object.freeze({
+    read: "M6 3h9l4.5 4.5v13.5H6z M15 3v4.5h4.5 M9 12h7.5 M9 16.5h7.5",
+    search: "M10.5 4.5a6 6 0 1 1 0 12a6 6 0 1 1 0-12z M15 15l6 6",
+    list: "M3 6h7.5l1.5 3h9v10.5H3z",
+    skill: "M4.5 4.5h6a3 3 0 0 1 1.5 1.5v15a3 3 0 0 0-1.5-1.5H4.5z M19.5 4.5H13.5a3 3 0 0 0-1.5 1.5v15a3 3 0 0 1 1.5-1.5h6z",
+    git: "M7.5 4.5v15 M16.5 9a3 3 0 1 0 0-.15z M7.5 19.5a3 3 0 1 0 0-.15z M16.5 12c0 4.5-9 3-9 6",
+    web: "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18z M3 12h18 M12 3c4.5 4.5 4.5 13.5 0 18 M12 3c-4.5 4.5-4.5 13.5 0 18",
+    page: "M10.5 13.5l3-3 M9 9l3-3a3.75 3.75 0 0 1 6 6l-3 3 M15 15l-3 3a3.75 3.75 0 0 1-6-6l3-3",
+    edit: "M4.5 19.5l1.5-4.5 10.5-10.5 3 3-10.5 10.5z M13.5 7.5l3 3",
+    run: "M4.5 6l6 6-6 6 M12 18h7.5",
+    test: "M9 3h6 M10.5 3v6l-6 10.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5l-6-10.5V3",
+    tool: "M9 3v6 M15 3v6 M6 9h12v3a6 6 0 0 1-12 0z M12 18v3",
+    think: "M12 3a6 6 0 0 1 4.5 10.5v3H7.5V13.5a6 6 0 0 1 4.5-10.5z M9 21h6"
+  });
+  function draw(d, className) {
     const element = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     if (className) element.setAttribute("class", className);
     element.setAttribute("viewBox", "0 0 24 24");
     element.setAttribute("aria-hidden", "true");
     element.setAttribute("focusable", "false");
     const path = document.createElementNS(element.namespaceURI, "path");
-    path.setAttribute("d", paths[name] || paths.conductor);
+    path.setAttribute("d", d);
     element.append(path);
     return element;
   }
-  return Object.freeze({ paths, roles, svg });
+  /** The SVG element for one icon; colour and stroke come from CSS (currentColor). */
+  function svg(name, className) {
+    return draw(paths[name] || paths.conductor, className);
+  }
+  /** The SVG element for one action glyph, with the shared icon line (.af-icon). */
+  function action(name, className) {
+    if (!actions[name]) throw new Error("Unknown action icon: " + name);
+    return draw(actions[name], "af-icon" + (className ? " " + className : ""));
+  }
+  /** The SVG element for one activity kind (an unknown kind is a tool call); its view's class sets the line. */
+  function activityIcon(kind, className) {
+    return draw(activity[kind] || activity.tool, className);
+  }
+  return Object.freeze({ paths, roles, actions, activity, svg, action, activityIcon });
 });

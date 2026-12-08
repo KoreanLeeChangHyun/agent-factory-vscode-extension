@@ -46,7 +46,9 @@ test("tab icons are copied to version-independent storage under content-hashed n
 
   const icons = await prepareTabIcons({ fsPath: bundle }, { fsPath: storage });
   assert.equal(icons.root.fsPath, join(storage, "tab-icons"));
-  assert.deepEqual([...TAB_ICON_FILES], ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", "tab-soloist-light.svg", "control-flow-light.svg", "control-flow-dark.svg", ...[0, 1, 2, 3, 4, 5].map(frame => `loading-squares-${frame}.svg`)]);
+  assert.deepEqual([...TAB_ICON_FILES], ["agent-factory.png", "tab-conductor.svg", "tab-soloist.svg", "tab-soloist-light.svg", "control-flow-light.svg", "control-flow-dark.svg",
+    ...["conductor", "soloist"].flatMap(role => ["asking", "unseen"].flatMap(attention => ["light", "dark"].map(theme => `tab-${role}-${attention}-${theme}.svg`))),
+    ...[0, 1, 2, 3, 4, 5].map(frame => `loading-squares-${frame}.svg`)]);
   for (const name of TAB_ICON_FILES) {
     assert.equal(icons.files[name], stored(name));
     assert.match(icons.files[name], /\.[0-9a-f]{12}\.(svg|png)$/);
@@ -229,9 +231,47 @@ test("revived Main tabs restore and poll aggregate child loading from durable st
     { ...children[1], status: "failed" }
   ];
   await manager.sendAgentList(managed);
-  assert.match(created.iconPath.dark.fsPath, /tab-soloist(\.[0-9a-f]{12})?\.svg$/, "the last terminal child clears loading");
+  // The tab is in the background, so the ended run leaves the unseen dot until the tab becomes active.
+  assert.match(created.iconPath.dark.fsPath, /tab-soloist-unseen-dark(\.[0-9a-f]{12})?\.svg$/, "the last terminal child clears loading");
+  manager.markTabSeen(managed);
+  assert.match(created.iconPath.dark.fsPath, /tab-soloist(\.[0-9a-f]{12})?\.svg$/, "shown, the tab is idle again");
 
   children = [{ ...children[1], status: "needs-human-decision" }];
   await manager.sendAgentList(managed);
   assert.match(created.iconPath.dark.fsPath, /tab-soloist(\.[0-9a-f]{12})?\.svg$/, "input waiting stays idle");
+
+  // The view reports an open interview question: the asking dot, until it is answered.
+  manager.setTabAsking(managed, true);
+  assert.match(created.iconPath.light.fsPath, /tab-soloist-asking-light(\.[0-9a-f]{12})?\.svg$/);
+  manager.setTabAsking(managed, false);
+  assert.match(created.iconPath.dark.fsPath, /tab-soloist(\.[0-9a-f]{12})?\.svg$/);
+});
+
+test("a tab that needs the Human shows the asking or unseen dot on its role icon, in both themes", async () => {
+  const { resolveTabIcon, idleTabIcon, tabAttention } = await load("tab-icons.ts", { Uri: vscodeUri });
+  const icons = { root: { fsPath: "/icons" }, files: {} };
+  assert.equal(tabAttention({}), undefined);
+  assert.equal(tabAttention({ tabUnseen: true }), "unseen");
+  assert.equal(tabAttention({ tabAsking: true, tabUnseen: true }), "asking", "An open question comes first");
+  assert.equal(idleTabIcon("main", "performer", "asking"), "tab-soloist-asking.svg");
+  assert.equal(idleTabIcon("main", "conductor", "unseen"), "tab-conductor-unseen.svg");
+  assert.equal(idleTabIcon("main", "performer"), "tab-soloist.svg");
+  for (const role of ["conductor", "soloist"]) for (const attention of ["asking", "unseen"]) {
+    const icon = resolveTabIcon(icons, `tab-${role}-${attention}.svg`);
+    for (const theme of ["light", "dark"]) {
+      assert.equal(icon[theme].fsPath, `/icons/tab-${role}-${attention}-${theme}.svg`);
+      const svg = readFileSync(join(extensionRoot, "static/images", `tab-${role}-${attention}-${theme}.svg`), "utf8");
+      // A small filled dot in a chart colour, never a border or outline.
+      assert.match(svg, /<circle cx="19.5" cy="19.5" r="3.5" fill="#[0-9a-f]{6}"\/>/);
+      assert.doesNotMatch(svg, /<circle[^>]*stroke/);
+    }
+  }
+});
+
+test("the view's tab attention report is a boolean asking flag", async () => {
+  const { importTypeScript } = await import("../support/import-typescript.mjs");
+  const { parseClientMessage } = await importTypeScript("src/protocol/validator.ts");
+  assert.deepEqual(parseClientMessage({ type: "tab.attention", asking: true }), { type: "tab.attention", asking: true });
+  assert.deepEqual(parseClientMessage({ type: "tab.attention", asking: false, extra: 1 }), { type: "tab.attention", asking: false });
+  assert.equal(parseClientMessage({ type: "tab.attention", asking: "yes" }), undefined);
 });

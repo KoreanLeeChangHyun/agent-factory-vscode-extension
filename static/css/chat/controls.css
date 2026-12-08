@@ -23,9 +23,10 @@
   padding: 5px;
   overflow-y: auto; }
 
+/* The composer's round actions show one icon size (Human 2026-12-08: same action, same size). */
 .icon-button svg,
 #helper-dock-button svg,
-.send-button svg {width: 17px;height: 17px; }
+.send-button svg {width: var(--af-icon-size);height: var(--af-icon-size); }
 
 .icon-button:hover {
   color: var(--af-foreground);

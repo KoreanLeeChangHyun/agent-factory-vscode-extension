@@ -33,13 +33,10 @@
   white-space: nowrap; }
 
 .markdown-body .code-block-copy { flex: 0 0 auto; }
+/* Line and colour: the shared icon contract (base/skins.css). */
 .code-block-copy-icon {
   width: var(--af-icon-size-small, 14px);
-  height: var(--af-icon-size-small, 14px);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linejoin: round; }
+  height: var(--af-icon-size-small, 14px); }
 
 .markdown-body .code-block > pre {
   max-height: min(24em, 50vh);

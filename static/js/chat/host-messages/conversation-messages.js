@@ -11,6 +11,14 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
     syncOwnerRoom, updateExecutionControl, updateModeControls, updateSendButton
   } = host;
 
+  // A question rewound to its checkpoint goes back to the empty composer, so it can be changed and sent again.
+  function restoreQuestion(runId) {
+    const question = runId && state.timeline.find(item => item.type === "user" && (item.runId || item.submission?.runId) === runId);
+    if (!question || question.secureInput || prompt.value.trim() || typeof question.text !== "string") return;
+    prompt.value = question.text; state.draft = prompt.value;
+    resizePrompt(); updateSendButton(); persist(false);
+  }
+
   function receive(message) {
     switch (message.type) {
       case "chat.renamed":
@@ -60,6 +68,7 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
         state.historyNextBefore = undefined;
         state.pendingDecisionRunId = undefined;
         chatTimeline.renderAll(); persist();
+        if (message.questionRunId) restoreQuestion(message.questionRunId);
         break;
       }
       case "notes.draft.accepted":

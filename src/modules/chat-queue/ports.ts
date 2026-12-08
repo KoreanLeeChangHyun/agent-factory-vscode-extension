@@ -99,6 +99,10 @@ export interface QueuePanelController {
   readonly running: boolean;
   readonly queueLength: number;
   removeQueued(messageId: string): Promise<boolean>;
+  /** Moves a waiting message ahead of the others (the Human's "send now"); false when it no longer waits here. */
+  promoteQueued(messageId: string): Promise<boolean>;
+  /** Stops the running work of the chat; its records and results stay. */
+  cancel(): Promise<void>;
   reconnect(): Promise<boolean>;
   send(text: string, attachments: readonly AttachmentReference[], execution: ExecutionOptions,
     onStarted?: (submission: MessageSubmission) => void, onFailure?: (error: unknown) => void): Promise<void>;

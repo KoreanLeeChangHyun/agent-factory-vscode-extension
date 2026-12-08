@@ -24,6 +24,7 @@ import type { ChatAgentSettings, PanelHost } from "./panel-host";
 import type { ChatCenters } from "./control-center";
 import type { ChatViews } from "./initialize";
 import type { PanelSessions } from "../sessions";
+import { rewindQuestion } from "../../windows/question-rewind";
 
 const hostLog = diagnostics("host.chat");
 
@@ -136,6 +137,9 @@ export class ChatMessages {
         return;
       case "chat.fork":
         await this.host.sessions.forkChat(managed, message.runId, message.agentId);
+        return;
+      case "chat.rewind":
+        await rewindQuestion(this.host, managed, message.runId, message.agentId);
         return;
       case "reference.copy":
         await vscode.env.clipboard.writeText(message.id);
@@ -263,6 +267,9 @@ export class ChatMessages {
         return;
       case "chat.role":
         this.host.setTabRole(managed, this.host.isConductorChat(managed.state) ? "conductor" : "performer");
+        return;
+      case "tab.attention":
+        this.host.setTabAsking(managed, message.asking);
         return;
       case "composer.settings": {
         const locked = managed.state.agentSettingsScope === "global" && message.agentSettingsScope === "global";

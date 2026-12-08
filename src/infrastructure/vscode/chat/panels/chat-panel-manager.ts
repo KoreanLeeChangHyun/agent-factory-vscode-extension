@@ -20,7 +20,7 @@ import { NoteBroker } from "../../brokers/note-broker";
 import { NoteAttachmentStore } from "../../attachments/note-attachment-store";
 import { PromptShortcutStore } from "../../settings/prompt-shortcut-store";
 import { shouldShowTabLoading } from "./running-title";
-import { idleTabIcon, prepareTabIcons, resolveTabIcon, type TabIconSet } from "./tab-icons";
+import { idleTabIcon, prepareTabIcons, resolveTabIcon, tabAttention, type TabIconSet } from "./tab-icons";
 import * as vscode from "vscode";
 import type { StatusItemId } from "../../../../core/config/types";
 import { resolvePerformerStatusItems } from "../../../../core/config/resolver";
@@ -343,7 +343,7 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
     this.tabIconPreparation ??= prepareTabIcons(this.context.extensionUri, this.context.globalStorageUri).then(icons => {
       this.tabIcons = icons;
       for (const managed of this.panels.values()) {
-        if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(managed.state.role, managed.tabRole));
+        if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(managed.state.role, managed.tabRole, tabAttention(managed)));
       }
     }).catch(() => undefined);
     return resolveTabIcon(this.tabIcons ?? { root: vscode.Uri.joinPath(this.context.extensionUri, "static", "images"), files: {} }, name);
@@ -352,7 +352,19 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
   public setTabRole(managed: ManagedPanel, role: "conductor" | "performer"): void {
     managed.tabRole = role;
     // A running tab keeps its loading frames; the idle icon follows the role once the run ends.
-    if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(managed.state.role, role));
+    if (!managed.disposed && !this.tabLoading(managed)) managed.panel.iconPath = this.tabIcon(idleTabIcon(managed.state.role, role, tabAttention(managed)));
+  }
+
+  public setTabAsking(managed: ManagedPanel, asking: boolean): void {
+    if (managed.tabAsking === asking) return;
+    managed.tabAsking = asking;
+    this.setTabRole(managed, managed.tabRole ?? (this.isConductorChat(managed.state) ? "conductor" : "performer"));
+  }
+
+  public markTabSeen(managed: ManagedPanel): void {
+    if (!managed.tabUnseen) return;
+    managed.tabUnseen = false;
+    this.setTabRole(managed, managed.tabRole ?? (this.isConductorChat(managed.state) ? "conductor" : "performer"));
   }
 
   public tabLoading(managed: ManagedPanel): boolean {
@@ -362,7 +374,12 @@ export class ChatPanelManager implements vscode.Disposable, PanelHost {
   }
 
   public refreshTabLoading(managed: ManagedPanel): void {
-    managed.runningTitle?.setRunning(this.tabLoading(managed));
+    const loading = this.tabLoading(managed);
+    // A run that ends while another tab is active leaves the unseen dot until this tab is shown. A conductor tab's
+    // loading is its routing, not an answer.
+    if (managed.tabWasLoading && !loading && !managed.panel.active && managed.tabRole !== "conductor") managed.tabUnseen = true;
+    managed.tabWasLoading = loading;
+    managed.runningTitle?.setRunning(loading);
   }
 
   public openSidebarAgent(state: ChatPanelState, background = false): Promise<void> {

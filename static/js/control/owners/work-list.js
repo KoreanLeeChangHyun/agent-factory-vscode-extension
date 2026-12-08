@@ -42,11 +42,12 @@ globalThis.AgentFactoryWorkList = function (host) {
     return mark;
   }
   const { oneLine, lineText, helperWait, arrow, currentActivity, queryOutcome, modelDetails, providerOf, time, helperDuration, soloist, visibleSessions } = globalThis.AgentFactoryOwnerActivity({ t, stateOf });
-  const svg = (d, className) => {
+  // `grid` 24 draws a glyph of the shared icon set (an activity kind) with the same line as these 16-unit ones.
+  const svg = (d, className, grid = 16) => {
     const mark = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(mark.namespaceURI, "path");
     if (className) mark.setAttribute("class", className);
-    mark.setAttribute("viewBox", "0 0 16 16"); mark.setAttribute("aria-hidden", "true"); mark.setAttribute("focusable", "false");
-    path.setAttribute("d", d); path.setAttribute("fill", "none"); path.setAttribute("stroke", "currentColor"); path.setAttribute("stroke-width", "1.5"); mark.append(path);
+    mark.setAttribute("viewBox", `0 0 ${grid} ${grid}`); mark.setAttribute("aria-hidden", "true"); mark.setAttribute("focusable", "false");
+    path.setAttribute("d", d); path.setAttribute("fill", "none"); path.setAttribute("stroke", "currentColor"); path.setAttribute("stroke-width", String(1.5 * grid / 16)); mark.append(path);
     return mark;
   };
   // The owner window's line icons (16-unit grid, 1.5 strokes, as the fold, stop and reset): close, the helpers a query
@@ -624,7 +625,7 @@ globalThis.AgentFactoryWorkList = function (host) {
         if (leads) text.append(node("span", activity.label, "work-activity-state"));
         if (activity.label && activity.detail) {
           if (leads) text.append(node("span", " · ", "work-activity-separator"));
-          if (activity.icon) text.append(svg(activity.icon, "work-activity-kind"));
+          if (activity.icon) text.append(svg(activity.icon, "work-activity-kind", 24));
           const detail = node("span", activity.helpers ? activity.helpers.join(", ") : activity.detail, "work-activity-detail");
           if (activity.helpers) detail.prepend(svg(ICON.arrow, "work-arrow-icon"));
           text.append(detail);

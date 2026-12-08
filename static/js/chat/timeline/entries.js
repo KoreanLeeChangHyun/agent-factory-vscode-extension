@@ -5,7 +5,7 @@ globalThis.AgentFactoryChat = globalThis.AgentFactoryChat || {};
 globalThis.AgentFactoryChat.entries = function (host) {
   "use strict";
 
-  const { vscode, persist, t, localizedText, assistantDisplayText, chatMarkdown, timeline, chatTerminal, followingLatest, readerOwnsScroll, updateAutoScrollControl, createModeIcon, createId, pendingPreviews, messageRenderKeys, messageElements, eventVersion, hasTranscriptSelection, scheduleTimelineRender, renderTimeline } = host;
+  const { vscode, persist, t, localizedText, assistantDisplayText, chatMarkdown, timeline, chatTerminal, followingLatest, readerOwnsScroll, updateAutoScrollControl, createId, pendingPreviews, messageRenderKeys, messageElements, eventVersion, hasTranscriptSelection, scheduleTimelineRender, renderTimeline } = host;
   let state, chatTaskFlow, chatActivities, chatInterview;
   function connect() {
     ({ state, chatTaskFlow, chatActivities, chatInterview } = host);
@@ -108,7 +108,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
   function indexedTimeline() {
     let index = timelineIndexes.get(state.timeline);
     if (!index || index.length > state.timeline.length) {
-      index = { id: ++nextTimelineIndex, length: 0, activities: new Map(), positions: new Map(), streams: new Map(), questions: [], latestTurn: undefined, flows: new Map(), flowRevision: 0 };
+      index = { id: ++nextTimelineIndex, length: 0, activities: new Map(), positions: new Map(), streams: new Map(), questions: [], latestTurn: undefined, flows: new Map(), flowRevision: 0, runFiles: new Map(), finals: new Map() };
       timelineIndexes.set(state.timeline, index);
     }
     // Existing entries keep their type/turn identity; ingestion replaces the array
@@ -131,11 +131,19 @@ globalThis.AgentFactoryChat.entries = function (host) {
           index.flowRevision++;
         }
       }
+      indexRunChanges(index, event);
       if (type === "activity" && !index.activities.has(event.id)) index.activities.set(event.id, event);
       if (type === "user") index.questions.push(event);
       if (type === "user" || (type === "assistant" && event.phase !== "commentary")) index.latestTurn = event;
     }
     return index;
+  }
+
+  /** Each run's file rows and its latest plain final answer, for the answer's change line (runChanges). */
+  function indexRunChanges(index, event) {
+    const fileRun = event.type === "activity" && event.category === "file" && !index.activities.has(event.id) ? /^run-[^:]+(?=:)/.exec(event.id || "")?.[0] : undefined;
+    if (fileRun) index.runFiles.set(fileRun, index.runFiles.get(fileRun) || []).get(fileRun).push(event);
+    if (event.type === "assistant" && event.phase === "final" && event.runId && !event.streaming) index.finals.set(event.runId, event.id);
   }
 
   // A complete message supersedes the latest matching preview. Goal turns share
@@ -246,6 +254,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
     const taskContent = chatTaskFlow.extractTaskFlows(event.streaming ? hideStreamingInterviewMarker(shownText) : shownText);
     // A streaming answer is rebuilt on each update; reuse its unchanged parts. The final render consumes the pool.
     const reuseKey = event.runId && event.phase !== "commentary" ? (event.outputParentId || event.id || "") + ":" + event.runId : undefined;
+    content.querySelector(":scope > .answer-changes")?.remove();
     // The copy actions are added again below. Taken out first, they leave the answer's unchanged leading blocks first
     // in the content, so redrawing it in place keeps those blocks attached (markdown.js placeMarkdownNodes).
     content.querySelector(":scope > .answer-copy-rail")?.remove();
@@ -268,7 +277,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
       copy.className = "answer-copy af-icon-button";
       copy.title = t("ui.copy.answer");
       copy.setAttribute("aria-label", t("ui.copy.answer"));
-      copy.append(createModeIcon("M9 9h12v12H9z M6 15H3V3h12v3", "message-copy-icon"));
+      copy.append(globalThis.AgentFactoryIcons.action("copy", "message-copy-icon"));
       copy.addEventListener("click", () => vscode.postMessage({ type: "message.copy", text: copyText }));
       rail.append(copy);
       // A finished answer can continue in a new chat from this point (contract WC-cli-feature-parity F04).
@@ -280,7 +289,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
         fork.className = "answer-fork af-icon-button";
         fork.title = t("chat.fork.action");
         fork.setAttribute("aria-label", t("chat.fork.action"));
-        fork.append(createModeIcon("M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9c0 6-12 3-12 9", "message-copy-icon"));
+        fork.append(globalThis.AgentFactoryIcons.action("fork", "message-copy-icon"));
         fork.addEventListener("click", () => vscode.postMessage({ type: "chat.fork", runId: event.runId, ...(event.agentId ? { agentId: event.agentId } : {}) }));
         // The copy action keeps its place at the right edge; the fork action sits just left of it.
         rail.insertBefore(fork, copy);
@@ -295,7 +304,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
         again.className = "answer-regenerate af-icon-button";
         again.title = t("chat.regenerate.action");
         again.setAttribute("aria-label", t("chat.regenerate.action"));
-        again.append(createModeIcon("M20 11a8 8 0 0 0-14.6-4.5L4 8 M4 3v5h5 M4 13a8 8 0 0 0 14.6 4.5L20 16 M20 21v-5h-5", "message-copy-icon"));
+        again.append(globalThis.AgentFactoryIcons.action("regenerate", "message-copy-icon"));
         again.addEventListener("click", () => host.chatComposer?.regenerate(question));
         rail.insertBefore(again, rail.firstChild);
       }
@@ -312,6 +321,7 @@ globalThis.AgentFactoryChat.entries = function (host) {
     content.classList.toggle("answer-copy-inline", inlineCopy);
     if (inlineCopy) firstBlock.classList.add("answer-copy-clear");
 
+    renderRunChanges(content, event);
     if (!event.streaming && event.runId && event.runId === state.pendingDecisionRunId && event.phase !== "commentary") {
       chatActivities.renderDecisionActions(content);
     }
@@ -327,6 +337,58 @@ globalThis.AgentFactoryChat.entries = function (host) {
       return item.secureInput || item.submission?.backgroundContinuation || !String(item.text || "").trim() ? undefined : item;
     }
     return undefined;
+  }
+
+  // A finished answer ends with the files its run changed, on one line (Human 2026-12-08, interview answer 4 = 1): "파일 N개
+  // +a −d", then each file, which opens with Ctrl/⌘+click like a code path in an answer (page-events/transcript-events.js).
+  // No fold. When several answers share a run (goal turns), its latest one carries the line.
+  function runChanges(event) {
+    if (!event.runId || event.phase !== "final" || event.streaming) return undefined;
+    const index = indexedTimeline();
+    return event.outputParentId || index.finals.get(event.runId) === event.id ? index.runFiles.get(event.runId) : undefined;
+  }
+
+  /** What redraws a message when the file rows of its answer's run change (timeline.js render key). */
+  function changesKey(event) {
+    let rows = [];
+    if (event.presentation) rows = event.presentation.runs.flatMap(run => indexedTimeline().runFiles.get(run.runId) || []);
+    else if (event.type === "assistant") rows = runChanges(event) || [];
+    return rows.length ? rows.map(eventVersion).join() : null;
+  }
+
+  function renderRunChanges(content, event) {
+    const rows = runChanges(event);
+    const summary = rows && globalThis.agentFactoryActivityRows.changeSummary(rows);
+    if (!summary) return;
+    const line = document.createElement("div");
+    line.className = "answer-changes";
+    const count = document.createElement("span");
+    count.className = "answer-changes-count";
+    count.textContent = t(summary.count === 1 ? "work.outcome.file" : "work.outcome.files", summary.count);
+    line.append(count);
+    if (summary.measured) {
+      const stats = document.createElement("span");
+      stats.className = "answer-changes-stats";
+      const added = document.createElement("span"), removed = document.createElement("span");
+      added.className = "git-diff-count-addition";
+      added.textContent = "+" + summary.additions;
+      removed.className = "git-diff-count-deletion";
+      removed.textContent = "−" + summary.deletions;
+      stats.append(added, " ", removed);
+      line.append(stats);
+    }
+    const paths = summary.files.map(file => file.path);
+    const labels = globalThis.agentFactoryActivityRows.shortPaths(paths);
+    const key = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "") ? "⌘" : "Ctrl";
+    for (const [index, file] of summary.files.entries()) {
+      const link = document.createElement("code");
+      link.className = "code-path answer-changes-file";
+      link.dataset.codePath = file.path.replaceAll("%", "%25");
+      link.textContent = labels[index];
+      link.title = [file.path + (file.additions === undefined ? "" : "  +" + file.additions + " −" + file.deletions), t("link.codePath", key)].join("\n");
+      line.append(link);
+    }
+    content.append(line);
   }
 
   function renderPreviewMarkdown(container, text, entry) {
@@ -441,6 +503,6 @@ globalThis.AgentFactoryChat.entries = function (host) {
     pendingPreviews.clear();
   }
 
-  return { connect, isDuplicateCancellation, collapseCancellationNotices, appendNotice, noticeGuide, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, cancelScheduledPreviews,
+  return { connect, isDuplicateCancellation, collapseCancellationNotices, appendNotice, noticeGuide, indexedTimeline, insertForRun, liveAssistantPreview, schedulePreviewRender, renderAssistantContent, changesKey, renderPreviewMarkdown, dropLivePreviews, activityDetails, upsertActivity, collapseAdjacentReads, cancelScheduledPreviews,
     get pendingPreviews() { return pendingPreviews; } };
 };

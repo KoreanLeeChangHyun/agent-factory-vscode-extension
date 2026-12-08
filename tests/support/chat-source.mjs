@@ -58,11 +58,17 @@ const componentScripts = [...readFileSync(new URL("../../templates/chat.html", i
   .matchAll(/src="\{\{chatModuleBaseUri\}\}\/(shared\/components\/[a-z-]+\.js)"/g)]
   .map(match => ({ name: match[1], source: readFileSync(new URL(match[1], directory), "utf8") }));
 
-/** Loads the common components into a harness context unless the harness supplies its own. */
+// The shared icon set (static/js/icon-set.js), which templates/chat.html also loads before the feature scripts; a feature
+// that draws an action glyph (AgentFactoryIcons.action) meets it as it does on the page.
+const iconScript = { name: "icon-set.js", source: readFileSync(new URL("icon-set.js", directory), "utf8") };
+
+/** Loads the common components and the icon set into a harness context unless the harness supplies its own. */
 function withComponents(context) {
-  if ("AgentFactoryComponents" in context) return context;
+  const components = !("AgentFactoryComponents" in context), icons = !("AgentFactoryIcons" in context);
+  if (!components && !icons) return context;
   const sandbox = isContext(context) ? context : createContext(context);
-  for (const script of componentScripts) runInContext(script.source, sandbox, { filename: script.name });
+  if (components) for (const script of componentScripts) runInContext(script.source, sandbox, { filename: script.name });
+  if (icons) runInContext(iconScript.source, sandbox, { filename: iconScript.name });
   return sandbox;
 }
 

@@ -48,7 +48,11 @@
   --af-icon-size-small: 14px;
   --af-icon-size: 16px;
   --af-icon-size-large: 20px;
+  /* Icon sizes and line (Human 2026-12-08, single chat icons): a composer action shows --af-icon-size, an icon button in a
+     row, answer or dock --af-icon-size-small. The stroke is in units of the shared 24-unit grid (static/js/icon-set.js). */
   --af-icon-stroke-width: 1.7;
+  /* An action that shows only while pointed at stays in view this faintly where nothing can point (hover: none). */
+  --af-touch-action-opacity: .6;
   --af-motion-scale: 1;
   /* Shared motion (Human 2026-11-15, message 5bcdc85a: "애니메이션 같은거 전체적으로 부드럽게"). Every one-off transition
      and entrance uses these; repeating progress marks keep their own period and linear/ease curves. No overshoot. */

@@ -562,6 +562,7 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
 /* Compact, aligned actions for the user message. */
 .message-user:has(.message-guidance) { padding-right: 72px; }
 .message-user .message-copy,
+.message-user > :is(.message-edit, .message-rewind),
 .message-user .message-guidance summary {
   position: absolute;
   top: 5px;
@@ -582,14 +583,17 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
   cursor: pointer; }
 .message-user .message-guidance summary { right: calc(6px + var(--af-icon-button-size) + var(--af-space-1)); }
 .message-user .message-copy svg,
+.message-user > :is(.message-edit, .message-rewind) svg,
 .message-user .message-guidance summary svg {
   display: block;width: var(--af-icon-size-small);height: var(--af-icon-size-small); }
 .message-user .message-copy:hover,
+.message-user > :is(.message-edit, .message-rewind):hover,
 .message-user .message-guidance summary:hover,
 .message-user .message-guidance[open] summary {
   color: var(--af-foreground);
   background: var(--af-hover-background); }
 .message-user .message-copy:focus-visible,
+.message-user > :is(.message-edit, .message-rewind):focus-visible,
 .message-user .message-guidance summary:focus-visible {--af-focus-offset: 1px; }
 
 .interview-choice {
@@ -653,6 +657,11 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
 .answer-copy-clear { padding-right: 38px; }
 .answer-fork-host .answer-copy-clear { padding-right: 64px; }
 .answer-regenerate-host .answer-copy-clear { padding-right: 90px; }
+/* A finished answer's change line (entries.js renderRunChanges): "파일 N개 +a −d", then each changed file in the link colour;
+   a file opens with Ctrl/⌘+click and is underlined while the key is held, as a code path in the answer is. */
+.answer-changes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 8px 0 0; color: var(--vscode-descriptionForeground); font-size: 12px; }
+.answer-changes code.answer-changes-file { padding: 0; background: transparent; color: var(--af-cli-link); font-size: 1em; overflow-wrap: anywhere; }
+.af-link-modifier .answer-changes code.code-path:hover { cursor: pointer; text-decoration: underline; }
 /* Provider image artifacts are independent of assistant Markdown/report cards. */
 .generated-image { margin: 8px 0; }
 .generated-image img { display: block; max-width: 100%; height: auto; }
@@ -699,8 +708,15 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
 /* An answer's "질문 [1/2]:" heading shows the interview's question mark instead of the raw prefix (single-chat audit #8). */
 .interview-question-heading .interview-question-mark { margin-right: 8px; vertical-align: 1px; font-weight: 600; }
 
-/* Editing keeps the original turn visible until the runtime accepts the rewind. */
-.message-edit { position: absolute; top: 4px; right: 36px; }
+/* Editing keeps the original turn visible until the runtime accepts the rewind. The question's actions are one row of the
+   copy action's icon buttons: copy, then edit, then the checkpoint (Human 2026-12-08 interview answer 5). */
+.message-user > .message-edit { right: calc(6px + var(--af-icon-button-size) + var(--af-space-1)); }
+/* A question's checkpoint sits left of its edit action. */
+.message-user > .message-rewind { right: calc(6px + 2 * (var(--af-icon-button-size) + var(--af-space-1))); }
+.message-user:has(> .message-rewind) > .stream-time { margin-right: calc(2 * (var(--af-icon-button-size) + var(--af-space-1))); }
+/* Without a time beside them, the question's first lines still run around its actions. */
+.message-user:has(> .message-rewind):not(:has(> .stream-time)) > .message-content::before {
+  content: ""; float: right; width: calc(2 * (var(--af-icon-button-size) + var(--af-space-1))); height: var(--af-icon-button-size); }
 .message-editor { position: relative; z-index: 1; width: 100%; margin-top: 8px; }
 .message-editor textarea { box-sizing: border-box; width: 100%; min-height: 96px; resize: vertical;
   color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); font: inherit; }

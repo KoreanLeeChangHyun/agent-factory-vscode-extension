@@ -342,7 +342,7 @@ export class ChatCenters {
       if (!peer || peer.managed.disposed || peer.managed.state.projectRoot !== root) return;
       const message = parseClientMessage(request.message);
       if (!message || message.type.startsWith("work.chat.") || message.type === "work.pending.action") return;
-      if (!peer.writable && ["chat.send", "queue.resume", "queue.answer", "queue.remove", "run.cancel", "goal.control"].includes(message.type)) return;
+      if (!peer.writable && ["chat.send", "queue.resume", "queue.answer", "queue.remove", "queue.sendNow", "run.cancel", "goal.control"].includes(message.type)) return;
       await this.host.dispatchMessage(peer.managed, message); return;
     }
     try {

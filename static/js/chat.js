@@ -214,7 +214,7 @@
     get state() { return state; },
     get botTalkButton() { return chatBot.botTalkButton; },
     get botMenu() { return chatBot.botMenu; },
-    get chatNavigation() { return chatNavigation; },
+    get chatNavigation() { return chatNavigation; }, get chatPendingQueue() { return chatPendingQueue; },
     get chatHistory() { return chatHistory; }
   });
   function botDisplayName() {
@@ -280,6 +280,8 @@
   } = globalThis.AgentFactoryChat.restoredState({
     chatTimeline, defaultStatusItems, saved, settingOptions, settingsHome, statusCatalog
   });
+  // Declared before persistence: the first render may already save (an unnumbered restored interview gets its number).
+  let legacyNoteDraft = saved?.noteDraft || null;
   const chatPersistence = globalThis.AgentFactoryChat.persistence({
     vscode, state, settingsHome, saved, chatShortcuts,
     get chatTaskFlow() { return chatTaskFlow; },
@@ -436,7 +438,7 @@
     sessionLabel: agentId => chatSessionTabs.label(agentId),
     renderFlow: (...args) => chatOutputPresenter.renderFlow(...args),
     flowKey: (...args) => chatOutputPresenter.flowKey(...args),
-    state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution: chatTimeline.submissionFromExecution,
+    state, t, pendingQueueRows, vscode, cancelRun, uiLocale, submissionFromExecution: chatTimeline.submissionFromExecution, chatShortcuts,
     hasComposerContent, renderSubmission: chatTimeline.renderSubmission, prompt, renderAll: chatTimeline.renderAll, resizePrompt, persist,
     restoreEvidence: context => chatEvidence.restore(context),
     timeline, emptyState, createModeIcon,
@@ -657,8 +659,6 @@
     chatBot, chatShortcuts, chatUserShell, factoryBot, persist, prompt, renderRunStatus, state, t,
     get elapsedTimerId() { return elapsedTimerId; }, set elapsedTimerId(value) { elapsedTimerId = value; }
   });
-  let legacyNoteDraft = saved?.noteDraft || null;
-
   const chatHistory = globalThis.AgentFactoryChat.history({
     displayUserText: chatTimeline.displayUserText,
     renderImages: (content, run) => chatOutputPresenter.renderImages(content, run),
@@ -690,7 +690,7 @@
   globalThis.AgentFactoryChat.transcriptEvents({
     agentsMenu, attachButton, cancelRun, chatAgents, chatAttachments, chatNavigation, chatScrollFollow,
     chatSecureInput, chatSessionTabs, chatStatusBar, chatTimeline, closeOwnerRoom, closeSettingMenu, dropOverlay,
-    longPasteThreshold, prompt, questionMenu, sessionMenu, state, statusSettings, timeline, vscode,
+    longPasteThreshold, prompt, questionMenu, sessionMenu, state, statusSettings, t, timeline, vscode,
     get autoScrollFrame() { return autoScrollFrame; }, get followLatest() { return followLatest; }, set followLatest(value) { followLatest = value; },
     get openSettingId() { return openSettingId; },
     get selectionRenderPending() { return selectionRenderPending; }, set selectionRenderPending(value) { selectionRenderPending = value; },

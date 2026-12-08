@@ -35,15 +35,17 @@
 /* Notes use the full editor surface, including the space occupied by other screens' toolbars. */
 .maestro-center > .notes-panel { position: static; grid-area: 1 / 1 / -1 / -1; border: 0; border-radius: 0; box-shadow: none; }
 
-/* Each screen keeps its filters and actions in one compact header. */
+/* Each screen keeps its filters and actions in one compact header, as tall as the single chat's screen row so editors
+   side by side line up (Human 2026-12-05, message 4ab70783). */
 .maestro-header {
+  --af-tab-row-height: 33px;
   --settings-control-height: 24px;
   --af-control-height: var(--settings-control-height);
   --af-control-radius: 4px;
   --af-control-border: var(--vscode-contrastBorder, color-mix(in srgb, var(--af-border) 55%, transparent));
   --vscode-dropdown-border: var(--af-control-border);
   --af-button-border: var(--af-control-border);
-  position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; padding: 0 8px 0 12px; border-bottom: 1px solid var(--maestro-separator); background: var(--af-chat-background); }
+  position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; min-height: var(--af-tab-row-height); padding: 0 8px 0 12px; border-bottom: 1px solid var(--maestro-separator); background: var(--af-chat-background); }
 .maestro-header .maestro-icon-button { width: var(--af-control-height); height: var(--af-control-height); }
 .maestro-header .maestro-scope-switch { padding: 0; border-radius: var(--af-control-radius); }
 .maestro-header > .maestro-icon-button { border-radius: var(--af-control-radius); }
@@ -336,7 +338,8 @@
 .maestro-worker-line-main > .maestro-worker-purpose { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .maestro-worker-line-main > .maestro-worker-purpose.is-empty { color: var(--af-muted); font-style: italic; }
 /* A running worker's latest session action: the session row's glyph, then its words on one ellipsized line. */
-.maestro-activity-icon {width: 1em;height: 1em; margin-inline-end: 4px; vertical-align: -2px; color: var(--af-muted); }
+/* The activity glyph comes from the shared 24-unit set; this line keeps the board's 16-unit glyphs' weight. */
+.maestro-activity-icon {width: 1em;height: 1em; margin-inline-end: 4px; vertical-align: -2px; color: var(--af-muted); --af-icon-line: calc(var(--af-icon-stroke-width) * 24 / 16); }
 .maestro-worker-action[data-activity-phase="failed"] .maestro-activity-icon { color: var(--vscode-errorForeground); }
 /* Lines under the row lie on the same four columns as the header and the first line (nested subgrids): kind under the
    worker, text from the title column's start up to the status column, a state in the status column, and the run's

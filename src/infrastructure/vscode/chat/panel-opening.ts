@@ -17,7 +17,7 @@ import { restoreEditorTab } from "../windows/restored-editor-tab";
 import { createLoadingWebviewPanel, showPanelLoading } from "../webview-loading";
 import { DocsGitOffer } from "./docs-git-offer";
 import { RunningTitle } from "./panels/running-title";
-import { idleTabIcon } from "./panels/tab-icons";
+import { idleTabIcon, tabAttention } from "./panels/tab-icons";
 import type { ManagedPanel } from "./panels/managed-panel";
 import type { PanelHost } from "./panels/panel-host";
 import type { ChatViews } from "./panels/initialize";
@@ -316,7 +316,7 @@ export class PanelOpening {
     };
     managed.runningTitle = new RunningTitle(() => managed.state.title, (title, frame) => {
       panel.title = title;
-      const icon = frame === undefined ? idleTabIcon(managed.state.role, managed.tabRole) : `loading-squares-${frame}.svg`;
+      const icon = frame === undefined ? idleTabIcon(managed.state.role, managed.tabRole, tabAttention(managed)) : `loading-squares-${frame}.svg`;
       panel.iconPath = this.host.tabIcon(icon);
     });
     subscriptions.push(managed.runningTitle);
@@ -397,6 +397,7 @@ export class PanelOpening {
       }),
       panel.onDidChangeViewState((event) => {
         if (event.webviewPanel.active) {
+          this.host.markTabSeen(managed);
           this.host.tabs.remember(panel);
           this.host.activePanelId = state.panelId;
           this.host.conductors.updateContext();

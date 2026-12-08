@@ -15,7 +15,7 @@ function harness() {
   const context = {
     state: { timeline: [] }, renders: 0, frames: [],
     timelineIndexes: new WeakMap(), nextTimelineIndex: 0, pendingPreviews: new Set(), previewFrame: undefined, previewTimer: undefined, previewRenderAfter: 0, performance: { now: () => 0 }, setTimeout, clearTimeout, taskFlowParseCache: new WeakMap(),
-    document: { hidden: false, createElement: () => fakeElement() }, createModeIcon: () => fakeElement(), requestAnimationFrame(callback) { context.frames.push(callback); return context.frames.length; },
+    document: { hidden: false, createElement: () => fakeElement(), createElementNS: () => fakeElement() }, createModeIcon: () => fakeElement(), requestAnimationFrame(callback) { context.frames.push(callback); return context.frames.length; },
     messageElements: new Map(), messageRenderKeys: new Map(), eventVersion: () => 1, followLatest: false, followingLatest: () => false,
     assistantDisplayText: value => value, localizedText: value => value,
     chatInterview: { renderInterviewChoices() {} }, chatActivities: { renderDecisionActions() {} },

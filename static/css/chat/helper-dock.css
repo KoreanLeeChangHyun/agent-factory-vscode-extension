@@ -16,7 +16,7 @@
 .helper-dock-title { margin: 0; color: var(--af-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .helper-dock-counts { display: flex; flex-wrap: nowrap; gap: var(--af-space-1); min-width: 0; overflow: hidden; }
 .helper-dock-back { flex: none; margin-inline-start: calc(var(--af-space-1) * -1); }
-.helper-dock-back svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.helper-dock-back svg { width: var(--af-icon-size-small); height: var(--af-icon-size-small); }
 /* About five rows stay in view (fewer on a short window); the rest scroll. */
 .helper-dock-list {
   max-height: min(28vh, calc(var(--af-list-row-height) * var(--af-helper-dock-rows) + 8px)); overflow-y: auto;
@@ -42,9 +42,8 @@
 .helper-detail-panel .helper-links { gap: var(--af-space-1); }
 .helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) { display: inline-flex; align-items: center; gap: var(--af-space-1); }
 .helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss)::after { content: attr(data-label); }
-.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) svg { width: 12px; height: 12px; }
+.helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss) svg { width: var(--af-status-icon-size); height: var(--af-status-icon-size); }
 .helper-detail-actions .task-flow-stop svg { fill: currentColor; stroke: none; }
-.helper-detail-actions .task-flow-dismiss svg { fill: none; stroke: currentColor; stroke-width: 1.2; }
 .helper-detail-actions :is(.task-flow-stop, .task-flow-dismiss):disabled { opacity: .5; }
 /* The result in short (L10) and the answer to a question (L4). */
 .helper-receipt { display: flex; flex-wrap: wrap; gap: var(--af-space-1); color: var(--af-muted); font-size: .92em; }
@@ -82,9 +81,14 @@
 }
 .helper-dock-item:is(:hover, :focus-within) > .helper-quick { opacity: 1; pointer-events: auto; }
 .helper-dock-item--quick:is(:hover, :focus-within) :is(.af-list-row-meta, .af-list-row-unread) { visibility: hidden; }
-.helper-quick svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .helper-quick[data-quick="stop"] svg { fill: currentColor; stroke: none; }
 .helper-dock-item:is(:hover, :focus-within) > .helper-quick:disabled { opacity: .5; }
+/* A touch screen cannot point at a row, so its quick action stays in view, quieter, beside the time and unread mark. */
+@media (hover: none) {
+  .helper-dock-item > .helper-quick { opacity: var(--af-touch-action-opacity); pointer-events: auto; }
+  .helper-dock-item--quick > .af-list-row { padding-inline-end: calc(var(--af-space-1) + var(--af-icon-button-size)); }
+  .helper-dock-item--quick:is(:hover, :focus-within) :is(.af-list-row-meta, .af-list-row-unread) { visibility: visible; }
+}
 .helper-answer { display: grid; gap: var(--af-space-1); justify-items: end; }
 .helper-answer-field { box-sizing: border-box; width: 100%; min-height: 4.5em; resize: vertical; font: inherit; }
 .helper-detail-actions .task-flow-stop-error { flex-basis: 100%; }

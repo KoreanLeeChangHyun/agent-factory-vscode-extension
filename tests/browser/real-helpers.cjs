@@ -12,7 +12,8 @@ const { artifactDirectory } = require('../support/artifact-output.cjs');
 //                    helper dock's render times instead of a capture (benchColumn)
 //   AF_REAL_COLUMN_SCRIPT  another helper-dock.js to serve in place of the current one
 //   AF_REAL_WIDTH / AF_REAL_HEIGHT, AF_REAL_THEME (dark | light | high-contrast), AF_REAL_OUT (the PNG to write),
-//   AF_REAL_SAVED (JSON merged into the saved chat state), AF_REAL_CLICK (a selector to press before the capture)
+//   AF_REAL_SAVED (JSON merged into the saved chat state), AF_REAL_CLICK (a selector to press before the capture),
+//   AF_REAL_SCROLL_TO (a selector to bring into view before the capture)
 // The question, failed and starting scenes change one real helper's state the way the runtime records it (a question with its
 // id, hash and time as tasks/decisions.py writes them), because the
 // records hold no helper in that state; the report of each capture says which helper was changed.
@@ -228,8 +229,12 @@ async function renderRealHelpers(page) {
     await page.waitForTimeout(300);
     if (process.env.AF_REAL_JUMP_ENTER === '1') { await page.keyboard.press('Enter'); await page.waitForTimeout(400); }
   }
+  // AF_REAL_SCROLL_TO: a selector brought into view first (a helper row deep in the dock's list).
+  const reach = process.env.AF_REAL_SCROLL_TO && page.locator(process.env.AF_REAL_SCROLL_TO).first();
+  if (reach && await reach.count()) await reach.scrollIntoViewIfNeeded();
+  else if (reach) console.log('AF_REAL_SCROLL_TO matched nothing: ' + process.env.AF_REAL_SCROLL_TO);
   // A selector the screen does not have (an earlier version's) is reported and the capture taken as it is.
-  const click = process.env.AF_REAL_CLICK && page.locator(process.env.AF_REAL_CLICK).first();
+  const click =process.env.AF_REAL_CLICK && page.locator(process.env.AF_REAL_CLICK).first();
   if (click && await click.count()) { await click.click(); await page.waitForTimeout(300); }
   else if (click) console.log('AF_REAL_CLICK matched nothing: ' + process.env.AF_REAL_CLICK);
   await page.waitForTimeout(500);

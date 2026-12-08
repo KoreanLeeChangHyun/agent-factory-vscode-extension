@@ -285,6 +285,13 @@ exports.checkHelperDockActions = async function (page) {
   assert.equal(await rows.nth(2).locator('.task-flow-progress').count(), 1, 'A helper at work shows how long so far');
   const ended = rows.nth(4).locator('.af-list-row-meta');
   assert.match(await ended.textContent(), /^\d{1,2}:\d{2}/);
+  // One time pattern on the screen (research 2026-12-08 #3): the dock's end time is the chat's 24-hour stamp, in Korean too.
+  assert.match(await ended.textContent(), /^(\d{1,2}\/\d{1,2},? )?\d{2}:\d{2}$/, 'A 24-hour time without AM/PM');
+  assert.deepEqual(await page.evaluate(() => ['ko', 'en'].map(locale => globalThis.agentFactoryActivityRows.timeText(Date.UTC(2026, 11, 8, 14, 20), locale).short)),
+    await page.evaluate(() => ['ko', 'en'].map(locale => new Date(Date.UTC(2026, 11, 8, 14, 20)).toLocaleString(locale,
+      new Date(Date.UTC(2026, 11, 8, 14, 20)).toDateString() === new Date().toDateString() ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+        : { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }))));
+  assert.doesNotMatch(await page.evaluate(() => globalThis.agentFactoryActivityRows.timeText(Date.now(), 'ko').short), /오전|오후/);
   assert.doesNotMatch(await ended.getAttribute('title'), /T\d{2}:|\.\d{3}Z/, 'The tip is a local time, not raw UTC');
   // L11: the row names the helper, not its profile; rows are compact, one line whose title ends in an ellipsis and whose
   // tip has the whole title.
@@ -485,4 +492,71 @@ exports.checkHelperDockActions = async function (page) {
     assert.ok(order.timelineHeight >= 120, width + 'px: the conversation keeps room ' + JSON.stringify(order));
   }
   console.log('Helper dock actions passed');
+};
+
+// A failed helper whose task Main gave to another helper (single chat 2026-12-08, 사용자님's answer "1"): the plugin links
+// them (`retriedBy`, from `loop.py start --retry-of`). The failed row keeps its failure and says "Retried → Helper N"; it
+// is not counted as failed in the dock or in the status bar's "Helpers failed". A failure nobody took over, or one whose
+// taker is not one of this chat's helpers, still counts; nothing is linked by the same title alone.
+exports.checkHelperDockRetry = async function (page) {
+  const emit = message => page.evaluate(message => new Promise(resolve => {
+    window.addEventListener('message', () => requestAnimationFrame(() => requestAnimationFrame(resolve)), { once: true });
+    window.postMessage(message, '*');
+  }), message);
+  const now = Date.now(), at = minutes => new Date(now + minutes * 60000).toISOString();
+  const loop = (id, status, extra = {}) => {
+    const run = { agentId: 'helper-' + id, runId: 'run-' + id, role: 'work', status: status === 'active' ? 'running' : status === 'completed' ? 'completed' : 'failed',
+      workProfile: 'explore', startedAt: at(-30), ...(status === 'active' ? { activity: 'Reading ' + id + '.' } : { finishedAt: at(-20 + id) }) };
+    return { loopId: 'loop-' + id, workAgentId: 'helper-' + id, taskMode: 'work', status, parentAgentId: 'main-retry', dispatchedAt: at(-40 + id), updatedAt: run.finishedAt || at(-1),
+      workflow: { id: 'flow-' + id, title: extra.title || 'Helper task ' + id, index: 0, tasks: [{ id: 'task-' + id, title: extra.title || 'Helper task ' + id, workRunId: run.runId,
+        workStatus: run.status, workRun: run, workProfile: 'explore' }] }, ...extra };
+  };
+  const link = id => ({ workAgentId: 'helper-' + id, loopId: 'loop-' + id });
+  // 1 failed and 2 took it over; 3 failed with the same title as 4 but no link; 5 failed and names a loop of no helper here.
+  const flows = [loop(1, 'runtime-error', { terminalReason: { message: 'Check failed.' }, retriedBy: [link(2)], taskActions: { canRestart: { allowed: true } } }),
+    loop(2, 'active', { retryOf: link(1) }), loop(3, 'runtime-error', { title: 'Same title' }), loop(4, 'completed', { title: 'Same title' }),
+    loop(5, 'runtime-error', { retriedBy: [{ workAgentId: 'helper-elsewhere', loopId: 'loop-elsewhere' }] })];
+  const list = shown => emit({ type: 'agents.list', agents: [], workflows: shown, workflowsComplete: true,
+    helperNumbers: { 'main-retry': Object.fromEntries(flows.map((flow, index) => [flow.workAgentId, index + 1])) } });
+  const rows = page.locator('#helper-dock-list .af-list-row');
+  const row = id => page.locator('#helper-dock-list .af-list-row[data-helper-key="helper:loop-' + id + '"]');
+  const status = () => page.locator('#status-bar [data-item-id="status"]').innerText();
+  const badges = () => page.locator('#helper-dock-counts .af-badge').allTextContents();
+
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await emit({ type: 'chat.init', agentId: 'main-retry', role: 'main', runtimeAvailable: true });
+  await list(flows);
+  // Failures not taken over first, then the one at work, then the ended ones with the handed-over failure among them.
+  assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(node => node.dataset.helperKey)),
+    ['helper:loop-5', 'helper:loop-3', 'helper:loop-2', 'helper:loop-4', 'helper:loop-1']);
+  assert.deepEqual(await badges(), ['Failed 2', 'Working 1']);
+  assert.match(await status(), /Helpers failed: 2/);
+  // The handed-over row keeps its failure mark and says which helper took it over, with the reason and time in the tip.
+  assert.equal(await row(1).locator('.af-state-mark').getAttribute('data-kind'), 'failed');
+  assert.equal(await row(1).locator('.af-list-row-meta').textContent(), 'Retried → Helper 2');
+  assert.match(await row(1).locator('.af-list-row-meta').getAttribute('title'), /^This task was handed to Helper 2, so it is not counted as failed\nEnded /);
+  assert.match(await row(1).getAttribute('title'), /\nRetried → Helper 2$/);
+  for (const id of [3, 5]) assert.doesNotMatch(await row(id).innerText(), /Retried/, 'helper ' + id + ' is not linked');
+  // Its record stays: the detail still shows the failure.
+  await row(1).click();
+  assert.equal(await page.locator('#helper-dock-detail .helper-result.helper-failure').textContent(), 'Check failed.');
+  await page.locator('#helper-dock-back').click();
+  // Once every failure is taken over or gone, nothing is counted as failed.
+  await list([flows[0], flows[1], flows[3]]);
+  assert.deepEqual(await badges(), ['Working 1']);
+  assert.doesNotMatch(await status(), /failed/i);
+  // In Korean, as 사용자님 reads it.
+  const language = async value => {
+    const settings = require('./settings-fit.cjs');
+    if (!await page.locator('#status-settings').isVisible()) await settings.openRecoveryPreferences(page);
+    await page.locator('#settings-tab-general').click();
+    await page.locator('#ui-language').selectOption(value);
+    await settings.openRecoveryPreferences(page);
+  };
+  await language('ko');
+  await list(flows);
+  assert.equal(await row(1).locator('.af-list-row-meta').textContent(), '다시 시도 → 보조자 2');
+  assert.match(await status(), /보조자 실패 2명/);
+  await language('en');
+  console.log('Helper dock retry passed');
 };

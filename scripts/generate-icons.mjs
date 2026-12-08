@@ -18,10 +18,14 @@ export const TAB_ICONS = [
   ["control-secrets", "secrets"], ["tab-soloist", "soloist"]
 ];
 
-export function tabIconSvg(icon, colour) {
+/** The attention dot of a chat tab (tab-icons.ts TabAttention): VS Code's default charts.orange and charts.blue per theme. */
+const ATTENTION_DOTS = { asking: { light: "#d18616", dark: "#d18616" }, unseen: { light: "#1a85ff", dark: "#3794ff" } };
+
+export function tabIconSvg(icon, colour, dot) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">\n` +
     `  <!-- Generated from static/js/icon-set.js ("${icon}") by scripts/generate-icons.mjs. -->\n` +
-    `  <path fill="none" stroke="${colour}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="${paths[icon]}"/>\n</svg>\n`;
+    `  <path fill="none" stroke="${colour}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="${paths[icon]}"/>\n` +
+    (dot ? `  <circle cx="19.5" cy="19.5" r="3.5" fill="${dot}"/>\n` : "") + `</svg>\n`;
 }
 
 /** Every generated file and its content. tab-soloist keeps its historical names: tab-soloist.svg is the dark one. */
@@ -33,6 +37,9 @@ export function tabIconFiles() {
     files[dark] = tabIconSvg(icon, COLOURS.dark);
   }
   files["tab-conductor.svg"] = tabIconSvg("conductor", COLOURS.dark);
+  for (const role of ["conductor", "soloist"]) for (const [attention, dots] of Object.entries(ATTENTION_DOTS)) {
+    for (const theme of ["light", "dark"]) files[`tab-${role}-${attention}-${theme}.svg`] = tabIconSvg(role, COLOURS[theme], dots[theme]);
+  }
   return files;
 }
 

@@ -7,6 +7,9 @@
 .af-button:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-button-hover); }
 .af-button--primary { color: var(--af-primary-foreground); background: var(--af-primary-background); border-color: transparent; }
 .af-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background-color: var(--af-primary-hover); }
+/* High contrast: the fill matches the page, so the primary button keeps the theme's contrast border like VS Code's own
+   buttons, enabled or disabled (research 2026-12-08 #6). */
+:is(body.vscode-high-contrast, body.vscode-high-contrast-light) .af-button--primary { border-color: var(--vscode-contrastBorder, var(--af-button-border)); }
 /* A quiet action inside a row or a dock: no surface until hovered. */
 .af-button--ghost { color: var(--af-muted); background: transparent; border-color: transparent; }
 .af-button--ghost:hover:not(:disabled):not([aria-disabled="true"]) { color: var(--af-foreground); background-color: var(--af-hover-background); }

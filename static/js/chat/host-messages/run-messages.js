@@ -288,7 +288,9 @@ globalThis.AgentFactoryChat.runMessages = function (host) {
         chatPromptShortcuts.receive(message);
         break;
       case "chat.removed":
-        chatPendingQueue.handleRemoved(message);
+      case "chat.sendNow":
+        if (message.type === "chat.sendNow") chatPendingQueue.sendNowSettled(message);
+        else chatPendingQueue.handleRemoved(message);
         renderRunStatus();
         break;
       case "chat.rejected":

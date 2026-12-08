@@ -155,17 +155,20 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
       const status = assigned ? "queue.waitingShort" : stopped ? "messageFlow.state." + route.status
         : route?.status === "running" && !route.restored ? "pipeline.router.running"
         : item.hostAcknowledged ? "queue.waitingShort" : item.confirming ? "queue.checkingShort" : "queue.sendingShort";
-      const busy = !assigned && !stopped && !route?.restored;
+      const sendingNow = item.sendingNow === true && !assigned && !stopped;
+      const shownStatus = sendingNow ? "queue.sendingNowShort" : status;
+      const busy = sendingNow || (!assigned && !stopped && !route?.restored);
       const withdrawable = item.hostAcknowledged === true && !assigned;
-      const key = JSON.stringify([uiLocale(), item.secureInput, item.text, item.attachments.map(attachment => attachment.name), status, withdrawable,
-        busy, assigned && route.agentId, assigned && host.sessionLabel?.(route.agentId)]);
+      const key = JSON.stringify([uiLocale(), item.secureInput, item.text, item.attachments.map(attachment => attachment.name), shownStatus, withdrawable,
+        busy, assigned && route.agentId, assigned && host.sessionLabel?.(route.agentId), sendable(item), sendNowKey()]);
       let row = transcriptRows.get(item.id);
       if (row?.key !== key) {
-        const element = pendingTranscriptElement(item, status, withdrawable, busy, assigned);
+        const element = pendingTranscriptElement(item, shownStatus, withdrawable, busy, assigned);
         if (row) {
           const focused = row.element.contains(document.activeElement) ? document.activeElement : undefined;
           row.element.replaceWith(element);
-          if (focused) element.querySelector(focused.dataset.queueEdit ? "[data-queue-edit]" : "[data-queue-remove]")?.focus({ preventScroll: true });
+          if (focused) (focused.dataset.queueSendNow && element.querySelector("[data-queue-send-now]:not(:disabled)") ||
+            element.querySelector(focused.dataset.queueEdit ? "[data-queue-edit]" : "[data-queue-remove]"))?.focus({ preventScroll: true });
         } else element.dataset.afEnter = ""; // a newly waiting request fades in once (motion.css)
         row = { key, element };
         transcriptRows.set(item.id, row);
@@ -213,12 +216,51 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
         disabled: hasComposerContent() || removing.has(item.id), onClick: function () { withdraw(item.id, true); } });
       const remove = components.button({ label: t("queue.remove"), size: "small", ariaLabel: t("queue.remove.named", name), dataset: { queueRemove: item.id },
         disabled: removing.has(item.id), onClick: function () { withdraw(item.id, false); } });
+      if (sendable(item)) actions.append(sendNowButton(item, name));
       actions.append(edit, remove);
       footer.append(actions);
     }
     // The state and actions sit where a sent message has its copy button, so starting it keeps the row height.
     message.append(marker, content, footer);
     return message;
+  }
+
+  /** Send now (2026-12-08 interview answer 3): stops the current run and sends this message at once, without asking. */
+  function sendNowButton(item, name) {
+    const keys = sendNowKey();
+    const button = components.button({ label: t("queue.sendNow"), size: "small", ariaLabel: t("queue.sendNow.named", name),
+      title: t("queue.sendNow") + (keys ? " (" + host.chatShortcuts.shortcutLabel(keys) + ")" : ""), dataset: { queueSendNow: item.id },
+      disabled: item.sendingNow === true || removing.has(item.id), onClick: function () { sendNow(item.id); } });
+    if (keys) button.setAttribute("aria-keyshortcuts", host.chatShortcuts.shortcutAria(keys));
+    return button;
+  }
+  /** A waiting message of a single chat's running turn can be sent now: the run stops and it goes first. */
+  function sendable(item) {
+    return state.running === true && state.conductorChat !== true && state.pendingDecisionRunId == null &&
+      item.hostAcknowledged === true && !item.rejected && !isAssigned(item);
+  }
+  function sendNowKey() { return host.chatShortcuts?.shortcuts.sendNow || ""; }
+  function sendNow(id) {
+    const item = (state.pendingRequests || []).find(pending => pending.id === id);
+    if (!item || !sendable(item) || item.sendingNow === true || removing.has(id)) return false;
+    item.sendingNow = true;
+    vscode.postMessage({ type: "queue.sendNow", id });
+    renderPendingQueue();
+    return true;
+  }
+  /** The send-now shortcut acts on the waiting message holding focus, else on the first one that can be sent now. */
+  function sendNowShortcut() {
+    const focused = document.activeElement?.closest?.("article.message-pending")?.dataset.pendingId;
+    const items = (state.pendingRequests || []).filter(item => sendable(item) && item.sendingNow !== true);
+    const target = items.find(item => item.id === focused) || items[0];
+    return target ? sendNow(target.id) : false;
+  }
+  /** chat.sendNow: the host moved it to the front and stops the run; one a batch already took is on its way anyway. */
+  function sendNowSettled(message) {
+    const item = (state.pendingRequests || []).find(pending => pending.id === message.id);
+    if (item && message.sent !== true) delete item.sendingNow;
+    if (message.sent === true && state.running) state.cancellationRequested = true;
+    renderPendingQueue();
   }
 
   function renderPendingQueue() {
@@ -435,6 +477,8 @@ globalThis.AgentFactoryChat.pendingQueue = function (host) {
     restoreToComposer,
     handleRemoved,
     requestSnapshots,
-    confirmationFailed
+    confirmationFailed,
+    sendNowShortcut,
+    sendNowSettled
   };
 };

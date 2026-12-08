@@ -552,9 +552,9 @@ globalThis.AgentFactoryChat.interview = function (host) {
     if (!question.decisionRequired) addLeading(element("span", "af-badge interview-dock-progress", (korean ? "질문 " : "Question ") + question.current + "/" + question.total));
     fold.addEventListener("click", () => { folded = !folded; renderInterviewDock(); });
     const navigation = element("div", "interview-dock-navigation");
-    for (const [icon, step, ariaLabel] of [["<", -1, korean ? "이전 질문" : "Previous question"], [">", 1, korean ? "다음 질문" : "Next question"]]) {
+    for (const [glyph, step, ariaLabel] of [["previous", -1, korean ? "이전 질문" : "Previous question"], ["next", 1, korean ? "다음 질문" : "Next question"]]) {
       const target = entries[position + step];
-      navigation.append(components.iconButton({ icon, ariaLabel, className: "interview-dock-step", disabled: !target, onClick: () => {
+      navigation.append(components.iconButton({ icon: globalThis.AgentFactoryIcons.action(glyph), ariaLabel, className: "interview-dock-step", disabled: !target, onClick: () => {
         if (target) { viewedId = target === last ? undefined : target.event.id; renderInterviewDock(); }
       } }));
     }
@@ -577,7 +577,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
         actions.append(components.button({ label: name, title, variant: "ghost", size: "small", className: "interview-dock-action", disabled: !enabled, onClick: () => answer(event, value) }));
       }
     }
-    const close = components.iconButton({ icon: "×", ariaLabel: korean ? "인터뷰 닫기" : "Close interview", className: "interview-dock-close",
+    const close = components.iconButton({ icon: globalThis.AgentFactoryIcons.action("close"), ariaLabel: korean ? "인터뷰 닫기" : "Close interview", className: "interview-dock-close",
       onClick: () => { hiddenInterviews.add(entries[0].event.id); renderInterviewDock(); } });
     // The arrows appear only when the interview has another question to step to (사용자님 2026-12-08).
     header.classList.toggle("has-picker", !picker.hidden);

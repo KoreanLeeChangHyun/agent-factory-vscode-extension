@@ -109,3 +109,29 @@ test("enqueue-take records this window's inputs and takes the batch in one call;
   assert.deepEqual(human.items.map(item => item.messageId), ["one", "two"], "inputs already recorded are recorded once");
   assert.match(human.dispatchId, /^dispatch-queue-/);
 });
+
+// "Send now" (2026-12-08 interview answer 3): a promoted input leaves first, the latest promotion first; one a batch took
+// is refused by code.
+async function promoted(ledger, agentId) {
+  for (const text of ["p", "q", "r", "s"]) {
+    await ledger.enqueue(agentId, { dispatchId: `dispatch-input-${text}`, messageId: `m-${text}`, text, attachments: [],
+      execution: text === "q" ? { model: "other" } : {} });
+  }
+  await ledger.promote(agentId, "m-r");
+  await ledger.promote(agentId, "dispatch-input-q");
+  const groups = [], verdicts = [];
+  for (;;) {
+    const batch = await ledger.take(agentId);
+    if (!batch.items.length) break;
+    groups.push(batch.items.map(item => item.text).join(""));
+    try { await ledger.promote(agentId, batch.items[0].id); verdicts.push("promoted"); } catch (error) { verdicts.push(error.code); }
+    await ledger.startFailed(agentId, batch.dispatchId, "parity_check", "next batch");
+  }
+  return { groups, verdicts };
+}
+
+test("the stand-in ledger and the plugin ledger promote a waiting input the same way", async t => {
+  const plugin = await promoted(pluginProject(t), "main-promote");
+  assert.deepEqual(await promoted(memoryLedger(), "main-promote"), plugin);
+  assert.deepEqual(plugin, { groups: ["q", "rps"], verdicts: ["queue_item_dispatching", "queue_item_dispatching"] });
+});
