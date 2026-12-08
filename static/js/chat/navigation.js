@@ -68,7 +68,31 @@ globalThis.AgentFactoryChat.navigation = function (host) {
       ? globalThis.AgentFactoryLoading.indicator(t("ui.empty.conversation.loading"))
       // One quiet line: the composer right below is where the first message goes, so the hero needs no button to it
       // (사용자님 2026-12-08).
-      : globalThis.AgentFactoryComponents.emptyState(t("ui.empty.conversation.first")));
+      : globalThis.AgentFactoryComponents.emptyState(t("ui.empty.conversation.first")), ...(loading ? [] : [starterLinks()]));
+  }
+  // A few starting requests as quiet text links (prompt-suggestion pattern, 사용자님 2026-12-08): each fills the composer
+  // for editing and sends nothing; they leave with the hero once the conversation starts.
+  const STARTERS = {
+    ko: ["최근 변경 사항을 검토해 주세요.", "실패한 검사의 원인을 찾아 주세요.", "이 프로젝트의 구조를 설명해 주세요."],
+    en: ["Review the recent changes.", "Find why the failing check fails.", "Explain how this project is organised."]
+  };
+  function starterLinks() {
+    const list = document.createElement("p");
+    list.className = "empty-starters";
+    for (const text of STARTERS[uiLocale() === "ko" ? "ko" : "en"]) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "empty-starter";
+      link.textContent = text;
+      link.addEventListener("click", () => {
+        prompt.value = text;
+        prompt.dispatchEvent(new Event("input", { bubbles: true }));
+        prompt.focus();
+        prompt.setSelectionRange(text.length, text.length);
+      });
+      list.append(link);
+    }
+    return list;
   }
   renderEmptyGuide();
 

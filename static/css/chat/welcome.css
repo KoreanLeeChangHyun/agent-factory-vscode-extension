@@ -374,3 +374,16 @@
    (Orca pattern 9, single-uiux G1). */
 .empty-state .empty-guide { margin-top: 14px; font-size: 12px; }
 .empty-state .empty-guide :is(.af-empty, .af-loading) { justify-content: center; padding: 0; }
+/* Starting requests under the empty line: quiet links, one per line, that fill the composer (사용자님 2026-12-08). */
+.empty-state .empty-starters { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 10px 0 0; }
+.empty-state .empty-starter {
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--af-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer; }
+.empty-state .empty-starter:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); background: var(--af-hover-background); }
+.empty-state .empty-starter:focus-visible { outline: 1px solid var(--af-focus-color); outline-offset: -1px; }

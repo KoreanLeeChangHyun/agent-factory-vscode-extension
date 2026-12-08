@@ -86,6 +86,10 @@ async function checkInterviewChoices(page) {
   await page.locator('.interview-dock-step').first().click();
   assert.equal(await page.locator('.interview-dock-progress').textContent(), '질문 1/5');
   assert.equal(await page.locator('.interview-dock-table tbody tr').nth(1).getAttribute('class'), 'is-chosen');
+  // The choice is marked quietly: its number keeps full strength while the others are dimmed.
+  const opacities = await page.locator('.interview-dock-option').evaluateAll(buttons => buttons.map(button => getComputedStyle(button).opacity));
+  assert.equal(opacities[1], '1', JSON.stringify(opacities));
+  assert.ok(Number(opacities[0]) < 1, JSON.stringify(opacities));
   assert.equal(await page.locator('.interview-dock-action').count(), 0, 'An answered question is shown for reference');
   await page.locator('.interview-dock-step').last().click();
   assert.equal(await page.locator('.interview-dock-progress').textContent(), '질문 2/5');

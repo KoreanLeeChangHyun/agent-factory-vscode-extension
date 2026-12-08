@@ -109,8 +109,18 @@ async function checkQuickJump(page) {
   await emit({ type: 'host.initialize', panelId: 'quick-jump', role: 'main', conductorChat: false, runtimeAvailable: true, running: false });
   await emit({ type: 'conversation.cleared', conversationId: 'jump-empty' });
   assert.equal(await page.locator('#empty-state').isVisible(), true);
-  assert.equal(await page.locator('#empty-state .empty-guide').innerText(), 'No messages in this conversation yet.');
+  assert.equal(await page.locator('#empty-state .empty-guide .af-empty').innerText(), 'No messages in this conversation yet.');
   assert.equal(await page.locator('#empty-state .af-empty-action').count(), 0, 'The composer below is the only place to start');
+  // Starting requests fill the composer for editing and send nothing.
+  const starters = page.locator('#empty-state .empty-starter');
+  assert.equal(await starters.count(), 3);
+  const sends = () => page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').length);
+  const sentBefore = await sends();
+  await starters.first().click();
+  assert.equal(await page.locator('#prompt').inputValue(), 'Review the recent changes.');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'prompt');
+  assert.equal(await sends(), sentBefore, 'A starting request is not sent');
+  await page.locator('#prompt').fill('');
   await page.locator('#question-button').click();
   assert.match(await page.locator('#question-list .question-empty').innerText(), /No sent messages yet\.\s*Write the first message/);
   await page.locator('#question-list .af-empty-action').click();

@@ -89,7 +89,11 @@
 .interview-dock-table th { color: var(--af-muted); font-weight: 600; white-space: nowrap; }
 .interview-dock-table th:first-child,
 .interview-dock-table td.interview-dock-choice { width: 1%; text-align: center; white-space: nowrap; }
-.interview-dock-table tr.is-chosen td { background: var(--af-selected-background); color: var(--af-selected-foreground); }
+/* An answered question marks its choice quietly: a light tint on the row and the chosen number at full strength while the
+   other numbers stay dimmed, instead of the list-selection fill across the whole row (사용자님 2026-12-08). */
+.interview-dock-table tr.is-chosen td { background: color-mix(in srgb, var(--af-primary-background) 14%, transparent); }
+.interview-dock-table tr.is-chosen .interview-dock-option:disabled { opacity: 1; }
+@media (forced-colors: active) { .interview-dock-table tr.is-chosen td { background: Highlight; color: HighlightText; } }
 /* The decision column is wide enough that a usual option name stays on one or two lines next to its badge; the
    advantages and disadvantages share the rest (사용자님 2026-12-08). */
 .interview-dock-label { width: 36%; color: var(--af-foreground); font-weight: 600; }
