@@ -48,7 +48,7 @@
 .interview-dock.is-folded .interview-dock-fold::before { transform: rotate(-45deg); }
 .interview-dock-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--af-muted); font-size: 12px; font-weight: 600; }
 /* Progress and the recommended mark are common badges; buttons are common icon and ghost buttons (unit E12). */
-.interview-dock-question { margin: 0; min-width: 0; color: var(--af-foreground); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.interview-dock-question { margin: 0; min-width: 0; color: var(--af-foreground); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; word-break: keep-all; }
 .interview-dock.is-folded .interview-dock-question { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; color: var(--af-muted); }
 .interview-dock-decision-required { font-weight: 400; }
 .interview-dock-answer-link { padding: 0; border: 0; color: var(--vscode-textLink-foreground); background: none; font: inherit; cursor: pointer; }
@@ -82,6 +82,8 @@
 .interview-dock-send { flex: none; }
 .interview-dock-table th,
 .interview-dock-table td { padding: 4px 8px; border: 1px solid var(--af-border); text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+/* Korean text wraps between words like the option names; a single word longer than its cell still breaks (사용자님 2026-12-08). */
+.interview-dock-table td { word-break: keep-all; }
 .interview-dock-table th { color: var(--af-muted); font-weight: 600; white-space: nowrap; }
 .interview-dock-table th:first-child,
 .interview-dock-table td.interview-dock-choice { width: 1%; text-align: center; white-space: nowrap; }

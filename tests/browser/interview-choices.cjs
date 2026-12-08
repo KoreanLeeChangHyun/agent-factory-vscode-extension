@@ -302,6 +302,19 @@ async function checkInterviewChoices(page) {
     ], recommendedValue: 'check',
     intent: { agentId: 'A15', requestId: 'recommendation-layout', questionId: 'recommendation-layout', revision: 1 }
   } });
+  // The question and the pros wrap between words: no line ends inside a Korean word.
+  const midWord = await page.locator('.interview-dock-table tbody td:nth-child(3), .interview-dock-question').evaluateAll(cells => cells.some(cell => {
+    const range = document.createRange(), text = cell.firstChild; if (!text) return false;
+    let top;
+    for (let index = 0; index < text.length; index++) {
+      range.setStart(text, index); range.setEnd(text, index + 1);
+      const rect = range.getClientRects()[0]; if (!rect) continue;
+      if (top !== undefined && rect.top > top + 2 && /\S/.test(text.data[index - 1]) && /\S/.test(text.data[index])) return true;
+      top = rect.top;
+    }
+    return false;
+  }));
+  assert.equal(midWord, false, 'Question and pros wrap between words');
   // A box with one question has no earlier question to step to, so it shows no arrows.
   assert.equal(await page.locator('.interview-dock-step').count(), 0);
   for (const width of [786, 465, 380]) {
