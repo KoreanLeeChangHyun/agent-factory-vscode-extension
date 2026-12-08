@@ -374,5 +374,3 @@
    (Orca pattern 9, single-uiux G1). */
 .empty-state .empty-guide { margin-top: 14px; font-size: 12px; }
 .empty-state .empty-guide :is(.af-empty, .af-loading) { justify-content: center; padding: 0; }
-/* In the hero the first-message button sits centred on its own line under the empty text. */
-.empty-state .empty-guide .af-empty:has(> .af-empty-action) { flex-direction: column; row-gap: var(--af-space-2); text-align: center; }

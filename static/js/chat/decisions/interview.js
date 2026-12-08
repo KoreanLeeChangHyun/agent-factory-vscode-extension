@@ -545,7 +545,11 @@ globalThis.AgentFactoryChat.interview = function (host) {
     const title = element("span", "interview-dock-title", question.decisionRequired ? question.text : (korean ? "인터뷰 #" : "Interview #") + number);
     if (owner) title.title = owner;
     fold.append(title);
-    if (!question.decisionRequired) fold.append(element("span", "af-badge interview-dock-progress", (korean ? "질문 " : "Question ") + question.current + "/" + question.total));
+    // With two or more interviews the picker names the current one in place of the title, so the number is not shown
+    // twice; the progress badge and a typed decision then follow the picker in the header (사용자님 2026-12-08).
+    const besidePicker = picker.hidden ? undefined : [];
+    const addLeading = node => besidePicker ? besidePicker.push(node) : fold.append(node);
+    if (!question.decisionRequired) addLeading(element("span", "af-badge interview-dock-progress", (korean ? "질문 " : "Question ") + question.current + "/" + question.total));
     fold.addEventListener("click", () => { folded = !folded; renderInterviewDock(); });
     const navigation = element("div", "interview-dock-navigation");
     for (const [icon, step, ariaLabel] of [["<", -1, korean ? "이전 질문" : "Previous question"], [">", 1, korean ? "다음 질문" : "Next question"]]) {
@@ -558,7 +562,7 @@ globalThis.AgentFactoryChat.interview = function (host) {
     if (decision !== undefined && !question.options.some(option => option.value === event.choiceAnswer || option.label === decision)) {
       const line = element("span", "interview-dock-decision", (korean ? "결정: " : "Decision: ") + decision);
       line.title = decision;
-      fold.append(line);
+      addLeading(line);
     }
     const actions = element("div", "interview-dock-actions");
     if (shown === last && decision === undefined && !question.decisionRequired) {
@@ -570,7 +574,10 @@ globalThis.AgentFactoryChat.interview = function (host) {
     }
     const close = components.iconButton({ icon: "×", ariaLabel: korean ? "인터뷰 닫기" : "Close interview", className: "interview-dock-close",
       onClick: () => { hiddenInterviews.add(entries[0].event.id); renderInterviewDock(); } });
-    header.append(fold, picker, ...(actions.children.length ? [actions] : []), navigation, close);
+    // The arrows appear only when the interview has another question to step to (사용자님 2026-12-08).
+    header.classList.toggle("has-picker", !picker.hidden);
+    header.append(fold, picker, ...(besidePicker || []), ...(actions.children.length ? [actions] : []),
+      ...(entries.length > 1 ? [navigation] : []), close);
     const questionText = question.decisionRequired ? decisionText(question, korean) : element("p", "interview-dock-question", question.text);
     questionText.id = QUESTION_TEXT_ID; // the choices and the reply input read it as their description
     const reply = shown === last && decision === undefined ? replyBox(event, question, korean, enabled) : undefined;

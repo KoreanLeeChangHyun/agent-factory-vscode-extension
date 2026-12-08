@@ -261,13 +261,19 @@ async function checkInterviewChoices(page) {
       height: node.getBoundingClientRect().height, size: parseFloat(getComputedStyle(node).fontSize), whiteSpace: getComputedStyle(node).whiteSpace
     }));
     assert.equal(titleMetrics.whiteSpace, 'nowrap');
-    const titleBox = await page.locator('.interview-dock-title').boundingBox();
     const pickerBox = await page.locator('.interview-picker').boundingBox();
     // Single-chat audit #11: the picker appears only with two or more interviews; one interview is named by the title.
     const interviews = await page.locator('.interview-picker option').count() - 1;
     assert.equal(Boolean(pickerBox), interviews >= 2, 'picker shown for ' + interviews + ' interviews');
-    if (pickerBox) assert.ok(titleBox.y < pickerBox.y + pickerBox.height && pickerBox.y < titleBox.y + titleBox.height, 'Selector and title share the header row');
-    assert.ok(titleMetrics.height < titleMetrics.size * 2, JSON.stringify(titleMetrics));
+    // With the picker the number is not shown twice: the picker takes the title's place, then the progress badge.
+    assert.equal(await page.locator('.interview-dock-title').isVisible(), !pickerBox);
+    const titleBox = await page.locator(pickerBox ? '.interview-dock-progress' : '.interview-dock-title').boundingBox();
+    if (pickerBox) {
+      assert.ok(titleBox.y < pickerBox.y + pickerBox.height && pickerBox.y < titleBox.y + titleBox.height, 'Selector and progress share the header row');
+      assert.ok(titleBox.x >= pickerBox.x + pickerBox.width && titleBox.x - (pickerBox.x + pickerBox.width) < 24, 'Progress follows the selector');
+      assert.ok(pickerBox.height <= 24, 'Selector is no taller than the header buttons');
+    }
+    if (!pickerBox) assert.ok(titleMetrics.height < titleMetrics.size * 2, JSON.stringify(titleMetrics));
     const closeBox = await page.locator('.interview-dock-close').boundingBox();
     assert.ok(closeBox && closeBox.x >= 0 && closeBox.x + closeBox.width <= viewport.width);
   }
@@ -286,6 +292,8 @@ async function checkInterviewChoices(page) {
     ], recommendedValue: 'check',
     intent: { agentId: 'A15', requestId: 'recommendation-layout', questionId: 'recommendation-layout', revision: 1 }
   } });
+  // A box with one question has no earlier question to step to, so it shows no arrows.
+  assert.equal(await page.locator('.interview-dock-step').count(), 0);
   for (const width of [786, 465, 380]) {
     await page.setViewportSize({ width, height: 650 });
     const alignment = await page.locator('.interview-dock-label').nth(1).evaluate(cell => {

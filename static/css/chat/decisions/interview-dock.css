@@ -76,8 +76,8 @@
 .interview-dock-input:disabled { opacity: var(--af-disabled-opacity); }
 .interview-dock-input::placeholder { color: var(--af-muted); }
 /* The answer's one place: a labelled row with its own send button, apart from the main composer (single-chat audit #11). */
-.interview-dock-reply { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
-.interview-dock-reply-label { flex: none; align-self: center; color: var(--af-muted); font-size: 12px; font-weight: 600; }
+.interview-dock-reply { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.interview-dock-reply-label { flex: none; color: var(--af-muted); font-size: 12px; font-weight: 600; }
 .interview-dock-reply .interview-dock-input { flex: 1 1 auto; width: auto; min-width: 0; }
 .interview-dock-send { flex: none; }
 .interview-dock-table th,
@@ -95,6 +95,28 @@
 /* Interview visibility is independent of cancellation; the picker remains available when closed. */
 .interview-picker { max-width: 100%; margin: 4px 0; }
 .interview-dock-header .interview-picker { flex: 0 1 180px; min-width: 80px; width: auto; margin: 0; font-size: 12px; white-space: nowrap; }
+/* The picker takes the title's place right after the fold arrow, then the progress badge and any typed decision; it is a
+   quiet header control, the same height as the header's buttons (사용자님 2026-12-08). */
+.interview-dock-header.has-picker .interview-dock-fold { flex: none; }
+.interview-dock-header.has-picker .interview-dock-title { display: none; }
+.interview-dock-header.has-picker .interview-picker {
+  flex: 0 1 auto;
+  max-width: 260px;
+  height: 22px;
+  padding-inline: 6px 22px;
+  border-color: transparent;
+  border-radius: 5px;
+  color: var(--af-foreground);
+  background-color: transparent;
+  background-position: right 11px center, right 7px center;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  cursor: pointer; }
+.interview-dock-header.has-picker .interview-picker:hover { background-color: var(--af-hover-background); }
+.interview-dock-header.has-picker .interview-dock-progress { flex: none; }
+.interview-dock-header.has-picker > :is(.interview-dock-progress, .interview-dock-decision) { margin-right: auto; }
+.interview-dock-header.has-picker > .interview-dock-progress:has(+ .interview-dock-decision) { margin-right: 0; }
+.interview-dock-header.has-picker .interview-picker:focus-visible { outline: 1px solid var(--af-focus-color); outline-offset: -1px; }
 .interview-picker[hidden] { display: none; }
 
 

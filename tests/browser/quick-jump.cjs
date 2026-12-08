@@ -109,7 +109,8 @@ async function checkQuickJump(page) {
   await emit({ type: 'host.initialize', panelId: 'quick-jump', role: 'main', conductorChat: false, runtimeAvailable: true, running: false });
   await emit({ type: 'conversation.cleared', conversationId: 'jump-empty' });
   assert.equal(await page.locator('#empty-state').isVisible(), true);
-  assert.match(await page.locator('#empty-state .empty-guide').innerText(), /No messages in this conversation yet\.\s*Write the first message/);
+  assert.equal(await page.locator('#empty-state .empty-guide').innerText(), 'No messages in this conversation yet.');
+  assert.equal(await page.locator('#empty-state .af-empty-action').count(), 0, 'The composer below is the only place to start');
   await page.locator('#question-button').click();
   assert.match(await page.locator('#question-list .question-empty').innerText(), /No sent messages yet\.\s*Write the first message/);
   await page.locator('#question-list .af-empty-action').click();

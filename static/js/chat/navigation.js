@@ -66,8 +66,9 @@ globalThis.AgentFactoryChat.navigation = function (host) {
     emptyGuide.dataset.locale = uiLocale();
     emptyGuide.replaceChildren(loading
       ? globalThis.AgentFactoryLoading.indicator(t("ui.empty.conversation.loading"))
-      : globalThis.AgentFactoryComponents.emptyState(t("ui.empty.conversation.first"), undefined,
-        { label: t("ui.empty.write.first"), onClick: () => prompt.focus() }));
+      // One quiet line: the composer right below is where the first message goes, so the hero needs no button to it
+      // (사용자님 2026-12-08).
+      : globalThis.AgentFactoryComponents.emptyState(t("ui.empty.conversation.first")));
   }
   renderEmptyGuide();
 
