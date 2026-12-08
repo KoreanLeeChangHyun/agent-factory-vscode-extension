@@ -124,20 +124,79 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
 
   // A row's detail is its one disclosure (Orca chat match, stream lane): the whole command and the whole output show in
   // it, the output in a bounded scroll box, never behind a second fold or a "show full command" toggle (rule-ui-design:
-  // no fold inside an opened fold). The shared terminal block is built aside and only its full output is kept.
+  // no fold inside an opened fold). Only the shared terminal block's full output is drawn: its folded preview, which the
+  // row never shows, is not built (performance part M).
+  function fullOutput(output) {
+    return chatTerminal.createCommandOutput(output || t("ui.no.output"));
+  }
   function appendOutput(detail, output) {
     if (typeof output !== "string") return;
-    const scratch = document.createElement("div");
-    chatTerminal.renderCommandOutput(scratch, output, false);
-    const details = scratch.querySelector(".terminal-output-details");
-    if (details) chatTerminal.lazyCommandOutputs.get(details)?.();
-    const full = details?.querySelector(".terminal-command-output");
-    if (!full) return;
     const block = document.createElement("div");
     block.className = "act-output";
     block.classList.toggle("is-empty", !output);
-    block.append(full);
+    block.append(fullOutput(output));
     detail.append(block);
+  }
+  // Whether a row's detail shows the event's output (renderDetail): a command row always, a plain row when there is some.
+  function showsOutput(row, event) {
+    if (typeof event.output !== "string") return false;
+    return row.detail === "command" || (row.detail !== "diff" && row.detail !== "summary" && event.output !== "");
+  }
+
+  /**
+   * Redraws a drawn activity message whose event changed only its output (timeline.js decides that): the rows, the command
+   * and the output nodes a fresh render would draw the same stay as they are; only the output's changed end is replaced, so
+   * a long output that changes is not built, styled and laid out again whole (performance part M). The result is the DOM a
+   * fresh render gives. False, with nothing changed, when the rows would differ.
+   */
+  function updateOutput(content, previous, event) {
+    const changes = content && outputChanges(content, previous, event);
+    if (!changes) return false;
+    for (const { detail, row, output } of changes) {
+      builders.set(detail, function () { renderDetail(detail, event, row); });
+      if (detail.hidden) {
+        if (detail.childElementCount) detail.replaceChildren();
+      } else if (output) {
+        output.parentElement.classList.toggle("is-empty", !event.output);
+        patchChildren(output, fullOutput(event.output));
+      }
+    }
+    return true;
+  }
+  // The row details updateOutput redraws, with the drawn output each shows; null when a fresh render would draw other rows.
+  function outputChanges(content, previous, event) {
+    const rows = model.describe(event);
+    const wraps = Array.from(content.querySelectorAll(":scope > .act-row-wrap"));
+    if (wraps.length !== rows.length || rows.some((row, index) => wraps[index].dataset.rowKey !== row.key) ||
+      !sameValue(rows, model.describe(previous))) return null;
+    const changes = [];
+    for (const [index, row] of rows.entries()) {
+      const detail = wraps[index].querySelector(":scope > .act-detail");
+      if (Boolean(detail) !== Boolean(row.detail)) return null;
+      if (!detail) continue;
+      // A folded detail is drawn again when opened; a fresh render leaves it undrawn, and so does this.
+      const drawn = detail.childElementCount && !detail.hidden;
+      const block = drawn ? detail.querySelector(":scope > .act-output") : null;
+      const output = block?.querySelector(":scope > .terminal-command-output");
+      if (drawn && (Boolean(block) !== showsOutput(row, event) || (block && !output))) return null;
+      changes.push({ detail, row, output });
+    }
+    return changes;
+  }
+  /** Deep equality of the plain rows describe() returns (arrays, objects and primitives), without serializing them. */
+  function sameValue(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && sameValue(a[key], b[key]));
+  }
+  /** Gives `live` the children of `fresh`: its leading children equal to fresh ones stay, the rest are replaced. */
+  function patchChildren(live, fresh) {
+    const liveChildren = live.childNodes, freshChildren = Array.from(fresh.childNodes);
+    let same = 0;
+    while (same < freshChildren.length && same < liveChildren.length && liveChildren[same].isEqualNode(freshChildren[same])) same++;
+    while (liveChildren.length > same) live.lastChild.remove();
+    live.append(...freshChildren.slice(same));
   }
 
   function renderDetail(detail, event, row) {
@@ -479,5 +538,5 @@ globalThis.AgentFactoryChat.activityRows = function (host) {
     next.scrollIntoView({ block: "nearest" });
   });
 
-  return { render, expandedKeys, restoreExpanded };
+  return { render, updateOutput, expandedKeys, restoreExpanded };
 };

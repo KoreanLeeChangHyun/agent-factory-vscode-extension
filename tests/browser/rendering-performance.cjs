@@ -68,6 +68,7 @@ async function checkRenderingPerformance(page) {
   await page.waitForFunction(() => document.querySelector('[data-id="perf-199"] .act-output pre')?.textContent.endsWith('29'));
   assert.equal(await details.locator('pre').textContent(), output.replace(/\x1b\[[0-9;]*m/g, '') + '29');
   assert.ok(await details.locator('pre span[style]').count() > 0);
+  await checkOutputUpdates(page, output);
   await page.clock.install();
   await page.evaluate(() => {
     window.perfGestureTicks = 0;
@@ -96,6 +97,47 @@ async function checkRenderingPerformance(page) {
   if (process.env.AF_RENDERING_REPORT) fs.writeFileSync(process.env.AF_RENDERING_REPORT, JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
   await session.detach();
+}
+
+// A row whose output alone changes is redrawn in place (timeline.js, activity-rows.js updateOutput). What it shows must be
+// what a fresh render shows: the open output equals a freshly rendered one, and a folded row opens on the latest output.
+async function checkOutputUpdates(page, output) {
+  const update = (id, text) => page.evaluate(async ({ id, text }) => {
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'run.activity', id, category: 'command', phase: 'completed', text: 'echo ' + id.slice(5), output: text } }));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, { id, text });
+  const shown = id => page.evaluate(id => {
+    const pre = document.querySelector('[data-id="' + id + '"] .act-output pre');
+    if (!pre) return undefined;
+    // A fresh render of the same output: the marker, then the ANSI renderer's nodes.
+    const fresh = document.createElement('pre');
+    fresh.append(pre.firstChild.cloneNode(true), window.agentFactoryAnsi.render(pre.dataset.expected, document));
+    return { text: pre.textContent, same: pre.innerHTML === fresh.innerHTML };
+  }, id);
+  const expect = (id, text) => page.evaluate(({ id, text }) => {
+    const pre = document.querySelector('[data-id="' + id + '"] .act-output pre');
+    if (pre) pre.dataset.expected = text;
+  }, { id, text });
+  const plain = text => text.replace(/\x1b\[[0-9;]*m/g, '');
+  // The open row, its output shortened and changed in its middle.
+  const changed = output.slice(0, 2000) + '\x1b[32mchanged\x1b[0m\n' + output.slice(4000, 5000);
+  await update('perf-199', changed);
+  await expect('perf-199', changed);
+  assert.deepEqual(await shown('perf-199'), { text: plain(changed), same: true }, 'An output redrawn in place equals a fresh render');
+  // A folded row that was never opened opens on its latest output.
+  await update('perf-197', changed);
+  await page.locator('[data-id="perf-197"] .act-row').click();
+  await expect('perf-197', changed);
+  assert.deepEqual(await shown('perf-197'), { text: plain(changed), same: true }, 'A folded row opens on its latest output');
+  // A row opened and folded again, then changed, opens on the change.
+  await page.locator('[data-id="perf-197"] .act-row').click();
+  await update('perf-197', output + 'later');
+  await page.locator('[data-id="perf-197"] .act-row').click();
+  await expect('perf-197', output + 'later');
+  assert.deepEqual(await shown('perf-197'), { text: plain(output) + 'later', same: true }, 'A refolded row opens on its latest output');
+  // An empty output shows the empty-output words, as a fresh render does.
+  await update('perf-199', '');
+  assert.equal(await page.locator('[data-id="perf-199"] .act-output.is-empty').count(), 1);
 }
 
 // 300 fragments (~25 KB of Markdown with code) against 200 history messages, one fragment per frame.

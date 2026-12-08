@@ -187,7 +187,7 @@ globalThis.AgentFactoryChat.terminal = function (host) {
   }
 
   return {
-    readActivityDisplayTitle, renderTerminalCommand, renderCommandOutput, lazyCommandOutputs,
+    readActivityDisplayTitle, renderTerminalCommand, renderCommandOutput, createCommandOutput, lazyCommandOutputs,
     setCommandExpanded
   };
 };

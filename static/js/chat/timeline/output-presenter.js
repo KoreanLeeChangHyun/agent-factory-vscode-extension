@@ -77,9 +77,22 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
 
   function threadInfo(event) { return threadRoles.get(event); }
 
+  // A timeline render asks each mounted request for its flow; the outputs it looks through are listed once for that
+  // render (timeline.js), in timeline order, instead of every request searching the whole conversation (performance part
+  // M). The list holds the same items in the same order, so each request finds the same output.
+  let renderOutputs;
+  function scanOutputs() {
+    const scan = { timeline: state.timeline, length: state.timeline.length, items: state.timeline.filter(item => item.presentation) };
+    renderOutputs = scan;
+    return () => { if (renderOutputs === scan) renderOutputs = undefined; };
+  }
+  function outputItems() {
+    return renderOutputs && renderOutputs.timeline === state.timeline && renderOutputs.length === state.timeline.length ? renderOutputs.items : state.timeline;
+  }
+
   function flowFor(id, runId) {
     const route = state.messageRoutes[id];
-    const output = state.timeline.find(item => item.presentation?.runs.some(run => run.messageIds?.includes(id) || (runId && run.runId === runId)))?.presentation;
+    const output = outputItems().find(item => item.presentation?.runs.some(run => run.messageIds?.includes(id) || (runId && run.runId === runId)))?.presentation;
     const run = output?.runs.find(run => run.messageIds?.includes(id) || (runId && run.runId === runId));
     const pending = state.pendingRequests?.find(item => item.id === id);
     if (!route && !run) return undefined;
@@ -525,6 +538,6 @@ globalThis.AgentFactoryChat.outputPresenter = function (host) {
     return !event.presentation || event.presentation.runs.some(run => run.text || run.commentary || run.images?.length || run.conflicts?.length || (run.status !== "running" && run.status !== "completed"));
   }
 
-  return { receive, append, renderAppended, render, renderImages, receiveRoute, renderFlow, renderAssignment, flowKey, anchorMessage, visible, sessionFor,
+  return { receive, append, renderAppended, render, renderImages, receiveRoute, renderFlow, renderAssignment, flowKey, scanOutputs, anchorMessage, visible, sessionFor,
     groupRelatedTimeline, threadInfo };
 };

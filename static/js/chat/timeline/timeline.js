@@ -23,6 +23,21 @@ globalThis.AgentFactoryChat.timeline = function (host) {
   const messageViewStates = new Map();
   // The event each mounted message was drawn from, so a streamed output delta redraws only a message drawn from it.
   const messageEvents = new WeakMap();
+  // The fields an activity row message was drawn with: its event changes in place (entries.js upsertActivity), so whether
+  // only the output changed is judged against these (outputOnlyChange).
+  const renderedFields = new WeakMap();
+  // The latest finished answer offers "generate again" only while nothing runs (entries.js regenerableQuestion). No other
+  // answer ever offers it, so a run starting or ending draws only the latest one again, not every answer.
+  function regenerateKey(event) {
+    if (event.type !== "assistant" || event.phase !== "final" || !event.runId) return null;
+    if (indexedTimeline().latestTurn !== event) return "false";
+    return [true, state.running, state.role, state.runtimeAvailable].join();
+  }
+  function outputOnlyChange(fields, event) {
+    if (!fields || fields.output === event.output) return false;
+    const keys = Object.keys(event);
+    return keys.length === Object.keys(fields).length && keys.every(key => key === "output" || (Object.hasOwn(fields, key) && fields[key] === event[key]));
+  }
 
   // The entries (entries.js) render through this part's functions and share its message elements.
   const entries = globalThis.AgentFactoryChat.entries({
@@ -409,6 +424,9 @@ globalThis.AgentFactoryChat.timeline = function (host) {
     // Only a few messages arriving in an open view fade in (motion.css [data-af-enter]); opening, moving the window and
     // re-rendering never do.
     const arrivals = existingMessages.size && !host.timelineEndId && !shifting ? visibleEvents.filter(event => !existingMessages.has(event.id) && !messageViewStates.has(event.id)).length : 0;
+    // The requests' flows below look through the conversation's outputs, listed once for this render (output-presenter.js).
+    const endOutputScan = chatOutputPresenter.scanOutputs?.();
+    if (endOutputScan) queueMicrotask(endOutputScan);
     for (const event of visibleEvents) {
       if (event.type === "user" && event.submission?.backgroundContinuation === true && event.text === "") continue;
       const session = event.type === "user" ? chatOutputPresenter.sessionFor?.(event) : undefined;
@@ -446,11 +464,23 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         managedGroup?.managed.kind === "loop" ? JSON.stringify(helperIdentity(managedGroup.managed, managedView)) : null,
         startedHelpers.length ? JSON.stringify(startedHelpers) : null,
         event.type === "activity" && event.phase === "started" ? [state.running, state.pendingDecisionRunId, state.pendingDecisionCanApprove].join() : null,
-        // The latest finished answer offers "generate again" only while nothing runs (entries.js regenerableQuestion).
-        event.type === "assistant" && event.phase === "final" && event.runId ? [indexedTimeline().latestTurn === event, state.running, state.role, state.runtimeAvailable].join() : null,
+        regenerateKey(event),
         ["user", "assistant", "notice"].includes(event.type) ? day : null];
       const previousKey = existing && messageRenderKeys.get(existing);
       if (previousKey && renderKey.every((value, index) => value === previousKey[index])) {
+        if (previousMessage.nextElementSibling !== existing) previousMessage.after(existing);
+        previousMessage = existing;
+        continue;
+      }
+      // An activity row whose event changed only its output (a command's output as it comes) keeps its message: the rows,
+      // the command and the output's unchanged beginning stay, and only the output's changed end is drawn again
+      // (activity-rows.js updateOutput; performance part M). Anything else in its key changed draws it whole.
+      if (previousKey && !shifting && existing.classList.contains("message-activity-row") && !existing.classList.contains("message-helper") &&
+        renderKey.every((value, index) => index === 1 || value === previousKey[index]) && outputOnlyChange(renderedFields.get(existing), event) &&
+        chatActivityRows.updateOutput(existing.querySelector(":scope > .message-content.act-list"), renderedFields.get(existing), event)) {
+        renderedFields.set(existing, { ...event });
+        messageRenderKeys.set(existing, renderKey);
+        messageEvents.set(existing, event);
         if (previousMessage.nextElementSibling !== existing) previousMessage.after(existing);
         previousMessage = existing;
         continue;
@@ -658,6 +688,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
       previousMessage = message;
       messageRenderKeys.set(message, renderKey);
       messageEvents.set(message, event);
+      if (activityRow) renderedFields.set(message, { ...event });
       messageElements.set(event.id, message);
       if (display) {
         message.querySelectorAll("pre").forEach(function (pre, index) {
@@ -676,6 +707,7 @@ globalThis.AgentFactoryChat.timeline = function (host) {
         }
       }
     }
+    endOutputScan?.();
     retireMessages([...existingMessages].filter(([id]) => !retainedIds.has(id)));
     chatWindow.placeAfter(previousMessage, projectedTimeline, start, end);
     while (messageViewStates.size > 2000) messageViewStates.delete(messageViewStates.keys().next().value);

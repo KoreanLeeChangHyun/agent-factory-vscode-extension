@@ -310,7 +310,10 @@ body:has(#agent-progress:not([hidden])) .status-item[data-progress-echo] { displ
 .timeline-region:has(> .helper-session-header) { grid-template-rows: auto minmax(0, 1fr); }
 .helper-session-header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; padding: 4px 12px; border-bottom: 1px solid var(--vscode-panel-border); color: var(--af-muted); font-size: 12px; line-height: 18px; }
 .helper-session-header > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.helper-session-header > * + *::before { content: "·"; margin-inline-end: 8px; color: var(--af-muted); }
+/* Every part after the first: `* + *` matches the same parts, but a sibling rule that starts with `*` makes the browser
+   restyle the siblings of any element added or removed anywhere, so each message added to the conversation restyled the
+   whole mounted conversation (performance part M, 2026-12-09: 500 events, style 12.9 → 8.1 ms per added turn, median of 3). */
+.helper-session-header > :not(:first-child)::before { content: "·"; margin-inline-end: 8px; color: var(--af-muted); }
 .helper-session-state { display: inline-flex; align-items: center; gap: 6px; color: var(--af-foreground); }
 .helper-session-name { color: var(--af-foreground); }
 /* The owner's brief reads as Markdown, laid out like an answer rather than as preformatted text. */

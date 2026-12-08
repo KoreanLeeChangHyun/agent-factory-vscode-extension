@@ -81,8 +81,8 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     container.classList.add("markdown-body");
     if (!streamParts) stream = undefined;
     const tables = stream ? undefined : [];
-    placeMarkdownNodes(container, stream ? streamingNodes(container, text, stream) : parsedNodes(markdown.render(text, Object.assign(environment || {}, { tables }))));
-    finishAssistantMarkdown(container, Boolean(stream));
+    const placed = placeMarkdownNodes(container, stream ? streamingNodes(container, text, stream) : parsedNodes(markdown.render(text, Object.assign(environment || {}, { tables }))));
+    finishAssistantMarkdown(container, Boolean(stream), stream ? placed : undefined);
     if (tables) addTableCopies(container, text, tables);
   }
   function parsedNodes(html) {
@@ -96,6 +96,8 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     const previous = markdownParts.get(container) || [];
     const existing = Array.from(container.childNodes);
     const parts = [];
+    // The parts this update placed new or changed; the parts it kept as they were were decorated when they were placed.
+    const placed = [];
     const children = items.map(function (item, index) {
       const source = item.source;
       // Decorations (copy controls, execution references) can change DOM indices between renders.
@@ -104,10 +106,14 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       let kept = item.live || (old?.source === source && old.node.parentNode === container && old.node);
       // The growing last block's element (a long list or table) stays and only its changed children are replaced.
       const shape = item.last && !kept && item.node?.nodeType === Node.ELEMENT_NODE ? item.node.cloneNode(true) : undefined;
-      if (!kept && shape && old?.shape && old.node.parentNode === container && !activeReuse?.used.has(old.node) && patchNode(old.node, old.shape, item.node)) kept = old.node;
+      if (!kept && shape && old?.shape && old.node.parentNode === container && !activeReuse?.used.has(old.node) && patchNode(old.node, old.shape, item.node)) {
+        kept = old.node;
+        placed.push(kept);
+      }
       if (!kept) {
         const node = item.node || item.create();
         kept = (node.nodeType === Node.ELEMENT_NODE && reusablePart(source)) || node;
+        if (kept === node) placed.push(kept);
       }
       parts.push({ source, node: kept, shape });
       if (activeReuse) {
@@ -127,6 +133,7 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       container.append(...children.slice(same));
     }
     markdownParts.set(container, parts);
+    return placed;
   }
 
   // The growing last block parses whole on every update (CommonMark can change any part of a block), but its DOM need
@@ -467,8 +474,11 @@ globalThis.AgentFactoryChat.markdown = function (host) {
   // Unrendered TeX stays visible as source until KaTeX is available; previews render only once it has loaded.
   // While an answer streams, display math that is still being typed stays TeX source instead of an error mark (whose
   // inline colour the CSP refuses); the completed answer renders it as before.
+  const MATH = ".math-inline[data-tex], .math-block[data-tex]";
   function renderMath(root, streaming) {
-    const nodes = Array.from(root.querySelectorAll(".math-inline[data-tex], .math-block[data-tex]"));
+    renderMathNodes(Array.from(root.querySelectorAll(MATH)), streaming);
+  }
+  function renderMathNodes(nodes, streaming) {
     if (!nodes.length) return;
     const apply = function (katex) {
       for (const node of nodes) {
@@ -487,8 +497,9 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     else void loadVendorScript("katex.min.js", "katex").then(apply, function () {});
   }
   // Diagrams become data: SVG images: the document CSP blocks Mermaid's inline <style>, an image document does not.
-  function renderMermaid(root) {
-    for (const code of root.querySelectorAll("pre > code.language-mermaid:not([data-mermaid])")) {
+  const MERMAID = "pre > code.language-mermaid:not([data-mermaid])";
+  function renderMermaid(codes) {
+    for (const code of codes) {
       const source = code.textContent;
       code.dataset.mermaid = "pending";
       const place = function (src) {
@@ -531,20 +542,43 @@ globalThis.AgentFactoryChat.markdown = function (host) {
     for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
     return "data:image/svg+xml;base64," + btoa(binary);
   }
-  function finishAssistantMarkdown(container, streaming) {
-    renderMath(container, streaming);
-    renderMermaid(container);
-    for (const img of container.querySelectorAll("img[src]")) {
+  // `placed`: a streaming update decorates only the parts it placed new or changed (placeMarkdownNodes). The parts it kept
+  // were decorated when they were placed, and every step below leaves a decorated part as it is, so the answer ends the
+  // same as when the whole answer is looked through on every update (performance part M).
+  function placedMatches(placed, selector) {
+    const found = [];
+    for (const root of placed) {
+      if (root.nodeType !== Node.ELEMENT_NODE) continue;
+      if (root.matches(selector)) found.push(root);
+      found.push(...root.querySelectorAll(selector));
+    }
+    return found;
+  }
+  function finishAssistantMarkdown(container, streaming, placed) {
+    const find = placed ? selector => placedMatches(placed, selector) : selector => Array.from(container.querySelectorAll(selector));
+    renderMathNodes(find(MATH), streaming);
+    renderMermaid(find(MERMAID));
+    resolveLocalImages(find("img[src]"));
+    for (const head of find(".code-block > .code-block-head")) {
+      if (!head.querySelector(".code-block-copy")) head.append(codeCopyButton(head.parentElement));
+    }
+    highlightCodes(find("pre > code"), streaming);
+    for (const link of find("a")) {
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+  }
+  function resolveLocalImages(images) {
+    for (const img of images) {
       const href = img.getAttribute("src");
       if (img.dataset.localImage || !/^(?:file:\/\/|\/|\.\.?\/)/i.test(href)) continue;
       img.dataset.localImage = href;
       img.removeAttribute("src");
       vscode.postMessage({ type: "image.resolve", href });
     }
-    for (const head of container.querySelectorAll(".code-block > .code-block-head")) {
-      if (!head.querySelector(".code-block-copy")) head.append(codeCopyButton(head.parentElement));
-    }
-    for (const code of container.querySelectorAll("pre > code")) {
+  }
+  function highlightCodes(codes, streaming) {
+    for (const code of codes) {
       // A completed answer highlights a streamed code block as a whole; its coloured lines stay until that result replaces them.
       if (!streaming && code.dataset.streamCode) {
         delete code.dataset.streamCode;
@@ -554,10 +588,6 @@ globalThis.AgentFactoryChat.markdown = function (host) {
       code.dataset.highlighted = "true";
       const languageClass = Array.from(code.classList).find(function (name) { return name.startsWith("language-"); });
       void applySyntaxHighlighting(code, code.textContent, languageClass ? languageClass.slice(9) : "");
-    }
-    for (const link of container.querySelectorAll("a")) {
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
     }
   }
 
