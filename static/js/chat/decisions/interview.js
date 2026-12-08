@@ -566,10 +566,15 @@ globalThis.AgentFactoryChat.interview = function (host) {
     }
     const actions = element("div", "interview-dock-actions");
     if (shown === last && decision === undefined && !question.decisionRequired) {
-      for (const [name, value] of korean
-        ? [["건너뛰기", "이 질문은 건너뛰겠습니다."], ["인터뷰 중단", STOP_ANSWERS[0]]]
-        : [["Skip", "I will skip this question."], ["Stop interview", STOP_ANSWERS[1]]]) {
-        actions.append(components.button({ label: name, variant: "ghost", size: "small", className: "interview-dock-action", disabled: !enabled, onClick: () => answer(event, value) }));
+      // Skip hands the call back to the agent on a stated default (clarifying-question pattern, 사용자님 2026-12-08): the
+      // recommendation when there is one, otherwise the agent's own choice; the hover tip says which.
+      const recommended = question.options.find(option => option.value === question.recommendedValue)?.label;
+      for (const [name, value, title] of korean
+        ? [["건너뛰기", "이 질문은 건너뛰겠습니다. " + (recommended ? `권고안(${recommended})으로 진행해 주십시오.` : "알아서 정해 진행해 주십시오."),
+          recommended ? `권고안(${recommended})으로 진행` : "에이전트가 정해 진행"], ["인터뷰 중단", STOP_ANSWERS[0]]]
+        : [["Skip", "I will skip this question. " + (recommended ? `Go ahead with the recommendation (${recommended}).` : "Decide and go ahead."),
+          recommended ? `Go ahead with the recommendation (${recommended})` : "Let the agent decide"], ["Stop interview", STOP_ANSWERS[1]]]) {
+        actions.append(components.button({ label: name, title, variant: "ghost", size: "small", className: "interview-dock-action", disabled: !enabled, onClick: () => answer(event, value) }));
       }
     }
     const close = components.iconButton({ icon: "×", ariaLabel: korean ? "인터뷰 닫기" : "Close interview", className: "interview-dock-close",

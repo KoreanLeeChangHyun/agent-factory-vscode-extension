@@ -195,11 +195,14 @@ async function checkInterviewChoices(page) {
   await emit({ type: 'interview.question', runId: 'skip-run', question: {
     id: 'scope', current: 2, total: 3, text: '범위를 선택해 주세요.', yesNo: false,
     intent: { agentId: 'interview', requestId: 'request-scope', questionId: 'scope', revision: 1 },
-    options: [{ value: 'a', label: '작게', pros: '빠름', cons: '부족' }, { value: 'b', label: '크게', pros: '충분', cons: '느림' }]
+    options: [{ value: 'a', label: '작게', pros: '빠름', cons: '부족' }, { value: 'b', label: '크게', pros: '충분', cons: '느림' }], recommendedValue: 'b'
   } });
-  await page.locator('.interview-dock-action').filter({ hasText: '건너뛰기' }).click();
+  // Skip hands the call back on a stated default: the recommendation, named in the hover tip and in the reply.
+  const skip = page.locator('.interview-dock-action').filter({ hasText: '건너뛰기' });
+  assert.equal(await skip.getAttribute('title'), '권고안(크게)으로 진행');
+  await skip.click();
   const skipped = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'chat.send').at(-1));
-  assert.equal(skipped.text, '이 질문은 건너뛰겠습니다.');
+  assert.equal(skipped.text, '이 질문은 건너뛰겠습니다. 권고안(크게)으로 진행해 주십시오.');
   assert.deepEqual(skipped.execution.intentAnswer, { agentId: 'interview', requestId: 'request-scope', questionId: 'scope', revision: 1 });
   // Human 2026-11-11: an open interview has a number. Composer messages are assigned as usual (message 8e5591d1).
   assert.match(await page.locator('.interview-dock-title').textContent(), /^인터뷰 #\d+$/);
