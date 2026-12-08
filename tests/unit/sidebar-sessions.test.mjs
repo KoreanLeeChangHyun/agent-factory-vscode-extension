@@ -1,6 +1,7 @@
 // The Agent sidebar's chats (사용자님 2026-12-06, answer "1"): which chats it lists, how each is titled, its state line and
 // order, and the plugin's session list (`screen.py sessions`) they are read from in one call.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { importTypeScript } from "../support/import-typescript.mjs";
 
@@ -122,4 +123,85 @@ test("the plugin's session list is read in one call and titled by the person's f
   const broken = new ScreenClient({ root: async () => "/unused", run: async () => ({ exitCode: 0, stderr: "",
     stdout: JSON.stringify({ kind: "screen-sessions", sessions: [{ agentId: "main-one" }] }) }) });
   await assert.rejects(sessionSummaries({ screen: broken }), /Invalid session list response/);
+});
+
+/**
+ * A plugin answering `screen.py sessions` as runtime/screen/sessions.py does (performance P): every entry with its
+ * revision, and for `--part --known AGENT=REVISION` only whether the list is unchanged, or the ids with the entries the
+ * reader lacks.
+ */
+function sessionsPlugin(current) {
+  const calls = [];
+  const revised = () => current.map(entry => ({ ...entry, revision: createHash("sha256").update(JSON.stringify(entry)).digest("hex").slice(0, 32) }));
+  const listRevision = entries => entries.reduce((digest, entry) => digest.update(`\0${entry.agentId}\0${entry.revision}`),
+    createHash("sha256").update("screen-sessions-revision-1")).digest("hex");
+  const run = async args => {
+    calls.push(args);
+    const entries = revised(), revision = listRevision(entries);
+    let document = { schemaVersion: 1, kind: "screen-sessions", revision, sessions: entries };
+    if (args.includes("--part")) {
+      const known = new Map(args.flatMap((value, index) => args[index - 1] === "--known" ? [value.split("=")] : []));
+      document = known.size === entries.length && entries.every(entry => known.get(entry.agentId) === entry.revision)
+        ? { schemaVersion: 1, kind: "screen-sessions-unchanged", revision }
+        : { schemaVersion: 1, kind: "screen-sessions-part", revision, agentIds: entries.map(entry => entry.agentId),
+          sessions: entries.filter(entry => known.get(entry.agentId) !== entry.revision) };
+    }
+    const stdout = JSON.stringify(document);
+    calls.at(-1).bytes = Buffer.byteLength(stdout);
+    return { exitCode: 0, stdout, stderr: "" };
+  };
+  return { calls, run };
+}
+
+test("a held session list is read again as only what changed, and still shows every change at once", async () => {
+  const entry = (agentId, fields = {}) => ({ agentId, runCount: 1, active: false, waiting: false, lastActivity: "2026-12-09T00:00:00Z",
+    workingHelpers: 0, requests: [{ runId: `run-${agentId}`, taskMode: "direct", goalMode: false, request: `${agentId} 질문` }], ...fields });
+  const current = [entry("main-one"), entry("main-two")];
+  const plugin = sessionsPlugin(current);
+  const screen = new ScreenClient({ root: async () => "/unused", run: plugin.run });
+  const read = async () => (await sessionSummaries({ screen })).map(({ agentId, firstQuestion, active, runCount }) => ({ agentId, firstQuestion, active, runCount }));
+  const expected = () => current.map(({ agentId, requests, active, runCount }) => ({ agentId, firstQuestion: requests[0]?.request, active, runCount }));
+  const step = async () => {
+    assert.deepEqual(await read(), expected());
+    const call = plugin.calls.at(-1);
+    return { part: call.includes("--part"), known: call.filter((_, index) => call[index - 1] === "--known").length, bytes: call.bytes };
+  };
+
+  assert.deepEqual(await step(), { part: false, known: 0, bytes: plugin.calls[0].bytes }, "the first read is a full one");
+  const full = plugin.calls[0].bytes;
+  const unchanged = await step();
+  assert.deepEqual([unchanged.part, unchanged.known], [true, 2]);
+  assert.ok(unchanged.bytes < full / 2, "an unchanged list is answered without its entries");
+  current.push(entry("main-three"));  // Added.
+  assert.equal((await step()).known, 2);
+  current[1] = entry("main-two", { requests: [{ runId: "run-new", taskMode: "direct", goalMode: false, request: "새 제목" }] });  // Retitled.
+  assert.equal((await step()).known, 3);
+  current[0] = entry("main-one", { active: true, runCount: 2 });  // Its state.
+  await step();
+  current.splice(1, 1);  // Removed.
+  await step();
+  assert.equal(plugin.calls.filter(call => !call.includes("--part")).length, 1, "every later read was a part");
+
+  // A part whose merge does not give the plugin's revision is read again in full.
+  const wrong = new ScreenClient({ root: async () => "/unused", run: async args => args.includes("--part")
+    ? { exitCode: 0, stderr: "", stdout: JSON.stringify({ kind: "screen-sessions-part", revision: "0", agentIds: ["main-one"], sessions: [] }) }
+    : plugin.run(args) });
+  const before = plugin.calls.length;
+  await sessionSummaries({ screen: wrong });
+  assert.deepEqual((await sessionSummaries({ screen: wrong })).map(session => session.agentId), current.map(session => session.agentId));
+  assert.equal(plugin.calls.slice(before).filter(call => !call.includes("--part")).length, 2);
+});
+
+test("a plugin without session parts is read in full on every call", async () => {
+  const runs = [];
+  const sessions = [{ agentId: "main-one", runCount: 1, active: false, waiting: false, lastActivity: null, workingHelpers: 0, requests: [], revision: "aa" }];
+  const revision = createHash("sha256").update("screen-sessions-revision-1").update("\0main-one\0aa").digest("hex");
+  const screen = new ScreenClient({ root: async () => "/unused", run: async args => {
+    runs.push(args);
+    return args.includes("--part")
+      ? { exitCode: 2, stderr: "", stdout: JSON.stringify({ kind: "error", error: { code: "invalid_arguments", message: "unrecognized arguments: --part" } }) }
+      : { exitCode: 0, stderr: "", stdout: JSON.stringify({ schemaVersion: 1, kind: "screen-sessions", revision, sessions }) };
+  } });
+  for (let call = 0; call < 3; call++) assert.deepEqual((await sessionSummaries({ screen })).map(session => session.agentId), ["main-one"]);
+  assert.deepEqual(runs, [["sessions"], ["sessions", "--part", "--known", "main-one=aa"], ["sessions"], ["sessions"]]);
 });

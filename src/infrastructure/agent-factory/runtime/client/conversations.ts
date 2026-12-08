@@ -12,7 +12,7 @@ import { isAbsolute, join } from "node:path";
 import { diagnostics, describeError } from "../../../../common/diagnostics";
 import { localize } from "../../../../common/localization";
 import type { ConversationWorktree, GoalAction, NativeGoal, SavedConversation, WorktreeOptions, WorktreeRepository } from "../../../../common/types/agent-runtime";
-import type { HistoryFork } from "../../../../common/types/screen-snapshot";
+import type { HistoryFork, ScreenSession } from "../../../../common/types/screen-snapshot";
 import { detachedSession, joinedSessions } from "../../../../modules/conductor/index";
 import { conversationQuestions, endsCurrentConversation, historyPage, savedConversations } from "../../../../modules/timeline";
 import type { HomeRun } from "../../../../protocol/features/control-center";
@@ -300,13 +300,24 @@ export async function listSessions(client: ClientCore): Promise<readonly MainAge
 }
 
 /**
+ * Each session entry's first question (performance P): the screen client keeps an unchanged entry as the same object
+ * and replaces a changed one, so an entry's request texts are read once, and a changed entry is read again at once.
+ */
+const firstQuestions = new WeakMap<ScreenSession, string | undefined>();
+
+function firstQuestionOf(session: ScreenSession): string | undefined {
+  if (!firstQuestions.has(session)) firstQuestions.set(session, conversationQuestions(session.requests)[0]);
+  return firstQuestions.get(session);
+}
+
+/**
  * Every Main session's summary for the Agent sidebar in one plugin call (`screen.py sessions`), each titled by the
  * person's first question as the chat's conversation list is. Undefined when the plugin predates the command.
  */
 export async function sessionSummaries(client: ClientCore): Promise<readonly MainSessionSummary[] | undefined> {
   const listed = await client.screen.sessions();
   return listed?.filter(session => MANAGED_ID.test(session.agentId)).map(session => {
-    const firstQuestion = conversationQuestions(session.requests)[0];
+    const firstQuestion = firstQuestionOf(session);
     return {
       agentId: session.agentId, runCount: session.runCount, active: session.active, waiting: session.waiting,
       workingHelpers: session.workingHelpers,

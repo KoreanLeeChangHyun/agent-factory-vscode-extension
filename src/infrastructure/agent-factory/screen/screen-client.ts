@@ -200,21 +200,64 @@ function conversationList(value: Record<string, unknown> | undefined, agentId: s
   return valid ? { basis: value.basis, conversations: value.conversations as HistoryConversation[] } : undefined;
 }
 
+/** One `screen.py sessions` entry as the Agent sidebar shows it. */
+function validSession(item: unknown): boolean {
+  const session = record(item);
+  return Boolean(session && typeof session.agentId === "string" && Number.isSafeInteger(session.runCount)
+    && typeof session.active === "boolean" && typeof session.waiting === "boolean"
+    && (session.lastActivity === null || typeof session.lastActivity === "string") && Number.isSafeInteger(session.workingHelpers)
+    && (session.model === undefined || typeof session.model === "string") && (session.joinedChat === undefined || typeof session.joinedChat === "string")
+    && (session.revision === undefined || typeof session.revision === "string")
+    && Array.isArray(session.requests) && session.requests.every(entry => {
+      const request = record(entry);
+      return typeof request?.runId === "string" && (request.request === null || typeof request.request === "string");
+    }));
+}
+
 /** `screen.py sessions` output: every Main session as the Agent sidebar shows it; undefined when it is not one. */
 function sessionList(value: Record<string, unknown> | undefined): readonly ScreenSession[] | undefined {
   if (value?.kind !== "screen-sessions" || !Array.isArray(value.sessions)) return undefined;
-  const valid = value.sessions.every(item => {
-    const session = record(item);
-    return session && typeof session.agentId === "string" && Number.isSafeInteger(session.runCount)
-      && typeof session.active === "boolean" && typeof session.waiting === "boolean"
-      && (session.lastActivity === null || typeof session.lastActivity === "string") && Number.isSafeInteger(session.workingHelpers)
-      && (session.model === undefined || typeof session.model === "string") && (session.joinedChat === undefined || typeof session.joinedChat === "string")
-      && Array.isArray(session.requests) && session.requests.every(entry => {
-        const request = record(entry);
-        return typeof request?.runId === "string" && (request.request === null || typeof request.request === "string");
-      });
-  });
-  return valid ? value.sessions as ScreenSession[] : undefined;
+  return value.sessions.every(validSession) ? value.sessions as ScreenSession[] : undefined;
+}
+
+/**
+ * A session list this window holds with each entry's revision (performance P): the next read names the entries, and
+ * the plugin prints only what this window lacks (`screen.py sessions --part --known AGENT=REVISION`).
+ */
+interface HeldSessions {
+  readonly revision: string;
+  readonly sessions: readonly ScreenSession[];
+  readonly revisions: ReadonlyMap<string, string>;
+}
+
+/** The plugin's list revision (`screen.sessions.list_revision`): every entry's id and revision, in order. */
+function sessionListRevision(entries: readonly (readonly [string, string])[]): string {
+  const digest = createHash("sha256").update("screen-sessions-revision-1");
+  for (const [agentId, revision] of entries) digest.update(`\0${agentId}\0${revision}`);
+  return digest.digest("hex");
+}
+
+/** A list to hold: one whose entries all carry a revision that, with their ids, gives the list's revision. */
+function heldSessions(revision: unknown, sessions: readonly ScreenSession[]): HeldSessions | undefined {
+  const entries = sessions.map(session => [session.agentId, (session as { readonly revision?: unknown }).revision] as const);
+  if (typeof revision !== "string" || !entries.every((entry): entry is readonly [string, string] => typeof entry[1] === "string")) return undefined;
+  const revisions = new Map(entries);
+  return revisions.size === entries.length && sessionListRevision(entries) === revision ? { revision, sessions, revisions } : undefined;
+}
+
+/**
+ * The held list after a `sessions --part` answer: unchanged, or every listed id in order with the printed entries
+ * replacing the held ones (an added, removed or reordered session shows in `agentIds`). Undefined when the answer is
+ * not one, or the merged list does not give the plugin's revision (the full list is read instead).
+ */
+function mergedSessions(held: HeldSessions, value: Record<string, unknown> | undefined): HeldSessions | undefined {
+  if (value?.kind === "screen-sessions-unchanged") return value.revision === held.revision ? held : undefined;
+  if (value?.kind !== "screen-sessions-part" || !Array.isArray(value.agentIds) || !Array.isArray(value.sessions)
+    || !value.agentIds.every(agentId => typeof agentId === "string") || !value.sessions.every(validSession)) return undefined;
+  const printed = new Map((value.sessions as ScreenSession[]).map(session => [session.agentId, session]));
+  const kept = new Map(held.sessions.map(session => [session.agentId, session]));
+  const sessions = (value.agentIds as string[]).map(agentId => printed.get(agentId) ?? kept.get(agentId));
+  return sessions.every((session): session is ScreenSession => session !== undefined) ? heldSessions(value.revision, sessions) : undefined;
 }
 
 /** The page the snapshot holds is the one requested (another window may have written another page meanwhile). */
@@ -257,6 +300,10 @@ export class ScreenClient {
   private readonly mismatches = new Map<string, { readonly at: number; readonly mismatch: SnapshotMismatch }>();
   /** Each agent's last conversation list and the history basis it was read under. */
   private readonly conversationLists = new Map<string, { readonly basis: string; readonly conversations: readonly HistoryConversation[] }>();
+  /** The last Main session list with its revisions (performance P); undefined until a plugin giving revisions answered. */
+  private sessionList: HeldSessions | undefined;
+  /** The plugin predates `sessions --part`: every session read is a full one. */
+  private sessionPartsUnsupported = false;
 
   public constructor(private readonly ports: ScreenPorts, private readonly now: () => number = Date.now) {}
 
@@ -469,16 +516,41 @@ export class ScreenClient {
   /**
    * Every Main session of the project in one call (`screen.py sessions`): run count, running or waiting, last activity,
    * first requests and working helpers. Undefined when the plugin predates the command.
+   *
+   * Performance P: once a list with revisions is held, each call names the held entries (`--part --known`); the plugin
+   * still reads every session and prints only whether the list is unchanged, or the ids with the entries that changed,
+   * which replace the held ones. The list returned is the one a full call prints, at the same time.
    */
-  public async sessions(): Promise<readonly ScreenSession[] | undefined> {
-    const output = await this.queued(":sessions", () => this.ports.run(["sessions"]));
-    let result: Record<string, unknown> | undefined;
-    try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
-    const error = record(result?.error);
-    if (result?.kind === "error" && error?.code === "invalid_arguments" && /invalid choice: 'sessions'/.test(String(error.message))) return undefined;
-    const listed = output.exitCode === 0 ? sessionList(result) : undefined;
-    if (!listed) throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid session list response.");
-    return listed;
+  public sessions(): Promise<readonly ScreenSession[] | undefined> {
+    return this.queued(":sessions", async () => {
+      const held = this.sessionPartsUnsupported ? undefined : this.sessionList;
+      if (held) {
+        const output = await this.ports.run(["sessions", "--part",
+          ...[...held.revisions].flatMap(([agentId, revision]) => ["--known", `${agentId}=${revision}`])]);
+        let result: Record<string, unknown> | undefined;
+        try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
+        const error = record(result?.error);
+        if (result?.kind === "error" && error?.code === "invalid_arguments" && /unrecognized arguments: --part/.test(String(error.message))) {
+          this.sessionPartsUnsupported = true;
+        } else {
+          const merged = output.exitCode === 0 ? mergedSessions(held, result) : undefined;
+          if (merged) {
+            this.sessionList = merged;
+            return merged.sessions;
+          }
+        }
+        this.sessionList = undefined;
+      }
+      const output = await this.ports.run(["sessions"]);
+      let result: Record<string, unknown> | undefined;
+      try { result = record(JSON.parse(output.stdout)); } catch { result = undefined; }
+      const error = record(result?.error);
+      if (result?.kind === "error" && error?.code === "invalid_arguments" && /invalid choice: 'sessions'/.test(String(error.message))) return undefined;
+      const listed = output.exitCode === 0 ? sessionList(result) : undefined;
+      if (!listed) throw new Error(typeof error?.message === "string" ? error.message : output.stderr.trim() || "Invalid session list response.");
+      this.sessionList = this.sessionPartsUnsupported ? undefined : heldSessions(result?.revision, listed);
+      return listed;
+    });
   }
 
   /**
