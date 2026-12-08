@@ -68,8 +68,14 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
   }
   // Each recorded session owns its own queries, including internal sessions of the same chat.
   function conductor(agentId, title, requests = [], prefix = "agent") {
-    return add({ id: key(prefix, agentId), kind: "conductor", rank: 1, title: title || agentId, agentId: prefix === "agent" ? agentId : undefined,
-      identity: agentId, queueConductorId: prefix === "queue-conductor" ? agentId : undefined, status: "unknown", requests,
+    const id = key(prefix, agentId), owner = nodes.get(id);
+    if (owner) {
+      for (const requestId of requests) owner.requests.add(requestId);
+      return owner;
+    }
+    // Accumulate links across routes, tasks and queue rows. The header pass publishes them in insertion order.
+    return add({ id, kind: "conductor", rank: 1, title: title || agentId, agentId: prefix === "agent" ? agentId : undefined,
+      identity: agentId, queueConductorId: prefix === "queue-conductor" ? agentId : undefined, status: "unknown", requests: new Set(requests),
       context: prefix === "agent" ? contextOf(ownerContext[agentId]) : undefined });
   }
   function observed(status, restored) { return restored && !terminal(status) ? "unknown" : statusOf(status); }
@@ -207,7 +213,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
         requests, workflowId: entry.id, taskId: task.id, identity: task.id, detail: task.description, updatedAt: entry.updatedAt,
         workAgentId: task.workAgentId || entry.workAgentId, started: taskRuns.length > 0 });
       for (const requestId of parentRequests) nodes.get(requestId)?.children.push(item.status);
-      owner.requests = [...new Set([...owner.requests, ...requests])];
+      for (const requestId of requests) owner.requests.add(requestId);
       connect(owner.id, item.id, "delegated", requests, item.status);
       // Keep each recorded attempt: an older completed attempt cannot overwrite a current run.
       for (const run of taskRuns) {
@@ -243,15 +249,19 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     const owner = conductor(item.id, item.ordinal == null ? item.id : String(item.ordinal), [], "queue-conductor");
     owner.states.push(disconnected ? "unknown" : statusOf(item.status)); queueOwners.set(item.id, owner);
   }
+  const workersByRequest = new Map();
+  for (const worker of payloads("worker")) {
+    if (!workersByRequest.has(worker.requestId)) workersByRequest.set(worker.requestId, []);
+    workersByRequest.get(worker.requestId).push(worker);
+  }
   for (const item of payloads("request")) {
     const id = key("queue-request", item.id), requests = [id];
     const status = disconnected && !terminal(item.status) ? "unknown" : statusOf(item.status);
     add({ id, kind: "request", rank: 0, title: item.title, status, requests, identity: item.id, queueRequestId: item.id, chatId: item.chatId, routing: { status: item.conductorId ? "completed" : "waiting", agentId: item.conductorId }, queryAt: item.receivedAt, updatedAt: item.receivedAt });
     const owner = queueOwners.get(item.conductorId);
     if (!owner) continue;
-    owner.requests.push(id); connect(id, owner.id, "accepted", requests, status);
-    const workers = payloads("worker").filter(worker => worker.requestId === item.id);
-    for (const worker of workers) {
+    owner.requests.add(id); connect(id, owner.id, "accepted", requests, status);
+    for (const worker of workersByRequest.get(item.id) || []) {
       const state = disconnected && !terminal(worker.status) ? "unknown" : statusOf(worker.status);
       const node = add({ id: key("queue-worker", worker.id), kind: "performer", rank: 3, title: worker.title, status: state,
         requests, identity: worker.id, delegationId: worker.id, queueRequestId: item.id, agentId: worker.external?.agentId, runId: worker.external?.runId,
@@ -278,7 +288,7 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
       : children.includes("running") || children.includes("waiting-worker") ? "waiting-worker"
         : children.some(status => ["waiting", "needs-human-decision", "unknown"].includes(status)) ? aggregate(children)
           : states.includes("unknown") ? "unknown" : states.includes("waiting") ? "waiting" : "idle";
-    owner.requests = [...new Set(owner.requests)];
+    owner.requests = [...owner.requests];
   }
   for (const request of nodes.values()) if (["request", "report"].includes(request.kind) && request.status === "completed") {
     if (request.children.includes("running") || request.children.includes("waiting-worker")) request.status = "waiting-worker";

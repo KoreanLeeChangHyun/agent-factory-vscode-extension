@@ -9,13 +9,37 @@ import { AgentFactoryRunStatus } from "../support/chat-source.mjs";
 const context = vm.createContext({ AgentFactoryRunStatus });
 // The flow model reads helper runs through the shared run-state adapter (state-mark.js), loaded before it as on the page.
 vm.runInContext(await readFile(new URL("../../static/js/shared/components/state-mark.js", import.meta.url), "utf8"), context);
-vm.runInContext(await readFile(new URL("../../static/js/control/flow/model.js", import.meta.url), "utf8"), context);
+const flowSource = await readFile(new URL("../../static/js/control/flow/model.js", import.meta.url), "utf8");
+vm.runInContext(flowSource, context);
 const build = input => JSON.parse(JSON.stringify(context.AgentFactoryConductorFlowModel(input)));
 const route = (messageId, agentId = "main-a") => ({ messageId, agentId, request: messageId, status: "completed" });
 const run = (runId, messageId, status = "completed") => ({ agentId: "main-a", runId, messageIds: [messageId], request: messageId, status, final: status === "completed", text: status === "completed" ? "Answer" : "" });
 const chat = (runs = [run("r1", "m1")]) => ({ chatId: "chat", title: "Main chat", routes: [route("m1"), route("m2")], outputs: [{ id: "answer", runs }] });
 const task = (id, status, parentRunId = "r1") => ({ id, title: id, workStatus: status, runs: [{ role: "work", agentId: "worker-" + id, runId: "run-" + id, parentRunId, status }] });
 const entry = tasks => ({ id: "workflow", mainAgentId: "main-a", status: "active", tasks });
+
+test('building one owner with many queries preserves individual links and scales linearly', () => {
+  let insertions = 0;
+  class CountingSet extends Set {
+    add(value) { insertions++; return super.add(value); }
+  }
+  const isolated = vm.createContext({ Set: CountingSet, AgentFactoryRunStatus, AgentFactoryComponents: context.AgentFactoryComponents });
+  vm.runInContext(flowSource, isolated);
+  function count(size) {
+    insertions = 0;
+    const routes = Array.from({ length: size }, (_, i) => route('m' + i));
+    const outputs = routes.map((r, i) => ({ id: 'out' + i, runs: [run('r' + i, r.messageId)] }));
+    const graph = isolated.AgentFactoryConductorFlowModel({ chats: [{ chatId: 'chat', routes, outputs }],
+      entries: [entry([task('follow-up', 'completed', 'r0')])] });
+    const queries = graph.nodes.filter(node => node.kind === 'request');
+    const owner = graph.nodes.find(node => node.kind === 'conductor');
+    assert.deepEqual(Array.from(owner.requests), Array.from(queries, node => node.id));
+    for (const query of queries) assert.deepEqual(Array.from(query.requests), [query.id]);
+    return insertions;
+  }
+  const small = count(64);
+  assert.ok(count(128) <= small * 2 + 10, 'Doubling the number of queries must not reinsert the accumulated owner links');
+});
 
 test('flow view indexes shared request memberships once and preserves visible path order', () => {
   const ids = Array.from({ length: 128 }, (_, i) => 'q-' + i);
@@ -35,6 +59,24 @@ test('flow view indexes shared request memberships once and preserves visible pa
     assert.deepEqual(Array.from(flow.edges, edge => edge.id), [flow.id]);
   }
   assert.ok(reads <= 3 * (nodes.length + edges.length), 'Membership lookup must not rescan the graph for each request');
+});
+
+test('queue workers stay with their request in input order without rereading every row per request', () => {
+  let reads = 0;
+  const row = (key, payload) => ({ get key() { reads++; return key; }, payload });
+  const rows = [row('conductor:c', { id: 'c', status: 'running' })];
+  for (let i = 0; i < 64; i++) {
+    rows.push(row('worker:w' + i, { id: 'w' + i, requestId: 'q' + i, status: 'running' }));
+    rows.push(row('request:q' + i, { id: 'q' + i, conductorId: 'c', status: 'running' }));
+  }
+  rows.push(row('worker:last', { id: 'last', requestId: 'q0', status: 'completed' }));
+  rows.push(row('worker:orphan', { id: 'orphan', requestId: 'unassigned', status: 'running' }));
+  const graph = build({ rows });
+  const workers = graph.nodes.filter(node => node.kind === 'performer');
+  assert.equal(workers.length, 65);
+  assert.deepEqual(workers.filter(node => node.queueRequestId === 'q0').map(node => node.delegationId), ['w0', 'last']);
+  assert.ok(workers.every(node => node.requests.length === 1 && node.requests[0] === JSON.stringify(['queue-request', node.queueRequestId])));
+  assert.ok(reads <= 6 * rows.length, 'The number of row scans must be independent of the number of requests');
 });
 
 test('session labels appear on the exact conductor and are searchable without renaming queries', () => {
