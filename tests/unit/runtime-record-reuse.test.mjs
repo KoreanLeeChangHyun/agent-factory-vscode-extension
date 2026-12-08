@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { lstat, mkdtemp, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importTypeScript } from '../support/import-typescript.mjs';
@@ -266,6 +266,140 @@ test('a watch naming a file outside its root is not followed', async t => {
   advance(1_000);
   await client.listAgentsDocument();
   assert.deepEqual([lists.length, unchanged.length], [1, 2], 'without a valid watch every read asks the plugin');
+});
+
+// A plugin that, like exec.py, names each record's folder (agentNames) and prints only the named records with --part.
+async function partListFixture(t, { execPath = '/unused/part-exec.py' } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'af-agent-part-'));
+  const agentsRoot = join(root, 'projects', 'p', 'agents');
+  await mkdir(agentsRoot, { recursive: true });
+  const clients = [];
+  let now = 0;
+  const calls = [];
+  const plugin = async args => {
+    assert.equal(args[0], 'list');
+    const option = name => { const index = args.indexOf(name); return index < 0 ? undefined : args[index + 1]; };
+    const part = args.includes('--part');
+    const named = args.flatMap((value, index) => value === '--agent' ? [args[index + 1]] : []);
+    const names = (await readdir(agentsRoot, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+    const identities = await Promise.all(names.map(async name => {
+      try { const file = await lstat(join(agentsRoot, name, 'session.json'), { bigint: true }); return `${name}:${file.ino}:${file.mtimeNs}`; }
+      catch { return `${name}:-`; }
+    }));
+    const revision = identities.join('|') || 'empty';
+    const call = { part, named, kind: undefined, read: [] };
+    calls.push(call);
+    if (option('--known-revision') === revision && !named.length) return { kind: (call.kind = 'agent-list-unchanged'), revision };
+    const agents = [], agentNames = [];
+    for (const name of names) {
+      if (part && !named.includes(name)) continue;
+      try { agents.push(JSON.parse(await readFile(join(agentsRoot, name, 'session.json'), 'utf8'))); agentNames.push(name); call.read.push(name); }
+      catch { /* an unreadable record is left out, as exec.py does */ }
+    }
+    call.kind = part ? 'agent-list-part' : 'agent-list';
+    return { kind: call.kind, agents, agentNames, revision, watch: { root: agentsRoot, paths: ['.', ...names.map(name => `${name}/session.json`)] } };
+  };
+  const client = () => {
+    const created = new AgentFactoryClient(execPath, root);
+    created.now = () => now;
+    created.command = plugin;
+    clients.push(created);
+    return created;
+  };
+  t.after(async () => {
+    for (const created of clients) { created.state.agentList = undefined; created.state.observedChildRuns.dispose(); }
+    await rm(root, { recursive: true, force: true });
+  });
+  const session = async (agentId, value) => {
+    await mkdir(join(agentsRoot, agentId), { recursive: true });
+    const temporary = join(root, `.${agentId}.session.json.tmp`);
+    await writeFile(temporary, JSON.stringify(value));
+    await rename(temporary, join(agentsRoot, agentId, 'session.json'));
+  };
+  // What a whole read prints now, not counted as a client's read.
+  const whole = async () => { const agents = (await plugin(['list'])).agents; calls.pop(); return agents; };
+  return { client, calls, session, agentsRoot, whole, advance: ms => { now += ms; } };
+}
+
+test('only the session records that changed are read again and the list stays what a whole read prints', async t => {
+  const { client, calls, session, agentsRoot, whole, advance } = await partListFixture(t);
+  for (const agent of ['main-a', 'work-b', 'work-c']) await session(agent, { agentId: agent, status: 'idle' });
+  const reader = client();
+  await reader.listAgentsDocument();
+  advance(1_000);
+  await reader.listAgentsDocument();
+  assert.deepEqual(calls.map(call => call.kind), ['agent-list', 'agent-list-unchanged'], 'the first read is whole; the next confirms it');
+
+  // A running session rewrites its record: only that record is read, and the new status shows at once.
+  calls.length = 0;
+  await session('work-b', { agentId: 'work-b', status: 'running' });
+  advance(1_000);
+  let document = await reader.listAgentsDocument();
+  assert.deepEqual(calls.map(call => [call.kind, call.read]), [['agent-list-part', ['work-b']]]);
+  assert.equal(document.agents.find(agent => agent.agentId === 'work-b').status, 'running');
+  assert.deepEqual(document.agents, await whole());
+
+  // A new agent: the folder changed, so its record is measured and read in a second part; nothing else is read.
+  calls.length = 0;
+  await session('work-d', { agentId: 'work-d', status: 'running' });
+  advance(1_000);
+  document = await reader.listAgentsDocument();
+  assert.deepEqual(calls.map(call => [call.kind, call.read]), [['agent-list-part', []], ['agent-list-part', ['work-d']]]);
+  assert.deepEqual(document.agents, await whole(), 'a new agent shows at once');
+
+  // A deleted agent goes at once; an unreadable record is left out as from a whole read.
+  calls.length = 0;
+  await rm(join(agentsRoot, 'main-a'), { recursive: true });
+  await writeFile(join(agentsRoot, 'work-c', 'session.json'), '{');
+  advance(1_000);
+  document = await reader.listAgentsDocument();
+  assert.deepEqual(calls.map(call => [call.kind, call.named]), [['agent-list-part', ['main-a', 'work-c']]]);
+  assert.deepEqual(document.agents, await whole());
+  assert.ok(!document.agents.some(agent => agent.agentId === 'main-a'));
+  assert.equal(document.kind, 'agent-list');
+
+  // Unchanged files keep the list without a process.
+  calls.length = 0;
+  advance(1_000);
+  assert.equal(await reader.listAgentsDocument(), document);
+  assert.equal(calls.length, 0);
+});
+
+test('a new client of the same plugin and project continues from the kept list', async t => {
+  const { client, calls, session, whole, advance } = await partListFixture(t);
+  await session('main-a', { agentId: 'main-a' });
+  await session('work-b', { agentId: 'work-b' });
+  const first = client();
+  await first.listAgentsDocument();
+  advance(1_000);
+  await first.listAgentsDocument();
+  // The host replaces its client; the next one reads only what changed since.
+  calls.length = 0;
+  const second = client();
+  assert.equal(await second.listAgentsDocument(), first.state.agentList.document);
+  assert.equal(calls.length, 0, 'unchanged files: no process');
+  await session('work-b', { agentId: 'work-b', status: 'running' });
+  advance(1_000);
+  assert.deepEqual((await second.listAgentsDocument()).agents, await whole());
+  assert.deepEqual(calls.map(call => call.kind), ['agent-list-part']);
+
+  // A deletion through either client forgets the list for both.
+  second.state.invalidateDeletedHistory();
+  assert.equal(first.state.agentList, undefined);
+  calls.length = 0;
+  advance(1_000);
+  await first.listAgentsDocument();
+  assert.deepEqual(calls.map(call => call.kind), ['agent-list']);
+});
+
+test('a client of another plugin script does not take the kept list', async t => {
+  const { client, calls, session } = await partListFixture(t);
+  await session('main-a', { agentId: 'main-a' });
+  await client().listAgentsDocument();
+  const other = new AgentFactoryClient('/unused/other-exec.py', client().projectRoot);
+  t.after(() => other.state.observedChildRuns.dispose());
+  assert.equal(other.state.agentList, undefined);
+  assert.equal(calls.length, 1);
 });
 
 test('a folder listing read well after its last change is kept until its signature changes', async t => {

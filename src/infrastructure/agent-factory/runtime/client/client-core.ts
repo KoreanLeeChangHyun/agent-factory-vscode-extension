@@ -53,26 +53,141 @@ export interface ChildProjection {
   readonly activities: Map<string, { order: number; activity?: TeamActivity; at?: string }>;
 }
 
+/*
+ * The kept agent list: every agent's session as `exec.py list` prints it, kept between reads (`AgentFactoryClient.listAgentsDocument`).
+ *
+ * The plugin names the list's revision and the files whose identity holds it (`watch`): the folder of agents and each
+ * agent's session record. While their identities are unchanged the kept list is used without a process. Once some
+ * differ, only the agents whose record changed are read again (`list --part --agent ...`) and replace their records in
+ * the kept list; the part carries the whole list's revision and watch, so an agent added or removed shows at once.
+ */
 /** The files `exec.py list` names: while none of their identities changes, the list it printed cannot change. */
 export interface AgentListWatch { readonly root: string; readonly paths: readonly string[] }
 
-/** The last agent list with its revision; `identities` were taken before the plugin last confirmed that revision. */
+/** The last agent list with its revision; `identities` (one per watched path) were taken before its records were read. */
 export interface KeptAgentList {
   readonly document: Record<string, unknown>;
   readonly revision: string;
   readonly watch?: AgentListWatch;
-  readonly identities?: string;
+  readonly identities?: readonly string[];
+  /** Each record by the agent folder it was read from (the plugin's `agentNames`); absent when the plugin names none. */
+  readonly records?: ReadonlyMap<string, unknown>;
 }
 
+/** Runs `exec.py list` with the given options after `--project-root`. */
+export type AgentListCommand = (options: readonly string[]) => Promise<Record<string, unknown>>;
+
+/** An identity no file has: a watched path not yet measured is always read. */
+const UNMEASURED = "?";
+/** Rounds of part reads while agents keep appearing between a read and the next; then the whole list is read. */
+const PART_ROUNDS = 3;
+
 /** The list's revision and watch from an `agent-list` answer; undefined from a plugin that names no revision. */
-export function keptAgentList(document: Record<string, unknown>, identities?: { readonly watch: AgentListWatch; readonly value: string }): KeptAgentList | undefined {
+export function keptAgentList(document: Record<string, unknown>, measured?: { readonly watch: AgentListWatch; readonly identities: readonly string[] }): KeptAgentList | undefined {
   const revision = document.revision;
   if (document.kind !== "agent-list" || typeof revision !== "string" || !revision) return undefined;
   const watch = agentListWatch(document.watch);
+  const records = namedRecords(document);
   // Identities taken before the plugin read this list still describe it when it names the same files.
-  const same = watch && identities && watch.root === identities.watch.root && watch.paths.length === identities.watch.paths.length
-    && watch.paths.every((path, index) => path === identities.watch.paths[index]);
-  return { document, revision, ...(watch ? { watch } : {}), ...(same ? { identities: identities.value } : {}) };
+  const same = watch && measured && sameWatch(watch, measured.watch);
+  return { document, revision, ...(watch ? { watch } : {}), ...(same ? { identities: measured.identities } : {}), ...(records ? { records } : {}) };
+}
+
+/**
+ * The current list and what to keep of it. `kept` is the last kept list, if any: unchanged watched files return it as
+ * it is; changed session records are read alone when the kept list names its records; otherwise the plugin is asked
+ * with the kept revision and prints the whole list only when it changed.
+ */
+export async function readAgentList(list: AgentListCommand, kept: KeptAgentList | undefined): Promise<{ readonly document: Record<string, unknown>; readonly kept?: KeptAgentList }> {
+  if (!kept) {
+    const document = await list([]);
+    return { document, kept: keptAgentList(document) };
+  }
+  // Taken before asking: a write after this read shows as a difference at the next comparison, never hides.
+  const identities = kept.watch ? await watchedIdentities(kept.watch).catch(() => undefined) : undefined;
+  if (identities !== undefined && kept.identities && sameValues(identities, kept.identities)) return { document: kept.document, kept };
+  const named = identities !== undefined ? namedList(kept) : undefined;
+  const read = named && identities ? await readChangedRecords(list, named, identities) : undefined;
+  if (read) return { document: read.document, kept: read };
+  return readWholeList(list, kept, kept.watch && identities !== undefined ? { watch: kept.watch, identities } : undefined);
+}
+
+/** Asks with the kept revision: the kept list when it is current, else the whole list. */
+async function readWholeList(list: AgentListCommand, kept: KeptAgentList, measured: { readonly watch: AgentListWatch; readonly identities: readonly string[] } | undefined) {
+  const answer = await list(["--known-revision", kept.revision]);
+  if (answer.kind === "agent-list-unchanged" && answer.revision === kept.revision) {
+    return { document: kept.document, kept: { ...kept, ...(measured ? { identities: measured.identities } : {}) } };
+  }
+  const document = answer.kind === "agent-list-unchanged" ? await list([]) : answer;
+  return { document, kept: keptAgentList(document, answer === document ? measured : undefined) };
+}
+
+type NamedList = KeptAgentList & { readonly watch: AgentListWatch; readonly identities: readonly string[]; readonly records: ReadonlyMap<string, unknown> };
+
+function namedList(kept: KeptAgentList): NamedList | undefined {
+  const { watch, identities, records } = kept;
+  return watch && identities && records ? { ...kept, watch, identities, records } : undefined;
+}
+
+/**
+ * Reads only the records whose watched file changed and puts them in the kept list. An agent that appeared since has
+ * no measured file yet: its file is measured and its record read in the next round. Undefined when the plugin's answer
+ * cannot be joined to the kept list; the caller then reads the whole list.
+ */
+async function readChangedRecords(list: AgentListCommand, kept: NamedList, measured: readonly string[]): Promise<NamedList | undefined> {
+  let current = kept, identities = measured;
+  for (let round = 0; round < PART_ROUNDS; round += 1) {
+    const agents = watchedAgents(current.watch);
+    if (!agents) return undefined;
+    const changed = agents.filter((_, index) => identities[index + 1] !== current.identities[index + 1]);
+    const answer = await list(["--known-revision", current.revision, "--part", ...changed.flatMap(agent => ["--agent", agent])]);
+    if (answer.kind === "agent-list-unchanged" && answer.revision === current.revision) return { ...current, identities };
+    const next = joinPart(current, identities, changed, answer);
+    if (!next || !next.identities.includes(UNMEASURED)) return next;
+    const remeasured = await watchedIdentities(next.watch).catch(() => undefined);
+    if (!remeasured) return undefined;
+    current = next;
+    identities = remeasured;
+  }
+  return undefined;
+}
+
+/**
+ * The kept list with a part's records in place of the changed agents' and the part's revision and watch. A watched
+ * file measured before the part was asked keeps that identity; one the kept list did not watch is `UNMEASURED`.
+ */
+function joinPart(current: NamedList, identities: readonly string[], changed: readonly string[], answer: Record<string, unknown>): NamedList | undefined {
+  const watch = answer.kind === "agent-list-part" ? agentListWatch(answer.watch) : undefined;
+  const names = watch && watchedAgents(watch);
+  const part = namedRecords(answer);
+  if (!watch || !names || !part || typeof answer.revision !== "string" || !answer.revision) return undefined;
+  const records = new Map(current.records);
+  for (const agent of changed) records.delete(agent);
+  for (const [agent, record] of part) records.set(agent, record);
+  const byPath = new Map(current.watch.paths.map((path, index) => [path, identities[index]!]));
+  return { document: listDocument(answer, names, records), revision: answer.revision, watch, records,
+    identities: watch.paths.map(path => byPath.get(path) ?? UNMEASURED) };
+}
+
+/** The answer a whole `agent-list` read would print: every listed agent's record, in the plugin's folder order. */
+function listDocument(answer: Record<string, unknown>, names: readonly string[], records: ReadonlyMap<string, unknown>): Record<string, unknown> {
+  const present = names.filter(name => records.has(name));
+  return { ...answer, kind: "agent-list", agents: present.map(name => records.get(name)), agentNames: present };
+}
+
+/** The agent folder of each watched session record (`<agent>/session.json`) after the agents folder (`.`) itself. */
+function watchedAgents(watch: AgentListWatch): readonly string[] | undefined {
+  if (watch.paths[0] !== ".") return undefined;
+  const agents = watch.paths.slice(1).map(path => /^([^/\\]+)\/session\.json$/.exec(path)?.[1]);
+  return agents.every((agent): agent is string => agent !== undefined) ? agents : undefined;
+}
+
+function namedRecords(document: Record<string, unknown>): Map<string, unknown> | undefined {
+  const { agents, agentNames } = document;
+  if (!Array.isArray(agents) || !Array.isArray(agentNames) || agents.length !== agentNames.length) return undefined;
+  if (!agentNames.every((name): name is string => typeof name === "string" && name.length > 0)) return undefined;
+  const records = new Map(agentNames.map((name, index) => [name, agents[index] as unknown]));
+  return records.size === agentNames.length ? records : undefined;
 }
 
 function agentListWatch(value: unknown): AgentListWatch | undefined {
@@ -84,12 +199,20 @@ function agentListWatch(value: unknown): AgentListWatch | undefined {
   return relative.length === paths.length ? { root, paths: relative } : undefined;
 }
 
+function sameWatch(left: AgentListWatch, right: AgentListWatch): boolean {
+  return left.root === right.root && sameValues(left.paths, right.paths);
+}
+
+function sameValues(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
 /**
  * The identity of every watched file (device, inode, size and times, read with `lstat` only); a missing file has one
  * too. The extension only compares it with the last one: what the files are is the plugin's to say.
  */
-export async function watchedIdentities(watch: AgentListWatch): Promise<string> {
-  const identities = await Promise.all(watch.paths.map(async path => {
+export async function watchedIdentities(watch: AgentListWatch): Promise<readonly string[]> {
+  return Promise.all(watch.paths.map(async path => {
     try {
       const file = await lstat(join(watch.root, path), { bigint: true });
       return `${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`;
@@ -98,7 +221,24 @@ export async function watchedIdentities(watch: AgentListWatch): Promise<string> 
       throw error;
     }
   }));
-  return identities.join("|");
+}
+
+/**
+ * The kept list of each project, shared by every client of the same plugin script: the host replaces its client of a
+ * project from time to time, and the new one continues from the list the last one kept instead of reading it whole.
+ */
+const sharedLists = new Map<string, { readonly execPath: string; readonly kept: KeptAgentList }>();
+
+export interface AgentListOwner { readonly execPath: string; readonly projectRoot: string }
+
+export function sharedAgentList(owner: AgentListOwner): KeptAgentList | undefined {
+  const entry = sharedLists.get(owner.projectRoot);
+  return entry?.execPath === owner.execPath ? entry.kept : undefined;
+}
+
+export function keepSharedAgentList(owner: AgentListOwner, kept: KeptAgentList | undefined): void {
+  if (kept) sharedLists.set(owner.projectRoot, { execPath: owner.execPath, kept });
+  else sharedLists.delete(owner.projectRoot);
 }
 
 /** The caches and observations every feature of the client shares. */
@@ -107,8 +247,7 @@ export class ClientState {
   public readonly capabilityCache = new AsyncCache<Capabilities>(30_000);
   public readonly statusCache = new AsyncCache<RunStatus>(0, 64);
   public readonly agentListCache: AsyncCache<Record<string, unknown>>;
-  /** The last `exec.py list`, its revision and the files the plugin named to watch for its change (`listAgentsDocument`). */
-  public agentList?: KeptAgentList;
+  private ownAgentList?: KeptAgentList;
   public readonly childSessionCache = new AsyncCache<readonly ChildAgentSession[]>(0, 64);
   /** Referenced agent IDs the full list also lacked, until the given time; they no longer trigger a list per refresh. */
   public readonly absentSessions = new Map<string, number>();
@@ -131,9 +270,20 @@ export class ClientState {
   public readonly resultPaths = new Map<string, string>();
   public locationPromise?: Promise<RuntimeLocation>;
 
-  public constructor(now: () => number) {
+  /** `agentListOwner` names the plugin script and project whose clients share one kept agent list (`sharedAgentList`). */
+  public constructor(now: () => number, private readonly agentListOwner?: () => AgentListOwner) {
     this.agentListCache = new AsyncCache<Record<string, unknown>>(1_000, 1, now);
     this.observedChildRuns = new ObservedRunCache<ReadonlyMap<string, ChildAgentReference>>(now);
+  }
+
+  /** The last `exec.py list`, its revision and the files the plugin named to watch for its change (`listAgentsDocument`). */
+  public get agentList(): KeptAgentList | undefined {
+    return this.agentListOwner ? sharedAgentList(this.agentListOwner()) : this.ownAgentList;
+  }
+
+  public set agentList(kept: KeptAgentList | undefined) {
+    if (this.agentListOwner) keepSharedAgentList(this.agentListOwner(), kept);
+    else this.ownAgentList = kept;
   }
 
   /** Forget what was observed of runs while they ran: a new binding, conversation or edit point starts over. */

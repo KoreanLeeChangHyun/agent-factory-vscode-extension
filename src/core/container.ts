@@ -22,6 +22,11 @@ export function createContainer(context: vscode.ExtensionContext): Container {
   const requiredVersion: string = context.extension.packageJSON.version;
   const templateRenderer = new ChatTemplateRenderer(context.extensionUri);
   const connections = new AsyncCache<RuntimeConnection>(30_000, 4);
+  // A connection is checked again after 30 s (the plugin may have moved, been updated or stopped running). While it is the
+  // same plugin at the same path, the same client goes on after its check, so its read caches (run records, helper
+  // progress, snapshot read positions, the runtime binding) are kept instead of being read again in full (performance J,
+  // 2026-12-09: every 30 s a new client read the project's shown runs and sessions again, about 20 of each).
+  const clients = new Map<string, { readonly execPath: string; readonly client: AgentFactoryClient }>();
   const connect = async (boundProjectRoot?: string): Promise<RuntimeConnection> => {
     const projectRoot = boundProjectRoot ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!projectRoot) {
@@ -36,13 +41,17 @@ export function createContainer(context: vscode.ExtensionContext): Container {
     return connections.get(key, async () => {
       const location = await locateAgentFactoryExec({ configuredPath, requiredVersion });
       if (!location.available) return location;
-      const client = new AgentFactoryClient(location.execPath, projectRoot, pythonPath, undefined, async () => {
+      const kept = clients.get(key);
+      const client = kept?.execPath === location.execPath ? kept.client : new AgentFactoryClient(location.execPath, projectRoot, pythonPath, undefined, async () => {
         const refreshed = await locateAgentFactoryExec({ configuredPath, requiredVersion });
         if (!refreshed.available) throw new Error(refreshed.diagnostic);
         return refreshed.execPath;
       }, undefined, developmentRoot);
       const diagnosis = await client.diagnose();
-      if (!diagnosis.available) return diagnosis;
+      if (!diagnosis.available) { clients.delete(key); return diagnosis; }
+      clients.delete(key);
+      clients.set(key, { execPath: location.execPath, client });
+      if (clients.size > 4) clients.delete(clients.keys().next().value!);
       return { available: true, client, projectRoot };
     }, (connection) => connection.available);
   };
@@ -69,6 +78,7 @@ export function createContainer(context: vscode.ExtensionContext): Container {
     if (affectsFactoryPaths(event)) {
       configureFactorySoftware(effectiveFactoryPaths());
       connections.deleteWhere(() => true);
+      clients.clear();
       void chatPanels.refreshFactoryDependencies();
     }
     if (event.affectsConfiguration("agentFactory.mainChat.botsEnabled") || event.affectsConfiguration("agentFactory.mainChat.botPrompt")) void chatPanels.refreshBots();

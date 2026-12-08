@@ -173,6 +173,8 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
   private readonly stopsPending = new Set<string>();
   /** The chats already told that the plugin is older than the extension, by the plugin version they were told about. */
   private readonly mismatchTold = new WeakMap<P, string>();
+  /** When a helper list refresh last told the chat list to read the sessions again (`tellListed`). */
+  private listedAt = Number.NEGATIVE_INFINITY;
 
   public constructor(private readonly host: HelpersPort<P, C>) {}
 
@@ -210,9 +212,10 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
       await this.tellMismatch(managed, connection.client);
       if (managed.disposed || managed.sessionTransition || managed.state.agentId !== agentId ||
           managed.state.conversationId !== conversationId || managed.state.projectRoot !== projectRoot || historyRevision !== this.host.historyRevision(managed.state)) return;
+      const wasLoading = this.host.loading(managed);
       managed.activeChildRuns = agents;
       this.host.refreshLoading(managed);
-      this.host.changed();
+      this.tellListed(this.host.loading(managed) !== wasLoading);
       // Helper numbers are the plugin's (project snapshot `helpers`, unit E7); a failed read leaves helpers unnumbered.
       const helperNumbers = workflows ? await connection.client.helperNumbers?.(workflowHelpers(workflows))
         .catch(error => { hostLog.warn("helpers.numbers.failed", { error: describeError(error) }); return undefined; }) : undefined;
@@ -341,6 +344,19 @@ export class HelpersHost<P extends HelperPanel, C extends HelperRuntime<HelperCh
     } finally {
       managed.backgroundContinuation = false;
     }
+  }
+
+  /**
+   * Tells the chat list (the Agent sidebar) that a chat's helpers were read. A chat whose working state changed tells it
+   * at once. Otherwise the refresh only means "read the sessions again", and the sidebar reads every project's sessions
+   * in one call (`screen.py sessions`): one such read per working chat's refresh interval serves every open chat, where
+   * each running chat's own 2-second refresh used to start one (performance J, 2026-12-09: 26 reads in 30 s).
+   */
+  private tellListed(workingChanged: boolean): void {
+    const now = Date.now();
+    if (!workingChanged && now - this.listedAt < AGENT_REFRESH_INTERVAL_MS) return;
+    this.listedAt = now;
+    this.host.changed();
   }
 
   public scheduleAgentList(managed: P, immediate = false): void {

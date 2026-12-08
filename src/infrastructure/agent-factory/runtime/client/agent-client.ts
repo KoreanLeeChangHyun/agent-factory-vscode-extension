@@ -40,7 +40,7 @@ import { MANAGED_ID, readRecord, readRecordOrUndefined } from "../records/record
 import type { ChildAgentSession, ConversationCompaction, ConversationHistory, HandoffStatus, MainAgentSession, MainSessionSummary, RevisionLimitDecision, RunAcceptance, RunResult, RunStatus, RunUpdates, RuntimeImageInput, WorkerCommandResult, WorkerCommandTarget } from "../records/types";
 import { listLogRuns, readRunLogs, type LogCatalog, type LogPage, type LogQuery, type RunLogPorts } from "../runs/logs";
 import * as children from "./children";
-import { ClientState, keptAgentList, watchedIdentities, type Capabilities, type ClientCore, type LatestRunInfo, type RuntimeLocation } from "./client-core";
+import { ClientState, readAgentList, type Capabilities, type ClientCore, type LatestRunInfo, type RuntimeLocation } from "./client-core";
 import * as composer from "./composer";
 import type { PreparedComposerDispatch } from "./composer";
 import * as controlCenter from "./control-center";
@@ -217,7 +217,7 @@ const STABLE_DIRECTORY_MS = 2_000;
 
 export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   /** The connection's caches and observations every feature shares. */
-  public readonly state = new ClientState(() => this.now());
+  public readonly state = new ClientState(() => this.now(), () => ({ execPath: this.execPath, projectRoot: this.projectRoot }));
   /** Screen snapshot reads (refactoring unit E4); the ports are called when used, so tests can replace them. */
   public readonly screen = new ScreenClient({ run: args => this.pluginProcess("screen.py", args), root: () => this.screenRoot() }, () => this.now());
   /** Run and session projections (`screen.py runs`, unit 30 lane 2). */
@@ -263,24 +263,14 @@ export class AgentFactoryClient implements AgentRuntimeClient, ClientCore {
   public sessionSummaries(): Promise<readonly MainSessionSummary[] | undefined> { return conversations.sessionSummaries(this); }
   /**
    * Every agent's session (`exec.py list`). The plugin names the list's revision and the files whose identity holds it:
-   * while they are unchanged the last list is kept without a process; once any differs the plugin is asked with the
-   * revision held and answers `agent-list-unchanged` instead of the whole list when nothing it prints changed. Callers
-   * within a second share one read.
+   * while they are unchanged the last list is kept without a process; once some differ only the changed agents' records
+   * are read and replace theirs (`readAgentList`). The kept list outlives this client: the next client of the same
+   * plugin and project continues from it. Callers within a second share one read.
    */
   public listAgentsDocument(): Promise<Record<string, unknown>> {
     return this.state.agentListCache.get(this.projectRoot, async () => {
-      const kept = this.state.agentList;
-      // Taken before asking: a write after this read shows as a difference at the next comparison, never hides.
-      const identities = kept?.watch ? await watchedIdentities(kept.watch).catch(() => undefined) : undefined;
-      if (kept && identities !== undefined && identities === kept.identities) return kept.document;
-      const measured = kept?.watch && identities !== undefined ? { watch: kept.watch, value: identities } : undefined;
-      const answer = await this.command(["list", "--project-root", this.projectRoot, ...(kept ? ["--known-revision", kept.revision] : [])]);
-      if (kept && answer.kind === "agent-list-unchanged" && answer.revision === kept.revision) {
-        this.state.agentList = { ...kept, ...(measured ? { identities: measured.value } : {}) };
-        return kept.document;
-      }
-      const document = answer.kind === "agent-list-unchanged" ? await this.command(["list", "--project-root", this.projectRoot]) : answer;
-      this.state.agentList = keptAgentList(document, answer === document ? measured : undefined);
+      const { document, kept } = await readAgentList(options => this.command(["list", "--project-root", this.projectRoot, ...options]), this.state.agentList);
+      this.state.agentList = kept;
       return document;
     });
   }

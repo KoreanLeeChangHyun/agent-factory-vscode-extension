@@ -34,6 +34,8 @@ export interface SessionsHost extends PanelHost { readonly centers: ChatCenters 
 
 export class PanelSessions {
   private secureInputWrite: Promise<void> = Promise.resolve();
+  /** Each chat's last observed run status (`run ID \n status`), so a repeated observation is not acted on again. */
+  private readonly observedStatus = new WeakMap<ManagedPanel, string>();
 
   public constructor(private readonly host: SessionsHost) {}
 
@@ -154,7 +156,15 @@ export class PanelSessions {
           void this.host.post(managed.panel, { type: "goal.updated", goal, error });
         },
         onStatusObserved: (status) => {
-          controllerLog.info("run.status", { panelId: managed.state.panelId, agentId: managed.state.agentId, runId: managed.controller?.runId, status });
+          // The followed run's status is read every 750 ms (`chat-runs` follow); the same status of the same run again
+          // changes nothing but the screen's copy, which still gets it. Only a new status is logged and acted on.
+          const observed = `${managed.controller?.runId ?? ""}\n${status}`;
+          if (this.observedStatus.get(managed) === observed) {
+            void this.host.post(managed.panel, { type: "run.observed", status });
+            return;
+          }
+          this.observedStatus.set(managed, observed);
+          controllerLog.info("run.status",{ panelId: managed.state.panelId, agentId: managed.state.agentId, runId: managed.controller?.runId, status });
           if (managed.state.projectRoot && runStatus.settled.includes(status)) this.host.centers.current?.documentsChanged(managed.state.projectRoot);
           if ((status === "completed" || status === "failed") && managed.controller?.runId) this.host.general.notifyRun(managed, status, managed.controller.runId);
           if (status === "completed" || status === "failed") {
