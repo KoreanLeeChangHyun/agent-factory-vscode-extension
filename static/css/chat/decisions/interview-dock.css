@@ -88,7 +88,8 @@
 .interview-dock-table tr.is-chosen td { background: var(--af-selected-background); color: var(--af-selected-foreground); }
 .interview-dock-label { width: 28%; color: var(--af-foreground); font-weight: 600; }
 .interview-dock-label-content { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; }
-.interview-dock-option-name { min-width: 0; word-break: keep-all; }
+/* A name breaks between words only, never inside one; the column widens to the longest word instead. */
+.interview-dock-option-name { min-width: 0; word-break: keep-all; overflow-wrap: normal; }
 .interview-dock-decision { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--af-muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
 .interview-dock-actions { display: flex; flex: none; gap: 2px; }
 
@@ -110,6 +111,9 @@
   background-color: transparent;
   background-position: right 11px center, right 7px center;
   font-weight: 600;
+  /* A narrow header clips the picker's text before its arrow instead of letting it run over the next controls. */
+  overflow: clip;
+  overflow-clip-margin: content-box;
   text-overflow: ellipsis;
   cursor: pointer; }
 .interview-dock-header.has-picker .interview-picker:hover { background-color: var(--af-hover-background); }
@@ -120,10 +124,11 @@
 .interview-picker[hidden] { display: none; }
 
 
+/* A narrow box keeps one header row: the picker or title gives way with an ellipsis, so skip, stop and close stay on
+   the right of the same row (사용자님 2026-12-08). */
 @media (max-width: 520px) {
-  .interview-dock-header { flex-wrap: wrap; }
-  .interview-dock-fold { flex: 1 1 110px; }
-  .interview-dock-header .interview-picker { flex-basis: 140px; }
+  .interview-dock-header.has-picker .interview-picker { min-width: 48px; }
+  .interview-dock-actions .interview-dock-action { padding-inline: 4px; }
 }
 
 /* The interview window with no interview in progress (Human 2026-11-15, message 5303f26f). */

@@ -241,6 +241,11 @@ async function checkInterviewChoices(page) {
     await page.setViewportSize(viewport);
     const closeBox = await page.locator('.interview-dock-close').boundingBox();
     assert.ok(closeBox && closeBox.x >= 0 && closeBox.x + closeBox.width <= viewport.width);
+    // A narrow header stays one row: the picker gives way and never runs over the progress badge.
+    const foldBox = await page.locator('.interview-dock-fold').boundingBox();
+    assert.ok(Math.abs((closeBox.y + closeBox.height / 2) - (foldBox.y + foldBox.height / 2)) < 6, 'Close stays on the header row at ' + viewport.width);
+    const pickerRight = await page.locator('.interview-picker').evaluate(node => node.getBoundingClientRect().right);
+    assert.ok(pickerRight <= (await page.locator('.interview-dock-progress').boundingBox()).x + 1, 'Picker ends before the progress badge');
   }
 
   await emit({ ...selectedAnswer, type: 'chat.started' });
