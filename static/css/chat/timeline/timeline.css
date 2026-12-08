@@ -88,6 +88,11 @@
 .empty-state[hidden] {
   display: none; }
 
+/* The timeline keeps a stable scrollbar gutter on the right; while the welcome screen shows, the same gutter on the left keeps
+   it centred in the panel (Human 2026-12-05, message 04c3bb25: "중앙 정렬 하도록"). */
+.timeline:has(> .empty-state:not([hidden])) {
+  --af-scrollbar-gutter: stable both-edges; }
+
 .timeline:has(> .history-feedback:not([hidden])) > .empty-state {
   min-height: 0;
   flex: 1 0 auto; }
@@ -647,12 +652,12 @@ details.owner-room-event[open] > .owner-room-text { flex-basis: 100%; margin-top
 .answer-copy-inline > .answer-copy-rail { position: absolute; top: -3px; right: 6px; z-index: 1; width: auto; min-height: 0; margin: 0; padding: 0; }
 .answer-copy-clear { padding-right: 38px; }
 .answer-fork-host .answer-copy-clear { padding-right: 64px; }
+.answer-regenerate-host .answer-copy-clear { padding-right: 90px; }
 /* Provider image artifacts are independent of assistant Markdown/report cards. */
 .generated-image { margin: 8px 0; }
 .generated-image img { display: block; max-width: 100%; height: auto; }
 .generated-image figcaption { margin-top: 4px; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .generated-image[data-delivery="failed"] figcaption { color: var(--vscode-errorForeground); }
-.answer-regenerate-host .answer-copy-clear { padding-right: 90px; }
 
 /* A sent message waiting for its turn: shown in place, muted, with its state and withdrawal actions on the same row
    as a sent message's copy button, so the row keeps its height when the message starts. */
