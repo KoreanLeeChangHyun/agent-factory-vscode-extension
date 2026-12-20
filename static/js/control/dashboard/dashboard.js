@@ -421,7 +421,7 @@
       options(metric, ["inputTokens", "outputTokens", "cachedInputTokens"].map(key => [key, t("dashboard." + key)]), filters.metric);
       metric.addEventListener("change", () => { filters.metric = metric.value; save(); render(); }); metricLabel.append(metric); heading.append(metricLabel); chart.append(heading); body.append(chart);
       heading.insertBefore(tokenLegend(data.providerGroups(selected.runs).map(group => ({ provider: group.provider, tokens: group.summary.tokens[filters.metric].value }))), metricLabel);
-      const buckets = data.series(selected.runs, filters.unit, selected.bounds);
+      const buckets = data.compactSeries(selected.runs, filters.unit, selected.bounds);
       const plotFrame = node("div", undefined, "dashboard-plot-frame dashboard-project-plot"); chart.append(plotFrame);
       if (!buckets.length || buckets.every(bucket => bucket.summary.tokens[filters.metric].value === null)) {
         plotFrame.append(node("p", t(!buckets.length ? selected.runs.length ? "dashboard.noDatedRecords" : "dashboard.emptyUsage" : "dashboard.noMeasuredTokens"), "dashboard-data-note"));
@@ -450,11 +450,21 @@
         chart.append(svgNode("line", { x1: left, y1: y, x2: left + width, y2: y, class: "dashboard-grid-line" }));
         chart.append(svgNode("text", { x: left - 10, y: y + 4, "text-anchor": "end", class: "dashboard-axis-label" }, (max * index / 4).toLocaleString(language, { notation: "compact", maximumFractionDigits: 1 })));
       }
-      const step = width / buckets.length, tickEvery = Math.max(1, Math.ceil(buckets.length / Math.max(2, Math.floor(width / (filters.unit === "hour" ? 100 : 72)))));
-      buckets.forEach((bucket, index) => {
-        const metric = bucket.summary.tokens[filters.metric], value = metric.value, x = left + step * index;
+      // Buckets are compact: a run of empty units is one gap entry spanning its slots on the full time axis.
+      const slots = buckets.at(-1).index + buckets.at(-1).slots, step = width / slots, tickEvery = Math.max(1, Math.ceil(slots / Math.max(2, Math.floor(width / (filters.unit === "hour" ? 100 : 72)))));
+      const bucketLabel = at => new Date(at).toISOString().slice(0, filters.unit === "month" ? 7 : filters.unit === "hour" ? 13 : 10).replace("T", " ");
+      for (const bucket of buckets) {
+        const metric = bucket.summary.tokens[filters.metric], value = metric.value, x = left + step * bucket.index;
+        if (bucket.gap) {
+          // One element per empty period; its tooltip names the whole period and that it has no records.
+          const period = bucket.slots > 1 ? bucketLabel(bucket.at) + " – " + bucketLabel(bucket.lastAt) : bucketLabel(bucket.at);
+          const group = svgNode("g", { "data-bucket-gap": String(bucket.at), "data-bucket-slots": String(bucket.slots), class: "dashboard-chart-bucket dashboard-chart-gap" });
+          group.append(svgNode("title", {}, period + " UTC · " + t("dashboard.recordCount", number(0))), svgNode("rect", { x, y: top, width: Math.max(step * bucket.slots, 0.1), height: height + 4, class: "dashboard-chart-hit" }));
+          chart.append(group);
+          continue;
+        }
         const barWidth = Math.max(0.1, Math.min(step * 0.64, 40)), barX = x + (step - barWidth) / 2;
-        const label = new Date(bucket.at).toISOString().slice(0, filters.unit === "month" ? 7 : filters.unit === "hour" ? 13 : 10).replace("T", " ");
+        const label = bucketLabel(bucket.at);
         const group = svgNode("g", { "data-bucket": String(bucket.at), class: "dashboard-chart-bucket" });
         const description = label + " UTC · " + t("dashboard." + filters.metric) + ": " + metricText(metric, bucket.runs.length);
         group.append(svgNode("title", {}, description));
@@ -478,11 +488,13 @@
           if (metric.complete < bucket.runs.length) group.append(svgNode("rect", { x: barX, y: top + height - Math.max(barHeight, 1), width: barWidth, height: Math.max(barHeight, 1), fill: "url(#dashboard-partial-pattern)" }));
         } else if (bucket.runs.length) group.append(svgNode("text", { x: x + step / 2, y: top + height - 5, "text-anchor": "middle", class: "dashboard-axis-label" }, "?"));
         chart.append(group);
-        if (index % tickEvery === 0) {
-          const text = filters.unit === "hour" ? label.slice(5) + ":00" : filters.unit === "month" ? label : label.slice(5);
-          chart.append(svgNode("text", { x: Math.min(x + step / 2, left + width - 30), y: 92, "text-anchor": "middle", class: "dashboard-axis-label" }, text));
-        }
-      });
+      }
+      // Ticks follow the time axis, not the entries, so gaps keep the same tick spacing and labels.
+      for (let index = 0; index < slots; index += tickEvery) {
+        const label = bucketLabel(data.advance(buckets[0].at, filters.unit, index)), x = left + step * index;
+        const text = filters.unit === "hour" ? label.slice(5) + ":00" : filters.unit === "month" ? label : label.slice(5);
+        chart.append(svgNode("text", { x: Math.min(x + step / 2, left + width - 30), y: 92, "text-anchor": "middle", class: "dashboard-axis-label" }, text));
+      }
       if (buckets.some(bucket => bucket.summary.tokens[filters.metric].value !== null && bucket.summary.tokens[filters.metric].complete < bucket.runs.length)) container.querySelector(".dashboard-section-header h2")?.append(helpTip(t("dashboard.partialBars")));
       plotFrame.append(chart);
       const note = node("p", t("dashboard.utc"), "dashboard-data-note dashboard-chart-note dashboard-notice"); note.title = note.textContent; container.append(note);

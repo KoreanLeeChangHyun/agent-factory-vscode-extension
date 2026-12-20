@@ -19,7 +19,8 @@ const baselinePath = join(root, "scripts", "check-boundaries.baseline.json");
 /** Lines above which a source file has more than one feature in it; existing larger files are recorded ceilings. */
 export const SIZE_LIMIT = 800;
 /** Run and loop statuses whose sets must come from one vocabulary, not be listed again where they are judged. */
-const STATUSES = ["completed", "failed", "cancelled", "needs-human-decision", "runtime-error"];
+const STATUS_PATTERNS = ["completed", "failed", "cancelled", "needs-human-decision", "runtime-error"]
+  .map(status => new RegExp(`["']${status}["']`));
 /** The vocabulary's homes: the host module and the webview script loaded from it (target of migration unit E0). */
 const STATUS_HOMES = new Set(["src/common/run-status.ts", "static/js/rules/run-status.js"]);
 /** Code files one directory may hold (entry files excluded) before it must split into sub-feature folders. */
@@ -142,8 +143,8 @@ export function inspect() {
       const text = stripComments(raw);
       let count = 0;
       for (const match of text.matchAll(/[[{(]([^[\]{}()]{0,400})[\]})]/g)) {
-        const listed = STATUSES.filter(status => new RegExp(`["']${status}["']`).test(match[1]));
-        if (listed.length >= 2 && /^\s*["']/.test(match[1])) count++;
+        if (!/^\s*["']/.test(match[1])) continue;
+        if (STATUS_PATTERNS.filter(pattern => pattern.test(match[1])).length >= 2) count++;
       }
       if (count) statusSets.push(`${file} x${count}`);
     }

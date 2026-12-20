@@ -76,7 +76,8 @@
     if (unit !== "month") return at + (unit === "hour" ? 3600000 : DAY);
     const date = new Date(at); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
   }
-  function series(runs, unit, range = {}) {
+  // Bucket start -> runs, with the first and last bucket start of the axis.
+  function bucketRuns(runs, unit, range) {
     const groups = new Map();
     for (const run of unique(runs)) {
       const at = time(run);
@@ -85,14 +86,56 @@
       if (!groups.has(start)) groups.set(start, []);
       groups.get(start).push(run);
     }
-    if (!groups.size) return [];
-    const starts = [...groups.keys()], result = [];
+    if (!groups.size) return null;
+    const starts = [...groups.keys()];
     const from = floor(range.from ?? starts.reduce((a, b) => Math.min(a, b), Infinity), unit), last = floor(range.to === undefined ? starts.reduce((a, b) => Math.max(a, b), -Infinity) : range.to - 1, unit);
+    return { groups, from, last };
+  }
+  const clip = (at, unit, range) => ({ from: Math.max(at, range.from ?? at), to: Math.min(next(at, unit), range.to ?? next(at, unit)) });
+  function series(runs, unit, range = {}) {
+    const axis = bucketRuns(runs, unit, range);
+    if (!axis) return [];
+    const { groups, from, last } = axis, result = [];
     for (let at = from; at <= last; at = next(at, unit)) {
       const values = groups.get(at) || [];
-      result.push({ from: Math.max(at, range.from ?? at), to: Math.min(next(at, unit), range.to ?? next(at, unit)), at,
-        runs: values, summary: summary(values) });
+      result.push({ ...clip(at, unit, range), at, runs: values, summary: summary(values) });
     }
+    return result;
+  }
+  // The start of the bucket `count` units after the aligned start `at`.
+  function advance(at, unit, count) {
+    if (unit !== "month") return at + count * (unit === "hour" ? 3600000 : DAY);
+    const date = new Date(at); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + count, 1);
+  }
+  function slotsBetween(from, to, unit) {
+    if (unit !== "month") return Math.round((to - from) / (unit === "hour" ? 3600000 : DAY));
+    const a = new Date(from), b = new Date(to);
+    return (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + b.getUTCMonth() - a.getUTCMonth();
+  }
+  // The same time axis as series(), but each run of consecutive empty buckets is one
+  // gap entry instead of one entry per unit, so a long sparse range costs only its records.
+  // Every entry carries its axis position: `index` (first slot) and `slots` (bucket count).
+  // Occupied entries equal the series() bucket at the same start; a gap also names its
+  // last bucket start (`lastAt`) and covers from its first bucket to the next entry.
+  function compactSeries(runs, unit, range = {}) {
+    const axis = bucketRuns(runs, unit, range);
+    if (!axis) return [];
+    const { groups, from, last } = axis, result = [], empty = summary([]);
+    let cursor = from, index = 0;
+    const gap = until => {
+      const slots = slotsBetween(cursor, until, unit);
+      if (slots <= 0) return;
+      result.push({ from: clip(cursor, unit, range).from, to: Math.min(until, range.to ?? until), at: cursor, lastAt: advance(cursor, unit, slots - 1),
+        index, slots, gap: true, runs: [], summary: empty });
+      index += slots;
+    };
+    for (const at of [...groups.keys()].filter(at => at >= from && at <= last).sort((a, b) => a - b)) {
+      gap(at);
+      const values = groups.get(at);
+      result.push({ ...clip(at, unit, range), at, index, slots: 1, runs: values, summary: summary(values) });
+      index++; cursor = next(at, unit);
+    }
+    gap(next(last, unit));
     return result;
   }
   const providerKey = value => ({ openai: "codex", anthropic: "claude", google: "antigravity", gemini: "antigravity" }[value] || value || "unknown");
@@ -221,5 +264,5 @@
     const observations = observationIndex(analysis);
     return { ...resourceActivity(selected, analysis, observations), ...questionActivity(selected, questionAttribution(allRuns, observations), observations) };
   }
-  root.AgentFactoryUsageData = { fields, valid, unique, summary, time, bounds, select, groups, series, providerKey, matchesProviders, providerGroups, accountHistory, composition, activity, resourceActivity, questionComparison, UNKNOWN };
+  root.AgentFactoryUsageData = { fields, valid, unique, summary, time, bounds, select, groups, series, compactSeries, advance, providerKey, matchesProviders, providerGroups, accountHistory, composition, activity, resourceActivity, questionComparison, UNKNOWN };
 })(globalThis);

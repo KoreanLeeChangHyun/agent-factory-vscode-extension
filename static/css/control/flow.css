@@ -565,8 +565,9 @@ body:not([data-control-view="flow"]) #control-tools > .work-owner-bar { display:
 .work-owner-detach svg { width: 12px; height: 12px; }
 .work-owner-detach:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
 .work-owner-detach + .work-owner-close { margin-inline-start: 2px; }
-/* Without × (the chat's first session) the reset keeps ×'s place (its width, margin and the header gap) free, so the resets line up. */
-.work-owner-reset:last-child { margin-inline-end: 26px; }
+/* Without detach and × (the chat's first session) the reset keeps their places (each 18px wide, 2px margin and the 6px header gap)
+   free, so the resets line up. */
+.work-owner-reset:last-child { margin-inline-end: 52px; }
 /* Compact now, beside ↺ and as quiet: the pair moves to the header's end together. Off while the owner works or when its
    provider cannot compact; it turns while compacting. */
 .work-owner-compact { flex: none; display: inline-flex; align-items: center; justify-content: center; margin-inline-start: auto; width: 18px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--vscode-descriptionForeground); cursor: pointer; }
@@ -642,7 +643,7 @@ body:not([data-control-view="flow"]) #control-tools > .work-owner-bar { display:
 /* The button follows the owner's buttons in the document (Tab reaches ■ first); it is drawn in the model column. */
 .work-tree.work-queries .work-session-head:has(> button.work-owner-model) > :is(.work-fold, .work-owner-state, .work-session-kind, .work-session-name, .work-owner-status) { order: -2; }
 .work-tree.work-queries .work-session-head > button.work-owner-model { order: -1; }
-.work-tree.work-queries .work-session-head > .work-owner-reset:has(+ button.work-owner-model:last-child) { margin-inline-end: 26px; }
+.work-tree.work-queries .work-session-head > .work-owner-reset:has(+ button.work-owner-model:last-child) { margin-inline-end: 52px; }
 .work-tree.work-queries .work-session-head > button.work-owner-model:hover { background: var(--vscode-toolbar-hoverBackground); box-shadow: 0 0 0 2px var(--vscode-toolbar-hoverBackground); }
 .work-tree.work-queries .work-session-head > button.work-owner-model:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .work-tree.work-queries .work-session-head > button.work-owner-model[aria-expanded="true"] { background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); box-shadow: 0 0 0 2px var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); }

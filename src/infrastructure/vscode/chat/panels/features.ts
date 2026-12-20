@@ -241,6 +241,10 @@ export function conductors(host: FeaturesHost): ConductorChats<ManagedPanel> {
       const connection = await host.connectRuntime(root).catch(() => ({ available: false as const }));
       return connection.available ? connection.client.listSessions().then(list => list.find(session => session.agentId === agentId)?.model, () => undefined) : undefined;
     },
+    sessionExists: async (root, agentId) => {
+      const connection = await host.connectRuntime(root).catch(() => ({ available: false as const }));
+      return connection.available ? connection.client.listSessions().then(list => list.some(session => session.agentId === agentId), () => undefined) : undefined;
+    },
     flows: root => {
       // The owner window's flow records of the project: its live store once open, else the saved global state.
       if (host.centers.current) return host.centers.current.flowRecords(root);
@@ -360,6 +364,7 @@ export function chatPanels(host: FeaturesHost): ChatPanelsHost<ManagedPanel> {
     running: panel => host.tabLoading(panel),
     busy: panel => host.panelActivity(panel),
     listed: state => !host.isConductorChat(state) || host.conductors.enabled(state.projectRoot),
+    pinned: state => host.isConductorChat(state),
     internalSession: (agentId, known) => isInternalMainSession(agentId, known),
     agentDeleted: (client, state) => { host.helpers.forget(client as AgentRuntimeClient); host.invalidateProjectHistory(state); },
     projectTasksChanged: async selected => {

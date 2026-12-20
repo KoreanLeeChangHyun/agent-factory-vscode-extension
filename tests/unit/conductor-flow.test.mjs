@@ -663,6 +663,48 @@ test('explicit continuation and ledger-linked reports refresh the original query
   assert.equal(owner.queries[0].resultText, 'Integrated task result');
 });
 
+test('a report that receives an earlier result keeps its inherited links for the next query', () => {
+  const report = message => ({ ...route(message), request: '[Engine workflow result — not a new Human request] result' });
+  const id = message => JSON.stringify(['message', 'chat', message]);
+  const snapshot = chat([]);
+  snapshot.routes = [route('query'), report('first'), report('second'), report('unrelated')];
+  snapshot.outputs = snapshot.routes.map(({ messageId }) => ({
+    id: messageId, runs: [run('run-' + messageId, messageId)]
+  }));
+  const resultRun = { kind: 'report', agentId: 'main-a', runId: 'run-second' };
+  const graph = build({ chats: [snapshot], tracked: [
+    { id: id('first'), runs: [resultRun] },
+    { id: id('query'), runs: [{ ...resultRun, agentId: 'other' }, resultRun, resultRun] }
+  ] });
+  const output = message => graph.nodes.find(node => node.kind === 'output' && node.identity === message);
+  for (const [message, expected] of [
+    ['first', ['first', 'query']], ['second', ['second', 'first', 'query']], ['unrelated', ['unrelated']]
+  ]) {
+    assert.deepEqual(output(message).requests, expected.map(id));
+    assert.deepEqual(graph.edges.find(edge => edge.to === output(message).id).requests, expected.map(id));
+  }
+  assert.equal(graph.nodes.find(node => node.id === id('query')).runId, 'run-second');
+});
+
+test('linking independent ledger reports scans the graph a bounded number of times', () => {
+  let visited = 0;
+  class CountingMap extends Map {
+    *values() { for (const value of super.values()) { visited++; yield value; } }
+  }
+  const isolated = vm.createContext({ Map: CountingMap, AgentFactoryRunStatus });
+  vm.runInContext(flowSource, isolated);
+  const size = 100, routes = [], outputs = [], tracked = [];
+  for (let i = 0; i < size; i++) {
+    const message = 'report-' + i, runId = 'run-' + i;
+    routes.push({ ...route(message), request: '[Engine workflow result — not a new Human request] result' });
+    outputs.push({ id: message, runs: [run(runId, message)] });
+    tracked.push({ id: 'query-' + i, runs: [{ kind: 'report', agentId: 'main-a', runId }] });
+  }
+  const graph = isolated.AgentFactoryConductorFlowModel({ chats: [{ chatId: 'chat', routes, outputs }], tracked });
+  assert.equal(graph.nodes.filter(node => node.tracked && node.runId).length, size);
+  assert.ok(visited < 20 * (graph.nodes.length + graph.edges.length), 'A report must not rescan every node or edge');
+});
+
 test('an execution without a recorded message stays reachable without inventing a user query', () => {
   const snapshot = chat([{ ...run('unbound-run'), messageIds: [], request: 'Work result report' }]); snapshot.routes = [];
   const model = build({ chats: [snapshot] });

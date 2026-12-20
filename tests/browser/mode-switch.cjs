@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 // The Conductor/Performer button and the separate conductor and performer settings (Human request 2026-10-18,
 // message 50aa05d8). Performer mode runs with its own direct settings, apart from the Conductor's and from every
 // delegated profile; the composer edits only the current mode's settings (Human request 2026-10-19, message 82b9a0a9).
+// The floating companion is the top layer and may cover composer menus by design (companion.cjs), so these
+// composer checks run with the companion off.
 async function checkModeSwitch(page) {
   const fs = require('node:fs'), path = require('node:path');
   const artifactDir = artifactDirectory('mode-switch', process.env.AF_MODE_ARTIFACT_DIR);
@@ -12,7 +14,7 @@ async function checkModeSwitch(page) {
   const messages = type => page.evaluate(type => window.sentMessages.filter(m => m.type === type), type);
   const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['orchestrate', 'work', 'work-verification'] };
   const initialize = (extra = {}) => emit({ type: 'host.initialize', panelId: 'mode-switch', role: 'main', locale: 'ko', runtimeAvailable: true, running: false,
-    statusItems: [], queueCount: 0, model: 'gpt-6-astra', reasoning: 'medium',
+    statusItems: [], queueCount: 0, model: 'gpt-6-astra', reasoning: 'medium', botsEnabled: false,
     agentModels: { direct: { model: 'gpt-6.1-sol', reasoningEffort: 'high', fast: false }, work: { model: 'gpt-6-luna', reasoningEffort: 'xhigh' },
       workLight: { model: 'gpt-6-luna', reasoningEffort: 'high' }, verification: { model: 'claude-opus-5-5', reasoningEffort: 'high' } },
     capabilities: { submit: capability, send: capability }, ...extra });
@@ -157,7 +159,7 @@ async function checkSoloistProviders(page) {
   const messages = type => page.evaluate(type => window.sentMessages.filter(m => m.type === type), type);
   const capability = { model: true, reasoning: true, fast: true, taskModes: ['direct', 'orchestrate'] };
   const initialize = extra => emit({ type: 'host.initialize', panelId: 'soloist-providers', role: 'main', locale: 'ko', runtimeAvailable: true, running: false,
-    statusItems: [], queueCount: 0, reasoning: 'medium', fastMode: false,
+    statusItems: [], queueCount: 0, reasoning: 'medium', fastMode: false, botsEnabled: false,
     agentModels: { direct: { model: 'gpt-6.1-sol', reasoningEffort: 'high', fast: false } }, ...extra });
   await page.setViewportSize({ width: 795, height: 900 });
   await page.evaluate(() => { document.documentElement.dataset.hostLanguage = 'ko'; });
@@ -256,9 +258,10 @@ async function checkProjectChatKinds(page) {
       assert.ok(layout.bottom <= layout.triggerTop - 7 && layout.top >= 11, 'The popup opens above the trigger: ' + JSON.stringify(layout));
       const composer = await page.locator('.composer').boundingBox();
       assert.ok(Math.abs(layout.left - composer.x) <= 1 && Math.abs(layout.right - composer.x - composer.width) <= 1 && layout.triggerVisible, 'The popup follows composer edges and leaves its trigger reachable: ' + JSON.stringify(layout));
+      // A conductor chat chooses the Conductor only; owners keep their own models (Human 2026-11-30).
       assert.deepEqual(await menu.locator('.agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), conductorChat
-        ? ['router', 'main', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification'] : ['direct']);
-      assert.equal(await menu.locator('[data-agent-role="' + (conductorChat ? 'main' : 'direct') + '"] .agent-model-name').textContent(), conductorChat ? '담당자' : '단독자');
+        ? ['router'] : ['direct']);
+      assert.equal(await menu.locator('[data-agent-role="' + (conductorChat ? 'router' : 'direct') + '"]').getAttribute('aria-label'), conductorChat ? '지휘자' : '단독자');
       await page.screenshot({ path: path.join(artifactDir, (conductorChat ? 'conductor' : 'soloist') + '-' + width + '.png') });
       await page.locator('#model-button').click();
       assert.equal(await menu.isVisible(), false, 'The same button closes the popup');
@@ -269,13 +272,16 @@ async function checkProjectChatKinds(page) {
   for (const conductorChat of [true, false]) {
     await initialize({ conductorChat });
     assert.deepEqual(await page.locator('#model-menu .agent-model-row').evaluateAll(rows => rows.map(row => row.dataset.agentRole)), conductorChat
-      ? ['router', 'main', 'explore', 'workLight', 'work', 'scribe', 'designer', 'verification'] : ['direct'],
+      ? ['router'] : ['direct'],
     'An open menu follows the restored chat identity');
   }
   await page.setViewportSize({ width: 465, height: 556 });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const moved = await page.locator('#model-menu').boundingBox(), trigger = await page.locator('.composer-actions').boundingBox();
-  assert.ok(Math.abs(moved.y + moved.height - trigger.y + 8) < 1, 'An open popup stays anchored after resizing: ' + JSON.stringify({ moved, trigger }));
+  // The popup sits above the composer actions, or above a visible run status line so that state stays readable.
+  const moved = await page.locator('#model-menu').boundingBox(), anchor = await page.evaluate(() => Math.min(
+    document.querySelector('.composer-actions').getBoundingClientRect().top,
+    ...['agent-progress', 'input-feedback'].map(id => document.getElementById(id)).filter(line => line && !line.hidden && line.getClientRects().length).map(line => line.getBoundingClientRect().top)));
+  assert.ok(Math.abs(moved.y + moved.height - anchor + 8) < 1, 'An open popup stays anchored after resizing: ' + JSON.stringify({ moved, anchor }));
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#model-menu').isVisible(), false);
   assert.equal(await page.locator('#model-button').evaluate(element => element === document.activeElement), true, 'Escape restores focus to the trigger');

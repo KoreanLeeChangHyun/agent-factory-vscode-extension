@@ -109,6 +109,8 @@ export type OwnersHostMessage =
   | { readonly type: "direct.result"; readonly self: string; readonly with?: string; readonly names: Readonly<Record<string, string>>;
       readonly conversations?: readonly DirectConversation[]; readonly entries?: readonly TeamRoomEntry[]; readonly error?: string }
   | { readonly type: "session.bound"; readonly agentId: string; readonly reset?: boolean; readonly conversationId?: string }
+  /** The runtime no longer has the chat's session: the chat is released from it and keeps what the view still shows. */
+  | { readonly type: "session.detached"; readonly agentId: string }
   /** A session left this conductor chat as a single: the chat stops showing its questions and answers (its runs). */
   | { readonly type: "timeline.forget"; readonly agentId: string; readonly runIds: readonly string[] }
   /** The answer to `session.join`: the chat closes when it joined; otherwise why not. */

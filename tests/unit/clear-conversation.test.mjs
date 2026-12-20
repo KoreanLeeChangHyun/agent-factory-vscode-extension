@@ -152,3 +152,40 @@ test('reset remains available with running, queued, pending-decision and unbound
     assert.equal(posted[0].type, 'conversation.clear');
   }
 });
+
+test('a chat released from its removed session keeps its timeline through the next host.initialize', () => {
+  // Human 2026-12-06 (b74a0a48): the host sends session.detached before host.initialize without an agent.
+  const detached = script.slice(script.indexOf('      case "session.detached":'), script.indexOf('      case "conversation.clearing":'));
+  const handler = script.slice(script.indexOf('      case "host.initialize":'), script.indexOf('      case "syntax.theme":'));
+  const resetHelper = script.slice(script.indexOf('  function resetConversationState()'), script.indexOf('  function renderSettingMenu('));
+  const timeline = [{ type: 'user', text: 'kept question' }, { type: 'assistant', text: 'kept answer' }];
+  const state = { panelId: 'panel', agentId: 'main-gone', conversationId: 'conversation-gone', historyNextBefore: 'run-1', timeline, pendingRequests: [],
+    startedMessageIds: [], secureMessageIds: [], workUnits: {}, childAgents: [] };
+  let persisted = 0;
+  const context = {
+    messageViewStates: new Map(), currentTaskFlows: () => [], scheduleTimelineRender() {}, state, message: { type: 'session.detached', agentId: 'other-session' },
+    document: { body: { dataset: {} }, getElementById: () => ({ style: {} }) }, currentCapabilities: () => ({}), appendNotice() {}, safeCount: value => value,
+    safeCountOrUndefined: value => value, safePercentOrUndefined: value => value, safeResetsAtOrUndefined: value => value, normalizeModel: value => value,
+    normalizeAgentFastModes: () => ({}), normalizeSettingValue: value => value, normalizeStatusItems: value => value, updateModeControls() {}, renderTimeline() {},
+    renderStatusBar() {}, renderStatusCatalog() {}, updateRunControls() {}, receiveBotPrompt() {}, receiveBotCharacter() {}, renderBotModels() {}, renderShortcuts() {},
+    botMenu: { querySelectorAll: () => [] }, factoryBot: { classList: { toggle() {} } }, persist() { persisted++; }, vscode: { postMessage() {} },
+    settingOptions: { reasoning: [] }, Date
+  };
+  const run = () => runInNewContext(`{ let nativeGoal = null; let goalError; let followLatest = true;\n${resetHelper}\nswitch (message.type) {\n${detached}\n${handler}\n} }`, context);
+  // Another session's release leaves this chat alone.
+  run();
+  assert.equal(state.agentId, 'main-gone');
+  assert.equal(persisted, 0);
+  context.message = { type: 'session.detached', agentId: 'main-gone' };
+  run();
+  assert.equal(state.agentId, undefined);
+  assert.equal(state.conversationId, undefined);
+  assert.equal(state.historyNextBefore, undefined);
+  assert.equal(persisted, 1);
+  context.message = { type: 'host.initialize', panelId: 'panel', title: 'Main', role: 'main', projectName: 'project', runtimeAvailable: true,
+    capabilities: { send: {} }, running: false, fastMode: false, queueCount: 0, statusItems: [] };
+  run();
+  assert.equal(state.timeline, timeline);
+  assert.equal(state.timeline.length, 2);
+  assert.equal(state.agentId, undefined);
+});

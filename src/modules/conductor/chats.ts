@@ -62,6 +62,8 @@ export interface ConductorChatsPort<P extends ConductorChatPanel> {
   designation: Pick<DesignationHost, "command" | "kept">;
   /** The model the runtime lists for a Main session of the project, if any. */
   sessionModel(projectRoot: string, agentId: string): Promise<string | undefined>;
+  /** Whether the runtime lists the Main session: false only when it answered without it, undefined when it could not answer. */
+  sessionExists(projectRoot: string, agentId: string): Promise<boolean | undefined>;
   /** The owner window's flow records of the project. */
   flows(projectRoot: string): readonly ConductorFlowRecord[];
   /** Shows demoted conductors in the owner window; answers the chats whose records changed. */
@@ -185,11 +187,25 @@ export class ConductorChats<P extends ConductorChatPanel> {
   private async list(projectRoot: string, chatId: string): Promise<void> {
     const live = this.host.panel(chatId);
     if ((live && !live.disposed) || this.host.savedAgents().some(entry => entry.panelId === chatId) || this.host.deleted(chatId)) return;
-    const agentId = recordedConductors(this.host.flows(projectRoot).filter(flow => flow.chatId === chatId), () => true)[0]?.agentId;
+    const agentId = await this.recordedSession(projectRoot, chatId);
     const model = agentId ? await this.host.sessionModel(projectRoot, agentId) : undefined;
     await this.host.remember({ panelId: chatId, title: CONDUCTOR_CHAT_TITLE, role: "main", projectRoot, ...(agentId ? { agentId } : {}),
       ...(model ? { model } : {}) } as ChatPanelState);
     hostLog.info("conductor.listRestored", { projectRoot, panelId: chatId, agentId });
+  }
+
+  /**
+   * The session a chat missing from the chat list reopens with: the designation's, else its flow record's first session.
+   * A session the runtime answers it no longer has is not attached again (사용자님 2026-12-06, b74a0a48: the deleted
+   * conductor session came back with the restored list entry and failed on every open); the chat then reopens before its
+   * first session. When the runtime cannot answer, the recorded session is kept and the chat's own start checks it.
+   */
+  private async recordedSession(projectRoot: string, chatId: string): Promise<string | undefined> {
+    const designated = this.designations.chatId(projectRoot) === chatId ? this.designations.agentId(projectRoot) : undefined;
+    const agentId = designated ?? recordedConductors(this.host.flows(projectRoot).filter(flow => flow.chatId === chatId), () => true)[0]?.agentId;
+    if (!agentId || await this.host.sessionExists(projectRoot, agentId).catch(() => undefined) !== false) return agentId;
+    hostLog.info("conductor.session.missing", { projectRoot, panelId: chatId, agentId });
+    return undefined;
   }
 
   /** Repeats the repair until the runtime answers, so a demotion deferred while it was unreachable is not left undone. */
@@ -218,7 +234,7 @@ export class ConductorChats<P extends ConductorChatPanel> {
       return;
     }
     const saved = this.host.savedAgents().find(entry => entry.panelId === id);
-    const agentId = saved?.agentId ?? recordedConductors(this.host.flows(projectRoot).filter(flow => flow.chatId === id), () => true)[0]?.agentId;
+    const agentId = saved?.agentId ?? await this.recordedSession(projectRoot, id);
     const alias = agentId ? [...this.host.panels()].find(panel => !panel.disposed && panel.state.panelId !== id && (panel.state.role ?? "main") === "main"
       && panel.state.agentId === agentId && this.host.sameProject(panel.state, { projectRoot } as ChatPanelState)) : undefined;
     if (alias) {

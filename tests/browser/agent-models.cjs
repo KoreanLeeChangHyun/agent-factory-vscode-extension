@@ -1,5 +1,7 @@
 const { artifactDirectory } = require('../support/artifact-output.cjs');
 const assert = require('node:assert/strict');
+// The model menu follows the viewport on the resize event and the toolbar refits on the next frame; measure after both.
+const settleLayout = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 async function chooseModel(row, value) {
   const control = row.locator('button[data-field="model"]');
   await control.click();
@@ -48,7 +50,7 @@ async function checkFastSetting(page) {
   const artifactDir = artifactDirectory('model-settings-copy-20261004', process.env.AF_MODEL_SETTINGS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   for (const size of [{ width: 465, height: 556 }, { width: 721, height: 402 }]) {
-    await page.setViewportSize(size);
+    await page.setViewportSize(size); await settleLayout(page);
     await reopenedFast.scrollIntoViewIfNeeded();
     const layout = await page.locator('#model-menu').evaluate(element => {
       const rect = element.getBoundingClientRect();
@@ -78,7 +80,7 @@ async function checkFastSetting(page) {
     await page.locator('#model-menu').evaluate(element => { element.scrollTop = 0; });
     await page.locator('#model-menu').screenshot({ path: path.join(artifactDir, `fast-ko-${size.width}x${size.height}.png`) });
   }
-  await page.setViewportSize({ width: 795, height: 900 });
+  await page.setViewportSize({ width: 795, height: 900 }); await settleLayout(page);
   await emit(initialize);
   assert.equal(await page.locator('#model-menu button[data-role="main"][data-field="fast"]').getAttribute('aria-pressed'), 'true', 'Host restoration reapplies the session Fast state');
   await page.keyboard.press('Escape');
@@ -118,7 +120,7 @@ async function checkAgentModels(page) {
   assert.equal(await page.evaluate(() => window.saved.agentModels.work.fast), true);
   assert.equal(await page.locator('#model-menu button[data-role="verification"][data-field="fast"]').getAttribute('aria-pressed'), 'true');
   for (const height of [900, 600]) {
-    await page.setViewportSize({ width: 795, height });
+    await page.setViewportSize({ width: 795, height }); await settleLayout(page);
     const layout = await page.locator('#model-menu').evaluate(element => ({
       scroll: element.scrollHeight, client: element.clientHeight,
       top: element.getBoundingClientRect().top, bottom: element.getBoundingClientRect().bottom
@@ -169,7 +171,7 @@ async function checkAgentModels(page) {
   const artifactDir = artifactDirectory('model-settings-copy-20261004', process.env.AF_MODEL_SETTINGS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   for (const width of [795, 320]) {
-    await page.setViewportSize({ width, height: 740 });
+    await page.setViewportSize({ width, height: 740 }); await settleLayout(page);
     const layout = await page.locator('#model-menu').evaluate(element => {
       const rect = element.getBoundingClientRect();
       return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, overflow: element.scrollWidth > element.clientWidth + 1 };
@@ -242,7 +244,7 @@ async function checkAgentModels(page) {
   assert.deepEqual((await messages('agent.preset.field')).at(-1), { type: 'agent.preset.field', scope: 'global', name: 'Custom', role: 'verification', field: 'reasoningEffort', value: 'max' });
   assert.deepEqual(await page.evaluate(() => window.saved.agentModels), chatSettingsBeforeParents);
   for (const width of [795, 566, 320]) {
-    await home.setViewportSize({ width, height: 740 });
+    await home.setViewportSize({ width, height: 740 }); await settleLayout(home);
     for (const row of await home.locator('#agent-default-fields .agent-model-row').all()) {
       await row.scrollIntoViewIfNeeded();
       const box = await row.boundingBox();
@@ -302,13 +304,14 @@ async function checkModelVendorTabs(page, emit) {
   const visible = () => row.locator('.model-picker-option').evaluateAll(options => options.map(option => option.dataset.value));
   assert.deepEqual(await tabs.allTextContents(), ['OpenAI', 'Anthropic', 'Google']);
   assert.equal(await tabs.nth(0).getAttribute('aria-selected'), 'true');
-  assert.deepEqual(await visible(), ['gpt-5.6-sol', 'gpt-6-astra', 'antigravity/gpt-oss-120b-medium']);
+  // Menus sort by family name, then version, both descending (model-order.js, Human 2026-11-19).
+  assert.deepEqual(await visible(), ['gpt-5.6-sol', 'antigravity/gpt-oss-120b-medium', 'gpt-6-astra']);
   assert.equal(await row.locator('button[data-field="fast"]').count(), 1, 'Codex rows expose Fast');
   assert.equal(await model.getAttribute('aria-expanded'), 'true');
   assert.match(await row.locator('.model-picker-popup').textContent(), /OpenAI/);
   await tabs.nth(1).click();
   assert.equal(await tabs.nth(1).getAttribute('aria-selected'), 'true');
-  assert.deepEqual(await visible(), ['claude-opus-5-5', 'antigravity/claude-sonnet-4-6']);
+  assert.deepEqual(await visible(), ['antigravity/claude-sonnet-4-6', 'claude-opus-5-5']);
   assert.equal(await row.locator('.model-picker-option[data-value="antigravity/claude-sonnet-4-6"]').textContent(), 'claude-sonnet-4-6 · Antigravity');
   await row.locator('.model-picker-option[data-value="antigravity/claude-sonnet-4-6"]').click();
   assert.equal(await row.locator('button[data-field="fast"]').count(), 0, 'Non-Codex rows omit Fast');
@@ -346,7 +349,7 @@ async function checkModelVendorTabs(page, emit) {
   assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role=work] button[data-field=fast]').count(), 1, 'Codex Work keeps its own Fast control');
   assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role=workLight] button[data-field=fast]').count(), 0, 'Claude light Work needs the same account support');
   assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role=verification] button[data-field=fast]').count(), 1, 'Codex Verification keeps its own Fast control');
-  await page.setViewportSize({width:795,height:900});
+  await page.setViewportSize({width:795,height:900}); await settleLayout(page);
   const measuredHeights = async () => page.locator('#model-menu .agent-model-row').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height));
   const mixedHeights = await measuredHeights();
   assert.equal(new Set(mixedHeights.map(value => value.toFixed(2))).size, 1, 'Rows with and without Fast have the same measured height');
@@ -379,7 +382,7 @@ async function checkModelVendorTabs(page, emit) {
   const artifactDir = artifactDirectory('model-settings-copy-20261004', process.env.AF_MODEL_SETTINGS_ARTIFACT_DIR);
   fs.mkdirSync(artifactDir, { recursive: true });
   for (const width of [795, 320]) {
-    await page.setViewportSize({ width, height: 740 });
+    await page.setViewportSize({ width, height: 740 }); await settleLayout(page);
     assert.equal(await page.locator('#model-menu').evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
     const scrollBeforePicker = await page.locator('#model-menu').evaluate(el => el.scrollHeight);
     await model.click();
@@ -480,7 +483,7 @@ async function checkSemanticSettings(page) {
   await emit({type:'agent.defaults', settings:{global:{},project:{},projectAvailable:true,defaultSetId:'custom',
     presets:[{id:'custom',scope:'global',name:'Custom',settings:custom,isDefault:true}]}});
   for (const size of [{width:465,height:556},{width:721,height:402}]) {
-    await page.setViewportSize(size);
+    await page.setViewportSize(size); await settleLayout(page);
     for (const role of ['router']) {
       await row(role).scrollIntoViewIfNeeded();
       const box = await row(role).boundingBox();

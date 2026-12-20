@@ -122,6 +122,10 @@ export interface PanelHost {
   tabLoading(managed: ManagedPanel): boolean;
   refreshTabLoading(managed: ManagedPanel): void;
   setTabRole(managed: ManagedPanel, role: "conductor" | "performer"): void;
+  /** The view's report that the chat waits (or no longer waits) for the Human's answer. */
+  setTabAsking(managed: ManagedPanel, asking: boolean): void;
+  /** The tab became active: a finished run counts as seen. */
+  markTabSeen(managed: ManagedPanel): void;
   panelActivity(managed: ManagedPanel): boolean;
   defaultExecutionMode(): ExecutionMode;
   effectiveModel(managed: ManagedPanel): string | undefined;

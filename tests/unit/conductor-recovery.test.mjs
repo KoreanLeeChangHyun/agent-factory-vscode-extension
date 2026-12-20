@@ -26,7 +26,7 @@ const original = flow("f3803963", Object.fromEntries(["", "-c1", "-c2", "-c3", "
 const duplicate = flow("3afb09dc", { "main-83c0": "A07" },
   [{ messageId: "new-1", producer: "chat", revision: 1, status: "failed", agentId: "main-83c0", observedAt: "2026-11-24T19:10:00Z" }]);
 
-async function fixture({ chats = [], workspace = {}, flows = [original], sessions = Object.keys(original.sessionNumbers), runtime = { available: true } } = {}) {
+async function fixture({ chats = [], workspace = {}, flows = [original], sessions = Object.keys(original.sessionNumbers), runtime = { available: true }, listing = { fails: false } } = {}) {
   const created = [];
   const event = list => listener => { list.push(listener); return { dispose() {} }; };
   const panel = () => {
@@ -71,7 +71,10 @@ async function fixture({ chats = [], workspace = {}, flows = [original], session
   const plugin = pluginDesignationCommand(() => sessions);
   // The owner set (unit E9) is the plugin's record beside the designation, so a demoted chat's owners leave the count.
   const owners = pluginOwnerCommands({ shared: plugin.root });
-  const client = new Proxy({ async listSessions() { return sessions.map(agentId => ({ agentId, model: "claude-opus-5-5" })); }, queueCommand: plugin.command,
+  const client = new Proxy({ async listSessions() {
+    if (listing.fails) throw Object.assign(new Error("session list unavailable"), { code: "lock_busy" });
+    return sessions.map(agentId => ({ agentId, model: "claude-opus-5-5" }));
+  }, queueCommand: plugin.command,
     ownerSetCommand: owners.command }, {
     get(target, name) { if (typeof name === "string" && name !== "then") calls.push(name); return target[name]; }
   });
@@ -84,7 +87,7 @@ async function fixture({ chats = [], workspace = {}, flows = [original], session
   manager.webviewOptions = () => ({});
   const dispose = manager.dispose.bind(manager);
   manager.dispose = () => { dispose(); plugin.dispose(); };
-  return { manager, created, panel, workspaceState, globalState, calls, runtime, plugin, designated: () => plugin.record()?.chatId,
+  return { manager, created, panel, workspaceState, globalState, calls, runtime, plugin, sessions, designated: () => plugin.record()?.chatId,
     live: () => [...manager.panels.values()].filter(managed => !managed.disposed) };
 }
 
@@ -341,8 +344,65 @@ test("a new conductor chat's first session is recorded in the plugin once it exi
   await f.manager.setConductorEnabled(true);
   const [conductor] = f.live();
   assert.equal(f.plugin.record().agentId, null);
+  // The chat is bound once its first message created the session in the runtime.
+  f.sessions.push("main-new");
   await f.manager.rememberAgent({ ...conductor.state, agentId: "main-new" });
   for (let index = 0; index < 50 && !f.plugin.record().agentId; index++) await wait(20);
   assert.equal(f.plugin.record().agentId, "main-new");
   assert.equal(f.plugin.record().chatId, conductor.state.panelId);
+});
+
+// 사용자님 2026-12-06 (b74a0a48): the conductor chat f3803963 kept reopening on its deleted session main-0775. The chat list
+// entry restored from the flow record, and ON, attached the deleted session again; the new session never became the
+// designation's, so the next repair dropped the chat.
+async function designateBeforeFirstSession(f) {
+  await f.plugin.command(["conductor-on", "--chat-id", original.chatId]);
+  assert.deepEqual([f.plugin.record().chatId, f.plugin.record().agentId], [original.chatId, null]);
+}
+
+test("a conductor chat restored to the chat list does not take back a session the runtime no longer has", async t => {
+  const f = await fixture({ sessions: [] }); t.after(() => f.manager.dispose());
+  await designateBeforeFirstSession(f);
+  await f.manager.setConductorEnabled(true);
+  const entry = f.workspaceState.get(CHATS).find(chat => chat.panelId === original.chatId);
+  assert.ok(entry, "the designated chat is listed again");
+  assert.equal(entry.agentId, undefined);
+  const [conductor] = f.live();
+  assert.equal(conductor.state.panelId, original.chatId);
+  assert.equal(conductor.state.agentId, undefined);
+  assert.equal(f.plugin.record().agentId, null, "the designation records no deleted session");
+  // Its first message's session becomes the designation's.
+  f.sessions.push("main-next");
+  await f.manager.rememberAgent({ ...conductor.state, agentId: "main-next" });
+  for (let index = 0; index < 50 && f.plugin.record().agentId !== "main-next"; index++) await wait(20);
+  assert.deepEqual([f.plugin.record().chatId, f.plugin.record().agentId, f.plugin.record().demoted], [original.chatId, "main-next", []]);
+});
+
+test("a recorded conductor session is kept when the runtime cannot list its sessions or still has it", async t => {
+  for (const [name, options] of [["unreadable list", { listing: { fails: true } }], ["existing session", {}]]) {
+    const f = await fixture({ sessions: Object.keys(original.sessionNumbers), ...options }); t.after(() => f.manager.dispose());
+    await designateBeforeFirstSession(f);
+    await f.manager.setConductorEnabled(true);
+    const entry = f.workspaceState.get(CHATS).find(chat => chat.panelId === original.chatId);
+    assert.equal(entry?.agentId, "main-0775", name);
+  }
+});
+
+test("a designation naming a deleted session follows the conductor chat's new session", async t => {
+  const chat = { panelId: original.chatId, title: "지휘자", role: "main", projectRoot: root, agentId: "main-0775" };
+  const f = await fixture({ chats: [chat] }); t.after(() => f.manager.dispose());
+  await f.manager.setConductorEnabled(true);
+  assert.deepEqual([f.plugin.record().chatId, f.plugin.record().agentId], [original.chatId, "main-0775"]);
+  const [conductor] = f.live();
+  // The session directory is removed; the chat is released from it and its next message starts main-next.
+  f.sessions.splice(0, f.sessions.length, "main-next");
+  await f.manager.rememberAgent({ ...conductor.state, agentId: "main-next" });
+  for (let index = 0; index < 50 && f.plugin.record().agentId !== "main-next"; index++) await wait(20);
+  assert.deepEqual([f.plugin.record().chatId, f.plugin.record().agentId, f.plugin.record().enabled], [original.chatId, "main-next", true]);
+  assert.deepEqual(f.plugin.record().demoted.map(item => item.chatId).filter(id => id === original.chatId), []);
+  // A live recorded session is not replaced by another session the chat shows.
+  f.sessions.push("main-other");
+  await f.manager.rememberAgent({ ...conductor.state, agentId: "main-other" });
+  await wait(200);
+  assert.equal(f.plugin.record().agentId, "main-next");
 });

@@ -208,7 +208,9 @@ export class ShownOwnerSet {
       for (const chat of saved.chats) {
         const room = ownersRoomOf(chat.primary), known = view?.chats.find(item => item.room === room);
         const numbered = Object.entries(chat.numbers).filter(([, number]) => /^A\d{2,3}$/.test(number));
-        if (numbered.length && !known?.owners.some(owner => owner.number)) await this.port.numbers(room, numbered.map(([agentId, number]) => `${number}=${agentId}`));
+        // A chat the plugin no longer counts (a deleted or demoted conductor's, absent from the view) may be refused
+        // (`owner_number_unknown`: its sessions are gone); the other chats are still handed over.
+        if (numbered.length && !known?.owners.some(owner => owner.number)) await this.port.numbers(room, numbered.map(([agentId, number]) => `${number}=${agentId}`)).catch(() => undefined);
         for (const agentId of chat.closed) {
           if (agentId === chat.primary || known?.owners.some(owner => owner.agentId === agentId && owner.closed)) continue;
           await this.port.close(room, agentId, true).catch(() => undefined);

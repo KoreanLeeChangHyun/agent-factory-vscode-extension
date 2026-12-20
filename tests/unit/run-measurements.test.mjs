@@ -200,6 +200,41 @@ test('usage groups and time buckets retain exact totals, cache subsets, unknowns
   assert.equal(data.summary([row('huge', a.at, Number.MAX_SAFE_INTEGER, 0), row('more', a.at, 1, 0)]).tokens.inputTokens.value, null, 'Unsafe sums do not become invented exact totals');
 });
 
+test('compact time buckets keep the series axis and occupied buckets while one entry covers each empty period', () => {
+  const data = context.AgentFactoryUsageData, json = value => JSON.parse(JSON.stringify(value));
+  const row = (id, at, input, extra = {}) => ({ agentId: 'agent', runId: id, at, measurement: { provider: 'codex', model: 'm',
+    tokens: { inputTokens: input, outputTokens: 10 }, partial: { inputTokens: false, outputTokens: false }, ...extra } });
+  // Expanding the gaps of compactSeries() reproduces series() exactly: range, UTC boundaries, clipping and every occupied bucket.
+  const expand = (entries, unit) => entries.flatMap(entry => !entry.gap ? [entry]
+    : Array.from({ length: entry.slots }, (_, offset) => { const at = data.advance(entry.at, unit, offset);
+      return { from: offset ? at : entry.from, to: offset === entry.slots - 1 ? entry.to : data.advance(at, unit, 1), at, runs: [], summary: entry.summary }; }));
+  const strip = entries => json(entries).map(({ index, slots, gap, lastAt, ...rest }) => rest);
+  const dense = Array.from({ length: 48 }, (_, hour) => row('d' + hour, new Date(Date.parse('2026-03-01T00:10:00Z') + hour * 3600000).toISOString(), hour));
+  const sparse = [row('first', '2025-01-01T00:30:00Z', 1000), row('missing', '2025-03-03T05:00:00Z', null, { tokens: {} }), row('zero', '2025-07-04T12:00:00Z', 0), row('last', '2025-12-31T23:30:00Z', 2000)];
+  const now = Date.parse('2026-12-09T12:00:00Z');
+  for (const [rows, ranges] of [[dense, [{}, data.bounds({ period: 'custom', from: '2026-02-27', to: '2026-03-04' }, now)]],
+    [sparse, [{}, data.bounds({ period: 'custom', from: '2025-01-01', to: '2025-12-31' }, now), data.bounds({ period: 'custom', from: '2024-12-30', to: '2026-01-02' }, now), data.bounds({ period: 'all' }, now)]]]) {
+    for (const range of ranges) for (const unit of ['hour', 'day', 'month']) {
+      const full = data.series(rows, unit, range), compact = data.compactSeries(rows, unit, range), label = unit + ' ' + JSON.stringify(range);
+      assert.deepEqual(strip(expand(compact, unit)), json(full), 'Compact buckets expand to the same series: ' + label);
+      assert.equal(compact.at(-1).index + compact.at(-1).slots, full.length, 'Slots cover the whole axis: ' + label);
+      compact.forEach((entry, position) => assert.equal(entry.index, position ? compact[position - 1].index + compact[position - 1].slots : 0, 'Entries are contiguous: ' + label));
+      assert.equal(compact.some((entry, position) => entry.gap && compact[position + 1]?.gap), false, 'Adjacent empty buckets are one gap: ' + label);
+      assert.equal(compact.filter(entry => !entry.gap).length, full.filter(bucket => bucket.runs.length).length, 'Every occupied bucket stays: ' + label);
+    }
+  }
+  const year = data.bounds({ period: 'custom', from: '2025-01-01', to: '2025-12-31' }, now), two = [sparse[0], sparse[3]];
+  assert.equal(data.series(two, 'hour', year).length, 8760, 'The unchanged series still materialises every hour');
+  const hours = data.compactSeries(two, 'hour', year);
+  assert.deepEqual(json(hours).map(({ at, lastAt, slots, gap }) => json({ at, lastAt, slots, gap })), [
+    { at: Date.parse('2025-01-01T00:00:00Z'), slots: 1 },
+    { at: Date.parse('2025-01-01T01:00:00Z'), lastAt: Date.parse('2025-12-31T22:00:00Z'), slots: 8758, gap: true },
+    { at: Date.parse('2025-12-31T23:00:00Z'), slots: 1 }], 'Two records in a year are three entries: run, empty period, run');
+  const middle = data.compactSeries(sparse, 'hour', year).filter(entry => !entry.gap);
+  assert.deepEqual(Array.from(middle, entry => entry.summary.tokens.inputTokens.value), [1000, null, 0, 2000], 'Missing measurements and zero values keep their buckets');
+  assert.equal(data.compactSeries([], 'hour', year).length, 0, 'No dated runs still produce no buckets');
+});
+
 test('provider history filtering retains local scope, deduplicates dates, combines providers and preserves missing/unsafe counters',()=>{
   const data=context.AgentFactoryUsageData,now=Date.parse('2026-10-18T12:00:00Z');
   const codex={provider:'codex',history:{daily:[{date:'2026-10-18',tokens:100},{date:'2026-10-18',tokens:100},{date:'2026-02-31',tokens:99}]}},

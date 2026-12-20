@@ -12,6 +12,10 @@ globalThis.AgentFactoryChat.progressLine = function (host) {
   const SETTLED_FEEDBACK = globalThis.AgentFactoryRunStatus.chatFeedback.settled;
   const SETTLED_FEEDBACK_MS = 4000;
   let settledFeedbackTimer;
+  // A run's outcome is newer than an input notice shown before it (an empty send, a busy resend): the floating status row
+  // shows one of them (composer.css hides the run line while a notice shows), so the earlier notice gives way to it.
+  const RUN_OUTCOMES = [...globalThis.AgentFactoryRunStatus.terminal, "ended"];
+  let shownPhase;
   function cancelRun(retry = false) {
     if (!host.state.running || (host.state.cancellationRequested && !retry)) {
       return;
@@ -42,6 +46,8 @@ globalThis.AgentFactoryChat.progressLine = function (host) {
         : pending.some(item => !item.hostAcknowledged) ? "sending" : "queued"
       : host.state.chatFeedback;
     scheduleSettledFeedback(phase);
+    if (phase !== shownPhase && RUN_OUTCOMES.includes(phase)) document.getElementById("input-feedback").hidden = true;
+    shownPhase = phase;
     // A run waiting for the user's answer shows no progress line: the answer itself asks (Human 2026-11-13, "이런 상태는 없애자").
     document.getElementById("agent-progress").hidden = (!host.state.running && !phase) || phase === "decision" || Boolean(host.state.pendingDecisionRunId);
     document.getElementById("agent-progress").dataset.feedback = phase || "";

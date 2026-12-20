@@ -57,6 +57,8 @@ export class ConductorDesignations {
   /** ON or OFF asked while the runtime could not be reached, recorded by the next repair. */
   private readonly pending = new Map<string, { readonly enabled: boolean; readonly chatId?: string }>();
   private queue: Promise<unknown> = Promise.resolve();
+  /** The chat sessions `bind` offered the plugin in this window (project, chat, session). */
+  private readonly offered = new Set<string>();
 
   public constructor(private readonly host: DesignationHost) {}
 
@@ -67,6 +69,11 @@ export class ConductorDesignations {
     if (this.shown.has(projectRoot)) return this.shown.get(projectRoot)?.chatId ?? undefined;
     const kept = this.host.kept()?.get<Record<string, string>>(CONDUCTOR_CHATS_KEY)?.[projectRoot];
     return typeof kept === "string" ? kept : undefined;
+  }
+
+  /** The designated chat's first session as last read; undefined before it started or before the plugin answered. */
+  public agentId(projectRoot: string): string | undefined {
+    return this.pending.has(projectRoot) ? undefined : this.shown.get(projectRoot)?.agentId ?? undefined;
   }
 
   /** ON or OFF as last read; before the plugin answered, as this workspace kept it (undefined when it never said). */
@@ -143,14 +150,21 @@ export class ConductorDesignations {
     });
   }
 
-  /** Records the conductor chat's first session once it exists, so a deleted session is seen as a deleted conductor. */
+  /**
+   * Records the conductor chat's first session once it exists, so a deleted session is seen as a deleted conductor. A
+   * chat released from its deleted session starts a new one (사용자님 2026-12-06, b74a0a48): the plugin then records the
+   * new session, and keeps a recorded session that still exists. Each session is offered once per window.
+   */
   public bind(projectRoot: string, chatId: string, agentId: string): void {
     const current = this.shown.get(projectRoot);
-    if (!current?.enabled || current.chatId !== chatId || current.agentId) return;
+    const key = JSON.stringify([projectRoot, chatId, agentId]);
+    if (!current?.enabled || current.chatId !== chatId || current.agentId === agentId || this.offered.has(key)) return;
+    this.offered.add(key);
     void this.serial(async () => {
       const port = await this.port(projectRoot);
-      if (port && !this.shown.get(projectRoot)?.agentId) await this.apply(projectRoot, port.on(chatId, agentId, []));
-    }).catch(() => undefined);
+      if (!port) { this.offered.delete(key); return; }
+      if (this.shown.get(projectRoot)?.agentId !== agentId) await this.apply(projectRoot, port.on(chatId, agentId, []));
+    }).catch(() => { this.offered.delete(key); });
   }
 
   /** An ON or OFF asked while the runtime could not be reached waits for the next repair. */

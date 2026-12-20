@@ -15,7 +15,7 @@ import { ensureAgentPresets, readAgentDefaults } from "../../settings/agent-sett
 import { readGitBranch } from "../../work-units/git-branch";
 import type { ManagedPanel, RuntimeConnection } from "./managed-panel";
 import type { PanelHost } from "./panel-host";
-import type { PanelSessions } from "../sessions";
+import { sessionMissing, type PanelSessions } from "../sessions";
 
 /** How often an open Main chat checks whether the project's periodic documents check is due. */
 const DOCS_AUDIT_CHECK_MS = 60 * 1000;
@@ -67,8 +67,13 @@ export class ChatViews {
       const capturedRun = await this.host.sessions.restoreCapturedRun(selected, managed.state).catch(runtimeError);
       if (managed.state.capturedRun === selected) managed.state = { ...managed.state, capturedRun };
     }
+    const boundAgentId = managed.state.agentId;
+    // The first step that reads the chat's session: a session the runtime no longer has releases the chat here, so the
+    // history, active-run and worktree steps below do not each fail on it again (Human 2026-12-06, b74a0a48).
     const capabilities = connection.available
-      ? await connection.client.capabilities(managed.state.agentId, this.host.effectiveModel(managed)).catch(runtimeError) : undefined;
+      ? await connection.client.capabilities(boundAgentId, this.host.effectiveModel(managed)).catch(async (error: unknown) =>
+        boundAgentId && sessionMissing(error) && await this.host.sessions.detachMissingSession(managed, boundAgentId)
+          ? connection.client.capabilities(undefined, this.host.effectiveModel(managed)).catch(runtimeError) : runtimeError(error)) : undefined;
     this.host.bots.broadcastCompanion();
     // The Work Unit step below reads these capabilities; a new chat starts that read now (the runtime client keeps it).
     if (connection.available && !managed.state.agentId) void connection.client.capabilities(undefined).catch(() => undefined);

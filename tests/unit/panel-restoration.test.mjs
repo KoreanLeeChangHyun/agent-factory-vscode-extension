@@ -65,7 +65,7 @@ async function fixture({ tabs = [], connect = async () => ({ available: false })
   };
   const module = { exports: {} };
   runInNewContext(await prepare("src/infrastructure/vscode/chat/panels/chat-panel-manager.ts"), {
-    module, exports: module.exports, Buffer, console, process, URL, setTimeout, clearTimeout, setInterval, clearInterval, structuredClone, global: { Date },
+    module, exports: module.exports, Buffer, console, process, URL, AbortController, setTimeout, clearTimeout, setInterval, clearInterval, structuredClone, global: { Date },
     require: name => name === "vscode" ? vscode : require(name)
   });
   const store = (map = new Map()) => ({ get: (key, fallback) => map.has(key) ? map.get(key) : fallback, async update(key, value) { map.set(key, value); } });
@@ -634,4 +634,108 @@ test("sandbox UI reset rejects production hosts, other workspaces, absent author
     assert.equal(f.workspaceState.get("agentFactory.sidebar.agents").length, 1);
     assert.equal(f.created.length, 0);
   }
+});
+
+// Human 2026-12-06 (b74a0a48): a chat whose session directory was removed showed session.json, "agent was not found"
+// (history and active run), worktree and .dispatch.lock failures together on every open. The runtime's `agent_not_found`
+// releases the chat once; a busy, unreadable or unreachable runtime keeps it bound.
+function missingSessionClient({ capabilitiesError, resetError } = {}) {
+  const calls = [];
+  const missing = () => Object.assign(new Error(`agent was not found: ${saved.agentId}`), { code: "agent_not_found" });
+  const client = {
+    calls,
+    async capabilities(agentId) {
+      calls.push(["capabilities", agentId]);
+      if (agentId === saved.agentId && capabilitiesError) throw capabilitiesError();
+      return { submit: { worktrees: true }, send: {} };
+    },
+    // Opened as the conductor chat or for a queued message, the chat is not checked against this list (12-02~12-05 logs).
+    async listSessions() { return [{ agentId: saved.agentId }]; },
+    async history(agentId) { calls.push(["history", agentId]); if (capabilitiesError) throw capabilitiesError(); return { messages: [], conversationId: "conversation-current" }; },
+    async activeRun(agentId) { calls.push(["activeRun", agentId]); if (capabilitiesError) throw capabilitiesError(); return undefined; },
+    async worktree(agentId, action) { calls.push(["worktree", agentId, action]); if (capabilitiesError) throw capabilitiesError(); return { branch: "main" }; },
+    async resetConversation(agentId) { calls.push(["reset", agentId]); if (resetError) throw resetError(); return { conversationId: "conversation-reset", startedAt: "now" }; }
+  };
+  return { client, missing };
+}
+
+async function openMissingSession(client) {
+  const f = await fixture({ saved: [saved], connect: async () => ({ available: true, client }) });
+  const restored = f.panel(), posted = [];
+  restored.webview.postMessage = async message => { posted.push(message); return true; };
+  await f.manager.revive(restored, { ...saved, conversationId: "conversation-current" });
+  const m = f.live()[0];
+  m.runtimeClient = client;
+  return { f, m, posted };
+}
+
+const failures = posted => posted.filter(message => message.type === "host.notice" && message.level === "error").map(message => message.text);
+
+test("a chat whose session was removed is released once instead of failing in every restore step", async t => {
+  const probe = missingSessionClient();
+  const { client } = missingSessionClient({ capabilitiesError: probe.missing });
+  const { f, m, posted } = await openMissingSession(client); t.after(() => { m.controller?.dispose(); m.disposed = true; f.manager.dispose(); });
+  const title = m.state.title;
+  await f.manager.views.initialize(m, []);
+  assert.equal(m.state.agentId, undefined);
+  assert.equal(m.state.conversationId, undefined);
+  assert.equal(m.state.panelId, saved.panelId);
+  assert.equal(m.state.title, title);
+  // No history, active-run or worktree call reaches the missing session, and no step reports it as an error.
+  assert.deepEqual(client.calls.filter(call => call[1] === saved.agentId), [["capabilities", saved.agentId]]);
+  assert.deepEqual(failures(posted), []);
+  assert.deepEqual(posted.filter(message => message.type === "session.detached").map(message => message.agentId), [saved.agentId]);
+  const notices = posted.filter(message => message.type === "host.notice");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].level, "warning");
+  assert.match(notices[0].text, new RegExp(saved.agentId));
+  // The detach comes before host.initialize, so the view keeps its timeline (no boundary change) and is told no session.
+  const order = posted.map(message => message.type);
+  assert.ok(order.indexOf("session.detached") < order.indexOf("host.initialize"));
+  assert.equal(posted.find(message => message.type === "host.initialize").agentId, undefined);
+  // The saved chat keeps its panel and title; only the binding to the missing session is dropped.
+  const entry = f.workspaceState.get("agentFactory.sidebar.agents").find(state => state.panelId === saved.panelId);
+  assert.equal(entry.title, title);
+  assert.equal(entry.agentId, undefined);
+  // Clearing it afterwards starts a new conversation without asking the runtime about the missing session.
+  await f.manager.sessions.clearConversation(m);
+  assert.equal(client.calls.some(call => call[0] === "reset"), false);
+  assert.equal(posted.filter(message => message.type === "conversation.cleared").length, 1);
+  assert.deepEqual(failures(posted), []);
+});
+
+test("a busy, unreadable or unreachable session keeps the chat bound and reports its own failure", async t => {
+  for (const code of ["lock_busy", "file_not_found", "runtime_path_unsafe", undefined]) {
+    const error = () => Object.assign(new Error(`transient ${code}`), code ? { code } : {});
+    const { client } = missingSessionClient({ capabilitiesError: error });
+    const { f, m, posted } = await openMissingSession(client); t.after(() => { m.controller?.dispose(); m.disposed = true; f.manager.dispose(); });
+    await f.manager.views.initialize(m, []);
+    assert.equal(m.state.agentId, saved.agentId, String(code));
+    assert.equal(posted.some(message => message.type === "session.detached"), false, String(code));
+    assert.ok(failures(posted).some(text => text.includes(`transient ${code}`)), String(code));
+  }
+});
+
+test("a restored chat whose session exists keeps its binding and restores its history", async t => {
+  const { client } = missingSessionClient();
+  const { f, m, posted } = await openMissingSession(client); t.after(() => { m.controller?.dispose(); m.disposed = true; f.manager.dispose(); });
+  await f.manager.views.initialize(m, []);
+  assert.equal(m.state.agentId, saved.agentId);
+  assert.ok(client.calls.some(call => call[0] === "history" && call[1] === saved.agentId));
+  assert.equal(posted.some(message => message.type === "session.detached"), false);
+  assert.equal(posted.find(message => message.type === "host.initialize").agentId, saved.agentId);
+});
+
+test("a session removed while its chat is open is released when the chat is cleared", async t => {
+  const probe = missingSessionClient();
+  const { client } = missingSessionClient({ resetError: probe.missing });
+  const { f, m, posted } = await openMissingSession(client); t.after(() => { m.controller?.dispose(); m.disposed = true; f.manager.dispose(); });
+  await f.manager.views.initialize(m, []);
+  assert.equal(m.state.agentId, saved.agentId);
+  posted.length = 0;
+  await f.manager.sessions.transitionConversation(m);
+  assert.equal(m.state.agentId, undefined);
+  assert.deepEqual(failures(posted), []);
+  assert.equal(posted.filter(message => message.type === "session.detached").length, 1);
+  assert.equal(posted.filter(message => message.type === "conversation.cleared").length, 1);
 });

@@ -153,10 +153,12 @@ async function checkHostRecovery(page, original, capability) {
   const acceptanceQueries = [];
   const runtime = {
     async activeRun() {}, async listChildSessions() { return []; },
-    // Legacy identity lookup across every Main session: one input was accepted by another Main session.
+    // Identity lookup across every Main session's run records: one input was accepted by another Main session, and the
+    // input accepted before the restart left the host outbox (unit E11), so only the run records answer for it.
     async messageAcceptances(ids, scope) {
       acceptanceQueries.push({ ids: [...ids], scope });
-      return ids.includes('legacy-5') ? { 'legacy-5': { agentId: 'main-other', runId: 'run-other-main' } } : {};
+      const known = { 'durable-0': { agentId: 'main-fixture', runId: 'run-before-restart' }, 'legacy-5': { agentId: 'main-other', runId: 'run-other-main' } };
+      return Object.fromEntries(ids.filter(id => known[id]).map(id => [id, known[id]]));
     },
     async send(agentId, text, execution, attachments) {
       calls.push({ agentId, text, execution: structuredClone(execution), attachments: structuredClone(attachments) });
@@ -190,7 +192,7 @@ async function checkHostRecovery(page, original, capability) {
   await outbox.fail('stale-7');
   await outbox.enqueue(broken, 'workspace-write', true);
   await outbox.fail('broken-8', { kind: 'dispatch', message: 'runtime refused', at: '2026-10-16T20:00:00.000Z' });
-  manager.refreshWorktree = manager.warnDirectBranch = manager.ensureSudoBroker = async () => {};
+  manager.workUnits.refresh = manager.workUnits.warnDirectBranch = manager.ensureSudoBroker = async () => {};
   manager.ensureController = async () => {
     if (managed.controller) return;
     managed.controller = new ChatSessionController(outbox.wrap(runtime), {
@@ -198,7 +200,7 @@ async function checkHostRecovery(page, original, capability) {
     }, 'main-fixture', { pollIntervalMs: 0 });
   };
   manager.reconnectController = async () => {};
-  manager.initializeClient = async (panel, ids, snapshots) => {
+  manager.views.initialize = async (panel, ids, snapshots) => {
     await panel.panel.webview.postMessage({ type: 'host.initialize', panelId: 'restored-host', role: 'main', runtimeAvailable: true,
       botsEnabled: false, botsAvailable: false, companionAvailable: false, executionMode: 'workspace-write', capabilities: { submit: capability, send: capability } });
     // Same host-owned restoration as the production ready path: stored input the Webview no longer has.
@@ -206,7 +208,6 @@ async function checkHostRecovery(page, original, capability) {
     if (restored.length) await panel.panel.webview.postMessage({ type: 'chat.restored', requests: restored.map(entry => entry.request) });
     await manager.chatQueue.reconcile(panel, [...new Set([...ids, ...restored.map(entry => entry.request.id)])], false, snapshots);
   };
-  manager.conductor.syncConductorQueue = async () => {};
   const webviewRows = [...requests, ...legacy, broken];
   await page.evaluate(rows => sessionStorage.setItem('submission-restoration-fixture', JSON.stringify({
     timeline: [], draft: 'unsent draft stays here', pendingRequests: rows.map(({ type, ...row }) => row)
@@ -217,7 +218,7 @@ async function checkHostRecovery(page, original, capability) {
   await manager.handleMessage(managed, ready);
   // Everything the runtime never accepted runs automatically; only the recorded dispatch error waits for the Human.
   await page.waitForFunction(() => window.saved.pendingRequests.length === 1 && window.saved.pendingRequests[0].id === 'broken-8' && window.saved.pendingRequests[0].retryable === true);
-  assert.deepEqual(acceptanceQueries, [{ ids: ['legacy-5', 'legacy-6', 'stale-7'], scope: undefined }], 'unstored and unclassified identities are verified once across all Main sessions');
+  assert.deepEqual(acceptanceQueries, [{ ids: ['durable-0', 'legacy-5', 'legacy-6', 'stale-7'], scope: undefined }], 'unstored and unclassified identities are verified once across all Main sessions');
   const count = calls.length;
   await manager.handleMessage(managed, ready);
   // A chat.send for a recorded failure is an explicit resubmission, so the replay covers every other identity.

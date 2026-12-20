@@ -27,6 +27,16 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
       case "session.bound":
         chatSessionTabs.bind(message);
         break;
+      case "session.detached":
+        // The runtime no longer has this session: forget the binding, keep the timeline the view still shows.
+        if (message.agentId === state.agentId) {
+          state.agentId = undefined;
+          state.conversationId = undefined;
+          state.historyNextBefore = undefined;
+          state.historyFeedback = undefined;
+          persist();
+        }
+        break;
       case "conversation.clearing":
         setConversationClearing(message.busy === true);
         break;
@@ -58,6 +68,7 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
         break;
       case "conversation.edited": {
         const removed = new Set(message.undoneRuns);
+        if (message.questionRunId) restoreQuestion(message.questionRunId);
         state.timeline = state.timeline.flatMap(item => {
           if (removed.has(item.runId || item.submission?.runId)) return [];
           if (!item.presentation) return [item];
@@ -68,7 +79,6 @@ globalThis.AgentFactoryChat.conversationMessages = function (host) {
         state.historyNextBefore = undefined;
         state.pendingDecisionRunId = undefined;
         chatTimeline.renderAll(); persist();
-        if (message.questionRunId) restoreQuestion(message.questionRunId);
         break;
       }
       case "notes.draft.accepted":

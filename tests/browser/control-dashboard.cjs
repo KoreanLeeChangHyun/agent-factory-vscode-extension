@@ -330,6 +330,51 @@ exports.checkControlDashboard = async function (page) {
   selection = (await latest('logs.read.request')).query;
   assert.equal(selection.provider, 'codex'); assert.equal(selection.model, 'gpt-test');
   assert.ok(Date.parse(selection.runFrom) <= Date.parse(a.at) && Date.parse(selection.runTo) > Date.parse(a.at));
+  // A year of hourly buckets with few records: each empty period is one element on the full time axis,
+  // while every run bucket (missing measurement and zero included) keeps its keyboard and log drilldown.
+  await showTab('tokens');
+  const dated = (id, provider, at, output) => ({ ...run(id, provider, 'gpt-test', 0, output, output, output), at });
+  const sparseRows = [dated('year-first', 'codex', '2025-01-01T00:30:00Z', 100), dated('year-missing', 'codex', '2025-03-03T05:10:00Z', null),
+    dated('year-other', 'claude', '2025-05-05T05:00:00Z', 700), dated('year-zero', 'codex', '2025-07-04T12:00:00Z', 0), dated('year-last', 'codex', '2025-12-31T23:30:00Z', 300)];
+  const viewport = page.viewportSize(); await page.setViewportSize({ width: 1100, height: 850 });
+  await report({ runs: sparseRows });
+  await field('period').selectOption('custom'); await field('from').fill('2025-01-01'); await field('from').dispatchEvent('change');
+  await field('to').fill('2025-12-31'); await field('to').dispatchEvent('change');
+  const plot = page.locator('.dashboard-project-plot svg'), occupied = plot.locator('.dashboard-chart-bucket[data-bucket]'), gaps = plot.locator('[data-bucket-gap]');
+  const axis = async () => plot.evaluate(svg => {
+    const grid = svg.querySelector('.dashboard-grid-line'), hits = [...svg.querySelectorAll('.dashboard-chart-hit')].map(rect => [+rect.getAttribute('x'), +rect.getAttribute('width')]);
+    return { start: +grid.getAttribute('x1'), end: +grid.getAttribute('x2'), hits, elements: svg.querySelectorAll('*').length,
+      slots: [...svg.querySelectorAll('.dashboard-chart-bucket')].reduce((sum, group) => sum + Number(group.dataset.bucketSlots || 1), 0),
+      ticks: [...svg.querySelectorAll('text[y="92"]')].map(text => text.textContent) };
+  });
+  const contiguous = ({ start, end, hits }) => hits.every(([x], index) => Math.abs(x - (index ? hits[index - 1][0] + hits[index - 1][1] : start)) < 0.01) && Math.abs(hits.at(-1)[0] + hits.at(-1)[1] - end) < 0.01;
+  let shape = await axis();
+  assert.equal(await occupied.count(), 4, 'Every hour with a selected run keeps its bucket; the filtered provider stays out');
+  assert.equal(await gaps.count(), 3, 'Each empty period between records is one element');
+  assert.equal(shape.slots, 8760, 'The empty periods and run buckets still cover every hour of the selected year');
+  assert.ok(shape.elements < 100, 'A sparse year does not build an element per empty hour: ' + shape.elements);
+  assert.equal(contiguous(shape), true, 'Buckets and empty periods tile the whole time axis in order');
+  assert.deepEqual(shape.ticks, ['01-01 00:00', '02-10 14:00', '03-23 04:00', '05-02 18:00', '06-12 08:00', '07-22 22:00', '09-01 12:00', '10-12 02:00', '11-21 16:00'], 'Axis ticks are those of the hourly series');
+  assert.equal(await gaps.first().locator('title').textContent(), '2025-01-01 01 – 2025-03-03 04 UTC · 선택한 조건의 실행 기록 0건', 'An empty period names its UTC span and that it has no records');
+  assert.equal(await gaps.first().getAttribute('role'), null, 'Empty periods are not drilldown targets');
+  assert.match(await occupied.nth(1).getAttribute('aria-label'), /2025-03-03 05 UTC · 출력 토큰: 미확인/, 'A run without a measurement keeps its bucket');
+  assert.match(await occupied.nth(2).getAttribute('aria-label'), /2025-07-04 12 UTC · 출력 토큰: 0/, 'A zero measurement keeps its bucket');
+  await occupied.first().focus(); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.dashboardFocus), 'bucket/' + Date.parse('2025-03-03T05:00:00Z'), 'Keyboard navigation moves from run to run across an empty period');
+  await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
+  selection = (await latest('logs.read.request')).query;
+  assert.deepEqual([selection.provider, selection.model, selection.runFrom, selection.runTo], ['codex', 'gpt-test', '2025-12-31T23:00:00.000Z', '2026-01-01T00:00:00.000Z'], 'The last hour opens its logs with the selected filters');
+  await showTab('tokens');
+  assert.deepEqual([await field('period').inputValue(), await field('from').inputValue(), await field('to').inputValue(), await field('unit').inputValue()], ['custom', '2025-01-01', '2025-12-31', 'hour'], 'The date range and unit survive the drilldown');
+  for (const [unit, slots, label] of [['day', 365, '2025-01-02 – 2025-03-02 UTC · 선택한 조건의 실행 기록 0건'], ['month', 12, '2025-02 UTC · 선택한 조건의 실행 기록 0건']]) {
+    await field('unit').selectOption(unit); shape = await axis();
+    assert.equal(shape.slots, slots); assert.equal(contiguous(shape), true); assert.equal(await occupied.count(), 4, unit + ' keeps every run bucket');
+    assert.equal(await gaps.first().locator('title').textContent(), label);
+  }
+  await field('unit').selectOption('hour'); await field('period').selectOption('today'); await report(); await page.setViewportSize(viewport);
+  shape = await axis();
+  assert.equal(await occupied.count(), 1); assert.equal(contiguous(shape), true, 'Today keeps its hourly axis');
+  assert.equal(shape.slots, await page.evaluate(() => new Date().getUTCHours() + 1), 'Today still spans every hour up to now');
   await showTab('tokens');
   await selectProviders('project',[]);
   assert.equal(await value('inputTokens').innerText(),'미확인','No selected providers does not fall back to all providers');

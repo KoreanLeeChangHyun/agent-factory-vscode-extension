@@ -104,6 +104,27 @@ test('E9: when the plugin cannot be reached the saved owner count stays', async 
   assert.equal(warnings[0][0], 'owners.adopt.failed');
 });
 
+test('E9: a chat whose numbers the plugin refuses (its sessions were deleted) does not stop the other chats\' hand-over', async t => {
+  // 사용자님 2026-12-05, message 7e505fb8: a deleted conductor chat is no longer in the plugin's view, so the window offers
+  // its numbers again; the plugin refuses them (`owner_number_unknown`) and the live chat must still be handed over.
+  const plugin = pluginOwnerCommands({ started: ['main-live', 'main-live-c1'] });
+  t.after(() => plugin.dispose());
+  const chat = (chatId, primary, numbers) => ({ chatId, sessionRole: 'conductor', sessionNumbers: numbers, routes: [{ agentId: primary }], outputs: [] });
+  const warnings = [];
+  const project = new ProjectOwners({
+    chats: () => [chat('gone', 'main-gone', { 'main-gone': 'A01' }), chat('live', 'main-live', { 'main-live': 'A02', 'main-live-c1': 'A03' })],
+    kept: () => memento({}), changed: () => {}, unavailable: () => new Error('unavailable'), warn: (event, fields) => warnings.push([event, fields])
+  });
+  project.setPort(async () => pluginOwnerSet(async args => {
+    if (args[0] === 'numbers' && args.includes('owners-main-gone')) throw Object.assign(new Error('not an owner'), { code: 'owner_number_unknown' });
+    return plugin.command(args);
+  }));
+  await project.refresh('/p');
+  const live = plugin.view().chats.find(item => item.room === 'owners-main-live');
+  assert.deepEqual(live.owners.map(owner => [owner.agentId, owner.number]), [['main-live', 'A02'], ['main-live-c1', 'A03']]);
+  assert.deepEqual(warnings.filter(([event]) => event === 'owners.adopt.failed'), []);
+});
+
 // E10: `agentFactory.mainChat.docsAudit.records` (workspaceState, per project) → plugin `docs-audit.json`.
 function audits(answer, records, projects = []) {
   const store = memento({ 'agentFactory.mainChat.docsAudit.records': records });

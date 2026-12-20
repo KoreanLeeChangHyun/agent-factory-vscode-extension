@@ -66,9 +66,9 @@ async function checkScrollbars(page) {
   await page.waitForFunction(() => document.querySelector('#timeline').scrollTop > 0);
   await page.screenshot({ path: path.join(artifactDir, 'timeline-and-output.png') });
 
-  // Include hidden menus and future scroll containers: the transcript and horizontal session navigation opt out.
+  // Include hidden menus and future scroll containers: only the transcript opts out. The session tab row that also kept
+  // one is gone (Human 2026-11-15: "탭줄 없애고 전부다 담당자 창으로 옮기면 되는거 아냐?").
   const visibleBars = await page.locator('body *').evaluateAll(nodes => nodes.filter(node => node.id !== 'timeline' && /auto|scroll/.test(getComputedStyle(node).overflowX + getComputedStyle(node).overflowY) && getComputedStyle(node).scrollbarWidth !== 'none').map(node => node.id || node.className));
-  assert.deepEqual(visibleBars, ['session-tabs']);
-  assert.equal(await page.locator('#session-tabs').evaluate(node => getComputedStyle(node).scrollbarWidth), 'thin');
+  assert.deepEqual(visibleBars, []);
 }
 module.exports = { checkScrollbars };

@@ -65,6 +65,12 @@ export interface ManagedPanel {
   disposed?: boolean;
   /** The role the view last reported for the tab icon; unset until the view initializes. */
   tabRole?: "conductor" | "performer";
+  /** The chat waits for the Human's answer (the view reports it); the tab shows the asking dot. */
+  tabAsking?: boolean;
+  /** A run ended while the tab was not active; cleared when the tab becomes active. */
+  tabUnseen?: boolean;
+  /** Whether the tab showed loading at the last refresh, to see a run end. */
+  tabWasLoading?: boolean;
   executionModeExplicit?: boolean;
   executionMode?: import("../../../agent-factory/runtime/client/agent-client").ExecutionMode;
   themeRevision?: number;

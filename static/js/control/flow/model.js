@@ -296,6 +296,43 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
   }
   // The host's request ledger is the one request state the chats show too; it replaces the local estimate.
   const stageStatus = globalThis.AgentFactoryRunStatus.flow.stages;
+  function indexReportLinks() {
+    const runsByAgent = new Map(), members = new Map();
+    for (const node of nodes.values()) {
+      if (node.kind !== "report") continue;
+      if (!runsByAgent.has(node.agentId)) runsByAgent.set(node.agentId, new Map());
+      const runs = runsByAgent.get(node.agentId);
+      if (!runs.has(node.runId)) runs.set(node.runId, node);
+      members.set(node.id, []);
+    }
+    if (members.size === 0) return { runsByAgent, members };
+    for (const collection of [nodes, edges]) {
+      for (const member of collection.values()) {
+        for (const id of member.requests) members.get(id)?.push(member);
+      }
+    }
+    return { runsByAgent, members };
+  }
+  let reportLinks;
+  const linkedMembers = new Set();
+  function linkReport(node, run) {
+    reportLinks ??= indexReportLinks();
+    const report = reportLinks.runsByAgent.get(run.agentId)?.get(run.runId);
+    if (!report) return;
+    for (const member of reportLinks.members.get(report.id)) {
+      if (member === report) continue;
+      if (!linkedMembers.has(member)) {
+        member.requests = new Set(member.requests);
+        linkedMembers.add(member);
+      }
+      member.requests.add(node.id);
+    }
+    // A report can itself receive another report. Its new run identity and inherited
+    // memberships must be visible to the next lookup, in original node order.
+    if (node.kind === "report" && node !== report) reportLinks = undefined;
+    Object.assign(node, { agentId: report.agentId, runId: report.runId, executionStatus: report.executionStatus,
+      resultText: report.resultText, activity: report.activity, detail: report.detail });
+  }
   for (const item of tracked) {
     // An open request whose route or run has not reached this screen is still drawn: no tracked request is dropped.
     const node = nodes.get(item.id) || add({ id: item.id, kind: "request", rank: 0, title: item.text, status: "unknown", chatId: item.chatId,
@@ -304,16 +341,10 @@ globalThis.AgentFactoryConductorFlowModel = function (source) {
     node.status = stageStatus[item.stage] || node.status; node.tracked = item;
     // The ledger binds internal result reports to the original query by recorded parent-run identity.
     // Carry that binding into the displayed path instead of dropping the conductor's integrated result.
-    for (const run of (item.runs || []).filter(run => run.kind === "report")) {
-      const report = [...nodes.values()].find(value => value.kind === "report" && value.agentId === run.agentId && value.runId === run.runId);
-      if (!report) continue;
-      for (const member of nodes.values()) if (member !== report && member.requests.includes(report.id)) member.requests = [...new Set([...member.requests, item.id])];
-      for (const edge of edges.values()) if (edge.requests.includes(report.id)) edge.requests = [...new Set([...edge.requests, item.id])];
-      Object.assign(node, { agentId: report.agentId, runId: report.runId, executionStatus: report.executionStatus,
-        resultText: report.resultText, activity: report.activity, detail: report.detail });
-    }
+    for (const run of item.runs || []) if (run.kind === "report") linkReport(node, run);
     if (item.updatedAt) node.updatedAt = item.updatedAt;
   }
+  for (const member of linkedMembers) member.requests = [...member.requests];
   // A conductor's header follows the same ledger states as its query rows (observed 2026-10-29: every row had settled
   // while raw observations of older messages kept the header at "상태 미확인"). Running performers still count.
   const headerStatus = { "not-started": "waiting", interviewing: "running", planning: "running", "result-check": "idle", completed: "idle", failed: "idle", cancelled: "idle" };

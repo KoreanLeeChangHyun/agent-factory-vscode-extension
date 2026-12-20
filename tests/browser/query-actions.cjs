@@ -27,7 +27,11 @@ async function checkQueryActions(page) {
   const { ChatPanelsHost } = await load('src/modules/chat-panels/index.ts');
   const manager = Object.create(ChatPanelManager.prototype);
   const chatPanels = new ChatPanelsHost({ store: () => store, workspaceRoots: () => [], panels: () => manager.panels.values() });
-  Object.assign(manager, { context: { workspaceState: store }, panels: new Map(), chatPanels, deletedPanels: chatPanels.chats.deletedPanels, deletingPanels: chatPanels.chats.deletingPanels });
+  Object.assign(manager, { context: { workspaceState: store }, panels: new Map(), chatPanels, deletedPanels: chatPanels.chats.deletedPanels, deletingPanels: chatPanels.chats.deletingPanels,
+    controlCenterWindows: () => controller });
+  // Request tracking between a chat and the owner window lives in the chats' control-center part (refactoring unit 30).
+  const { ChatCenters } = await load('src/infrastructure/vscode/chat/panels/control-center.ts');
+  const centers = new ChatCenters(manager);
   const emit = (target, data) => target.evaluate(data => {
     window.dispatchEvent(new MessageEvent('message', { data }));
     return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -42,10 +46,10 @@ async function checkQueryActions(page) {
     panel: { reveal() {} } };
   manager.panels.set('chat-actions', managed);
   manager.post = (_panel, message) => emit(chat, message);
-  await chat.exposeFunction('queryReply', message => manager.requestTracking(managed, message));
+  await chat.exposeFunction('queryReply', message => centers.requestTracking(managed, message));
   const center = { ready: true, closed: false, panel: { webview: { postMessage: message => emit(page, message) }, dispose() {} } };
   controller.centers.set(root + '\0flow', center);
-  controller.setRequestBridge({ publish() {}, reveal: (project, message) => manager.revealTrackedRequest(project, message) });
+  controller.setRequestBridge({ publish() {}, reveal: (project, message) => centers.revealTrackedRequest(project, message) });
   await page.exposeFunction('queryHost', async message => {
     if (!['requests.acknowledge', 'requests.reveal'].includes(message.type)) return;
     messages.push(message); await controller.requestTracking(root, center, message);

@@ -40,11 +40,13 @@ async function checkWorkQueries(page) {
     }).map(row => row.querySelector('.work-query-title').textContent) })));
   assert.deepEqual(await sessions(), [
     { name: 'A01', count: '질의 2', queries: ['문서 질의 1', '문서 질의 2'] },
-    { name: 'A02', count: '질의 7', queries: ['화면 질의 3', '화면 질의 4', '화면 질의 5', '화면 질의 6', '화면 질의 7'] },
-    // A soloist session follows the owners (live audit L1, 2026-12-04).
-    { name: '단독 세션', count: '질의 1', queries: ['단독자 질의'] }
-  ], 'Numbered conductor sessions in number order with only their latest Human queries, then soloist sessions; no report rows');
-  // The owners' own layout below is read without the soloist session (snapshots merge, so the chat is left out explicitly).
+    { name: 'A02', count: '질의 7', queries: ['화면 질의 3', '화면 질의 4', '화면 질의 5', '화면 질의 6', '화면 질의 7'] }
+  ], 'Numbered conductor sessions in number order with only their latest Human queries; no report rows');
+  // The owner tab lists owners only: a single chat's session (S001, …) is not shown (사용자님 2026-12-05, message 7e505fb8).
+  assert.equal(await tree.locator('.work-session-name').evaluateAll(items => items.filter(item => /^S\d+$|단독 세션/.test(item.textContent)).length), 0,
+    'No single session or S number in the owner tab');
+  assert.equal(await page.locator('.work-tree').getByText('단독자 질의').count(), 0, 'A single chat\'s query is not listed in the owner tab');
+  // The owners' own layout below is read without the soloist chat (snapshots merge, so the chat is left out explicitly).
   await emit({ type: 'control.flow.snapshot', chats: [ui, docs] });
   await page.waitForFunction(() => document.querySelectorAll('.work-tree [data-kind="conductor"]').length === 2);
   assert.equal(await page.locator('.work-pending, .work-status-footer, .work-label-editor, .work-reviewed, .work-menu, [data-kind="performer"], [data-kind="performer-group"], .work-row-more, .work-query-performers, .work-query-doc').count(), 0, 'Removed work tab features stay removed');

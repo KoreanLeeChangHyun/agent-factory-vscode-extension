@@ -73,7 +73,8 @@ async function checkControlToolbar(page) {
     // 바꿔"; landed 2026-11-25 in 4d199fc): question limit, owner limit, refresh, then the owner add button.
     assert.equal(flow.controls.length, 4, 'Question limit, owner limit, refresh and the owner add action share the header');
     assert.equal(flow.ownerActions, 1, 'The fourth header control is the owner add action');
-    assert.ok(flow.header.height <= 28, JSON.stringify(flow));
+    // One row as tall as the single chat's screen row (Human 2026-12-05, message 4ab70783; tab-row-height.cjs).
+    assert.equal(flow.header.height, 33, JSON.stringify(flow));
     assert.ok(flow.controls.every(control => control.top >= flow.header.top && control.bottom <= flow.header.bottom + 1));
     assert.ok(flow.contentTop >= flow.header.bottom);
     assert.equal(flow.clipped, 0);

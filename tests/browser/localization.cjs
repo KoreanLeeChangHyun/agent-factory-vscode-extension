@@ -8,7 +8,7 @@ async function checkLocalization(page) {
     }, value);
   };
   const capability = { model: true, reasoning: true, fast: true, goal: true, taskModes: ['direct', 'work', 'plan', 'verification', 'plan-work', 'work-verification', 'plan-work-verification'] };
-  const initialize = { type: 'host.initialize', panelId: 'localized', title: 'Default', model: 'model-Default', projectName: 'Work', role: 'main', conductorChat: true, agentModels: { main: { model: 'model-Default' } }, runtimeAvailable: true, capabilities: { submit: capability, send: capability }, executionMode: 'danger-full-access', statusItems: ['status', 'project', 'runtime', 'model', 'reasoning', 'fast', 'queue', 'context', 'weekly', 'execution'] };
+  const initialize = { type: 'host.initialize', panelId: 'localized', title: 'Default', model: 'model-Default', projectName: 'Work', role: 'main', conductorChat: true, agentModels: { main: { model: 'model-Default' }, router: { model: 'model-Default' } }, runtimeAvailable: true, capabilities: { submit: capability, send: capability }, executionMode: 'danger-full-access', statusItems: ['status', 'project', 'runtime', 'model', 'reasoning', 'fast', 'queue', 'context', 'weekly', 'execution'] };
   await emit(initialize);
   await emit({ type: 'models.list', models: ['model-Default', 'gpt-6-astra', 'main-model'] });
   await emit({ type: 'context.usage', usedTokens: 250, contextWindowTokens: 1000, weeklyUsedPercent: 25 });
@@ -48,13 +48,14 @@ async function checkLocalization(page) {
   assert.equal(await page.locator('[data-id="localized-test"] .act-meta').innerText(), '종료 코드 2 · 1줄 출력');
   assert.equal(await page.locator('[data-id="localized-test"] .act-verb').textContent(), '테스트 실패');
   await page.locator('#model-button').click();
-  const model = page.locator('#model-menu button[data-role="main"][data-field="model"]');
+  // A conductor chat's menu holds the Conductor row only; owners keep their own models (Human 2026-11-30).
+  const model = page.locator('#model-menu button[data-role="router"][data-field="model"]');
   assert.equal(await model.textContent(), 'model-Default', 'A model ID is not translated as the default placeholder');
   await model.click();
-  assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role="main"] .model-picker-option[data-value="model-Default"]').textContent(), 'model-Default');
-  await page.locator('#model-menu .agent-model-row[data-agent-role="main"] .model-picker-option[data-value="gpt-6-astra"]').click();
+  assert.equal(await page.locator('#model-menu .agent-model-row[data-agent-role="router"] .model-picker-option[data-value="model-Default"]').textContent(), 'model-Default');
+  await page.locator('#model-menu .agent-model-row[data-agent-role="router"] .model-picker-option[data-value="gpt-6-astra"]').click();
   assert.equal(await model.textContent(), 'gpt-6-astra');
-  assert.match(await page.locator('#model-menu input[data-role="main"]').getAttribute('aria-label'), /담당자 추론/);
+  assert.match(await page.locator('#model-menu input[data-role="router"]').getAttribute('aria-label'), /지휘자 추론/);
   await page.keyboard.press('Escape');
   await page.locator('#prompt').fill('Default Settings 원문 {0}');
   await emit({ type: 'chat.assistant', text: 'Settings Runtime online Default', phase: 'final', runId: 'source-run' });
@@ -86,7 +87,9 @@ async function checkLocalization(page) {
   assert.equal(await page.locator('[data-id="localized-read"] .act-meta').textContent(), 'lines 120–240 · 4.2s');
   assert.equal(await page.locator('[data-id="short"] .act-row').getAttribute('aria-expanded'), 'true', 'An opened row stays open across language changes');
   assert.match(await page.locator('[data-id="' + localizedNoticeId + '"]').innerText(), /Started a new conversation/);
-  assert.match(await page.locator('#status-bar').innerText(), /gpt-6-astra/);
+  // The chip names the Conductor's chosen model; the status item keeps the chat session's model ID untranslated.
+  assert.match(await page.locator('#model-label').textContent(), /gpt-6-astra/);
+  assert.match(await page.locator('#status-bar').innerText(), /Model model-Default/);
   await page.evaluate(() => { document.documentElement.dataset.hostLanguage = 'ko-KR'; });
   await select('auto');
   assert.equal(await page.locator('#settings-tab-general').textContent(), '일반');

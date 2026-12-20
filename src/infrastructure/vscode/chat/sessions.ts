@@ -29,6 +29,15 @@ import type { ChatCenters } from "./panels/control-center";
 
 const hostLog = diagnostics("host.chat");
 
+/**
+ * Whether the runtime answered that the session itself is gone (`agent_not_found`: the project's agent store has no
+ * directory for it). A runtime that cannot be reached, a lock in use or an unreadable record is not this: those keep the
+ * chat bound and report their own failure (Human 2026-12-06, b74a0a48).
+ */
+export function sessionMissing(error: unknown): boolean {
+  return (error as { code?: unknown } | undefined)?.code === "agent_not_found";
+}
+
 /** What the sessions read beyond the manager: the owner window part (its open window). */
 export interface SessionsHost extends PanelHost { readonly centers: ChatCenters }
 
@@ -316,6 +325,30 @@ export class PanelSessions {
     }
   }
 
+  /**
+   * Releases a chat from a session the runtime no longer has, once, so opening or clearing it does not fail again in every
+   * step (Human 2026-12-06, b74a0a48: session.json, agent not found and .dispatch.lock for one deleted session). Nothing is
+   * created for the missing session and nothing is shown as restored: the view keeps what it still shows, a notice names
+   * the session, and the next message starts a new session as in a new chat.
+   */
+  public async detachMissingSession(managed: ManagedPanel, agentId: string): Promise<boolean> {
+    if (managed.disposed || managed.state.agentId !== agentId) return false;
+    hostLog.warn("chat.session.missing", { panelId: managed.state.panelId, agentId });
+    managed.controller?.dispose();
+    managed.controller = undefined;
+    managed.startedMessages = [];
+    managed.worktree = undefined;
+    managed.state = {
+      ...managed.state, agentId: undefined, conversationId: undefined, sessionConversations: undefined,
+      contextUsedTokens: undefined, contextWindowTokens: undefined, weeklyUsedPercent: undefined, fiveHourUsedPercent: undefined,
+      weeklyResetsAt: undefined, fiveHourResetsAt: undefined
+    };
+    await this.host.rememberAgent(managed.state);
+    await this.host.post(managed.panel, { type: "session.detached", agentId });
+    await this.host.post(managed.panel, { type: "host.notice", level: "warning", text: localize("chat.session.missing.0", agentId) });
+    return true;
+  }
+
   private readonly conversationClears = new WeakMap<ManagedPanel, Promise<void>>();
 
   public async transitionConversation(managed: ManagedPanel): Promise<void> {
@@ -381,6 +414,8 @@ export class PanelSessions {
       this.host.scheduleAgentList(managed, true);
     } catch (error) {
       if (!current()) return;
+      // A session deleted while the chat was open: release the chat, then clear it as a chat without a session.
+      if (sessionMissing(error) && ownerState.agentId && await this.detachMissingSession(managed, ownerState.agentId)) return this.clearConversation(managed);
       await this.host.post(managed.panel, {
         type: "host.notice", level: "error",
         text: localize("ui.unable.to.clear.the.conversation.0", error instanceof Error ? describeLocalizedMessage(error.message) ?? error.message : String(error))

@@ -4177,6 +4177,10 @@
     "en": "Unable to clear the conversation: {0}",
     "ko": "대화를 초기화할 수 없습니다: {0}"
   },
+  "chat.session.missing.0": {
+    "en": "This chat's session {0} is no longer in the runtime records, so its history cannot be restored. The conversation still shown here is kept; your next message starts a new session.",
+    "ko": "이 채팅의 세션 {0}이(가) 런타임 기록에 없어 기록을 복원할 수 없습니다. 화면에 남은 대화는 그대로 두었고, 다음 메시지는 새 세션에서 시작합니다."
+  },
   "ui.enter.a.chat.message.of.1.4.000.characters.or.turn.off.goal": {
     "en": "Enter a chat message of 1–4,000 characters or turn off Goal.",
     "ko": "1~4,000자의 채팅 메시지를 입력하거나 목표를 끄세요."
@@ -4955,13 +4959,13 @@
   "activity.verb.think.started": {"en": "Thinking", "ko": "생각 중"},
   "activity.verb.think.completed": {"en": "Thought", "ko": "생각함"},
   "activity.verb.think.failed": {"en": "Thinking stopped", "ko": "생각 중단"},
+  "activity.state.approval": {"en": "Waiting for approval", "ko": "승인 대기"},
+  "activity.state.answer": {"en": "Waiting for your answer", "ko": "답변 대기"},
+  "activity.error.unrecorded": {"en": "No reason was recorded", "ko": "실패 이유가 기록되지 않음"},
   "activity.result.lines.range": {"en": "lines {0}–{1}", "ko": "{0}–{1}행"},
   "activity.result.lines.from": {"en": "from line {0}", "ko": "{0}행부터"},
   "activity.result.lines": {"en": "{0} lines", "ko": "{0}줄"},
   "activity.result.matches": {"en": "{0} matches", "ko": "{0}개 일치"},
-  "activity.state.approval": {"en": "Waiting for approval", "ko": "승인 대기"},
-  "activity.state.answer": {"en": "Waiting for your answer", "ko": "답변 대기"},
-  "activity.error.unrecorded": {"en": "No reason was recorded", "ko": "실패 이유가 기록되지 않음"},
   "activity.result.items": {"en": "{0} items", "ko": "{0}개 항목"},
   "activity.result.output": {"en": "{0} lines of output", "ko": "{0}줄 출력"},
   "activity.result.exit": {"en": "exit code {0}", "ko": "종료 코드 {0}"},
